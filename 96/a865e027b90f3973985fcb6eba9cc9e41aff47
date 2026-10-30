@@ -1,0 +1,21 @@
+Setting-Up-Storage.md
+  s_10bc94d001be49::t_7000e7f2698c95 50
+  s_10bc94d001be49::t_3fe06a6c8906ea 51-58,60
+  s_10bc94d001be49::t_fb3d87842c2d0e 59
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "96a865e027b90f3973985fcb6eba9cc9e41aff47",
+  "prompts": {},
+  "sessions": {
+    "s_10bc94d001be49": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a11f62-2c55-7051-a677-585a21b42fb4",
+        "model": "gpt-6-luna"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
