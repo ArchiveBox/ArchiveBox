@@ -1,0 +1,19 @@
+Setting-up-Authentication.md
+  s_10bc94d001be49::t_53438850393202 121,133,163-165,185,222-225,263,268-269,334-336,338-341,349-360
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "c29e4e75d542e82c7a295dc251a1076c2844d144",
+  "prompts": {},
+  "sessions": {
+    "s_10bc94d001be49": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a11f62-2c55-7051-a677-585a21b42fb4",
+        "model": "gpt-6-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
