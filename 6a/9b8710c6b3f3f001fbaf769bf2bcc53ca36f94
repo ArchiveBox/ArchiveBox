@@ -1,0 +1,21 @@
+archivebox/tests/test_add_panel_layout.py
+  s_53ec00a74c7b5a::t_2e04cbb354d6be 52-58
+archivebox/templates/core/base.html
+  s_53ec00a74c7b5a::t_ec3b38275e6390 12,14
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "6a9b8710c6b3f3f001fbaf769bf2bcc53ca36f94",
+  "prompts": {},
+  "sessions": {
+    "s_53ec00a74c7b5a": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2070a-f806-78d2-93ad-99b336b81765",
+        "model": "gpt-6-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
