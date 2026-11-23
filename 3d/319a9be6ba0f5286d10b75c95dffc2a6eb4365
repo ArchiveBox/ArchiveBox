@@ -1,0 +1,21 @@
+archivebox/tests/conftest.py
+  s_55271d4b6e4f8d::t_2d4bafd9d8ebaf 376-390
+archivebox/tests/test_pytest_runtime.py
+  s_55271d4b6e4f8d::t_d09a248cf332d2 1-35
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "3d319a9be6ba0f5286d10b75c95dffc2a6eb4365",
+  "prompts": {},
+  "sessions": {
+    "s_55271d4b6e4f8d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a20714-61b0-7151-b14b-b9a2f252856b",
+        "model": "gpt-6-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
