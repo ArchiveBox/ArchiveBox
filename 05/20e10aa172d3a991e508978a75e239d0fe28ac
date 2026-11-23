@@ -1,0 +1,23 @@
+archivebox/core/settings.py
+  s_55271d4b6e4f8d::t_222805e23c5823 493
+archivebox/tests/test_api_v1_personas_sync.py
+  s_55271d4b6e4f8d::t_005ed543759b9e 178-179,184-198,200,202,205-216
+  s_55271d4b6e4f8d::t_5e4fdd9e016b3b 180-183,217-219
+  s_55271d4b6e4f8d::t_122625346344ae 199,201,203-204
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "0520e10aa172d3a991e508978a75e239d0fe28ac",
+  "prompts": {},
+  "sessions": {
+    "s_55271d4b6e4f8d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a20714-61b0-7151-b14b-b9a2f252856b",
+        "model": "gpt-6-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
