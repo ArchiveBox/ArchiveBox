@@ -1,0 +1,22 @@
+archivebox/tests/test_webhook_events.py
+  s_55271d4b6e4f8d::t_54a6c2795f8324 266-304
+archivebox/api/webhook_events.py
+  s_55271d4b6e4f8d::t_4465e2f380c8c3 302,305-308
+  s_55271d4b6e4f8d::t_f8d697e0e9be61 309
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "14605475900026e9b25d1ad659e319a0f5951a6c",
+  "prompts": {},
+  "sessions": {
+    "s_55271d4b6e4f8d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a20714-61b0-7151-b14b-b9a2f252856b",
+        "model": "gpt-6-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
