@@ -1,0 +1,78 @@
+archivebox/tests/test_importers.py
+  s_2ffa67cc13ca38::t_79cd8c9fc6e678 969-972,974,984-988,993-1000,1004,1006
+  s_2ffa67cc13ca38::t_922ffeeb0ada10 1005
+  s_2ffa67cc13ca38::t_2a6117b19a342b 1001,1003
+  s_2ffa67cc13ca38::t_d8033baf0d788f 1002
+archivebox/importers/templates/importers/history_status.html
+  s_2ffa67cc13ca38::t_922ffeeb0ada10 1-5
+archivebox/core/admin_archiveresults.py
+  s_2ffa67cc13ca38::t_432a28772054ca 658,662,845-846,862-863,868,877
+archivebox/core/admin_snapshots.py
+  s_2ffa67cc13ca38::t_1d6c30f9fb069d 1059,1076-1077,1084
+archivebox/core/templates/static/directory_index.html
+  s_2ffa67cc13ca38::t_4a2719ce86bd74 7,67,74,123
+archivebox/core/templatetags/core_tags.py
+  s_2ffa67cc13ca38::t_e449e6728736db 48
+archivebox/domains/templates/domains/index.html
+  s_2ffa67cc13ca38::t_735f7eaae5c33a 99
+archivebox/importers/README.md
+  s_2ffa67cc13ca38::t_0e826a1d307d73 15-19,21,63
+archivebox/importers/admin.py
+  s_2ffa67cc13ca38::t_4d37bbf6bb34c0 1-78
+archivebox/importers/forms.py
+  s_2ffa67cc13ca38::t_64148d3b2f0cca 23
+archivebox/importers/service.py
+  s_2ffa67cc13ca38::t_7fb1537751e2f1 35-37
+archivebox/importers/templates/importers/index.html
+  s_2ffa67cc13ca38::t_d8d4015ade3cf8 2,6,18
+archivebox/importers/views.py
+  s_75aebfc8bcfee5::t_ca368686e71272 17-18,22,94,112,114-116,125-128,185,191
+archivebox/misc/serve_static.py
+  s_2ffa67cc13ca38::t_f4e4f8aa8c85eb 422,427-429,449-450
+archivebox/templates/admin/base.html
+  s_2ffa67cc13ca38::t_abf5a383fbde4d 9
+archivebox/templates/admin/core/folder/change_list.html
+  s_2ffa67cc13ca38::t_a36c730eedaeaa 3-4
+archivebox/templates/core/snapshot.html
+  s_2ffa67cc13ca38::t_1f6ceefd83012a 7,1301,1314
+archivebox/templates/core/snapshot_export_links.html
+  s_2ffa67cc13ca38::t_9d4e47e2c50355 2,6
+archivebox/templates/static/exports.js
+  s_2ffa67cc13ca38::t_7fdf0765c32b10 20
+archivebox/templates/static/zip-download.js
+  s_2ffa67cc13ca38::t_432b1301f0696e 2,58-62
+archivebox/tests/export_helpers.py
+  s_2ffa67cc13ca38::t_77f833532176eb 1,6,9-17
+archivebox/tests/test_importer_dry_run_display.py
+  s_2ffa67cc13ca38::t_5a722bcd2acac2 66-67
+archivebox/tests/test_model_export_streaming.py
+  s_2ffa67cc13ca38::t_ea5ecf946e3e85 54-56,62-66,70-72,75-76,80,85,88-99
+archivebox/tests/test_snapshot_exports.py
+  s_2ffa67cc13ca38::t_62b33c1db020b4 185-187
+archivebox/tests/test_ui_admin_links.py
+  s_2ffa67cc13ca38::t_e855828625f5a6 285,435
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "2cbbf483d630070e1fac7336c78334d39f75531b",
+  "prompts": {},
+  "sessions": {
+    "s_2ffa67cc13ca38": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a20a7e-5061-7c33-b2ac-e407006a03b2",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    },
+    "s_75aebfc8bcfee5": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a20a88-370c-7e00-aeb3-0763d9e156be",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
