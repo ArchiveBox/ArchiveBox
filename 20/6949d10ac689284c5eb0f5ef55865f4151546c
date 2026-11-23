@@ -1,0 +1,24 @@
+archivebox/tests/test_snapshot_accessibility.py
+  s_55271d4b6e4f8d::t_d17c81bd1a0c5f 114-142
+  s_55271d4b6e4f8d::t_350fdb9c30387f 90-91
+  s_55271d4b6e4f8d::t_2992e6e469d578 4,66-71,79-89,92-111
+  s_55271d4b6e4f8d::t_fec0e565024f38 73-77
+  s_55271d4b6e4f8d::t_a270940117e28b 72,78
+  s_55271d4b6e4f8d::t_7c4edf0343808c 112-113
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "206949d10ac689284c5eb0f5ef55865f4151546c",
+  "prompts": {},
+  "sessions": {
+    "s_55271d4b6e4f8d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a20714-61b0-7151-b14b-b9a2f252856b",
+        "model": "gpt-6-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
