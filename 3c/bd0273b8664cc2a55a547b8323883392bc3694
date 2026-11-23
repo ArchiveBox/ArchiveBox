@@ -1,0 +1,21 @@
+archivebox/core/middleware.py
+  s_55271d4b6e4f8d::t_17504c8e656a6d 173-178
+archivebox/tests/test_replay_crawler_hints.py
+  s_55271d4b6e4f8d::t_2902ba5e12f3ff 63
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "3cbd0273b8664cc2a55a547b8323883392bc3694",
+  "prompts": {},
+  "sessions": {
+    "s_55271d4b6e4f8d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a20714-61b0-7151-b14b-b9a2f252856b",
+        "model": "gpt-6-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
