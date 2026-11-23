@@ -1,0 +1,48 @@
+archivebox/tests/test_folder_performance.py
+  s_f00678039abf00::t_e4f6183169ea29 194,196
+archivebox/core/sqlite_backend/base.py
+  s_f00678039abf00::t_5f889bd861ff36 4,16-47,231
+archivebox/misc/paginators.py
+  s_f00678039abf00::t_b25a89f5a5504b 28,36-40
+  s_f00678039abf00::t_f2704a9abcc681 52-53
+  s_f00678039abf00::t_d851b2880f5518 54
+archivebox/tests/test_ui_list_results.py
+  s_f00678039abf00::t_442874ea78a04d 83-97
+  s_f00678039abf00::t_5f889bd861ff36 46-47,51-52,58-60,81-82
+  s_f00678039abf00::t_c6b96236bb9346 149
+  s_f00678039abf00::t_2eb903a15b398b 13,98-112,116
+  s_f00678039abf00::t_9181b02743cdc4 48-50,53-57,63-67
+  s_f00678039abf00::t_5dc1fc8e1a5618 43-45,61-62,68-80
+  s_f00678039abf00::t_fae6964186b2b9 117-139,150-162,170-172
+  s_f00678039abf00::t_f2704a9abcc681 266-273
+  s_f00678039abf00::t_e7c7162e179b6d 113-115,140-147,163-169
+  s_f00678039abf00::t_591bc2941739a6 148,173-174
+archivebox/core/admin_snapshots.py
+  s_f00678039abf00::t_b25a89f5a5504b 299-302,308,325,328
+  s_f00678039abf00::t_442874ea78a04d 18,556-565,954,972
+archivebox/core/list_results_util.py
+  s_f00678039abf00::t_5f889bd861ff36 115-116
+  s_f00678039abf00::t_f2704a9abcc681 19
+  s_f00678039abf00::t_d851b2880f5518 48-77,98-99,237,252,277-279
+  s_f00678039abf00::t_0353c0158b2251 18,78-97
+archivebox/core/models.py
+  s_f00678039abf00::t_ddc865e7e97626 5648-5650
+archivebox/tests/test_snapshot_domains.py
+  s_f00678039abf00::t_9e3add399e5e43 462-467,469-474
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "9e35b9df08ed58681adbfd258f7ae0dd63906cf6",
+  "prompts": {},
+  "sessions": {
+    "s_f00678039abf00": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a206de-ab95-7df0-a3c0-98453dfc24e5",
+        "model": "gpt-6-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
