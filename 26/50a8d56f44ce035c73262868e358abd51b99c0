@@ -1,0 +1,30 @@
+docs/apidocs/archivebox/archivebox.plugins.discovery.md
+  s_5e989561090f64::t_78b86af9d9dafe 102-109,451-463
+  s_5e989561090f64::t_45930fcfd95722 464
+archivebox/core/templatetags/core_tags.py
+  s_5e989561090f64::t_a26875314682fb 1257,1261-1262
+archivebox/domains/exports.py
+  s_5e989561090f64::t_815bb5b8039b69 14,18-23,28,149-150,156,167-168,174-186
+archivebox/plugins/discovery.py
+  s_5e989561090f64::t_6d425d89da9e68 317-345
+archivebox/tests/test_domain_wacz.py
+  s_5e989561090f64::t_e4c951efb6dc56 58,65
+archivebox/tests/test_plugin_full_preview.py
+  s_5e989561090f64::t_8d731c6cbba406 61-86
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "2650a8d56f44ce035c73262868e358abd51b99c0",
+  "prompts": {},
+  "sessions": {
+    "s_5e989561090f64": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a20716-4c71-73a1-9e4b-4bc69ecab848",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
