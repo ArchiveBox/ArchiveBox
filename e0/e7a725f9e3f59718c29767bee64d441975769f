@@ -1,0 +1,21 @@
+archivebox/tests/test_sentry_plugin.py
+  s_55271d4b6e4f8d::t_ae510b4477f0c6 5-7,20-21,30,34-35
+  s_55271d4b6e4f8d::t_298b8b04721051 22-29,31-33
+  s_55271d4b6e4f8d::t_fe0df855139526 36-37,46-47
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "e0e7a725f9e3f59718c29767bee64d441975769f",
+  "prompts": {},
+  "sessions": {
+    "s_55271d4b6e4f8d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a20714-61b0-7151-b14b-b9a2f252856b",
+        "model": "gpt-6-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
