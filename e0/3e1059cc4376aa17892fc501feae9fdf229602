@@ -1,0 +1,60 @@
+archivebox/tests/test_replay_crawler_hints.py
+  s_302d4b0601e736::t_3637e2be55c423 59,65,70,75,91,222,296,331
+archivebox/core/middleware.py
+  s_302d4b0601e736::t_3637e2be55c423 182
+archivebox/misc/serve_static.py
+  s_302d4b0601e736::t_619c825b6d8b5c 34-39,872,882-886,962,1021,1075,1102,1126,1144,1165,1201,1229,1251,1278,1317,1320-1323
+  s_302d4b0601e736::t_bb5cb0a40ecf3f 1324,1334,1346,1403,1420,1497
+archivebox/tests/test_plugin_replay_metadata.py
+  s_302d4b0601e736::t_abb23dcd8b108a 44,58,65,68,72,77,80,82-83,91,93,96,99,101,103
+  s_302d4b0601e736::t_3daae21e7f5338 53
+  s_302d4b0601e736::t_2af18aa8e0f0f1 56-57,61
+  s_302d4b0601e736::t_e439789605e8f8 1-43,45-52,54-55,59-60,62-64,66-67,69-71,73-76,78-79,81,84-90,92,94-95,97-98,100,102,104
+archivebox/core/crawlers.py
+  s_302d4b0601e736::t_3637e2be55c423 85,101,112
+archivebox/memento/views.py
+  s_302d4b0601e736::t_619c825b6d8b5c 94-100
+  s_302d4b0601e736::t_3e4c1340daa169 41-46,83,86,93,103-105,111-112,137,140
+  s_302d4b0601e736::t_9e309d29a08138 84-85
+  s_302d4b0601e736::t_14cf2250d24540 91
+archivebox/templates/core/snapshot.html
+  s_302d4b0601e736::t_3637e2be55c423 11-12
+archivebox/tests/test_memento.py
+  s_302d4b0601e736::t_35d95ab7d08213 241-287,308-309
+  s_302d4b0601e736::t_7ed3e70bf941fc 428-429
+  s_302d4b0601e736::t_66655d169b3102 192,240,288-307
+  s_302d4b0601e736::t_c5b453859e189b 602
+  s_302d4b0601e736::t_619c825b6d8b5c 495
+archivebox/core/templatetags/core_tags.py
+  s_302d4b0601e736::t_0710c8dbcd413f 35,1185,1228,1413
+archivebox/core/views.py
+  s_302d4b0601e736::t_de177399c5aedb 1265-1269
+  s_302d4b0601e736::t_f3141a2832230b 678,1502,1510,1513-1514,1517
+  s_302d4b0601e736::t_75d3d1316b2336 1333
+  s_302d4b0601e736::t_2263061199a83f 481,502,799,807,1088-1090,1094,1254,1260,1298,1549
+  s_302d4b0601e736::t_9cd77c04ce0dac 492,811,818,1327,1329-1332,1334
+archivebox/tests/test_replay_page_metadata.py
+  s_302d4b0601e736::t_a891ad90cdc723 17
+  s_302d4b0601e736::t_dc51df1c679bf5 1-16,18-62,64-75
+  s_302d4b0601e736::t_4a12bb806c9b03 63
+archivebox/plugins/discovery.py
+  s_302d4b0601e736::t_0710c8dbcd413f 4-5,475-497,501-525,530-539,545-548
+  s_302d4b0601e736::t_2af18aa8e0f0f1 498-500
+  s_302d4b0601e736::t_3daae21e7f5338 526-529
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "e03e1059cc4376aa17892fc501feae9fdf229602",
+  "prompts": {},
+  "sessions": {
+    "s_302d4b0601e736": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a1de8f-9c43-7260-ae87-c39ab9e64f12",
+        "model": "gpt-6-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
