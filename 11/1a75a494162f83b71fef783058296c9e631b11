@@ -1,0 +1,80 @@
+archivebox/templates/static/record-picker.js
+  s_6f6f14379e350a::t_f22ab213853e73 1-161
+archivebox/tests/test_library.py
+  s_6f6f14379e350a::t_a4cf39bccdc8d4 22-29,40-43,45-47,50,60-61,66,91-92,141,157-160,164-168,173-181
+archivebox/tests/test_record_pickers.py
+  s_6f6f14379e350a::t_f22ab213853e73 1-83
+archivebox/templates/static/library/folders.js
+  s_6f6f14379e350a::t_f22ab213853e73 63-72,80,181-184,270-275,306-313,458,463,757,774,1395-1396,1414
+archivebox/core/models.py
+  s_6f6f14379e350a::t_0365d33b835254 78
+  s_6f6f14379e350a::t_f22ab213853e73 73-77,79-87,335-358,400-401,403-404
+archivebox/api/v1_folders.py
+  s_6f6f14379e350a::t_1a3eda2d828b92 6-7,15-16,69-110
+archivebox/api/webhook_actions.py
+  s_6f6f14379e350a::t_bb8b671b8eb538 101-102
+archivebox/api/webhook_views.py
+  s_6f6f14379e350a::t_b8aa1e23bc3dde 66-70,72,75
+archivebox/core/admin_folders.py
+  s_6f6f14379e350a::t_03b7fe37d22af6 19,220-222,224,258-263,281-282,299,426,434,445-449
+archivebox/core/admin_snapshots.py
+  s_6f6f14379e350a::t_8244ca9c9c4df1 71,89,93,122-123,126-132,144-145,149-153,566-568
+archivebox/core/admin_tags.py
+  s_6f6f14379e350a::t_17ddfa5649967d 23
+archivebox/core/forms.py
+  s_6f6f14379e350a::t_5d9790607e280f 12,121-127,342
+archivebox/core/sidebar.py
+  s_6f6f14379e350a::t_b1c06059e1202c 159,235
+archivebox/core/widgets.py
+  s_6f6f14379e350a::t_e71e4aed8dee38 8,16-43,177,777
+archivebox/crawls/admin.py
+  s_6f6f14379e350a::t_77ec374a7997a3 35,422,441-442
+archivebox/importers/forms.py
+  s_6f6f14379e350a::t_46ceea8cb39dab 10,21,37
+archivebox/templates/admin/base.html
+  s_6f6f14379e350a::t_8927f41e5f4f73 18,1980-1983,2009
+archivebox/templates/admin/record_filter.html
+  s_6f6f14379e350a::t_9473be10e50154 1-10
+archivebox/templates/admin/snapshot_action_buttons.html
+  s_6f6f14379e350a::t_d182230b635a88 28
+archivebox/templates/core/base.html
+  s_6f6f14379e350a::t_e0e19d0cff50b9 21
+archivebox/templates/core/folder_dialog.html
+  s_6f6f14379e350a::t_34e7a67453aef0 9
+archivebox/templates/core/record_picker.html
+  s_393ac33dccefc9::t_b659d5a8683a2e 1-4
+archivebox/templates/core/record_picker_assets.html
+  s_6f6f14379e350a::t_4cb4451659b0ae 1-3
+archivebox/templates/static/admin-tag-merge.js
+  s_6f6f14379e350a::t_4b3b158fd991d3 9-17
+archivebox/templates/static/api/webhooks.js
+  s_6f6f14379e350a::t_1793615cc07a65 25,123,220,226,229,231-240,315-318,421,544,563-572,574
+archivebox/templates/static/record-picker.css
+  s_6f6f14379e350a::t_74510202fe7590 1-4
+archivebox/tests/test_native_feature_interfaces.py
+  s_6f6f14379e350a::t_12e81c1d2efda1 281-284
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "111a75a494162f83b71fef783058296c9e631b11",
+  "prompts": {},
+  "sessions": {
+    "s_393ac33dccefc9": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a20706-b1c7-7ef3-9791-a2b9599d8241",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    },
+    "s_6f6f14379e350a": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a207ee-749f-75b2-9af4-93daaf0d5400",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
