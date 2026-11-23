@@ -1,0 +1,19 @@
+archivebox/plugins/host.py
+  s_53ec00a74c7b5a::t_8dd44d92cbe5a6 306-332,421
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "19c4c78fa45581e5bbf48d3d3b4b6a9dbac6b4f3",
+  "prompts": {},
+  "sessions": {
+    "s_53ec00a74c7b5a": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2070a-f806-78d2-93ad-99b336b81765",
+        "model": "gpt-6-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
