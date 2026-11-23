@@ -1,0 +1,31 @@
+archivebox/config/common.py
+  s_53ec00a74c7b5a::t_54ee0987992085 1095-1098
+archivebox/tests/test_sentry_plugin.py
+  s_b2ee958be9ff7f::t_365755d3d7b237 6,14,18,74-75,85,99,123-129,162,189,218-267,278-282,285,303-314,319-334
+archivebox/workers/http_server.py
+  s_53ec00a74c7b5a::t_d0c6bffb3609f9 4,27-35
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "1af135410b563c617a380280e659fcb843ba16b7",
+  "prompts": {},
+  "sessions": {
+    "s_53ec00a74c7b5a": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2070a-f806-78d2-93ad-99b336b81765",
+        "model": "gpt-6-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    },
+    "s_b2ee958be9ff7f": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a20755-4d5d-7452-bb7a-bd672f4ae692",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
