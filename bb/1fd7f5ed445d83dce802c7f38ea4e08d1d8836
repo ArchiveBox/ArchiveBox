@@ -1,0 +1,22 @@
+archivebox/templates/static/exports.js
+  s_2ffa67cc13ca38::t_1764530d133bfa 17-21,24,26-27,128
+archivebox/tests/test_snapshot_exports.py
+  s_2ffa67cc13ca38::t_e62455df162423 148,183,185,187-189,191-192,196,199,201-204,220-228
+  s_2ffa67cc13ca38::t_649bab55bef3b2 184,186,190,193,200
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "bb1fd7f5ed445d83dce802c7f38ea4e08d1d8836",
+  "prompts": {},
+  "sessions": {
+    "s_2ffa67cc13ca38": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a20a7e-5061-7c33-b2ac-e407006a03b2",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
