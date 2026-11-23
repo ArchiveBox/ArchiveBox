@@ -1,0 +1,25 @@
+archivebox/tests/test_smart_folders.py
+  s_53ec00a74c7b5a::t_8dd44d92cbe5a6 73,77
+  s_53ec00a74c7b5a::t_587423ff871ffd 74-76
+  s_53ec00a74c7b5a::t_58a4cf604334b0 67-72,78,81-85
+  s_53ec00a74c7b5a::t_7e2fe84a420145 79-80
+archivebox/core/smart_folders.py
+  s_53ec00a74c7b5a::t_ab833a52916bfc 9,383
+  s_53ec00a74c7b5a::t_8dd44d92cbe5a6 377-382
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "5c3b9a950aff2567e62a92625d07525ad308981b",
+  "prompts": {},
+  "sessions": {
+    "s_53ec00a74c7b5a": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2070a-f806-78d2-93ad-99b336b81765",
+        "model": "gpt-6-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
