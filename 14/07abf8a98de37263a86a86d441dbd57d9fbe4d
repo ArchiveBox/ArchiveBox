@@ -1,0 +1,34 @@
+.pre-commit-config.yaml
+  s_2ffa67cc13ca38::t_7f3824f5f311f6 15
+archivebox/core/templatetags/core_tags.py
+  s_2ffa67cc13ca38::t_7f3824f5f311f6 1217,1239,1255-1266
+  s_2ffa67cc13ca38::t_83dbb73889c81f 1269,1290
+archivebox/plugins/discovery.py
+  s_2ffa67cc13ca38::t_7f3824f5f311f6 294-301
+  s_2ffa67cc13ca38::t_0532c23f6f2423 96-101,282-293
+archivebox/misc/serve_static.py
+  s_2ffa67cc13ca38::t_7f3824f5f311f6 38,411,884,887,1031,1062,1069,1087,1094,1098-1102,1104-1105,1109-1110,1134,1153,1175,1184,1212,1241,1264,1292,1332,1350,1363,1421,1439,1517
+  s_2ffa67cc13ca38::t_2ecd896d92c3b9 37
+archivebox/core/templates/static/directory_index.html
+  s_2ffa67cc13ca38::t_c3ba023a1b719e 110
+archivebox/tests/test_gallery_concurrency.py
+  s_2ffa67cc13ca38::t_6cea411dcf3157 108,114-116,120,133,165-166,205,288
+bin/screenshot_gallery_helpers.py
+  s_2ffa67cc13ca38::t_cbb00613bdd385 1601-1608,1629,1689,1691,1694
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "1407abf8a98de37263a86a86d441dbd57d9fbe4d",
+  "prompts": {},
+  "sessions": {
+    "s_2ffa67cc13ca38": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a20a7e-5061-7c33-b2ac-e407006a03b2",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
