@@ -1,0 +1,23 @@
+pyproject.toml
+  s_53ec00a74c7b5a::t_790373aa5edfa8 154
+archivebox/tests/test_sentry_plugin.py
+  s_53ec00a74c7b5a::t_790373aa5edfa8 15,133-136,165,265,267,339,345-363,376,410-411,418-422,424-427,429-445,456-459,467-469
+uv.lock
+  s_53ec00a74c7b5a::t_d59bafda6c4b0a 237,335
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "74663bd5da3c6a1f2023183d7194949eb2ad6ff5",
+  "prompts": {},
+  "sessions": {
+    "s_53ec00a74c7b5a": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2070a-f806-78d2-93ad-99b336b81765",
+        "model": "gpt-6-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
