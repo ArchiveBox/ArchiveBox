@@ -1,0 +1,19 @@
+archivebox/tests/test_ui_progress_polling.py
+  s_55271d4b6e4f8d::t_0c9d4a56ac01b0 11-21
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "6c10d84127d6da064b31568d72635c4dc31ad4f0",
+  "prompts": {},
+  "sessions": {
+    "s_55271d4b6e4f8d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a20714-61b0-7151-b14b-b9a2f252856b",
+        "model": "gpt-6-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
