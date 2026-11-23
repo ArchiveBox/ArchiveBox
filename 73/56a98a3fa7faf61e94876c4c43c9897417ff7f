@@ -1,0 +1,22 @@
+archivebox/tests/test_replay_crawler_hints.py
+  s_302d4b0601e736::t_215a9d4dd6ef7b 53,191-195,213
+  s_302d4b0601e736::t_523c72f1a0389d 52,189-190,196-212,214,221,240,261,268,278,285,293
+archivebox/core/crawlers.py
+  s_302d4b0601e736::t_215a9d4dd6ef7b 43-45,76,78
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "7356a98a3fa7faf61e94876c4c43c9897417ff7f",
+  "prompts": {},
+  "sessions": {
+    "s_302d4b0601e736": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a1de8f-9c43-7260-ae87-c39ab9e64f12",
+        "model": "gpt-6-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
