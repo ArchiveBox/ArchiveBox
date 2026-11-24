@@ -1,0 +1,21 @@
+archivebox/templates/static/library/folders.css
+  s_04b2b9420e169d::t_02e2e9d7f5252c 42-47
+archivebox/tests/test_sidebar_performance.py
+  s_04b2b9420e169d::t_02e2e9d7f5252c 115-117,119-121,358,373
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "9cdd71258c2756594eda956a852d25ff9829f660",
+  "prompts": {},
+  "sessions": {
+    "s_04b2b9420e169d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a20a9f-07a8-7dd1-8719-32001372cc7e",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
