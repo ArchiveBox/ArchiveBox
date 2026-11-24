@@ -1,0 +1,21 @@
+archivebox/tests/test_static_asset_cache.py
+  s_f2b15f73bca9d8::t_3fe55b60972aa8 48-61,83-90,92
+archivebox/core/staticfiles.py
+  s_f2b15f73bca9d8::t_391d0d56500e66 4,6,22-32
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "c8d4f2a9cb0ffbe0ff0f31bc1204ef3e76eeff4b",
+  "prompts": {},
+  "sessions": {
+    "s_f2b15f73bca9d8": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a20bc4-4a6d-7910-8784-3d929f98b563",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
