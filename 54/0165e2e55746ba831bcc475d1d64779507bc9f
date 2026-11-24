@@ -1,0 +1,23 @@
+archivebox/importers/templates/importers/detail.html
+  s_5e989561090f64::t_82f21800004675 30-31
+archivebox/tests/test_importer_settings_links.py
+  s_5e989561090f64::t_2d57a56768844d 96-104
+archivebox/tests/test_importers.py
+  s_5e989561090f64::t_a4a7fa8b3942e8 1003
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "540165e2e55746ba831bcc475d1d64779507bc9f",
+  "prompts": {},
+  "sessions": {
+    "s_5e989561090f64": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a20716-4c71-73a1-9e4b-4bc69ecab848",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
