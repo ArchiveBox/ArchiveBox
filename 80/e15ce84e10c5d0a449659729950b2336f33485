@@ -1,0 +1,134 @@
+archivebox/templates/core/snapshot_thumbnail.html
+  s_f2b15f73bca9d8::t_ca9bdfd76965de 5,8,10-12
+archivebox/plugins/discovery.py
+  s_f2b15f73bca9d8::t_ca9bdfd76965de 266-282
+archivebox/templates/static/library/layout.js
+  s_f2b15f73bca9d8::t_ca9bdfd76965de 53,65,188-192
+.github/workflows/macos.yml
+  s_55271d4b6e4f8d::t_07dfd04ce9b259 27-30,39-42
+archivebox/api/v1_personas.py
+  s_55271d4b6e4f8d::t_07dfd04ce9b259 226-227
+archivebox/templates/static/record-picker.js
+  s_55271d4b6e4f8d::t_07dfd04ce9b259 66-67,69-76,86,293-297
+archivebox/tests/test_snapshot_output_stacks.py
+  s_f2b15f73bca9d8::t_ca9bdfd76965de 39-43,89-90,95-96
+archivebox/tests/test_search_selection_ui.py
+  s_f2b15f73bca9d8::t_76d900aeb2dc40 68-71,81-84
+archivebox/core/settings.py
+  s_f2b15f73bca9d8::t_ca9bdfd76965de 103
+archivebox/templates/admin/change_list_panel.html
+  s_f2b15f73bca9d8::t_ca9bdfd76965de 16-28
+archivebox/tests/test_snapshot_list_tag_layout.py
+  s_f2b15f73bca9d8::t_ca9bdfd76965de 26-30
+  s_55271d4b6e4f8d::t_07dfd04ce9b259 4,269-304,314,316-319
+archivebox/templates/static/admin.css
+  s_f2b15f73bca9d8::t_ca9bdfd76965de 1370,1373-1375,1383-1385
+archivebox/core/templatetags/core_tags.py
+  s_f2b15f73bca9d8::t_ca9bdfd76965de 807,809,812-813,822-825,841-855,861,864-866
+archivebox/workers/supervisord_util.py
+  s_55271d4b6e4f8d::t_07dfd04ce9b259 722,747-748,1073
+archivebox/core/context_processors.py
+  s_f2b15f73bca9d8::t_ca9bdfd76965de 6,14-19
+archivebox/templates/static/files-icon-piles.js
+  s_f2b15f73bca9d8::t_ca9bdfd76965de 13-14,17
+docs/codeblocks.toml
+  s_55271d4b6e4f8d::t_07dfd04ce9b259 122,327,408
+pyproject.toml
+  s_55271d4b6e4f8d::t_07dfd04ce9b259 3,92-93,368
+archivebox/tests/test_library.py
+  s_f2b15f73bca9d8::t_ca9bdfd76965de 978
+archivebox/tests/test_ui_list_results.py
+  s_f2b15f73bca9d8::t_ca9bdfd76965de 34,99-100,107-109,400-404,426,428,488,498,505-507,510,512-513,517-519
+.github/workflows/docs.yml
+  s_55271d4b6e4f8d::t_07dfd04ce9b259 85-88,98-109
+.github/workflows/provider-replay.yml
+  s_55271d4b6e4f8d::t_07dfd04ce9b259 234,241-252
+archivebox/templates/static/admin-snapshot-previews.js
+  s_f2b15f73bca9d8::t_ca9bdfd76965de 1,7,9-35,37-54,56-57,59-63,65-70,72
+etc/package.json
+  s_55271d4b6e4f8d::t_07dfd04ce9b259 3
+archivebox/templates/admin/base.html
+  s_f2b15f73bca9d8::t_ca9bdfd76965de 1751,1758,1929-1931,1934,1976-1979,1983-1988,1990-2005,2221-2248,2253,2258-2281,2305,2322,2334-2344,2366-2367
+archivebox/tests/test_admin_preview_loading.py
+  s_f2b15f73bca9d8::t_ca9bdfd76965de 1,4-6,23-24,27-37,39-48,101-108,129,146-148,153-154,162-167,175-177,179-192,194,201,206
+archivebox/tests/test_static_asset_cache.py
+  s_f2b15f73bca9d8::t_ca9bdfd76965de 3,7,13-17,28-29,38,47-60,94-98
+archivebox/tests/test_admin_upload.py
+  s_55271d4b6e4f8d::t_07dfd04ce9b259 122-130,132-141
+archivebox/workers/runner.py
+  s_55271d4b6e4f8d::t_07dfd04ce9b259 13,16,206,230,480-481,1571,1585,1601,1910,1993,2043,2076
+  s_55271d4b6e4f8d::t_8e5cd594c6c577 1630
+archivebox/templates/admin/change_list.html
+  s_f2b15f73bca9d8::t_ca9bdfd76965de 42-47
+.github/workflows/test.yml
+  s_55271d4b6e4f8d::t_07dfd04ce9b259 22-25,35-45
+archivebox/templates/core/add.html
+  s_55271d4b6e4f8d::t_07dfd04ce9b259 81,122-128,1232
+archivebox/misc/serve_static.py
+  s_f2b15f73bca9d8::t_ca9bdfd76965de 1389-1390,1395-1398,1401,1405-1406
+archivebox/tests/test_search_browsing_ui.py
+  s_f2b15f73bca9d8::t_ca9bdfd76965de 40-58,89
+archivebox/tests/test_ui_admin_snapshot.py
+  s_f2b15f73bca9d8::t_ca9bdfd76965de 315,336-337,368-370,395-396,594-595,603,619-621,1553,1574,1577,1579-1583,2347-2363,2365,2368-2369,2373-2379
+  s_f2b15f73bca9d8::t_c151eb2750d626 1500-1501,1543-1544,1944,1950,1957-1960
+  s_f2b15f73bca9d8::t_6a62c02f3366d6 2221,2260-2262
+.github/workflows/screenshots.yml
+  s_55271d4b6e4f8d::t_07dfd04ce9b259 175,182,404,410,551,555
+archivebox/core/list_results_util.py
+  s_f2b15f73bca9d8::t_ca9bdfd76965de 32,163,203,232,238-239,246,254-257,260-261,264,282-284,290-298,328-330
+archivebox/templates/admin/record_filter.html
+  s_55271d4b6e4f8d::t_07dfd04ce9b259 5-11
+archivebox/tests/test_ui_admin_actions_rendering.py
+  s_f2b15f73bca9d8::t_ca9bdfd76965de 219
+archivebox/core/middleware.py
+  s_f2b15f73bca9d8::t_ca9bdfd76965de 11,160-176,195,199-204,214
+bin/collect_ui_screenshots.sh
+  s_55271d4b6e4f8d::t_07dfd04ce9b259 24-28,47-49,456-464,988-991,993
+bin/screenshot_gallery_helpers.py
+  s_55271d4b6e4f8d::t_07dfd04ce9b259 1107-1138,1291,1317-1318,1329,1429,1569-1601,1629-1634,1638,1642,1646,1652-1655,1660,1664,1674,1677,1681-1685,1692-1694,2049,2063,2068,2081,2091,2093
+.github/workflows/ci.yml
+  s_55271d4b6e4f8d::t_07dfd04ce9b259 35-38,46-49,64-67
+.github/workflows/pip.yml
+  s_55271d4b6e4f8d::t_07dfd04ce9b259 96-99,112-122
+archivebox/templates/core/progressbar.html
+  s_f2b15f73bca9d8::t_ca9bdfd76965de 19,21-30,34-38
+archivebox/core/admin_snapshots.py
+  s_f2b15f73bca9d8::t_ca9bdfd76965de 15,265,292,864-882,970-971,985,987-990,1000,1038-1040,1050,1053,1055,1374-1375,1393,1406-1409,1415,1419-1423,1427-1430,1434-1436,1447,1449-1451,1454
+archivebox/core/exports.py
+  s_55271d4b6e4f8d::t_07dfd04ce9b259 316,318-326,639
+.github/workflows/test-parallel.yml
+  s_55271d4b6e4f8d::t_07dfd04ce9b259 100-103,121-132
+archivebox/plugins/output_groups.py
+  s_55271d4b6e4f8d::t_a1b04fe1eee092 155-156
+  s_f2b15f73bca9d8::t_ca9bdfd76965de 3,11,99,114-154
+archivebox/templates/admin/core/snapshot/change_list.html
+  s_f2b15f73bca9d8::t_ca9bdfd76965de 11-19
+archivebox/templates/static/library/folders.css
+  s_55271d4b6e4f8d::t_07dfd04ce9b259 375-382
+uv.lock
+  s_55271d4b6e4f8d::t_06fc7e0cb6c799 36,50,52,57,69,71,144,263-264
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "80e15ce84e10c5d0a449659729950b2336f33485",
+  "prompts": {},
+  "sessions": {
+    "s_55271d4b6e4f8d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a20714-61b0-7151-b14b-b9a2f252856b",
+        "model": "gpt-6-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    },
+    "s_f2b15f73bca9d8": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a20bc4-4a6d-7910-8784-3d929f98b563",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
