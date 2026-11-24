@@ -1,0 +1,81 @@
+archivebox/auth/templates/account/login.html
+  s_f2b15f73bca9d8::t_420d33fb1abd6c 8
+archivebox/core/context_processors.py
+  s_f2b15f73bca9d8::t_112bedfbd4d0a2 9-11,13,16
+archivebox/core/templates/static/directory_index.html
+  s_f2b15f73bca9d8::t_7e1195ddf141d5 7
+archivebox/domains/templates/domains/index.html
+  s_f2b15f73bca9d8::t_e11562797aa289 3-4,99
+archivebox/misc/serve_static.py
+  s_f2b15f73bca9d8::t_d9a0384f84bcfd 20,25,32,934-941,1083-1084,1535,1558-1578
+archivebox/templates/admin/base.html
+  s_f2b15f73bca9d8::t_e9f0093d67a453 10,12,19-20,1758
+archivebox/templates/admin/change_list_panel.html
+  s_75aebfc8bcfee5::t_68fafec256f18e 3-8,41-43,83,87-93,98,103,106
+archivebox/templates/admin/core/archiveresult/change_form.html
+  s_f2b15f73bca9d8::t_8f1f1ffcf60c35 5
+archivebox/templates/admin/core/snapshot/change_list.html
+  s_f2b15f73bca9d8::t_b56c63a3de641d 2-11,13-17,19-22,25-29,31-34
+archivebox/templates/admin/core/snapshot/embedded_changelist.html
+  s_f2b15f73bca9d8::t_d8c868479a9ff4 3,6
+archivebox/templates/admin/includes/crawl_upload.html
+  s_f2b15f73bca9d8::t_bbd4e1af19c5f4 3,13-14
+archivebox/templates/api/webhooks.html
+  s_f2b15f73bca9d8::t_f0004ce1fd50a0 4-5
+archivebox/templates/core/add.html
+  s_f2b15f73bca9d8::t_b256a8124778ff 17-19,21-22
+archivebox/templates/core/base.html
+  s_f2b15f73bca9d8::t_118a64d2b9325d 10,18
+archivebox/templates/core/folder_context.html
+  s_75aebfc8bcfee5::t_7d63afbe480c6c 2-6
+archivebox/templates/core/public_index.html
+  s_f2b15f73bca9d8::t_dc4277dae17f90 9-11
+archivebox/templates/core/record_picker_assets.html
+  s_f2b15f73bca9d8::t_bd17330cc5d788 2-3
+archivebox/templates/core/snapshot.html
+  s_f2b15f73bca9d8::t_a2507b29f21e58 7,1253,1255
+archivebox/templates/core/snapshot_export_links.html
+  s_f2b15f73bca9d8::t_b1e2cc80722939 2
+archivebox/templates/search/field.html
+  s_f2b15f73bca9d8::t_ff796e694a73d9 2-3,7,10,21-25
+archivebox/templates/static/admin-snapshot-previews.js
+  s_f2b15f73bca9d8::t_0b503756ac77c4 2-6
+archivebox/templates/static/admin.css
+  s_f2b15f73bca9d8::t_c7a11d95747288 3115-3119
+archivebox/templates/static/library/folders.js
+  s_f2b15f73bca9d8::t_2fed4d6f987b3d 635-637,1011-1012,1020,1026-1027,1030,1037,1071,1078,1237,1252
+archivebox/templates/static/library/layout.js
+  s_75aebfc8bcfee5::t_bfd34f17965754 1-260
+archivebox/tests/test_operator_field_ui.py
+  s_f2b15f73bca9d8::t_153a87481e13fe 35-40,63,69,73,77
+archivebox/tests/test_replay_crawler_hints.py
+  s_f2b15f73bca9d8::t_51917b7199aece 31,122-123,127
+archivebox/tests/test_snapshot_list_tag_layout.py
+  s_f2b15f73bca9d8::t_869a140b7c9161 178-300
+archivebox/tests/test_static_asset_cache.py
+  s_f2b15f73bca9d8::t_021cd5ee9fbdfe 1-71
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "faeee89b1026d306f389de31f3259b41be465ba4",
+  "prompts": {},
+  "sessions": {
+    "s_75aebfc8bcfee5": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a20a88-370c-7e00-aeb3-0763d9e156be",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    },
+    "s_f2b15f73bca9d8": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a20bc4-4a6d-7910-8784-3d929f98b563",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
