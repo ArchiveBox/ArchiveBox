@@ -1,0 +1,21 @@
+archivebox/tests/test_plugin_recovery.py
+  s_f2b15f73bca9d8::t_ca9bdfd76965de 42-43,107
+archivebox/core/recovery_util.py
+  s_f2b15f73bca9d8::t_ca9bdfd76965de 67-71
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "73744a0e62baa02c69f60d55266f645cb8f3becf",
+  "prompts": {},
+  "sessions": {
+    "s_f2b15f73bca9d8": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a20bc4-4a6d-7910-8784-3d929f98b563",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
