@@ -1,0 +1,19 @@
+Screenshots.md
+  s_75aebfc8bcfee5::t_29d283d9be2df1 329,331,336,339,341,346
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "8706de9bc04238d9951773507a7e4ff1bc6bcf39",
+  "prompts": {},
+  "sessions": {
+    "s_75aebfc8bcfee5": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a20a88-370c-7e00-aeb3-0763d9e156be",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
