@@ -1,0 +1,14 @@
+archivebox/tests/test_chrome_discovery_metadata.py
+  h_923c208e183a7b 3,42-43,45-46,48-50,52-56
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "72eafa9409046ec22358dbd5e35a17a6f21d36d7",
+  "prompts": {},
+  "humans": {
+    "h_923c208e183a7b": {
+      "author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
