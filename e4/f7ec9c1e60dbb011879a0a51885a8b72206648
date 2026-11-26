@@ -1,0 +1,14 @@
+archivebox/tests/test_cli_extract_input.py
+  h_923c208e183a7b 113,171,220,270,318,367,422,430,476
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "e4f7ec9c1e60dbb011879a0a51885a8b72206648",
+  "prompts": {},
+  "humans": {
+    "h_923c208e183a7b": {
+      "author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
