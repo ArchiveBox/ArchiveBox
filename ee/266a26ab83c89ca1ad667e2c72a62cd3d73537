@@ -1,0 +1,22 @@
+archivebox/core/models.py
+  h_923c208e183a7b 5002
+archivebox/plugins/discovery.py
+  h_923c208e183a7b 390,395,398,403
+archivebox/plugins/host.py
+  h_923c208e183a7b 33-36,460,463-469
+archivebox/tests/test_snapshot_derived_cards.py
+  h_923c208e183a7b 15,81-86
+archivebox/tests/test_ui_public_snapshot.py
+  h_923c208e183a7b 301-306
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "ee266a26ab83c89ca1ad667e2c72a62cd3d73537",
+  "prompts": {},
+  "humans": {
+    "h_923c208e183a7b": {
+      "author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
