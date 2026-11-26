@@ -1,0 +1,16 @@
+archivebox/tests/test_snapshot_accessibility.py
+  h_923c208e183a7b 4,68,84-85,88-90,93,96,98-102,114-118
+archivebox/tests/test_ui_admin_snapshot.py
+  h_923c208e183a7b 1206-1211
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "73eceb66be6cfff3fb2acc9aa59ca42d3251c1f2",
+  "prompts": {},
+  "humans": {
+    "h_923c208e183a7b": {
+      "author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
