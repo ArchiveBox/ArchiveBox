@@ -1,0 +1,16 @@
+.github/workflows/docs.yml
+  h_923c208e183a7b 204-216,219-220
+docs/test_codeblocks_manifest.py
+  h_923c208e183a7b 390-394,497-499
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "4c7fcdbb4bcecef30eabbc3ef9f5a8a814925215",
+  "prompts": {},
+  "humans": {
+    "h_923c208e183a7b": {
+      "author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
