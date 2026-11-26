@@ -1,0 +1,14 @@
+archivebox/tests/test_snapshot_output_stacks.py
+  h_923c208e183a7b 1912-1914
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "90bc7c21aa54c48a9596c7b497b74400752717d1",
+  "prompts": {},
+  "humans": {
+    "h_923c208e183a7b": {
+      "author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
