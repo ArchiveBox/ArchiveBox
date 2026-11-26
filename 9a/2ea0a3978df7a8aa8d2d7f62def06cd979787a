@@ -1,0 +1,14 @@
+archivebox/tests/test_importer_host_command.py
+  h_923c208e183a7b 3,17-24
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "9a2ea0a3978df7a8aa8d2d7f62def06cd979787a",
+  "prompts": {},
+  "humans": {
+    "h_923c208e183a7b": {
+      "author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
