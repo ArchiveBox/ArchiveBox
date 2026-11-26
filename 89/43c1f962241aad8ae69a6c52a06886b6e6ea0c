@@ -1,0 +1,14 @@
+archivebox/tests/conftest.py
+  h_923c208e183a7b 465,488-493
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "8943c1f962241aad8ae69a6c52a06886b6e6ea0c",
+  "prompts": {},
+  "humans": {
+    "h_923c208e183a7b": {
+      "author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
