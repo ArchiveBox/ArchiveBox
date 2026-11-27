@@ -1,0 +1,14 @@
+.github/workflows/provider-replay.yml
+  h_923c208e183a7b 275-278
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "64bab6520fd3433c1f401fb6d5e2d606f56ef463",
+  "prompts": {},
+  "humans": {
+    "h_923c208e183a7b": {
+      "author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
