@@ -1,0 +1,16 @@
+archivebox/tests/test_cli_persona.py
+  h_923c208e183a7b 215,228-229,268
+archivebox/tests/test_snapshot_list_tag_layout.py
+  h_923c208e183a7b 276-278
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "dae4855fa5bee55391e21283bbbc292ce844030a",
+  "prompts": {},
+  "humans": {
+    "h_923c208e183a7b": {
+      "author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
