@@ -116,9 +116,9 @@ def test_binary_request_installs_env_binary_and_recovers_stale_cache(initialized
     assert binary.binprovider == "env"
     assert binary.binproviders == "env"
     assert first_abspath.exists()
-    assert first_abspath == provider_bin_dir / name
-    assert first_abspath.resolve() == Path(host_binary).resolve()
-    assert first_abspath.is_relative_to(initialized_archive / "lib")
+    assert first_abspath == Path(host_binary)
+    assert (provider_bin_dir / name).resolve() == first_abspath.resolve()
+    assert (provider_bin_dir / name).is_symlink()
     assert (initialized_archive / "lib" / "env" / "bin" / name).exists()
     assert (initialized_archive / "machines" / machine_id / "binaries" / name / "index.jsonl").exists()
     assert binary_processes
@@ -141,7 +141,9 @@ def test_binary_request_installs_env_binary_and_recovers_stale_cache(initialized
     assert name in version_stdout
     assert binary.version in version_stdout
 
-    first_abspath.unlink()
+    # Remove only the managed alias, never the host installation now stored
+    # in Binary.abspath. Re-resolution must restore the alias and reuse the row.
+    (provider_bin_dir / name).unlink()
 
     _cmd_result = run_archivebox_cmd(
         ["run", f"--binary-id={first_binary_id}"],
@@ -193,7 +195,9 @@ def test_binary_request_installs_env_binary_and_recovers_stale_cache(initialized
 
     assert relibbed.status == Binary.StatusChoices.INSTALLED
     assert relibbed.version == binary.version
-    assert Path(relibbed.abspath) == changed_provider_bin_dir / name
+    assert Path(relibbed.abspath) == first_abspath
+    assert (changed_provider_bin_dir / name).is_symlink()
+    assert (changed_provider_bin_dir / name).resolve() == first_abspath.resolve()
     assert Path(relibbed.abspath).exists()
     assert Path(relibbed.abspath).resolve() == Path(host_binary).resolve()
 
@@ -277,13 +281,14 @@ def test_missing_binary_request_stays_queued_then_recovers_when_provider_can_res
 
 def test_queued_binary_resolution_coalesces_identical_installation(initialized_archive):
     runtime_env = _runtime_env(initialized_archive)
-    # The cold resolver may return its provider symlink; the warm resolver
-    # returns the underlying executable. Seed both real resolution paths.
+    # Cold and warm resolutions may report an env/bin projection or its
+    # launcher. They must describe one installation in the database.
     for _ in range(2):
         first = _run_real_binary_lifecycle(initialized_archive, name="archivebox", binproviders="env", env=runtime_env)
         assert first.returncode == 0, first.stdout + first.stderr
     with use_archivebox_db(initialized_archive):
-        original = Binary.objects.filter(name="archivebox").latest("created_at")
+        assert Binary.objects.filter(name="archivebox").count() == 1
+        original = Binary.objects.get(name="archivebox")
         identity = (original.abspath, original.version, original.sha256)
         successes = original.num_uses_succeeded
         other_identities = {
@@ -310,6 +315,66 @@ def test_queued_binary_resolution_coalesces_identical_installation(initialized_a
             other = Binary.objects.get(pk=binary_id)
             assert (other.abspath, other.version, other.sha256) == other_identity
         assert Binary.objects.filter(name="archivebox").count() == len(other_identities) + 1
+
+
+def test_hook_cache_preserves_python_virtualenv_path(initialized_archive):
+    from abxpkg.binary_service import BinaryRequestEvent, BinaryService
+    from abx_dl.orchestrator import create_bus
+    from archivebox.services.binary_service import ArchiveBoxBinaryService, project_abxpkg_derived_cache_to_db
+
+    assert sys.prefix != sys.base_prefix
+    lib_dir = initialized_archive / "lib"
+    with use_archivebox_db(initialized_archive):
+        bus = create_bus(name=f"test_binary_venv_{uuid.uuid4().hex[:8]}")
+        ArchiveBoxBinaryService(bus)
+        BinaryService(bus)
+
+        async def resolve():
+            await bus.emit(BinaryRequestEvent(name=sys.executable, binproviders="env", lib_dir=lib_dir, auto_install=False)).now()
+            await bus.wait_until_idle()
+
+        asyncio.run(resolve())
+        name = Path(sys.executable).name
+        binary = Binary.objects.get(name=name)
+        assert binary.abspath == sys.executable
+        project_abxpkg_derived_cache_to_db(lib_dir)
+        binary.refresh_from_db()
+        assert Binary.objects.filter(name=name).count() == 1
+        assert binary.abspath == sys.executable
+        assert (Path(binary.abspath).parent.parent / "pyvenv.cfg").is_file()
+
+
+def test_hook_cache_repairs_legacy_projection_duplicates(initialized_archive):
+    from archivebox.services.binary_service import project_abxpkg_derived_cache_to_db
+
+    result = _run_real_binary_lifecycle(initialized_archive, name="archivebox", binproviders="env", env=_runtime_env(initialized_archive))
+    assert result.returncode == 0, result.stdout + result.stderr
+    with use_archivebox_db(initialized_archive):
+        original = Binary.objects.get(name="archivebox")
+        alias = initialized_archive / "lib" / "env" / "bin" / "archivebox"
+        assert alias.is_symlink()
+        assert alias.resolve() == Path(original.abspath).resolve()
+        # Preserve the two real paths recorded by old releases, including
+        # Process history linked to the alias rather than the launcher row.
+        legacy = Binary.objects.create(
+            machine=original.machine,
+            name=original.name,
+            abspath=str(alias),
+            version=original.version,
+            sha256=original.sha256,
+            status=Binary.StatusChoices.INSTALLED,
+            num_uses_succeeded=2,
+            num_uses_failed=1,
+        )
+        process_ids = list(original.process_set.values_list("id", flat=True))
+        assert process_ids
+        Process.objects.filter(id__in=process_ids).update(binary=legacy)
+        project_abxpkg_derived_cache_to_db(initialized_archive / "lib")
+        repaired = Binary.objects.get(name="archivebox")
+        assert repaired.abspath == original.abspath
+        assert repaired.num_uses_succeeded == original.num_uses_succeeded + 2
+        assert repaired.num_uses_failed == original.num_uses_failed + 1
+        assert Process.objects.filter(id__in=process_ids, binary=repaired, exit_code=0).count() == len(process_ids)
 
 
 def test_hook_resolution_preserves_registered_binary_installations(

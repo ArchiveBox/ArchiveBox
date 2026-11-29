@@ -675,7 +675,13 @@ class Binary(ModelWithHealthStats, ModelWithQueue):
         if not name:
             return None
 
+        from abxpkg.config import resolve_env_projection
+
         abspath = record.get("abspath") or ""
+        if abspath:
+            # Registration must use the same installation path as bus events
+            # and hook cache projection, while preserving virtualenv launchers.
+            abspath = resolve_env_projection(abspath)
         if not abspath and "binproviders" not in record and "overrides" not in record:
             return None
 

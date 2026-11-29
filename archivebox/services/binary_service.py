@@ -13,7 +13,7 @@ from django.db.models import F, Q
 from django.utils import timezone
 
 from abxpkg.binary_service import BinaryEvent, BinaryRequestEvent
-from abxpkg.config import load_derived_cache
+from abxpkg.config import load_derived_cache, resolve_env_projection
 from abxbus import BaseEvent, EventBus
 from abx_dl.services.base import BaseService
 
@@ -112,25 +112,30 @@ class ArchiveBoxBinaryService(BaseService):
     def _save_resolved_binary(binary) -> None:
         from archivebox.machine.models import Binary, Process
 
+        # Strip only abxpkg's env/bin indirection. Resolving every symlink
+        # would discard Python virtualenv identity and argv[0]-based launchers.
+        binary.abspath = resolve_env_projection(binary.abspath)
         # A subprocess cache projection or an earlier request may already have
         # recorded this exact installation while this queue row was unresolved.
         # Coalesce that identity atomically, retaining the claimed queue ID and
         # every Process and health counter. Different paths/versions/hashes are
         # different installations and must retain their historical provenance.
         with transaction.atomic():
-            duplicate = (
+            duplicates = (
                 Binary.objects.select_for_update()
                 .filter(
                     machine_id=binary.machine_id,
                     name=binary.name,
-                    abspath=binary.abspath,
                     version=binary.version,
                     sha256=binary.sha256,
                 )
                 .exclude(pk=binary.pk)
-                .first()
             )
-            if duplicate is not None:
+            for duplicate in duplicates:
+                # Older releases stored both the public projection and its
+                # launcher. Repair those rows without merging other installs.
+                if not duplicate.abspath or resolve_env_projection(duplicate.abspath) != binary.abspath:
+                    continue
                 Process.objects.filter(binary=duplicate).update(binary=binary)
                 Binary.objects.filter(pk=binary.pk).update(
                     num_uses_succeeded=F("num_uses_succeeded") + duplicate.num_uses_succeeded,
@@ -279,7 +284,7 @@ def project_abxpkg_derived_cache_to_db(lib_dir: Path | str | None) -> None:
             abspath = str(record.get("abspath") or "").strip()
             if not binary_name or not abspath:
                 continue
-            binary_path = Path(abspath).expanduser().resolve(strict=False)
+            binary_path = Path(resolve_env_projection(abspath))
             if not binary_path.exists():
                 continue
             provider_name = str(record.get("provider_name") or "")
@@ -300,12 +305,20 @@ def project_abxpkg_derived_cache_to_db(lib_dir: Path | str | None) -> None:
             )
 
     existing = {}
+    duplicate_identities = set()
     for identities in batched(projections, 100):
         condition = Q()
         for name, abspath, version, sha256 in identities:
-            condition |= Q(name=name, abspath=abspath, version=version, sha256=sha256)
+            condition |= Q(name=name, version=version, sha256=sha256)
         for binary in Binary.objects.filter(condition, machine=machine):
-            existing[(binary.name, binary.abspath, binary.version, binary.sha256)] = binary
+            if not binary.abspath:
+                continue
+            identity = (binary.name, resolve_env_projection(binary.abspath), binary.version, binary.sha256)
+            if identity not in projections:
+                continue
+            if identity in existing and existing[identity].pk != binary.pk:
+                duplicate_identities.add(identity)
+            existing[identity] = binary
 
     for identity, (provider_name, resolved_provider_name) in projections.items():
         binary_name, installed_abspath, version, sha256 = identity
@@ -325,17 +338,24 @@ def project_abxpkg_derived_cache_to_db(lib_dir: Path | str | None) -> None:
                 },
             )
         updates = {
+            "abspath": installed_abspath,
             "binproviders": provider_name or resolved_provider_name or binary.binproviders or "env",
             "binprovider": resolved_provider_name or provider_name or binary.binprovider,
             "status": Binary.StatusChoices.INSTALLED,
             "retry_at": None,
         }
-        if all(getattr(binary, key) == value for key, value in updates.items()):
+        # Reconcile legacy aliases even if this particular row is unchanged.
+        # Warm projections still perform only the bounded read above.
+        coalesce = identity in duplicate_identities or binary.abspath != installed_abspath
+        if not coalesce and all(getattr(binary, key) == value for key, value in updates.items()):
             continue
         previous_projection = (binary.status, binary.binprovider)
         for key, value in updates.items():
             setattr(binary, key, value)
-        binary.save(update_fields=[*updates, "modified_at"])
+        if coalesce:
+            ArchiveBoxBinaryService._save_resolved_binary(binary)
+        else:
+            binary.save(update_fields=[*updates, "modified_at"])
         if (binary.status, binary.binprovider) == previous_projection:
             continue
 
