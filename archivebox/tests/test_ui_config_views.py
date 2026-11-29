@@ -94,10 +94,12 @@ def test_binaries_list_view_only_shows_persisted_records(admin_request):
 def test_binaries_page_labels_removed_installation_as_recorded_metadata(admin_client, machine, hermetic_lib_dir):
     from pathlib import Path
 
-    binary = install_real_binary("node", machine=machine)
+    # Remove a real provider-owned installation, not the host Node launcher
+    # now recorded after stripping abxpkg's env/bin projection.
+    binary = install_real_binary("node", machine=machine, binproviders="node")
     binary_path = Path(binary.abspath)
     assert binary_path.is_relative_to(hermetic_lib_dir)
-    assert binary_path.is_symlink()
+    assert binary_path.is_file()
     binary_path.unlink()
     assert not binary_path.exists()
 

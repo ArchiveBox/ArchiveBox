@@ -117,7 +117,13 @@ def test_install_persists_machine_binary_config_and_recovers_stale_path(initiali
     tesseract_binary = next(binary for binary in binaries if binary.name == "tesseract")
     external_tool = Path(tesseract_binary.abspath)
     assert external_tool.is_file()
-    assert external_tool.is_relative_to(initialized_archive / "lib")
+    # The database records the host launcher, while abxpkg owns its alias.
+    # Both paths must identify the same installation without duplicate rows.
+    projected_tool = initialized_archive / "lib" / "env" / "bin" / "tesseract"
+    assert projected_tool.is_symlink()
+    assert projected_tool.resolve() == external_tool.resolve()
+    with use_archivebox_db(initialized_archive):
+        assert Binary.objects.filter(name="tesseract").count() == 1
     machine_event_script = textwrap.dedent(
         f"""
         import asyncio
