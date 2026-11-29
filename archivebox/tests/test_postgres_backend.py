@@ -13,7 +13,6 @@ import json
 import os
 import shlex
 import shutil
-import socket
 import subprocess
 import tempfile
 import uuid
@@ -41,12 +40,6 @@ def _find_pg_bindir() -> Path:
     return candidates[0]
 
 
-def _free_port() -> int:
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
-        sock.bind(("127.0.0.1", 0))
-        return sock.getsockname()[1]
-
-
 PG_TEST_USER = "abxtest"
 
 
@@ -57,7 +50,7 @@ def pg_server():
     workdir = Path(tempfile.mkdtemp(prefix="abx-pg-test-"))
     datadir = workdir / "data"
     logfile = workdir / "server.log"
-    port = _free_port()
+    port = 5432
 
     # postgres refuses to run as root; when the suite runs as root (e.g. in a
     # dev container), run the server as the system postgres user instead.
@@ -76,12 +69,16 @@ def pg_server():
     result = pg_cmd([str(bindir / "initdb"), "-D", str(datadir), "-E", "UTF8", "-A", "trust", "-U", PG_TEST_USER])
     assert result.returncode == 0, f"initdb failed: {result.stderr}"
 
-    server_opts = f"-p {port} -k {workdir} -c listen_addresses=127.0.0.1 -c fsync=off -c synchronous_commit=off"
+    # Each xdist worker has a private socket directory, so clusters do not
+    # compete for a TCP port while initdb runs.
+    server_opts = shlex.join(
+        ["-p", str(port), "-k", str(workdir), "-c", "listen_addresses=", "-c", "fsync=off", "-c", "synchronous_commit=off"],
+    )
     result = pg_cmd([str(bindir / "pg_ctl"), "-D", str(datadir), "-l", str(logfile), "-o", server_opts, "-w", "start"])
     assert result.returncode == 0, f"pg_ctl start failed: {result.stderr}\n{logfile.read_text() if logfile.exists() else ''}"
 
     try:
-        yield {"host": "127.0.0.1", "port": port, "user": PG_TEST_USER}
+        yield {"host": str(workdir), "port": port, "user": PG_TEST_USER}
     finally:
         pg_cmd([str(bindir / "pg_ctl"), "-D", str(datadir), "-m", "immediate", "stop"])
         shutil.rmtree(workdir, ignore_errors=True)
