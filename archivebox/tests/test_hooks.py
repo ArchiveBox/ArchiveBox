@@ -459,8 +459,10 @@ class TestDependencyRecordOutput:
 
     @pytest.mark.django_db(transaction=True)
     def test_binary_cli_emits_resolved_dependency_record(self, initialized_archive, hermetic_lib_dir):
-        install_real_binary("wget", binproviders="env,apt,brew")
+        binary = install_real_binary("wget", binproviders="env,apt,brew")
         wget_path = resolve_abxpkg_binary_env(hermetic_lib_dir, deps_from=WGET_CONFIG)["WGET_BINARY"]
+        assert Path(wget_path).is_symlink()
+        assert Path(wget_path).samefile(binary.abspath)
         version = subprocess.run([wget_path, "--version"], capture_output=True, text=True, check=True).stdout.split()[2]
         from archivebox.tests.conftest import parse_jsonl_output, run_archivebox_cmd
 
@@ -475,8 +477,19 @@ class TestDependencyRecordOutput:
         data = parse_jsonl_output(result.stdout)[0]
         assert data["type"] == "Binary"
         assert data["name"] == "wget"
-        assert data["abspath"] == wget_path
+        assert data["abspath"] == binary.abspath
         assert data["version"] == version
+
+        # Registering the launcher after its env/bin alias must reuse the
+        # same record, so CLI imports cannot recreate the duplicate identity.
+        repeated = run_archivebox_cmd(
+            ["binary", "create", "--name=wget", f"--abspath={binary.abspath}", f"--version={version}"],
+            cwd=initialized_archive,
+            default_cli_env=True,
+            disable_extractors=True,
+        )
+        assert repeated.returncode == 0, repeated.stderr
+        assert parse_jsonl_output(repeated.stdout)[0]["id"] == data["id"]
 
         list_result = run_archivebox_cmd(
             ["binary", "list", "--name=wget"],
@@ -486,7 +499,7 @@ class TestDependencyRecordOutput:
         )
         assert list_result.returncode == 0, list_result.stderr
         listed = parse_jsonl_output(list_result.stdout)
-        assert any(record["id"] == data["id"] and record["abspath"] == wget_path for record in listed)
+        assert [record["abspath"] for record in listed if record["id"] == data["id"]] == [binary.abspath]
 
 
 class TestSnapshotHookOutput:
