@@ -1,0 +1,51 @@
+bin/live/build-release.sh
+  s_b962559c075efd::t_bd4ec37c9b1f03 1-34
+bin/live/archivebox-live-update.service
+  s_b962559c075efd::t_bd4ec37c9b1f03 1-9
+bin/live/build-image.sh
+  s_b962559c075efd::t_640ec079be4042 11-15
+bin/live/archivebox-live-update.timer
+  s_b962559c075efd::t_bd4ec37c9b1f03 1-9
+bin/live/profile-startup.mjs
+  s_b962559c075efd::t_640ec079be4042 1-43
+bin/live/update-image.sh
+  s_b962559c075efd::t_1087b6259aea31 38-51
+  s_b962559c075efd::t_bd4ec37c9b1f03 1-37,52-80
+bin/live/Dockerfile.runtime
+  s_b962559c075efd::t_640ec079be4042 3-5
+.github/workflows/release.yml
+  s_b962559c075efd::t_5765c56929215b 258-259,499,534-545
+  s_b962559c075efd::t_1b6ad062e2eac5 546-548
+  s_d49f6a1e470656::t_106d42d327a215 549
+.github/workflows/release-live.yml
+  s_b962559c075efd::t_bd4ec37c9b1f03 18,65-69
+  s_b962559c075efd::t_1b6ad062e2eac5 1-17,19-64,70-75
+bin/live/package-lock.json
+  s_b962559c075efd::t_91661d81a864c3 2,9-40
+bin/live/package.json
+  s_b962559c075efd::t_04615933d07c56 9-11
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "9736f11881b024b6c62f502b7ef10cbc69f78f40",
+  "prompts": {},
+  "sessions": {
+    "s_b962559c075efd": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a21c19-a074-7270-a5c2-4e87369af601",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    },
+    "s_d49f6a1e470656": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a22b26-a38f-7033-8011-94b00e87fe19",
+        "model": "gpt-6-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
