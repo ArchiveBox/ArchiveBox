@@ -13,6 +13,8 @@ from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 from django.db import connection
+from django.conf import settings
+from django.test import override_settings
 
 from archivebox.core.sqlite_backend.base import DatabaseWrapper, close_idle_connections
 
@@ -74,8 +76,10 @@ def test_closed_connection_is_reused_by_next_request_thread(db_path):
     assert pragma_rows == [(1,)]
 
 
-def test_concurrent_request_bursts_reuse_initialized_connections(db_path):
+@pytest.mark.parametrize("minimum_free", [0, 2**60])
+def test_concurrent_request_bursts_reuse_initialized_connections(db_path, minimum_free):
     _request(db_path, "CREATE TABLE item (name TEXT)", "INSERT INTO item VALUES ('saved')")
+    statements = []
 
     def burst():
         barrier = threading.Barrier(8)
@@ -91,6 +95,7 @@ def test_concurrent_request_bursts_reuse_initialized_connections(db_path):
                     cursor.execute("PRAGMA cache_size")
                     assert cursor.fetchone() == (-8192,)
                 raw = db.connection
+                raw.set_trace_callback(statements.append)
                 # Every request owns its own live connection before any can
                 # return it. A second real burst must reuse all eight handles.
                 barrier.wait(timeout=10)
@@ -105,9 +110,14 @@ def test_concurrent_request_bursts_reuse_initialized_connections(db_path):
         assert len(handles) == 8
         return handles
 
-    assert burst() == burst()
+    with override_settings(CONFIG=settings.CONFIG.model_copy(update={"MEMORY_MIN_FREE": minimum_free})):
+        assert burst() == burst()
+    # Repeated real request bursts must retain their read caches while RAM is
+    # available, and release idle pages when the collection's reserve is unmet.
+    assert ("PRAGMA shrink_memory" in statements) == bool(minimum_free)
 
 
+@override_settings(CONFIG=settings.CONFIG.model_copy(update={"MEMORY_MIN_FREE": 2**60}))
 def test_pool_drain_during_page_cache_release_closes_removed_connection(db_path):
     first = DatabaseWrapper({**connection.settings_dict, "NAME": str(db_path)}, alias="sqlite-reuse-test")
     with first.cursor() as cursor:

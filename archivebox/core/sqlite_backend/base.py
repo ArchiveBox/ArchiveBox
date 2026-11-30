@@ -172,8 +172,8 @@ class SQLiteCursorWrapper(DjangoSQLiteCursorWrapper):
 # exclusively (Django already opens SQLite with check_same_thread=False).
 _IDLE_CONNECTIONS: dict[tuple, list[tuple[tuple[int, int], sqlite3.Connection]]] = {}
 _IDLE_CONNECTIONS_LOCK = threading.Lock()
-# Keep one populated page cache (128 MiB with the default cache_size), while
-# retaining initialization on a bounded number of handles after a burst.
+# Retain a bounded number of handles after a burst. Their page caches avoid
+# repeated reads and filesystem decompression; release idle pages under pressure.
 # Active requests can still open independent connections.
 _MAX_IDLE_CONNECTIONS = 8
 
@@ -253,6 +253,21 @@ class DatabaseWrapper(DjangoSQLiteDatabaseWrapper):
             except sqlite3.Error:
                 reusable = False
             if reusable:
+                from django.conf import settings
+                from archivebox.workers.resource_admission import resource_admission
+
+                # Shrinking every returning connection makes concurrent HTTP
+                # requests repeatedly reread the same SQLite pages. Keep those
+                # already-resident pages when host/cgroup RAM has headroom beyond
+                # the capture reserve. Swap cannot make a hot read cache useful.
+                keep_pages = (
+                    resource_admission.memory_headroom(
+                        minimum_free=settings.CONFIG.MEMORY_MIN_FREE,
+                        include_swap=False,
+                        respect_high=True,
+                    )
+                    >= 128 * 1024 * 1024
+                )
                 previous = None
                 with _IDLE_CONNECTIONS_LOCK:
                     pool = _IDLE_CONNECTIONS.setdefault(key, [])
@@ -260,7 +275,7 @@ class DatabaseWrapper(DjangoSQLiteDatabaseWrapper):
                         # Checkout pops the last entry. Keep the most recently
                         # used page cache there so sequential requests retain
                         # their existing cache, even after a concurrent burst.
-                        previous = pool.pop() if pool else None
+                        previous = pool.pop() if pool and not keep_pages else None
                         pool.append((identity, conn))
                     else:
                         reusable = False
