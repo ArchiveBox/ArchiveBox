@@ -1,0 +1,20 @@
+bin/live/update-image.sh
+  s_b962559c075efd::t_c6e8681e9d9662 20
+  s_b962559c075efd::t_82a8b457bad3b8 21
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "541aa3024e8a783718da5ef0ab01a2e1d9c125d6",
+  "prompts": {},
+  "sessions": {
+    "s_b962559c075efd": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a21c19-a074-7270-a5c2-4e87369af601",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
