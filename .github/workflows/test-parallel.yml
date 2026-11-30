@@ -161,9 +161,6 @@ jobs:
 
     strategy:
       fail-fast: false
-      # Every job installs through the same proxy. Unbounded simultaneous
-      # installs saturate its event loop and time out even cached downloads.
-      max-parallel: 20
       matrix:
         test: ${{ fromJson(needs.discover-tests.outputs.tests) }}
 
