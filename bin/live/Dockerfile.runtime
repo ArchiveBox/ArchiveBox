@@ -1,6 +1,8 @@
 FROM caddy:2.10.0 AS caddy
 FROM node:24-bookworm-slim
-RUN apt-get update && apt-get install -y --no-install-recommends qemu-system-x86 && rm -rf /var/lib/apt/lists/*
+ARG TARGETARCH
+RUN case "$TARGETARCH" in arm64) qemu=qemu-system-arm;; *) qemu=qemu-system-x86;; esac \
+    && apt-get update && apt-get install -y --no-install-recommends "$qemu" && rm -rf /var/lib/apt/lists/*
 COPY --from=caddy /usr/bin/caddy /usr/bin/caddy
 # The upstream executable carries a low-port capability. Use an unprivileged port.
 RUN cat /usr/bin/caddy > /usr/local/bin/caddy && chmod 755 /usr/local/bin/caddy && rm /usr/bin/caddy

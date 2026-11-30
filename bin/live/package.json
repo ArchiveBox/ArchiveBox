@@ -6,5 +6,8 @@
 	},
 	"dependencies": {
 		"ws": "8.23.0"
+	},
+	"devDependencies": {
+		"playwright": "1.65.1"
 	}
 }

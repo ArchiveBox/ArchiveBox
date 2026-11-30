@@ -1,0 +1,9 @@
+[Unit]
+Description=Update ArchiveBox Live after archivebox:dev is published
+After=docker.service network-online.target
+Requires=docker.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/opt/archivebox.live/update-image.sh /opt/archivebox.live

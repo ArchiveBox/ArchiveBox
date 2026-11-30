@@ -8,7 +8,11 @@ build_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 
 # Unkernel needs its own Debian kernel image. Use the application release from
 # the Docker tag's arm64 manifest, while preserving the guest's Unkernel init.
-manifest=$(docker buildx imagetools inspect "$source_image" --raw | jq -er '.manifests[] | select(.platform.os == "linux" and .platform.architecture == "arm64") | .digest')
+manifest=${ARCHIVEBOX_DEV_DIGEST:-}
+if [[ -z "$manifest" ]]; then
+	manifest=$(docker buildx imagetools inspect "$source_image" --raw | jq -er '.manifests[] | select(.platform.os == "linux" and .platform.architecture == "arm64") | .digest')
+fi
+[[ "$manifest" =~ ^sha256:[0-9a-f]{64}$ ]]
 labels=$(docker buildx imagetools inspect "${source_image%:*}@$manifest" --format '{{json .Image.Config.Labels}}')
 version=$(jq -er '."org.opencontainers.image.version"' <<< "$labels")
 printf 'Building ArchiveBox %s from %s@%s\n' "$version" "$source_image" "$manifest"
