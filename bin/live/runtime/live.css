@@ -9,7 +9,7 @@ p{margin:0;color:var(--muted)}
 .startup-status{display:flex;align-items:baseline;justify-content:space-between;gap:12px}
 .startup-status span{flex:none;color:var(--muted);font-size:.8rem;font-variant-numeric:tabular-nums}
 .progress-label{display:flex;justify-content:space-between;margin-top:24px;color:var(--muted);font-size:.8rem}
-.progress-label output{font-variant-numeric:tabular-nums;font-weight:600}
+.progress-label span{font-variant-numeric:tabular-nums;font-weight:600}
 progress{display:block;width:100%;height:9px;margin:7px 0 18px;accent-color:var(--accent)}
 dl{display:flex;justify-content:space-between;gap:14px;margin:0;font-variant-numeric:tabular-nums}
 dt{color:var(--muted);font-size:.75rem}
