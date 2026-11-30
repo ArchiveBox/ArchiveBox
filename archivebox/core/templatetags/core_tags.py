@@ -102,8 +102,11 @@ _FOLDER_EMOJI = regex.compile(r"\p{Extended_Pictographic}|\p{Regional_Indicator}
 @register.simple_tag
 def folder_display_name(name: str) -> tuple[str, str]:
     """Split a leading emoji grapheme for the folder tree's initial HTML."""
-    first = _INITIAL_GRAPHEME.match(name)
-    if first and _FOLDER_EMOJI.search(first[0]):
+    # These matches inspect one grapheme. Releasing the GIL for each tiny
+    # match makes concurrent page renders wait to reacquire it twice per
+    # folder, spending far more time handing off threads than matching text.
+    first = _INITIAL_GRAPHEME.match(name, concurrent=False)
+    if first and _FOLDER_EMOJI.search(first[0], concurrent=False):
         return first[0], name[first.end() :].lstrip()
     return "", name
 

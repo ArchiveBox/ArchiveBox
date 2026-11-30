@@ -381,7 +381,11 @@ class ServerConfig(BaseConfigSet):
         "danger-onedomain-fullreplay",
     )
 
-    SECRET_KEY: str = Field(default_factory=lambda: "".join(secrets.choice("abcdefghijklmnopqrstuvwxyz0123456789_") for _ in range(50)))
+    # Source config is validated on request paths before the persisted key is
+    # applied. Draw randomness once rather than releasing/reacquiring the GIL
+    # for each character of an unused default. Fifty URL-safe characters retain
+    # 300 random bits, and explicit/persisted keys still bypass this factory.
+    SECRET_KEY: str = Field(default_factory=lambda: secrets.token_urlsafe(38)[:50])
     BIND_ADDR: str = Field(default="127.0.0.1:5797")
     BASE_URL: str = Field(default="")
     ALLOWED_HOSTS: str = Field(default="*")

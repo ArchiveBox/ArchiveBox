@@ -11,6 +11,30 @@ def test_sonic_dir_is_allowed_inside_data_dir():
     assert "sonic" in CONSTANTS.ALLOWED_IN_DATA_DIR
 
 
+def test_default_secret_uses_one_random_read_and_preserves_explicit_keys():
+    import sys
+
+    from archivebox.config.common import ArchiveBoxConfig
+
+    reads = []
+
+    def profile(frame, event, function):
+        if event == "c_call" and function is os.urandom:
+            reads.append(function)
+
+    previous = sys.getprofile()
+    try:
+        sys.setprofile(profile)
+        first = ArchiveBoxConfig().SECRET_KEY
+    finally:
+        sys.setprofile(previous)
+    assert len(reads) == 1
+    assert len(first) == 50
+    assert first.isascii()
+    assert first != ArchiveBoxConfig().SECRET_KEY
+    assert ArchiveBoxConfig(SECRET_KEY=first).SECRET_KEY == first
+
+
 def test_distributed_sonic_config_uses_canonical_password():
     import tomllib
 
