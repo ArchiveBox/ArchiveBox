@@ -1,0 +1,30 @@
+bin/live/build-release.sh
+  s_b962559c075efd::t_3aa462de2fceb8 35-36
+bin/live/default-plugins
+  s_b962559c075efd::t_b40fdf744d1b70 1
+bin/live/update-image.sh
+  s_b962559c075efd::t_3aa462de2fceb8 67-69,82-84
+bin/live/runtime/setup.sh
+  s_b962559c075efd::t_0c44b8378b42b2 56-57
+  s_b962559c075efd::t_b40fdf744d1b70 22-26,53-55,58
+bin/live/Dockerfile
+  s_b962559c075efd::t_b40fdf744d1b70 10
+bin/live/provision-image.sh
+  s_b962559c075efd::t_b40fdf744d1b70 8,31-34,39-41
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "0805afbc555fbe1314c0fc847ef132a860e6cc3b",
+  "prompts": {},
+  "sessions": {
+    "s_b962559c075efd": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a21c19-a074-7270-a5c2-4e87369af601",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
