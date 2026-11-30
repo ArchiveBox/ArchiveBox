@@ -1,6 +1,6 @@
 // Reuse Vetro's framing, flow control and connection limits for the browser's
 // private VM link. The only destination is this VM's ArchiveBox HTTP port.
-const runtime = 'https://android.archivebox.io/live/vetro/v0.4.0-archivebox/relay/src/';
+const runtime = 'https://android.archivebox.io/live/vetro/v0.5.0-archivebox/relay/src/';
 
 export async function connectAndroid(vm, port) {
 	const [{ Lane }, { Ledger }] = await Promise.all([

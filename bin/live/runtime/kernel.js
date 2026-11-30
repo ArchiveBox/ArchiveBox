@@ -7,7 +7,7 @@ let androidPort;
 let android = false;
 async function attachAndroid() {
   if (!ready || !androidPort || !android) return;
-  const { connectAndroid } = await import('./relay.js?v=1');
+  const { connectAndroid } = await import('./relay.js?v=2');
   await connectAndroid(vm, androidPort);
   postMessage({androidReady:true});
 }
