@@ -436,11 +436,13 @@ if (CONFIG.SERVER_SECURITY_MODE == "auto" or CONFIG.USES_SUBDOMAIN_ROUTING) and 
     ALLOWED_HOSTS.append("*")
 CSRF_TRUSTED_ORIGINS = list({origin.strip() for origin in CONFIG.CSRF_TRUSTED_ORIGINS.split(",") if origin.strip()})
 
-admin_base_url = normalize_base_url(get_admin_base_url())
+# Django's startup settings are computed from one config snapshot so the
+# derived origins agree with ALLOWED_HOSTS and the configured routing mode.
+admin_base_url = normalize_base_url(get_admin_base_url(config=CONFIG))
 if admin_base_url and admin_base_url not in CSRF_TRUSTED_ORIGINS:
     CSRF_TRUSTED_ORIGINS.append(admin_base_url)
 
-api_base_url = normalize_base_url(get_api_base_url())
+api_base_url = normalize_base_url(get_api_base_url(config=CONFIG))
 if api_base_url and api_base_url not in CSRF_TRUSTED_ORIGINS:
     CSRF_TRUSTED_ORIGINS.append(api_base_url)
 

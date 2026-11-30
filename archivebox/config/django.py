@@ -118,8 +118,9 @@ def setup_django(check_db=False) -> None:
         with open(error_log, "a", encoding="utf-8") as f:
             command = " ".join(sys.argv)
             ts = datetime.now(UTC).strftime("%Y-%m-%d__%H:%M:%S")
-            config = get_config()
-            f.write(f"\n> {command}; TS={ts} VERSION={CONSTANTS.VERSION} IN_DOCKER={config.IN_DOCKER} IS_TTY={config.IS_TTY}\n")
+            # Process flags already came from the bootstrap config. Opening
+            # Django's app registry does not make Machine overrides apply here.
+            f.write(f"\n> {command}; TS={ts} VERSION={CONSTANTS.VERSION} IN_DOCKER={CONFIG.IN_DOCKER} IS_TTY={CONFIG.IS_TTY}\n")
 
         if check_db:
             # make sure the data dir is owned by a non-root user
