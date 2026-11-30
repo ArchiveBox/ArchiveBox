@@ -89,16 +89,16 @@ jobs:
           - lane: iwork
             plugins: iwork
     steps:
-      - name: Set up Squid
+      - name: Set up archivebox-proxy
         if: >-
           github.repository == 'ArchiveBox/ArchiveBox' && github.ref == 'refs/heads/dev' &&
           (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
-        uses: ArchiveBox/monorepo/.github/actions/setup-squid@b746b7d9493da4e480fa2e94e358f1d3b8454fa3
+        uses: ArchiveBox/monorepo/.github/actions/setup-archivebox-proxy@bd8f086f6af050791db1daa10689ac5dd2528ce2
         with:
-          proxy: ${{ vars.SQUID_TAILNET_URL }}
-          ca: ${{ vars.SQUID_CA }}
-          tailscale-client-id: ${{ vars.SQUID_TAILSCALE_CLIENT_ID_DEV }}
-          tailscale-audience: ${{ vars.SQUID_TAILSCALE_AUDIENCE_DEV }}
+          proxy: ${{ vars.ARCHIVEBOX_PROXY_TAILNET_URL }}
+          ca: ${{ vars.ARCHIVEBOX_PROXY_CA }}
+          tailscale-client-id: ${{ vars.ARCHIVEBOX_PROXY_TAILSCALE_CLIENT_ID_DEV }}
+          tailscale-audience: ${{ vars.ARCHIVEBOX_PROXY_TAILSCALE_AUDIENCE_DEV }}
           browser: 'true'
 
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -366,22 +366,22 @@ jobs:
           echo 'CHROME_ARGS_EXTRA=["--use-gl=angle","--use-angle=swiftshader-webgl","--enable-unsafe-swiftshader"]' >> "$GITHUB_ENV"
 
       # The protected environment uses a different OIDC subject than public CI.
-      - name: Require the protected Squid workload identity
+      - name: Require the protected archivebox-proxy workload identity
         if: >-
           github.repository == 'ArchiveBox/ArchiveBox' &&
-          (vars.SQUID_TAILSCALE_CLIENT_ID_PROVIDER_CAPTURE == '' || vars.SQUID_TAILSCALE_AUDIENCE_PROVIDER_CAPTURE == '')
+          (vars.ARCHIVEBOX_PROXY_TAILSCALE_CLIENT_ID_PROVIDER_CAPTURE == '' || vars.ARCHIVEBOX_PROXY_TAILSCALE_AUDIENCE_PROVIDER_CAPTURE == '')
         run: |
-          echo "::error title=Missing protected Squid workload identity::Configure the client ID and audience in provider-capture."
+          echo "::error title=Missing protected archivebox-proxy workload identity::Configure the client ID and audience in provider-capture."
           exit 1
 
-      - name: Set up Squid
+      - name: Set up archivebox-proxy
         if: github.repository == 'ArchiveBox/ArchiveBox'
-        uses: ArchiveBox/monorepo/.github/actions/setup-squid@b746b7d9493da4e480fa2e94e358f1d3b8454fa3
+        uses: ArchiveBox/monorepo/.github/actions/setup-archivebox-proxy@bd8f086f6af050791db1daa10689ac5dd2528ce2
         with:
-          proxy: ${{ vars.SQUID_TAILNET_URL }}
-          ca: ${{ vars.SQUID_CA }}
-          tailscale-client-id: ${{ vars.SQUID_TAILSCALE_CLIENT_ID_PROVIDER_CAPTURE }}
-          tailscale-audience: ${{ vars.SQUID_TAILSCALE_AUDIENCE_PROVIDER_CAPTURE }}
+          proxy: ${{ vars.ARCHIVEBOX_PROXY_TAILNET_URL }}
+          ca: ${{ vars.ARCHIVEBOX_PROXY_CA }}
+          tailscale-client-id: ${{ vars.ARCHIVEBOX_PROXY_TAILSCALE_CLIENT_ID_PROVIDER_CAPTURE }}
+          tailscale-audience: ${{ vars.ARCHIVEBOX_PROXY_TAILSCALE_AUDIENCE_PROVIDER_CAPTURE }}
           browser: 'true'
 
       - name: Prepare authorized provider persona and browser display
