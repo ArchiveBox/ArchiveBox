@@ -1,0 +1,34 @@
+bin/live/Caddyfile
+  s_1cccbdc93e7585::t_978ac8cbc9632f 12
+bin/live/runtime/live.js
+  s_1cccbdc93e7585::t_978ac8cbc9632f 18-19,85-91,98,106
+bin/live/runtime/kernel.js
+  s_1cccbdc93e7585::t_978ac8cbc9632f 6-13,123,126-129,131-133,135,157-158
+  s_25bbf99cbfa12e::t_b9de397367c60f 130
+bin/live/runtime/relay.js
+  s_25bbf99cbfa12e::t_ab8ce13c52bda9 1-39
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "92c784cf8a53a3ca97bb8f840f5538b03c52b23f",
+  "prompts": {},
+  "sessions": {
+    "s_1cccbdc93e7585": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a22c67-b0ab-77c1-addc-8c01d1cdde40",
+        "model": "gpt-6-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    },
+    "s_25bbf99cbfa12e": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a22c2e-5863-7c42-a71c-810d2dcdf7c0",
+        "model": "gpt-6-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
