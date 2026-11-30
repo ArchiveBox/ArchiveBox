@@ -11,7 +11,7 @@ class ReplayAdmission:
     Keep the slot through body delivery and cleanup: reads can stay blocked on
     archive storage even after headers have gone out or the client disconnects.
     Each Uvicorn worker runs on one event loop, so check and reserve before any
-    await. Admin and health requests bypass early shedding, not the hard limit.
+    await. All uncached requests share the measured resource budget.
     """
 
     def __init__(self, application, max_active=None):
@@ -34,16 +34,10 @@ class ReplayAdmission:
         # work. Slow archive reads must not prevent the UI loading its CSS/JS.
         if await self.application.send_cached(scope, send):
             return
-        priority = scope["path"].startswith("/admin/") or (scope["path"] == "/health/" and scope["method"] in {"GET", "HEAD"})
-        soft_limit = self.max_active // 2
-        # Slow storage must not create hundreds of request threads. Shed public
-        # work gradually above half the resource budget; admin/login and health
-        # only face the hard ceiling. This gives priority without reserving a
-        # fixed share or adding session queries. Django still authenticates.
-        overloaded = self.active >= self.max_active or (
-            not priority and self.active > soft_limit and random.random() < (self.active - soft_limit) / (self.max_active - soft_limit)
-        )
-        if overloaded:
+        # The measured budget already reserves memory and reduces concurrency
+        # under CPU/IO pressure. Rejecting randomly below it wastes available
+        # capacity and makes ordinary short bursts fail even with free slots.
+        if self.active >= self.max_active:
             body = b"Server is under high load. Please try again shortly.\n"
             headers = [
                 (b"content-type", b"text/plain; charset=utf-8"),

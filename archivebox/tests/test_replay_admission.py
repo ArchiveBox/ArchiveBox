@@ -11,6 +11,32 @@ from archivebox.tests.test_replay_phase_timing import exchange, replay_scope
 pytestmark = pytest.mark.django_db(transaction=True)
 
 
+def test_replay_uses_every_available_request_slot(snapshot):
+    scope = replay_scope(snapshot)
+
+    async def run():
+        app = ReplayAdmission(ASGIHandler(), max_active=5)
+        occupied = [ApplicationCommunicator(app, scope) for _ in range(4)]
+        try:
+            for client in occupied:
+                assert not client.future.done()
+                await asyncio.sleep(0)
+            assert app.active == 4
+            # Hold real requests awaiting their bodies, then repeatedly use the
+            # remaining slot. A capacity budget must not randomly reject work
+            # while that slot is free, regardless of the replay URL's host.
+            for _ in range(32):
+                response = await exchange(app, scope)
+                assert response[0]["status"] == 200
+                assert app.active == 4
+        finally:
+            for client in occupied:
+                await client.send_input({"type": "http.disconnect"})
+            await asyncio.gather(*(client.wait(timeout=5) for client in occupied))
+
+    asyncio.run(run())
+
+
 def test_cached_public_assets_remain_available_during_slow_replay(snapshot):
     scope = replay_scope(snapshot)
     asset_path = static("admin.css")
