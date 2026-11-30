@@ -4,8 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>ArchiveBox Live</title>
-  <link rel="stylesheet" href="./live.css">
-  <script type="module" src="./live.js"></script>
+  <link rel="stylesheet" href="./live.css?v=0.9.78rc706">
+  <script type="module" src="./live.js?v=0.9.78rc706"></script>
 </head>
 <body>
   <main id="loading">
@@ -13,7 +13,11 @@
       <img src="./icon.png" alt="" width="48" height="48">
       <h1 id="title">ArchiveBox Live</h1>
       <p id="status" role="status">Preparing the virtual machine…</p>
-      <progress id="progress" max="1" aria-label="ArchiveBox startup"></progress>
+      <div class="progress-label">
+        <label for="progress">Startup download</label>
+        <output id="percent" for="progress">0%</output>
+      </div>
+      <progress id="progress" max="1" value="0"></progress>
       <dl>
         <div><dt>Downloaded</dt><dd id="downloaded">0 MiB</dd></div>
         <div><dt>Download speed</dt><dd id="speed">—</dd></div>

@@ -4,6 +4,7 @@ COPY --from=distro debian-18e863fd85a63b26f.erofs /debian.erofs
 RUN fsck.erofs --extract=/debian /debian.erofs
 
 FROM scratch AS guest
+ARG ARCHIVEBOX_VERSION
 COPY --from=erofs /debian /
 COPY image-env.sh /opt/archivebox/env.sh
 COPY provision-image.sh /tmp/provision-image.sh

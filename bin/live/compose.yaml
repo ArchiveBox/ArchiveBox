@@ -8,6 +8,7 @@ services:
     environment:
       ARCHIVEBOX_ORIGIN: https://live.archivebox.io
     volumes:
+      - ./runtime:/srv/runtime:ro
       - ./artifacts:/srv/runtime/artifacts:ro
     read_only: true
     tmpfs:

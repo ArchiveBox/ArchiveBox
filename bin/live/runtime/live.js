@@ -1,6 +1,7 @@
 const loading = document.getElementById('loading');
 const status = document.getElementById('status');
 const progress = document.getElementById('progress');
+const percent = document.getElementById('percent');
 const downloaded = document.getElementById('downloaded');
 const speed = document.getElementById('speed');
 const eta = document.getElementById('eta');
@@ -11,6 +12,13 @@ const previousStartup = Number(localStorage.getItem('archivebox-live-startup'));
 // A cold start of this image took 99 seconds on the reference Chrome run.
 const expectedStartup = previousStartup > 0 ? previousStartup : 99_000;
 let attemptedLogin = false;
+
+function runtimeAsset(path) {
+	const url = new URL(path, import.meta.url);
+	// The CDN can still have the old worker after an HTML deploy.
+	url.search = new URL(import.meta.url).search;
+	return url;
+}
 
 function showAdmin() {
 	let loginPage;
@@ -40,9 +48,9 @@ function showAdmin() {
 }
 
 async function start() {
-	await navigator.serviceWorker.register('./sw.js', { scope: '/' });
+	await navigator.serviceWorker.register(runtimeAsset('./sw.js'), { scope: '/', updateViaCache: 'none' });
 	await navigator.serviceWorker.ready;
-	const worker = new Worker('./kernel.js', { type: 'module', name: 'unkernel' });
+	const worker = new Worker(runtimeAsset('./kernel.js'), { type: 'module', name: 'unkernel' });
 	worker.addEventListener('error', event => failed(event.message));
 	navigator.serviceWorker.addEventListener('message', ({ source, data, ports }) => {
 		if (source === navigator.serviceWorker.controller && data?.type === 'archivebox-request') {
@@ -58,8 +66,10 @@ async function start() {
 			const left = data.total > data.loaded && data.speed > 0 ? (data.total - data.loaded) / data.speed * 1000 : 0;
 			const remaining = Math.max(left, expectedStartup - (performance.now() - started));
 			eta.textContent = remaining > 0 ? `~${Math.ceil(remaining / 1000)} s` : '—';
-			if (data.total > data.loaded) progress.value = data.loaded / data.total;
-			else progress.removeAttribute('value');
+			if (data.total) {
+				progress.value = data.loaded / data.total;
+				percent.value = `${Math.floor(progress.value * 100)}%`;
+			}
 		}
 		if (data.ready) showAdmin();
 	});
