@@ -1,7 +1,7 @@
 :root{color-scheme:light;--background:#f8f5f7;--foreground:#231b25;--muted:#625a65;--accent:#9b2854;--border:#e4d9e0}
 *{box-sizing:border-box}
 html,body{margin:0;min-height:100%;background:var(--background);color:var(--foreground);font:16px system-ui,sans-serif}
-main{display:grid;min-height:100dvh;place-items:center;padding:24px}
+main{display:grid;min-height:100dvh;place-items:center;align-content:center;gap:12px;padding:24px}
 section{width:min(100%,460px);padding:32px;border:1px solid var(--border);border-radius:18px;background:#fff;box-shadow:0 10px 36px #28142112}
 img{display:block;border-radius:9px;background:var(--accent)}
 h1{margin:14px 0 7px;font-size:clamp(24px,5vw,30px);letter-spacing:-.03em}
@@ -9,12 +9,14 @@ p{margin:0;color:var(--muted)}
 .startup-status{display:flex;align-items:baseline;justify-content:space-between;gap:12px}
 .startup-status span{flex:none;color:var(--muted);font-size:.8rem;font-variant-numeric:tabular-nums}
 .progress-label{display:flex;justify-content:space-between;margin-top:24px;color:var(--muted);font-size:.8rem}
-.progress-label output{font-variant-numeric:tabular-nums;font-weight:600}
+.progress-label span{font-variant-numeric:tabular-nums;font-weight:600}
 progress{display:block;width:100%;height:9px;margin:7px 0 18px;accent-color:var(--accent)}
 dl{display:flex;justify-content:space-between;gap:14px;margin:0;font-variant-numeric:tabular-nums}
 dt{color:var(--muted);font-size:.75rem}
 dd{margin:5px 0 0;font-size:.9rem;font-weight:600}
-a{display:inline-block;margin-top:18px;color:var(--accent);font-weight:600}
+section a{display:inline-block;margin-top:18px;color:var(--accent);font-weight:600}
+.attribution{font-size:.75rem;text-align:center}
+.attribution a{color:inherit;text-underline-offset:.15em}
 iframe{position:fixed;inset:0;width:100%;height:100%;border:0;background:#fff}
 [hidden]{display:none}
 @media(max-width:390px){section{padding:22px}dl{gap:8px}}

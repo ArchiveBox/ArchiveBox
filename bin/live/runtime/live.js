@@ -2,6 +2,7 @@ const loading = document.getElementById('loading');
 const status = document.getElementById('status');
 const elapsed = document.getElementById('elapsed');
 const progress = document.getElementById('progress');
+const progressLabel = document.getElementById('progress-label');
 const percent = document.getElementById('percent');
 const downloaded = document.getElementById('downloaded');
 const speed = document.getElementById('speed');
@@ -12,9 +13,28 @@ const launcher = new URL(location.href);
 let startedAt = Date.now();
 let statusAt = startedAt;
 let downloadETA = 0;
+let downloadProgress;
 const previousStartup = Number(localStorage.getItem('archivebox-live-startup'));
 // A cold start of this image took 99 seconds on the reference Chrome run.
 const expectedStartup = previousStartup > 0 ? previousStartup : 99_000;
+// Cold Chrome runs spent different amounts of time loading the CLI, starting
+// workers, and rendering the first admin page. Estimate each step separately.
+const stepSeconds = new Map([
+	['Preparing the virtual machine…', 5],
+	['Downloading the virtual machine…', 10],
+	['Compiling the Linux kernel…', 5],
+	['Starting the virtual machine…', 5],
+	['Booting Linux…', 10],
+	['Waiting for Linux to accept commands…', 30],
+	['Opening the collection…', 8],
+	['Restoring the demo collection…', 8],
+	['Creating the demo collection…', 60],
+	['Migrating the collection…', 60],
+	['Loading ArchiveBox…', 25],
+	['Starting the web server and workers…', 25],
+	['Opening the admin…', 30],
+	['Signing in to ArchiveBox…', 15],
+]);
 let attemptedLogin = false;
 let showingAdmin = false;
 let startup;
@@ -77,10 +97,7 @@ function showStartup(data) {
 		downloaded.textContent = size(data.bytes);
 		speed.textContent = `${size(data.speed)} / s`;
 		downloadETA = data.speed > 0 ? (data.measuredAt ?? Date.now()) + (data.total - data.loaded) / data.speed * 1000 : 0;
-		if (data.total) {
-			progress.value = data.loaded / data.total;
-			percent.value = `${Math.floor(progress.value * 100)}%`;
-		}
+		if (data.total) downloadProgress = data.loaded / data.total;
 	}
 	showTiming();
 	if (!android && (startup ? data.ready : data.adminOpened)) showAdmin();
@@ -88,7 +105,20 @@ function showStartup(data) {
 
 function showTiming() {
 	const now = Date.now();
-	elapsed.textContent = `${Math.max(0, Math.floor((now - statusAt) / 1000))} s`;
+	const stepElapsed = Math.max(0, (now - statusAt) / 1000);
+	elapsed.textContent = `${Math.floor(stepElapsed)} s`;
+
+	const downloading = downloadProgress < 1;
+	const stepEstimate = stepSeconds.get(status.textContent) ?? 30;
+	const fraction = stepElapsed / stepEstimate;
+	// After the estimate, keep advancing toward completion at a slower rate.
+	// Only a real startup event advances to the next step.
+	const estimate = fraction <= 1 ? 0.8 * fraction : 1 - 0.2 / fraction;
+	const label = downloading ? 'Startup download' : 'Estimated step progress';
+	if (progressLabel.textContent !== label) progressLabel.textContent = label;
+	progress.value = downloading ? downloadProgress : estimate;
+	percent.textContent = `${Math.floor(progress.value * 100)}%`;
+
 	const remaining = Math.max(downloadETA, startedAt + expectedStartup) - now;
 	eta.textContent = remaining > 0 ? `~${Math.ceil(remaining / 1000)} s` : '—';
 }
@@ -146,6 +176,7 @@ function failed(error) {
 	clearInterval(clock);
 	status.textContent = 'ArchiveBox could not start.';
 	elapsed.hidden = true;
+	progressLabel.parentElement.hidden = true;
 	progress.hidden = true;
 	retry.hidden = false;
 }
