@@ -190,11 +190,12 @@ def test_real_http_overload_rejects_without_queueing_and_recovers(initialized_ar
                 assert sum(entry.path == str(payload) for entry in process.open_files()) == len(held)
 
                 fill_worker()
-                # Leave one current slot for real admin navigation. A falling
+                # Leave one ordinary slot for real admin navigation, in
+                # addition to the slot reserved for authenticated saves. A falling
                 # budget requires releasing more existing requests; it must not
                 # invalidate the test's accounting or kill admitted responses.
                 released_ports = set()
-                while len(held) >= limits()[-1]:
+                while len(held) >= max(1, limits()[-1] - 1):
                     reader, response = held.pop()
                     released_ports.add(reader.getsockname()[1])
                     if response is not None:
@@ -204,8 +205,8 @@ def test_real_http_overload_rejects_without_queueing_and_recovers(initialized_ar
                 health = client.get(f"http://127.0.0.1:{port}/health/", timeout=2)
                 assert health.status_code == 200
                 wait_completed()
-                if limits()[-1] > 2:
-                    assert len(held) > limits()[-1] // 2
+                if limits()[-1] > 3:
+                    assert len(held) > (limits()[-1] - 1) // 2
 
                 admin = client.get(admin_url, headers={"Host": admin_host}, timeout=5)
                 assert admin.status_code == 200
