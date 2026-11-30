@@ -6,6 +6,8 @@ section{width:min(100%,460px);padding:32px;border:1px solid var(--border);border
 img{display:block;border-radius:9px;background:var(--accent)}
 h1{margin:14px 0 7px;font-size:clamp(24px,5vw,30px);letter-spacing:-.03em}
 p{margin:0;color:var(--muted)}
+.startup-status{display:flex;align-items:baseline;justify-content:space-between;gap:12px}
+.startup-status span{flex:none;color:var(--muted);font-size:.8rem;font-variant-numeric:tabular-nums}
 .progress-label{display:flex;justify-content:space-between;margin-top:24px;color:var(--muted);font-size:.8rem}
 .progress-label output{font-variant-numeric:tabular-nums;font-weight:600}
 progress{display:block;width:100%;height:9px;margin:7px 0 18px;accent-color:var(--accent)}

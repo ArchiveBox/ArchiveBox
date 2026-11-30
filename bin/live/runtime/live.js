@@ -1,5 +1,6 @@
 const loading = document.getElementById('loading');
 const status = document.getElementById('status');
+const elapsed = document.getElementById('elapsed');
 const progress = document.getElementById('progress');
 const percent = document.getElementById('percent');
 const downloaded = document.getElementById('downloaded');
@@ -7,7 +8,9 @@ const speed = document.getElementById('speed');
 const eta = document.getElementById('eta');
 const frame = document.getElementById('admin');
 const retry = document.getElementById('retry');
-const started = performance.now();
+let startedAt = Date.now();
+let statusAt = startedAt;
+let downloadETA = 0;
 const previousStartup = Number(localStorage.getItem('archivebox-live-startup'));
 // A cold start of this image took 99 seconds on the reference Chrome run.
 const expectedStartup = previousStartup > 0 ? previousStartup : 99_000;
@@ -17,6 +20,7 @@ let startup;
 const updates = new BroadcastChannel('archivebox-live');
 const android = new URLSearchParams(location.search).get('android') === '1';
 const androidOrigin = 'https://android.archivebox.io';
+const clock = setInterval(showTiming, 1000);
 
 function runtimeAsset(path) {
 	const url = new URL(path, import.meta.url);
@@ -28,6 +32,8 @@ function runtimeAsset(path) {
 function showAdmin() {
 	if (showingAdmin) return;
 	showingAdmin = true;
+	const report = startup ? publishStartup : showStartup;
+	report({ status: 'Opening the admin…', statusAt: Date.now() });
 	let loginPage;
 	// The admin may still be fetching assets after Django has rendered a usable document.
 	const poll = setInterval(() => {
@@ -37,17 +43,18 @@ function showAdmin() {
 		if (!attemptedLogin && form) {
 			attemptedLogin = true;
 			loginPage = doc;
-			status.textContent = 'Signing in to ArchiveBox…';
+			report({ status: 'Signing in to ArchiveBox…', statusAt: Date.now() });
 			form.elements.username.value = 'demo';
 			form.elements.password.value = 'demo';
 			// Django's own form carries the CSRF token and creates the normal session.
 			form.requestSubmit();
 			return;
 		}
-		if (doc.location.pathname === '/admin/') {
-			localStorage.setItem('archivebox-live-startup', String(performance.now() - started));
+		if (startup && doc.location.pathname === '/admin/') {
+			localStorage.setItem('archivebox-live-startup', String(Date.now() - startedAt));
 		}
 		clearInterval(poll);
+		clearInterval(clock);
 		frame.hidden = false;
 		loading.hidden = true;
 	}, 100);
@@ -56,19 +63,35 @@ function showAdmin() {
 
 function showStartup(data) {
 	if (data.error) return failed(data.error);
-	if (data.status) status.textContent = data.status;
+	if (data.startedAt) startedAt = data.startedAt;
+	if (data.status && status.textContent !== data.status) {
+		status.textContent = data.status;
+		statusAt = data.statusAt;
+	}
 	if (data.bytes != null) {
 		downloaded.textContent = size(data.bytes);
 		speed.textContent = `${size(data.speed)} / s`;
-		const left = data.total > data.loaded && data.speed > 0 ? (data.total - data.loaded) / data.speed * 1000 : 0;
-		const remaining = Math.max(left, expectedStartup - (performance.now() - started));
-		eta.textContent = remaining > 0 ? `~${Math.ceil(remaining / 1000)} s` : '—';
+		downloadETA = data.speed > 0 ? data.measuredAt + (data.total - data.loaded) / data.speed * 1000 : 0;
 		if (data.total) {
 			progress.value = data.loaded / data.total;
 			percent.value = `${Math.floor(progress.value * 100)}%`;
 		}
 	}
+	showTiming();
 	if (data.ready && startup) showAdmin();
+}
+
+function showTiming() {
+	const now = Date.now();
+	elapsed.textContent = `${Math.max(0, Math.floor((now - statusAt) / 1000))} s`;
+	const remaining = Math.max(downloadETA, startedAt + expectedStartup) - now;
+	eta.textContent = remaining > 0 ? `~${Math.ceil(remaining / 1000)} s` : '—';
+}
+
+function publishStartup(data) {
+	startup = { ...startup, ...data };
+	updates.postMessage(startup);
+	showStartup(data);
 }
 
 updates.addEventListener('message', ({ data }) => {
@@ -78,6 +101,7 @@ updates.addEventListener('message', ({ data }) => {
 });
 
 async function start() {
+	publishStartup({ startedAt: Date.now(), status: 'Preparing the virtual machine…', statusAt: Date.now() });
 	await navigator.serviceWorker.register(runtimeAsset('./sw.js'), { scope: '/', updateViaCache: 'none' });
 	await navigator.serviceWorker.ready;
 	const worker = new Worker(runtimeAsset('./kernel.js'), { type: 'module', name: 'unkernel' });
@@ -96,9 +120,7 @@ async function start() {
 	});
 	worker.addEventListener('message', ({ data }) => {
 		if (android) parent.postMessage({type:'archivebox-progress', ...data}, androidOrigin);
-		startup = { ...startup, ...data };
-		updates.postMessage(startup);
-		showStartup(data);
+		publishStartup(data);
 	});
 	document.addEventListener('visibilitychange', () => {
 		if (document.hidden) worker.postMessage({ type: 'sync' });
@@ -113,7 +135,9 @@ function size(bytes) {
 
 function failed(error) {
 	console.error('ArchiveBox Live', error);
+	clearInterval(clock);
 	status.textContent = 'ArchiveBox could not start.';
+	elapsed.hidden = true;
 	progress.hidden = true;
 	retry.hidden = false;
 }
@@ -121,7 +145,7 @@ function failed(error) {
 async function follow() {
 	// Only the guest owner keeps the exact launcher URL used by the service worker.
 	history.replaceState(null, '', '?watch');
-	status.textContent = 'Waiting for ArchiveBox…';
+	showStartup({ status: 'Waiting for ArchiveBox…', statusAt: Date.now() });
 	updates.postMessage('startup');
 	while (!showingAdmin) {
 		await new Promise(resolve => setTimeout(resolve, 1500));

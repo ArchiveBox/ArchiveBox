@@ -12,6 +12,10 @@ async function attachAndroid() {
   postMessage({androidReady:true});
 }
 
+function reportStatus(status) {
+	postMessage({ status, statusAt: Date.now() });
+}
+
 async function ethernet() {
 	const url = new URL('./ethernet', self.location);
 	url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
@@ -74,13 +78,13 @@ async function boot() {
 		// Opportunistic reads outside the plan still count as downloaded bytes.
 		let loaded = 0;
 		for (const [chunk, size] of startupChunks) if (distro.chunks.has(chunk)) loaded += size;
-		postMessage({ bytes: current, speed, loaded, total: startupBytes });
+		postMessage({ bytes: current, speed, loaded, total: startupBytes, measuredAt: Date.now() });
 		slot = now;
 		bytes = current;
 	}
 	const timer = setInterval(report, 400);
 	try {
-		postMessage({ status: 'Downloading the virtual machine…' });
+		reportStatus('Downloading the virtual machine…');
 		const net = ethernet();
 		net.catch(() => {});
 		const plan = JSON.parse(new TextDecoder().decode(await getBytes(runtimeAsset('./startup-ranges.json'), { cache: 'no-cache' })));
@@ -111,17 +115,34 @@ async function boot() {
 			net: await net,
 			onProgress(event) {
 				if (event.stage === 'download' && event.what === 'kernel') kernelBytes = event.loaded;
-				if (event.stage === 'start') postMessage({ status: 'Booting Linux…' });
+				if (event.stage === 'compile') reportStatus('Compiling the Linux kernel…');
+				if (event.stage === 'instantiate') reportStatus('Starting the virtual machine…');
+				if (event.stage === 'start') reportStatus('Booting Linux…');
 			},
 		});
+		// exec waits for the guest to accept commands, including time spent booting Linux.
+		reportStatus('Waiting for Linux to accept commands…');
 		const configureNetwork = await vm.exec('/bin/sh', ['-ec', `
 			ethtool -K eth0 tso off sg off tx off
 			printf 'nameserver 1.1.1.1\nnameserver 1.0.0.1\n' > /etc/resolv.conf
 		`], { user: 'root' });
 		if (configureNetwork.exitCode !== 0) throw new Error(configureNetwork.stderr);
-		postMessage({ status: 'Starting ArchiveBox…' });
+		reportStatus('Opening the collection…');
 		const process = await vm.spawn('/bin/bash', ['/mnt/archivebox/setup.sh', android ? 'http://live.archivebox.io' : self.location.origin], { user: 'root' });
-		process.output.pipeTo(new WritableStream({ write: data => console.debug(new TextDecoder().decode(data)) })).catch(console.error);
+		const decoder = new TextDecoder();
+		let pending = '';
+		process.output.pipeTo(new WritableStream({ write(data) {
+			const output = decoder.decode(data, { stream: true });
+			console.debug(output);
+			if (ready) return;
+			// PTY chunks can split a line or a UTF-8 character. Keep only startup milestones in the UI.
+			const lines = (pending + output).split(/[\r\n]+/);
+			pending = lines.pop().slice(-4096);
+			for (const line of lines) {
+				if (line.startsWith('ARCHIVEBOX_STARTUP ')) reportStatus(line.slice('ARCHIVEBOX_STARTUP '.length));
+				if (line.includes('Starting ArchiveBox webserver')) reportStatus('Starting the web server and workers…');
+			}
+		} })).catch(console.error);
 		await Promise.race([waitForAdmin(), process.ended.then(() => { throw new Error('The ArchiveBox server exited'); })]);
 		if (android) {
 			// This public demo token exists only in the visitor's private browser VM.
