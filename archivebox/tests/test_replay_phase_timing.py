@@ -162,3 +162,39 @@ def test_disabled_observer_takes_no_phase_clocks(snapshot):
         sys.setprofile(previous)
     assert messages[0]["status"] == 200
     assert not clocks
+
+
+@pytest.mark.parametrize("slow_phase", ["body_gap", "body_send", "cleanup"])
+def test_replay_releases_slot_only_after_the_last_phase(caplog, slow_phase):
+    caplog.set_level(logging.INFO, logger="archivebox.core.replay_timing")
+    body = []
+
+    async def application(scope, receive, send):
+        await send({"type": "http.response.start", "status": 200, "headers": []})
+        await send({"type": "http.response.body", "body": b"first", "more_body": True})
+        if slow_phase == "body_gap":
+            await asyncio.sleep(1.05)
+        await send({"type": "http.response.body", "body": b"last"})
+        if slow_phase == "cleanup":
+            await asyncio.sleep(1.05)
+
+    async def send(message):
+        if message.get("body") == b"last" and slow_phase == "body_send":
+            await asyncio.sleep(1.05)
+        body.append(message.get("body", b""))
+
+    scope = {"type": "http", "method": "GET", "path": "/web/fixture"}
+    with override_settings(REPLAY_PHASE_TIMING=True):
+        asyncio.run(ReplayPhaseObserver(application)(scope, None, send))
+
+    assert b"".join(body) == b"firstlast"
+    [record] = records(caplog)
+    phases = record["phase_ms"]
+    assert phases["body_sent"] < 1000 < phases["finished"]
+    elapsed = {
+        "body_gap": record["longest_body_gap_ms"],
+        "body_send": record["longest_body_send_ms"],
+        "cleanup": phases["finished"] - phases["response_sent"],
+    }
+    assert elapsed[slow_phase] >= 1000
+    assert all(ms < 1000 for phase, ms in elapsed.items() if phase != slow_phase)

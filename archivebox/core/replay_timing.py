@@ -26,7 +26,7 @@ class ReplayPhaseObserver:
     Offsets begin at ASGI entry, not socket acceptance. timezone_entry marks
     the existing sync middleware boundary, after Security/Health middleware;
     replay_entry follows URL/host resolution and authorization. Body offsets
-    separate first-chunk preparation from awaiting the actual ASGI send.
+    separate response preparation, ASGI send backpressure, and cleanup.
     """
 
     def __init__(self, application):
@@ -46,23 +46,36 @@ class ReplayPhaseObserver:
         status = None
         outcome = "complete"
         response_complete = False
+        longest_body_gap = 0.0
+        longest_body_send = 0.0
+        last_body_send = None
 
         async def observed_send(message):
-            nonlocal status, response_complete
+            nonlocal status, response_complete, last_body_send, longest_body_gap, longest_body_send
             kind = message["type"]
             first_body = kind == "http.response.body" and bool(message.get("body")) and "body_ready" not in phases
             if kind == "http.response.start":
                 status = message["status"]
                 phases["headers_ready"] = perf_counter()
+            if kind != "http.response.body":
+                await send(message)
+                if kind == "http.response.start":
+                    phases["headers_sent"] = perf_counter()
+                return
+            ready = perf_counter()
             if first_body:
-                phases["body_ready"] = perf_counter()
+                phases["body_ready"] = ready
+            if last_body_send is not None:
+                longest_body_gap = max(longest_body_gap, ready - last_body_send)
             await send(message)
-            if kind == "http.response.start":
-                phases["headers_sent"] = perf_counter()
+            sent = perf_counter()
             if first_body:
-                phases["body_sent"] = perf_counter()
-            if kind == "http.response.body" and not message.get("more_body", False):
+                phases["body_sent"] = sent
+            longest_body_send = max(longest_body_send, sent - ready)
+            last_body_send = sent
+            if not message.get("more_body", False):
                 response_complete = True
+                phases["response_sent"] = sent
 
         try:
             return await self.application(scope, receive, observed_send)
@@ -74,12 +87,10 @@ class ReplayPhaseObserver:
             raise
         finally:
             finished = perf_counter()
-            boundary = phases.get("body_sent", finished)
-            if scope["method"] == "HEAD":
-                boundary = phases.get("headers_sent", finished)
+            phases["finished"] = finished
             if outcome == "complete" and not response_complete:
                 outcome = "incomplete" if "headers_sent" in phases else "no_response"
-            if boundary - phases["ingress"] >= 1.0:
+            if finished - phases["ingress"] >= 1.0:
                 with self.report_lock:
                     report = finished - self.last_report >= 60.0
                     if report:
@@ -92,6 +103,8 @@ class ReplayPhaseObserver:
                                 "family": family,
                                 "status": status,
                                 "outcome": outcome,
+                                "longest_body_gap_ms": round(longest_body_gap * 1000, 1),
+                                "longest_body_send_ms": round(longest_body_send * 1000, 1),
                                 "phase_ms": {name: round((value - phases["ingress"]) * 1000, 1) for name, value in phases.items()},
                             },
                             sort_keys=True,
