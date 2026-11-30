@@ -184,10 +184,14 @@ def resolve_env_binary(name: str) -> Path:
         if path
     )
     provider = EnvProvider(install_root=env_root, PATH=provider_path)
-    if name == "daphne":
+    distribution = {"archivebox": "archivebox", "supervisord": "supervisor", "daphne": "daphne"}.get(name)
+    if distribution and (runtime_bin_dir / name).is_file():
         from importlib.metadata import version
 
-        provider = provider.get_provider_with_overrides(overrides={name: {"version": version("daphne")}})
+        # These entry points belong to this Python environment (first in PATH).
+        # Package metadata is authoritative and avoids booting another Python
+        # interpreter merely to ask ArchiveBox/Supervisor for their versions.
+        provider = provider.get_provider_with_overrides(overrides={name: {"version": version(distribution)}})
     loaded = provider.load(name)
     if loaded is None or loaded.loaded_abspath is None:
         raise RuntimeError(f"abxpkg could not resolve {name}")

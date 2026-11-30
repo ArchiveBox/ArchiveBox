@@ -8,7 +8,6 @@ from pathlib import Path
 from threading import Lock
 from typing import Literal
 
-from abx_dl.events import PROCESS_EXIT_SKIPPED
 from django.conf import settings
 from django.core.cache import cache
 from django.db import DatabaseError
@@ -741,6 +740,10 @@ def live_progress_view(request, *, authorized_snapshot=None):
                 snapshot_process_pids.setdefault(snapshot_id, proc["pid"])
 
         for proc in recent_processes.iterator(chunk_size=64):
+            # The event catalog builds capture schemas. A server with no
+            # process history should not load it just to render the admin.
+            from abx_dl.events import PROCESS_EXIT_SKIPPED
+
             if not proc["pwd"]:
                 continue
             proc_pwd = Path(proc["pwd"])

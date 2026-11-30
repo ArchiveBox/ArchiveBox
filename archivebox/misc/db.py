@@ -572,33 +572,28 @@ def migration_state(out_dir: Path = CONSTANTS.DATA_DIR) -> tuple[list[str], list
     from django.db import connection
     from django.db.migrations.loader import MigrationLoader
 
-    def applied_rows() -> set[tuple[str, str]]:
-        with connection.cursor() as cursor:
-            try:
-                cursor.execute("SELECT app, name FROM django_migrations")
-            except Exception as err:
-                msg = str(err).lower()
-                if "no such table" in msg or ("relation" in msg and "does not exist" in msg):
-                    return set()
-                raise
-            return {(str(app), str(name)) for app, name in cursor.fetchall()}
-
-    applied = retry_sqlite_locks(applied_rows, label="checking applied migrations")
+    # Django resolves replacements against the actual applied history: a fresh
+    # collection uses the squash, a partial upgrade uses the originals, and a
+    # completed original chain already satisfies its replacement. Comparing
+    # filenames alone would repeatedly try to migrate healthy collections.
+    loader = retry_sqlite_locks(
+        lambda: MigrationLoader(connection, ignore_no_migrations=True),
+        label="checking applied migrations",
+    )
+    applied = set(loader.applied_migrations)
     disk_migrations: set[tuple[str, str]] = set()
     # Names that any current migration declares it ``replaces=``. Whether or
     # not we use ``replaces=`` today, supporting it costs nothing and keeps
     # the checker honest if a future migration adopts it.
     squashed_replaced: set[tuple[str, str]] = set()
     app_labels = {app_config.label for app_config in apps.get_app_configs()}
-    loader = MigrationLoader(connection=None, ignore_no_migrations=True, load=False)
-    loader.load_disk()
     for (app_label, migration_name), migration in loader.disk_migrations.items():
         disk_migrations.add((app_label, migration_name))
         for replaced_app, replaced_name in migration.replaces or ():
             squashed_replaced.add((replaced_app, replaced_name))
 
     applied = {(app, name) for app, name in applied if app in app_labels}
-    pending = [f"{app}.{name}" for app, name in sorted(disk_migrations - applied)]
+    pending = [f"{app}.{name}" for app, name in sorted(set(loader.graph.nodes) - applied)]
     missing_pairs = sorted(applied - disk_migrations - squashed_replaced - HISTORICAL_GHOST_MIGRATIONS)
     missing_from_code = [f"{app}.{name}" for app, name in missing_pairs]
     rollback_targets = {

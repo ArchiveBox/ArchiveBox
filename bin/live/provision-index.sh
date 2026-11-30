@@ -12,14 +12,16 @@ sudo -Hu user bash -ec '
 source /opt/archivebox/env.sh
 # Keep migration results and the login accounts. ArchiveBox creates a new machine,
 # persona, collection ID and signing key on each browser's writable data disk.
-/opt/archivebox/tools/archivebox/bin/python - <<'PY'
-import sqlite3
+uv run --no-project --python /opt/archivebox/tools/archivebox/bin/python - <<'PY'
+import json
+from archivebox.config.django import setup_django
+from django.db import connection
 
-from archivebox.core.domain_grouping import domain_key_from_url
-
-with sqlite3.connect("index.sqlite3") as db:
-    # VACUUM must load the same function as ArchiveBox's generated domain column.
-    db.create_function("archivebox_reversed_domain", 1, domain_key_from_url, deterministic=True)
+# VACUUM evaluates generated columns; use ArchiveBox's backend so its domain
+# functions are registered exactly as they are during ordinary migrations.
+setup_django()
+connection.ensure_connection()
+with connection.connection as db:
     db.execute("PRAGMA foreign_keys=ON")
     for table in ("machine_process", "machine_binary", "machine_networkinterface", "machine_machine", "personas_persona"):
         db.execute(f"DELETE FROM {table}")
@@ -28,11 +30,11 @@ with sqlite3.connect("index.sqlite3") as db:
     ).fetchall() == [("demo", 0, 1, 1), ("system", 1, 1, 1)]
     db.execute("UPDATE auth_user SET password = '!' WHERE username = 'system'")
     # Keep sessions and build-machine state out of every browser's new collection.
-    schema_tables = {"auth_permission", "auth_user", "django_content_type", "django_migrations", "sqlite_sequence"}
-    # The smart folder migration creates the collection-wide Inbox.
-    if db.execute("SELECT name FROM sqlite_schema WHERE name = 'core_folder'").fetchone():
-        assert db.execute("SELECT name, parent_id, created_by_id FROM core_folder").fetchall() == [("📥 Inbox", None, None)]
-        schema_tables.add("core_folder")
+    # The Inbox is initial migration data, not a captured folder from the build.
+    folders = db.execute("SELECT name, parent_id, created_by_id, rules FROM core_folder").fetchall()
+    assert len(folders) == 1 and folders[0][:3] == ("📥 Inbox", None, None)
+    assert json.loads(folders[0][3]) == {"op": "NOT", "rules": [{"field": "folder", "lookup": "in_folder", "value": "*"}]}
+    schema_tables = {"auth_permission", "auth_user", "core_folder", "django_content_type", "django_migrations", "sqlite_sequence"}
     for (table,) in db.execute("SELECT name FROM sqlite_schema WHERE type = 'table'"):
         if table not in schema_tables:
             identifier = '"' + table.replace('"', '""') + '"'

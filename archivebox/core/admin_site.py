@@ -22,6 +22,7 @@ from django.http import HttpResponseRedirect
 from django.template.response import TemplateResponse
 from django.urls import reverse
 from django.utils.decorators import method_decorator
+from django.utils.functional import SimpleLazyObject
 from django.utils.translation import gettext as _
 from django.views.decorators.cache import never_cache
 
@@ -220,6 +221,9 @@ class ArchiveBoxAdmin(admin.AdminSite):
 
 
 archivebox_admin = ArchiveBoxAdmin()
+# Instantiate before system checks iterate Django's weak set of admin sites.
+# Decorator imports still need a default site separate from our registrations.
+_default_admin_site = admin.AdminSite()
 # Note: delete_selected is enabled per-model via actions = ['delete_selected'] in each ModelAdmin
 # TODO: https://stackoverflow.com/questions/40760880/add-custom-button-to-django-admin-panel
 
@@ -228,12 +232,28 @@ archivebox_admin = ArchiveBoxAdmin()
 
 
 def register_admin_site():
-    """Replace the default admin site with our custom ArchiveBox admin site."""
-    from django.contrib import admin
+    """Register admin models when the registry is first used."""
     from django.contrib.admin import sites
 
-    admin.site = archivebox_admin
-    sites.site = archivebox_admin
+    admin_site = archivebox_admin
+    registry = admin_site._registry
+    admin_site._registry = {}
+    # Built-in and allauth admin modules use registration decorators at import
+    # time. Give them the same disposable default site that autodiscovery used
+    # before; otherwise they recursively evaluate this lazy site or preempt
+    # ArchiveBox's custom UserAdmin. Always restore the shared site.
+    admin.site = sites.site = _default_admin_site
+    try:
+        _register_admin_models(admin_site)
+    except Exception:
+        admin_site._registry = registry
+        raise
+    finally:
+        admin.site = sites.site = archivebox_admin
+    return admin_site
+
+
+def _register_admin_models(admin_site):
 
     # Register admin views for each app
     # (Previously handled by ABX plugin system, now called directly)
@@ -244,12 +264,12 @@ def register_admin_site():
     from archivebox.personas.admin import register_admin as register_personas_admin
     from archivebox.workers.admin import register_admin as register_workers_admin
 
-    register_core_admin(archivebox_admin)
-    register_crawls_admin(archivebox_admin)
-    register_api_admin(archivebox_admin)
-    register_machine_admin(archivebox_admin)
-    register_personas_admin(archivebox_admin)
-    register_workers_admin(archivebox_admin)
+    register_core_admin(admin_site)
+    register_crawls_admin(admin_site)
+    register_api_admin(admin_site)
+    register_machine_admin(admin_site)
+    register_personas_admin(admin_site)
+    register_workers_admin(admin_site)
 
     if settings.ALLAUTH_ENABLED:
         from allauth.account.admin import EmailAddressAdmin
@@ -264,7 +284,11 @@ def register_admin_site():
             (SocialApp, SocialAppAdmin),
             (SocialToken, SocialTokenAdmin),
         ):
-            if not archivebox_admin.is_registered(model):
-                archivebox_admin.register(model, model_admin)
+            if not admin_site.is_registered(model):
+                admin_site.register(model, model_admin)
 
-    return archivebox_admin
+
+# Keep the concrete site in Django's all_sites set from startup. Its normal
+# system check touches _registry and loads every model admin before validation,
+# while non-HTTP processes never pay for those UI imports.
+archivebox_admin._registry = SimpleLazyObject(lambda: register_admin_site()._registry)

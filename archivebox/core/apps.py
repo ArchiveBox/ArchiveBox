@@ -14,7 +14,9 @@ class CoreConfig(AppConfig):
         from abx_plugins.plugins.base.django import register_webhooks
         from archivebox.api.webhook_events import EVENTS
 
-        from archivebox.core.admin_site import register_admin_site
+        from django.contrib import admin
+        from django.contrib.admin import sites
+        from archivebox.core.admin_site import archivebox_admin
 
         register_webhooks(
             self.get_model("Snapshot"),
@@ -32,7 +34,7 @@ class CoreConfig(AppConfig):
         for model in ("Tag", "Folder"):
             register_webhooks(self.get_model(model))
 
-        register_admin_site()
+        admin.site = sites.site = archivebox_admin
         from archivebox.base_models.models import ModelWithOutputDir
 
         ModelWithOutputDir.register_delete_signal()

@@ -177,40 +177,28 @@ def get_vm_info():
         except Exception:
             pass
     else:
-        # get Linux machine info
-        try:
-            # Getting SMBIOS data from sysfs.
-            # SMBIOS 2.8 present.
-            # argo-1        | 2024-10-01T10:40:51Z ERR  error="Incoming request ended abruptly: context canceled" connIndex=2 event=1 ingressRule=0 originService=http://archivebox:5797                                                                               │
-            # Handle 0x0100, DMI type 1, 27 bytes
-            # System Information
-            #         Manufacturer: DigitalOcean
-            #         Product Name: Droplet
-            #         Serial Number: 411922099
-            #         UUID: fb65f41c-ec24-4539-beaf-f941903bdb2c
-            #         ...
-            #         Family: DigitalOcean_Droplet
-            dmidecode = _run_abxpkg_host_binary("dmidecode", "-t", "system")
-            for line in dmidecode.stdout.split("\n"):
-                if "Manufacturer:" in line:
-                    hw_manufacturer = line.split(":", 1)[-1].strip()
-                elif "Product Name:" in line:
-                    hw_product = line.split(":", 1)[-1].strip()
-                elif "UUID:" in line:
-                    hw_uuid = line.split(":", 1)[-1].strip()
-        except Exception:
-            pass
+        # Linux already exposes the SMBIOS identity in sysfs. Read each field
+        # independently: product_uuid may require root even when the names are
+        # readable. Resolving dmidecode adds subprocesses and still cannot read
+        # hardware hidden by a container or an unprivileged account.
+        identity = {"sys_vendor": hw_manufacturer, "product_name": hw_product, "product_uuid": hw_uuid}
+        for field in identity:
+            try:
+                identity[field] = (Path("/sys/class/dmi/id") / field).read_text().strip() or identity[field]
+            except OSError:
+                pass
+        hw_manufacturer, hw_product, hw_uuid = (identity[field] for field in ("sys_vendor", "product_name", "product_uuid"))
 
     # Check for VM fingerprint in manufacturer/product name
     if "qemu" in hw_product.lower() or "vbox" in hw_product.lower() or "lxc" in hw_product.lower() or "vm" in hw_product.lower():
         hw_in_vm = True
 
-    # Check for QEMU explicitly in pmap output
+    # pmap reads the same kernel mappings; no executable is needed to detect
+    # user-mode QEMU in containers whose init is running under emulation.
     try:
-        result = _run_abxpkg_host_binary("pmap", "1")
-        if "qemu" in result.stdout.lower():
+        if "qemu" in Path("/proc/1/maps").read_text().lower():
             hw_in_vm = True
-    except Exception:
+    except OSError:
         pass
 
     return {
@@ -306,8 +294,11 @@ def get_os_info() -> dict[str, Any]:
         os_release = "macOS " + platform.mac_ver()[0]
     else:
         try:
-            os_release = _run_abxpkg_host_binary("lsb_release", "-ds").stdout.strip()
-        except Exception:
+            # os-release is the distribution's canonical metadata. Reading it
+            # avoids resolving and launching lsb_release on every new process.
+            release = platform.freedesktop_os_release()
+            os_release = release.get("PRETTY_NAME") or release.get("NAME") or os_release
+        except OSError:
             pass
 
     return {

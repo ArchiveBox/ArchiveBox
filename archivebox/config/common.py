@@ -821,6 +821,10 @@ class ArchiveBoxBaseConfig(
     """
 
     model_config = SettingsConfigDict(
+        # Only the concrete model is validated. Compile its validator on first
+        # use instead of also compiling this intermediate class and the source
+        # settings subclass, whose fields are only inspected by the loaders.
+        defer_build=True,
         env_prefix="",
         extra="ignore",
         validate_default=True,

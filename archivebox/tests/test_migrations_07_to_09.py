@@ -64,6 +64,14 @@ def test_migration_preserves_snapshot_count(archive_07):
     ok, msg = verify_snapshot_count(db_path, expected_count)
     assert ok, msg
 
+    # This collection took the original chain because it already had 0.7
+    # migrations. The replacement must not trigger another upgrade on startup.
+    checked = run_archivebox_migration_cmd(
+        work_dir,
+        ["manage", "shell", "-c", "from archivebox.misc.db import migration_state; assert migration_state()[:2] == ([], [])"],
+    )
+    assert checked.returncode == 0, checked.stdout + checked.stderr
+
 
 def test_legacy_status_derivation_uses_snapshot_index(archive_07):
     work_dir, db_path, original_data = archive_07

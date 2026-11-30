@@ -57,15 +57,18 @@ DEBUG = CONFIG.DEBUG or ("--debug" in sys.argv)
 
 
 INSTALLED_APPS = [
-    "archivebox.workers",  # override Daphne's runserver address parsing while retaining its lifecycle
-    "daphne",
+    # The runserver command imports Daphne when needed. Loading its AppConfig
+    # here starts Twisted even in the Uvicorn server, CLI and capture workers.
+    "archivebox.workers",
     # Django default apps
     "django.contrib.auth",
     "django.contrib.contenttypes",
     "django.contrib.sessions",
     "django.contrib.messages",
     "django.contrib.staticfiles",
-    "django.contrib.admin",
+    # The site uses Django's normal lazy initialization. Command and capture
+    # processes need the models/signals, not the admin UI and its dependencies.
+    "django.contrib.admin.apps.SimpleAdminConfig",
     # 3rd-party apps from PyPI
     "signal_webhooks",  # handles REST API outbound webhooks
     "django_object_actions",  # provides easy Django Admin action buttons on change views

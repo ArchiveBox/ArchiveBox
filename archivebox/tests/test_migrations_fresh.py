@@ -18,6 +18,21 @@ from .migrations_helpers import run_archivebox_migration_cmd
 pytestmark = pytest.mark.django_db(transaction=True)
 
 
+def test_squashed_core_preserves_historical_model_state():
+    from django.db.migrations.autodetector import MigrationAutodetector
+    from django.db.migrations.loader import MigrationLoader
+
+    # Compare against the recorded historical schema, not today's models: later
+    # migrations must receive exactly the state they were written against.
+    originals = MigrationLoader(None, replace_migrations=False)
+    replacements = MigrationLoader(None)
+    before = originals.project_state([("core", "0062_snapshot_folders")])
+    after = replacements.project_state([("core", "0001_squashed_0062_snapshot_folders")])
+    # GeneratedField contains another Field as output_field, so shallow object
+    # equality compares different instances. Use Django's recursive comparison.
+    assert MigrationAutodetector(before, after)._detect_changes().get("core", []) == []
+
+
 def test_init_creates_database(tmp_path):
     """Fresh init should create database and directories."""
     result = run_archivebox_migration_cmd(tmp_path, ["init"])
@@ -27,6 +42,15 @@ def test_init_creates_database(tmp_path):
     assert (tmp_path / "index.sqlite3").exists(), "Database not created"
     # Verify archive directory exists
     assert (tmp_path / "archive").is_dir(), "Archive dir not created"
+    assert "Applying core.0001_squashed_0062_snapshot_folders" in result.stdout
+    assert "Applying core.0023_upgrade_to_0_9_0" not in result.stdout
+
+    with use_archivebox_db(tmp_path):
+        from archivebox.misc.db import migration_state
+
+        pending, missing, _ = migration_state()
+        assert pending == []
+        assert missing == []
 
 
 def test_status_after_init(tmp_path):
