@@ -5,6 +5,7 @@ __package__ = "archivebox.base_models"
 import json
 import uuid
 from collections.abc import Mapping
+from functools import lru_cache
 from typing import ClassVar, NotRequired, TypedDict, cast
 
 from django import forms
@@ -82,14 +83,20 @@ class KeyValueWidget(forms.Widget):
 
         self.excluded_keys = excluded_keys | UI_MANAGED_CONFIG_KEYS
 
-    def _get_config_options(self) -> dict[str, ConfigOption]:
-        """Get available config options from plugins."""
+    @staticmethod
+    @lru_cache(maxsize=32)
+    def _render_config_options(excluded_keys: frozenset[str]) -> tuple[str, SafeString]:
+        """Render installed schema metadata once per set of visible keys."""
+        # Plugin schemas already live for the worker's lifetime. Rebuilding and
+        # JSON-escaping their large autocomplete map on every Add/admin form
+        # wastes CPU under concurrent requests. Values, IDs and saved secrets
+        # remain in render(); only public schema metadata is shared here.
         try:
             from archivebox.config.common import config_field_metadata
 
             options: dict[str, ConfigOption] = {}
             for key, metadata in config_field_metadata().items():
-                if key in self.excluded_keys:
+                if key in excluded_keys:
                     continue
                 option_type = metadata.get("type", "string")
                 option: ConfigOption = {
@@ -104,9 +111,13 @@ class KeyValueWidget(forms.Widget):
                         if schema_key in schema:
                             option[schema_key] = schema[schema_key]
                 options[key] = option
-            return options
         except (ImportError, KeyError, TypeError, ValueError):
-            return {}
+            options = {}
+        datalist = "\n".join(
+            f'<option value="{KeyValueWidget._escape(key)}">{KeyValueWidget._escape(opt["description"][:60] or opt["type"])}</option>'
+            for key, opt in sorted(options.items())
+        )
+        return datalist, json_script(options)
 
     def _parse_value(self, value: object) -> dict[str, object]:
         # Parse JSON value to dict
@@ -132,13 +143,7 @@ class KeyValueWidget(forms.Widget):
         data = {key: item for key, item in self._parse_value(value).items() if key.upper() not in self.excluded_keys}
 
         widget_id = attrs.get("id", name) if attrs else name
-        config_options = self._get_config_options()
-
-        # Build datalist options
-        datalist_options = "\n".join(
-            f'<option value="{self._escape(key)}">{self._escape(opt["description"][:60] or opt["type"])}</option>'
-            for key, opt in sorted(config_options.items())
-        )
+        datalist_options, config_options_script = self._render_config_options(self.excluded_keys)
 
         html = f'''
         <div id="{widget_id}_container" class="key-value-editor" style="width: 100%; max-width: none;">
@@ -165,7 +170,7 @@ class KeyValueWidget(forms.Widget):
                 </button>
             </div>
             <input type="hidden" name="{name}" id="{widget_id}" value="">
-            {json_script(config_options)}
+            {config_options_script}
         </div>
         '''
         return mark_safe(html)
@@ -209,7 +214,8 @@ class KeyValueWidget(forms.Widget):
             </div>
         '''
 
-    def _escape(self, s: object) -> str:
+    @staticmethod
+    def _escape(s: object) -> str:
         """Escape HTML special chars in attribute values."""
         if not s:
             return ""

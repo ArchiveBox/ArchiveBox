@@ -39,6 +39,31 @@ def test_key_value_widget_renders_enum_autocomplete_metadata():
     assert "validateValueAgainstMeta" in KEY_VALUE_JS
 
 
+def test_config_widget_reuses_schema_markup_without_reusing_values():
+    import sys
+
+    from django.utils.html import json_script
+
+    KeyValueWidget(excluded_keys=frozenset({"CHROME_WAIT_FOR"})).render("first", {"TIMEOUT": 31})
+    calls = []
+
+    def observe(frame, event, arg):
+        if event == "call" and frame.f_code is json_script.__code__:
+            calls.append(frame.f_code.co_name)
+
+    sys.setprofile(observe)
+    try:
+        html = str(KeyValueWidget(excluded_keys=frozenset({"CHROME_WAIT_FOR"})).render("second", {"TIMEOUT": 47}))
+    finally:
+        sys.setprofile(None)
+    assert 'id="second_rows"' in html
+    assert 'value="47"' in html
+    assert 'value="31"' not in html
+    assert '"CHROME_WAIT_FOR":' not in html
+    assert '"CHROME_WAIT_FOR":' in str(KeyValueWidget().render("third", {}))
+    assert calls == [], calls
+
+
 def test_cold_config_widget_metadata_does_not_validate_live_values():
     import os
 
