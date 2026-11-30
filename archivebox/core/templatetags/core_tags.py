@@ -3,6 +3,7 @@ import logging
 import mimetypes
 import os
 import re
+from functools import lru_cache
 from html import unescape
 from html.parser import HTMLParser
 from pathlib import Path
@@ -158,6 +159,15 @@ def snapshot_url_text(url):
     )
 
 
+@lru_cache(maxsize=2048)
+def _compiled_plugin_template(engine, source):
+    # Plugin source is already cached by discovery. Keep its parsed template too,
+    # just as Django's filesystem loader does, but render fresh request values.
+    # Include the engine and source so reloads/settings changes cannot reuse a
+    # template compiled with a different library configuration or old contents.
+    return engine.from_string(source)
+
+
 @register.simple_tag(takes_context=True)
 def plugin_ui(context, plugin: str, slot: str | None = None):
     """Render a named plugin fragment, or discover all fragments for a UI slot."""
@@ -176,7 +186,7 @@ def plugin_ui(context, plugin: str, slot: str | None = None):
             prepare = getattr(module, "template_context", None)
             if prepare is not None:
                 values.update(prepare(slot, values) or {})
-            fragments.append(template.engines["django"].from_string(source).render(values))
+            fragments.append(_compiled_plugin_template(template.engines["django"], source).render(values))
         except Exception:
             logging.getLogger(__name__).exception("Unable to render optional plugin UI: %s/%s", name, slot)
     return mark_safe("".join(fragments))
@@ -1632,7 +1642,7 @@ def plugin_config_field(context, plugin, field):
     values = {**context.flatten(), "plugin": plugin, "field": field}
     source = None if plugin.get("is_core") else get_plugin_template(plugin["name"], f"config/{field['key']}", fallback=False)
     if source is not None:
-        return template.engines["django"].from_string(source).render(values)
+        return _compiled_plugin_template(template.engines["django"], source).render(values)
     # User-supplied templates may read surrounding help or metadata while their
     # scripts load. Only defer the stock field's descriptive markup.
     values["defer_field_details"] = not (plugin.get("selected") or plugin.get("is_core") or settings.CUSTOM_TEMPLATES_ENABLED)

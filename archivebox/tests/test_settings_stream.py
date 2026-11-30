@@ -13,6 +13,32 @@ from archivebox.personas.models import Persona
 from archivebox.tests.conftest import ADMIN_TEST_HOST
 
 
+@pytest.mark.django_db
+def test_settings_reuses_compiled_plugin_templates(client, admin_user):
+    import sys
+
+    from django.template import Engine
+
+    client.force_login(admin_user)
+    first = client.get("/add/?url=https://news.ycombinator.com/", HTTP_HOST=ADMIN_TEST_HOST)
+    assert first.status_code == 200
+    calls = []
+
+    def observe(frame, event, arg):
+        if event == "call" and frame.f_code is Engine.from_string.__code__:
+            calls.append(frame.f_back.f_code.co_name)
+
+    sys.setprofile(observe)
+    try:
+        second = client.get("/add/?url=https://github.com/ArchiveBox/ArchiveBox", HTTP_HOST=ADMIN_TEST_HOST)
+    finally:
+        sys.setprofile(None)
+    assert second.status_code == 200
+    assert b"https://github.com/ArchiveBox/ArchiveBox" in second.content
+    assert settings_grid(first.content) == settings_grid(second.content)
+    assert calls == [], calls
+
+
 def settings_grid(body):
     document = html.fromstring(body)
     return html.tostring(document.get_element_by_id("plugin-settings"), encoding="utf-8")
