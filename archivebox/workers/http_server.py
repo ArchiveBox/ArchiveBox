@@ -37,12 +37,10 @@ class WorkerApplication:
         # Django startup reads the collection database. Do that outside the
         # event loop, independently in each worker rather than in the manager.
         from archivebox.core.asgi import application
-        from archivebox.core.domain_grouping import domains_with_nested_suffixes
         from archivebox.plugins.discovery import get_plugin_icon_sprite
         from archivebox.config import CONSTANTS
         from archivebox.machine.models import Process
         from django.urls import reverse
-        from django.template.loader import get_template
 
         # Uvicorn spawns these children directly, bypassing Django runserver's
         # registration. Each child owns a distinct Process row and log files.
@@ -53,17 +51,13 @@ class WorkerApplication:
             timeout=CONSTANTS.MAX_HOOK_RUNTIME_SECONDS,
         )
 
-        # The first browser should not pay for registering admin URLs and
-        # compiling the list template after the worker reports ready.
-        # Resolve/compile only; search scope and results stay request-local.
+        # Register admin URLs before accepting requests. Public-index templates
+        # and the public suffix list remain cached on first use by their views;
+        # an empty collection's admin does not need to compile/load them.
         reverse("public-index")
-        get_template("public_index.html")
         # Each plugin's parsed SVG is cached by discovery for the worker's
         # lifetime. Parse the catalog off the first table's render path.
         get_plugin_icon_sprite()
-        # Domain grouping uses the packaged public suffix list, including
-        # private suffixes. Load it once before the first Domains navigation.
-        domains_with_nested_suffixes()
 
         return application
 

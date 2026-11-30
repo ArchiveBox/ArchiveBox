@@ -152,6 +152,10 @@ class BaseConfigSet(BaseModel):
     """
 
     model_config = SettingsConfigDict(
+        # Most sections only supply fields to ArchiveBoxConfig. Compile a
+        # section's validator only when someone actually instantiates it;
+        # the merged model still validates every field and default normally.
+        defer_build=True,
         env_prefix="",
         extra="ignore",
         validate_default=True,

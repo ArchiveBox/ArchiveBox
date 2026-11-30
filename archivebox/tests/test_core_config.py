@@ -55,6 +55,19 @@ def test_distributed_sonic_config_uses_canonical_password():
     assert resolved.SEARCH_BACKEND_SONIC_PASSWORD == "canonical-password"
 
 
+def test_source_config_reuses_the_active_collection_signing_key():
+    from django.conf import settings
+    from archivebox.config.common import load_source_config
+
+    os.environ.pop("SECRET_KEY", None)
+    CONSTANTS.CONFIG_FILE.write_text("[SERVER_CONFIG]\n")
+    assert load_source_config().SECRET_KEY == settings.SECRET_KEY
+    assert load_source_config().SECRET_KEY == settings.SECRET_KEY
+
+    os.environ["SECRET_KEY"] = "explicit-source-key"
+    assert load_source_config().SECRET_KEY == "explicit-source-key"
+
+
 def test_runtime_config_model_is_separate_from_source_loading():
     from pydantic_settings import BaseSettings
     from archivebox.config.common import ArchiveBoxConfig, ArchiveBoxSourceSettings, get_all_configs

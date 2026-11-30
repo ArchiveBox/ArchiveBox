@@ -113,7 +113,6 @@ api = NinjaAPIWithIOCapture(
 )
 api = register_urls(api)
 urls = api.urls
-urlpatterns = urls[0]
 
 
 @api.exception_handler(Exception)

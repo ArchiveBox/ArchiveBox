@@ -1,5 +1,6 @@
 import os
 import socket
+import shutil
 import urllib.request
 from ipaddress import IPv4Address, ip_address
 from typing import Any
@@ -109,6 +110,10 @@ def get_live_system_stats(data_dir: Path) -> dict[str, Any]:
 
 
 def _run_abxpkg_host_binary(name: str, *args: str) -> subprocess.CompletedProcess[str]:
+    # EnvProvider can only load binaries on this PATH. Avoid loading the
+    # package-provider stack and resolving all plugin config for absent tools.
+    if shutil.which(name) is None:
+        raise FileNotFoundError(name)
     from abxpkg import EnvProvider
     from archivebox.config.common import get_config
 
@@ -255,6 +260,17 @@ mac_addrs = lambda addrs: (a for a in addrs if a.family == psutil.AF_LINK)
 
 
 def get_dns_server() -> str:
+    # Linux exposes the configured resolver directly. Starting a subprocess
+    # and resolving an unrelated public domain delays every fresh collection
+    # on slow/offline networks without improving its network attribution.
+    if platform.system() == "Linux":
+        try:
+            for line in Path("/etc/resolv.conf").read_text().splitlines():
+                fields = line.split()
+                if len(fields) >= 2 and fields[0] == "nameserver":
+                    return str(ip_address(fields[1]))
+        except (OSError, ValueError):
+            pass
     try:
         result = _run_abxpkg_host_binary("dig", "example.com", "A").stdout
         return result.split(";; SERVER: ", 1)[-1].split("\n")[0].split("#")[0].strip()

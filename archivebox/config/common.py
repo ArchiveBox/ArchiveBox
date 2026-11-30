@@ -1121,6 +1121,19 @@ def load_source_config(*, include_file: bool = True) -> ArchiveBoxBaseConfig:
     # env over ArchiveBox.conf. Copy so validation can never alias the reused env values.
     file_values = IniConfigSettingsSource(ArchiveBoxSourceSettings)() if include_file else {}
     values = deep_update(file_values, copy.deepcopy(env_values[1]))
+    from django.conf import settings
+
+    # Once Django has adopted the collection's signing key, its absence from
+    # the INI file means it lives in the DB, not that each config read should
+    # generate a new key. Besides reporting the wrong source value, those
+    # random defaults invalidated otherwise-identical plugin config results.
+    # During Django initialization, config.django already holds the bootstrap
+    # config. Read it without re-importing that module or forcing lazy settings.
+    if "SECRET_KEY" not in values:
+        if settings.configured:
+            values["SECRET_KEY"] = settings.SECRET_KEY
+        elif bootstrap_config := getattr(sys.modules.get("archivebox.config.django"), "CONFIG", None):
+            values["SECRET_KEY"] = bootstrap_config.SECRET_KEY
     # Validate with the plain model: pydantic routes BaseSettings.model_validate()
     # through BaseSettings.__init__, which would reload every source again.
     return ArchiveBoxConfig.model_validate(values)

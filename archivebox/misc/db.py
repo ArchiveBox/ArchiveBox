@@ -568,9 +568,44 @@ HISTORICAL_GHOST_MIGRATIONS: frozenset[tuple[str, str]] = frozenset(
 @enforce_types
 def migration_state(out_dir: Path = CONSTANTS.DATA_DIR) -> tuple[list[str], list[str], dict[str, str]]:
     """Cheaply compare migration files to django_migrations without invoking migrate."""
+    from importlib import import_module
+    from pkgutil import iter_modules
+
     from django.apps import apps
     from django.db import connection
     from django.db.migrations.loader import MigrationLoader
+    from django.db.migrations.recorder import MigrationRecorder
+
+    app_labels = {app_config.label for app_config in apps.get_app_configs()}
+    recorded = retry_sqlite_locks(
+        lambda: set(MigrationRecorder(connection).applied_migrations()),
+        label="checking applied migrations",
+    )
+    recorded = {(app, name) for app, name in recorded if app in app_labels}
+    disk_names = set()
+    for app_label in app_labels:
+        module_name, explicit = MigrationLoader.migrations_module(app_label)
+        if module_name is None:
+            continue
+        try:
+            module = import_module(module_name)
+        except ModuleNotFoundError as error:
+            if explicit or "migrations" in (error.name or "").split("."):
+                continue
+            raise
+        if not hasattr(module, "__path__") or (getattr(module, "__file__", None) is None and not isinstance(module.__path__, list)):
+            continue
+        disk_names.update(
+            (app_label, name) for _, name, is_package in iter_modules(module.__path__) if not is_package and name[0] not in "_~"
+        )
+
+    # The usual startup has every shipped migration recorded, including the
+    # squash and its originals. Listing names proves no work is pending without
+    # importing historical model definitions and constructing their operations.
+    # Any difference needs Django's full replacement-aware graph below: a new
+    # squash, partial upgrade, removed original, or downgrade is never guessed.
+    if disk_names <= recorded and recorded - disk_names <= HISTORICAL_GHOST_MIGRATIONS:
+        return [], [], {}
 
     # Django resolves replacements against the actual applied history: a fresh
     # collection uses the squash, a partial upgrade uses the originals, and a
@@ -586,7 +621,6 @@ def migration_state(out_dir: Path = CONSTANTS.DATA_DIR) -> tuple[list[str], list
     # not we use ``replaces=`` today, supporting it costs nothing and keeps
     # the checker honest if a future migration adopts it.
     squashed_replaced: set[tuple[str, str]] = set()
-    app_labels = {app_config.label for app_config in apps.get_app_configs()}
     for (app_label, migration_name), migration in loader.disk_migrations.items():
         disk_migrations.add((app_label, migration_name))
         for replaced_app, replaced_name in migration.replaces or ():
