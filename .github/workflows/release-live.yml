@@ -1,0 +1,75 @@
+name: Publish ArchiveBox Live
+
+on:
+  workflow_call:
+    inputs:
+      digest:
+        description: Promoted linux/arm64 archivebox:dev digest
+        required: true
+        type: string
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  publish:
+    if: inputs.digest != '' || github.ref == 'refs/heads/dev'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 25
+    env:
+      RELEASE_DIGEST: ${{ inputs.digest }}
+      GHCR_IMAGE: ghcr.io/archivebox/archivebox
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          # A stable release can also promote :dev. The Live scripts live on dev.
+          ref: dev
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Select the published dev image
+        id: image
+        shell: bash
+        run: |
+          set -euo pipefail
+          CURRENT=$(docker buildx imagetools inspect "$GHCR_IMAGE:dev" --raw |
+            jq -er '.manifests[] | select(.platform.os == "linux" and .platform.architecture == "arm64") | .digest')
+          [[ "$CURRENT" =~ ^sha256:[0-9a-f]{64}$ ]]
+          if [[ -n "$RELEASE_DIGEST" && "$RELEASE_DIGEST" != "$CURRENT" ]]; then
+            echo "Another release already updated :dev"
+            exit 0
+          fi
+          TAG="$GHCR_IMAGE:live-${CURRENT#sha256:}"
+          if docker buildx imagetools inspect "$TAG" >/dev/null 2>&1; then
+            echo "The Live image for $CURRENT is already published"
+            exit 0
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "ARCHIVEBOX_DEV_DIGEST=$CURRENT" >> "$GITHUB_ENV"
+      - name: Build and profile the published dev image
+        if: steps.image.outputs.tag != ''
+        run: bin/live/build-release.sh "$RUNNER_TEMP"
+      - name: Publish the guest files for this exact digest
+        if: steps.image.outputs.tag != ''
+        env:
+          LIVE_IMAGE: ${{ steps.image.outputs.tag }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          CURRENT=$(docker buildx imagetools inspect "$GHCR_IMAGE:dev" --raw |
+            jq -er '.manifests[] | select(.platform.os == "linux" and .platform.architecture == "arm64") | .digest')
+          if [[ "$CURRENT" != "$ARCHIVEBOX_DEV_DIGEST" ]] || docker buildx imagetools inspect "$LIVE_IMAGE" >/dev/null 2>&1; then
+            exit 0
+          fi
+          # The host pulls this immutable tag only while :dev points to its digest.
+          docker buildx build --platform linux/amd64 --push \
+            --tag "$LIVE_IMAGE" --file - "$RUNNER_TEMP/live-image" <<'EOF'
+          FROM scratch
+          COPY . /guest/
+          EOF

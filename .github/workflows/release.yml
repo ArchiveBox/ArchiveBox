@@ -255,6 +255,8 @@ jobs:
     runs-on: ubuntu-24.04
     env:
       DOCKER_DIGEST_RUN_ID: ${{ needs.candidate.outputs.digest_run_id }}
+    outputs:
+      dev_arm64_digest: ${{ steps.promote.outputs.dev_arm64_digest }}
     permissions:
       actions: read
       contents: write
@@ -494,6 +496,7 @@ jobs:
           } >> "$GITHUB_OUTPUT"
 
       - name: Promote the exact tested universal image
+        id: promote
         env:
           DOCKERHUB_TAGS: ${{ steps.docker_meta.outputs.dockerhub_tags }}
           GHCR_TAGS: ${{ steps.docker_meta.outputs.ghcr_tags }}
@@ -527,6 +530,22 @@ jobs:
               echo "Verified exact tested images: $tag"
             done <<< "${!tags_var}"
           done
+
+          if grep -Fxq "${DOCKERHUB_IMAGE}:dev" <<< "$DOCKERHUB_TAGS"; then
+            ARM64_DIGEST=$("$JQ_BINARY" -er '.[] | select(.platform.os == "linux" and .platform.architecture == "arm64") | .digest' <<< "$EXPECTED")
+            echo "dev_arm64_digest=$ARM64_DIGEST" >> "$GITHUB_OUTPUT"
+          fi
+
+  live-release:
+    name: Publish ArchiveBox Live for the promoted dev image
+    needs: docker-release
+    if: needs.docker-release.outputs.dev_arm64_digest != ''
+    permissions:
+      contents: read
+      packages: write
+    uses: ./.github/workflows/release-live.yml
+    with:
+      digest: ${{ needs.docker-release.outputs.dev_arm64_digest }}
 
   cascade:
     name: Cascade verified release
