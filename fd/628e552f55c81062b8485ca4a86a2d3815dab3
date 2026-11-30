@@ -1,0 +1,29 @@
+.github/workflows/docs.yml
+  s_1cccbdc93e7585::t_3ca22093f28ea8 102,106
+.github/workflows/pip.yml
+  s_1cccbdc93e7585::t_0ec142ac83d698 116,120
+.github/workflows/provider-replay.yml
+  s_1cccbdc93e7585::t_0d5040d4369f5c 245,249
+.github/workflows/screenshots.yml
+  s_1cccbdc93e7585::t_74c639e3979472 96,100,380,384
+.github/workflows/test-parallel.yml
+  s_1cccbdc93e7585::t_91502b4fc02cb2 126,130,173,177
+.github/workflows/test.yml
+  s_1cccbdc93e7585::t_93efb92845e0c3 39,43
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "fd628e552f55c81062b8485ca4a86a2d3815dab3",
+  "prompts": {},
+  "sessions": {
+    "s_1cccbdc93e7585": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a22c67-b0ab-77c1-addc-8c01d1cdde40",
+        "model": "gpt-6-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
