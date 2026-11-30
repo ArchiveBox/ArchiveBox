@@ -74,7 +74,7 @@ if [[ "$TARGET_UID" == "0" ]]; then
     export TARGET_UID="$DETECTED_UID"
 fi
 
-if [[ "$(id -u)" == "0" ]]; then
+if (( EUID == 0 )); then
     # Root is only used for startup permission repair. ArchiveBox/Chrome run as
     # the existing collection owner, or as the image default user for root-owned
     # /data, so application code never needs to know about Docker uid mapping.
@@ -95,7 +95,7 @@ else
 fi
 
 run_as_archivebox() {
-    if [[ "$(id -u)" == "0" ]]; then
+    if (( EUID == 0 )); then
         setpriv --reuid="$ARCHIVEBOX_USER" --regid="$ARCHIVEBOX_USER" --init-groups "$@"
     else
         "$@"
@@ -112,7 +112,7 @@ fi
 chown_if_needed() {
     local path="$1"
     [[ -e "$path" ]] || return 0
-    [[ "$(id -u)" == "0" ]] || return 0
+    (( EUID == 0 )) || return 0
     [[ "$(stat -c '%u:%g' "$path" 2>/dev/null || true)" == "$TARGET_UID:$TARGET_GID" ]] && return 0
     chown -h "$TARGET_UID:$TARGET_GID" "$path" 2>/dev/null || true
 }
@@ -128,6 +128,24 @@ path_is_writable() {
     [[ -d "$path" ]] \
         && run_as_archivebox test -w "$path" 2>/dev/null \
         && run_as_archivebox test -x "$path" 2>/dev/null
+}
+
+# A normal boot has many writable paths from the image or a previous run.
+# Check each batch under the final user and supplementary groups in one
+# process. On failure, the callers use the existing per-path repair and probes.
+paths_are_accessible() {
+    [[ $# -gt 1 ]] || return 0
+    BASH_ENV= run_as_archivebox /bin/bash -c '
+        mode="$1"
+        shift
+        for path in "$@"; do
+            if [[ "$mode" == dir ]]; then
+                [[ -d "$path" && -w "$path" && -x "$path" ]] || exit 1
+            else
+                [[ -r "$path" && -w "$path" ]] || exit 1
+            fi
+        done
+    ' bash "$@" 2>/dev/null
 }
 
 ensure_dir() {
@@ -171,7 +189,7 @@ ensure_runtime_tmp_tree() {
         return
     fi
     path_is_writable "$TMP_DIR" && return 0
-    if [[ "$(id -u)" == "0" ]]; then
+    if (( EUID == 0 )); then
         chown -R "$TARGET_UID:$TARGET_GID" "$TMP_DIR" 2>/dev/null || true
     fi
     chmod_if_possible "$TMP_DIR"
@@ -185,7 +203,7 @@ ensure_small_runtime_tree() {
         return
     fi
     path_is_writable "$path" && return 0
-    if [[ "$(id -u)" == "0" ]]; then
+    if (( EUID == 0 )); then
         chown -R "$TARGET_UID:$TARGET_GID" "$path" 2>/dev/null || true
     fi
     chmod -R u+rwX,g+rwX "$path" 2>/dev/null || true
@@ -204,18 +222,20 @@ permission_error() {
 # Create and repair only the small set of required paths. Functional checks run
 # as the final non-root identity first, so writable NFS/CIFS/FUSE mounts never
 # receive repeated chown attempts. Never recursively walk /data/archive here.
-ensure_dir "$DATA_DIR"
-ensure_dir "$CONFIG_DIR"
-ensure_dir "$DATA_DIR/logs"
 # Collection temp paths are separate from the configured runtime TMP_DIR.
-ensure_dir "$DATA_DIR/tmp"
-ensure_dir "$DATA_DIR/sources"
-ensure_dir "$DATA_DIR/archive"
-ensure_dir "$DATA_DIR/archive/users"
-ensure_dir "$PERSONAS_DIR"
-ensure_dir "$PERSONAS_DIR/Default"
-ensure_dir "$PERSONAS_DIR/Default/chrome_profile"
-[[ -e "$DATA_DIR/users" ]] && ensure_dir "$DATA_DIR/users"
+collection_dirs=(
+    "$DATA_DIR" "$CONFIG_DIR" "$DATA_DIR/logs" "$DATA_DIR/tmp"
+    "$DATA_DIR/sources" "$DATA_DIR/archive" "$DATA_DIR/archive/users"
+    "$PERSONAS_DIR" "$PERSONAS_DIR/Default" "$PERSONAS_DIR/Default/chrome_profile"
+)
+if [[ -e "$DATA_DIR/users" ]]; then
+    collection_dirs+=("$DATA_DIR/users")
+fi
+if ! paths_are_accessible dir "${collection_dirs[@]}"; then
+    for dir in "${collection_dirs[@]}"; do
+        ensure_dir "$dir"
+    done
+fi
 ensure_file_owner "$DATA_DIR/index.sqlite3"
 ensure_file_owner "$DATA_DIR/ArchiveBox.conf"
 ensure_file_owner "$DATA_DIR/logs/errors.log"
@@ -276,11 +296,21 @@ for provider_dir in "$ABXPKG_LIB_DIR"/*; do
     # New package installs need to create siblings, not just update existing
     # package directories. This parent retains the image UID after PUID remaps.
     [[ ! -d "$provider_dir/packages" ]] || ensure_dir "$provider_dir/packages"
+    package_dirs=()
+    package_files=()
     for package_dir in "$provider_dir"/packages/*; do
         [[ -d "$package_dir" ]] || continue
-        ensure_dir "$package_dir"
-        ensure_file_owner "$package_dir/derived.env"
+        package_dirs+=("$package_dir")
+        if [[ -e "$package_dir/derived.env" ]]; then
+            package_files+=("$package_dir/derived.env")
+        fi
     done
+    if ! paths_are_accessible dir "${package_dirs[@]}" || ! paths_are_accessible file "${package_files[@]}"; then
+        for package_dir in "${package_dirs[@]}"; do
+            ensure_dir "$package_dir"
+            ensure_file_owner "$package_dir/derived.env"
+        done
+    fi
 done
 # Chromium persists compiled declarativeNetRequest rules under each unpacked
 # extension's _metadata directory. Repair this bounded provider tree when the
@@ -364,7 +394,7 @@ if [[ "$1" == /* || "$1" == "bash" || "$1" == "sh" || "$1" == "echo" || "$1" == 
     #      "docker run archivebox /venv/bin/ipython3"
     #      "docker run archivebox /bin/bash -c '...'"
     #      "docker run archivebox cat /VERSION.txt"
-    if [[ "$(id -u)" == "0" ]]; then
+    if (( EUID == 0 )); then
         exec setpriv --reuid="$ARCHIVEBOX_USER" --regid="$ARCHIVEBOX_USER" --init-groups /bin/bash -c "exec $(printf ' %q' "$@")"
     else
         exec /bin/bash -c "exec $(printf ' %q' "$@")"
@@ -378,7 +408,7 @@ else
     #      "docker run archivebox add --depth=1 https://example.com"
     #      "docker run archivebox manage createsupseruser"
     #      "docker run archivebox server 0.0.0.0:5797"
-    if [[ "$(id -u)" == "0" ]]; then
+    if (( EUID == 0 )); then
         exec setpriv --reuid="$ARCHIVEBOX_USER" --regid="$ARCHIVEBOX_USER" --init-groups "$ARCHIVEBOX_BIN_PATH" "$@"
     else
         exec "$ARCHIVEBOX_BIN_PATH" "$@"

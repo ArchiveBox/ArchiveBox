@@ -359,7 +359,10 @@ def server(
     os.environ["BIND_ADDR"] = f"{host}:{port}"
     from archivebox.core.routes_util import get_base_url
 
-    base_url = get_base_url().rstrip("/")
+    # Reload once after setting the bind address so the admin URL and
+    # startup warnings agree on the effective routing and security settings.
+    runtime_config = get_config()
+    base_url = get_base_url(config=runtime_config).rstrip("/")
     admin_url = f"{base_url}/admin/"
 
     from archivebox.workers.supervisord_util import (
@@ -395,9 +398,6 @@ def server(
     print("    > Writing ArchiveBox error log to ./logs/errors.log")
     print()
 
-    # Reload config after we've set os.environ["BIND_ADDR"] above so the
-    # security-mode + base-url warnings see the effective values.
-    runtime_config = get_config()
     _print_server_startup_warnings(runtime_config, host, port)
     command = current_command(Process.TypeChoices.SERVER, data_dir=CONSTANTS.DATA_DIR, url=bind_url)
     from archivebox.config.common import normalize_runtime_config
