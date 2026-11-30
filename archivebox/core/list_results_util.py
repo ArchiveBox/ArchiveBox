@@ -29,8 +29,22 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 from django.db import connection
-from django.db.models import BooleanField, Case, CharField, Exists, Func, IntegerField, OuterRef, Q, TextField, Value, When
-from django.db.models.functions import Cast
+from django.db.models import (
+    Aggregate,
+    BooleanField,
+    Case,
+    CharField,
+    Exists,
+    Func,
+    IntegerField,
+    JSONField,
+    OuterRef,
+    Q,
+    TextField,
+    Value,
+    When,
+)
+from django.db.models.functions import Cast, JSONArray
 from django.db.models.base import DEFERRED
 
 from archivebox.core.models import ArchiveResult
@@ -75,7 +89,10 @@ class _LinkManifest(Func):
             ELSE {manifest} END
             FROM (SELECT trim({output}, %s) AS raw, {plugin} || '/' AS prefix LIMIT 1)
         )"""
-        return sql, [*manifest_params * 6, *output_params, self._whitespace, *plugin_params]
+        # SQLite propagates json_object's JSON subtype through CASE. Clear it
+        # before packing rows so the manifest stays undecoded text, just like
+        # the full-manifest branches, rather than becoming a nested object.
+        return f"({sql} || '')", [*manifest_params * 6, *output_params, self._whitespace, *plugin_params]
 
     def as_postgresql(self, compiler, connection, **extra_context):
         manifest, manifest_params = compiler.compile(self.source_expressions[0])
@@ -112,8 +129,10 @@ class _HasSavedOutput(Func):
         )
 
     def as_sqlite(self, compiler, connection, **extra_context):
-        manifest, params = compiler.compile(self.source_expressions[0])
-        return f"archivebox_has_saved_output({manifest})", params
+        # A Python SQLite callback acquires the GIL for every successful row.
+        # Concurrent list requests spend far longer handing it back and forth
+        # than evaluating this native, short-circuiting existence check.
+        return self._sql(compiler, "json_each", "files.type = 'object'")
 
     def as_postgresql(self, compiler, connection, **extra_context):
         return self._sql(compiler, "jsonb_each", "jsonb_typeof(files.value) = 'object'")
@@ -252,7 +271,7 @@ def load_snapshot_list_results(snapshots: Iterable[Any], *, images_only: bool = 
     )
     path_plugins = [name for name in set(card_plugins) | set(get_snapshot_role_names("list_icon")) if not plugin_output_is_text(name)]
     icon_results = Q(status=ArchiveResult.StatusChoices.SUCCEEDED)
-    rows = (
+    results = (
         ArchiveResult.objects.filter(snapshot_id__in=[snapshot.id for snapshot in snapshots_by_hex.values()])
         # A second hook is enough to require the full manifest. Skipping the
         # first index entry avoids reading a sibling row just to compare its id.
@@ -264,38 +283,54 @@ def load_snapshot_list_results(snapshots: Iterable[Any], *, images_only: bool = 
         # Avoid copying full manifests into a database sort. Sort the small
         # per-snapshot row references below to preserve first-result selection.
         .order_by()
-        .values_list(
-            # Ids and manifests as text: the per-row UUID and JSON field
-            # converters cost more than the rest of the page's row handling,
-            # and most manifests are never decoded (see ListResult.embed_path).
-            Cast("id", output_field=CharField()),
-            Cast("snapshot_id", output_field=CharField()),
-            "plugin",
-            "status",
-            "output_size",
-            "output_str",
-            Case(
-                When(has_sibling_result=True, then=Cast("output_files", output_field=TextField())),
-                # The admin may try another image from the same capture if its
-                # primary image is unavailable. These captures have small manifests.
-                When(plugin__in=list(card_plugins) if images_only else (), then=Cast("output_files", output_field=TextField())),
-                When(links_output & Q(plugin__in=path_plugins), then=_LinkManifest("output_files", "plugin", "output_str")),
-                When(links_output, then=Cast("output_files", output_field=TextField())),
-                default=Value(None),
-                output_field=TextField(),
-            ),
-            Cast(
-                # The icon selector only needs truthiness and a distinct NULL
-                # for legacy rows. Return that directly from both databases.
-                Case(
-                    When(icon_results, then=_HasSavedOutput("output_files")),
-                    default=Value(False),
-                    output_field=BooleanField(null=True),
-                ),
-                output_field=IntegerField(),
-            ),
-        )
     )
+    columns = (
+        # Ids and manifests as text: the per-row UUID and JSON field
+        # converters cost more than the rest of the page's row handling,
+        # and most manifests are never decoded (see ListResult.embed_path).
+        Cast("id", output_field=CharField()),
+        Cast("snapshot_id", output_field=CharField()),
+        "plugin",
+        "status",
+        "output_size",
+        "output_str",
+        Case(
+            When(has_sibling_result=True, then=Cast("output_files", output_field=TextField())),
+            # The admin may try another image from the same capture if its
+            # primary image is unavailable. These captures have small manifests.
+            When(plugin__in=list(card_plugins) if images_only else (), then=Cast("output_files", output_field=TextField())),
+            When(links_output & Q(plugin__in=path_plugins), then=_LinkManifest("output_files", "plugin", "output_str")),
+            When(links_output, then=Cast("output_files", output_field=TextField())),
+            default=Value(None),
+            output_field=TextField(),
+        ),
+        Cast(
+            # The icon selector only needs truthiness and a distinct NULL
+            # for legacy rows. Return that directly from both databases.
+            Case(
+                When(icon_results, then=_HasSavedOutput("output_files")),
+                default=Value(False),
+                output_field=BooleanField(null=True),
+            ),
+            output_field=IntegerField(),
+        ),
+    )
+    if connection.vendor == "sqlite":
+        # sqlite3 releases/reacquires the GIL for every fetched row. A page
+        # with thousands of hooks is cheap alone but stalls concurrent request
+        # threads at that boundary. Pack one snapshot's rows at a time inside
+        # SQLite; the existing snapshot index also supplies the GROUP BY order.
+        # Stream groups instead of one page-wide JSON value so a large retained
+        # manifest does not multiply the temporary memory for the whole page.
+        batches = (
+            results.values("snapshot_id")
+            .annotate(rows=Aggregate(JSONArray(*columns), function="json_group_array", output_field=JSONField()))
+            .values_list("rows", flat=True)
+            .iterator(chunk_size=1)
+        )
+        rows = (row for batch in batches for row in batch)
+    else:
+        rows = results.values_list(*columns)
     for result_id, snapshot_id, plugin, status, output_size, output_str, output_files_json, has_saved_output in rows:
         # PostgreSQL renders uuid as text with dashes; SQLite stores bare hex.
         summary = summaries[snapshot_id.replace("-", "")]

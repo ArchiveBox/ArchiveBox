@@ -452,8 +452,16 @@ def _manifests_shipped(captured_queries):
     assert len(result_queries) == 1, "icons, sizes, favicons, thumbnails and progress must share one ArchiveResult query"
     with connection.cursor() as cursor:
         cursor.execute(result_queries[0])
+        rows = cursor.fetchall()
+        if connection.vendor == "sqlite":
+            # The optimized transfer batches real rows per snapshot. Check the
+            # complete batches, including unchanged manifest projection rules.
+            batches = [json.loads(row[0]) for row in rows]
+            assert all(batch and len({row[1] for row in batch}) == 1 for batch in batches)
+            rows = [row for batch in batches for row in batch]
+            assert len(batches) == len({row[1] for row in rows})
         # values_list order: id, snapshot_id, plugin, status, output_size, output_str, output_files
-        return {(row[2], row[3]): row[6] for row in cursor.fetchall()}
+        return {(row[2], row[3]): row[6] for row in rows}
 
 
 def _assert_only_linkable_manifests_shipped(captured_queries, *, images_only=False):
