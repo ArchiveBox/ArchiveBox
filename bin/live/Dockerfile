@@ -7,6 +7,7 @@ FROM scratch AS guest
 ARG ARCHIVEBOX_VERSION
 COPY --from=erofs /debian /
 COPY image-env.sh /opt/archivebox/env.sh
+COPY default-plugins /opt/archivebox/default-plugins
 COPY provision-image.sh /tmp/provision-image.sh
 RUN ["/bin/bash", "-ec", "bash /tmp/provision-image.sh; rm /tmp/provision-image.sh"]
 

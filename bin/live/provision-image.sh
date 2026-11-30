@@ -5,7 +5,7 @@ export DEBIAN_FRONTEND=noninteractive
 
 # Install packages in the arm64 build container while preserving Unkernel's init and users.
 apt-get update
-apt-get install -y --no-install-recommends ca-certificates curl ethtool fonts-liberation ripgrep unzip
+apt-get install -y --no-install-recommends ca-certificates curl ethtool fonts-liberation poppler-utils ripgrep unzip
 apt-get clean
 rm -rf /var/lib/apt/lists/*
 
@@ -28,11 +28,16 @@ sudo -Hu user env ARCHIVEBOX_VERSION="$ARCHIVEBOX_VERSION" bash -ec '
 	export UV_NO_CACHE=1 SEARCH_BACKEND_ENGINE=ripgrep SEARCH_BACKEND_SONIC_ENABLED=False
 	uv tool install --prerelease allow --compile-bytecode --python 3.13 "archivebox==$ARCHIVEBOX_VERSION"
 	archivebox init
-	# The Chrome plugin installs the browser version required by this dev release.
-	archivebox install chrome singlefile
+	# Bake the same tools that the browser collection will use, so the guest
+	# never needs to download a browser, extension, or npm package on first use.
+	IFS=, read -r -a plugins </opt/archivebox/default-plugins
+	archivebox install chrome "${plugins[@]}"
 '
 printf '%s\n' "$ARCHIVEBOX_VERSION" > /opt/archivebox/version
 test -x "$ABXPKG_LIB_DIR/pnpm/packages/chrome/node_modules/.bin/browsers"
 test -s "$ABXPKG_LIB_DIR/chromewebstore/extensions/singlefile.extension.json"
+test -s "$ABXPKG_LIB_DIR/chromewebstore/extensions/archivewebpage.extension.json"
+test -x "$ABXPKG_LIB_DIR/pnpm/packages/defuddle/node_modules/.bin/defuddle"
+command -v pdftoppm >/dev/null
 cd /
 rm -rf /tmp/archivebox-build /home/user/.cache /home/user/.npm

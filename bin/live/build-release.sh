@@ -32,3 +32,5 @@ trap 'docker logs "$container"; docker stop "$container" >/dev/null' EXIT
 npm ci --prefix "$directory"
 "$directory/node_modules/.bin/playwright" install --with-deps chromium
 node "$directory/profile-startup.mjs" "$origin/runtime/" "$image"
+# Ship the guest setup used by the profiler with the image it configured.
+install -m 644 "$directory/runtime/setup.sh" "$image/setup.sh"

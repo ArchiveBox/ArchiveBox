@@ -19,7 +19,11 @@ export ALLOWED_HOSTS=${host%:*} CSRF_TRUSTED_ORIGINS=$BASE_URL
 export SERVER_SECURITY_MODE=safe-onedomain-nojsreplay
 # A cold DevTools page probe in the emulated guest can take longer than on a native CPU.
 export CHROME_PAGE_READY_TIMEOUT_MS=30000
-plugins=dom,headers,screenshot,singlefile,title
+previous_plugins=dom,headers,screenshot,singlefile,title
+plugins=$previous_plugins
+if [ -r /opt/archivebox/default-plugins ]; then
+	read -r plugins </opt/archivebox/default-plugins
+fi
 image_version=$(cat /opt/archivebox/version 2>/dev/null || true)
 if [ ! -f index.sqlite3 ]; then
 	if [ ! -e ArchiveBox.conf ]; then
@@ -46,9 +50,12 @@ if [ ! -f index.sqlite3 ]; then
 		printf 'ARCHIVEBOX_STARTUP Creating the demo collection…\n'
 		ADMIN_USERNAME=demo ADMIN_PASSWORD=demo exec archivebox server --init "$@" 127.0.0.1:5797
 	fi
-elif grep -Eq '^PLUGINS[[:space:]]*=[[:space:]]*wget[[:space:]]*$' ArchiveBox.conf; then
-	# Upgrade only the original preview's wget selection. Existing captures stay on the data disk.
-	archivebox config --set PLUGINS="$plugins"
+elif [ -f ArchiveBox.conf ]; then
+	# Match the stock lists exactly so an image upgrade keeps custom selections.
+	stock_list="^(PLUGINS[[:space:]]*=[[:space:]]*)(wget|$previous_plugins)[[:space:]]*\$"
+	if grep -Eq "$stock_list" ArchiveBox.conf && ! grep -Eq "^PLUGINS[[:space:]]*=[[:space:]]*${plugins}[[:space:]]*\$" ArchiveBox.conf; then
+		sed -Ei "s#$stock_list#\\1$plugins#" ArchiveBox.conf
+	fi
 fi
 
 # Run ArchiveBox's migrations for an existing browser collection when its image changes.

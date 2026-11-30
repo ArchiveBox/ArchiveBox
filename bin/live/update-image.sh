@@ -64,6 +64,9 @@ size=$(wc -c < "$guest/archivebox.erofs")
 test -s "$guest/archivebox-index.sqlite3.gz"
 jq -e --arg version "$artifact" --argjson imageSize "$size" \
 	'.version == $version and .imageSize == $imageSize and (.ranges | length > 0)' "$plan" >/dev/null
+if [[ -f "$guest/setup.sh" ]]; then
+	install -m 644 "$guest/setup.sh" "$stage/setup.sh"
+fi
 
 # The download may have overlapped another promotion. Never activate an old digest.
 [[ "$(dev_digest)" == "$digest" ]] || exit 0
@@ -76,6 +79,9 @@ install -m 644 "$plan" "$stage/startup-ranges.json"
 sed -E "s|live\.js\?v=[^\"]+|live.js?v=$artifact|" "$runtime/index.html" > "$stage/index.html"
 chmod 644 "$stage/index.html"
 # Publish immutable files before making fresh launcher loads select them.
+if [[ -f "$stage/setup.sh" ]]; then
+	mv -f "$stage/setup.sh" "$runtime/setup.sh"
+fi
 mv -f "$stage/startup-ranges.json" "$runtime/startup-ranges.json"
 mv -f "$stage/index.html" "$runtime/index.html"
 echo "ArchiveBox Live now uses $source"
