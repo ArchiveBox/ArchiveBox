@@ -500,6 +500,34 @@ def test_uvicorn_worker_bounds_allocator_arenas_and_preserves_override(arena_lim
     assert result.stdout.strip() == (arena_limit or "2")
 
 
+@pytest.mark.parametrize("workers", [None, "1", "3"])
+def test_uvicorn_worker_sizes_processes_and_preserves_override(workers):
+    env = os.environ.copy()
+    env.pop("WEB_CONCURRENCY", None)
+    if workers is not None:
+        env["WEB_CONCURRENCY"] = workers
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "from archivebox.workers.supervisord_util import SERVER_WORKER, _worker_environment_value;"
+            "workers = int(_worker_environment_value(SERVER_WORKER('127.0.0.1', '5797'), 'WEB_CONCURRENCY'));"
+            "assert workers >= 1; print(workers)",
+        ],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    if workers is not None:
+        assert result.stdout.strip() == workers
+    else:
+        from archivebox.workers.resource_admission import ResourceAdmission
+        import math
+
+        assert int(result.stdout.strip()) <= max(1, math.ceil(ResourceAdmission().cpu_capacity()))
+
+
 def test_uvicorn_worker_uses_callers_python_runtime(tmp_path):
     from archivebox.workers.supervisord_util import SERVER_WORKER, _worker_environment_value
 

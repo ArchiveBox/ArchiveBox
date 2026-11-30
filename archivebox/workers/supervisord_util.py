@@ -390,6 +390,8 @@ def SUPERVISORD_PARENT_WATCHDOG_WORKER(
 
 
 def SERVER_WORKER(host: str, port: str) -> dict[str, str]:
+    from archivebox.workers.resource_admission import resource_admission
+
     # Uvicorn pauses ASGI sends when the client stops reading. Daphne buffered
     # complete archive downloads in RAM despite our async file iterator.
     # The shared binary projection may belong to another ArchiveBox install.
@@ -414,7 +416,7 @@ def SERVER_WORKER(host: str, port: str) -> dict[str, str]:
         "environment": archivebox_worker_environment(
             command,
             MALLOC_ARENA_MAX=os.environ.get("MALLOC_ARENA_MAX", "2"),
-            WEB_CONCURRENCY=os.environ.get("WEB_CONCURRENCY", "1"),
+            WEB_CONCURRENCY=os.environ.get("WEB_CONCURRENCY") or str(resource_admission.http_workers()),
         ),
         "autostart": "false",
         "autorestart": "true",

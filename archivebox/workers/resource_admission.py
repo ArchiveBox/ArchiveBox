@@ -113,6 +113,17 @@ class ResourceAdmission:
         # only after the first complete snapshot establishes its actual cost.
         return max(1, min(configured or cpus, cpus))
 
+    def http_workers(self) -> int:
+        from archivebox.config.django import CONFIG
+
+        # A Django request thread can render on only one CPU per process.
+        # Size independent interpreters to the actual quota, while reserving
+        # RAM for their Django/plugin state before any request is admitted.
+        # Keep the existing one-worker floor on small collections and honor
+        # WEB_CONCURRENCY separately when an operator explicitly sizes workers.
+        headroom = self.memory_headroom(minimum_free=int(getattr(CONFIG, "MEMORY_MIN_FREE", 0)), include_swap=False, respect_high=True)
+        return max(1, min(math.ceil(self.cpu_capacity()), headroom // (512 * 1024 * 1024)))
+
     def http_limit(self, workers: int, active: int) -> int:
         from archivebox.config.django import CONFIG
 

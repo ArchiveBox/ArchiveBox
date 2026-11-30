@@ -47,6 +47,13 @@ def test_http_admission_divides_real_cpu_capacity_without_rounding_first():
         assert admission.http_limit(workers, active=1_000_000) in {max(1, ceiling), max(1, ceiling // 2)}
 
 
+def test_http_workers_respect_cpu_capacity():
+    import math
+
+    admission = ResourceAdmission()
+    assert 1 <= admission.http_workers() <= max(1, math.ceil(admission.cpu_capacity()))
+
+
 def test_http_admission_credits_active_work_but_preserves_real_memory_reserve():
     import psutil
 
@@ -64,6 +71,7 @@ from archivebox.config.django import CONFIG
 from archivebox.workers.resource_admission import ResourceAdmission
 admission = ResourceAdmission()
 assert admission.memory_headroom(minimum_free=int(getattr(CONFIG, "MEMORY_MIN_FREE", 0)), include_swap=False, respect_high=True) == 0
+assert admission.http_workers() == 1
 ceiling = admission.http_limit(1, active=1_000_000)
 assert admission.http_limit(1, active=0) == 1
 assert admission.http_limit(1, active=3) == min(3, ceiling)
