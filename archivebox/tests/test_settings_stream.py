@@ -44,6 +44,44 @@ def settings_grid(body):
     return html.tostring(document.get_element_by_id("plugin-settings"), encoding="utf-8")
 
 
+@pytest.mark.django_db
+def test_settings_reuses_unchanged_stock_fields_with_fresh_persona_values(client, admin_user):
+    import sys
+
+    from django.template import Template
+
+    client.force_login(admin_user)
+    persona = Persona.objects.create(name="SettingsRendering", created_by=admin_user, config={"WGET_TIMEOUT": 71})
+    path = f"/add/?persona={persona.name}"
+    first = client.get(path, HTTP_HOST=ADMIN_TEST_HOST)
+    assert first.status_code == 200
+    assert html.fromstring(first.content).get_element_by_id("id_plugin_config__wget__WGET_TIMEOUT").get("value") == "71"
+    calls = []
+
+    def observe(frame, event, arg):
+        if event == "call" and frame.f_code is getattr(Template, "_render").__code__:
+            # Custom widgets may extend the generic field; only an unchanged
+            # stock field should avoid rendering. Keep custom context live.
+            if frame.f_locals["context"].template.name == "plugins/config_field.html":
+                calls.append(frame.f_locals["context"].get("field", {}).get("key"))
+
+    sys.setprofile(observe)
+    try:
+        second = client.get(path, HTTP_HOST=ADMIN_TEST_HOST)
+    finally:
+        sys.setprofile(None)
+    assert second.status_code == 200
+    assert settings_grid(first.content) == settings_grid(second.content)
+    assert calls == [], calls
+
+    persona.config = {"WGET_TIMEOUT": 83}
+    persona.save(update_fields=["config"])
+    changed = client.get(path, HTTP_HOST=ADMIN_TEST_HOST)
+    document = html.fromstring(changed.content)
+    assert document.get_element_by_id("id_plugin_config__wget__WGET_TIMEOUT").get("value") == "83"
+    assert settings_grid(changed.content) != settings_grid(first.content)
+
+
 @pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize("page", ["add", "machine", "persona"])
 def test_settings_streaming_preserves_the_complete_form(client, admin_user, page):

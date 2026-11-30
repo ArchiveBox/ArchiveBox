@@ -1,4 +1,5 @@
 import hashlib
+import json
 import logging
 import mimetypes
 import os
@@ -1633,19 +1634,50 @@ def plugin_settings_grid(context, form):
     return render_settings_grid(context, form)
 
 
+@lru_cache(maxsize=1024)
+def _config_field_template(engine, key):
+    from django.template.backends.django import Template
+
+    # Most keys have no override. Resolve that fallback once, rather than
+    # constructing/copying TemplateDoesNotExist exceptions for every field on
+    # every settings page. The engine key isolates template configurations.
+    return Template(engine.engine.select_template([f"config/fields/{key}.html", "plugins/config_field.html"]), engine)
+
+
+@lru_cache(maxsize=2048)
+def _render_stock_config_field(field_template, values_json, language):
+    # Only the bundled generic field and its explicit scalar inputs qualify.
+    # Never cache a request, persona, form or context. Language belongs in the
+    # key because Django localizes numeric attributes during rendering.
+    return field_template.render(json.loads(values_json))
+
+
 @register.simple_tag(takes_context=True)
 def plugin_config_field(context, plugin, field):
     """A conventional field template overrides the shared schema renderer."""
     from django.conf import settings
     from django.template.loader import render_to_string
 
-    values = {**context.flatten(), "plugin": plugin, "field": field}
     source = None if plugin.get("is_core") else get_plugin_template(plugin["name"], f"config/{field['key']}", fallback=False)
     if source is not None:
-        return _compiled_plugin_template(template.engines["django"], source).render(values)
+        return _compiled_plugin_template(template.engines["django"], source).render({**context.flatten(), "plugin": plugin, "field": field})
     # User-supplied templates may read surrounding help or metadata while their
     # scripts load. Only defer the stock field's descriptive markup.
-    values["defer_field_details"] = not (plugin.get("selected") or plugin.get("is_core") or settings.CUSTOM_TEMPLATES_ENABLED)
+    defer_details = not (plugin.get("selected") or plugin.get("is_core") or settings.CUSTOM_TEMPLATES_ENABLED)
+    if not settings.DEBUG and not settings.CUSTOM_TEMPLATES_ENABLED and len(settings.TEMPLATES) == 1:
+        from django.utils.translation import get_language
+
+        field_template = _config_field_template(template.engines["django"], field["key"])
+        if Path(field_template.origin.name) == CONSTANTS.PACKAGE_DIR / "templates/plugins/config_field.html":
+            values = {"field": field, "defer_field_details": defer_details, "slider_max": context.get("slider_max")}
+            serialized = json.dumps(values, ensure_ascii=False)
+            # Arbitrarily large user configuration must not occupy an LRU slot.
+            # Field values are already masked by the form for sensitive keys.
+            if len(serialized) <= 16384:
+                return _render_stock_config_field(field_template, serialized, get_language())
+            return field_template.render(values)
+        return field_template.render({**context.flatten(), "plugin": plugin, "field": field, "defer_field_details": defer_details})
+    values = {**context.flatten(), "plugin": plugin, "field": field, "defer_field_details": defer_details}
     return render_to_string([f"config/fields/{field['key']}.html", "plugins/config_field.html"], values)
 
 
