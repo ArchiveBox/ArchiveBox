@@ -68,7 +68,7 @@ function showStartup(data) {
 			percent.value = `${Math.floor(progress.value * 100)}%`;
 		}
 	}
-	if (data.ready && startup) showAdmin();
+	if (data.ready && startup && !android) showAdmin();
 }
 
 updates.addEventListener('message', ({ data }) => {
