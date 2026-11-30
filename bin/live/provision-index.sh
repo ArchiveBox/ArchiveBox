@@ -15,7 +15,11 @@ source /opt/archivebox/env.sh
 /opt/archivebox/tools/archivebox/bin/python - <<'PY'
 import sqlite3
 
+from archivebox.core.domain_grouping import domain_key_from_url
+
 with sqlite3.connect("index.sqlite3") as db:
+    # VACUUM must load the same function as ArchiveBox's generated domain column.
+    db.create_function("archivebox_reversed_domain", 1, domain_key_from_url, deterministic=True)
     db.execute("PRAGMA foreign_keys=ON")
     for table in ("machine_process", "machine_binary", "machine_networkinterface", "machine_machine", "personas_persona"):
         db.execute(f"DELETE FROM {table}")
@@ -25,6 +29,10 @@ with sqlite3.connect("index.sqlite3") as db:
     db.execute("UPDATE auth_user SET password = '!' WHERE username = 'system'")
     # Keep sessions and build-machine state out of every browser's new collection.
     schema_tables = {"auth_permission", "auth_user", "django_content_type", "django_migrations", "sqlite_sequence"}
+    # The smart folder migration creates the collection-wide Inbox.
+    if db.execute("SELECT name FROM sqlite_schema WHERE name = 'core_folder'").fetchone():
+        assert db.execute("SELECT name, parent_id, created_by_id FROM core_folder").fetchall() == [("📥 Inbox", None, None)]
+        schema_tables.add("core_folder")
     for (table,) in db.execute("SELECT name FROM sqlite_schema WHERE type = 'table'"):
         if table not in schema_tables:
             identifier = '"' + table.replace('"', '""') + '"'

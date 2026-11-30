@@ -18,6 +18,7 @@ export SERVER_SECURITY_MODE=safe-onedomain-nojsreplay
 # A cold DevTools page probe in the emulated guest can take longer than on a native CPU.
 export CHROME_PAGE_READY_TIMEOUT_MS=30000
 plugins=dom,headers,screenshot,singlefile,title
+image_version=$(cat /opt/archivebox/version 2>/dev/null || true)
 if [ ! -f index.sqlite3 ]; then
 	if [ ! -e ArchiveBox.conf ]; then
 		printf '[ARCHIVING_CONFIG]\nPLUGINS = %s\n\n[SEARCH_BACKEND_CONFIG]\nSEARCH_BACKEND_ENGINE = ripgrep\n\n[PLUGINS]\nSEARCH_BACKEND_SONIC_ENABLED = False\n' \
@@ -30,7 +31,9 @@ if [ ! -f index.sqlite3 ]; then
 		trap 'rm -f "$template"' EXIT
 		if gzip -dc /mnt/archivebox/index.sqlite3.gz > "$template"; then
 			mkdir -p archive sources logs users
-			ln -T "$template" index.sqlite3 || test -f index.sqlite3
+			if ln -T "$template" index.sqlite3; then
+				printf '%s\n' "$image_version" > .archivebox_version
+			fi
 		fi
 		rm -f "$template"
 		trap - EXIT
@@ -42,6 +45,12 @@ if [ ! -f index.sqlite3 ]; then
 elif grep -Eq '^PLUGINS[[:space:]]*=[[:space:]]*wget[[:space:]]*$' ArchiveBox.conf; then
 	# Upgrade only the original preview's wget selection. Existing captures stay on the data disk.
 	archivebox config --set PLUGINS="$plugins"
+fi
+
+# Run ArchiveBox's migrations for an existing browser collection when its image changes.
+if [ -n "$image_version" ] && [ "$(cat .archivebox_version 2>/dev/null || true)" != "$image_version" ]; then
+	archivebox init
+	printf '%s\n' "$image_version" > .archivebox_version
 fi
 
 exec archivebox server "$@" 127.0.0.1:5797
