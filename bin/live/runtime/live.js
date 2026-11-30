@@ -15,6 +15,8 @@ let attemptedLogin = false;
 let showingAdmin = false;
 let startup;
 const updates = new BroadcastChannel('archivebox-live');
+const android = new URLSearchParams(location.search).get('android') === '1';
+const androidOrigin = 'https://android.archivebox.io';
 
 function runtimeAsset(path) {
 	const url = new URL(path, import.meta.url);
@@ -80,12 +82,20 @@ async function start() {
 	await navigator.serviceWorker.ready;
 	const worker = new Worker(runtimeAsset('./kernel.js'), { type: 'module', name: 'unkernel' });
 	worker.addEventListener('error', event => failed(event.message));
+	if (android) {
+		addEventListener('message', ({source, origin, data, ports}) => {
+			if (source !== parent || origin !== androidOrigin || data?.type !== 'gateway-port' || !ports[0]) return;
+			worker.postMessage(data, [ports[0]]);
+		});
+		parent.postMessage({type:'archivebox-gateway-ready'}, androidOrigin);
+	}
 	navigator.serviceWorker.addEventListener('message', ({ source, data, ports }) => {
 		if (source === navigator.serviceWorker.controller && data?.type === 'archivebox-request') {
 			worker.postMessage(data, ports);
 		}
 	});
 	worker.addEventListener('message', ({ data }) => {
+		if (android) parent.postMessage({type:'archivebox-progress', ...data}, androidOrigin);
 		startup = { ...startup, ...data };
 		updates.postMessage(startup);
 		showStartup(data);
@@ -93,7 +103,7 @@ async function start() {
 	document.addEventListener('visibilitychange', () => {
 		if (document.hidden) worker.postMessage({ type: 'sync' });
 	});
-	worker.postMessage({ type: 'boot' });
+	worker.postMessage({ type: 'boot', android });
 	return new Promise(() => {});
 }
 

@@ -9,7 +9,7 @@
 		Cross-Origin-Opener-Policy same-origin
 		Cross-Origin-Embedder-Policy credentialless
 		Cross-Origin-Resource-Policy cross-origin
-		Content-Security-Policy "frame-ancestors 'self' {$ARCHIVEBOX_SITE:https://archivebox.io}"
+		Content-Security-Policy "frame-ancestors 'self' {$ARCHIVEBOX_SITE:https://archivebox.io} https://android.archivebox.io"
 		X-Content-Type-Options nosniff
 	}
 	header /runtime/sw.js Service-Worker-Allowed /

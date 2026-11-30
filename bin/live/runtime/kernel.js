@@ -3,6 +3,14 @@ import { fetchArchiveBox } from './http.js';
 
 let vm;
 let ready = false;
+let androidPort;
+let android = false;
+async function attachAndroid() {
+  if (!ready || !androidPort || !android) return;
+  const { connectAndroid } = await import('./relay.js?v=1');
+  await connectAndroid(vm, androidPort);
+  postMessage({androidReady:true});
+}
 
 async function ethernet() {
 	const url = new URL('./ethernet', self.location);
@@ -112,10 +120,19 @@ async function boot() {
 		`], { user: 'root' });
 		if (configureNetwork.exitCode !== 0) throw new Error(configureNetwork.stderr);
 		postMessage({ status: 'Starting ArchiveBox…' });
-		const process = await vm.spawn('/bin/bash', ['/mnt/archivebox/setup.sh', self.location.origin], { user: 'root' });
+		const process = await vm.spawn('/bin/bash', ['/mnt/archivebox/setup.sh', android ? 'http://live.archivebox.io' : self.location.origin], { user: 'root' });
 		process.output.pipeTo(new WritableStream({ write: data => console.debug(new TextDecoder().decode(data)) })).catch(console.error);
 		await Promise.race([waitForAdmin(), process.ended.then(() => { throw new Error('The ArchiveBox server exited'); })]);
+		if (android) {
+			// This public demo token exists only in the visitor's private browser VM.
+			// Use the normal ORM so API authentication and permissions stay intact.
+			const result = await vm.exec('/bin/bash', ['-ec', `source /opt/archivebox/env.sh
+cd /home/user/archivebox
+archivebox shell -c "from django.contrib.auth import get_user_model; from archivebox.api.models import APIToken; APIToken.objects.get_or_create(token='3c15c64f0ad0416bbd7d64f9e7ebd990', defaults={'created_by':get_user_model().objects.get(username='demo'), 'expires':None})"`], {user:'user'});
+			if (result.exitCode !== 0) throw new Error(result.stderr);
+		}
 		ready = true;
+		await attachAndroid();
 		postMessage({ ready });
 	} finally {
 		clearInterval(timer);
@@ -137,7 +154,8 @@ async function waitForAdmin() {
 }
 
 self.addEventListener('message', async ({ data, ports: [port] }) => {
-	if (data.type === 'boot') boot().catch(error => postMessage({ error: String(error) }));
+	if (data.type === 'boot') { android = data.android === true; boot().catch(error => postMessage({ error: String(error) })); }
+	if (data.type === 'gateway-port' && port && android) { androidPort = port; attachAndroid().catch(error => postMessage({error:String(error)})); return; }
 	if (data.type === 'sync') vm?.sync().catch(console.error);
 	if (data.type !== 'archivebox-request' || !port) return;
 	try {
