@@ -17,7 +17,8 @@ digest=$(dev_digest)
 [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
 source="archivebox/archivebox:dev@$digest"
 current=$(jq -er .version "$runtime/startup-ranges.json")
-if [[ -r "$artifacts/$current/version.json" ]] &&
+# The first CI bundle replaces a manually built image even at the same app version.
+if [[ "$current" == *"-${digest:7:12}" && -r "$artifacts/$current/version.json" ]] &&
 	jq -e --arg source "$source" '.image == $source' "$artifacts/$current/version.json" >/dev/null; then
 	exit 0
 fi
