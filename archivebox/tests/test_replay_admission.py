@@ -1,34 +1,43 @@
 import asyncio
+from datetime import timedelta
+from urllib.parse import urlsplit
 
+import httpx
 import pytest
 from asgiref.testing import ApplicationCommunicator
+from django.conf import settings
 from django.core.handlers.asgi import ASGIHandler
 from django.templatetags.static import static
+from django.utils import timezone
 
+from archivebox.api.models import APIToken
 from archivebox.core.replay_admission import ReplayAdmission
+from archivebox.core.routes_util import get_admin_base_url, get_api_base_url
+from archivebox.crawls.models import Crawl
+from archivebox.personas.models import Persona
 from archivebox.tests.test_replay_phase_timing import exchange, replay_scope
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
 
-def test_replay_uses_every_available_request_slot(snapshot):
+def test_replay_uses_every_unreserved_request_slot(snapshot):
     scope = replay_scope(snapshot)
 
     async def run():
         app = ReplayAdmission(ASGIHandler(), max_active=5)
-        occupied = [ApplicationCommunicator(app, scope) for _ in range(4)]
+        occupied = [ApplicationCommunicator(app, scope) for _ in range(3)]
         try:
             for client in occupied:
                 assert not client.future.done()
                 await asyncio.sleep(0)
-            assert app.active == 4
+            assert app.active == 3
             # Hold real requests awaiting their bodies, then repeatedly use the
             # remaining slot. A capacity budget must not randomly reject work
             # while that slot is free, regardless of the replay URL's host.
             for _ in range(32):
                 response = await exchange(app, scope)
                 assert response[0]["status"] == 200
-                assert app.active == 4
+                assert app.active == 3
         finally:
             for client in occupied:
                 await client.send_input({"type": "http.disconnect"})
@@ -148,3 +157,122 @@ def test_replay_slot_stays_taken_until_the_real_file_stream_closes(snapshot):
         assert (await exchange(app, scope))[0]["status"] == 200
 
     asyncio.run(run())
+
+
+def test_authenticated_save_and_persona_lookup_are_admitted_during_replay_pressure(snapshot, admin_user, recursive_test_site):
+    token = APIToken.objects.create(created_by=admin_user)
+    wrong_token = APIToken.objects.create(created_by=admin_user, expires=timezone.now() - timedelta(seconds=1))
+    ordinary = replay_scope(snapshot)
+    api = urlsplit(get_api_base_url())
+    url = recursive_test_site["root_url"]
+    headers = {"Authorization": f"Bearer {token.token}"}
+
+    async def run():
+        app = ReplayAdmission(ASGIHandler(), max_active=3)
+        occupied = [ApplicationCommunicator(app, ordinary) for _ in range(2)]
+        try:
+            for client in occupied:
+                assert not client.future.done()
+            await asyncio.sleep(0)
+            assert app.active == 2
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=api.geturl()) as client:
+                # Real production-facing routes, real Django auth, and real crawl queue writes.
+                forged = await client.post(
+                    "/api/v1/cli/add",
+                    headers={"Authorization": f"Bearer {wrong_token.token}"},
+                    json={"urls": [url]},
+                )
+                assert forged.status_code == 429
+                unauth = await client.post("/api/v1/cli/add", json={"urls": [url]})
+                assert unauth.status_code == 429
+                lookup = await client.get("/api/v1/personas/personas", params={"offset": 0}, headers=headers)
+                assert lookup.status_code == 200, lookup.text
+                assert "items" in lookup.json()
+                other_api = await client.get("/api/v1/core/snapshots", headers=headers)
+                assert other_api.status_code == 429
+                response = await client.post("/api/v1/cli/add", headers=headers, json={"urls": [url]})
+                assert response.status_code == 200, response.text
+                receipt = response.json()
+                assert receipt["success"]
+                assert receipt["result"]["queued_urls"] == [url]
+                assert app.active == 2
+                return receipt["result"]["crawl_id"]
+        finally:
+            for client in occupied:
+                await client.send_input({"type": "http.disconnect"})
+            await asyncio.gather(*(client.wait(timeout=5) for client in occupied))
+
+    crawl_id = asyncio.run(run())
+    crawl = Crawl.objects.get(pk=crawl_id)
+    assert crawl.created_by_id == admin_user.pk
+    assert crawl.urls == url
+
+
+def test_browser_save_reserve_preserves_csrf_and_stays_bounded(snapshot, admin_client, api_token, recursive_test_site):
+    from archivebox.tests.test_ui_add_view import _csrf_test_add_data
+
+    Persona.get_or_create_default()
+
+    ordinary = replay_scope(snapshot)
+    admin_base = get_admin_base_url()
+    api_base = get_api_base_url()
+    session_cookie = admin_client.cookies[settings.SESSION_COOKIE_NAME].value
+    csrf = admin_client.get("/add/", HTTP_HOST=urlsplit(admin_base).netloc).cookies[settings.CSRF_COOKIE_NAME].value
+    url = recursive_test_site["root_url"]
+
+    async def run():
+        app = ReplayAdmission(ASGIHandler(), max_active=1)
+        occupied = ApplicationCommunicator(app, ordinary)
+        assert not occupied.future.done()
+        await asyncio.sleep(0)
+        assert app.active == 1
+        try:
+            transport = httpx.ASGITransport(app=app)
+            async with httpx.AsyncClient(
+                transport=transport,
+                base_url=admin_base,
+                cookies={settings.SESSION_COOKIE_NAME: session_cookie},
+            ) as admin:
+                missing_csrf = await admin.post("/add/", data=_csrf_test_add_data(url))
+                assert missing_csrf.status_code == 403
+
+                # Keep one genuinely authenticated request's body open. It can
+                # use the reserve, but another save cannot exceed the bound.
+                started, disconnect = asyncio.Event(), asyncio.Event()
+
+                async def receive():
+                    started.set()
+                    await disconnect.wait()
+                    return {"type": "http.disconnect"}
+
+                scope = {
+                    **ordinary,
+                    "method": "POST",
+                    "path": "/api/v1/cli/add",
+                    "raw_path": b"/api/v1/cli/add",
+                    "query_string": b"",
+                    "scheme": urlsplit(api_base).scheme,
+                    "headers": [(b"host", urlsplit(api_base).netloc.encode()), (b"x-archivebox-api-key", api_token.token.encode())],
+                }
+                reserved = asyncio.create_task(app(scope, receive, asyncio.Queue().put))
+                try:
+                    await asyncio.wait_for(started.wait(), 5)
+                    assert app.active == 2
+                    assert (await admin.post("/add/", data=_csrf_test_add_data(url))).status_code == 429
+                finally:
+                    disconnect.set()
+                    await asyncio.wait_for(reserved, 5)
+                assert app.active == 1
+
+                # The reserve is reusable, even with the original replay still
+                # holding its slot. Supply a real Django CSRF cookie and token.
+                admin.cookies.set(settings.CSRF_COOKIE_NAME, csrf)
+                saved = await admin.post("/add/", data={**_csrf_test_add_data(url), "csrfmiddlewaretoken": csrf})
+                assert saved.status_code == 302, [line.strip() for line in saved.text.splitlines() if "errorlist" in line][:10]
+                assert app.active == 1
+        finally:
+            await occupied.send_input({"type": "http.disconnect"})
+            await occupied.wait(timeout=5)
+
+    asyncio.run(run())
+    assert Crawl.objects.filter(urls=url).exists()

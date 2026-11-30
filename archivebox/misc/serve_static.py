@@ -12,8 +12,10 @@ import sys
 import threading
 import time
 import zipfile
-from datetime import UTC, datetime
+from collections.abc import Callable
+from contextlib import suppress
 from contextvars import copy_context
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import cast
 from urllib.parse import parse_qsl, quote, urlencode, urljoin, urlsplit
@@ -200,13 +202,13 @@ def _safe_zip_stem(name: str) -> str:
 class _StreamingQueueWriter:
     """Expose a write-only file-like object so zipfile can stream into a queue."""
 
-    def __init__(self, output_queue: queue.Queue[bytes | BaseException | object]) -> None:
-        self.output_queue = output_queue
+    def __init__(self, emit: Callable[[bytes], None]) -> None:
+        self.emit = emit
         self.position = 0
 
     def write(self, data: bytes) -> int:
         if data:
-            self.output_queue.put(data)
+            self.emit(data)
             self.position += len(data)
         return len(data)
 
@@ -269,16 +271,24 @@ def _build_directory_zip_response(
     output_queue: queue.Queue[bytes | BaseException | object] = queue.Queue(maxsize=8)
     initial_chunk_target = 64 * 1024
     initial_chunk_wait = 0.05
+    wake_consumer: Callable[[], None] | None = None
+
+    def enqueue(chunk) -> None:
+        output_queue.put(chunk)
+        if wake_consumer is not None:
+            wake_consumer()
 
     def close_stream() -> None:
         # Wake both a producer blocked on a full queue and an async adapter
         # waiting for its next chunk. Disconnected downloads own no more work.
         output_queue.shutdown(immediate=True)
+        if wake_consumer is not None:
+            wake_consumer()
 
     def build_zip() -> None:
         # zipfile wants a write-only file object. Feed those bytes straight into
         # a queue so the response can stream them out as soon as they are ready.
-        writer = _StreamingQueueWriter(output_queue)
+        writer = _StreamingQueueWriter(enqueue)
         try:
             try:
                 with zipfile.ZipFile(writer, mode="w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as zip_file:
@@ -287,12 +297,17 @@ def _build_directory_zip_response(
                         arcname = Path(root_name, *rel_parts).as_posix()
                         zip_file.write(entry, arcname)
             except (OSError, RuntimeError, TypeError, ValueError, zipfile.BadZipFile) as err:
-                output_queue.put(err)
+                enqueue(err)
             finally:
-                output_queue.put(sentinel)
+                enqueue(sentinel)
         except queue.ShutDown:
             # Closing the response also interrupts ZIP writes/error delivery.
             pass
+
+    def start_zip() -> None:
+        # Starting from the body iterator keeps an abandoned response from
+        # launching a producer that no consumer can close.
+        threading.Thread(target=copy_context().run, args=(build_zip,), name=f"zip-stream-{root_name}", daemon=True).start()
 
     def iter_zip_chunks():
         if head_only:
@@ -303,11 +318,7 @@ def _build_directory_zip_response(
         initial_deadline = time.monotonic() + initial_chunk_wait
 
         try:
-            # A sync view may construct this response after its ASGI caller
-            # disconnects; no one then receives or closes that response. Start
-            # the producer only once a body consumer exists to own its cleanup.
-            # A producer runs off-thread but remains part of this download.
-            threading.Thread(target=copy_context().run, args=(build_zip,), name=f"zip-stream-{root_name}", daemon=True).start()
+            start_zip()
             while True:
                 timeout = max(initial_deadline - time.monotonic(), 0) if len(first_chunk) < initial_chunk_target else None
                 try:
@@ -342,16 +353,63 @@ def _build_directory_zip_response(
             # The transport suppresses HEAD body bytes, but Django would still
             # drive the iterator and compress the entire directory.
             return
-        # Django ASGI buffers sync StreamingHttpResponse iterators by consuming
-        # them into a list. Drive the same sync iterator from a worker thread so
-        # the HTTP server can send each chunk as it arrives.
-        iterator = iter(iter_zip_chunks())
-        try:
+        nonlocal wake_consumer
+        loop = asyncio.get_running_loop()
+        ready = asyncio.Event()
+        waiting = False
+
+        def wake():
+            # A fast producer doesn't need a callback for every buffered chunk.
+            if waiting:
+                with suppress(RuntimeError):
+                    loop.call_soon_threadsafe(ready.set)
+
+        async def read_chunk():
+            nonlocal waiting
             while True:
-                chunk = await asyncio.to_thread(next, iterator, None)
-                if chunk is None:
-                    break
-                yield chunk
+                # Clear before checking the queue so a concurrent put is
+                # either visible here or wakes this wait without an executor.
+                ready.clear()
+                waiting = True
+                try:
+                    return output_queue.get_nowait()
+                except queue.Empty:
+                    await ready.wait()
+                finally:
+                    waiting = False
+
+        wake_consumer = wake
+        first_chunk = bytearray()
+        deadline = loop.time() + initial_chunk_wait
+        try:
+            start_zip()
+            while True:
+                if first_chunk:
+                    try:
+                        async with asyncio.timeout_at(deadline):
+                            chunk = await read_chunk()
+                    except TimeoutError:
+                        yield bytes(first_chunk)
+                        first_chunk.clear()
+                        continue
+                else:
+                    chunk = await read_chunk()
+
+                if chunk is sentinel:
+                    if first_chunk:
+                        yield bytes(first_chunk)
+                    return
+                if isinstance(chunk, BaseException):
+                    raise chunk
+                if loop.time() < deadline or first_chunk:
+                    first_chunk.extend(chunk)
+                    if len(first_chunk) >= initial_chunk_target or loop.time() >= deadline:
+                        yield bytes(first_chunk)
+                        first_chunk.clear()
+                else:
+                    yield chunk
+        except queue.ShutDown:
+            return
         finally:
             close_stream()
 

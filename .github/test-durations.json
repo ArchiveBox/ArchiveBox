@@ -97,7 +97,7 @@
     "archivebox/tests/test_cli_run_1.py": 93,
     "archivebox/tests/test_cli_run_2.py": 111,
     "archivebox/tests/test_cli_run_3.py": 51,
-    "archivebox/tests/test_cli_run_4.py": 78,
+    "archivebox/tests/test_cli_run_4.py": 398,
     "archivebox/tests/test_cli_schedule.py": 59,
     "archivebox/tests/test_cli_search.py": 25,
     "archivebox/tests/test_cli_seed_urls.py": 27,

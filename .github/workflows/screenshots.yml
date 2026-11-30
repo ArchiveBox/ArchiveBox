@@ -156,7 +156,7 @@ jobs:
               sudo sed -Ei 's|^(https://archive\.ubuntu\.com/ubuntu/[[:space:]]+)priority:2$|\1priority:0|' /etc/apt/apt-mirrors.txt
             fi
           fi
-          sudo apt-get update
+          sudo --preserve-env=APT_CONFIG,http_proxy,https_proxy,no_proxy apt-get update
           bash .github/ci_stage_noble_font.sh --lazy
           chrome_sandbox="$(uv run --no-cache --no-sync python - <<'PY'
           import json
@@ -192,7 +192,7 @@ jobs:
           echo 'CHROME_DEVEL_SANDBOX=/usr/local/sbin/archivebox-chrome-sandbox' >> "$GITHUB_ENV"
 
       - name: Install screenshot display dependencies
-        run: sudo apt-get install -y xvfb xauth poppler-utils
+        run: sudo --preserve-env=APT_CONFIG,http_proxy,https_proxy,no_proxy apt-get install -y xvfb xauth poppler-utils
 
       - name: Capture native public recipe
         run: |
@@ -443,8 +443,8 @@ jobs:
                   original[field] = [item for item in original.get(field, []) if not is_provider(item, key)] + incoming
               path.write_text(json.dumps(original))
           PYAUTH
-          sudo apt-get update
-          sudo apt-get install -y xvfb xauth poppler-utils
+          sudo --preserve-env=APT_CONFIG,http_proxy,https_proxy,no_proxy apt-get update
+          sudo --preserve-env=APT_CONFIG,http_proxy,https_proxy,no_proxy apt-get install -y xvfb xauth poppler-utils
 
       - name: Configure local Wayback submission service
         run: |
