@@ -432,7 +432,7 @@ def test_ci_discovery_handles_added_renamed_and_deleted_files_without_timing_edi
     (tests / "test_runner.py").rename(tests / "test_runner_renamed.py")
     assert next(item for item in discover() if "archivebox/tests/test_runner_renamed.py" in item["paths"])["ugnas"] is False
     (tests / "test_runner_renamed.py").unlink()
-    assert all(item["ugnas"] for item in discover())
+    assert not any(item["ugnas"] for item in discover())
 
     (tests / "test_core_config.py").write_text("# ci-workers: 1\n" + source.read_text())
     limited = next(item for item in discover() if "archivebox/tests/test_core_config.py" in item["paths"])

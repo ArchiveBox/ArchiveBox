@@ -109,9 +109,14 @@ def main() -> None:
     nas_job_limit = int(os.environ.get("UGNAS_CI_MAX_JOBS", "3"))
     # Keep long jobs early in the hosted queue. Giving the longest jobs to the
     # CPU-capped NAS instead created a tail after hosted work had finished; use
-    # its extra slots for a bounded share of shorter work without filename rules.
+    # its extra slots for measured short work. An unknown duration is only a
+    # queue-ordering estimate, not evidence that a job is cheap on the NAS.
     matrix.sort(key=lambda item: sum(durations.get(path, 60) for path in item["paths"]), reverse=True)
-    eligible = [item for item in reversed(matrix) if not item["environment"] and not any(root / path in hosted for path in item["paths"])]
+    eligible = [
+        item
+        for item in reversed(matrix)
+        if not item["environment"] and all(path in durations and root / path not in hosted for path in item["paths"])
+    ]
     for item in eligible[:nas_job_limit]:
         item["ugnas"] = True
 
