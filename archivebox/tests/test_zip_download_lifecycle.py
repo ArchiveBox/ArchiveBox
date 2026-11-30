@@ -202,3 +202,70 @@ def test_directory_zip_complete_stream_preserves_bytes(tmp_path: Path, use_async
             assert archive.testzip() is None
     finally:
         response.close()
+
+
+@pytest.mark.parametrize("close_while_waiting", [False, True])
+def test_waiting_directory_zip_does_not_block_raw_file_reads(tmp_path: Path, close_while_waiting: bool):
+    import asyncio
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+
+    root = tmp_path / "waiting-zip"
+    root.mkdir()
+    payload = b"archive file read concurrently with ZIP"
+    (root / "payload.bin").write_bytes(payload)
+
+    factory = RequestFactory()
+    zip_request = factory.get("/?download=zip")
+    raw_request = factory.get("/payload.bin?raw=1")
+    zip_request.scope = raw_request.scope = {"type": "http"}
+    archive = serve_static_with_byterange_support(zip_request, "", document_root=root, show_indexes=True)
+    raw = serve_static_with_byterange_support(raw_request, "payload.bin", document_root=root, show_indexes=True)
+    assert archive.is_async and raw.is_async
+
+    async def run():
+        loop = asyncio.get_running_loop()
+        loop.set_default_executor(ThreadPoolExecutor(max_workers=1))
+        producer_started = asyncio.Event()
+        finish_write = threading.Event()
+
+        def delay_zip_io(frame, event, _arg):
+            if event == "call" and frame.f_code is zipfile.ZipFile.write.__code__:
+                loop.call_soon_threadsafe(producer_started.set)
+                finish_write.wait(timeout=10)
+
+        zip_chunks = aiter(archive.streaming_content)
+        raw_chunks = aiter(raw.streaming_content)
+        previous = threading.getprofile()
+        threading.setprofile(delay_zip_io)
+        chunk = asyncio.create_task(anext(zip_chunks))
+        raw_chunk = None
+        closed_waiter = False
+        try:
+            # Delay the real ZIP writer before it has bytes to offer. Reading a
+            # different real file must not have to wait for its executor slot.
+            await asyncio.wait_for(producer_started.wait(), timeout=5)
+            assert not chunk.done()
+            raw_chunk = asyncio.create_task(anext(raw_chunks))
+            done, _ = await asyncio.wait({raw_chunk}, timeout=1)
+            assert raw_chunk in done, "Waiting for ZIP bytes occupied the only file-read executor thread"
+            assert raw_chunk.result() == payload
+            assert not chunk.done()
+            if close_while_waiting:
+                archive.close()
+                with pytest.raises(StopAsyncIteration):
+                    await asyncio.wait_for(chunk, timeout=1)
+                closed_waiter = True
+        finally:
+            finish_write.set()
+            threading.setprofile(previous)
+            if not closed_waiter:
+                assert (await asyncio.wait_for(chunk, timeout=5)).startswith(b"PK")
+            if raw_chunk is not None:
+                await asyncio.wait_for(raw_chunk, timeout=5)
+            archive.close()
+            raw.close()
+            await zip_chunks.aclose()
+            await raw_chunks.aclose()
+
+    asyncio.run(run())
