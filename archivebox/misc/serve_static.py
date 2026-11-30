@@ -123,9 +123,11 @@ def _resolve_contained_path(root: Path, path: Path) -> Path:
                 try:
                     is_link = stat.S_ISLNK(current.lstat().st_mode)
                 except (FileNotFoundError, NotADirectoryError):
-                    # Preserve non-strict resolution for missing/case-folded
-                    # paths; the normal fallback selects and validates them.
-                    is_link = True
+                    # No descendant of a missing/non-directory component can
+                    # be a symlink. Preserve the lexical path for the normal
+                    # case-folded fallback without resolving every ancestor
+                    # again (each lookup may hit remote archive storage).
+                    break
                 if is_link:
                     resolved = path.resolve()
                     break

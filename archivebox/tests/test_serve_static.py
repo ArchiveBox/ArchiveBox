@@ -1013,6 +1013,40 @@ def test_directory_index_resolves_document_root_once(tmp_path, linked_root):
     assert len(root_lookups) == 1, root_lookups
 
 
+@pytest.mark.parametrize("missing_parent", [True, False])
+def test_missing_replay_path_does_not_resolve_ancestors(tmp_path, missing_parent):
+    import os
+    import sys
+
+    from archivebox.misc.serve_static import _resolve_contained_path
+
+    root = tmp_path.resolve()
+    if not missing_parent:
+        (root / "output").mkdir()
+    target = root / "output/missing.txt"
+    calls = []
+
+    def observe(code, offset, callee, arg0):
+        if callee in (os.stat, os.lstat):
+            calls.append(Path(arg0))
+
+    tool_id = next(tool for tool in range(6) if sys.monitoring.get_tool(tool) is None)
+    sys.monitoring.use_tool_id(tool_id, "missing-replay-lookups")
+    sys.monitoring.register_callback(tool_id, sys.monitoring.events.CALL, observe)
+    sys.monitoring.set_events(tool_id, sys.monitoring.events.CALL)
+    try:
+        resolved = _resolve_contained_path(root, target)
+    finally:
+        sys.monitoring.set_events(tool_id, 0)
+        sys.monitoring.register_callback(tool_id, sys.monitoring.events.CALL, None)
+        sys.monitoring.free_tool_id(tool_id)
+    assert resolved == target
+    # A missing component cannot contain a link. Rewalking known ancestors
+    # forces needless remote metadata requests for every replay 404.
+    assert all(path != root and path.is_relative_to(root) for path in calls), calls
+    assert len(calls) == (1 if missing_parent else 2), calls
+
+
 def test_missing_plugin_replay_roots_do_not_resolve_ancestors(tmp_path):
     import os
     import sys
