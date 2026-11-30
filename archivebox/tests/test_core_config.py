@@ -230,3 +230,37 @@ def test_cookie_runtime_path_preserves_configured_symlink(tmp_path):
     runtime = config.for_crawl_runtime()
     assert runtime["COOKIES_FILE"] == str(configured)
     assert Path(runtime["COOKIES_FILE"]).read_bytes() == export.read_bytes()
+
+
+def test_plugin_config_reuses_results_when_only_core_inputs_are_mirrored():
+    import sys
+
+    from archivebox.config.common import get_config
+
+    base = get_config(include_machine=False)
+    get_config(base_config=base, include_machine=False)
+    resolutions = []
+
+    def profile(frame, event, _arg):
+        if event == "call" and frame.f_code.co_name == "resolve_plugin_configs":
+            resolutions.append(frame.f_code.co_name)
+
+    previous = sys.getprofile()
+    try:
+        sys.setprofile(profile)
+        mirrored = get_config(base_config=base, include_machine=False, overrides={"SECRET_KEY": base.SECRET_KEY})
+        repeated = get_config(base_config=base, include_machine=False)
+    finally:
+        sys.setprofile(previous)
+    assert mirrored.model_dump(mode="json") == repeated.model_dump(mode="json")
+    assert not resolutions
+
+
+def test_plugin_placeholders_still_follow_core_config_changes():
+    from archivebox.config.common import get_config
+
+    os.environ["WGET_USER_AGENT"] = "agent-{SECRET_KEY}"
+    first = get_config(include_machine=False, overrides={"SECRET_KEY": "first-config-key"})
+    second = get_config(include_machine=False, overrides={"SECRET_KEY": "second-config-key"})
+    assert first.WGET_USER_AGENT == "agent-first-config-key"
+    assert second.WGET_USER_AGENT == "agent-second-config-key"

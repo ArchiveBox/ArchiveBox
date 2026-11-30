@@ -732,9 +732,21 @@ def _plugin_user_config(config: Mapping[str, object]) -> dict[str, str]:
     return {key: _plugin_user_config_value(value) for key, value in config.items()}
 
 
+@cache
+def _plugin_config_input_names() -> frozenset[str]:
+    names: set[str] = set()
+    for schema in PLUGIN_CONFIG_SCHEMAS.values():
+        for key, prop in (schema.get("properties") or {}).items():
+            names.add(key)
+            names.update(str(alias) for alias in prop.get("x-aliases", []))
+            if fallback := prop.get("x-fallback"):
+                names.add(str(fallback))
+    return frozenset(names)
+
+
 def _plugin_input_config(config: Mapping[str, object]) -> dict[str, object]:
-    """Return raw config inputs understood by core or plugin schemas."""
-    input_names = _archivebox_config_input_names()
+    """Return explicit inputs read by plugin fields, aliases, and fallbacks."""
+    input_names = _plugin_config_input_names()
     return {str(key): value for key, value in _normalize_legacy_archivedotorg_config(config).items() if str(key) in input_names}
 
 
@@ -1555,7 +1567,7 @@ def get_config(
         plugin_user_config = _plugin_user_config(
             {
                 **_plugin_input_config(os.environ),
-                **scope_overrides,
+                **_plugin_input_config(scope_overrides),
             },
         )
         if not crawl_config_base:
@@ -1570,7 +1582,10 @@ def get_config(
 
         # Resolve the shared fallback/alias graph once for identical inputs.
         # Startup and each HTTP request read the same Machine/INI/env settings
-        # repeatedly. Compare values, not timestamps or identities, so live
+        # repeatedly. Core-only explicit inputs (e.g. the DB signing-key mirror)
+        # cannot affect plugin resolution and must not invalidate these results.
+        # Keep all global values: plugin strings can interpolate core settings.
+        # Compare values, not timestamps or identities, so live
         # edits still take effect immediately. Keep only the last result and
         # copy both inputs and outputs to isolate mutable plugin config values.
         resolved = _PLUGIN_CONFIG_VALUES
