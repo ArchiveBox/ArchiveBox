@@ -8,6 +8,7 @@ const speed = document.getElementById('speed');
 const eta = document.getElementById('eta');
 const frame = document.getElementById('admin');
 const retry = document.getElementById('retry');
+const launcher = new URL(location.href);
 let startedAt = Date.now();
 let statusAt = startedAt;
 let downloadETA = 0;
@@ -150,17 +151,17 @@ function failed(error) {
 }
 
 async function follow() {
-	// Only the guest owner keeps the exact launcher URL used by the service worker.
-	history.replaceState(null, '', '?watch');
 	showStartup({ status: 'Waiting for ArchiveBox…', statusAt: Date.now() });
 	updates.postMessage('startup');
 	while (!showingAdmin) {
 		await new Promise(resolve => setTimeout(resolve, 1500));
-		await navigator.locks.request('archivebox-live', { ifAvailable: true }, lock => {
-			if (!lock || showingAdmin) return;
-			history.replaceState(null, '', './');
-			return start();
+		const reopening = await navigator.locks.request('archivebox-live', { ifAvailable: true }, lock => {
+			if (!lock || showingAdmin) return false;
+			launcher.searchParams.delete('watch');
+			location.replace(launcher);
+			return true;
 		});
+		if (reopening) return;
 		// A VM in a tab opened before this deploy cannot announce the completed login.
 		// Check its shared session without following a redirect to the sign-in form.
 		if (!showingAdmin && ownerStartup?.ready && ownerStartup.adminOpened == null) {
@@ -174,12 +175,17 @@ async function follow() {
 }
 
 // A single tab writes to this browser's data disk. Another tab can use its admin.
-if (navigator.locks) {
+if (navigator.locks && launcher.searchParams.has('watch')) {
+	follow().catch(failed);
+} else if (navigator.locks) {
 	navigator.locks.request('archivebox-live', { ifAvailable: true }, lock => {
-		if (!lock) return;
-		history.replaceState(null, '', './');
-		return start();
-	}).then(() => {
-		if (!startup) return follow();
+		if (lock) {
+			history.replaceState(null, '', './');
+			return start();
+		}
+		// The service worker sees the document's original URL after replaceState.
+		// Navigate so only the VM owner's document is selected to proxy requests.
+		launcher.searchParams.set('watch', '1');
+		location.replace(launcher);
 	}).catch(failed);
 } else start().catch(failed);
