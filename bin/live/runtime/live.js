@@ -1,6 +1,7 @@
 const loading = document.getElementById('loading');
 const status = document.getElementById('status');
 const progress = document.getElementById('progress');
+const percent = document.getElementById('percent');
 const downloaded = document.getElementById('downloaded');
 const speed = document.getElementById('speed');
 const eta = document.getElementById('eta');
@@ -58,8 +59,10 @@ async function start() {
 			const left = data.total > data.loaded && data.speed > 0 ? (data.total - data.loaded) / data.speed * 1000 : 0;
 			const remaining = Math.max(left, expectedStartup - (performance.now() - started));
 			eta.textContent = remaining > 0 ? `~${Math.ceil(remaining / 1000)} s` : '—';
-			if (data.total > data.loaded) progress.value = data.loaded / data.total;
-			else progress.removeAttribute('value');
+			if (data.total) {
+				progress.value = data.loaded / data.total;
+				percent.value = `${Math.floor(progress.value * 100)}%`;
+			}
 		}
 		if (data.ready) showAdmin();
 	});

@@ -33,30 +33,59 @@ async function getBytes(path) {
 	return new Uint8Array(await response.arrayBuffer());
 }
 
+async function prefetchStartup(distro, ranges) {
+	let next = 0;
+	// Share HttpBase's pending ranges and cached blocks with the guest's own reads.
+	await Promise.all(Array.from({ length: 4 }, async () => {
+		while (!ready && next < ranges.length) {
+			const [start, end] = ranges[next++];
+			await distro.read(start, end - start);
+		}
+	}));
+}
+
 async function boot() {
-	let slot = 0;
+	let slot = performance.now();
 	let bytes = 0;
 	let distro;
-	let download = { loaded: 0, total: 0 };
-	// The filesystem is read in ranges. Report bytes the guest actually received,
-	// and keep the kernel's known download size separate from demand-paged data.
+	let kernelBytes = 0;
+	const startupChunks = new Map();
+	let startupBytes = 0;
 	function report() {
 		const now = performance.now();
-		const current = download.loaded + (distro?.stats.bytes ?? 0);
-		const speed = slot ? (current - bytes) * 1000 / (now - slot) : 0;
-		postMessage({ bytes: current, speed, loaded: download.loaded, total: download.total });
+		const current = kernelBytes + (distro?.stats.bytes ?? 0);
+		const speed = (current - bytes) * 1000 / (now - slot);
+		// Only completed blocks from this image's startup plan advance the bar.
+		// Opportunistic reads outside the plan still count as downloaded bytes.
+		let loaded = 0;
+		for (const [chunk, size] of startupChunks) if (distro.chunks.has(chunk)) loaded += size;
+		postMessage({ bytes: current, speed, loaded, total: startupBytes });
 		slot = now;
 		bytes = current;
 	}
-	const timer = setInterval(report, 750);
+	const timer = setInterval(report, 400);
 	try {
 		postMessage({ status: 'Downloading the virtual machine…' });
 		const net = ethernet();
 		net.catch(() => {});
-		const mounts = Promise.all([getBytes('./setup.sh'), getBytes('./artifacts/archivebox-index.sqlite3.gz')]);
-		mounts.catch(() => {});
-		distro = await HttpBase.open(new URL('./artifacts/archivebox.erofs', self.location).href, { strict: true });
-		const [setup, index] = await mounts;
+		const plan = JSON.parse(new TextDecoder().decode(await getBytes('./startup-ranges.json')));
+		// Keep each image at an immutable URL so an upgrade cannot interrupt an open guest's reads.
+		const artifacts = new URL(`./artifacts/${plan.version}/`, self.location);
+		const [image, setup, index] = await Promise.all([
+			HttpBase.open(new URL('archivebox.erofs', artifacts).href, { strict: true }),
+			getBytes('./setup.sh'),
+			getBytes(new URL('archivebox-index.sqlite3.gz', artifacts)),
+		]);
+		distro = image;
+		if (plan.imageSize !== distro.size) throw new Error('The ArchiveBox image does not match its startup ranges');
+		for (const [start, end] of plan.ranges) {
+			for (let offset = start; offset < end; offset += distro.chunkSize) {
+				startupChunks.set(offset / distro.chunkSize, Math.min(distro.chunkSize, end - offset));
+			}
+		}
+		startupBytes = [...startupChunks.values()].reduce((total, size) => total + size, 0);
+		prefetchStartup(distro, plan.ranges).catch(console.warn);
+		report();
 		vm = await createKernel({
 			memoryMiB: 2048,
 			// Shared memory keeps capture workers and Chromium on separate guest CPUs.
@@ -66,7 +95,7 @@ async function boot() {
 			mounts: { '/mnt/archivebox': { 'setup.sh': setup, 'index.sqlite3.gz': index } },
 			net: await net,
 			onProgress(event) {
-				if (event.stage === 'download' && event.what === 'kernel') download = event;
+				if (event.stage === 'download' && event.what === 'kernel') kernelBytes = event.loaded;
 				if (event.stage === 'start') postMessage({ status: 'Booting Linux…' });
 			},
 		});
