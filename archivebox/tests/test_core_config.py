@@ -132,9 +132,10 @@ def test_repeated_config_loads_see_every_env_and_config_file_edit():
         loaded = load_source_config()
         assert loaded.model_dump(mode="json") == ArchiveBoxSourceSettings().model_dump(mode="json")
         assert (loaded.TIMEOUT, loaded.CHROME_ARGS) == (timeout, chrome_args)
-        for resolve_plugins in (False, True):
+        for resolve_plugins in (False, True, True):
             resolved = get_config(include_machine=False, resolve_plugins=resolve_plugins)
             assert (resolved.TIMEOUT, resolved.CHROME_ARGS) == (timeout, chrome_args)
+            resolved.CHROME_ARGS.append("--mutated-by-caller")
         # Callers own their result; mutating it must not leak into later loads.
         loaded.CHROME_ARGS.append("--mutated-by-caller")
 

@@ -8,8 +8,6 @@ import threading
 import time
 from pathlib import Path
 
-from abx_dl.execution import iter_plugin_command
-from abx_dl.models import PluginEnv
 from abx_plugins.plugins.base.importers import read_records
 from django.db import IntegrityError, transaction
 from django.db.models import Case, F, Value, When
@@ -134,6 +132,8 @@ class Cancellation:
 
 
 def _importer_env(source, config):
+    from abx_dl.models import PluginEnv
+
     payload = config.model_dump(mode="json")
     if source.persona is not None:
         payload.update(source.persona.get_derived_config())
@@ -152,6 +152,10 @@ def _importer_env(source, config):
 
 
 def _read_output(run, command, config, output_dir: Path, cancellation):
+    # Listing importers and serving the admin never execute a command. Keep
+    # the downloader's event schemas and orchestrator in the worker that does.
+    from abx_dl.execution import iter_plugin_command
+
     env = _importer_env(run.source, config)
     env["DATA_DIR"] = str(CONSTANTS.DATA_DIR)
     env["IMPORTERS_STATE_DIR"] = str(output_dir.parent / "state")

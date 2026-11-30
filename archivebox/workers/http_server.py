@@ -53,8 +53,8 @@ class WorkerApplication:
             timeout=CONSTANTS.MAX_HOOK_RUNTIME_SECONDS,
         )
 
-        # The first browser should not pay for importing Django Ninja's API
-        # routes and compiling the list template after the worker reports ready.
+        # The first browser should not pay for registering admin URLs and
+        # compiling the list template after the worker reports ready.
         # Resolve/compile only; search scope and results stay request-local.
         reverse("public-index")
         get_template("public_index.html")

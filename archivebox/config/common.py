@@ -1100,6 +1100,7 @@ class ArchiveBoxSourceSettings(ArchiveBoxConfig, BaseSettings):
 
 
 _ENV_SOURCE_VALUES: tuple[Mapping[str, str | None], dict[str, Any]] | None = None
+_PLUGIN_CONFIG_VALUES: tuple[ConfigPayload, dict[str, str], dict[str, dict[str, Any]]] | None = None
 
 
 def load_source_config(*, include_file: bool = True) -> ArchiveBoxBaseConfig:
@@ -1394,6 +1395,8 @@ def get_config(
     Set include_file=False and include_machine=False for the inherited process
     defaults after removing a machine override and its mirrored file entry.
     """
+    global _PLUGIN_CONFIG_VALUES
+
     if crawl is None and snapshot is not None:
         crawl = snapshot.crawl
 
@@ -1552,11 +1555,20 @@ def get_config(
             }
         from archivebox.plugins.discovery import get_plugin_config_resolver
 
-        plugin_sections = get_plugin_config_resolver().resolve(
-            global_config=plugin_global_config,
-            user_config=plugin_user_config,
-            environ={},
-        )
+        # Resolve the shared fallback/alias graph once for identical inputs.
+        # Startup and each HTTP request read the same Machine/INI/env settings
+        # repeatedly. Compare values, not timestamps or identities, so live
+        # edits still take effect immediately. Keep only the last result and
+        # copy both inputs and outputs to isolate mutable plugin config values.
+        resolved = _PLUGIN_CONFIG_VALUES
+        if resolved is None or resolved[0] != plugin_global_config or resolved[1] != plugin_user_config:
+            sections = get_plugin_config_resolver().resolve(
+                global_config=plugin_global_config,
+                user_config=plugin_user_config,
+                environ={},
+            )
+            resolved = _PLUGIN_CONFIG_VALUES = (copy.deepcopy(plugin_global_config), copy.deepcopy(plugin_user_config), sections)
+        plugin_sections = copy.deepcopy(resolved[2])
         for plugin_config in plugin_sections.values():
             for key, value in plugin_config.items():
                 if key in ArchiveBoxBaseConfig.model_fields and key not in archivebox_scope_overrides and key not in base_config_payload:
