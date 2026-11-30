@@ -36,10 +36,11 @@ jobs:
         if: >-
           github.repository == 'ArchiveBox/ArchiveBox' && (github.ref_name == 'dev' || github.ref_name == 'main') &&
           (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
-        uses: ArchiveBox/monorepo/.github/actions/setup-archivebox-proxy@bd8f086f6af050791db1daa10689ac5dd2528ce2
+        uses: ArchiveBox/monorepo/.github/actions/setup-archivebox-proxy@2ec0ec275d4772bafd667269f344959da19fb183
         with:
           proxy: ${{ vars[runner.environment == 'self-hosted' && 'ARCHIVEBOX_PROXY_LAN_URL' || 'ARCHIVEBOX_PROXY_TAILNET_URL'] }}
           ca: ${{ vars.ARCHIVEBOX_PROXY_CA }}
+          tailscale-tags: ${{ vars.ARCHIVEBOX_PROXY_TAILSCALE_TAGS }}
           tailscale-client-id: ${{ vars[github.ref_name == 'dev' && 'ARCHIVEBOX_PROXY_TAILSCALE_CLIENT_ID_DEV' || 'ARCHIVEBOX_PROXY_TAILSCALE_CLIENT_ID'] }}
           tailscale-audience: ${{ vars[github.ref_name == 'dev' && 'ARCHIVEBOX_PROXY_TAILSCALE_AUDIENCE_DEV' || 'ARCHIVEBOX_PROXY_TAILSCALE_AUDIENCE'] }}
 
