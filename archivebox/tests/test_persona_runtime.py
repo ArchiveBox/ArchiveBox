@@ -9,6 +9,55 @@ import pytest
 from .conftest import run_python_cwd
 
 
+@pytest.mark.parametrize("operation", ["snapshot", "snapshot_alias", "crawl_alias", "template_alias"])
+def test_runtime_rejects_archive_storage_before_writing_profile(initialized_archive, operation):
+    script = textwrap.dedent(
+        """
+        import json
+        from pathlib import Path
+        import django
+        django.setup()
+        from archivebox.config.constants import CONSTANTS
+        from archivebox.core.models import Snapshot
+        from archivebox.crawls.models import Crawl
+        from archivebox.personas.models import Persona
+
+        persona = Persona.objects.create(name='LocalProfile')
+        persona.ensure_dirs()
+        crawl = Crawl.objects.create(urls='https://example.com', persona=persona)
+        snapshot = Snapshot.objects.create(url='https://example.com', crawl=crawl)
+        destination = CONSTANTS.ARCHIVE_DIR / 'profile-must-not-be-written'
+        operation = OPERATION
+        local_root = destination
+        if operation == 'crawl_alias':
+            local_root = persona.local_runtime_root_for_crawl(crawl)
+            local_root.parent.mkdir(parents=True, exist_ok=True)
+            local_root.symlink_to(destination, target_is_directory=True)
+        elif operation == 'snapshot_alias':
+            local_root = Path.cwd() / 'profile-alias'
+            local_root.symlink_to(destination, target_is_directory=True)
+        elif operation == 'template_alias':
+            profile = Path(persona.CHROME_USER_DATA_DIR)
+            profile.rmdir()
+            profile.symlink_to(destination, target_is_directory=True)
+        error = ''
+        try:
+            if operation in ('crawl_alias', 'template_alias'):
+                persona.prepare_runtime_for_crawl(crawl)
+            else:
+                persona.prepare_runtime_for_snapshot(snapshot, local_root=local_root)
+        except ValueError as exc:
+            error = str(exc)
+        print(json.dumps({'error': error, 'written': destination.exists()}))
+        """,
+    ).replace("OPERATION", repr(operation))
+    stdout, stderr, code = run_python_cwd(script, cwd=initialized_archive, timeout=60)
+    assert code == 0, stderr
+    result = json.loads(stdout.strip().splitlines()[-1])
+    assert "outside the archive directory" in result["error"]
+    assert result["written"] is False
+
+
 @pytest.mark.parametrize("operation", ["snapshot", "snapshot_alias", "crawl_alias"])
 def test_runtime_rejects_template_overlap_before_mutating_files(initialized_archive, operation):
     script = textwrap.dedent(
@@ -653,7 +702,7 @@ def test_get_config_resolves_parent_scopes_for_snapshot_runtime(initialized_arch
 
 
 @pytest.mark.parametrize("isolation", ["crawl", "snapshot"])
-def test_persona_profile_io_uses_local_storage_and_preserves_archive_link(initialized_archive, isolation):
+def test_persona_profile_io_stays_outside_archive_storage(initialized_archive, isolation):
     script = textwrap.dedent(
         """
         import json
@@ -692,8 +741,8 @@ def test_persona_profile_io_uses_local_storage_and_preserves_archive_link(initia
         local = root.resolve()
         archive_roots = [str(crawl.output_dir), str(snapshot.output_dir)]
         remote_io = [(event, args) for event, args in preparation_events
-            if any(arg.startswith(prefix + '/.persona/') for arg in args for prefix in archive_roots)]
-        linked = root.parent.is_symlink() and not local.is_symlink()
+            if any(arg.startswith(prefix + '/.persona') for arg in args for prefix in archive_roots)]
+        linked = any((Path(output) / '.persona').exists() or (Path(output) / '.persona').is_symlink() for output in archive_roots)
         local_config = Path(overrides['PERSONAS_DIR']) == local.parent
         contents = (root / 'chrome_profile' / 'Default' / 'Service Worker' / 'ScriptCache' / 'script').read_bytes()
         auth = Path(overrides['AUTH_STORAGE_FILE']).read_text()
@@ -711,7 +760,7 @@ def test_persona_profile_io_uses_local_storage_and_preserves_archive_link(initia
     assert code == 0, stderr
     payload = json.loads(stdout.strip().splitlines()[-1])
     assert payload["remote_io"] == []
-    assert payload["linked"] is True
+    assert payload["linked"] is False
     assert payload["local_config"] is True
     assert payload["contents"] == "preserve service worker source"
     assert json.loads(payload["auth"]) == {"cookies": [], "origins": []}

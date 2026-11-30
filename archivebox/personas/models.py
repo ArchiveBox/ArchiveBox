@@ -12,7 +12,6 @@ __package__ = "archivebox.personas"
 
 import shutil
 import os
-import tempfile
 from contextlib import contextmanager, nullcontext
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -179,7 +178,14 @@ class Persona(ModelWithConfig):
     @property
     def CHROME_USER_DATA_DIR(self) -> str:
         """Derived path to Chrome user data directory for this persona."""
-        return str(self.path / "chrome_profile")
+        from archivebox.config.constants import CONSTANTS
+
+        profile = self.path / "chrome_profile"
+        # A saved persona can be redirected with a symlink independently of TMP_DIR.
+        # Reject that before browser preparation creates or copies private state.
+        if profile.resolve().is_relative_to(CONSTANTS.ARCHIVE_DIR.resolve()):
+            raise ValueError("Chrome profiles must be outside the archive directory")
+        return str(profile)
 
     @property
     def CHROME_DOWNLOADS_DIR(self) -> str:
@@ -224,8 +230,9 @@ class Persona(ModelWithConfig):
         # Recheck at profile preparation, including changes made outside this process.
         self.__dict__.pop("_persona_path", None)
         self.validate_name(self.name)
+        profile = Path(self.CHROME_USER_DATA_DIR)
         self.path.mkdir(parents=True, exist_ok=True)
-        (self.path / "chrome_profile").mkdir(parents=True, exist_ok=True)
+        profile.mkdir(parents=True, exist_ok=True)
         (self.path / "chrome_downloads").mkdir(parents=True, exist_ok=True)
 
     @contextmanager
@@ -265,14 +272,18 @@ class Persona(ModelWithConfig):
             return persona
 
     def runtime_root_for_crawl(self, crawl) -> Path:
-        return Path(crawl.output_dir) / ".persona" / self.name
+        return self.local_runtime_root_for_crawl(crawl)
 
     def local_runtime_root_for_crawl(self, crawl) -> Path:
         from archivebox.config.common import get_config
+        from archivebox.config.constants import CONSTANTS
 
         # Browser databases, sockets, and extension directory renames require
         # local storage; archive outputs may live on an object-storage mount.
-        return Path(get_config().TMP_DIR) / "personas" / str(crawl.id) / ".persona" / self.name
+        root = Path(get_config().TMP_DIR) / "personas" / str(crawl.id) / ".persona" / self.name
+        if root.resolve().is_relative_to(CONSTANTS.ARCHIVE_DIR.resolve()):
+            raise ValueError("Chrome runtime profiles require TMP_DIR outside the archive directory")
+        return root
 
     def runtime_profile_dir_for_crawl(self, crawl) -> Path:
         return self.runtime_root_for_crawl(crawl) / "chrome_profile"
@@ -281,7 +292,7 @@ class Persona(ModelWithConfig):
         return self.runtime_root_for_crawl(crawl) / "chrome_downloads"
 
     def runtime_root_for_snapshot(self, snapshot) -> Path:
-        return Path(snapshot.output_dir) / ".persona" / self.name
+        return self.local_runtime_root_for_crawl(snapshot.crawl).parent.parent / "snapshots" / str(snapshot.id) / ".persona" / self.name
 
     def runtime_profile_dir_for_snapshot(self, snapshot) -> Path:
         return self.runtime_root_for_snapshot(snapshot) / "chrome_profile"
@@ -289,28 +300,13 @@ class Persona(ModelWithConfig):
     def runtime_downloads_dir_for_snapshot(self, snapshot) -> Path:
         return self.runtime_root_for_snapshot(snapshot) / "chrome_downloads"
 
-    def link_runtime_for_output(self, output_dir: Path, runtime_root: Path) -> None:
-        """Keep the hook-facing .persona path while storing its contents locally."""
-        link = Path(output_dir) / ".persona"
-        target = runtime_root.parent
-        link.parent.mkdir(parents=True, exist_ok=True)
-        if link.is_symlink():
-            if link.resolve() == target.resolve():
-                return
-            link.unlink()
-        elif link.exists():
-            # Preserve pre-migration runtime files locally until crawl cleanup.
-            legacy_dir = Path(tempfile.mkdtemp(prefix="legacy-persona-", dir=target.parent))
-            shutil.move(str(link), str(legacy_dir / ".persona"))
-        link.symlink_to(target, target_is_directory=True)
-
     def prepare_runtime_for_crawl(self, crawl, chrome_binary: str = "", *, use_template: bool = True) -> dict[str, str]:
         if use_template:
             self.ensure_dirs()
 
         template_dir = Path(self.CHROME_USER_DATA_DIR) if use_template else None
-        # Traversing the archive-side symlink still invokes FUSE for every file.
-        # Keep that compatibility link, but perform profile I/O directly locally.
+        # Even a compatibility symlink is an archive object on rclone --links.
+        # Give hooks the local path directly so no profile enters archive storage.
         runtime_root = self.local_runtime_root_for_crawl(crawl)
         if template_dir is not None:
             source, destination = template_dir.resolve(), runtime_root.resolve()
@@ -322,7 +318,6 @@ class Persona(ModelWithConfig):
         # any saved persona, including its lock or authentication files.
         with self.lock_runtime_for_crawl() if use_template else nullcontext():
             runtime_root.parent.mkdir(parents=True, exist_ok=True)
-            self.link_runtime_for_output(crawl.output_dir, runtime_root)
             if runtime_root.exists():
                 shutil.rmtree(runtime_root, ignore_errors=True)
             from archivebox.personas.importers import run_browser_profile
@@ -352,8 +347,7 @@ class Persona(ModelWithConfig):
         local_root: Path | None = None,
         use_template: bool = True,
     ) -> dict[str, str]:
-        # Resolve once, rather than traversing the archive mount for every source
-        # file. This also supports an existing runtime from before local storage.
+        # Runtime authentication stays entirely outside the archive mount.
         crawl_runtime_root = self.runtime_root_for_crawl(snapshot.crawl).resolve() if use_template else None
         template_dir = None
         if crawl_runtime_root is not None:
@@ -363,15 +357,16 @@ class Persona(ModelWithConfig):
         # The async runner resolves config/ORM paths before entering its filesystem
         # worker; other callers retain the existing local-runtime path resolution.
         if local_root is None:
-            local_root = (
-                self.local_runtime_root_for_crawl(snapshot.crawl).parent.parent / "snapshots" / str(snapshot.id) / ".persona" / self.name
-            )
+            local_root = self.runtime_root_for_snapshot(snapshot)
+        from archivebox.config.constants import CONSTANTS
+
+        if local_root.resolve().is_relative_to(CONSTANTS.ARCHIVE_DIR.resolve()):
+            raise ValueError("Chrome runtime profiles must be outside the archive directory")
         if template_dir is not None:
             source, destination = template_dir.resolve(), local_root.resolve()
             if source.is_relative_to(destination) or destination.is_relative_to(source):
                 raise ValueError("Source and runtime profile directories overlap")
         local_root.parent.mkdir(parents=True, exist_ok=True)
-        self.link_runtime_for_output(snapshot.output_dir, local_root)
         runtime_root = local_root
         if runtime_root.exists():
             shutil.rmtree(runtime_root, ignore_errors=True)

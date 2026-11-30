@@ -170,9 +170,8 @@ def test_snapshot_payload_uses_crawl_chrome_dirs_by_default():
     assert personas_dir == persona.local_runtime_root_for_crawl(crawl).parent
     assert not personas_dir.is_relative_to(crawl.output_dir)
     assert not personas_dir.is_symlink()
-    archive_link = persona.runtime_root_for_crawl(crawl).parent
-    assert archive_link.is_symlink()
-    assert archive_link.resolve() == personas_dir.resolve()
+    assert not (crawl.output_dir / ".persona").exists()
+    assert not (crawl.output_dir / ".persona").is_symlink()
     assert personas_dir == other_personas_dir
     assert (personas_dir / config["ACTIVE_PERSONA"] / "chrome_profile").samefile(persona.runtime_profile_dir_for_crawl(crawl))
     assert (personas_dir / config["ACTIVE_PERSONA"] / "chrome_downloads").samefile(persona.runtime_downloads_dir_for_crawl(crawl))
@@ -220,10 +219,9 @@ def test_snapshot_payload_uses_snapshot_chrome_dirs_when_snapshot_isolated():
     assert not other_personas_dir.is_relative_to(other_snapshot.output_dir)
     assert not personas_dir.is_symlink()
     assert not other_personas_dir.is_symlink()
-    for snap, local in ((snapshot, personas_dir), (other_snapshot, other_personas_dir)):
-        archive_link = persona.runtime_root_for_snapshot(snap).parent
-        assert archive_link.is_symlink()
-        assert archive_link.resolve() == local.resolve()
+    for snap in (snapshot, other_snapshot):
+        assert not (snap.output_dir / ".persona").exists()
+        assert not (snap.output_dir / ".persona").is_symlink()
     assert personas_dir != other_personas_dir
     assert (personas_dir / config["ACTIVE_PERSONA"] / "chrome_profile").samefile(persona.runtime_profile_dir_for_snapshot(snapshot))
     assert (personas_dir / config["ACTIVE_PERSONA"] / "chrome_downloads").samefile(persona.runtime_downloads_dir_for_snapshot(snapshot))
