@@ -3,11 +3,56 @@ import asyncio
 import pytest
 from asgiref.testing import ApplicationCommunicator
 from django.core.handlers.asgi import ASGIHandler
+from django.templatetags.static import static
 
 from archivebox.core.replay_admission import ReplayAdmission
 from archivebox.tests.test_replay_phase_timing import exchange, replay_scope
 
 pytestmark = pytest.mark.django_db(transaction=True)
+
+
+def test_cached_public_assets_remain_available_during_slow_replay(snapshot):
+    scope = replay_scope(snapshot)
+    asset_path = static("admin.css")
+    asset = {**scope, "path": asset_path, "raw_path": asset_path.encode(), "query_string": b""}
+
+    async def run():
+        app = ReplayAdmission(ASGIHandler(), max_active=1)
+        original = await exchange(app, asset)
+        assert original[0]["status"] == 200
+        original_body = b"".join(message.get("body", b"") for message in original)
+        assert len(original_body) > 1000
+        occupied = ApplicationCommunicator(app, scope)
+        assert not occupied.future.done()
+        await asyncio.sleep(0)
+        assert app.active == 1
+        try:
+            cached = await exchange(app, asset)
+            assert cached[0]["status"] == 200
+            assert b"".join(message.get("body", b"") for message in cached) == original_body
+            head = await exchange(app, {**asset, "method": "HEAD"})
+            assert head[0]["status"] == 200
+            assert not b"".join(message.get("body", b"") for message in head)
+            assert app.active == 1
+            # Archive bytes and query/representation variants still follow
+            # their existing handlers; a warm public asset cannot serve them.
+            for changed in (
+                scope,
+                {**asset, "query_string": b"preview=1"},
+                {**asset, "headers": [*asset["headers"], (b"accept-encoding", b"gzip")]},
+                {**asset, "headers": [*asset["headers"], (b"user-agent", b"GPTBot/1.0")]},
+            ):
+                assert (await exchange(app, changed))[0]["status"] == 429
+        finally:
+            await occupied.send_input({"type": "http.disconnect"})
+            await occupied.wait(timeout=5)
+        bot = {**asset, "headers": [*asset["headers"], (b"user-agent", b"GPTBot/1.0")]}
+        assert (await exchange(app, bot))[0]["status"] == 403
+        headers = {name.lower(): value for name, value in original[0]["headers"]}
+        conditional = {**asset, "headers": [*asset["headers"], (b"if-none-match", headers[b"etag"])]}
+        assert (await exchange(app, conditional))[0]["status"] == 304
+
+    asyncio.run(run())
 
 
 @pytest.mark.parametrize("ending", ["disconnect", "cancel", "complete"])

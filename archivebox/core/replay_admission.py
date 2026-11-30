@@ -15,7 +15,9 @@ class ReplayAdmission:
     """
 
     def __init__(self, application, max_active=None):
-        self.application = application
+        from archivebox.core.staticfiles import StaticAssetCache
+
+        self.application = StaticAssetCache(application)
         self.active = 0
         if max_active is None:
             from archivebox.workers.resource_admission import resource_admission
@@ -28,6 +30,10 @@ class ReplayAdmission:
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http":
             return await self.application(scope, receive, send)
+        # A completed, bounded public asset needs no request thread or storage
+        # work. Slow archive reads must not prevent the UI loading its CSS/JS.
+        if await self.application.send_cached(scope, send):
+            return
         priority = scope["path"].startswith("/admin/") or (scope["path"] == "/health/" and scope["method"] in {"GET", "HEAD"})
         soft_limit = self.max_active // 2
         # Slow storage must not create hundreds of request threads. Shed public
