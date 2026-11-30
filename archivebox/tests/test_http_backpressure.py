@@ -82,16 +82,25 @@ def test_real_http_overload_rejects_without_queueing_and_recovers(initialized_ar
                 assert values, log_path.read_text()
                 return [int(value) for value in values]
 
-            def wait_completed(ports):
+            def wait_completed(ports=None):
                 # An incomplete upload has no payload FD. Uvicorn's existing
                 # completion trace fires only after the outer ASGI gate releases
                 # its slot, including Django's disconnect and stream cleanup.
+                # A response can arrive before that cleanup finishes. Track
+                # individual ASGI requests because keepalive reuses client ports;
+                # without explicit ports, wait for all work except held readers.
+                held_ports = {reader.getsockname()[1] for reader, _response in held}
+                started = {
+                    int(request_id)
+                    for client_port, request_id in re.findall(r"127\.0\.0\.1:(\d+) - ASGI \[(\d+)\] Started", log_path.read_text())
+                    if (int(client_port) in ports if ports is not None else int(client_port) not in held_ports)
+                }
                 deadline = time.monotonic() + 5
                 while True:
-                    completed = {int(port) for port in re.findall(r"127\.0\.0\.1:(\d+) - ASGI \[\d+\] Completed", log_path.read_text())}
-                    if ports <= completed:
+                    completed = {int(request_id) for request_id in re.findall(r"ASGI \[(\d+)\] Completed", log_path.read_text())}
+                    if started <= completed:
                         return
-                    assert time.monotonic() < deadline, f"Requests did not finish ASGI cleanup: {ports - completed}"
+                    assert time.monotonic() < deadline, f"Requests did not finish ASGI cleanup: {started - completed}"
                     time.sleep(0.01)
 
             def fill_worker():
@@ -194,21 +203,26 @@ def test_real_http_overload_rejects_without_queueing_and_recovers(initialized_ar
                 wait_completed(released_ports)
                 health = client.get(f"http://127.0.0.1:{port}/health/", timeout=2)
                 assert health.status_code == 200
+                wait_completed()
                 if limits()[-1] > 2:
                     assert len(held) > limits()[-1] // 2
 
                 admin = client.get(admin_url, headers={"Host": admin_host}, timeout=5)
                 assert admin.status_code == 200
                 assert "apitestadmin" in admin.text
+                wait_completed()
                 with requests.Session() as anonymous:
                     anonymous.trust_env = False
                     denied = anonymous.get(admin_url, headers={"Host": admin_host}, allow_redirects=False, timeout=5)
                     assert denied.status_code == 302
                     assert "/admin/login/" in denied.headers["Location"]
+                    wait_completed()
                     login = anonymous.get(admin_url + "login/", headers={"Host": admin_host}, timeout=5)
                     assert login.status_code == 200
+                    wait_completed()
                 health = client.get(f"http://127.0.0.1:{port}/health/", timeout=5)
                 assert health.status_code == 200
+                wait_completed()
 
                 for method in ("GET", "HEAD") * 4:
                     fill_worker()
