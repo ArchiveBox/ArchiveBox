@@ -8,7 +8,6 @@
         {% include "core/native_embed.html" %}
         {% block search_stream_head %}{% endblock %}
         {% plugin_page_head %}
-        <script src="{% static 'zip-download.js' %}" defer></script>
         <title>{% block title %}Home{% endblock %} | ArchiveBox</title>
         <link rel="icon" href="{% static 'favicon.ico' %}">
         
@@ -18,6 +17,9 @@
         
         <link rel="stylesheet" type="text/css" href="{% block stylesheet %}{% static "admin/css/base.css" %}{% endblock %}">
         <link rel="stylesheet" href="{% static 'tag-badges.css' %}" />
+        {% block admin_record_assets %}
+        {# Login needs the shared styles, but none of the record editing controls. #}
+        <script src="{% static 'zip-download.js' %}" defer></script>
         <script src="{% static 'tag-color-hues.js' %}"></script>
         <script src="{% static 'tag-colors.js' %}"></script>
         {% include "core/record_picker_assets.html" %}
@@ -25,6 +27,7 @@
         <script>
             window.ARCHIVEBOX_API_KEY = "{{ api_token|escapejs }}";
         </script>
+        {% endblock %}
         {% block extrastyle %}
         {# Keep shared styles at this cascade position relative to Django's stylesheets. #}
         <link rel="stylesheet" href="{% static 'admin-base.css' %}">
@@ -53,6 +56,7 @@
 
         <link rel="stylesheet" type="text/css" href="{% static "admin.css" %}">
         
+        {% block admin_changelist_assets %}
         <script>
             function selectSnapshotListView(e) {
                 e && e.stopPropagation()
@@ -83,8 +87,9 @@
             }
         </script>
 
-        {% block extrahead %}{% endblock %}
         <script src="{% static 'admin-changelist.js' %}" defer></script>
+        {% endblock %}
+        {% block extrahead %}{% endblock %}
         {% if has_permission and not is_popup %}
         <link rel="stylesheet" href="{% static 'progress-monitor.css' %}">
         {% endif %}
@@ -192,9 +197,11 @@
         {% endcomment %}
         
 
+        {% block admin_footer_assets %}
         <script src="{% static 'admin-inline-tags.js' %}"></script>
         <script src="{% static 'files-icon-piles.js' %}"></script>
         {% include "includes/output_delete_controls.html" %}
         {% include "admin/includes/crawl_upload.html" %}
+        {% endblock %}
     </body>
 </html>

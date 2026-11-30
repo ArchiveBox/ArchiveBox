@@ -1,6 +1,11 @@
 {% extends "admin/base_site.html" %}
 {% load i18n static %}
 
+{% block admin_record_assets %}{% endblock %}
+{% block admin_form_assets %}{% endblock %}
+{% block admin_changelist_assets %}{% endblock %}
+{% block admin_footer_assets %}{% endblock %}
+
 {% block extrastyle %}{{ block.super }}<link rel="stylesheet" type="text/css" href="{% static "admin/css/login.css" %}">
 <style>
 .login .form-row #id_password1, .login .form-row #id_password2 { padding: 8px; width: 100%; box-sizing: border-box; }
