@@ -70,5 +70,8 @@ async function serveArchiveBox(event, url) {
 self.addEventListener('fetch', (event) => {
 	const url = new URL(event.request.url);
 	if (url.origin !== self.location.origin || url.pathname.startsWith('/runtime/')) return;
+	// The public entry URL should still open the launcher after a previous visit
+	// installed this worker. ArchiveBox uses its root inside the admin iframe.
+	if (url.pathname === '/' && event.request.mode === 'navigate' && event.request.destination === 'document') return;
 	event.respondWith(serveArchiveBox(event, url));
 });

@@ -22,6 +22,6 @@
 	}
 	handle {
 		# A navigation outside the runtime is either controlled by its service worker or opens a new VM.
-		redir /runtime/ 302
+		redir * /runtime/ 302
 	}
 }
