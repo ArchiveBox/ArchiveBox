@@ -33,6 +33,13 @@ async function getBytes(path, options) {
 	return new Uint8Array(await response.arrayBuffer());
 }
 
+function runtimeAsset(path) {
+	const url = new URL(path, self.location);
+	// Keep the setup script and prefetch ranges aligned with the versioned worker.
+	url.search = self.location.search;
+	return url;
+}
+
 async function prefetchStartup(distro, ranges) {
 	let next = 0;
 	// Share HttpBase's pending ranges and cached blocks with the guest's own reads.
@@ -68,12 +75,12 @@ async function boot() {
 		postMessage({ status: 'Downloading the virtual machine…' });
 		const net = ethernet();
 		net.catch(() => {});
-		const plan = JSON.parse(new TextDecoder().decode(await getBytes('./startup-ranges.json', { cache: 'no-cache' })));
+		const plan = JSON.parse(new TextDecoder().decode(await getBytes(runtimeAsset('./startup-ranges.json'), { cache: 'no-cache' })));
 		// Keep each image at an immutable URL so an upgrade cannot interrupt an open guest's reads.
 		const artifacts = new URL(`./artifacts/${plan.version}/`, self.location);
 		const [image, setup, index] = await Promise.all([
 			HttpBase.open(new URL('archivebox.erofs', artifacts).href, { strict: true }),
-			getBytes('./setup.sh'),
+			getBytes(runtimeAsset('./setup.sh')),
 			getBytes(new URL('archivebox-index.sqlite3.gz', artifacts)),
 		]);
 		distro = image;

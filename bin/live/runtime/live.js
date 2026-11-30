@@ -13,6 +13,13 @@ const previousStartup = Number(localStorage.getItem('archivebox-live-startup'));
 const expectedStartup = previousStartup > 0 ? previousStartup : 99_000;
 let attemptedLogin = false;
 
+function runtimeAsset(path) {
+	const url = new URL(path, import.meta.url);
+	// The CDN can still have the old worker after an HTML deploy.
+	url.search = new URL(import.meta.url).search;
+	return url;
+}
+
 function showAdmin() {
 	let loginPage;
 	// The admin may still be fetching assets after Django has rendered a usable document.
@@ -41,9 +48,9 @@ function showAdmin() {
 }
 
 async function start() {
-	await navigator.serviceWorker.register('./sw.js', { scope: '/' });
+	await navigator.serviceWorker.register(runtimeAsset('./sw.js'), { scope: '/', updateViaCache: 'none' });
 	await navigator.serviceWorker.ready;
-	const worker = new Worker('./kernel.js', { type: 'module', name: 'unkernel' });
+	const worker = new Worker(runtimeAsset('./kernel.js'), { type: 'module', name: 'unkernel' });
 	worker.addEventListener('error', event => failed(event.message));
 	navigator.serviceWorker.addEventListener('message', ({ source, data, ports }) => {
 		if (source === navigator.serviceWorker.controller && data?.type === 'archivebox-request') {
