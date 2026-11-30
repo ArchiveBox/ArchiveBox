@@ -17,6 +17,7 @@ const expectedStartup = previousStartup > 0 ? previousStartup : 99_000;
 let attemptedLogin = false;
 let showingAdmin = false;
 let startup;
+let ownerStartup;
 const updates = new BroadcastChannel('archivebox-live');
 const android = new URLSearchParams(location.search).get('android') === '1';
 const androidOrigin = 'https://android.archivebox.io';
@@ -57,6 +58,9 @@ function showAdmin() {
 		clearInterval(clock);
 		frame.hidden = false;
 		loading.hidden = true;
+		// Opening the owner's admin finishes login before other tabs use the
+		// shared session. Polling /admin/ here would render extra Django pages.
+		if (startup) publishStartup({ adminOpened: true });
 	}, 100);
 	frame.src = '/admin/';
 }
@@ -66,19 +70,19 @@ function showStartup(data) {
 	if (data.startedAt) startedAt = data.startedAt;
 	if (data.status && status.textContent !== data.status) {
 		status.textContent = data.status;
-		statusAt = data.statusAt;
+		statusAt = data.statusAt ?? Date.now();
 	}
 	if (data.bytes != null) {
 		downloaded.textContent = size(data.bytes);
 		speed.textContent = `${size(data.speed)} / s`;
-		downloadETA = data.speed > 0 ? data.measuredAt + (data.total - data.loaded) / data.speed * 1000 : 0;
+		downloadETA = data.speed > 0 ? (data.measuredAt ?? Date.now()) + (data.total - data.loaded) / data.speed * 1000 : 0;
 		if (data.total) {
 			progress.value = data.loaded / data.total;
 			percent.value = `${Math.floor(progress.value * 100)}%`;
 		}
 	}
 	showTiming();
-	if (data.ready && startup) showAdmin();
+	if (startup ? data.ready : data.adminOpened) showAdmin();
 }
 
 function showTiming() {
@@ -97,11 +101,14 @@ function publishStartup(data) {
 updates.addEventListener('message', ({ data }) => {
 	if (data === 'startup') {
 		if (startup) updates.postMessage(startup);
-	} else if (!startup) showStartup(data);
+	} else if (!startup) {
+		ownerStartup = data;
+		showStartup(data);
+	}
 });
 
 async function start() {
-	publishStartup({ startedAt: Date.now(), status: 'Preparing the virtual machine…', statusAt: Date.now() });
+	publishStartup({ startedAt: Date.now(), status: 'Preparing the virtual machine…', statusAt: Date.now(), adminOpened: false });
 	await navigator.serviceWorker.register(runtimeAsset('./sw.js'), { scope: '/', updateViaCache: 'none' });
 	await navigator.serviceWorker.ready;
 	const worker = new Worker(runtimeAsset('./kernel.js'), { type: 'module', name: 'unkernel' });
@@ -154,14 +161,14 @@ async function follow() {
 			history.replaceState(null, '', './');
 			return start();
 		});
-		// Wait for the owner's login. Two simultaneous submissions would rotate
-		// the shared Django CSRF cookie while the other tab is still using it.
-		if (navigator.serviceWorker.controller && !showingAdmin) {
+		// A VM in a tab opened before this deploy cannot announce the completed login.
+		// Check its shared session without following a redirect to the sign-in form.
+		if (!showingAdmin && ownerStartup?.ready && ownerStartup.adminOpened == null) {
 			const response = await fetch('/admin/', {
+				method: 'HEAD',
 				redirect: 'manual',
-				signal: AbortSignal.timeout(2500),
 			}).catch(() => null);
-			if (response?.ok && new URL(response.url).pathname === '/admin/') showAdmin();
+			if (response?.ok) showAdmin();
 		}
 	}
 }
