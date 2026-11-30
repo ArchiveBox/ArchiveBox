@@ -92,6 +92,8 @@ class ResourceAdmission:
         self._cpu_throttled: dict[str, tuple[int, float]] = {}
         self._checked_at = float("-inf")
         self._reason: str | None = None
+        self._pressure_percent: dict[str, float] = {}
+        self.http_sample: dict | None = None
         self.observed_snapshot_cost: int | None = None
         self._concurrency = 1
         self._last_growth = float("-inf")
@@ -130,8 +132,10 @@ class ResourceAdmission:
         workers = max(1, workers)
         # Preserve fractional quotas before converting CPU capacity into
         # requests: a quarter-core container must not receive a full-core budget.
-        cpu_limit = int(self.cpu_capacity() * 8 / workers)
-        if self.resource_pressure():
+        cpu_capacity = self.cpu_capacity()
+        cpu_limit = int(cpu_capacity * 8 / workers)
+        pressure = self.resource_pressure()
+        if pressure:
             cpu_limit //= 2
         # HTTP latency cannot rely on paging to disk. Preserve the same RAM
         # reserve used by captures, but do not spend their optional swap budget.
@@ -142,7 +146,22 @@ class ResourceAdmission:
         memory_limit = max(0, active) + headroom // workers // (32 * 1024 * 1024)
         # A tiny container still needs one request to make progress; avoid a
         # larger fixed floor that would defeat its actual resource limits.
-        return max(1, min(cpu_limit, memory_limit))
+        limit = max(1, min(cpu_limit, memory_limit))
+        # Publish one completed sample for HTTP diagnostics. Rejected requests
+        # must never trigger /proc, cgroup, psutil or database measurements.
+        self.http_sample = {
+            "sampled_at": time.monotonic(),
+            "limit": limit,
+            "workers": workers,
+            "cpu_capacity": cpu_capacity,
+            "cpu_limit": max(1, cpu_limit),
+            "memory_limit": max(1, memory_limit),
+            "memory_headroom_bytes": headroom,
+            "pressure": pressure,
+            "pressure_percent": dict(self._pressure_percent),
+            "limiting_resource": "memory headroom" if memory_limit < cpu_limit else ("resource pressure" if pressure else "CPU capacity"),
+        }
+        return limit
 
     def concurrency_limit(self, ceiling: int, *, pressure: bool, now: float) -> int:
         if pressure:
@@ -353,6 +372,7 @@ class ResourceAdmission:
         if now - self._checked_at < RESOURCE_RECHECK_SECONDS:
             return self._reason
         self._checked_at = now
+        self._pressure_percent = {}
         reasons = []
         cgroups = cgroup_paths()
         for path in cgroups:
@@ -389,6 +409,7 @@ class ResourceAdmission:
                     line = next(line for line in path.read_text().splitlines() if line.startswith(f"{signal} "))
                     fields = dict(field.split("=", 1) for field in line.split()[1:])
                     total, avg10 = int(fields["total"]), float(fields["avg10"])
+                    self._pressure_percent[resource] = max(self._pressure_percent.get(resource, 0), avg10)
                     scoped_pressure_available |= path != host_pressure
                     if self.observe_stalls(str(path), total, avg10, now, threshold):
                         reasons.append(f"{resource} stalls")

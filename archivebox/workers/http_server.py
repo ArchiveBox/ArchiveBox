@@ -28,6 +28,7 @@ class WorkerApplication:
         # Read local resource/cgroup measurements off the event loop, once per
         # sampling interval rather than adding filesystem work to each request.
         limit = await asyncio.to_thread(resource_admission.http_limit, self.workers, self.application.active)
+        self.application.resource_sample = resource_admission.http_sample
         if limit != self.application.max_active:
             self.application.max_active = limit
             logging.getLogger("uvicorn.error").info("HTTP request limit: total=%d workers=%d", limit, self.workers)
@@ -37,6 +38,7 @@ class WorkerApplication:
         # Django startup reads the collection database. Do that outside the
         # event loop, independently in each worker rather than in the manager.
         from archivebox.core.asgi import application
+        from archivebox.core.replay_admission import ReplayAdmission
         from archivebox.plugins.discovery import get_plugin_icon_sprite
         from archivebox.config import CONSTANTS
         from archivebox.machine.models import Process
@@ -59,6 +61,7 @@ class WorkerApplication:
         # lifetime. Parse the catalog off the first table's render path.
         get_plugin_icon_sprite()
 
+        assert isinstance(application, ReplayAdmission)
         return application
 
     @staticmethod

@@ -4,7 +4,7 @@ import re
 import threading
 from weakref import ref
 
-_FAMILIES = ("other", "progress", "admin", "search", "opencode", "export", "static", "snapshot_replay", "original_replay")
+_FAMILIES = ("other", "api", "progress", "admin", "search", "opencode", "export", "static", "snapshot_replay", "original_replay")
 _STAGES = ("pending", "response_started", "body_started", "finishing")
 _REQUEST_SAMPLE_LIMIT = 64
 _REQUESTS = {}
@@ -123,6 +123,8 @@ def _family(scope):
         return "search"
     if path.startswith("/admin/"):
         return "admin"
+    if path.startswith("/api/"):
+        return "api"
     if path.startswith("/static/"):
         return "static"
     if path.startswith("/web/"):

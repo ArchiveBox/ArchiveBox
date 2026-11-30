@@ -1,4 +1,6 @@
 import asyncio
+import json
+import sys
 from datetime import timedelta
 from urllib.parse import urlsplit
 
@@ -16,6 +18,8 @@ from archivebox.core.routes_util import get_admin_base_url, get_api_base_url
 from archivebox.crawls.models import Crawl
 from archivebox.personas.models import Persona
 from archivebox.tests.test_replay_phase_timing import exchange, replay_scope
+from archivebox.workers.request_activity import RequestActivityObserver
+from archivebox.workers.resource_admission import ResourceAdmission
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -78,6 +82,8 @@ def test_cached_public_assets_remain_available_during_slow_replay(snapshot):
                 {**asset, "headers": [*asset["headers"], (b"user-agent", b"GPTBot/1.0")]},
             ):
                 assert (await exchange(app, changed))[0]["status"] == 429
+            assert sum(bucket[1] for bucket in app.recent) == 8
+            assert sum(bucket[2] for bucket in app.recent) == 4
         finally:
             await occupied.send_input({"type": "http.disconnect"})
             await occupied.wait(timeout=5)
@@ -111,7 +117,7 @@ def test_replay_overload_rejects_at_capacity_and_releases_slots(snapshot, ending
             overloaded = await exchange(app, {**scope, "path": path, "headers": [(b"host", host)]})
             assert overloaded[0]["status"] == 429
             assert (b"cache-control", b"no-store") in overloaded[0]["headers"]
-            assert overloaded[-1]["body"] == b"Server is under high load. Please try again shortly.\n"
+            assert b"HTTP request limit reached" in overloaded[-1]["body"]
         health_scope = {**scope, "path": "/health/", "raw_path": b"/health/", "query_string": b""}
         health = await exchange(app, health_scope)
         assert health[0]["status"] == 429
@@ -129,6 +135,62 @@ def test_replay_overload_rejects_at_capacity_and_releases_slots(snapshot, ending
         assert b"".join(message.get("body", b"") for message in restored) == b"real replay bytes"
         assert app.active == 0
         assert (await exchange(app, health_scope))[0]["status"] == 200
+
+    asyncio.run(run())
+
+
+def test_overload_reports_real_activity_and_cached_capacity_without_measurement(snapshot):
+    scope = replay_scope(snapshot)
+    resources = ResourceAdmission()
+    limit = resources.http_limit(1, 0)
+
+    async def run():
+        app = ReplayAdmission(RequestActivityObserver(ASGIHandler()), max_active=4)
+        app.resource_sample = resources.http_sample
+        occupied = [
+            ApplicationCommunicator(app, {**scope, "path": path}) for path in ("/admin/core/snapshot/", "/api/v1/core/snapshots", "/add/")
+        ]
+        try:
+            for client in occupied:
+                assert not client.future.done()
+            await asyncio.sleep(0)
+            calls = []
+
+            def profile(frame, event, arg):
+                if event == "call" and frame.f_globals.get("__name__") == "archivebox.workers.resource_admission":
+                    calls.append(frame.f_code.co_name)
+
+            previous = sys.getprofile()
+            sys.setprofile(profile)
+            try:
+                response = await exchange(app, {**scope, "path": "/api/v1/core/snapshots"})
+            finally:
+                sys.setprofile(previous)
+            assert calls == []  # Rejection uses the completed background sample only.
+            data = json.loads(response[-1]["body"])
+            assert response[0]["status"] == 429
+            assert data["active"] == 3 and data["limit"] == 4 and data["ordinary_limit"] == 3
+            assert "reserved" in data["detail"]
+            assert data["active_requests"] == {"admin": 1, "api": 1, "other": 1}
+            assert data["request_stages"] == {"pending": 3}
+            assert data["recent"]["received"] == 4 and data["recent"]["rejected"] == 1
+            assert data["recent"]["rejected_percent"] == 25
+            assert data["resources"]["limit"] == limit
+            assert data["resources"]["memory_headroom_bytes"] >= 0
+            assert data["resources"]["sample_age_seconds"] >= 0
+            assert b"private-marker" not in response[-1]["body"]
+            html = await exchange(app, {**scope, "headers": [*scope["headers"], (b"accept", b"text/html")]})
+            assert (b"content-type", b"text/html; charset=utf-8") in html[0]["headers"]
+            assert b"This web worker" in html[-1]["body"]
+            assert b"40.0%" in html[-1]["body"]
+            head = await exchange(app, {**scope, "method": "HEAD"})
+            assert head[-1]["body"] == b""
+            assert (b"connection", b"close") in head[0]["headers"]
+        finally:
+            for client in occupied:
+                await client.send_input({"type": "http.disconnect"})
+            await asyncio.gather(*(client.wait(timeout=5) for client in occupied))
+        assert app.active == 0
 
     asyncio.run(run())
 
