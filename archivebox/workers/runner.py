@@ -601,7 +601,7 @@ class CrawlRunner:
             if self._observed_snapshot_cost is None:
                 self._warmup_snapshot_id = snapshot_id
         else:
-            self._observe_snapshot_memory()
+            await self._observe_snapshot_memory()
         if isinstance(current_event, CrawlStartEvent):
             task = asyncio.create_task(self.run_snapshot(snapshot_id, current_event), context=_runner_task_context())
         else:
@@ -661,13 +661,12 @@ class CrawlRunner:
                     return
                 continue
             await self.heartbeat_active_leases()
-            self._observe_snapshot_memory()
             done, _pending = await asyncio.wait(pending_tasks, timeout=RESOURCE_RECHECK_SECONDS, return_when=asyncio.FIRST_COMPLETED)
-            self._observe_snapshot_memory()
             if not done:
                 if enqueue_projected and not stop_scheduling:
                     await self.enqueue_pending_snapshots_from_projection()
                 continue
+            await self._observe_snapshot_memory()
             for task in done:
                 for snapshot_id, tracked_task in list(self.snapshot_tasks.items()):
                     if tracked_task is task:
@@ -690,16 +689,24 @@ class CrawlRunner:
             if not stop_scheduling and enqueue_projected:
                 await self.enqueue_pending_snapshots_from_projection()
 
-    def _observe_snapshot_memory(self) -> int | None:
+    async def _observe_snapshot_memory(self) -> int | None:
         if self._memory_baseline is None:
             return None
-        used = resource_admission.process_tree_memory()
+        # Linux proportional memory accounting walks every child's page tables.
+        # Keep that work off the event loop so hooks and heartbeats can progress.
+        baseline = self._memory_baseline
+        snapshot_ids = set(self.snapshot_tasks)
+        used = await asyncio.to_thread(resource_admission.process_tree_memory)
+        # Completion can replace the batch while the sample runs. Its memory
+        # must never be attributed to a different set of captures.
+        if self._memory_baseline != baseline or set(self.snapshot_tasks) != snapshot_ids:
+            return None
         if used is not None:
             # Keep sampling overlapping captures: their average is a lower
             # bound on the largest capture's cost, not a reason to stop learning.
             # Count tracked tasks until their completion is consumed so finishing
             # a task does not attribute its resident bytes to its siblings.
-            growth = max(0, used - self._memory_baseline)
+            growth = max(0, used - baseline)
             self._memory_peak_cost = max(
                 self._memory_peak_cost,
                 growth // max(1, len(self.snapshot_tasks)),
@@ -801,7 +808,9 @@ class CrawlRunner:
         if any(task.done() for task in self.snapshot_tasks.values()):
             return
         active_snapshot_ids = [snapshot_id for snapshot_id, task in self.snapshot_tasks.items() if not task.done()]
-        active_memory = self._observe_snapshot_memory() if active_snapshot_ids else None
+        active_memory = await self._observe_snapshot_memory() if active_snapshot_ids else None
+        if any(task.done() for task in self.snapshot_tasks.values()):
+            return
         available_slots = resource_admission.additional_snapshot_slots(
             self.max_concurrent_snapshots,
             len(active_snapshot_ids),

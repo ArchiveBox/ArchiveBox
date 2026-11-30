@@ -29,7 +29,7 @@ def test_runner_measures_active_growth_without_crediting_idle_memory(crawl):
     try:
         assert child.stdout is not None
         assert child.stdout.readline().strip() == str(64 * 1024 * 1024)
-        active_memory = runner._observe_snapshot_memory()
+        active_memory = async_to_sync(runner._observe_snapshot_memory)()
         assert active_memory is not None
         assert active_memory > 32 * 1024 * 1024
         assert runner._memory_peak_cost == active_memory
@@ -37,7 +37,7 @@ def test_runner_measures_active_growth_without_crediting_idle_memory(crawl):
         # Starting overlapping captures invalidates the isolated baseline. Do
         # not credit the whole runner/browser footprint as active allocation.
         runner._memory_baseline = None
-        assert runner._observe_snapshot_memory() is None
+        assert async_to_sync(runner._observe_snapshot_memory)() is None
     finally:
         assert child.stdin is not None
         child.stdin.close()

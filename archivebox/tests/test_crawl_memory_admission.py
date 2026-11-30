@@ -69,7 +69,7 @@ def test_parallel_capture_growth_is_not_reused_as_one_snapshot_cost(tmp_path, he
         children[event.snapshot_id] = child
         assert child.stdout is not None
         assert child.stdout.readline().strip() == str(allocation_size)
-        runner._observe_snapshot_memory()
+        await runner._observe_snapshot_memory()
         measurements.append(
             {"index": index, "active_allocations": len(children), "previous_cost": previous_cost, "cost": runner._observed_snapshot_cost},
         )
@@ -85,8 +85,8 @@ def test_parallel_capture_growth_is_not_reused_as_one_snapshot_cost(tmp_path, he
                 overlap_started.set()
             await overlap_started.wait()
 
-    def release(event: SnapshotCompletedEvent) -> None:
-        runner._observe_snapshot_memory()
+    async def release(event: SnapshotCompletedEvent) -> None:
+        await runner._observe_snapshot_memory()
         child = children.pop(event.snapshot_id)
         assert child.stdin is not None
         child.stdin.close()
