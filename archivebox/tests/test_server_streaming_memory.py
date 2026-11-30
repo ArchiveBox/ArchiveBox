@@ -221,7 +221,8 @@ def test_uvicorn_access_log_preserves_query_redaction(archivebox_daemon_server):
 
 @pytest.mark.django_db(transaction=True)
 def test_slow_archive_download_has_bounded_memory_and_releases_file(archivebox_daemon_server):
-    server = archivebox_daemon_server(SEARCH_BACKEND_ENGINE="sqlite", BASE_URL="http://archivebox.localhost")
+    # The supervisor PID must own the file, not manage child workers.
+    server = archivebox_daemon_server(SEARCH_BACKEND_ENGINE="sqlite", BASE_URL="http://archivebox.localhost", WEB_CONCURRENCY="1")
     state = server.wait_for_workers(("worker_uvicorn",))
     process = psutil.Process(state["worker_uvicorn"]["pid"])
     with use_archivebox_db(server.data_dir):
@@ -286,7 +287,8 @@ def test_slow_archive_download_has_bounded_memory_and_releases_file(archivebox_d
 
 @pytest.mark.django_db(transaction=True)
 def test_slow_crawl_file_download_has_bounded_memory_and_releases_file(archivebox_daemon_server):
-    server = archivebox_daemon_server(SEARCH_BACKEND_ENGINE="sqlite", BASE_URL="http://archivebox.localhost")
+    # The supervisor PID must own the file, not manage child workers.
+    server = archivebox_daemon_server(SEARCH_BACKEND_ENGINE="sqlite", BASE_URL="http://archivebox.localhost", WEB_CONCURRENCY="1")
     state = server.wait_for_workers(("worker_uvicorn",))
     process = psutil.Process(state["worker_uvicorn"]["pid"])
     with use_archivebox_db(server.data_dir):
