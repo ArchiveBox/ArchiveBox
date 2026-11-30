@@ -127,6 +127,29 @@ jobs:
         run: uv run --no-project python .github/pages/site.py render _site --source publicsite
       # END REPOSITORY-SPECIFIC BUILD
 
+      - name: Configure Ubuntu sources for the website browser
+        run: |
+          # Chromium's dependency installer needs Ubuntu packages. Use the
+          # signed upstream archives when the runner's mirror discovery stalls.
+          . /etc/os-release
+          sudo tee /etc/apt/sources.list.d/archivebox-website-browser.sources >/dev/null <<EOF
+          Types: deb
+          URIs: https://archive.ubuntu.com/ubuntu/
+          Suites: ${VERSION_CODENAME} ${VERSION_CODENAME}-updates
+          Components: main restricted universe multiverse
+          Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
+
+          Types: deb
+          URIs: https://security.ubuntu.com/ubuntu/
+          Suites: ${VERSION_CODENAME}-security
+          Components: main restricted universe multiverse
+          Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
+          EOF
+          sudo tee /etc/apt/apt.conf.d/90-archivebox-website-browser >/dev/null <<'EOF'
+          Dir::Etc::sourcelist "/etc/apt/sources.list.d/archivebox-website-browser.sources";
+          Dir::Etc::sourceparts "-";
+          EOF
+
       - name: Verify website in Chromium
         env:
           ABXPKG_LIB_DIR: ${{ runner.tool_cache }}/abxpkg/site-browser

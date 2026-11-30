@@ -12,6 +12,9 @@ const previousStartup = Number(localStorage.getItem('archivebox-live-startup'));
 // A cold start of this image took 99 seconds on the reference Chrome run.
 const expectedStartup = previousStartup > 0 ? previousStartup : 99_000;
 let attemptedLogin = false;
+let showingAdmin = false;
+let startup;
+const updates = new BroadcastChannel('archivebox-live');
 
 function runtimeAsset(path) {
 	const url = new URL(path, import.meta.url);
@@ -21,6 +24,8 @@ function runtimeAsset(path) {
 }
 
 function showAdmin() {
+	if (showingAdmin) return;
+	showingAdmin = true;
 	let loginPage;
 	// The admin may still be fetching assets after Django has rendered a usable document.
 	const poll = setInterval(() => {
@@ -47,6 +52,29 @@ function showAdmin() {
 	frame.src = '/admin/';
 }
 
+function showStartup(data) {
+	if (data.error) return failed(data.error);
+	if (data.status) status.textContent = data.status;
+	if (data.bytes != null) {
+		downloaded.textContent = size(data.bytes);
+		speed.textContent = `${size(data.speed)} / s`;
+		const left = data.total > data.loaded && data.speed > 0 ? (data.total - data.loaded) / data.speed * 1000 : 0;
+		const remaining = Math.max(left, expectedStartup - (performance.now() - started));
+		eta.textContent = remaining > 0 ? `~${Math.ceil(remaining / 1000)} s` : '—';
+		if (data.total) {
+			progress.value = data.loaded / data.total;
+			percent.value = `${Math.floor(progress.value * 100)}%`;
+		}
+	}
+	if (data.ready && startup) showAdmin();
+}
+
+updates.addEventListener('message', ({ data }) => {
+	if (data === 'startup') {
+		if (startup) updates.postMessage(startup);
+	} else if (!startup) showStartup(data);
+});
+
 async function start() {
 	await navigator.serviceWorker.register(runtimeAsset('./sw.js'), { scope: '/', updateViaCache: 'none' });
 	await navigator.serviceWorker.ready;
@@ -58,20 +86,9 @@ async function start() {
 		}
 	});
 	worker.addEventListener('message', ({ data }) => {
-		if (data.error) return failed(data.error);
-		if (data.status) status.textContent = data.status;
-		if (data.bytes != null) {
-			downloaded.textContent = size(data.bytes);
-			speed.textContent = `${size(data.speed)} / s`;
-			const left = data.total > data.loaded && data.speed > 0 ? (data.total - data.loaded) / data.speed * 1000 : 0;
-			const remaining = Math.max(left, expectedStartup - (performance.now() - started));
-			eta.textContent = remaining > 0 ? `~${Math.ceil(remaining / 1000)} s` : '—';
-			if (data.total) {
-				progress.value = data.loaded / data.total;
-				percent.value = `${Math.floor(progress.value * 100)}%`;
-			}
-		}
-		if (data.ready) showAdmin();
+		startup = { ...startup, ...data };
+		updates.postMessage(startup);
+		showStartup(data);
 	});
 	document.addEventListener('visibilitychange', () => {
 		if (document.hidden) worker.postMessage({ type: 'sync' });
@@ -91,10 +108,37 @@ function failed(error) {
 	retry.hidden = false;
 }
 
+async function follow() {
+	// Only the guest owner keeps the exact launcher URL used by the service worker.
+	history.replaceState(null, '', '?watch');
+	status.textContent = 'Waiting for ArchiveBox…';
+	updates.postMessage('startup');
+	while (!showingAdmin) {
+		await new Promise(resolve => setTimeout(resolve, 1500));
+		await navigator.locks.request('archivebox-live', { ifAvailable: true }, lock => {
+			if (!lock || showingAdmin) return;
+			history.replaceState(null, '', './');
+			return start();
+		});
+		// Wait for the owner's login. Two simultaneous submissions would rotate
+		// the shared Django CSRF cookie while the other tab is still using it.
+		if (navigator.serviceWorker.controller && !showingAdmin) {
+			const response = await fetch('/admin/', {
+				redirect: 'manual',
+				signal: AbortSignal.timeout(2500),
+			}).catch(() => null);
+			if (response?.ok && new URL(response.url).pathname === '/admin/') showAdmin();
+		}
+	}
+}
+
 // A single tab writes to this browser's data disk. Another tab can use its admin.
 if (navigator.locks) {
 	navigator.locks.request('archivebox-live', { ifAvailable: true }, lock => {
-		if (!lock) return location.replace('/admin/');
+		if (!lock) return;
+		history.replaceState(null, '', './');
 		return start();
+	}).then(() => {
+		if (!startup) return follow();
 	}).catch(failed);
 } else start().catch(failed);

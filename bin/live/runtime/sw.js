@@ -31,7 +31,10 @@ async function serveArchiveBox(event, url) {
 		return new Response(message, { status: 503, headers });
 	};
 	// Do not route a request to the wrong user's collection if multiple guest tabs are open.
-	if (bridges.length !== 1) return unavailable('Connecting to ArchiveBox…', true);
+	if (bridges.length !== 1) {
+		if (request.mode === 'navigate' && url.pathname === '/') return Response.redirect(bridgeURL);
+		return unavailable('Connecting to ArchiveBox…', true);
+	}
 
 	const client = await self.clients.get(event.clientId);
 	const sameOrigin = [request.headers.get('Origin'), request.referrer, client?.url].some((value) => {
