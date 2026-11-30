@@ -66,7 +66,7 @@ function showStartup(data) {
 			percent.value = `${Math.floor(progress.value * 100)}%`;
 		}
 	}
-	if (data.ready) showAdmin();
+	if (data.ready && startup) showAdmin();
 }
 
 updates.addEventListener('message', ({ data }) => {
@@ -120,10 +120,14 @@ async function follow() {
 			history.replaceState(null, '', './');
 			return start();
 		});
-		// A running guest from before progress sharing can still serve its admin.
+		// Wait for the owner's login. Two simultaneous submissions would rotate
+		// the shared Django CSRF cookie while the other tab is still using it.
 		if (navigator.serviceWorker.controller && !showingAdmin) {
-			const response = await fetch('/admin/login/?next=/admin/', { signal: AbortSignal.timeout(2500) }).catch(() => null);
-			if (response?.ok && new URL(response.url).pathname.startsWith('/admin/')) showAdmin();
+			const response = await fetch('/admin/', {
+				redirect: 'manual',
+				signal: AbortSignal.timeout(2500),
+			}).catch(() => null);
+			if (response?.ok && new URL(response.url).pathname === '/admin/') showAdmin();
 		}
 	}
 }
