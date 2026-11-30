@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>ArchiveBox Live</title>
+  <link rel="stylesheet" href="./live.css">
+  <script type="module" src="./live.js"></script>
+</head>
+<body>
+  <main id="loading">
+    <section aria-labelledby="title">
+      <img src="./icon.png" alt="" width="48" height="48">
+      <h1 id="title">ArchiveBox Live</h1>
+      <p id="status" role="status">Preparing the virtual machine…</p>
+      <progress id="progress" max="1" aria-label="ArchiveBox startup"></progress>
+      <dl>
+        <div><dt>Downloaded</dt><dd id="downloaded">0 MiB</dd></div>
+        <div><dt>Download speed</dt><dd id="speed">—</dd></div>
+        <div><dt>ETA</dt><dd id="eta">—</dd></div>
+      </dl>
+      <a id="retry" href="./" hidden>Try again</a>
+    </section>
+  </main>
+  <iframe id="admin" title="ArchiveBox admin" hidden></iframe>
+</body>
+</html>

@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="description" content="Run ArchiveBox in your browser and try saving a page.">
+  <title>ArchiveBox Live</title>
+  <link rel="canonical" href="https://archivebox.io/live/">
+  <link rel="icon" href="../assets/icon.png">
+  <script type="module" src="./live.js"></script>
+  <style>
+    html,body{margin:0;min-height:100%;background:#f8f5f7;color:#201925;font:16px system-ui,sans-serif}
+    main{min-height:100dvh;display:grid;place-content:center;text-align:center;gap:12px;padding:20px;box-sizing:border-box}
+    img{width:40px;margin:auto} h1,p{margin:0} h1{font-size:24px} progress{width:min(72vw,340px);accent-color:#9b2854}
+    iframe{position:fixed;inset:0;width:100%;height:100%;border:0;background:#f8f5f7}
+    a{color:#9b2854}
+  </style>
+</head>
+<body>
+  <main>
+    <img src="../assets/icon.png" alt="">
+    <h1>ArchiveBox Live</h1>
+    <p id="status" role="status">Starting ArchiveBox…</p>
+    <progress aria-label="Starting ArchiveBox"></progress>
+    <a id="open" href="https://live.archivebox.io/runtime/" hidden>Open ArchiveBox Live</a>
+  </main>
+</body>
+</html>

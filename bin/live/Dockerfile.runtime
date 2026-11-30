@@ -1,0 +1,15 @@
+FROM caddy:2.10.0 AS caddy
+FROM node:24-bookworm-slim
+RUN apt-get update && apt-get install -y --no-install-recommends qemu-system-x86 && rm -rf /var/lib/apt/lists/*
+COPY --from=caddy /usr/bin/caddy /usr/bin/caddy
+# The upstream executable carries a low-port capability. Use an unprivileged port.
+RUN cat /usr/bin/caddy > /usr/local/bin/caddy && chmod 755 /usr/local/bin/caddy && rm /usr/bin/caddy
+WORKDIR /app
+COPY package.json package-lock.json ./
+RUN npm ci --omit=dev
+COPY ethernet.js ./
+COPY Caddyfile /etc/caddy/Caddyfile
+COPY runtime /srv/runtime
+ENV HOME=/tmp
+USER node
+CMD ["/bin/sh", "-c", "node ethernet.js & exec caddy run --config /etc/caddy/Caddyfile"]

@@ -1,0 +1,31 @@
+services:
+  archivebox-live:
+    build:
+      context: .
+      dockerfile: Dockerfile.runtime
+    restart: unless-stopped
+    init: true
+    environment:
+      ARCHIVEBOX_ORIGIN: https://live.archivebox.io
+    volumes:
+      - ./artifacts:/srv/runtime/artifacts:ro
+    read_only: true
+    tmpfs:
+      - /tmp
+    mem_limit: 512m
+    pids_limit: 192
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    logging:
+      driver: json-file
+      options:
+        max-size: 5m
+        max-file: '2'
+    networks:
+      - archiveboxdemo
+networks:
+  archiveboxdemo:
+    external: true
+    name: archiveboxdemo_default

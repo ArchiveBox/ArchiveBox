@@ -1,0 +1,90 @@
+const loading = document.getElementById('loading');
+const status = document.getElementById('status');
+const progress = document.getElementById('progress');
+const downloaded = document.getElementById('downloaded');
+const speed = document.getElementById('speed');
+const eta = document.getElementById('eta');
+const frame = document.getElementById('admin');
+const retry = document.getElementById('retry');
+const started = performance.now();
+const previousStartup = Number(localStorage.getItem('archivebox-live-startup'));
+// A cold start of this image took 99 seconds on the reference Chrome run.
+const expectedStartup = previousStartup > 0 ? previousStartup : 99_000;
+let attemptedLogin = false;
+
+function showAdmin() {
+	let loginPage;
+	// The admin may still be fetching assets after Django has rendered a usable document.
+	const poll = setInterval(() => {
+		const doc = frame.contentDocument;
+		if (!doc || doc === loginPage || doc.readyState === 'loading' || doc.URL === 'about:blank') return;
+		const form = doc.querySelector('form:has(input[name="username"]):has(input[name="password"])');
+		if (!attemptedLogin && form) {
+			attemptedLogin = true;
+			loginPage = doc;
+			status.textContent = 'Signing in to ArchiveBox…';
+			form.elements.username.value = 'demo';
+			form.elements.password.value = 'demo';
+			// Django's own form carries the CSRF token and creates the normal session.
+			form.requestSubmit();
+			return;
+		}
+		if (doc.location.pathname === '/admin/') {
+			localStorage.setItem('archivebox-live-startup', String(performance.now() - started));
+		}
+		clearInterval(poll);
+		frame.hidden = false;
+		loading.hidden = true;
+	}, 100);
+	frame.src = '/admin/';
+}
+
+async function start() {
+	await navigator.serviceWorker.register('./sw.js', { scope: '/' });
+	await navigator.serviceWorker.ready;
+	const worker = new Worker('./kernel.js', { type: 'module', name: 'unkernel' });
+	worker.addEventListener('error', event => failed(event.message));
+	navigator.serviceWorker.addEventListener('message', ({ source, data, ports }) => {
+		if (source === navigator.serviceWorker.controller && data?.type === 'archivebox-request') {
+			worker.postMessage(data, ports);
+		}
+	});
+	worker.addEventListener('message', ({ data }) => {
+		if (data.error) return failed(data.error);
+		if (data.status) status.textContent = data.status;
+		if (data.bytes != null) {
+			downloaded.textContent = size(data.bytes);
+			speed.textContent = `${size(data.speed)} / s`;
+			const left = data.total > data.loaded && data.speed > 0 ? (data.total - data.loaded) / data.speed * 1000 : 0;
+			const remaining = Math.max(left, expectedStartup - (performance.now() - started));
+			eta.textContent = remaining > 0 ? `~${Math.ceil(remaining / 1000)} s` : '—';
+			if (data.total > data.loaded) progress.value = data.loaded / data.total;
+			else progress.removeAttribute('value');
+		}
+		if (data.ready) showAdmin();
+	});
+	document.addEventListener('visibilitychange', () => {
+		if (document.hidden) worker.postMessage({ type: 'sync' });
+	});
+	worker.postMessage({ type: 'boot' });
+	return new Promise(() => {});
+}
+
+function size(bytes) {
+	return bytes && bytes < 1024 ** 2 ? `${Math.round(bytes / 1024)} KiB` : `${(bytes / 1024 ** 2).toFixed(1)} MiB`;
+}
+
+function failed(error) {
+	console.error('ArchiveBox Live', error);
+	status.textContent = 'ArchiveBox could not start.';
+	progress.hidden = true;
+	retry.hidden = false;
+}
+
+// A single tab writes to this browser's data disk. Another tab can use its admin.
+if (navigator.locks) {
+	navigator.locks.request('archivebox-live', { ifAvailable: true }, lock => {
+		if (!lock) return location.replace('/admin/');
+		return start();
+	}).catch(failed);
+} else start().catch(failed);

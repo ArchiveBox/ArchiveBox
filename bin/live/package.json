@@ -1,0 +1,10 @@
+{
+	"private": true,
+	"type": "module",
+	"scripts": {
+		"start": "node ethernet.js"
+	},
+	"dependencies": {
+		"ws": "8.23.0"
+	}
+}
