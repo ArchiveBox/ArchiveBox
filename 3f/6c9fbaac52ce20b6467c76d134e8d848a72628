@@ -1,0 +1,39 @@
+.github/workflows/deploy-publicsite.yml
+  s_b962559c075efd::t_21d93c5577ea0a 130-152
+bin/live/runtime/live.js
+  s_b962559c075efd::t_569ec297f37964 15-17,27-28,55-77,89-91,111-130,134-135,137-138
+bin/live/runtime/sw.js
+  s_b962559c075efd::t_569ec297f37964 34-37
+bin/live/runtime/index.html
+  s_b962559c075efd::t_569ec297f37964 7-8
+.github/pages/base/header.html
+  s_b962559c075efd::t_67139a5d408c6b 21
+publicsite/ar/index.html
+  s_b962559c075efd::t_baa1f247182d07 79,102
+publicsite/es/index.html
+  s_b962559c075efd::t_0dd2b3d3537991 79,102
+publicsite/fr/index.html
+  s_b962559c075efd::t_3af4f787ec9f17 79,102
+publicsite/index.html
+  s_b962559c075efd::t_4a1f6f32d47f4a 86
+publicsite/ru/index.html
+  s_b962559c075efd::t_234e8d30fae323 79,102
+publicsite/zh/index.html
+  s_b962559c075efd::t_09cb8cc73b4288 79,102
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "3f6c9fbaac52ce20b6467c76d134e8d848a72628",
+  "prompts": {},
+  "sessions": {
+    "s_b962559c075efd": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a21c19-a074-7270-a5c2-4e87369af601",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
