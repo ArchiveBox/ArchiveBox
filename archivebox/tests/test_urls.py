@@ -15,6 +15,42 @@ from archivebox.tests.conftest import run_archivebox_cmd
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
+@pytest.mark.parametrize("reverse_first", [False, True])
+def test_admin_load_defers_api_routes_without_breaking_api_urls(initialized_archive, reverse_first):
+    from archivebox.tests.conftest import run_python_cwd
+
+    stdout, stderr, code = run_python_cwd(
+        f"""
+import json, sys
+import django
+django.setup()
+from django.urls import reverse, resolve
+from django.test import Client
+from django.contrib.auth import get_user_model
+get_user_model().objects.create_superuser(username="startup-api", password="startup-api-password")
+assert reverse("public-index") == "/public/"
+client = Client(HTTP_HOST="admin.archivebox.localhost:5797")
+assert client.get("/admin/login/").status_code == 200
+assert "archivebox.api.v1_api" not in sys.modules
+path = "/api/v1/auth/get_api_token"
+if {reverse_first!r}:
+    assert reverse("api-1:get_api_token") == path
+response = client.post(path, data=json.dumps({{"username": "startup-api", "password": "startup-api-password"}}), content_type="application/json", HTTP_HOST="api.archivebox.localhost:5797")
+assert response.status_code == 200, response.content
+assert response.json()["success"] is True
+assert reverse("api-1:get_api_token") == path
+assert resolve(path).view_name == "api-1:get_api_token"
+schema = client.get("/api/v1/openapi.json", HTTP_HOST="api.archivebox.localhost:5797")
+assert schema.status_code == 200, schema.content
+assert path in schema.json()["paths"]
+print("admin and API passed")
+""",
+        cwd=initialized_archive,
+    )
+    assert code == 0, stderr
+    assert "admin and API passed" in stdout
+
+
 @pytest.mark.parametrize("host", ["[::1]", "[::1]:5797", "[2001:db8::1]", "[2001:db8::1]:8000"])
 def test_ipv6_hosts_retain_brackets_in_generated_urls(host):
     from archivebox.config.common import ServerConfig
