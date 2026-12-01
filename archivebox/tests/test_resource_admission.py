@@ -30,7 +30,7 @@ def test_cpu_admission_respects_process_affinity():
     assert admission.snapshot_limit(1) == 1
 
 
-def test_http_admission_divides_real_cpu_capacity_without_rounding_first():
+def test_http_admission_requires_measured_pressure():
     admission = ResourceAdmission()
     capacity = admission.cpu_capacity()
     for path in cgroup_paths():
@@ -40,11 +40,32 @@ def test_http_admission_divides_real_cpu_capacity_without_rounding_first():
                 assert capacity <= int(quota) / int(period)
         except (OSError, ValueError, ZeroDivisionError):
             continue
-    # A large active count makes memory non-limiting without allocating it.
-    # Read actual affinity/quotas; sustained host pressure may halve the budget.
+    # Read actual counters: request counts alone are not evidence of overload.
     for workers in (1, 2, 1_000_000):
-        ceiling = int(capacity * 8 / workers)
-        assert admission.http_limit(workers, active=1_000_000) in {max(1, ceiling), max(1, ceiling // 2)}
+        limit = admission.http_limit(workers, active=100)
+        sample = admission.http_sample
+        assert sample["cpu_capacity"] == capacity
+        if sample["pressure"]:
+            expected = max(2, int(capacity * 8 / workers))
+            if sample["memory_headroom_bytes"] == 0:
+                expected = min(expected, 101)
+            assert limit == expected
+            assert (
+                sample["memory_headroom_bytes"] == 0 or (sample["cpu_percent"] or 0) >= 90 or sample["pressure_percent"].get("io", 0) >= 90
+            )
+        else:
+            assert limit is None
+
+
+def test_http_cpu_utilization_requires_two_samples_and_respects_fractional_quota():
+    admission = ResourceAdmission()
+    assert admission.observe_http_cpu("quarter-core", 100, 0.25, 0) is None
+    assert admission.observe_http_cpu("quarter-core", 100.4375, 0.25, 2) == 87.5
+    assert admission.observe_http_cpu("quarter-core", 100.9375, 0.25, 4) == 100
+    assert admission.observe_http_cpu("quarter-core", 100.9375, 0.25, 6) == 0
+    assert admission.observe_http_cpu("quarter-core", 0, 0.25, 8) is None
+    assert admission.observe_http_cpu("quarter-core", 1, 0.25, 8) is None
+    assert admission.observe_http_cpu("host", 100, 4, 8) is None
 
 
 def test_http_workers_respect_cpu_capacity():
@@ -72,10 +93,11 @@ from archivebox.workers.resource_admission import ResourceAdmission
 admission = ResourceAdmission()
 assert admission.memory_headroom(minimum_free=int(getattr(CONFIG, "MEMORY_MIN_FREE", 0)), include_swap=False, respect_high=True) == 0
 assert admission.http_workers() == 1
-ceiling = admission.http_limit(1, active=1_000_000)
-assert admission.http_limit(1, active=0) == 1
-assert admission.http_limit(1, active=3) == min(3, ceiling)
-assert admission.http_limit(0, active=3) == min(3, ceiling)
+assert admission.http_limit(1, active=0) == 2
+assert admission.http_sample['pressure'] == 'memory reserve reached'
+ceiling = max(2, int(admission.cpu_capacity() * 8))
+assert admission.http_limit(1, active=3) == min(4, ceiling)
+assert admission.http_limit(0, active=3) == min(4, ceiling)
 """,
         ],
         env={**os.environ, "MEMORY_MIN_FREE": str(reserve)},

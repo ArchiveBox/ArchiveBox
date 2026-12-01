@@ -88,7 +88,7 @@ class ReplayAdmission:
             workers = max(1, int(os.environ.get("WEB_CONCURRENCY", "1")))
             max_active = resource_admission.http_limit(workers, self.active)
             self.resource_sample = resource_admission.http_sample
-            logging.getLogger("uvicorn.error").info("HTTP request limit: total=%d workers=%d", max_active, workers)
+            logging.getLogger("uvicorn.error").info("HTTP request limit: total=%s workers=%d", max_active, workers)
         self.max_active = max_active
 
     def _request_bucket(self):
@@ -104,6 +104,7 @@ class ReplayAdmission:
         from archivebox.workers.request_activity import request_activity
 
         now = time.monotonic()
+        assert self.max_active is not None
         families, stages = {}, {}
         for key, count in request_activity().items():
             if count:
@@ -155,9 +156,9 @@ class ReplayAdmission:
         if resources:
             rows.update(
                 {
-                    "Limit set by": resources["limiting_resource"],
+                    "Limit set by": resources["limiting_resource"] or "Explicit request limit",
                     "CPU capacity": f"{resources['cpu_capacity']:g} cores shared by {resources['workers']} web workers",
-                    "Request budgets": f"CPU: {resources['cpu_limit']}; memory: {resources['memory_limit']}",
+                    "CPU utilization": f"{resources['cpu_percent']:.1f}%" if resources["cpu_percent"] is not None else "—",
                     "Memory headroom": f"{resources['memory_headroom_bytes'] / 1024**2:,.0f} MiB after reserve",
                     "Resource pressure": resources["pressure"] or "None detected",
                     "Resource sample age": f"{resources['sample_age_seconds']:.1f}s",
@@ -193,8 +194,8 @@ class ReplayAdmission:
             return
         # Leave one slot for saving without relaxing the ordinary HTTP limit.
         # At the one-slot floor both classes still need to make progress.
-        ordinary_limit = max(1, self.max_active - 1)
-        if self.active - self.save_active < ordinary_limit and self.active < self.max_active:
+        ordinary_limit = max(1, self.max_active - 1) if self.max_active is not None else None
+        if ordinary_limit is None or (self.active - self.save_active < ordinary_limit and self.active < self.max_active):
             self.active += 1
             try:
                 return await self.application(scope, receive, send)
@@ -202,6 +203,7 @@ class ReplayAdmission:
                 self.active -= 1
 
         route = (scope["method"], scope["path"])
+        assert self.max_active is not None
         reason = "HTTP request limit reached: all request slots are occupied."
         if self.active < self.max_active:
             reason = "HTTP request limit reached: ordinary slots are occupied; the remaining slot is reserved for authenticated saves."

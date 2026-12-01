@@ -94,6 +94,7 @@ class ResourceAdmission:
         self._reason: str | None = None
         self._pressure_percent: dict[str, float] = {}
         self.http_sample: dict | None = None
+        self._http_cpu: dict[str, tuple[float, float]] = {}
         self.observed_snapshot_cost: int | None = None
         self._concurrency = 1
         self._last_growth = float("-inf")
@@ -126,27 +127,75 @@ class ResourceAdmission:
         headroom = self.memory_headroom(minimum_free=int(getattr(CONFIG, "MEMORY_MIN_FREE", 0)), include_swap=False, respect_high=True)
         return max(1, min(math.ceil(self.cpu_capacity()), headroom // (512 * 1024 * 1024)))
 
-    def http_limit(self, workers: int, active: int) -> int:
+    def observe_http_cpu(self, source: str, used: float, capacity: float, now: float) -> float | None:
+        previous = self._http_cpu.get(source)
+        self._http_cpu[source] = (used, now)
+        if previous is None or now - previous[1] < 0.25 or used < previous[0] or capacity <= 0:
+            return None
+        return 100 * (used - previous[0]) / (now - previous[1]) / capacity
+
+    def http_limit(self, workers: int, active: int) -> int | None:
         from archivebox.config.django import CONFIG
 
         workers = max(1, workers)
-        # Preserve fractional quotas before converting CPU capacity into
-        # requests: a quarter-core container must not receive a full-core budget.
         cpu_capacity = self.cpu_capacity()
-        cpu_limit = int(cpu_capacity * 8 / workers)
-        pressure = self.resource_pressure()
-        if pressure:
-            cpu_limit //= 2
-        # HTTP latency cannot rely on paging to disk. Preserve the same RAM
-        # reserve used by captures, but do not spend their optional swap budget.
-        headroom = self.memory_headroom(minimum_free=int(getattr(CONFIG, "MEMORY_MIN_FREE", 0)), include_swap=False, respect_high=True)
-        # 32 MiB is an admission allowance for each additional request, not a
-        # measured peak or a memory guarantee. Free headroom already excludes
-        # resident requests, so credit active work instead of charging it twice.
-        memory_limit = max(0, active) + headroom // workers // (32 * 1024 * 1024)
-        # A tiny container still needs one request to make progress; avoid a
-        # larger fixed floor that would defeat its actual resource limits.
-        limit = max(1, min(cpu_limit, memory_limit))
+        utilizations = {}
+        # Measure consumed CPU, not runnable waiting time or a fixed number of
+        # requests per core. I/O-bound requests can share otherwise idle CPUs.
+        times = psutil.cpu_times()
+        busy = sum(getattr(times, name, 0) for name in ("user", "nice", "system", "irq", "softirq", "steal"))
+        utilization = self.observe_http_cpu("host", busy, psutil.cpu_count() or 1, time.monotonic())
+        if utilization is not None:
+            utilizations["host"] = utilization
+        # One Python worker can exhaust its GIL while sibling workers and host
+        # CPUs remain idle. Its own consumed CPU is an independent bottleneck.
+        process_times = psutil.Process().cpu_times()
+        worker_capacity = min(1, cpu_capacity) if sys._is_gil_enabled() else cpu_capacity
+        utilization = self.observe_http_cpu("worker", process_times.user + process_times.system, worker_capacity, time.monotonic())
+        if utilization is not None:
+            utilizations["worker"] = utilization
+        for path in cgroup_paths():
+            try:
+                quota, period = (path / "cpu.max").read_text().split()
+                if quota == "max":
+                    continue
+                stat = dict(line.split() for line in (path / "cpu.stat").read_text().splitlines())
+                utilization = self.observe_http_cpu(
+                    str(path),
+                    int(stat["usage_usec"]) / 1_000_000,
+                    int(quota) / int(period),
+                    time.monotonic(),
+                )
+                if utilization is not None:
+                    utilizations["CPU quota"] = max(utilizations.get("CPU quota", 0), utilization)
+            except (OSError, ValueError, KeyError, ZeroDivisionError):
+                continue
+        cpu_source = max(utilizations, key=utilizations.get) if utilizations else None
+        cpu_percent = utilizations[cpu_source] if cpu_source else None
+        self.resource_pressure()
+        headroom = self.memory_headroom(
+            minimum_free=int(getattr(CONFIG, "MEMORY_MIN_FREE", 0)),
+            include_swap=False,
+            respect_high=True,
+            reserve_fraction=0.1,
+        )
+        reasons = []
+        if cpu_percent is not None and cpu_percent >= 90:
+            reasons.append(f"{cpu_source} CPU utilization {cpu_percent:.1f}%")
+        if headroom <= 0:
+            reasons.append("memory reserve reached")
+        if self._pressure_percent.get("io", 0) >= 90:
+            reasons.append("I/O stalls at least 90%")
+        pressure = ", ".join(reasons) or None
+        # The concurrency budget is a backstop only after measured saturation,
+        # never evidence of overload itself. Do not learn a smaller budget from
+        # a momentarily idle worker: that would repeatedly collapse it to one
+        # slot while unrelated host work consumes CPU, starving HTTP recovery.
+        limit = max(2, int(cpu_capacity * 8 / workers)) if pressure else None
+        if headroom <= 0:
+            # Preserve admitted work and the save reserve, without increasing
+            # ordinary concurrency while the measured RAM reserve is exhausted.
+            limit = min(limit, max(1, active) + 1)
         # Publish one completed sample for HTTP diagnostics. Rejected requests
         # must never trigger /proc, cgroup, psutil or database measurements.
         self.http_sample = {
@@ -154,12 +203,12 @@ class ResourceAdmission:
             "limit": limit,
             "workers": workers,
             "cpu_capacity": cpu_capacity,
-            "cpu_limit": max(1, cpu_limit),
-            "memory_limit": max(1, memory_limit),
+            "cpu_percent": cpu_percent,
+            "cpu_utilization_percent": utilizations,
             "memory_headroom_bytes": headroom,
             "pressure": pressure,
             "pressure_percent": dict(self._pressure_percent),
-            "limiting_resource": "memory headroom" if memory_limit < cpu_limit else ("resource pressure" if pressure else "CPU capacity"),
+            "limiting_resource": pressure,
         }
         return limit
 
@@ -239,7 +288,14 @@ class ResourceAdmission:
             slots = min(slots, unpromised // observed_cost)
         return slots
 
-    def memory_headroom(self, *, minimum_free: int = 0, include_swap: bool = True, respect_high: bool = False) -> int:
+    def memory_headroom(
+        self,
+        *,
+        minimum_free: int = 0,
+        include_swap: bool = True,
+        respect_high: bool = False,
+        reserve_fraction: float = 0,
+    ) -> int:
         """Return effective available memory outside the hook guard's reserve."""
         try:
             meminfo = {
@@ -248,18 +304,21 @@ class ResourceAdmission:
             }
             host_swap_free = host_swap_free_bytes(meminfo.get("SwapFree", 0)) if include_swap else 0
             host_ram_available = meminfo["MemAvailable"]
+            host_ram_total = meminfo["MemTotal"]
         except (OSError, ValueError, KeyError):
             host_swap_free = 0 if sys.platform.startswith("linux") or not include_swap else psutil.swap_memory().free
-            host_ram_available = psutil.virtual_memory().available
+            memory = psutil.virtual_memory()
+            host_ram_available, host_ram_total = memory.available, memory.total
 
         # The hook guard stops substantial process trees below MEMORY_MIN_FREE.
         # Spending that reserve at admission approves work the guard will kill.
         # Swap cannot excuse RAM already below the guard's RAM-only threshold.
-        if host_ram_available <= minimum_free:
+        host_reserve = max(minimum_free, int(host_ram_total * reserve_fraction))
+        if host_ram_available <= host_reserve:
             return 0
         host_available = host_ram_available + host_swap_free
 
-        available = host_available
+        available = host_available - host_reserve
         for path in cgroup_paths():
             try:
                 configured_max = (path / "memory.max").read_text().strip()
@@ -292,10 +351,11 @@ class ResourceAdmission:
                     swap_max = (path / "memory.swap.max").read_text().strip()
                     swap_current = int((path / "memory.swap.current").read_text())
                     swap_room = host_swap_free if swap_max == "max" else min(host_swap_free, max(0, int(swap_max) - swap_current))
-                available = min(available, max(0, memory_max - current) + swap_room)
+                reserve = max(minimum_free, int(memory_max * reserve_fraction))
+                available = min(available, max(0, memory_max - current + swap_room - reserve))
             except (OSError, ValueError, KeyError):
                 continue
-        return max(0, available - minimum_free)
+        return max(0, available)
 
     def process_tree_memory(self) -> int | None:
         """Measure RAM and swap attributable to this runner and its children."""

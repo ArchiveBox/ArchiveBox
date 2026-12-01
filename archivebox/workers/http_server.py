@@ -31,7 +31,7 @@ class WorkerApplication:
         self.application.resource_sample = resource_admission.http_sample
         if limit != self.application.max_active:
             self.application.max_active = limit
-            logging.getLogger("uvicorn.error").info("HTTP request limit: total=%d workers=%d", limit, self.workers)
+            logging.getLogger("uvicorn.error").info("HTTP request limit: total=%s workers=%d", limit, self.workers)
 
     @staticmethod
     def load():

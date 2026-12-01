@@ -49,6 +49,9 @@ def test_real_http_overload_rejects_without_queueing_and_recovers(initialized_ar
         ALLOWED_HOSTS="*",
         SEARCH_BACKEND_ENGINE="sqlite",
         WEB_CONCURRENCY="1",
+        # Exercise the real configured RAM reserve without exhausting the test
+        # host. Idle requests alone must no longer be treated as CPU overload.
+        MEMORY_MIN_FREE=str(psutil.virtual_memory().total + psutil.swap_memory().total + 1),
     )
     log_path = initialized_archive / "backpressure-uvicorn.log"
     held = []
@@ -154,6 +157,7 @@ def test_real_http_overload_rejects_without_queueing_and_recovers(initialized_ar
                 )
                 assert logged_in.status_code == 302
                 assert logged_in.headers["Location"] == "/admin/"
+                wait_completed()
                 warm = client.get(url, headers={"Host": host, "Range": f"bytes=0-{len(prefix) - 1}"}, timeout=5)
                 assert warm.status_code == 206
                 assert warm.content == prefix
@@ -275,6 +279,7 @@ def test_real_http_overload_rejects_without_queueing_and_recovers(initialized_ar
                 recovered = client.get(url, headers={"Host": host, "Range": f"bytes=0-{len(prefix) - 1}"}, timeout=5)
                 assert recovered.status_code == 206
                 assert recovered.content == prefix
+                wait_completed()
                 health = client.get(f"http://127.0.0.1:{port}/health/", timeout=5)
                 assert health.status_code == 200
                 assert health.content == b"OK"

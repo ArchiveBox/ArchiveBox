@@ -24,6 +24,33 @@ from archivebox.workers.resource_admission import ResourceAdmission
 pytestmark = pytest.mark.django_db(transaction=True)
 
 
+def test_idle_http_requests_are_not_evidence_of_cpu_overload(snapshot):
+    scope = replay_scope(snapshot)
+
+    async def run():
+        app = ReplayAdmission(ASGIHandler())
+        assert app.resource_sample["pressure"] is None, app.resource_sample
+        assert app.max_active is None
+        # These are real ASGI requests waiting for client bodies, not CPU work.
+        # Their count must not prevent a ready request from using idle capacity.
+        occupied = [ApplicationCommunicator(app, scope) for _ in range(64)]
+        try:
+            for client in occupied:
+                assert not client.future.done()
+            await asyncio.sleep(0)
+            assert app.active == 64
+            response = await exchange(app, scope)
+            assert response[0]["status"] == 200
+            assert app.active == 64
+        finally:
+            for client in occupied:
+                await client.send_input({"type": "http.disconnect"})
+            await asyncio.gather(*(client.wait(timeout=5) for client in occupied))
+        assert app.active == 0
+
+    asyncio.run(run())
+
+
 def test_replay_uses_every_unreserved_request_slot(snapshot):
     scope = replay_scope(snapshot)
 
