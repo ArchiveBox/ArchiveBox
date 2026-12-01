@@ -5,7 +5,8 @@ export DEBIAN_FRONTEND=noninteractive
 
 # Install packages in the arm64 build container while preserving Unkernel's init and users.
 apt-get update
-apt-get install -y --no-install-recommends ca-certificates curl ethtool fonts-liberation poppler-utils ripgrep unzip
+# Runtime hooks run as the guest user, who cannot install system packages.
+apt-get install -y --no-install-recommends ca-certificates curl ethtool fonts-liberation git poppler-utils ripgrep unzip wget
 apt-get clean
 rm -rf /var/lib/apt/lists/*
 

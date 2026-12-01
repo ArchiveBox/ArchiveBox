@@ -20,7 +20,8 @@ COPY --from=collection /tmp/archivebox-index.sqlite3.gz /
 
 FROM erofs AS image
 COPY --from=guest / /archivebox
-RUN mkfs.erofs --quiet -L kwroot -zzstd,level=6 /archivebox.erofs /archivebox
+# Pack more data into each compressed cluster to fit the bundled plugin dependencies.
+RUN mkfs.erofs --quiet -L kwroot -C 65536 -zzstd,level=6 /archivebox.erofs /archivebox
 
 FROM scratch
 COPY --from=image /archivebox.erofs /

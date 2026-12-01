@@ -20,6 +20,7 @@ export SERVER_SECURITY_MODE=safe-onedomain-nojsreplay
 # A cold DevTools page probe in the emulated guest can take longer than on a native CPU.
 export CHROME_PAGE_READY_TIMEOUT_MS=30000
 previous_plugins=dom,headers,screenshot,singlefile,title
+previous_plugins_with_wacz=archivewebpage,chrome_mhtml,defuddle,dom,headers,pdf,screenshot,singlefile,title
 plugins=$previous_plugins
 if [ -r /opt/archivebox/default-plugins ]; then
 	read -r plugins </opt/archivebox/default-plugins
@@ -52,7 +53,7 @@ if [ ! -f index.sqlite3 ]; then
 	fi
 elif [ -f ArchiveBox.conf ]; then
 	# Match the stock lists exactly so an image upgrade keeps custom selections.
-	stock_list="^(PLUGINS[[:space:]]*=[[:space:]]*)(wget|$previous_plugins)[[:space:]]*\$"
+	stock_list="^(PLUGINS[[:space:]]*=[[:space:]]*)(wget|$previous_plugins|$previous_plugins_with_wacz)[[:space:]]*\$"
 	if grep -Eq "$stock_list" ArchiveBox.conf && ! grep -Eq "^PLUGINS[[:space:]]*=[[:space:]]*${plugins}[[:space:]]*\$" ArchiveBox.conf; then
 		sed -Ei "s#$stock_list#\\1$plugins#" ArchiveBox.conf
 	fi
