@@ -5,6 +5,8 @@ let vm;
 let ready = false;
 let androidPort;
 let android = false;
+let completed = 0;
+const steps = 5;
 async function attachAndroid() {
   if (!ready || !androidPort || !android) return;
   const { connectAndroid } = await import('./relay.js?v=2');
@@ -13,7 +15,7 @@ async function attachAndroid() {
 }
 
 function reportStatus(status) {
-	postMessage({ status, statusAt: Date.now() });
+	postMessage({ status, statusAt: Date.now(), completed, steps });
 }
 
 async function ethernet() {
@@ -78,7 +80,7 @@ async function boot() {
 		// Opportunistic reads outside the plan still count as downloaded bytes.
 		let loaded = 0;
 		for (const [chunk, size] of startupChunks) if (distro.chunks.has(chunk)) loaded += size;
-		postMessage({ bytes: current, speed, loaded, total: startupBytes, measuredAt: Date.now() });
+		postMessage({ bytes: current, speed, loaded, total: startupBytes, measuredAt: Date.now(), completed, steps });
 		slot = now;
 		bytes = current;
 	}
@@ -121,12 +123,14 @@ async function boot() {
 			},
 		});
 		// exec waits for the guest to accept commands, including time spent booting Linux.
+		completed = 1;
 		reportStatus('Waiting for Linux to accept commands…');
 		const configureNetwork = await vm.exec('/bin/sh', ['-ec', `
 			ethtool -K eth0 tso off sg off tx off
 			printf 'nameserver 1.1.1.1\nnameserver 1.0.0.1\n' > /etc/resolv.conf
 		`], { user: 'root' });
 		if (configureNetwork.exitCode !== 0) throw new Error(configureNetwork.stderr);
+		completed = 2;
 		reportStatus('Opening the collection…');
 		const process = await vm.spawn('/bin/bash', ['/mnt/archivebox/setup.sh', android ? 'http://live.archivebox.io' : self.location.origin], { user: 'root' });
 		const decoder = new TextDecoder();
@@ -144,17 +148,34 @@ async function boot() {
 			}
 		} })).catch(console.error);
 		await Promise.race([waitForAdmin(), process.ended.then(() => { throw new Error('The ArchiveBox server exited'); })]);
+		completed = 3;
 		if (android) {
-			// This public demo token exists only in the visitor's private browser VM.
-			// Use the normal ORM so API authentication and permissions stay intact.
-			const result = await vm.exec('/bin/bash', ['-ec', `source /opt/archivebox/env.sh
+			reportStatus('Signing in to ArchiveBox…');
+			// Validate the persisted token through the running server. Starting a second
+			// Django process on every visit repeats imports and configuration loading.
+			const response = await fetchArchiveBox(vm, {
+				path: '/api/v1/auth/check_api_token', method: 'POST',
+				headers: [['Content-Type', 'application/json']], credentials: false,
+				body: new TextEncoder().encode(JSON.stringify({token:'3c15c64f0ad0416bbd7d64f9e7ebd990'})).buffer,
+			});
+			if (!response.ok) throw new Error(`Demo sign-in: HTTP ${response.status}`);
+			const authentication = await response.json();
+			if (!authentication.success || authentication.username !== 'demo') {
+				// This public demo token exists only in the visitor's private browser VM.
+				// Use the normal ORM so API authentication and permissions stay intact.
+				const result = await vm.exec('/bin/bash', ['-ec', `source /opt/archivebox/env.sh
 cd /home/user/archivebox
 archivebox shell -c "from django.contrib.auth import get_user_model; from archivebox.api.models import APIToken; APIToken.objects.get_or_create(token='3c15c64f0ad0416bbd7d64f9e7ebd990', defaults={'created_by':get_user_model().objects.get(username='demo'), 'expires':None})"`], {user:'user'});
-			if (result.exitCode !== 0) throw new Error(result.stderr);
+				if (result.exitCode !== 0) throw new Error(result.stderr);
+			}
 		}
+		completed = 4;
+		reportStatus('Connecting to ArchiveBox…');
 		ready = true;
 		await attachAndroid();
-		postMessage({ ready });
+		completed = 5;
+		reportStatus('Ready');
+		postMessage({ ready, completed, steps });
 	} finally {
 		clearInterval(timer);
 	}

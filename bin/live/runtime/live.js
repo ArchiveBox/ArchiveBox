@@ -87,6 +87,8 @@ function showAdmin() {
 }
 
 function showStartup(data) {
+	// Forward initial phases and shared-owner updates as well as worker downloads.
+	if (android) parent.postMessage({type:'archivebox-progress', ...data}, androidOrigin);
 	if (data.error) return failed(data.error);
 	if (data.startedAt) startedAt = data.startedAt;
 	if (data.status && status.textContent !== data.status) {
@@ -157,7 +159,6 @@ async function start() {
 		}
 	});
 	worker.addEventListener('message', ({ data }) => {
-		if (android) parent.postMessage({type:'archivebox-progress', ...data}, androidOrigin);
 		publishStartup(data);
 	});
 	document.addEventListener('visibilitychange', () => {
