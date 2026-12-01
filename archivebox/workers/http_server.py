@@ -39,7 +39,6 @@ class WorkerApplication:
         # event loop, independently in each worker rather than in the manager.
         from archivebox.core.asgi import application
         from archivebox.core.replay_admission import ReplayAdmission
-        from archivebox.plugins.discovery import get_plugin_icon_sprite
         from archivebox.config import CONSTANTS
         from archivebox.machine.models import Process
         from django.urls import reverse
@@ -53,13 +52,11 @@ class WorkerApplication:
             timeout=CONSTANTS.MAX_HOOK_RUNTIME_SECONDS,
         )
 
-        # Register admin URLs before accepting requests. Public-index templates
-        # and the public suffix list remain cached on first use by their views;
-        # an empty collection's admin does not need to compile/load them.
+        # Register admin URLs before accepting requests. Public-index templates,
+        # SVG sprites and the public suffix list remain cached on first use by
+        # their views. Admin uses individual icon assets, so prewarming public
+        # symbols adds filesystem reads and SVG parsing to every HTTP worker.
         reverse("public-index")
-        # Each plugin's parsed SVG is cached by discovery for the worker's
-        # lifetime. Parse the catalog off the first table's render path.
-        get_plugin_icon_sprite()
 
         assert isinstance(application, ReplayAdmission)
         return application
