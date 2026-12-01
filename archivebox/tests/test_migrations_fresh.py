@@ -18,7 +18,11 @@ from .migrations_helpers import run_archivebox_migration_cmd
 pytestmark = pytest.mark.django_db(transaction=True)
 
 
-def test_squashed_core_preserves_historical_model_state():
+@pytest.mark.parametrize(
+    ("app", "last_migration"),
+    [("core", "0062_snapshot_folders"), ("machine", "0023_repair_binary_field_indexes")],
+)
+def test_squashed_migration_preserves_historical_model_state(app, last_migration):
     from django.db.migrations.autodetector import MigrationAutodetector
     from django.db.migrations.loader import MigrationLoader
 
@@ -26,11 +30,11 @@ def test_squashed_core_preserves_historical_model_state():
     # migrations must receive exactly the state they were written against.
     originals = MigrationLoader(None, replace_migrations=False)
     replacements = MigrationLoader(None)
-    before = originals.project_state([("core", "0062_snapshot_folders")])
-    after = replacements.project_state([("core", "0001_squashed_0062_snapshot_folders")])
+    before = originals.project_state([(app, last_migration)])
+    after = replacements.project_state([(app, f"0001_squashed_{last_migration}")])
     # GeneratedField contains another Field as output_field, so shallow object
     # equality compares different instances. Use Django's recursive comparison.
-    assert MigrationAutodetector(before, after)._detect_changes().get("core", []) == []
+    assert MigrationAutodetector(before, after)._detect_changes().get(app, []) == []
 
 
 def test_init_creates_database(tmp_path):
@@ -44,6 +48,8 @@ def test_init_creates_database(tmp_path):
     assert (tmp_path / "archive").is_dir(), "Archive dir not created"
     assert "Applying core.0001_squashed_0062_snapshot_folders" in result.stdout
     assert "Applying core.0023_upgrade_to_0_9_0" not in result.stdout
+    assert "Applying machine.0001_squashed_0023_repair_binary_field_indexes" in result.stdout
+    assert "Applying machine.0005_converge_binary_model" not in result.stdout
 
     with use_archivebox_db(tmp_path):
         from archivebox.misc.db import migration_state
