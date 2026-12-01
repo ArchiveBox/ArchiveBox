@@ -33,7 +33,7 @@ uv = "2026-10-23T00:00:00Z"
 
 [[package]]
 name = "abx-dl"
-version = "1.13.425"
+version = "1.13.433"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "abx-plugins" },
@@ -47,9 +47,9 @@ dependencies = [
     { name = "rich" },
     { name = "rich-click" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/4c/46/4763739224ad114b3e6802d664971d4d681cb0e5308624836ab9ba6b53b7/abx_dl-1.13.425.tar.gz", hash = "sha256:82f611bc7c3e4900477483bcc28e4fad5d97d4504163cf67cbd6a2c0fadbd8e7", size = 116632, upload-time = "2026-11-30T14:23:17.879Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/83/1e/450a86e6c4f74a151116039f0505863ec964e527355fcdfb58d43fde9249/abx_dl-1.13.433.tar.gz", hash = "sha256:87496d436ced16cb27832e13c53e89bc5512a17cb7a2a67e5963e2001c9469ae", size = 117178, upload-time = "2026-12-01T08:52:59.662Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/97/b3/810804475e9e643f4c485ad7415102b16bf17d81f5059f8237a085f4fd55/abx_dl-1.13.425-py3-none-any.whl", hash = "sha256:9ee217e07502bbc5118da18d92995536db0e8855e01844e7357a2868e7bc415a", size = 120153, upload-time = "2026-11-30T14:23:16.419Z" },
+    { url = "https://files.pythonhosted.org/packages/c2/6a/f1139f04997034f73ca4c3237ff3af501aadafe4e13ea72a348e62b35d78/abx_dl-1.13.433-py3-none-any.whl", hash = "sha256:1380e5a4a76e2df6d460ecc07f97ce837e98c798a1a9626cf044cdce48274b2e", size = 120726, upload-time = "2026-12-01T08:52:57.542Z" },
 ]
 
 [[package]]
@@ -141,7 +141,7 @@ wheels = [
 
 [[package]]
 name = "archivebox"
-version = "0.9.78rc778"
+version = "0.9.78rc780"
 source = { editable = "." }
 dependencies = [
     { name = "abx-dl" },
@@ -260,7 +260,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "abx-dl", specifier = "==1.13.425" },
+    { name = "abx-dl", specifier = "==1.13.433" },
     { name = "abx-plugins", extras = ["opencode"], specifier = "==1.13.946" },
     { name = "abxbus", specifier = "==2.5.96" },
     { name = "abxpkg", specifier = "==1.13.123" },
