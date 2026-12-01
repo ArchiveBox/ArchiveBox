@@ -22,7 +22,8 @@ from archivebox.tests.test_orm_helpers import use_archivebox_db
 
 @pytest.mark.django_db(transaction=True)
 def test_private_file_routes_stream_without_buffering(archivebox_daemon_server):
-    server = archivebox_daemon_server(SEARCH_BACKEND_ENGINE="sqlite", BASE_URL="http://archivebox.localhost")
+    # The supervisor PID must own the file, not manage child workers.
+    server = archivebox_daemon_server(SEARCH_BACKEND_ENGINE="sqlite", BASE_URL="http://archivebox.localhost", WEB_CONCURRENCY="1")
     state = server.wait_for_workers(("worker_uvicorn",))
     process = psutil.Process(state["worker_uvicorn"]["pid"])
     # Startup may choose a shorter local path for its supervisor socket. Match
