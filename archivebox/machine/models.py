@@ -311,9 +311,10 @@ class Machine(ModelWithHealthStats):
 
     @classmethod
     def _sanitize_config(cls, machine: Machine) -> Machine:
-        from archivebox.config.common import get_config
-
-        sanitized = _sanitize_machine_config(machine.config, lib_dir=get_config(include_machine=False).ABXPKG_LIB_DIR)
+        # Stale-path cleanup accepts existing paths in any directory. Resolving
+        # the full plugin configuration just to pass an unused lib_dir repeated
+        # startup work without changing which overrides survive.
+        sanitized = _sanitize_machine_config(machine.config)
         current = machine.config or {}
         if sanitized != current:
             machine.config = sanitized

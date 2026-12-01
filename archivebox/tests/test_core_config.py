@@ -264,3 +264,31 @@ def test_plugin_placeholders_still_follow_core_config_changes():
     second = get_config(include_machine=False, overrides={"SECRET_KEY": "second-config-key"})
     assert first.WGET_USER_AGENT == "agent-first-config-key"
     assert second.WGET_USER_AGENT == "agent-second-config-key"
+
+
+def test_atomic_write_preserves_permissions_without_plugin_resolution(tmp_path):
+    import json
+    import stat
+    import sys
+
+    from archivebox.misc.system import atomic_write
+
+    resolutions = []
+
+    def profile(frame, event, _arg):
+        if event == "call" and frame.f_code.co_name == "resolve_plugin_configs":
+            resolutions.append(frame.f_code.co_name)
+
+    path = tmp_path / "config.json"
+    previous = sys.getprofile()
+    try:
+        sys.setprofile(profile)
+        atomic_write(path, {"setting": ["preserved"]}, overrides={"OUTPUT_PERMISSIONS": "600"})
+        assert json.loads(path.read_text()) == {"setting": ["preserved"]}
+        assert stat.S_IMODE(path.stat().st_mode) == 0o600
+        atomic_write(path, b"updated", overrides={"OUTPUT_PERMISSIONS": "640"})
+        assert path.read_bytes() == b"updated"
+        assert stat.S_IMODE(path.stat().st_mode) == 0o640
+    finally:
+        sys.setprofile(previous)
+    assert not resolutions

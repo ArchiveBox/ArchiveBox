@@ -19,6 +19,9 @@ from archivebox.misc.util import enforce_types, ExtendedEncoder
 def atomic_write(path: Path | str, contents: dict | str | bytes, overwrite: bool = True, config=None, **config_kwargs) -> None:
     """Safe atomic write to filesystem by writing to temp file + atomic rename"""
 
+    # Permissions and fsync policy are core settings. File writes must retain
+    # their Machine/file/env overrides without resolving every plugin's inputs.
+    config_kwargs.setdefault("resolve_plugins", False)
     mode = "wb+" if isinstance(contents, bytes) else "w"
     encoding = None if isinstance(contents, bytes) else "utf-8"  # enforce utf-8 on all text writes
 

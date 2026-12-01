@@ -6,6 +6,44 @@ import pytest
 from archivebox.tests.conftest import run_python_cwd
 
 
+def test_machine_config_mirror_uses_section_metadata(initialized_archive):
+    _, stderr, code = run_python_cwd(
+        r"""
+import sys
+import django
+django.setup()
+from archivebox.config.configset import CaseConfigParser
+from archivebox.config.constants import CONSTANTS
+from archivebox.machine.models import Machine
+
+machine = Machine.current()
+machine.config.update(TIMEOUT=113, WGET_USER_AGENT='ArchiveBox config mirror', CUSTOM_SETTING={'keep': ['value']})
+loads = []
+def profile(frame, event, _arg):
+    if event == 'call' and frame.f_code.co_name == 'get_all_configs':
+        loads.append(frame.f_code.co_name)
+previous = sys.getprofile()
+try:
+    sys.setprofile(profile)
+    machine.save(update_fields=['config'], strict_config_mirror=True)
+finally:
+    sys.setprofile(previous)
+machine.refresh_from_db()
+assert machine.config['TIMEOUT'] == 113
+assert machine.config['CUSTOM_SETTING'] == {'keep': ['value']}
+parser = CaseConfigParser()
+parser.read(CONSTANTS.CONFIG_FILE)
+assert parser['ARCHIVING_CONFIG']['TIMEOUT'] == '113'
+assert parser['PLUGINS']['WGET_USER_AGENT'] == 'ArchiveBox config mirror'
+assert parser['SERVER_CONFIG']['CUSTOM_SETTING'] == '{"keep": ["value"]}'
+assert 'SECRET_KEY' not in CONSTANTS.CONFIG_FILE.read_text()
+assert not loads, loads
+""",
+        cwd=initialized_archive,
+    )
+    assert code == 0, stderr
+
+
 def test_machine_settings_sources_use_real_overlays(initialized_archive):
     _, stderr, code = run_python_cwd(
         r"""

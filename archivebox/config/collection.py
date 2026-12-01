@@ -97,13 +97,15 @@ def _load_file_config_dict() -> tuple[dict[str, str], float | None]:
     return flat, mtime
 
 
-def _resolve_section_for_key(key: str, config_sections, plugin_configs) -> str:
-    for section in config_sections.values():
-        if key in type(section).model_fields:
-            return section.toml_section_header
-    for schema in plugin_configs.values():
-        if "properties" in schema and key in schema["properties"]:
-            return "PLUGINS"
+def _resolve_section_for_key(key: str) -> str:
+    from archivebox.config.common import find_config_section
+
+    # Section names are schema metadata. Loading live values here revalidated
+    # every config section during startup mirroring and could prevent repairing
+    # an invalid file through `archivebox config --set`.
+    section = find_config_section(key)
+    if section not in {"DYNAMIC", "CONSTANT"}:
+        return section
     # Unknown / user-defined keys land in SERVER_CONFIG so we never lose them
     # (the previous code raised here, which was fine for the CLI-only path but
     # would break the mirror as soon as anyone added a plugin-tunable that
@@ -113,17 +115,11 @@ def _resolve_section_for_key(key: str, config_sections, plugin_configs) -> str:
 
 def _render_config_file_content(config: dict[str, str]) -> str:
     """Render a flat config dict to INI text, grouped by inferred section."""
-    from archivebox.config.common import get_all_configs
-    from archivebox.plugins.discovery import discover_plugin_configs
-
-    config_sections = get_all_configs()
-    plugin_configs = discover_plugin_configs()
-
     parser = CaseConfigParser()
     for key, val in sorted(config.items()):
         if key == "_SECRET_KEY_DB" or (key == "SECRET_KEY" and config.get("_SECRET_KEY_DB")):
             continue
-        section = _resolve_section_for_key(key, config_sections, plugin_configs)
+        section = _resolve_section_for_key(key)
         if section not in parser:
             parser[section] = {}
         parser[section][key] = "" if val is None else str(val)
@@ -304,8 +300,6 @@ def write_config_file(config: dict[str, str]) -> AttrDict:
     and the init flow) pass a partial dict of keys to upsert.
     """
 
-    from archivebox.config.common import get_all_configs
-    from archivebox.plugins.discovery import discover_plugin_configs
     from archivebox.misc.system import atomic_write
 
     config_path = CONSTANTS.CONFIG_FILE
@@ -319,12 +313,9 @@ def write_config_file(config: dict[str, str]) -> AttrDict:
     with open(config_path, encoding="utf-8") as old:
         atomic_write(f"{config_path}.bak", old.read())
 
-    config_sections = get_all_configs()
-    plugin_configs = discover_plugin_configs()
-
     # Set up sections in empty config file
     for key, val in config.items():
-        section_name = _resolve_section_for_key(key, config_sections, plugin_configs)
+        section_name = _resolve_section_for_key(key)
         if section_name in config_file:
             existing_config = dict(config_file[section_name])
         else:
