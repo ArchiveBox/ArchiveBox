@@ -563,6 +563,7 @@ for enabled in [False, True]:
             "assert client.options['profile_lifecycle'] == 'manual'; "
             "logging.getLogger('archivebox.sentry_test').warning('Sentry breadcrumb acceptance'); "
             "logging.getLogger('archivebox.sentry_test').error('Sentry logging acceptance'); "
+            "sentry_sdk.metrics.count('archivebox.sentry_test', 1); "
             "sentry_sdk.flush(timeout=10); print('SENTRY_ENABLED_OK')",
         ],
         cwd=initialized_archive,
@@ -954,20 +955,20 @@ for enabled in [False, True]:
     assert browser_requests
     assert all(span["trace_id"] == browser_spans[span["parent_span_id"]]["trace_id"] for span in browser_requests)
     metrics = [item for kind, payload in items if kind == "trace_metric" for item in payload["items"]]
-    assert any(item["name"] == "archivebox.spans" for item in metrics)
-    assert any(item["name"] == "archivebox.span.duration" for item in metrics)
-    for metric in metrics:
-        if metric["name"] in {"archivebox.spans", "archivebox.span.duration"}:
-            assert metric["span_id"] in spans_by_id, metric
-            source_span = spans_by_id[metric["span_id"]]
-            assert metric["trace_id"] == source_span["trace_id"]
-            for key in ("process.id", "hook.process.id", "plugin.name", "hook.name", "crawl.id", "snapshot.id", "snapshot.url"):
-                if key in source_span["attributes"]:
-                    assert metric["attributes"].get(key, {}).get("value") == source_span["attributes"][key], (key, metric)
+    assert any(item["name"] == "archivebox.sentry_test" for item in metrics)
+    # The real traces above retain counts, durations and ancestry without two
+    # duplicate metric events for every request, SQL query and plugin span.
+    assert not {"archivebox.spans", "archivebox.span.duration"} & {item["name"] for item in metrics}
     profiles = [payload for kind, payload in items if kind == "profile_chunk"]
     assert profiles
     assert any(profile["profile"]["samples"] for profile in profiles)
     assert any("archivebox" in frame.get("module", "") for profile in profiles for frame in profile["profile"]["frames"])
+    assert all(
+        frame.get("in_app") is True
+        for profile in profiles
+        for frame in profile["profile"]["frames"]
+        if frame.get("module", "").split(".")[0] in {"archivebox", "abx_plugins", "abx_dl", "abxpkg", "abxbus"}
+    )
     profiler_ids = {profile["profiler_id"] for profile in profiles}
     assert any(span["attributes"].get("sentry.profiler_id") in profiler_ids for span in server_requests)
     assert any(span["attributes"].get("sentry.profiler_id") in profiler_ids for span in crawl_spans)
