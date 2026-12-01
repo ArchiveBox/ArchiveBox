@@ -7,10 +7,7 @@ import re
 import warnings
 
 from daphne import access
-import django_stubs_ext
 from django.utils import timezone
-
-django_stubs_ext.monkeypatch()
 
 
 # monkey patch django timezone to add back utc (it was removed in Django 5.0)

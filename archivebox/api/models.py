@@ -1,15 +1,21 @@
 __package__ = "archivebox.api"
 
 import secrets
+from typing import TYPE_CHECKING
 from archivebox.uuid_compat import CompactUUIDField, uuid7
 
 from django.conf import settings
 from django.db import models
 from django.utils import timezone
-from django_stubs_ext.db.models import TypedModelMeta
 from signal_webhooks.models import WebhookBase
 
 from archivebox.base_models.models import ModelWithHealthStats, get_or_create_system_user_pk
+
+if TYPE_CHECKING:
+    from django_stubs_ext.db.models import TypedModelMeta
+else:
+    # Match django-stubs' runtime base without importing its typing support.
+    TypedModelMeta = object
 
 
 def generate_secret_token() -> str:

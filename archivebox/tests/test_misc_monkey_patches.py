@@ -8,6 +8,29 @@ from pathlib import Path
 from archivebox.tests.conftest import cli_env, wait_for_log
 
 
+def test_django_startup_does_not_load_type_checking_support(initialized_archive):
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            # The webhook dependency imports django.test.signals during app
+            # setup. Our compatibility patches must not load it beforehand.
+            "import sys; import archivebox.misc.monkey_patches; "
+            "assert 'django.test' not in sys.modules; "
+            "from archivebox.config.django import setup_django; setup_django(); "
+            "from django.apps import apps; assert apps.ready; "
+            "from django.core.checks import run_checks; assert not run_checks(); "
+            "assert 'django_stubs_ext' not in sys.modules",
+        ],
+        cwd=initialized_archive,
+        env=cli_env(),
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
 def test_plugin_preview_access_logs_remain_quiet_without_hiding_errors():
     import logging
     from archivebox.misc.monkey_patches import ModifiedAccessLogGenerator

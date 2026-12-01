@@ -6,7 +6,7 @@ import json
 import os
 import shutil
 import stat
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from archivebox.uuid_compat import CompactUUIDField, uuid7
 from pathlib import Path
@@ -21,7 +21,12 @@ from django.contrib.auth import get_user_model
 from django.urls import reverse_lazy
 from django.conf import settings
 
-from django_stubs_ext.db.models import TypedModelMeta
+if TYPE_CHECKING:
+    from django_stubs_ext.db.models import TypedModelMeta
+else:
+    # django-stubs uses object at runtime too. Importing its package eagerly
+    # loads Django's test framework and generic patches in every worker.
+    TypedModelMeta = object
 
 from archivebox.config import CONSTANTS
 
