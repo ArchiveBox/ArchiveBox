@@ -20,8 +20,13 @@ COPY --from=collection /tmp/archivebox-index.sqlite3.gz /
 
 FROM erofs AS image
 COPY --from=guest / /archivebox
-# Pack more data into each compressed cluster to fit the bundled plugin dependencies.
-RUN mkfs.erofs --quiet -L kwroot -C 65536 -zzstd,level=6 /archivebox.erofs /archivebox
+# Pack the installed tools and skip the package archives and store used to install them.
+# The guest loads Node, pnpm packages, and unpacked extensions from their install paths.
+RUN mkfs.erofs --quiet -L kwroot -C 65536 -zzstd,level=6 \
+    --exclude-path=opt/archivebox/lib/cache/node \
+    --exclude-path=opt/archivebox/lib/cache/pnpm \
+    --exclude-path=opt/archivebox/lib/cache/chromewebstore \
+    /archivebox.erofs /archivebox
 
 FROM scratch
 COPY --from=image /archivebox.erofs /
