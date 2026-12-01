@@ -104,6 +104,7 @@ def test_passive_thumbnail_omits_script_fetches_without_changing_raw_or_full_rep
 
 @pytest.mark.parametrize("extra_bytes", [-1, 0, 1])
 def test_passive_thumbnail_enforces_existing_html_size_limit(tmp_path, extra_bytes):
+    import os
     import sys
 
     limit = 10 * 1024 * 1024
@@ -117,9 +118,9 @@ def test_passive_thumbnail_enforces_existing_html_size_limit(tmp_path, extra_byt
     observed_opens = []
     phase = "thumbnail"
 
-    # Observe real payload opens without replacing any filesystem operations.
+    # O_PATH resolves metadata without opening the file for payload I/O.
     def observe_open(event, args):
-        if phase and event == "open" and args[0] == str(output):
+        if phase and event == "open" and args[0] == str(output) and not args[2] & getattr(os, "O_PATH", 0):
             observed_opens.append(phase)
 
     sys.addaudithook(observe_open)
@@ -602,6 +603,7 @@ def test_enriched_stylesheet_integrity_and_raw_css(tmp_path):
 
 
 def test_response_css_head_and_range_preserve_payload_boundary(tmp_path):
+    import os
     import sys
 
     install_responses(tmp_path)
@@ -610,7 +612,7 @@ def test_response_css_head_and_range_preserve_payload_boundary(tmp_path):
     observing = False
 
     def observe(event, args):
-        if observing and event == "open" and str(args[0]) == str(output):
+        if observing and event == "open" and str(args[0]) == str(output) and not args[2] & getattr(os, "O_PATH", 0):
             opened.append(args[0])
 
     sys.addaudithook(observe)

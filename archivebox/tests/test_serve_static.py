@@ -498,6 +498,7 @@ def test_description_file_is_served_as_plain_text(tmp_path: Path, filename: str,
 @pytest.mark.parametrize("filename,query", [("document.html", "?raw=1"), ("payload.bin", "")])
 @pytest.mark.parametrize("byte_range", [None, "bytes=2-5"])
 def test_head_file_headers_do_not_open_payload(tmp_path: Path, filename: str, query: str, byte_range: str | None):
+    import os
     import sys
 
     content = b"<!doctype html><html><body>" + b"saved archive content\n" * 100_000 + b"</body></html>"
@@ -510,8 +511,9 @@ def test_head_file_headers_do_not_open_payload(tmp_path: Path, filename: str, qu
     # Observe native CPython file opens without replacing or interrupting any
     # filesystem operation. On a full-cache FUSE mount even open() can start
     # remote payload reads, so merely suppressing HEAD's wire body is too late.
+    # O_PATH resolves metadata without opening the file for payload I/O.
     def observe_open(event, args):
-        if phase and event == "open" and args[0] == str(output):
+        if phase and event == "open" and args[0] == str(output) and not args[2] & getattr(os, "O_PATH", 0):
             observed_opens.append(phase)
 
     sys.addaudithook(observe_open)
