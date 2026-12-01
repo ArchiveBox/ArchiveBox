@@ -36,7 +36,7 @@ jobs:
         if: >-
           github.repository == 'ArchiveBox/ArchiveBox' && (github.ref_name == 'dev' || github.ref_name == 'main') &&
           (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
-        uses: ArchiveBox/monorepo/.github/actions/setup-archivebox-proxy@2ec0ec275d4772bafd667269f344959da19fb183
+        uses: ArchiveBox/monorepo/.github/actions/setup-archivebox-proxy@f91164d859e94809c97b1df8d0d45bac01fb89d3
         with:
           proxy: ${{ vars[runner.environment == 'self-hosted' && 'ARCHIVEBOX_PROXY_LAN_URL' || 'ARCHIVEBOX_PROXY_TAILNET_URL'] }}
           ca: ${{ vars.ARCHIVEBOX_PROXY_CA }}
