@@ -83,7 +83,6 @@ def test_archivebox_exports_roundtrip_through_add(initialized_archive, browser_r
 
 @pytest.mark.django_db(transaction=True)
 def test_large_csv_upload_preserves_full_input(live_server, admin_user, browser_runtime, settings, tmp_path):
-    from time import perf_counter
     from urllib.parse import urlsplit
 
     from playwright.sync_api import expect, sync_playwright
@@ -114,6 +113,21 @@ def test_large_csv_upload_preserves_full_input(live_server, admin_user, browser_
         browser = playwright.chromium.launch(executable_path=str(browser_runtime["chrome_binary"]), args=browser_runtime["chrome_args"])
         try:
             page = browser.new_page()
+            # Measure the UI in Chromium: the driver also serializes the large
+            # preview request, which can delay Python after the UI is ready.
+            page.add_init_script("""(() => {
+                if (location.pathname !== '/add/') return;
+                const start = Number(sessionStorage.getItem('test-csv-drop-start'));
+                if (!start) return;
+                const observer = new MutationObserver(() => {
+                    if (document.querySelector('#url-upload-status')?.textContent !== 'File text added.'
+                        || document.querySelectorAll('.detected-url-item').length !== 100
+                        || document.querySelector('#detected-urls-summary')?.textContent !== '>100 total') return;
+                    window.csvPreviewElapsedMs = performance.timeOrigin + performance.now() - start;
+                    observer.disconnect();
+                });
+                observer.observe(document, {subtree: true, childList: true, characterData: true});
+            })()""")
             page.goto(f"{admin_url}/admin/login/?next=/admin/crawls/crawl/")
             page.locator('[name="username"]').fill(admin_user.username)
             page.locator('[name="password"]').fill("testpassword")
@@ -128,11 +142,11 @@ def test_large_csv_upload_preserves_full_input(live_server, admin_user, browser_
                 input.hidden = true;
                 node.append(input);
             }""")
-            started = perf_counter()
             # Keep the browser's disk-backed File; locator.drop base64-decodes a copy before dispatch.
             target.locator("#native-drop-source").set_input_files(source)
             target.evaluate("""node => {
                 const input = node.querySelector('#native-drop-source');
+                sessionStorage.setItem('test-csv-drop-start', performance.timeOrigin + performance.now());
                 const dataTransfer = new DataTransfer();
                 dataTransfer.items.add(input.files[0]);
                 for (const type of ['dragenter', 'dragover', 'drop'])
@@ -143,7 +157,9 @@ def test_large_csv_upload_preserves_full_input(live_server, admin_user, browser_
             expect(page.locator("#url-upload-status")).to_have_text("File text added.")
             expect(page.locator(".detected-url-item")).to_have_count(100)
             expect(page.locator("#detected-urls-summary")).to_have_text(">100 total")
-            elapsed = perf_counter() - started
+            elapsed_ms = page.evaluate("window.csvPreviewElapsedMs")
+            assert elapsed_ms is not None
+            elapsed = elapsed_ms / 1000
             print(f"CSV upload: {source.stat().st_size:,} bytes, {elapsed:.2f}s to preview")
             assert elapsed < 5, f"Large CSV preview took {elapsed:.2f}s"
             assert page.locator("#id_url").input_value() == text
