@@ -230,11 +230,18 @@ class _StreamingQueueWriter:
         return False
 
 
-def _iter_visible_files(root: Path):
+def _iter_visible_files(root: Path, cancelled: threading.Event | None = None):
     """Yield non-hidden files in a stable order so ZIP output is deterministic."""
 
+    if cancelled is not None and cancelled.is_set():
+        return
     root = root.resolve()
     for current_root, dirnames, filenames in os.walk(root):
+        # Empty directories and denied links never produce ZIP bytes, so queue
+        # shutdown cannot stop their metadata reads. Check between entries to
+        # release remote storage work as soon as an in-flight call returns.
+        if cancelled is not None and cancelled.is_set():
+            return
         dirnames[:] = sorted(dirname for dirname in dirnames if not dirname.startswith("."))
         directory = Path(current_root)
         try:
@@ -244,6 +251,8 @@ def _iter_visible_files(root: Path):
             dirnames[:] = []
             continue
         for filename in sorted(name for name in filenames if not name.startswith(".")):
+            if cancelled is not None and cancelled.is_set():
+                return
             entry = directory / filename
             # os.walk skips directory links but still yields file links; ZIP
             # creation must not dereference those into files outside this tree.
@@ -271,6 +280,7 @@ def _build_directory_zip_response(
     root_name = _safe_zip_stem(fullpath.name or Path(path).name or "archivebox")
     sentinel = object()
     output_queue: queue.Queue[bytes | BaseException | object] = queue.Queue(maxsize=8)
+    cancelled = threading.Event()
     initial_chunk_target = 64 * 1024
     initial_chunk_wait = 0.05
     wake_consumer: Callable[[], None] | None = None
@@ -283,6 +293,7 @@ def _build_directory_zip_response(
     def close_stream() -> None:
         # Wake both a producer blocked on a full queue and an async adapter
         # waiting for its next chunk. Disconnected downloads own no more work.
+        cancelled.set()
         output_queue.shutdown(immediate=True)
         if wake_consumer is not None:
             wake_consumer()
@@ -294,7 +305,9 @@ def _build_directory_zip_response(
         try:
             try:
                 with zipfile.ZipFile(writer, mode="w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as zip_file:
-                    for entry in _iter_visible_files(fullpath):
+                    for entry in _iter_visible_files(fullpath, cancelled):
+                        if cancelled.is_set():
+                            break
                         rel_parts = entry.relative_to(fullpath).parts
                         arcname = Path(root_name, *rel_parts).as_posix()
                         zip_file.write(entry, arcname)

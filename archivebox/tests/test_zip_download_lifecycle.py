@@ -20,7 +20,9 @@ from archivebox.tests.test_orm_helpers import use_archivebox_db
 
 @pytest.mark.django_db(transaction=True)
 def test_uvicorn_zip_has_bounded_memory_and_releases_source_file(archivebox_daemon_server, tmp_path):
-    server = archivebox_daemon_server(SEARCH_BACKEND_ENGINE="sqlite", BASE_URL="http://archivebox.localhost")
+    # Observe the serving process's file descriptors and RSS, not a manager
+    # which delegates the download to unobserved child workers.
+    server = archivebox_daemon_server(SEARCH_BACKEND_ENGINE="sqlite", BASE_URL="http://archivebox.localhost", WEB_CONCURRENCY="1")
     state = server.wait_for_workers(("worker_uvicorn",))
     uvicorn = psutil.Process(state["worker_uvicorn"]["pid"])
     with use_archivebox_db(server.data_dir):
@@ -202,6 +204,58 @@ def test_directory_zip_complete_stream_preserves_bytes(tmp_path: Path, use_async
             assert archive.testzip() is None
     finally:
         response.close()
+
+
+def test_disconnected_zip_stops_walking_empty_directories(tmp_path):
+    import asyncio
+    import threading
+
+    from archivebox.misc.serve_static import _resolve_contained_path
+
+    root = tmp_path / "empty-directories"
+    root.mkdir()
+    for index in range(32):
+        (root / str(index)).mkdir()
+    request = RequestFactory().get("/?download=zip")
+    request.scope = {"type": "http"}
+    response = serve_static_with_byterange_support(request, "", document_root=root, show_indexes=True)
+
+    async def run():
+        loop = asyncio.get_running_loop()
+        walking = asyncio.Event()
+        resume = threading.Event()
+        visited = []
+
+        def observe(frame, event, _arg):
+            if event == "call" and frame.f_code is _resolve_contained_path.__code__:
+                visited.append(threading.current_thread())
+                if len(visited) == 1:
+                    loop.call_soon_threadsafe(walking.set)
+                    resume.wait(timeout=10)
+
+        previous = threading.getprofile()
+        threading.setprofile(observe)
+        chunks = aiter(response.streaming_content)
+        reading = asyncio.create_task(anext(chunks))
+        try:
+            await asyncio.wait_for(walking.wait(), timeout=5)
+            response.close()
+            with pytest.raises(StopAsyncIteration):
+                await asyncio.wait_for(reading, timeout=1)
+            resume.set()
+            await asyncio.to_thread(visited[0].join, 2)
+            assert not visited[0].is_alive()
+            # Empty/denied entries produce no ZIP writes. Queue shutdown alone
+            # cannot cancel this real filesystem traversal after disconnect.
+            assert len(visited) == 1, "Disconnected ZIP kept walking directory metadata"
+        finally:
+            resume.set()
+            response.close()
+            threading.setprofile(previous)
+            await asyncio.gather(reading, return_exceptions=True)
+            await chunks.aclose()
+
+    asyncio.run(run())
 
 
 @pytest.mark.parametrize("close_while_waiting", [False, True])
