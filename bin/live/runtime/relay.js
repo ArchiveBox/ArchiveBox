@@ -16,7 +16,9 @@ export async function connectAndroid(vm, port) {
 			platform: 'browser',
 			destinationPolicy: (host, port) => host === '198.18.0.42' && port === 80 ? null : 'address',
 			resolver: async () => { throw new Error('DNS is resolved by the Android worker'); },
-			send: data => { if (data instanceof Uint8Array) port.postMessage(data); },
+			// Lifecycle messages matter too: the Android client must see `bye`
+			// when a lane expires so it can reconnect instead of silently stalling.
+			send: data => port.postMessage(data),
 			close: () => {},
 			connect() {
 				const abort = new AbortController();
