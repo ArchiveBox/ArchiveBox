@@ -1,6 +1,14 @@
 {% extends "admin/base_site.html" %}
 {% load i18n static log core_tags %}
 
+{# Dashboards link to records; editing controls and their API token belong on the destination pages. #}
+{% block admin_record_assets %}{% endblock %}
+{% block admin_form_assets %}{% endblock %}
+{% block admin_changelist_assets %}{% endblock %}
+{% block admin_footer_assets %}
+{% include "admin/includes/crawl_upload.html" %}
+{% endblock %}
+
 {% block extrastyle %}
 {{ block.super }}
 <link rel="stylesheet" href="{% static "admin/css/dashboard.css" %}">
