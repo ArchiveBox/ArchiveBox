@@ -145,6 +145,9 @@ def test_settings_streaming_preserves_the_complete_form(client, admin_user, page
             sys.monitoring.register_callback(tool_id, sys.monitoring.events.CALL, None)
             sys.monitoring.free_tool_id(tool_id)
         assert compression_threads and event_loop_thread not in compression_threads
+        # The already-rendered grid needs one compression handoff, regardless
+        # of its size. Django splits the compressed bytes for network delivery.
+        assert len(compression_threads) == 3
         assert decoder.eof
         return [part for part in decoded if part]
 

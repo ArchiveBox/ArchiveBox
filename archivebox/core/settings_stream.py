@@ -5,7 +5,7 @@ from secrets import token_hex
 
 from asgiref.sync import sync_to_async
 from django.conf import settings
-from django.core.handlers.asgi import ASGIHandler, ASGIRequest
+from django.core.handlers.asgi import ASGIRequest
 from django.http import StreamingHttpResponse
 from django.middleware.csrf import CsrfViewMiddleware
 from django.template.response import TemplateResponse
@@ -145,10 +145,11 @@ def stream_ui_response(request, response):
         async def body():
             yield prefix
             remaining = (await sync_to_async(render_remaining, thread_sensitive=True)()).encode(charset)
-            # Django flushes gzip per yield. Bound each compression step on
-            # the ASGI loop while still streaming one complete HTML form.
-            for offset in range(0, len(remaining), ASGIHandler.chunk_size):
-                yield remaining[offset : offset + ASGIHandler.chunk_size]
+            # Compression now runs off the event loop. Splitting this already
+            # buffered HTML would add a thread handoff and gzip flush per 64 KB,
+            # amplifying GIL contention under concurrent renders. ASGIHandler
+            # still bounds network writes after compression (or without gzip).
+            yield remaining
             yield suffix
 
         streamed = StreamingHttpResponse(
