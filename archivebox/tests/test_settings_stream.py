@@ -108,6 +108,10 @@ def test_settings_streaming_preserves_the_complete_form(client, admin_user, page
         return execute(sql, params, many, context)
 
     async def get_chunks():
+        import sys
+        from gzip import GzipFile
+        from threading import get_ident
+
         nonlocal reading_body
         response = await browser.request(
             method="GET",
@@ -123,7 +127,24 @@ def test_settings_streaming_preserves_the_complete_form(client, admin_user, page
         assert response.cookies[django_settings.CSRF_COOKIE_NAME].value
         decoder = decompressobj(16 + MAX_WBITS)
         reading_body = True
-        decoded = [decoder.decompress(chunk) async for chunk in response.streaming_content]
+        event_loop_thread = get_ident()
+        compression_threads = []
+
+        def observe(code, offset, callee, arg0):
+            if callee is GzipFile.write:
+                compression_threads.append(get_ident())
+
+        tool_id = next(tool for tool in range(6) if sys.monitoring.get_tool(tool) is None)
+        sys.monitoring.use_tool_id(tool_id, "ui-compression-thread")
+        sys.monitoring.register_callback(tool_id, sys.monitoring.events.CALL, observe)
+        sys.monitoring.set_events(tool_id, sys.monitoring.events.CALL)
+        try:
+            decoded = [decoder.decompress(chunk) async for chunk in response.streaming_content]
+        finally:
+            sys.monitoring.set_events(tool_id, 0)
+            sys.monitoring.register_callback(tool_id, sys.monitoring.events.CALL, None)
+            sys.monitoring.free_tool_id(tool_id)
+        assert compression_threads and event_loop_thread not in compression_threads
         assert decoder.eof
         return [part for part in decoded if part]
 

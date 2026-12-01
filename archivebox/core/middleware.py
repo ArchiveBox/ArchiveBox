@@ -2,8 +2,10 @@ __package__ = "archivebox.core"
 
 import ipaddress
 import re
+from gzip import GzipFile
+from secrets import randbelow
 
-from asgiref.sync import iscoroutinefunction
+from asgiref.sync import iscoroutinefunction, sync_to_async
 from django.contrib.auth.middleware import RemoteUserMiddleware
 from django.contrib.auth.models import AnonymousUser
 from django.core.exceptions import DisallowedHost, ImproperlyConfigured
@@ -14,6 +16,7 @@ from django.shortcuts import redirect
 from django.utils import timezone
 from django.utils.cache import patch_cache_control, patch_vary_headers
 from django.utils.decorators import sync_and_async_middleware
+from django.utils.text import StreamingBuffer
 
 from archivebox.config.common import get_config, get_request_config
 from archivebox.core.routes_util import (
@@ -160,6 +163,30 @@ def AdminCookieIsolationMiddleware(get_response):
     return middleware
 
 
+async def _compress_async_ui(sequence, max_random_bytes):
+    buffer = StreamingBuffer()
+    filename = "a" * randbelow(max_random_bytes) if max_random_bytes else None
+    compressor = GzipFile(filename=filename, mode="wb", compresslevel=6, fileobj=buffer, mtime=0)
+
+    def compress(chunk):
+        compressor.write(chunk)
+        compressor.flush()
+        return buffer.read()
+
+    try:
+        yield buffer.read()
+        async for chunk in sequence:
+            # zlib releases the GIL, but a synchronous call still blocks the
+            # ASGI loop until it can acquire it again. Under concurrent renders
+            # that stalls unrelated requests and holds their admission slots.
+            yield await sync_to_async(compress, thread_sensitive=True)(chunk)
+    finally:
+        # Use the same executor so cancellation cannot close the compressor
+        # while an outstanding write is still running in that thread.
+        await sync_to_async(compressor.close, thread_sensitive=True)()
+    yield buffer.read()
+
+
 class UIGZipMiddleware(GZipMiddleware):
     def process_template_response(self, request, response):
         return stream_ui_response(request, response)
@@ -186,6 +213,17 @@ class UIGZipMiddleware(GZipMiddleware):
             if not any(encoding.main_type == "gzip" and not encoding.sub_type and encoding.quality > 0 for encoding in encodings):
                 return response
         if response.status_code == 200 and (asset or snapshot_list or add or settings_form):
+            if response.streaming and response.is_async and not response.has_header("Content-Encoding"):
+                patch_vary_headers(response, ("Accept-Encoding",))
+                encodings = map(MediaType, request.headers.get("Accept-Encoding", "").split(","))
+                if not any(encoding.main_type == "gzip" and not encoding.sub_type and encoding.quality > 0 for encoding in encodings):
+                    return response
+                response.streaming_content = _compress_async_ui(response.streaming_content, self.max_random_bytes)
+                response.headers.pop("Content-Length", None)
+                if (etag := response.get("ETag")) and etag.startswith('"'):
+                    response["ETag"] = "W/" + etag
+                response["Content-Encoding"] = "gzip"
+                return response
             return super().process_response(request, response)
         return response
 
