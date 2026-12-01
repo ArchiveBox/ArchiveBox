@@ -41,7 +41,7 @@ from .permissions import (
     ARCHIVEBOX_USER,
     ARCHIVEBOX_GROUP,
 )
-from .version import detect_installed_version
+from .version import VERSION as ARCHIVEBOX_VERSION
 
 ###################### Config ##########################
 
@@ -57,7 +57,7 @@ class ConstantsDict:
     COLLECTION_ID: str = get_collection_id(DATA_DIR)
 
     # Host system
-    VERSION: str = detect_installed_version(PACKAGE_DIR)
+    VERSION: str = ARCHIVEBOX_VERSION
     IN_DOCKER: bool = IN_DOCKER
 
     # Permissions

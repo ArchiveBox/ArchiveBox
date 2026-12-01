@@ -9,7 +9,6 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from rich import print
-from rich.panel import Panel
 
 # DO NOT ADD ANY TOP-LEVEL IMPORTS HERE to anything other than builtin python libraries
 # this file is imported by archivebox/__init__.py
@@ -337,6 +336,8 @@ def check_tmp_dir(tmp_dir=None, throw=False, quiet=False, must_exist=True, confi
                     "",
                 ),
             )
+            from rich.panel import Panel
+
             STDERR.print(
                 Panel(
                     ERROR_TEXT,
@@ -389,6 +390,8 @@ def check_lib_dir(lib_dir: Path | None = None, throw=False, quiet=False, must_ex
                     "",
                 ),
             )
+            from rich.panel import Panel
+
             STDERR.print(
                 Panel(
                     ERROR_TEXT,

@@ -18,11 +18,9 @@ from typing import Any, ClassVar, cast
 from urllib.parse import quote, urlparse
 
 from abx_plugins.plugins.base.utils import build_config_model
-from django.db import DatabaseError
-from pydantic import BaseModel, Field, PrivateAttr, TypeAdapter, create_model, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, TypeAdapter, create_model, field_validator, model_validator
 from pydantic._internal._utils import deep_update
 from pydantic_settings import BaseSettings, EnvSettingsSource, SettingsConfigDict
-from rich.console import Console
 
 from archivebox.config.configset import (
     COMPUTED_CONFIG_KEYS,
@@ -65,12 +63,10 @@ def _resolve_cookie_file_paths(config: dict[str, Any]) -> dict[str, Any]:
 
 ###################### Config ##########################
 
-_STDOUT_CONSOLE = Console()
-_STDERR_CONSOLE = Console(stderr=True)
 _WARNED_ARCHIVING_CONFIGS: set[tuple[int, bool]] = set()
 # Building a TypeAdapter compiles a pydantic validator; get_config() used to build one
 # per explicit *_ENABLED input on every call, though bool's validator never changes.
-_BOOL_ADAPTER = TypeAdapter(bool)
+_BOOL_ADAPTER = TypeAdapter(bool, config=ConfigDict(defer_build=True))
 _WARNED_CONFIG_TYPOS: set[str] = set()
 
 
@@ -301,9 +297,17 @@ def build_crawl_config_snapshot(
     return frozen
 
 
+@cache
+def _config_console(stderr: bool):
+    # Config is also loaded by silent workers. Construct each output stream
+    # only when a config diagnostic actually needs formatting.
+    from rich.console import Console
+
+    return Console(stderr=stderr)
+
+
 def rprint(*args, file=None, **kwargs):
-    console = _STDERR_CONSOLE if file is sys.stderr else _STDOUT_CONSOLE
-    console.print(*args, **kwargs)
+    _config_console(file is sys.stderr).print(*args, **kwargs)
 
 
 class ShellConfig(BaseConfigSet):
@@ -1379,6 +1383,7 @@ def get_request_config(request: Any, *, resolve_plugins: bool = False) -> Archiv
     if request_config is None or (resolve_plugins and not request_config_resolves_plugins):
         from django.apps import apps
         from django.conf import settings
+        from django.db import DatabaseError
 
         if "_archivebox_config_machine" not in request_state:
             machine = None
@@ -1451,15 +1456,18 @@ def get_config(
     )
 
     if include_machine and machine is None:
-        try:
-            from django.apps import apps
+        from django.apps import apps
 
-            if apps.ready:
+        # Bootstrap config is resolved before Django can query a Machine.
+        if apps.ready:
+            from django.db import DatabaseError
+
+            try:
                 from archivebox.machine.models import Machine
 
                 machine = Machine.current_readonly()
-        except (DatabaseError, ImportError, RuntimeError, TypeError, ValueError):
-            machine = None
+            except (DatabaseError, ImportError, RuntimeError, TypeError, ValueError):
+                machine = None
 
     if persona is None and crawl is not None:
         persona = crawl.resolve_persona()
@@ -1491,8 +1499,9 @@ def get_config(
             file_config = BaseConfigSet.load_from_file(CONSTANTS.CONFIG_FILE)
         legacy_config = {**file_config, **os.environ}
         if "SAVE_ARCHIVE_DOT_ORG" in legacy_config and "SAVE_ARCHIVE_DOT_ORG" not in _WARNED_CONFIG_TYPOS:
-            _STDERR_CONSOLE.print(
+            rprint(
                 "[!] SAVE_ARCHIVE_DOT_ORG is deprecated; use ARCHIVEDOTORG_ENABLED instead.",
+                file=sys.stderr,
                 markup=False,
             )
             _WARNED_CONFIG_TYPOS.add("SAVE_ARCHIVE_DOT_ORG")

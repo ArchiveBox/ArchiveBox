@@ -19,6 +19,9 @@ from typing import TYPE_CHECKING, Protocol, cast
 if TYPE_CHECKING:
     from .config.constants import CONSTANTS as CONSTANTS
     from .config.paths import DATA_DIR as DATA_DIR
+    from .config.version import VERSION as VERSION
+
+    __version__: str
 
     BUILTIN_PLUGINS_DIR: Path
     USER_PLUGINS_DIR: Path
@@ -60,10 +63,6 @@ from .misc.checks import check_not_root, check_io_encoding  # noqa
 check_not_root()
 check_io_encoding()
 
-from .config.version import VERSION  # noqa
-
-
-__version__ = VERSION
 __author__ = "ArchiveBox"
 __license__ = "MIT"
 
@@ -78,7 +77,11 @@ def __getattr__(name: str):
         from .config.paths import DATA_DIR
 
         return DATA_DIR
-    if name == "VERSION":
+    if name in ("VERSION", "__version__"):
+        # Worker launchers import the package before they need release metadata.
+        from .config.version import VERSION
+
+        globals()["VERSION"] = globals()["__version__"] = VERSION
         return VERSION
     if name in ("BUILTIN_PLUGINS_DIR", "USER_PLUGINS_DIR", "ALL_PLUGINS", "LOADED_PLUGINS"):
         from abx_plugins import get_plugins_dir

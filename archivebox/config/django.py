@@ -31,8 +31,6 @@ DJANGO_SET_UP = False
 
 
 def setup_django(check_db=False) -> None:
-    from rich.panel import Panel
-
     from archivebox.misc.checks import check_not_inside_source_dir
 
     global DJANGO_SET_UP
@@ -94,6 +92,8 @@ def setup_django(check_db=False) -> None:
         except (ImproperlyConfigured, django.db.Error, ImportError, OSError, RuntimeError, ValueError) as e:
             is_using_meta_cmd = any(ignored_subcommand in sys.argv for ignored_subcommand in ("help", "version", "--help", "--version"))
             if not is_using_meta_cmd:
+                from rich.panel import Panel
+
                 # show error message to user only if they're not running a meta command / just trying to get help
                 STDERR.print()
                 STDERR.print(
