@@ -17,6 +17,9 @@ shift
 host=${BASE_URL#*://}
 export ALLOWED_HOSTS=${host%:*} CSRF_TRUSTED_ORIGINS=$BASE_URL
 export SERVER_SECURITY_MODE=safe-onedomain-nojsreplay
+# One browser uses one HTTP worker, which shares the CLI's initialized Django
+# state. Capture workers and Chromium still run in their own processes.
+export WEB_CONCURRENCY=${WEB_CONCURRENCY:-1}
 # A cold DevTools page probe in the emulated guest can take longer than on a native CPU.
 export CHROME_PAGE_READY_TIMEOUT_MS=30000
 previous_plugins=dom,headers,screenshot,singlefile,title

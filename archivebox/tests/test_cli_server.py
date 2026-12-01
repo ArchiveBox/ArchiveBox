@@ -984,6 +984,51 @@ def test_supervisord_takeover_stops_all_live_process_rows(initialized_archive, d
 
 
 @pytest.mark.timeout(300)
+@pytest.mark.parametrize("stop_signal", [signal.SIGINT, signal.SIGTERM, signal.SIGHUP])
+def test_single_http_worker_reuses_server_process(initialized_archive, stop_signal):
+    import psutil
+
+    env = cli_env(live=True, WEB_CONCURRENCY="1")
+    port = get_free_port()
+    server = None
+    try:
+        server = start_archivebox_server(initialized_archive, port=port, log_name="single-worker.log", env=env)
+        with requests.Session() as client:
+            headers = {"Host": f"admin.archivebox.localhost:{port}"}
+            response = client.get(f"http://127.0.0.1:{port}/admin/login/", headers=headers, timeout=10)
+            assert response.status_code == 200
+            assert "csrfmiddlewaretoken" in response.text
+            # Derived trusted origins must use the CLI listener's port even
+            # though Django settings were loaded before command parsing.
+            csrf = next(value for key, value in client.cookies.items() if "csrftoken" in key)
+            response = client.post(
+                f"http://127.0.0.1:{port}/admin/login/",
+                headers={**headers, "Origin": f"http://api.archivebox.localhost:{port}"},
+                data={"csrfmiddlewaretoken": csrf, "username": "", "password": ""},
+                timeout=10,
+            )
+            assert response.status_code == 200, response.text
+            assert "This field is required" in response.text
+        # The CLI already initialized Django. A single HTTP worker should use
+        # that interpreter, while the capture runner keeps its own process.
+        children = psutil.Process(server.pid).children(recursive=True)
+        commands = [child.cmdline() for child in children]
+        assert not any("archivebox.workers.http_server" in command for command in commands), commands
+        _wait_for_archivebox_workers(initialized_archive, env, ("worker_runner",), timeout=30)
+        os.kill(server.pid, stop_signal)
+        server.wait(timeout=20)
+        log = server.log_path.read_text()
+        assert server.returncode == 0, log
+        assert "Application shutdown complete" in log
+        assert "worker_memory_stopped" in log
+        assert_no_processes_for_data_dir(initialized_archive, timeout=12)
+    finally:
+        if server is not None:
+            stop_archivebox_process(server, signal.SIGTERM)
+        kill_processes_for_data_dir(initialized_archive)
+
+
+@pytest.mark.timeout(300)
 @pytest.mark.parametrize(
     ("stop_signal", "expected_notice"),
     [

@@ -1367,6 +1367,20 @@ def active_supervisord_runtime_components(*, supervisor=None) -> list[str]:
         worker_names = {proc.get("name") for proc in supervisor.getAllProcessInfo() if proc.get("statename") in _ACTIVE_WORKER_STATES}
     except _SUPERVISORD_ERRORS:
         return []
+    if "worker_uvicorn" not in worker_names:
+        from archivebox.machine.models import Machine, Process
+
+        # During takeover the newest owner may not have started HTTP yet. Find
+        # the parent actually serving, including the older draining instance.
+        servers = Process.objects.filter(
+            machine=Machine.current(),
+            pwd=str(CONSTANTS.DATA_DIR),
+            process_type=Process.TypeChoices.SERVER,
+            worker_type="worker_uvicorn",
+            status=Process.StatusChoices.RUNNING,
+        ).defer("stdout", "stderr")
+        if any(server.is_running for server in servers):
+            worker_names.add("worker_uvicorn")
     return runtime_components_for_worker_names({str(name) for name in worker_names if name})
 
 
@@ -1419,7 +1433,7 @@ def stop_worker(supervisor, daemon_name):
     raise RuntimeError(f"Failed to stop worker {daemon_name}!")
 
 
-def tail_multiple_worker_logs(log_files: list[str], follow=True, proc=None, keep_running=None):
+def tail_multiple_worker_logs(log_files: list[str], follow=True, proc=None, keep_running=None, worker_thread=None):
     """Tail multiple log files simultaneously, interleaving their output.
 
     Args:
@@ -1478,6 +1492,9 @@ def tail_multiple_worker_logs(log_files: list[str], follow=True, proc=None, keep
             # Check if the monitored process has exited
             if proc is not None and proc.poll() is not None:
                 logger.info(f"[server process exited with code {proc.returncode}]")
+                return "exited"
+            if worker_thread is not None and not worker_thread.is_alive():
+                logger.info("[HTTP server exited]")
                 return "exited"
 
             had_output = False
@@ -1650,6 +1667,10 @@ def start_server_workers(
 
     shutdown_state = None
     tail_result = "stopped"
+    http = None
+    http_thread = None
+    http_process = None
+    http_startup_failed = False
     # A real takeover regression sent SIGTERM after a standby server resumed,
     # while it was still syncing workers. Immediate exceptions can interrupt
     # subprocess polling or waits during startup and cleanup, so keep the
@@ -1671,6 +1692,33 @@ def start_server_workers(
                 nothreading=nothreading,
                 supervisor=supervisor,
             )
+            if not debug and not daemonize:
+                server_worker = workers[0][0]
+                if _worker_environment_value(server_worker, "WEB_CONCURRENCY") == "1":
+                    from archivebox.workers.http_server import WorkerApplication, http_server
+                    from archivebox.machine.models import Process
+
+                    # The CLI already loaded Django, models and configuration.
+                    # A single HTTP worker can share that interpreter; captures
+                    # and plugin services remain independent Supervisor children.
+                    # Keep the parent's signal/takeover loop on the main thread.
+                    http, sockets = shutdown_context.enter_context(
+                        http_server(
+                            host,
+                            int(port),
+                            workers=1,
+                            app=WorkerApplication(manage_process=False),
+                            log_file=CONSTANTS.LOGS_DIR / "worker_uvicorn.log",
+                        ),
+                    )
+                    http.config.timeout_graceful_shutdown = 30
+                    http_process = Process.current()
+                    http_process.worker_type = "worker_uvicorn"
+                    http_process.save(update_fields=["worker_type"])
+                    http_thread = threading.Thread(target=http.run, kwargs={"sockets": sockets}, name="worker_uvicorn")
+                    workers = workers[1:]
+                    log_files.remove("logs/worker_uvicorn.log")
+                    http_thread.start()
             component_list = format_runtime_components(components)
             if resumed_from_pid:
                 logger.info(
@@ -1701,7 +1749,9 @@ def start_server_workers(
                     follow=True,
                     proc=_supervisord_proc,  # Stop tailing when supervisord exits
                     keep_running=keep_running,
+                    worker_thread=http_thread,
                 )
+                http_startup_failed = http is not None and not http.started
             except (KeyboardInterrupt, OSError):
                 if not shutdown_state.signal_name:
                     logger.info("[🛑] Got CTRL+C, stopping gracefully...")
@@ -1710,6 +1760,22 @@ def start_server_workers(
             except BaseException as e:
                 logger.exception("Got %s exception, stopping gracefully...", e.__class__.__name__)
         finally:
+            if http_thread is not None:
+                with foreground_shutdown_phase("HTTP server cleanup"):
+                    http.should_exit = True
+                    http_thread.join(timeout=35)
+                    if http_thread.is_alive():
+                        # Python cannot safely kill a request thread blocked in
+                        # filesystem I/O. Retain the subprocess worker's existing
+                        # 35-second hard stop instead of hanging CLI shutdown.
+                        stop_own_supervisord_process(record_exit=False)
+                        logger.error("HTTP server did not stop within its shutdown budget")
+                        os._exit(1)
+                    for listener in sockets:
+                        listener.close()
+                    if not (shutdown_state and shutdown_state.signal_name):
+                        http_process.worker_type = ""
+                        http_process.save(update_fields=["worker_type"])
             if not daemonize:
                 signal_shutdown_requested = bool(shutdown_state and shutdown_state.signal_name)
                 stop_owned = signal_shutdown_requested or should_stop_supervisord is None or should_stop_supervisord()
@@ -1721,6 +1787,8 @@ def start_server_workers(
                     # even if leadership changed; they avoid DB exit writes.
                     with foreground_shutdown_phase("owned supervisor cleanup", enabled=signal_shutdown_requested):
                         stop_own_supervisord_process(record_exit=not signal_shutdown_requested)
+    if http_startup_failed:
+        raise RuntimeError("HTTP server failed to start")
     # A signal can arrive during the final ownership/process-exit check. Do not
     # send the outer server loop back into standby or restart after shutdown.
     return "interrupted" if shutdown_state and shutdown_state.signal_name else tail_result

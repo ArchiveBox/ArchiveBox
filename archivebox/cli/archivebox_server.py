@@ -362,6 +362,16 @@ def server(
     # Reload once after setting the bind address so the admin URL and
     # startup warnings agree on the effective routing and security settings.
     runtime_config = get_config()
+    from django.conf import settings
+    from archivebox.core.routes_util import get_admin_base_url, get_api_base_url, normalize_base_url
+
+    # Django was initialized before Click parsed the listener. Single-worker
+    # HTTP reuses those settings, so derived CSRF origins must use this port.
+    settings.CONFIG.BIND_ADDR = runtime_config.BIND_ADDR
+    for origin in (get_admin_base_url(config=runtime_config), get_api_base_url(config=runtime_config)):
+        origin = normalize_base_url(origin)
+        if origin and origin not in settings.CSRF_TRUSTED_ORIGINS:
+            settings.CSRF_TRUSTED_ORIGINS.append(origin)
     base_url = get_base_url(config=runtime_config).rstrip("/")
     admin_url = f"{base_url}/admin/"
 
@@ -431,6 +441,16 @@ def server(
                         f"{format_runtime_components(takeover_components)} from older existing archivebox process (pid={older_owner.pid}).[/yellow]",
                     )
                 stop_existing_supervisord_process()
+                if older_owner and older_owner.worker_type == "worker_uvicorn":
+                    # Single-worker HTTP belongs to the old parent, not its
+                    # Supervisor. Wait for that parent's graceful socket close
+                    # before deciding the port belongs to an unrelated process.
+                    deadline = time.monotonic() + 35
+                    while older_owner.worker_type == "worker_uvicorn" and older_owner.is_running:
+                        if time.monotonic() >= deadline:
+                            raise RuntimeError(f"Previous HTTP server pid={older_owner.pid} did not stop")
+                        time.sleep(0.05)
+                        older_owner.refresh_from_db(fields=["worker_type", "status"])
                 if is_port_in_use(host, int(port)):
                     print(f"[red][X] Error: Port {port} is already in use[/red]")
                     print(f"    Another process outside this ArchiveBox runtime is listening on {host}:{port}")
@@ -469,6 +489,11 @@ def server(
             with foreground_shutdown_phase("record server exit"):
                 command.mark_exited()
         finally:
+            from archivebox.workers.http_server import WorkerApplication
+
+            # A single HTTP worker shares this parent's plugin instances. They
+            # survive a temporary takeover, and close only when the parent exits.
+            WorkerApplication.shutdown_plugins()
             with foreground_shutdown_phase("close DB connections"):
                 connections.close_all()
     print("\n[i][green][🟩] ArchiveBox server shut down gracefully.[/green][/i]")
