@@ -1450,7 +1450,11 @@ class Process(ModelWithDeleteAfter, models.Model):
         _CURRENT_PROCESS = None
 
         machine = Machine.current()
-        iface = NetworkInterface.current()
+        # Process identity must also work offline. Discovering a fresh interface
+        # probes the public IP over DNS/HTTPS, delaying every first CLI/server
+        # start. Reuse known attribution here; capture startup and hook services
+        # explicitly discover/refresh it before doing network work.
+        iface = NetworkInterface.objects.filter(machine=machine).order_by("-modified_at", "-created_at").first()
 
         # Get actual process start time from OS for validation
         os_start_time = None
@@ -1479,7 +1483,7 @@ class Process(ModelWithDeleteAfter, models.Model):
                 db_start_time = existing.started_at.timestamp()
                 if abs(db_start_time - os_start_time) < START_TIME_TOLERANCE:
                     _CURRENT_PROCESS = existing
-                    if existing.iface_id != iface.id:
+                    if existing.iface_id != (iface.pk if iface else None):
                         existing.iface = iface
                         existing.save(update_fields=["iface", "modified_at"])
                     _CURRENT_PROCESS.ensure_log_files()

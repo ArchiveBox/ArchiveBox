@@ -719,8 +719,34 @@ class TestProcessModel:
 class TestProcessCurrent:
     """Test Process.current() method."""
 
+    @pytest.mark.parametrize("discover_interface", [False, True])
+    def test_process_registration_uses_only_known_network_interfaces(self, initialized_archive, discover_interface):
+        from archivebox.tests.conftest import run_python_cwd
+
+        stdout, stderr, code = run_python_cwd(
+            f"""
+import django
+django.setup()
+from archivebox.machine.models import Machine, NetworkInterface, Process
+machine = Machine.current()
+NetworkInterface.objects.filter(machine=machine).delete()
+interface = NetworkInterface.current() if {discover_interface!r} else None
+process = Process.current()
+assert process.machine_id == machine.pk
+assert process.iface_id == (interface.pk if interface else None)
+assert NetworkInterface.objects.filter(machine=machine).count() == int({discover_interface!r})
+process.refresh_from_db()
+assert process.iface_id == (interface.pk if interface else None)
+print("process registration passed")
+""",
+            cwd=initialized_archive,
+        )
+        assert code == 0, stderr
+        assert "process registration passed" in stdout
+
     def test_process_current_creates_record(self):
         """Process.current() should create a Process for current PID."""
+        interface = NetworkInterface.current()
         proc = Process.current()
 
         assert proc is not None
@@ -729,6 +755,7 @@ class TestProcessCurrent:
         assert proc.machine is not None
         assert proc.iface is not None
         assert proc.iface.machine_id == proc.machine_id
+        assert proc.iface_id == interface.pk
         assert proc.started_at is not None
         assert proc.env[PROCESS_PID_NAMESPACE_KEY] == get_current_pid_namespace()
 
