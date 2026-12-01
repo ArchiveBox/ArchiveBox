@@ -68,7 +68,8 @@ def test_status_after_init(tmp_path):
     assert result.returncode == 0, f"Status failed: {result.stderr}"
 
 
-def test_startup_records_completed_replacements_without_changing_schema(initialized_archive):
+@pytest.mark.parametrize("command", ["status", "init"])
+def test_startup_records_completed_replacements_without_changing_schema(initialized_archive, command):
     from django.db import connection
     from archivebox.misc.db import migration_state
 
@@ -85,7 +86,7 @@ def test_startup_records_completed_replacements_without_changing_schema(initiali
         assert migration_state()[:2] == ([], [])
         assert set(recorder.applied_migrations()) == before
 
-    result = run_archivebox_migration_cmd(initialized_archive, ["status"])
+    result = run_archivebox_migration_cmd(initialized_archive, [command])
     assert result.returncode == 0, result.stdout + result.stderr
 
     with use_archivebox_db(initialized_archive):

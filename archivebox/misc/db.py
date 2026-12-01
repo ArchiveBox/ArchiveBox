@@ -722,7 +722,11 @@ def apply_migrations(
     from django.core.management import call_command
 
     with migration_lock(stdout=stderr or stdout):
-        if not pending_migrations():
+        # A completed original chain still needs Django's replacement record.
+        # Keep init's no-schema-work fast path, but finish that bookkeeping so
+        # the next server start can compare filenames without loading the graph.
+        pending, _, _ = migration_state(out_dir=out_dir, record_replacements=True)
+        if not pending:
             return []
         if recorded := _record_label_only_migrations():
             return recorded
