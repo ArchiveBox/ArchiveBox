@@ -120,7 +120,12 @@ def test_passive_thumbnail_enforces_existing_html_size_limit(tmp_path, extra_byt
 
     # O_PATH resolves metadata without opening the file for payload I/O.
     def observe_open(event, args):
-        if phase and event == "open" and args[0] == str(output) and not args[2] & getattr(os, "O_PATH", 0):
+        if not phase or event != "open" or args[2] & getattr(os, "O_PATH", 0):
+            return
+        opened = args[0]
+        if isinstance(opened, str) and opened.startswith("/proc/self/fd/"):
+            opened = os.readlink(opened)
+        if opened == str(output):
             observed_opens.append(phase)
 
     sys.addaudithook(observe_open)

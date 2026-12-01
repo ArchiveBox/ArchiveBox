@@ -371,27 +371,6 @@ def _list_media_files(result, *, include_filesystem_fallback=True) -> list[dict]
     return media_files
 
 
-def _resolve_snapshot_output_file(snapshot_dir: str | Path | None, raw_output_path: str | None) -> Path | None:
-    if not snapshot_dir or not raw_output_path or str(raw_output_path).strip() in (".", "/", "./"):
-        return None
-
-    output_file = Path(raw_output_path)
-    if not output_file.is_absolute():
-        output_file = Path(snapshot_dir) / raw_output_path
-
-    try:
-        output_file = output_file.resolve()
-        snap_dir = Path(snapshot_dir).resolve()
-        if snap_dir not in output_file.parents and output_file != snap_dir:
-            return None
-    except (OSError, RuntimeError, TypeError, ValueError):
-        return None
-
-    if output_file.exists() and output_file.is_file():
-        return output_file
-    return None
-
-
 def _is_text_preview_path(raw_output_path: str | None) -> bool:
     return (raw_output_path or "").lower().endswith(_TEXT_PREVIEW_EXTS)
 
@@ -513,13 +492,18 @@ def _render_fallback_card(plugin: str, icon_html: str, fallback_label: str) -> s
 
 
 def _render_text_file_preview(snapshot_dir: str | Path | None, raw_output_path: str | None, plugin: str, icon_html: str) -> str | None:
-    output_file = _resolve_snapshot_output_file(snapshot_dir, raw_output_path)
-    if not output_file:
-        return None
+    from abx_plugins.plugins.base.filesystem import resolve_contained_file
 
+    if not snapshot_dir or not raw_output_path:
+        return None
     try:
-        with output_file.open("rb") as f:
-            raw = f.read(4096)
+        relative = Path(raw_output_path)
+        if relative.is_absolute():
+            relative = relative.relative_to(snapshot_dir)
+        # Read the checked inode directly; existence/type probes followed by a
+        # second pathname open both duplicate remote I/O and introduce a race.
+        with resolve_contained_file(Path(snapshot_dir), relative) as (source, _info), source.open("rb") as handle:
+            raw = handle.read(4096)
         text = raw.decode("utf-8", errors="replace").strip()
         if not text:
             return None

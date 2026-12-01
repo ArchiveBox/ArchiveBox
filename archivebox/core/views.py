@@ -1265,13 +1265,13 @@ def _build_snapshot_replay_response(request: HttpRequest, snapshot: Snapshot, pa
         # Host authorization has already selected this snapshot. A declared
         # crawler output needs only its saved file, never manifests or fallbacks.
         request.archivebox_output_revision = ""
-        response = serve_static_with_byterange_support(
-            request,
-            rel_path,
-            document_root=snapshot.output_dir,
-            is_archive_replay=True,
-        )
-        return add_memento_headers(request, snapshot, response, path=rel_path, enclosures=False)
+        for root in snapshot.storage_path_candidates():
+            try:
+                response = serve_static_with_byterange_support(request, rel_path, document_root=root, is_archive_replay=True)
+            except Http404:
+                continue
+            return add_memento_headers(request, snapshot, response, path=rel_path, enclosures=False)
+        raise Http404
 
     if rel_path.startswith("replay/") or rel_path == "replay":
         response = serve_plugin_replay_asset(rel_path, request_config, HttpResponse)
@@ -1358,32 +1358,36 @@ def _build_snapshot_replay_response(request: HttpRequest, snapshot: Snapshot, pa
             primary=bool(archive_result and rel_path == archive_result.embed_path()),
         )
 
-    for candidate_path in (rel_path, *fallback_relpaths):
-        try:
-            file_started = time.perf_counter()
-            response = serve_static_with_byterange_support(
-                request,
-                candidate_path,
-                document_root=snapshot.output_dir,
-                show_indexes=show_indexes,
-                is_archive_replay=True,
-            )
-            response["Server-Timing"] = f"replay_file;dur={(time.perf_counter() - file_started) * 1000:.1f}"
-            return add_memento_headers(
-                request,
-                snapshot,
-                response,
-                path=candidate_path,
-                primary=bool(archive_result and candidate_path == archive_result.embed_path()),
-            )
-        except Http404:
-            continue
+    # The requested output establishes which legacy layout is present. Probing
+    # directory existence first doubles remote lookups and can still race with
+    # migration or deletion before the file is opened.
+    for snapshot_root in snapshot.storage_path_candidates():
+        for candidate_path in (rel_path, *fallback_relpaths):
+            try:
+                file_started = time.perf_counter()
+                response = serve_static_with_byterange_support(
+                    request,
+                    candidate_path,
+                    document_root=snapshot_root,
+                    show_indexes=show_indexes,
+                    is_archive_replay=True,
+                )
+                response["Server-Timing"] = f"replay_file;dur={(time.perf_counter() - file_started) * 1000:.1f}"
+                return add_memento_headers(
+                    request,
+                    snapshot,
+                    response,
+                    path=candidate_path,
+                    primary=bool(archive_result and candidate_path == archive_result.embed_path()),
+                )
+            except Http404:
+                continue
 
-    snapshot_root = Path(snapshot.output_dir)
-    for replay_root in get_plugin_replay_roots(snapshot_root, snapshot.url):
-        response = _serve_replay_path(request, snapshot_root, replay_root, rel_path, show_indexes)
-        if response is not None:
-            return response
+    for snapshot_root in snapshot.storage_path_candidates():
+        for replay_root in get_plugin_replay_roots(snapshot_root, snapshot.url, check_exists=False):
+            response = _serve_replay_path(request, snapshot_root, replay_root, rel_path, show_indexes)
+            if response is not None:
+                return response
 
     raise Http404
 

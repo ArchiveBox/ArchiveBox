@@ -1,4 +1,5 @@
 import asyncio
+import errno
 import html
 import hashlib
 import json
@@ -13,7 +14,7 @@ import threading
 import time
 import zipfile
 from collections.abc import Callable
-from contextlib import suppress
+from contextlib import ExitStack, contextmanager, suppress
 from contextvars import copy_context
 from datetime import UTC, datetime
 from pathlib import Path
@@ -118,14 +119,14 @@ def _resolve_existing_path(path: Path) -> Path | None:
         os.close(fd)
 
 
-def _resolve_contained_path(root: Path, path: Path) -> Path:
+def _resolve_contained_path(root: Path, path: Path, *, resolved: Path | None = None) -> Path:
     """Resolve links before reading outputs, including during an active capture."""
     # Capture tools can create links before post-processing cleans them up, so
     # enforce containment at read time. Callers pass a canonical root to avoid
     # resolving its ancestors again for every directory entry. Allow links
     # within that root: plugins legitimately share captured response files.
     try:
-        resolved = _resolve_existing_path(path)
+        resolved = resolved if resolved is not None else _resolve_existing_path(path)
         if resolved is None:
             try:
                 parts = path.relative_to(root).parts
@@ -168,44 +169,91 @@ def _resolve_contained_path(root: Path, path: Path) -> Path:
     return resolved
 
 
-def _resolve_archive_path(document_root: str | Path, rel_path: str, *, case_sensitive: bool = False) -> tuple[Path, str, Path, bool]:
-    """Return the contained output, URL path, canonical root, and readability."""
+def _casefold_archive_path(root: Path, rel_path: str) -> tuple[Path, str]:
+    """Find differently-cased names only after the direct open failed."""
+    relative = Path(rel_path)
+    if not relative.parts:
+        raise FileNotFoundError(root)
+    parent = root / relative.parent
+    try:
+        entries = os.scandir(parent)
+    except (FileNotFoundError, NotADirectoryError):
+        if relative.parent == Path("."):
+            raise
+        parent, _relative_parent = _casefold_archive_path(root, relative.parent.as_posix())
+        entries = os.scandir(parent)
+    # Usually only the leaf is missing. Open its parent directly instead of
+    # listing every ancestor (a snapshot can contain thousands of directories).
+    name = None
+    with entries:
+        for entry in entries:
+            if entry.name == relative.name:
+                name = entry.name
+                break
+            if name is None and entry.name.casefold() == relative.name.casefold():
+                name = entry.name
+    if name is None:
+        raise FileNotFoundError(parent / relative.name)
+    path = parent / name
+    return path, path.relative_to(root).as_posix()
+
+
+@contextmanager
+def _open_archive_path(document_root: str | Path, rel_path: str, *, case_sensitive: bool = False):
+    """Pin one output and validate its actual target before reading any bytes."""
+    root = Path(os.path.abspath(document_root))
     rel_path = posixpath.normpath(rel_path).lstrip("/") if rel_path else ""
+    fullpath = Path(safe_join(root, rel_path))
     if any(part.casefold() == ".persona" for part in Path(rel_path).parts):
         raise Http404("Browser runtime files are not archive outputs")
-    root = _resolve_existing_path(Path(document_root)) or Path(document_root).resolve()
-    if not rel_path:
-        return root, rel_path, root, os.access(root, os.R_OK)
-    # safe_join rejects lexical traversal; it does not inspect symlink targets.
-    fullpath = _resolve_contained_path(root, Path(safe_join(root, rel_path)))
-    readable = os.access(fullpath, os.R_OK)
-    if readable or case_sensitive:
-        return fullpath, rel_path, root, readable
+    with ExitStack() as handles:
+        if hasattr(os, "O_PATH"):
+            try:
+                fd = os.open(fullpath, os.O_PATH | os.O_CLOEXEC)
+            except (FileNotFoundError, NotADirectoryError):
+                if case_sensitive:
+                    raise
+                fullpath, rel_path = _casefold_archive_path(root, rel_path)
+                fd = os.open(fullpath, os.O_PATH | os.O_CLOEXEC)
+            handles.callback(os.close, fd)
+            pinned = Path(f"/proc/self/fd/{fd}")
+            resolved = Path(os.readlink(pinned))
+            if not rel_path:
+                root = resolved
+            elif not resolved.is_relative_to(root):
+                # Resolve a legacy root alias only when the opened inode differs
+                # from its lexical path. Ordinary roots need no separate lookup.
+                root = _resolve_existing_path(root) or root.resolve(strict=True)
+            fullpath = _resolve_contained_path(root, fullpath, resolved=resolved)
+            info = os.fstat(fd)
+        else:
+            root = root.resolve(strict=True)
+            fullpath = Path(safe_join(root, rel_path))
+            try:
+                fullpath = _resolve_contained_path(root, fullpath)
+                info = fullpath.stat()
+            except (FileNotFoundError, NotADirectoryError):
+                if case_sensitive:
+                    raise
+                fullpath, rel_path = _casefold_archive_path(root, rel_path)
+                fullpath = _resolve_contained_path(root, fullpath)
+                info = fullpath.stat()
+            pinned = fullpath
+        if not (stat.S_ISREG(info.st_mode) or stat.S_ISDIR(info.st_mode)):
+            raise Http404("Archive output is not a file or directory")
+        # procfs opens this checked inode even if the capture concurrently replaces
+        # its filename. Keep the descriptor alive until the response owns a reader.
+        yield fullpath, rel_path, root, pinned, info
 
-    # Case-insensitive fallback selects different filesystem entries, so each
-    # selected component needs validation before we descend into it.
-    current = root
-    resolved_parts: list[str] = []
-    for part in Path(rel_path).parts:
-        exact = _resolve_contained_path(root, current / part)
-        if os.access(exact, os.R_OK):
-            current = exact
-            resolved_parts.append(part)
-            continue
 
-        folded_part = part.casefold()
-        try:
-            match = next((child for child in current.iterdir() if child.name.casefold() == folded_part), None)
-        except OSError:
-            match = None
-        if match is None:
-            return fullpath, rel_path, root, False
-
-        current = _resolve_contained_path(root, match)
-        resolved_parts.append(match.name)
-
-    resolved_path = posixpath.join(*resolved_parts) if resolved_parts else ""
-    return current, resolved_path, root, os.access(current, os.R_OK)
+def _resolve_archive_path(document_root: str | Path, rel_path: str, *, case_sensitive: bool = False) -> tuple[Path, str, Path, bool]:
+    """Return the contained output, URL path, canonical root, and availability."""
+    try:
+        with _open_archive_path(document_root, rel_path, case_sensitive=case_sensitive) as (path, relative, root, _pinned, _info):
+            return path, relative, root, True
+    except (FileNotFoundError, NotADirectoryError, PermissionError):
+        root = Path(os.path.abspath(document_root))
+        return Path(safe_join(root, rel_path)), rel_path, root, False
 
 
 def _cache_policy(config=None, **config_kwargs) -> str:
@@ -1057,8 +1105,72 @@ def serve_static_with_byterange_support(
     path,
     document_root=None,
     show_indexes=False,
-    is_archive_replay: bool = False,
+    is_archive_replay=False,
     check_modified_since=True,
+):
+    """Open replay output once; derive metadata and stream from that same inode."""
+    assert document_root
+    source = None
+    response = None
+
+    def open_source():
+        nonlocal source
+        if request.method == "HEAD":
+            return None
+        if source is None:
+            # Delay payload I/O until the representation actually needs bytes:
+            # HEAD, 304, and viewer wrappers only need the pinned metadata.
+            source = pinned.open("rb")
+        source.seek(0)
+        return source
+
+    try:
+        with _open_archive_path(document_root, path, case_sensitive=bool(request.__dict__.get("archivebox_crawler_raw"))) as (
+            fullpath,
+            path,
+            root,
+            pinned,
+            statobj,
+        ):
+            response = _serve_static_response(
+                request,
+                path,
+                document_root,
+                show_indexes,
+                is_archive_replay,
+                check_modified_since,
+                fullpath=fullpath,
+                canonical_root=root,
+                statobj=statobj,
+                open_source=open_source,
+            )
+            return response
+    except (FileNotFoundError, NotADirectoryError, PermissionError) as error:
+        raise Http404("Archive output is unavailable") from error
+    except OSError as error:
+        if error.errno == errno.ELOOP:
+            raise Http404("Archive output is unavailable") from error
+        raise
+    finally:
+        if source is not None:
+            if response is not None and response.streaming:
+                response._resource_closers.append(source.close)
+            else:
+                source.close()
+
+
+def _serve_static_response(
+    request,
+    path,
+    document_root,
+    show_indexes,
+    is_archive_replay,
+    check_modified_since,
+    *,
+    fullpath,
+    canonical_root,
+    statobj,
+    open_source,
 ):
     """
     Overrides Django's built-in django.views.static.serve function to support byte range requests.
@@ -1070,14 +1182,6 @@ def serve_static_with_byterange_support(
     if config is None:
         config = get_config(resolve_plugins=False)
     cache_policy = getattr(request, "archivebox_cache_policy", None) or _cache_policy(config=config)
-    fullpath, path, canonical_root, readable = _resolve_archive_path(
-        document_root,
-        path,
-        case_sensitive=bool(request.__dict__.get("archivebox_crawler_raw")),
-    )
-    # Reuse this stat for response metadata after path validation; redundant
-    # metadata reads can each cost a round trip on FUSE storage.
-    statobj = fullpath.stat() if readable else None
     if statobj is not None and stat.S_ISDIR(statobj.st_mode):
         if request.GET.get("download") == "zip" and show_indexes:
             response = _build_directory_zip_response(
@@ -1167,8 +1271,8 @@ def serve_static_with_byterange_support(
     # Captured favicons retain the conventional .ico filename even when a site
     # returns SVG. Browsers cannot decode SVG served as image/x-icon.
     if display_path.suffix.lower() == ".ico":
-        with fullpath.open("rb") as icon_file:
-            icon_head = icon_file.read(4096)
+        source = open_source()
+        icon_head = source.read(4096) if source is not None else b""
         if re.search(rb"<svg(?:\s|>)", icon_head):
             content_type = "image/svg+xml"
     # yt-dlp description sidecars have no standard mimetypes mapping; serving
@@ -1273,7 +1377,8 @@ def serve_static_with_byterange_support(
         try:
             max_preview_size = 10 * 1024 * 1024
             if statobj.st_size <= max_preview_size:
-                decoded = fullpath.read_text(encoding="utf-8", errors="replace")
+                source = open_source()
+                decoded = source.read().decode("utf-8", errors="replace") if source is not None else ""
                 wrapped = _render_text_preview_document(decoded, display_path.name)
                 response = HttpResponse(wrapped, content_type="text/html; charset=utf-8")
                 _set_transformed_response_headers(response, fullpath, statobj, encoding, cache_policy)
@@ -1377,8 +1482,9 @@ def serve_static_with_byterange_support(
 
     if enrich_document and request.method != "HEAD":
         try:
+            source = open_source()
             rewritten, count = rewrite_plugin_replay_document(
-                fullpath.read_text(errors="replace"),
+                (source.read().decode("utf-8", errors="replace") if source is not None else ""),
                 snapshot_root=document_root,
                 rel_path=rel_path,
                 content_type=content_type,
@@ -1425,7 +1531,8 @@ def serve_static_with_byterange_support(
                         original_url=getattr(request, "archivebox_snapshot_url", ""),
                         config=config,
                     )
-                raw = fullpath.read_bytes()
+                source = open_source()
+                raw = source.read() if source is not None else b""
                 decoded = raw.decode("utf-8", errors="replace")
                 source_html = decoded if content_type.startswith("text/html") else None
                 escaped_count = decoded.count("&lt;") + decoded.count("&gt;")
@@ -1566,7 +1673,8 @@ def serve_static_with_byterange_support(
 
     # HEAD must not open the payload: a FUSE open can start remote downloads,
     # and ASGI consumes a streaming iterator even when no wire body is needed.
-    ranged_file = None if request.method == "HEAD" else RangedFileReader(fullpath.open("rb"))
+    source = open_source()
+    ranged_file = None if source is None else RangedFileReader(source)
     response = (
         HttpResponse(content_type=content_type)
         if ranged_file is None

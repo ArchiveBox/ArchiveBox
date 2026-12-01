@@ -6,6 +6,50 @@ from django.test import RequestFactory
 from archivebox.misc.serve_static import serve_static_with_byterange_support
 
 
+@pytest.mark.django_db
+@pytest.mark.parametrize("hyphenated", [False, True])
+def test_replay_opens_legacy_output_without_existence_preflights(snapshot, hyphenated):
+    import os
+    import sys
+    import uuid
+    from urllib.parse import urlsplit
+
+    from django.test import Client
+    from archivebox.core.routes_util import build_snapshot_url
+
+    snapshot.fs_version = "0.9.0"
+    snapshot.permissions = "public"
+    snapshot.save(update_fields=["fs_version", "permissions"])
+    root = snapshot.get_storage_path_for_version(snapshot.fs_version)
+    if hyphenated:
+        root = root.with_name(str(uuid.UUID(str(snapshot.id))))
+    output = root / "wget" / "response.bin"
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_bytes(b"captured bytes for a real range request")
+    url = urlsplit(build_snapshot_url(str(snapshot.id), "wget/response.bin"))
+    preflights = []
+
+    def observe(code, offset, callee, arg0):
+        if callee in (Path.exists, Path.is_file, os.access) and isinstance(arg0, (str, Path)):
+            if str(arg0).startswith(str(root.parent)):
+                preflights.append((str(arg0), callee.__name__))
+
+    tool_id = next(tool for tool in range(6) if sys.monitoring.get_tool(tool) is None)
+    sys.monitoring.use_tool_id(tool_id, "replay-preflights")
+    sys.monitoring.register_callback(tool_id, sys.monitoring.events.CALL, observe)
+    sys.monitoring.set_events(tool_id, sys.monitoring.events.CALL)
+    try:
+        response = Client().get(url.path + "?raw=1", HTTP_HOST=url.netloc, HTTP_RANGE="bytes=0-7")
+        assert response.status_code == 206
+        assert b"".join(response.streaming_content) == b"captured"
+        response.close()
+    finally:
+        sys.monitoring.set_events(tool_id, 0)
+        sys.monitoring.register_callback(tool_id, sys.monitoring.events.CALL, None)
+        sys.monitoring.free_tool_id(tool_id)
+    assert preflights == []
+
+
 @pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize("component", ["file", "directory"])
 def test_replay_rechecks_replaced_filesystem_components(snapshot, live_server, tmp_path, component):
@@ -513,8 +557,12 @@ def test_head_file_headers_do_not_open_payload(tmp_path: Path, filename: str, qu
     # remote payload reads, so merely suppressing HEAD's wire body is too late.
     # O_PATH resolves metadata without opening the file for payload I/O.
     def observe_open(event, args):
-        if phase and event == "open" and args[0] == str(output) and not args[2] & getattr(os, "O_PATH", 0):
-            observed_opens.append(phase)
+        if phase and event == "open" and not args[2] & getattr(os, "O_PATH", 0):
+            name = args[0]
+            if isinstance(name, str) and name.startswith("/proc/self/fd/"):
+                name = os.readlink(name)
+            if name == str(output):
+                observed_opens.append(phase)
 
     sys.addaudithook(observe_open)
     try:

@@ -579,7 +579,7 @@ def rewrite_plugin_replay_document(
     return text, count
 
 
-def get_plugin_replay_roots(snapshot_root: Path, url: str):
+def get_plugin_replay_roots(snapshot_root: Path, url: str, *, check_exists: bool = True):
     """Yield existing provider URL roots inside an authorized snapshot."""
     snapshot_root = Path(snapshot_root)
     contained_root = None
@@ -603,6 +603,11 @@ def get_plugin_replay_roots(snapshot_root: Path, url: str):
             if root in seen:
                 continue
             seen.add(root)
+            if not check_exists:
+                # File-serving callers validate the requested file itself. Checking
+                # every provider directory first repeats remote metadata lookups.
+                yield root
+                continue
             try:
                 # Missing providers are common on replay asset fallbacks. One
                 # stat proves absence without lstat-ing every ancestor first.
