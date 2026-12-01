@@ -235,7 +235,14 @@ def test_real_http_overload_rejects_without_queueing_and_recovers(initialized_ar
                         assert 1 <= int(response.headers["Retry-After"]) <= 3
                         assert "no-store" in response.headers["Cache-Control"]
                         assert response.headers["Content-Type"].startswith("text/plain")
-                        assert response.content == (b"Server is under high load. Please try again shortly.\n" if method == "GET" else b"")
+                        if method == "HEAD":
+                            assert response.content == b""
+                            assert int(response.headers["Content-Length"]) > 0
+                        else:
+                            assert len(response.content) == int(response.headers["Content-Length"])
+                            assert response.text.startswith("429 — HTTP request limit reached:")
+                            assert "Active requests:" in response.text
+                            assert "Blocked requests (last 60s):" in response.text
 
                 for priority_url in (admin_url, f"http://127.0.0.1:{port}/health/"):
                     fill_worker()

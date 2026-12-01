@@ -326,12 +326,15 @@ def test_folder_feed_search_resolves_without_browser_cache(admin_client, admin_u
     assert [item.findtext("title") for item in items] == [matching.title]
 
 
-def test_list_rss_is_a_native_link_without_export_state(admin_client, api_token):
+def test_list_rss_is_a_native_link_without_export_state(admin_client, admin_user):
     from django.apps import apps
     from urllib.parse import parse_qs, urlsplit
+    from archivebox.api.auth import get_or_create_api_token
     from archivebox.api.models import APIToken
 
-    admin_client.get("/admin/", HTTP_HOST=ADMIN_TEST_HOST)
+    # The Library uses the signed-in user's API token for controls unrelated to exports.
+    api_token = get_or_create_api_token(admin_user)
+    assert api_token is not None
     tokens_before = APIToken.objects.count()
     response = admin_client.get("/admin/core/snapshot/", {"q": "Hacker News", "search_mode": "meta"}, HTTP_HOST=ADMIN_TEST_HOST)
     assert response.status_code == 200
