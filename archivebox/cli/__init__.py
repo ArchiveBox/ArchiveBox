@@ -210,14 +210,6 @@ def cli(ctx, help=False):
 
 
 def main(args=None, prog_name=None):
-    command_args = sys.argv[1:] if args is None else list(args)
-    if sys.platform == "linux" and command_args[:1] == ["server"] and "MALLOC_ARENA_MAX" not in os.environ:
-        # glibc reads this at process start. The single HTTP worker now shares
-        # this interpreter, so retain the same arena bound as spawned workers
-        # before Django or its short-lived request threads allocate memory.
-        os.environ["MALLOC_ARENA_MAX"] = "2"
-        os.execv(sys.executable, [sys.executable, "-m", "archivebox", *command_args])
-
     from archivebox.config.constants import CONSTANTS
 
     os.environ.setdefault("ABX_PLUGINS_DIR", str(CONSTANTS.USER_PLUGINS_DIR))

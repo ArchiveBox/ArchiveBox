@@ -59,10 +59,9 @@ def test_behavior_daemonized_server_restarts_cleanly_after_forced_stop(tmp_path,
 
 
 @pytest.mark.timeout(240)
-@pytest.mark.parametrize("workers", [1, 2])
-def test_live_second_server_takes_over_existing_server_process(tmp_path, initialized_archive, workers):
+def test_live_second_server_takes_over_existing_server_process(tmp_path, initialized_archive):
 
-    env = cli_env(live=True, WEB_CONCURRENCY=str(workers))
+    env = cli_env(live=True)
     port = get_free_port()
     first = None
     second = None
@@ -87,14 +86,9 @@ def test_live_second_server_takes_over_existing_server_process(tmp_path, initial
         assert result.returncode == 0, result.stderr or result.stdout
 
         first_resumes = first_log.read_text(encoding="utf-8", errors="replace").count("Other newer archivebox process")
-        http_log = tmp_path / "logs" / "worker_uvicorn.log"
-        http_starts = http_log.read_text().count("Application startup complete")
         stop_archivebox_process(second, signal.SIGTERM)
         second = None
         wait_for_log_count(first_log, "Other newer archivebox process", first_resumes + 1, timeout=35)
-        wait_for_log_count(http_log, "Application startup complete", http_starts + workers, timeout=20)
-        response = get_http_response(port, host=f"127.0.0.1:{port}", path="/health/", timeout=5)
-        assert response.status_code == 200 and response.content == b"OK"
         assert pid_is_alive(first.pid)
     finally:
         if second is not None:

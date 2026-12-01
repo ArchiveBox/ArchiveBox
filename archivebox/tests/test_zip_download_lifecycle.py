@@ -14,8 +14,6 @@ from django.test import RequestFactory
 from archivebox.core.models import Snapshot
 from archivebox.core.routes_util import get_snapshot_host
 from archivebox.crawls.models import Crawl
-from archivebox.machine.models import Process
-from archivebox.tests.conftest import wait_for_log
 from archivebox.misc.serve_static import serve_static_with_byterange_support
 from archivebox.tests.test_orm_helpers import use_archivebox_db
 
@@ -25,9 +23,9 @@ def test_uvicorn_zip_has_bounded_memory_and_releases_source_file(archivebox_daem
     # Observe the serving process's file descriptors and RSS, not a manager
     # which delegates the download to unobserved child workers.
     server = archivebox_daemon_server(SEARCH_BACKEND_ENGINE="sqlite", BASE_URL="http://archivebox.localhost", WEB_CONCURRENCY="1")
-    wait_for_log(server.data_dir / "logs" / "worker_uvicorn.log", "Application startup complete", timeout=15)
+    state = server.wait_for_workers(("worker_uvicorn",))
+    uvicorn = psutil.Process(state["worker_uvicorn"]["pid"])
     with use_archivebox_db(server.data_dir):
-        uvicorn = psutil.Process(Process.objects.get(process_type="server", status="running", worker_type="worker_uvicorn").pid)
         crawl = Crawl.objects.create(urls="https://example.com/zip-download", status="sealed", retry_at=None)
         snapshot = Snapshot.objects.create(
             crawl=crawl,

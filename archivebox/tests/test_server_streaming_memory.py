@@ -15,7 +15,6 @@ import requests
 from archivebox.core.models import Snapshot
 from archivebox.core.routes_util import get_snapshot_host
 from archivebox.crawls.models import Crawl
-from archivebox.machine.models import Process
 from archivebox.tests.conftest import wait_for_log
 from archivebox.tests.test_orm_helpers import use_archivebox_db
 
@@ -204,10 +203,9 @@ def test_server_rejects_oversized_websocket_message(agent_server, live_opencode)
         assert deleted.status_code == 200
 
 
-@pytest.mark.parametrize("workers", [1, 2])
-def test_uvicorn_access_log_preserves_query_redaction(archivebox_daemon_server, workers):
-    server = archivebox_daemon_server(SEARCH_BACKEND_ENGINE="sqlite", BASE_URL="http://archivebox.localhost", WEB_CONCURRENCY=str(workers))
-    wait_for_log(server.data_dir / "logs" / "worker_uvicorn.log", "Application startup complete", timeout=15)
+def test_uvicorn_access_log_preserves_query_redaction(archivebox_daemon_server):
+    server = archivebox_daemon_server(SEARCH_BACKEND_ENGINE="sqlite", BASE_URL="http://archivebox.localhost")
+    server.wait_for_workers(("worker_uvicorn",))
     response = requests.get(
         f"http://127.0.0.1:{server.port}/api/v1/docs?token=transport-log-secret&limit=1",
         headers={"Host": "api.archivebox.localhost"},
@@ -223,11 +221,11 @@ def test_uvicorn_access_log_preserves_query_redaction(archivebox_daemon_server, 
 
 @pytest.mark.django_db(transaction=True)
 def test_slow_archive_download_has_bounded_memory_and_releases_file(archivebox_daemon_server):
-    # With one worker, the server parent itself must own the streaming file.
+    # The supervisor PID must own the file, not manage child workers.
     server = archivebox_daemon_server(SEARCH_BACKEND_ENGINE="sqlite", BASE_URL="http://archivebox.localhost", WEB_CONCURRENCY="1")
-    wait_for_log(server.data_dir / "logs" / "worker_uvicorn.log", "Application startup complete", timeout=15)
+    state = server.wait_for_workers(("worker_uvicorn",))
+    process = psutil.Process(state["worker_uvicorn"]["pid"])
     with use_archivebox_db(server.data_dir):
-        process = psutil.Process(Process.objects.get(process_type="server", status="running", worker_type="worker_uvicorn").pid)
         crawl = Crawl.objects.create(urls="https://example.com/download", status="sealed", retry_at=None)
         snapshot = Snapshot.objects.create(
             crawl=crawl,
@@ -289,11 +287,11 @@ def test_slow_archive_download_has_bounded_memory_and_releases_file(archivebox_d
 
 @pytest.mark.django_db(transaction=True)
 def test_slow_crawl_file_download_has_bounded_memory_and_releases_file(archivebox_daemon_server):
-    # With one worker, the server parent itself must own the streaming file.
+    # The supervisor PID must own the file, not manage child workers.
     server = archivebox_daemon_server(SEARCH_BACKEND_ENGINE="sqlite", BASE_URL="http://archivebox.localhost", WEB_CONCURRENCY="1")
-    wait_for_log(server.data_dir / "logs" / "worker_uvicorn.log", "Application startup complete", timeout=15)
+    state = server.wait_for_workers(("worker_uvicorn",))
+    process = psutil.Process(state["worker_uvicorn"]["pid"])
     with use_archivebox_db(server.data_dir):
-        process = psutil.Process(Process.objects.get(process_type="server", status="running", worker_type="worker_uvicorn").pid)
         crawl = Crawl.objects.create(
             urls="https://example.com/crawl-download",
             status="sealed",

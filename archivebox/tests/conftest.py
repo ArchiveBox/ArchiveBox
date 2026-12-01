@@ -1246,29 +1246,22 @@ def start_archivebox_server(
             output = log_path.read_text(encoding="utf-8", errors="replace") if log_path else ""
             raise AssertionError(f"ArchiveBox server exited before opening port {port}:\n{output}")
         output = log_path.read_text(encoding="utf-8", errors="replace") if log_path else ""
-        in_parent = f"Started server process [{proc.pid}]" in output
-        if not in_parent and not re.search(r"Worker worker_uvicorn: started RUNNING \(pid \d+,", output):
+        if not re.search(r"Worker worker_uvicorn: started RUNNING \(pid \d+,", output):
             time.sleep(0.1)
             continue
         # The foreground log follows worker output from EOF and can miss a
         # fast startup. Read only the new native worker log for this listener.
-        if in_parent:
-            # A single HTTP worker reports its own PID/lifespan in this fresh
-            # parent log. Still require its bind, complete startup and real
-            # health response below, just as for independently spawned workers.
-            startup_log = output.encode()
-        else:
-            try:
-                with worker_log_path.open("rb") as worker_log:
-                    current_log = os.fstat(worker_log.fileno())
-                    if previous_worker_log and (
-                        (current_log.st_dev, current_log.st_ino) == (previous_worker_log.st_dev, previous_worker_log.st_ino)
-                        and current_log.st_size >= previous_worker_log.st_size
-                    ):
-                        worker_log.seek(previous_worker_log.st_size)
-                    startup_log = worker_log.read()
-            except FileNotFoundError:
-                startup_log = b""
+        try:
+            with worker_log_path.open("rb") as worker_log:
+                current_log = os.fstat(worker_log.fileno())
+                if previous_worker_log and (
+                    (current_log.st_dev, current_log.st_ino) == (previous_worker_log.st_dev, previous_worker_log.st_ino)
+                    and current_log.st_size >= previous_worker_log.st_size
+                ):
+                    worker_log.seek(previous_worker_log.st_size)
+                startup_log = worker_log.read()
+        except FileNotFoundError:
+            startup_log = b""
         _, listening, after_bind = startup_log.rpartition(f"Uvicorn running on socket ('127.0.0.1', {port})".encode())
         if not listening or b"Application startup complete." not in after_bind:
             time.sleep(0.1)

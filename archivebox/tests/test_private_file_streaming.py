@@ -15,19 +15,17 @@ from archivebox.core.models import Snapshot
 from archivebox.crawls.models import Crawl
 from archivebox.importers.catalog import get_importer
 from archivebox.importers.models import ImporterRun, ImporterSource
-from archivebox.machine.models import Process
 from archivebox.plugins.discovery import get_plugin_catalog
-from archivebox.tests.conftest import create_admin_and_token, wait_for_log
+from archivebox.tests.conftest import create_admin_and_token
 from archivebox.tests.test_orm_helpers import use_archivebox_db
 
 
 @pytest.mark.django_db(transaction=True)
 def test_private_file_routes_stream_without_buffering(archivebox_daemon_server):
-    # The single-worker server parent must own the file itself.
+    # The supervisor PID must own the file, not manage child workers.
     server = archivebox_daemon_server(SEARCH_BACKEND_ENGINE="sqlite", BASE_URL="http://archivebox.localhost", WEB_CONCURRENCY="1")
-    wait_for_log(server.data_dir / "logs" / "worker_uvicorn.log", "Application startup complete", timeout=15)
-    with use_archivebox_db(server.data_dir):
-        process = psutil.Process(Process.objects.get(process_type="server", status="running", worker_type="worker_uvicorn").pid)
+    state = server.wait_for_workers(("worker_uvicorn",))
+    process = psutil.Process(state["worker_uvicorn"]["pid"])
     # Startup may choose a shorter local path for its supervisor socket. Match
     # the actual worker's TMP_DIR, as the screencast hook does in that process.
     live_tmp = Path(process.environ()["TMP_DIR"])
