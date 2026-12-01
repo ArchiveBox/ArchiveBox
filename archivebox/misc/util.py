@@ -438,7 +438,7 @@ def parse_date(date: Any) -> datetime | None:
 
         from dateparser import parse as dateparser
 
-        parsed_date = dateparser(normalized, settings={"TIMEZONE": "UTC"})
+        parsed_date = dateparser(normalized, settings={"TIMEZONE": "UTC", "RETURN_AS_TIMEZONE_AWARE": True})
         if parsed_date is None:
             raise ValueError(f"Tried to parse invalid date string! {date}")
         return parsed_date.astimezone(timezone.utc)
