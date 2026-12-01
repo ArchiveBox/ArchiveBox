@@ -14,7 +14,7 @@ from decimal import Decimal, InvalidOperation
 from typing import TYPE_CHECKING, Any, cast
 from collections.abc import Callable
 from pathlib import Path
-from inspect import signature
+from inspect import Parameter, signature
 from functools import wraps
 from urllib.parse import urlparse, urlsplit, quote, unquote
 from html import escape, unescape
@@ -359,7 +359,7 @@ def enforce_types(func):
             except KeyError:
                 annotation = None
 
-            if annotation is not None and annotation.__class__ is type:
+            if annotation is not Parameter.empty and annotation is not None and annotation.__class__ is type:
                 if not isinstance(arg_val, annotation):
                     raise TypeError(
                         "{}(..., {}: {}) got unexpected {} argument {}={}".format(

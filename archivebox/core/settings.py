@@ -418,7 +418,7 @@ if not _secret_persisted and not _secret_in_db:
     try:
         from archivebox.config.collection import write_config_file
 
-        write_config_file({"SECRET_KEY": SECRET_KEY})
+        write_config_file({"SECRET_KEY": SECRET_KEY}, current_config=CONFIG)
     except (Exception, SystemExit) as err:
         # Read-only mount, missing data dir, mid-init race — fall back to the
         # in-memory random key. The user will get logged out on the next boot

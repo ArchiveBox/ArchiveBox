@@ -83,7 +83,7 @@ def init(force: bool = False, quick: bool = False, install: bool = False) -> Non
     _get_collection_id(CONSTANTS.DATA_DIR, force_create=True)
 
     # create the ArchiveBox.conf file
-    write_config_file({} if load_db_secret(config) else {"SECRET_KEY": config.SECRET_KEY})
+    write_config_file({} if load_db_secret(config) else {"SECRET_KEY": config.SECRET_KEY}, current_config=config)
 
     if existing_index:
         print("\n[green][*] Verifying main SQL index and running any migrations needed...[/green]")

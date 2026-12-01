@@ -293,7 +293,7 @@ def sync_machine_and_file(machine: Any = None) -> None:
         _MIRROR_IN_PROGRESS = False
 
 
-def write_config_file(config: dict[str, str]) -> AttrDict:
+def write_config_file(config: dict[str, str], *, current_config=None) -> AttrDict:
     """Merge ``config`` into ``ArchiveBox.conf``, validate, then mirror to Machine.config.
 
     Backwards-compatible signature: callers (CLI ``archivebox config --set``
@@ -304,14 +304,16 @@ def write_config_file(config: dict[str, str]) -> AttrDict:
 
     config_path = CONSTANTS.CONFIG_FILE
 
+    # Bootstrap already resolved the file permissions and fsync policy. Reuse
+    # them for this transaction, then validate the newly written configuration.
     if not os.access(config_path, os.F_OK):
-        atomic_write(config_path, CONFIG_FILE_HEADER)
+        atomic_write(config_path, CONFIG_FILE_HEADER, config=current_config)
 
     config_file = CaseConfigParser()
     config_file.read(config_path)
 
     with open(config_path, encoding="utf-8") as old:
-        atomic_write(f"{config_path}.bak", old.read())
+        atomic_write(f"{config_path}.bak", old.read(), config=current_config)
 
     # Set up sections in empty config file
     for key, val in config.items():
@@ -335,7 +337,7 @@ def write_config_file(config: dict[str, str]) -> AttrDict:
     except BaseException:  # lgtm [py/catch-base-exception]
         # something went horribly wrong, revert to the previous version
         with open(f"{config_path}.bak", encoding="utf-8") as old:
-            atomic_write(config_path, old.read())
+            atomic_write(config_path, old.read(), config=current_config)
 
         raise
 

@@ -7,6 +7,28 @@ from pydantic import ValidationError
 from archivebox.config import CONSTANTS
 
 
+def test_config_helpers_load_without_constructing_plugin_models(tmp_path):
+    from archivebox.tests.conftest import run_python_cwd
+
+    stdout, stderr, code = run_python_cwd(
+        """
+import sys
+from typing import get_type_hints
+from archivebox.config.common import get_config, parse_delete_after
+assert parse_delete_after("1h").total_seconds() == 3600
+assert "pydantic" not in sys.modules
+assert "abx_dl.catalog" not in sys.modules
+config = get_config(overrides={"TIMEOUT": "31"}, include_machine=False)
+from archivebox.config.common import ArchiveBoxConfig, ArchiveBoxBaseConfig
+assert get_type_hints(get_config)["return"] is ArchiveBoxBaseConfig
+assert type(config) is ArchiveBoxConfig
+assert ArchiveBoxConfig.model_validate_json(config.model_dump_json()).TIMEOUT == 31
+""",
+        cwd=tmp_path,
+    )
+    assert code == 0, (stdout, stderr)
+
+
 def test_sonic_dir_is_allowed_inside_data_dir():
     assert "sonic" in CONSTANTS.ALLOWED_IN_DATA_DIR
 
@@ -165,6 +187,12 @@ def test_repeated_config_loads_see_every_env_and_config_file_edit():
     os.environ["TIMEOUT"] = "33"
     os.environ["CHROME_ARGS"] = '["--from-env"]'
     assert_loaded(33, ["--from-env"])
+
+    os.environ["archivebox_database_port"] = "5444"
+    os.environ["DATABASE_PORT"] = "5433"
+    assert load_source_config().DATABASE_PORT == ArchiveBoxSourceSettings().DATABASE_PORT == 5444
+    del os.environ["archivebox_database_port"]
+    del os.environ["DATABASE_PORT"]
 
     del os.environ["TIMEOUT"]
     del os.environ["CHROME_ARGS"]

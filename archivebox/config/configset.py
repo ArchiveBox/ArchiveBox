@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any, ClassVar, cast
 
 from pydantic import BaseModel
-from pydantic_settings import BaseSettings, PydanticBaseSettingsSource, SettingsConfigDict
+from pydantic_settings import BaseSettings, EnvSettingsSource, PydanticBaseSettingsSource, SettingsConfigDict, SettingsError
 
 RUNTIME_REPORTING_CONFIG_KEYS = frozenset({"IS_TTY", "IN_DOCKER", "IN_QEMU", "ANSI", "ABX_RUNTIME", "CACHE_CANDIDATES", "DATA_DIR"})
 
@@ -68,6 +68,25 @@ def read_ini_config(config_path: str | Path) -> dict[str, Any]:
         flattened = parsed[2]
     parsed = _PARSED_INI_CONFIG = (config_path, config_text, flattened, identity, now)
     return dict(parsed[2])
+
+
+def _read_env_values(source: EnvSettingsSource) -> dict[str, Any]:
+    # ArchiveBox uses flat case-insensitive keys. Keep Pydantic's alias
+    # precedence and value decoding, but skip inspecting annotations for
+    # hundreds of absent plugin settings on each new environment snapshot.
+    values = {}
+    for name, field in source.settings_cls.model_fields.items():
+        alias = field.validation_alias
+        if name.lower() not in source.env_vars and (alias is None or (isinstance(alias, str) and alias.lower() not in source.env_vars)):
+            continue
+        raw, key, complex_value = source.get_field_value(field, name)
+        if raw is None:
+            continue
+        try:
+            values[key] = source.prepare_field_value(name, field, raw, complex_value)
+        except ValueError as error:
+            raise SettingsError(f'error parsing value for field "{name}" from source "EnvSettingsSource"') from error
+    return values
 
 
 class IniConfigSettingsSource(PydanticBaseSettingsSource):
