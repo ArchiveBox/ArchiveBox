@@ -3,6 +3,7 @@
 __package__ = "archivebox.config"
 
 import json
+import time
 from collections.abc import Mapping
 from configparser import ConfigParser
 from functools import cache
@@ -36,26 +37,36 @@ class CaseConfigParser(ConfigParser):
         return optionstr
 
 
-_PARSED_INI_CONFIG: tuple[Path, str, dict[str, Any]] | None = None
+_PARSED_INI_CONFIG: tuple[Path, str, dict[str, Any], tuple[int, ...], float] | None = None
 
 
 def read_ini_config(config_path: str | Path) -> dict[str, Any]:
     """Read and flatten an ArchiveBox INI config file."""
     global _PARSED_INI_CONFIG
     config_path = Path(config_path)
+    parsed = _PARSED_INI_CONFIG
+    now = time.monotonic()
     try:
+        stat = config_path.stat()
+        identity = (stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns)
+        # A request often loads the same file several times. Avoid reopening it
+        # while its identity and timestamps agree; ctime catches edits that
+        # preserve size/mtime. Re-read at least once a second as well, so coarse
+        # filesystem timestamps cannot leave manual edits cached indefinitely.
+        if parsed is not None and parsed[0] == config_path and parsed[3] == identity and now - parsed[4] < 1:
+            return dict(parsed[2])
         # Same text decoding as ConfigParser.read(), which also treats unreadable files as absent.
         config_text = config_path.read_text()
     except OSError:
         return {}
-    # Every get_config() reads this file; parsing dominates reading. Keying on the
-    # exact text just read means any edit, however fast or same-sized, re-parses.
-    parsed = _PARSED_INI_CONFIG
+    # Only changed content needs parsing, including rapid same-sized edits.
     if parsed is None or parsed[0] != config_path or parsed[1] != config_text:
         parser = CaseConfigParser(interpolation=None)
         parser.read_string(config_text, source=str(config_path))
         flattened = {key.upper(): value for section in parser.sections() for key, value in parser.items(section)}
-        parsed = _PARSED_INI_CONFIG = (config_path, config_text, flattened)
+    else:
+        flattened = parsed[2]
+    parsed = _PARSED_INI_CONFIG = (config_path, config_text, flattened, identity, now)
     return dict(parsed[2])
 
 

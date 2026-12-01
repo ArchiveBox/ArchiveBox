@@ -174,6 +174,36 @@ def test_repeated_config_loads_see_every_env_and_config_file_edit():
     assert_loaded(ArchiveBoxSourceSettings.model_fields["TIMEOUT"].default, ArchiveBoxSourceSettings().CHROME_ARGS)
 
 
+def test_unchanged_config_file_reuses_recent_read(tmp_path):
+    import io
+    import sys
+    import time
+
+    from archivebox.config.configset import read_ini_config
+
+    path = tmp_path / "ArchiveBox.conf"
+    path.write_text("[ARCHIVING_CONFIG]\nTIMEOUT = 71\n")
+    assert read_ini_config(path) == {"TIMEOUT": "71"}
+    opens = []
+
+    def profile(_frame, event, function):
+        if event == "c_call" and function is io.open:
+            opens.append(function)
+
+    previous = sys.getprofile()
+    try:
+        sys.setprofile(profile)
+        first = read_ini_config(path)
+        first["TIMEOUT"] = "mutated"
+        assert read_ini_config(path) == {"TIMEOUT": "71"}
+        assert not opens
+        time.sleep(1.05)
+        assert read_ini_config(path) == {"TIMEOUT": "71"}
+        assert len(opens) == 1
+    finally:
+        sys.setprofile(previous)
+
+
 def test_resolving_scoped_config_does_not_mutate_process_environment(tmp_path):
     from archivebox.config.common import ArchiveBoxConfig, get_config
 
