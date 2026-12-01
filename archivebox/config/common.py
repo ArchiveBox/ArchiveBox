@@ -887,44 +887,40 @@ class ArchiveBoxBaseConfig(
         return None
 
     @classmethod
-    def _plugin_field_scope(cls, key: str) -> str | None:
-        scope = None
-        for schema in PLUGIN_CONFIG_SCHEMAS.values():
-            properties = schema.get("properties") if isinstance(schema, dict) else None
-            if not isinstance(properties, dict) or key not in properties:
-                continue
-            prop_schema = properties.get(key) or {}
-            if isinstance(prop_schema, Mapping) and prop_schema.get("x-scope"):
-                scope = str(prop_schema["x-scope"])
-            elif scope is None:
-                scope = _SCOPE_CRAWL_FROZEN
-        return scope
-
-    @classmethod
-    @cache
     def scope_for_key(cls, key: str) -> str:
         if key in host_config_keys():
             return _SCOPE_SERVER
-        plugin_enabled = False
-        for plugin_name, schema in PLUGIN_CONFIG_SCHEMAS.items():
-            properties = schema.get("properties") if isinstance(schema, dict) else None
-            if not isinstance(properties, dict) or key not in properties:
-                continue
-            prop = properties[key]
-            if isinstance(prop, Mapping) and prop.get("x-scope"):
-                return str(prop["x-scope"])
-            if key == f"{str(plugin_name).upper()}_ENABLED":
-                plugin_enabled = True
-        if plugin_enabled:
-            return _SCOPE_CRAWL_EXECUTION
-        if key.endswith("_BINARY"):
-            return _SCOPE_CRAWL_EXECUTION
-        return cls._core_field_scope(key) or cls._plugin_field_scope(key) or _SCOPE_SERVER
+        return cls._scope_by_key().get(key, _SCOPE_CRAWL_EXECUTION if key.endswith("_BINARY") else _SCOPE_SERVER)
 
     @classmethod
     @lru_cache(maxsize=1)
     def _scope_by_key(cls) -> dict[str, str]:
-        return {key: cls.scope_for_key(key) for key in cls.model_fields}
+        # Config projection needs every field's scope at startup. Walk the
+        # plugin schemas once instead of rescanning the entire catalog for
+        # each of hundreds of fields. Explicit plugin scopes still win over
+        # core defaults, and the first explicit declaration retains precedence.
+        declared: dict[str, str] = {}
+        enabled: set[str] = set()
+        plugin_keys: set[str] = set()
+        for plugin_name, schema in PLUGIN_CONFIG_SCHEMAS.items():
+            for key, prop in (schema.get("properties") or {}).items():
+                plugin_keys.add(key)
+                if isinstance(prop, Mapping) and prop.get("x-scope"):
+                    declared.setdefault(key, str(prop["x-scope"]))
+                if key == f"{str(plugin_name).upper()}_ENABLED":
+                    enabled.add(key)
+        scopes = {}
+        for key in cls.model_fields.keys() | plugin_keys:
+            if key in host_config_keys():
+                scope = _SCOPE_SERVER
+            elif key in declared:
+                scope = declared[key]
+            elif key in enabled or key.endswith("_BINARY"):
+                scope = _SCOPE_CRAWL_EXECUTION
+            else:
+                scope = cls._core_field_scope(key) or (_SCOPE_CRAWL_FROZEN if key in plugin_keys else _SCOPE_SERVER)
+            scopes[key] = scope
+        return scopes
 
     @classmethod
     @lru_cache(maxsize=1)
