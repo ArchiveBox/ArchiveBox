@@ -8,6 +8,10 @@ on:
         required: true
         type: string
   workflow_dispatch:
+  schedule:
+    # Reconcile the registry if the release's Live job fails or a tag changes
+    # outside that workflow. An already published digest exits before building.
+    - cron: '17,47 * * * *'
 
 permissions:
   contents: read
@@ -16,6 +20,9 @@ permissions:
 jobs:
   publish:
     if: inputs.digest != '' || github.ref == 'refs/heads/dev'
+    concurrency:
+      group: archivebox-live-publish
+      cancel-in-progress: false
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 25
     env:
