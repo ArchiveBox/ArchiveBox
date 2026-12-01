@@ -98,6 +98,26 @@ def _hash_for_path(document_root: Path, rel_path: str) -> str | None:
     return file_map.get(rel_path, {}).get("hash")
 
 
+def _resolve_existing_path(path: Path) -> Path | None:
+    # Linux can resolve an existing path in one kernel lookup. Path.resolve()
+    # instead lstats every ancestor, turning each range request into repeated
+    # FUSE metadata calls. O_PATH never opens a device/FIFO for reading.
+    if not hasattr(os, "O_PATH"):
+        return None
+    try:
+        fd = os.open(path, os.O_PATH | os.O_CLOEXEC)
+    except (FileNotFoundError, NotADirectoryError):
+        return None
+    try:
+        try:
+            return Path(os.readlink(f"/proc/self/fd/{fd}"))
+        except FileNotFoundError:
+            # Linux environments without procfs retain the portable check.
+            return None
+    finally:
+        os.close(fd)
+
+
 def _resolve_contained_path(root: Path, path: Path) -> Path:
     """Resolve links before reading outputs, including during an active capture."""
     # Capture tools can create links before post-processing cleans them up, so
@@ -105,32 +125,34 @@ def _resolve_contained_path(root: Path, path: Path) -> Path:
     # resolving its ancestors again for every directory entry. Allow links
     # within that root: plugins legitimately share captured response files.
     try:
-        resolved = path
-        try:
-            parts = path.relative_to(root).parts
-        except ValueError:
-            parts = ("..",)
-        if ".." in parts:
-            resolved = path.resolve()
-        else:
-            # The caller already resolved the root. Walk only the remaining
-            # components: resolving the whole path again repeats every ancestor
-            # lstat and GIL handoff for each replay range. Never cache this check:
-            # a capture can replace an ordinary file or directory with a link.
-            current = root
-            for part in parts:
-                current /= part
-                try:
-                    is_link = stat.S_ISLNK(current.lstat().st_mode)
-                except (FileNotFoundError, NotADirectoryError):
-                    # No descendant of a missing/non-directory component can
-                    # be a symlink. Preserve the lexical path for the normal
-                    # case-folded fallback without resolving every ancestor
-                    # again (each lookup may hit remote archive storage).
-                    break
-                if is_link:
-                    resolved = path.resolve()
-                    break
+        resolved = _resolve_existing_path(path)
+        if resolved is None:
+            try:
+                parts = path.relative_to(root).parts
+            except ValueError:
+                parts = ("..",)
+            if ".." in parts:
+                resolved = path.resolve()
+            else:
+                resolved = path
+                # The caller already resolved the root. Walk only the remaining
+                # components: resolving the whole path again repeats every ancestor
+                # lstat and GIL handoff for each replay range. Never cache this check:
+                # a capture can replace an ordinary file or directory with a link.
+                current = root
+                for part in parts:
+                    current /= part
+                    try:
+                        is_link = stat.S_ISLNK(current.lstat().st_mode)
+                    except (FileNotFoundError, NotADirectoryError):
+                        # No descendant of a missing/non-directory component can
+                        # be a symlink. Preserve the lexical path for the normal
+                        # case-folded fallback without resolving every ancestor
+                        # again (each lookup may hit remote archive storage).
+                        break
+                    if is_link:
+                        resolved = path.resolve()
+                        break
         if not resolved.is_relative_to(root):
             from archivebox.core.collection_dedupe import permitted_shared_file
 
@@ -151,7 +173,7 @@ def _resolve_archive_path(document_root: str | Path, rel_path: str, *, case_sens
     rel_path = posixpath.normpath(rel_path).lstrip("/") if rel_path else ""
     if any(part.casefold() == ".persona" for part in Path(rel_path).parts):
         raise Http404("Browser runtime files are not archive outputs")
-    root = Path(document_root).resolve()
+    root = _resolve_existing_path(Path(document_root)) or Path(document_root).resolve()
     if not rel_path:
         return root, rel_path, root, os.access(root, os.R_OK)
     # safe_join rejects lexical traversal; it does not inspect symlink targets.

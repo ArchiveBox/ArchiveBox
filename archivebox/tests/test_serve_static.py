@@ -886,6 +886,41 @@ def test_directory_zip_resolves_ancestors_per_directory_not_per_file(tmp_path):
     assert len(root_lookups) == 1, root_lookups
 
 
+def test_replay_resolves_existing_paths_without_repeated_ancestor_metadata(tmp_path):
+    import os
+    import sys
+
+    from archivebox.misc.serve_static import _resolve_archive_path
+
+    root = tmp_path.resolve()
+    output = root / "responses" / "nested" / "capture.bin"
+    output.parent.mkdir(parents=True)
+    output.write_bytes(b"captured response")
+    lookups = []
+
+    def observe(code, offset, callee, arg0):
+        if callee in (os.lstat, Path.lstat):
+            lookups.append(Path(arg0))
+
+    tool_id = next(tool for tool in range(6) if sys.monitoring.get_tool(tool) is None)
+    sys.monitoring.use_tool_id(tool_id, "replay-existing-lookups")
+    sys.monitoring.register_callback(tool_id, sys.monitoring.events.CALL, observe)
+    sys.monitoring.set_events(tool_id, sys.monitoring.events.CALL)
+    try:
+        resolved, relative, resolved_root, readable = _resolve_archive_path(root, "responses/nested/capture.bin")
+    finally:
+        sys.monitoring.set_events(tool_id, 0)
+        sys.monitoring.register_callback(tool_id, sys.monitoring.events.CALL, None)
+        sys.monitoring.free_tool_id(tool_id)
+    assert (resolved, relative, resolved_root, readable) == (output, "responses/nested/capture.bin", root, True)
+    assert resolved.read_bytes() == b"captured response"
+    if hasattr(os, "O_PATH") and Path("/proc/self/fd").is_dir():
+        assert lookups == [], lookups
+    else:
+        # The portable path still checks each component, once below the root.
+        assert [path for path in lookups if path.is_relative_to(root)] == [root, *reversed(output.parents[:2]), output]
+
+
 def test_casefold_paths_remain_inside_archive_root(tmp_path: Path):
     from django.core.exceptions import SuspiciousFileOperation
     from archivebox.misc.serve_static import _resolve_archive_path
@@ -1010,7 +1045,8 @@ def test_directory_index_resolves_document_root_once(tmp_path, linked_root):
         sys.monitoring.free_tool_id(tool_id)
     assert response.status_code == 200
     assert b'href="note.txt"' in response.content
-    assert len(root_lookups) == 1, root_lookups
+    native_resolution = hasattr(os, "O_PATH") and Path("/proc/self/fd").is_dir()
+    assert len(root_lookups) == (0 if native_resolution else 1), root_lookups
 
 
 @pytest.mark.parametrize("missing_parent", [True, False])
