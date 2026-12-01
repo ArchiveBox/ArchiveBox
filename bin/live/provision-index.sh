@@ -10,9 +10,10 @@ sudo -Hu user bash -ec '
 '
 
 source /opt/archivebox/env.sh
+export DATA_DIR="$PWD"
 # Keep migration results and the login accounts. ArchiveBox creates a new machine,
 # persona, collection ID and signing key on each browser's writable data disk.
-uv run --no-project --python /opt/archivebox/tools/archivebox/bin/python - <<'PY'
+uv run --no-project --no-sync --python /venv/bin/python python - <<'PY'
 import json
 from archivebox.config.django import setup_django
 from django.db import connection

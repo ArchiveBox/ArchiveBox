@@ -1,44 +1,54 @@
 #!/usr/bin/env bash
 set -euo pipefail
-export DEBIAN_FRONTEND=noninteractive
-: "${ARCHIVEBOX_VERSION:?Pass the version published as archivebox/archivebox:dev}"
+if [[ "${1:-}" == check ]]; then
+	source /opt/archivebox/env.sh
+	cd "$HOME"
+	test -z "$(command -v java || true)"
+	# Check every bundled plugin as the guest user, with networking disabled
+	# in the Dockerfile, so a missing dependency cannot be fetched at boot.
+	plugins=$(uv run --no-project --no-sync --python /venv/bin/python python -c 'from abx_dl.catalog import PluginCatalog; print(*PluginCatalog.discover(runtime="archivebox"))')
+	read -r -a plugins <<<"$plugins"
+	test "${#plugins[@]}" -gt 0
+	abx-dl install "${plugins[@]}"
+	exit
+fi
 
-# Install packages in the arm64 build container while preserving Unkernel's init and users.
+: "${ARCHIVEBOX_VERSION:?Pass the version published as archivebox/archivebox:dev}"
+export DEBIAN_FRONTEND=noninteractive
+
+# The stock image already contains the plugin packages and shared libraries.
 apt-get update
-# Runtime hooks run as the guest user, who cannot install system packages.
-apt-get install -y --no-install-recommends ca-certificates curl ethtool fonts-liberation git poppler-utils ripgrep unzip wget
+apt-get install -y --no-install-recommends ethtool iproute2 sudo
+# OpenDataLoader is the only bundled plugin that needs Java. Remove the
+# packages through dpkg so their alternatives and package records agree.
+mapfile -t java_packages < <(dpkg-query -W -f='${db:Status-Abbrev} ${binary:Package}\n' |
+	awk '$1 == "ii" && $2 ~ /^(openjdk-|default-jre|default-jdk|ca-certificates-java$|java-common$)/ { print $2 }')
+if (( ${#java_packages[@]} )); then
+	apt-get purge -y "${java_packages[@]}"
+fi
 apt-get clean
 rm -rf /var/lib/apt/lists/*
+ln -sfn ../local/sbin/kw-init /sbin/init
 
+getent group input >/dev/null || groupadd --system input
+groupadd --gid 1000 user
+useradd --uid 1000 --gid user --groups audio,video,input --home-dir /home/user --shell /bin/bash user
+chown -Rh user:user /home/user /opt/archivebox
+chmod 0440 /etc/sudoers.d/kw-user
+
+# Remove the omitted plugins' manifests and dedicated tools together so the
+# catalog matches the guest's installed dependencies.
 source /opt/archivebox/env.sh
-mkdir -p "$UV_INSTALL_DIR"
-curl -fsSL https://astral.sh/uv/install.sh | sh
+plugin_dir=$(uv run --no-project --no-sync --python /venv/bin/python python -c 'from abx_plugins import get_plugins_dir; print(get_plugins_dir())')
+test -d "$plugin_dir/base"
+rm -rf "$plugin_dir"/{autosummary,autotag,browserharness,claudechrome,claudecode,claudecodecleanup,claudecodeextract,importers_browser,opencode,opencode_providers,opendataloader,search_backend_word2vec,stagehand}
+rm -rf "$ABXPKG_LIB_DIR"/pnpm/packages/{claudecode,opencode,opencode-browser} \
+	"$ABXPKG_LIB_DIR"/uv/packages/{opencode-browser,opendataloader-pdf} "$ABXPKG_LIB_DIR/cache/opencode" \
+	"$ABXPKG_LIB_DIR"/chromewebstore/extensions/{claudechrome.extension.json,*__claudechrome} \
+	/opt/archivebox/opencode /home/archivebox/.config/opencode /home/archivebox/.local/{share,state}/opencode
+rm -f "$ABXPKG_LIB_DIR"/env/bin/{java,opendataloader-pdf}
 
-# Install the arm64 pnpm executable before the plugin installer runs.
-curl -fsSL https://github.com/pnpm/pnpm/releases/download/v10.19.0/pnpm-linux-arm64 -o "$PNPM_BINARY"
-printf '%s  %s\n' e5f28a9894b8ca58d063cfa8e5fbb34ee732729a6f1b267c487185df9868f32c "$PNPM_BINARY" | sha256sum -c
-chmod 755 "$PNPM_BINARY"
-
-# ArchiveBox records binary installs in a collection. Use a temporary one so the image
-# contains the packages without shipping an account, collection ID, or Django secret.
-install -d -o user -g user /tmp/archivebox-build
-chown -R user:user /opt/archivebox
-cd /tmp/archivebox-build
-sudo -Hu user env ARCHIVEBOX_VERSION="$ARCHIVEBOX_VERSION" bash -ec '
-	source /opt/archivebox/env.sh
-	export UV_NO_CACHE=1 SEARCH_BACKEND_ENGINE=ripgrep SEARCH_BACKEND_SONIC_ENABLED=False
-	uv tool install --prerelease allow --compile-bytecode --python 3.13 "archivebox==$ARCHIVEBOX_VERSION"
-	archivebox init
-	# Bake the same tools that the browser collection will use, so the guest
-	# never needs to download a browser, extension, or npm package on first use.
-	IFS=, read -r -a plugins </opt/archivebox/default-plugins
-	archivebox install chrome "${plugins[@]}"
-'
+# Each browser receives the dedicated demo template. The stock image's
+# build-time collection must never carry over into it.
+find /data -mindepth 1 -maxdepth 1 -exec rm -rf {} +
 printf '%s\n' "$ARCHIVEBOX_VERSION" > /opt/archivebox/version
-test -x "$ABXPKG_LIB_DIR/pnpm/packages/chrome/node_modules/.bin/browsers"
-test -s "$ABXPKG_LIB_DIR/chromewebstore/extensions/singlefile.extension.json"
-test -s "$ABXPKG_LIB_DIR/chromewebstore/extensions/archivewebpage.extension.json"
-test -x "$ABXPKG_LIB_DIR/pnpm/packages/defuddle/node_modules/.bin/defuddle"
-command -v pdftoppm >/dev/null
-cd /
-rm -rf /tmp/archivebox-build /home/user/.cache /home/user/.npm

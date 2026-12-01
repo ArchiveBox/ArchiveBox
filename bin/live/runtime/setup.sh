@@ -21,15 +21,11 @@ export SERVER_SECURITY_MODE=safe-onedomain-nojsreplay
 export CHROME_PAGE_READY_TIMEOUT_MS=30000
 previous_plugins=dom,headers,screenshot,singlefile,title
 previous_plugins_with_wacz=archivewebpage,chrome_mhtml,defuddle,dom,headers,pdf,screenshot,singlefile,title
-plugins=$previous_plugins
-if [ -r /opt/archivebox/default-plugins ]; then
-	read -r plugins </opt/archivebox/default-plugins
-fi
+previous_plugins_expanded=accessibility,archivewebpage,caddl,chrome_mhtml,consolelog,defuddle,dns,dom,favicon,gallerydl,git,hashes,headers,htmltotext,parse_dom_outlinks,pdf,readability,redirects,responses,screenshot,seo,singlefile,sourcemaps,sslcerts,staticfile,title,trafilatura,wget
 image_version=$(cat /opt/archivebox/version 2>/dev/null || true)
 if [ ! -f index.sqlite3 ]; then
 	if [ ! -e ArchiveBox.conf ]; then
-		printf '[ARCHIVING_CONFIG]\nPLUGINS = %s\n\n[SEARCH_BACKEND_CONFIG]\nSEARCH_BACKEND_ENGINE = ripgrep\n\n[PLUGINS]\nSEARCH_BACKEND_SONIC_ENABLED = False\n' \
-			"$plugins" > ArchiveBox.conf
+		printf '[SEARCH_BACKEND_CONFIG]\nSEARCH_BACKEND_ENGINE = ripgrep\n\n[PLUGINS]\nSEARCH_BACKEND_SONIC_ENABLED = False\n' > ArchiveBox.conf
 	fi
 	# Install the migrated empty index atomically. An interrupted copy must still
 	# boot as a fresh collection, and an existing index always wins.
@@ -52,10 +48,11 @@ if [ ! -f index.sqlite3 ]; then
 		ADMIN_USERNAME=demo ADMIN_PASSWORD=demo exec archivebox server --init "$@" 127.0.0.1:5797
 	fi
 elif [ -f ArchiveBox.conf ]; then
-	# Match the stock lists exactly so an image upgrade keeps custom selections.
-	stock_list="^(PLUGINS[[:space:]]*=[[:space:]]*)(wget|$previous_plugins|$previous_plugins_with_wacz)[[:space:]]*\$"
-	if grep -Eq "$stock_list" ArchiveBox.conf && ! grep -Eq "^PLUGINS[[:space:]]*=[[:space:]]*${plugins}[[:space:]]*\$" ArchiveBox.conf; then
-		sed -Ei "s#$stock_list#\\1$plugins#" ArchiveBox.conf
+	# Blank only the old Live presets to inherit the stock defaults. Deleting
+	# the key would let startup restore the saved selector from Machine.config.
+	stock_list="^PLUGINS[[:space:]]*=[[:space:]]*(wget|$previous_plugins|$previous_plugins_with_wacz|$previous_plugins_expanded)[[:space:]]*\$"
+	if grep -Eq "$stock_list" ArchiveBox.conf; then
+		sed -Ei "s#$stock_list#PLUGINS =#" ArchiveBox.conf
 	fi
 fi
 
