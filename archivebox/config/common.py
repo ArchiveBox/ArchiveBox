@@ -1101,10 +1101,21 @@ SYSTEM_PLUGIN_NAMES = _system_plugin_names(PLUGIN_CONFIG_SCHEMAS)
 ArchiveBoxConfig = _build_archivebox_config_model(PLUGIN_CONFIG_SCHEMAS)
 
 
-class ArchiveBoxSourceSettings(ArchiveBoxConfig, BaseSettings):
-    """Environment and INI source loader for the pure runtime config model."""
-
-    model_config = SettingsConfigDict(**{**ArchiveBoxConfig.model_config, "extra": "ignore"})
+def __getattr__(name: str):
+    if name != "ArchiveBoxSourceSettings":
+        raise AttributeError(name)
+    # Keep the directly constructible BaseSettings API, but normal config reads
+    # only need ArchiveBoxConfig's fields and source options. Building another
+    # subclass copies every core/plugin field into an otherwise unused model.
+    model = create_model(
+        name,
+        __base__=(ArchiveBoxConfig, BaseSettings),
+        __config__=SettingsConfigDict(**{**ArchiveBoxConfig.model_config, "extra": "ignore"}),
+        __module__=__name__,
+        __doc__="Environment and INI source loader for the pure runtime config model.",
+    )
+    globals()[name] = model
+    return model
 
 
 _ENV_SOURCE_VALUES: tuple[Mapping[str, str | None], dict[str, Any]] | None = None
@@ -1121,13 +1132,16 @@ def load_source_config(*, include_file: bool = True) -> ArchiveBoxBaseConfig:
     re-read every call, and defaults and validators still run every call.
     """
     global _ENV_SOURCE_VALUES
-    env_source = EnvSettingsSource(ArchiveBoxSourceSettings)
+    # Pydantic's source readers inspect only model_fields and model_config;
+    # they don't construct BaseSettings or call its source-loading machinery.
+    source_model = cast(type[BaseSettings], ArchiveBoxConfig)
+    env_source = EnvSettingsSource(source_model)
     env_values = _ENV_SOURCE_VALUES
     if env_values is None or env_values[0] != env_source.env_vars:
         env_values = _ENV_SOURCE_VALUES = (env_source.env_vars, env_source())
     # Same sources, precedence and nested-dict merge as settings_customise_sources():
     # env over ArchiveBox.conf. Copy so validation can never alias the reused env values.
-    file_values = IniConfigSettingsSource(ArchiveBoxSourceSettings)() if include_file else {}
+    file_values = IniConfigSettingsSource(source_model)() if include_file else {}
     values = deep_update(file_values, copy.deepcopy(env_values[1]))
     from django.conf import settings
 
