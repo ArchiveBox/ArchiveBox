@@ -145,8 +145,10 @@ def _find_snapshot_by_ref(snapshot_ref: str, *, request: HttpRequest | None = No
     if not lookup:
         return None
 
-    # Replay needs the owner, not the crawl's potentially huge intake text.
-    snapshots = Snapshot.objects.select_related("crawl", "crawl__created_by").defer("crawl__urls")
+    # Every asset/range request needs the owner, but not the crawl's potentially
+    # huge intake text, saved plugin configuration, or notes. Keep the same
+    # projection as original-domain replay so these are not decoded per asset.
+    snapshots = Snapshot.objects.select_related("crawl", "crawl__created_by").defer("crawl__urls", "crawl__config", "crawl__notes")
 
     if len(lookup) == 12 and "-" not in lookup:
         # Every cold thumbnail/replay host must seek, not scan all snapshot IDs.

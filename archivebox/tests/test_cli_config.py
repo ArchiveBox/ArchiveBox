@@ -11,6 +11,32 @@ from archivebox.config.configset import read_ini_config
 import pytest
 
 
+def test_file_config_written_before_django_is_reconciled_at_startup(initialized_archive):
+    stdout, stderr, code = run_python_cwd(
+        """
+from django.apps import apps
+from archivebox.config.collection import write_config_file
+from archivebox.config.configset import read_ini_config
+from archivebox.config import CONSTANTS
+assert not apps.ready
+write_config_file({"TIMEOUT": "137"})
+assert read_ini_config(CONSTANTS.CONFIG_FILE)["TIMEOUT"] == "137"
+import django
+django.setup()
+from archivebox.machine.models import Machine
+machine = Machine.current()
+machine.refresh_from_db()
+assert machine.config["TIMEOUT"] == "137"
+assert read_ini_config(CONSTANTS.CONFIG_FILE)["TIMEOUT"] == "137"
+print("reconciled")
+""",
+        cwd=initialized_archive,
+    )
+    assert code == 0, stderr
+    assert "reconciled" in stdout
+    assert "Unable to mirror file config to DB" not in stderr
+
+
 @pytest.mark.parametrize("legacy", [False, True])
 def test_secret_key_moves_to_db_without_invalidating_login(initialized_archive, legacy):
     config_file = initialized_archive / "ArchiveBox.conf"

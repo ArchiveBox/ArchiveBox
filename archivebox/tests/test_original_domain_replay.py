@@ -385,6 +385,20 @@ def test_original_domain_defers_wide_crawl_fields_but_keeps_owner_joined(saved_s
             assert row.output_dir == next(snapshot.output_dir for snapshot, _, _ in saved_site if snapshot.pk == row.pk)
 
 
+@pytest.mark.parametrize("short_ref", [False, True])
+def test_snapshot_replay_defers_wide_crawl_fields_but_keeps_owner_joined(saved_site, django_assert_num_queries, short_ref):
+    from archivebox.core.views import _find_snapshot_by_ref
+
+    snapshot = saved_site[0][0]
+    reference = snapshot.id.hex[-12:] if short_ref else str(snapshot.id)
+    with django_assert_num_queries(1):
+        row = _find_snapshot_by_ref(reference)
+        assert row.pk == snapshot.pk
+        assert {"urls", "config", "notes"} <= row.crawl.get_deferred_fields()
+        assert row.crawl.created_by_id == snapshot.crawl.created_by_id
+        assert row.output_dir == snapshot.output_dir
+
+
 @pytest.mark.parametrize("permissions", ["public", "unlisted", "private"])
 def test_original_domain_raw_replay_keeps_exact_host_visibility_and_ranges(admin_client, saved_site, permissions):
     snapshot, _output, original = saved_site[0]

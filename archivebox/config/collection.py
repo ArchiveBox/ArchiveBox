@@ -345,8 +345,13 @@ def write_config_file(config: dict[str, str]) -> AttrDict:
     # Mirror the post-write file state into Machine.config so the DB stays
     # 1:1 with the on-disk file. Recursion-guarded so Machine.save's own
     # mirror-back doesn't loop us.
+    from django.apps import apps
+
     global _MIRROR_IN_PROGRESS
-    if not _MIRROR_IN_PROGRESS:
+    # Settings bootstrap persists a fresh signing key before Django can import
+    # models. Machine.current() reconciles that file once models are available;
+    # attempting the mirror here only imports models that cannot register yet.
+    if apps.models_ready and not _MIRROR_IN_PROGRESS:
         _MIRROR_IN_PROGRESS = True
         try:
             flat, _mtime = _load_file_config_dict()
