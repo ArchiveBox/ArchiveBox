@@ -10,6 +10,31 @@ from django.utils import timezone
 pytestmark = pytest.mark.django_db(transaction=True)
 
 
+def test_idle_runner_does_not_import_capture_services(initialized_archive):
+    import subprocess
+    import sys
+
+    from archivebox.tests.conftest import cli_env
+
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import sys; "
+            "from archivebox.config.django import setup_django; setup_django(); "
+            "from archivebox.workers.runner import run_pending_crawls; "
+            "assert run_pending_crawls(daemon=False) == 0; "
+            "assert not {'abx_dl.events', 'abx_dl.orchestrator', 'abx_dl.cli', 'abxpkg.binary_service'} & sys.modules.keys()",
+        ],
+        cwd=initialized_archive,
+        env=cli_env(),
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
 def test_idle_runner_checks_each_empty_queue_once():
     from archivebox.workers.runner import run_pending_crawls
 

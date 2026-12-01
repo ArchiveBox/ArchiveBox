@@ -252,7 +252,6 @@ def run_runner(
     from archivebox.machine.models import Machine, Process
     from archivebox.core.takeover_util import enter_single_runner_gate, standby_until_foreground_runner_needed
     from archivebox.core.recovery_util import recover_orchestrator_state
-    from abx_dl.services.crawl_lifecycle_service import SnapshotAttemptError
     from archivebox.workers.runner import run_pending_crawls
 
     Machine.current()
@@ -318,8 +317,14 @@ def run_runner(
                         interactive_interrupts=interactive_interrupts,
                     )
                     break
-                except SnapshotAttemptError as e:
-                    if daemon:
+                except Exception as e:
+                    # Resolve the capture exception only after work has failed;
+                    # importing its service eagerly builds the capture event bus
+                    # even when this scheduler has no work. Other failures retain
+                    # the outer command's normal error/shutdown handling.
+                    from abx_dl.services.crawl_lifecycle_service import SnapshotAttemptError
+
+                    if daemon or not isinstance(e, SnapshotAttemptError):
                         raise
                     # The failed attempt is already final. Continue only the
                     # remaining queue, retaining failure for this command's exit.

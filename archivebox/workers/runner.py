@@ -17,49 +17,22 @@ from functools import partial
 from itertools import batched
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from typing import Any, Literal, TextIO, cast
+from typing import TYPE_CHECKING, Any, Literal, TextIO, cast
 
 from asgiref.sync import sync_to_async
 from django.core.exceptions import ValidationError
 from django.db.models import OuterRef, Q, Subquery
 from django.utils import timezone
-from abx_dl.cli import ProgressConsole
-
-from abxpkg.binary_service import BinaryEvent, BinaryRequestEvent, BinaryService
-from abx_dl.events import (
-    CrawlAbortEvent,
-    CrawlCompletedEvent,
-    CrawlEvent,
-    CrawlPauseEvent,
-    CrawlStartEvent,
-    InstallEvent,
-    MachineEvent,
-    SnapshotCleanupEvent,
-    SnapshotCompletedEvent,
-    SnapshotEvent,
-    slow_warning_timeout,
-)
 from abx_dl.catalog import PluginCatalog
-from abx_dl.config import GlobalConfig, RuntimeConfig
-from abx_dl.models import Snapshot as AbxSnapshot
-from abx_dl.orchestrator import (
-    compute_install_phase_timeout,
-    compute_phase_timeout,
-    create_bus as create_downloader_bus,
-    get_install_plugins,
-    parse_input,
-)
-from abx_dl.services.binary_service import PluginBinaryEnvService
-from abx_dl.services.archive_result_service import ArchiveResultService as HookArchiveResultService
-from abx_dl.services.crawl_service import CrawlService as HookCrawlService
-from abx_dl.services.crawl_lifecycle_service import CrawlLifecycleService
-from abx_dl.services import PluginBinariesService
-from abx_dl.services.process_service import ProcessService as HookProcessService
-from abx_dl.services.snapshot_service import SnapshotService as HookSnapshotService
-from abx_dl.cli import LiveBusUI
-from abxbus import BaseEvent
-from abxbus.event_bus import EventBus, get_current_event, in_handler_context
-from abxbus.event_handler import EventHandlerAbortedError, EventHandlerCancelledError
+
+# Idle schedulers need queue models, not capture services or event validators.
+# Import those at the operation that uses them so server startup does not
+# compete with HTTP workers to initialize an unused capture runtime.
+if TYPE_CHECKING:
+    from abxbus import BaseEvent
+    from abxbus.event_bus import EventBus
+    from abx_dl.cli import LiveBusUI
+    from abx_dl.events import CrawlAbortEvent, CrawlStartEvent, SnapshotCleanupEvent, SnapshotEvent
 
 from archivebox.workers.resource_admission import RESOURCE_RECHECK_SECONDS, resource_admission
 
@@ -79,14 +52,6 @@ from archivebox.plugins.selection import parse_plugin_selection
 from archivebox.workers.models import ACTIVE_STATE_LEASE_SECONDS
 from archivebox.uuid_compat import compact_uuid
 from archivebox.crawls.locks import crawl_lifecycle_lock
-
-from archivebox.services.archive_result_service import ArchiveResultService
-from archivebox.services.binary_service import ArchiveBoxBinaryService, project_abxpkg_derived_cache_to_db
-from archivebox.services.crawl_service import CrawlService
-from archivebox.services.machine_service import MachineService
-from archivebox.services.process_service import ProcessService as PersistedProcessService
-from archivebox.services.snapshot_service import SnapshotService
-from archivebox.services.tag_service import TagService
 
 
 def _bus_name(prefix: str, identifier: str) -> str:
@@ -123,6 +88,8 @@ def create_bus(*, config: ArchiveBoxBaseConfig | dict[str, Any] | None = None, *
     CrawlRunner defers registration until its asynchronous startup has resolved
     crawl state. Passing None creates that bus without registering apps yet.
     """
+    from abx_dl.orchestrator import create_bus as create_downloader_bus
+
     bus = create_downloader_bus(**kwargs)
     if config is not None:
         register_plugin_eventbus(bus, normalize_runtime_config(config))
@@ -141,6 +108,8 @@ def _enable_requested_plugins(config: dict[str, Any], plugins: PluginCatalog) ->
 
 
 def _runner_task_context() -> contextvars.Context:
+    from abxbus.event_bus import EventBus
+
     context = contextvars.copy_context()
     context.run(EventBus.current_event_context.set, None)
     context.run(EventBus.current_handler_id_context.set, None)
@@ -149,6 +118,8 @@ def _runner_task_context() -> contextvars.Context:
 
 
 def _is_external_task_cancelled(error: asyncio.CancelledError) -> bool:
+    from abxbus.event_handler import EventHandlerAbortedError, EventHandlerCancelledError
+
     return not isinstance(error, (EventHandlerAbortedError, EventHandlerCancelledError))
 
 
@@ -161,6 +132,8 @@ async def _run_event_now(event, timeout: float | None = None):
 
 def snapshot_attempt_timeout(plugins: PluginCatalog, config: dict[str, Any]) -> float:
     # The hard ceiling the runner gives one complete capture attempt.
+    from abx_dl.orchestrator import compute_phase_timeout
+
     return compute_phase_timeout(plugins.hooks("Snapshot"), config) + 120.0
 
 
@@ -205,6 +178,18 @@ class CrawlRunner:
         claimed_snapshot: tuple[str, str, datetime] | None = None,
         on_admission: Callable[[], None] | None = None,
     ):
+        from archivebox.services.binary_service import ArchiveBoxBinaryService
+        from archivebox.services.archive_result_service import ArchiveResultService
+        from abxpkg.binary_service import BinaryService
+        from abx_dl.events import CrawlAbortEvent
+        from archivebox.services.crawl_service import CrawlService
+        from abx_dl.services.archive_result_service import ArchiveResultService as HookArchiveResultService
+        from abx_dl.services.process_service import ProcessService as HookProcessService
+        from archivebox.services.machine_service import MachineService
+        from archivebox.services.process_service import ProcessService as PersistedProcessService
+        from archivebox.services.snapshot_service import SnapshotService
+        from archivebox.services.tag_service import TagService
+
         self.crawl = crawl
         self.catalog = get_plugin_catalog()
         self.bus = create_bus(
@@ -304,6 +289,8 @@ class CrawlRunner:
                 (sys.__stderr__ or sys.stderr).flush()
 
     def _interrupt_hook(self) -> None:
+        from abx_dl.events import CrawlPauseEvent
+
         if self._user_aborted:
             # An explicit abort is already draining hook groups with normal
             # grace periods. A further Ctrl+C requests immediate force exit.
@@ -339,6 +326,8 @@ class CrawlRunner:
         asyncio.get_running_loop().create_task(dispatch())
 
     async def _prompt_in_foreground(self, hook_name: str) -> Literal["abort", "retry", "skip"]:
+        from abx_dl.services.process_service import ProcessService as HookProcessService
+
         rendered = self._live_ui.show_interrupt_prompt(hook_name) if self._live_ui is not None else False
         if sys.stdin.isatty():
             # Direct run is itself the outer terminal owner. Keep its asyncio
@@ -432,6 +421,8 @@ class CrawlRunner:
         return crawl.is_paused
 
     async def watch_for_cancelled_crawl(self, parent_event: BaseEvent, *, poll_interval: float = 1.0) -> None:
+        from abx_dl.events import CrawlAbortEvent
+
         while True:
             await asyncio.sleep(poll_interval)
             # A received control event already stopped admission. Echoing that
@@ -453,6 +444,8 @@ class CrawlRunner:
         )
 
     async def run(self) -> None:
+        from archivebox.services.binary_service import project_abxpkg_derived_cache_to_db
+
         root_snapshot_id: str | None = None
         bus_destroyed = False
         run_state_loaded = False
@@ -575,6 +568,9 @@ class CrawlRunner:
         # ORM queue reads return UUIDs; event records carry compact strings.
         # Use the shared UUID representation before task/lease lookup and the
         # preparation/cleanup guards, or later snapshots skip those projections.
+        from abx_dl.events import CrawlStartEvent
+        from abxbus.event_bus import get_current_event, in_handler_context
+
         snapshot_id = str(compact_uuid(snapshot_id))
         if self._resource_deferred or self._scheduler_yielded:
             return
@@ -786,6 +782,9 @@ class CrawlRunner:
             raise ExceptionGroup("One or more snapshot tasks failed", task_errors)
 
     async def enqueue_pending_snapshots_from_projection(self) -> None:
+        from abx_dl.events import CrawlStartEvent
+        from abxbus.event_bus import get_current_event
+
         from archivebox.core.models import Snapshot
         from archivebox.config.common import get_config
 
@@ -947,6 +946,8 @@ class CrawlRunner:
         return snapshot_ids
 
     def create_initial_snapshots(self) -> list:
+        from abx_dl.orchestrator import parse_input
+
         from archivebox.misc.util import validate_url
 
         if self.crawl.snapshot_set.exists():
@@ -1052,6 +1053,8 @@ class CrawlRunner:
         )
 
     def _create_live_ui(self) -> LiveBusUI | None:
+        from abx_dl.cli import LiveBusUI, ProgressConsole
+
         if not self.show_progress:
             return None
         stdout_is_tty = sys.stdout.isatty()
@@ -1208,6 +1211,14 @@ class CrawlRunner:
         return payload
 
     async def run_crawl(self, root_snapshot_id: str, snapshot_ids: list[str]) -> None:
+        from abx_dl.models import Snapshot as AbxSnapshot
+        from abx_dl.events import CrawlCompletedEvent, CrawlEvent, InstallEvent, MachineEvent, slow_warning_timeout
+        from abx_dl.services.crawl_lifecycle_service import CrawlLifecycleService
+        from abx_dl.services.crawl_service import CrawlService as HookCrawlService
+        from abx_dl.services import PluginBinariesService
+        from abx_dl.services.binary_service import PluginBinaryEnvService
+        from abx_dl.orchestrator import compute_install_phase_timeout, compute_phase_timeout, get_install_plugins
+
         snapshot = await self.load_snapshot_payload(root_snapshot_id, prepare=False)
         config = normalize_runtime_config(snapshot["config"])
         derived_config = normalize_runtime_config(self.derived_config)
@@ -1377,6 +1388,19 @@ class CrawlRunner:
             return
 
     async def run_snapshot(self, snapshot_id: str, crawl_start_event: CrawlStartEvent | None = None) -> None:
+        from abx_dl.models import Snapshot as AbxSnapshot
+        from abx_dl.events import (
+            CrawlStartEvent,
+            MachineEvent,
+            SnapshotCleanupEvent,
+            SnapshotCompletedEvent,
+            SnapshotEvent,
+            slow_warning_timeout,
+        )
+        from abx_dl.config import GlobalConfig, RuntimeConfig
+        from abx_dl.services.snapshot_service import SnapshotService as HookSnapshotService
+        from abxbus.event_bus import get_current_event
+
         async with self.snapshot_semaphore:
             parent_event = crawl_start_event or get_current_event()
             if not isinstance(parent_event, CrawlStartEvent):
@@ -1681,6 +1705,15 @@ def _run_crawl_locked(
 
 
 async def _run_binary(binary_id: str) -> None:
+    from archivebox.services.binary_service import ArchiveBoxBinaryService
+    from abxpkg.binary_service import BinaryEvent, BinaryRequestEvent, BinaryService
+    from abx_dl.services.process_service import ProcessService as HookProcessService
+    from abx_dl.events import MachineEvent
+    from archivebox.services.machine_service import MachineService
+    from archivebox.services.process_service import ProcessService as PersistedProcessService
+    from abx_dl.services.binary_service import PluginBinaryEnvService
+    from archivebox.services.tag_service import TagService
+
     from archivebox.config.common import get_config
     from archivebox.machine.models import Binary, Machine
 
@@ -2119,6 +2152,19 @@ def run_due_binary(binary, *, lock_seconds: int) -> bool:
 
 
 async def _run_install(plugin_names: list[str] | None = None) -> None:
+    from abx_dl.models import Snapshot as AbxSnapshot
+    from archivebox.services.binary_service import ArchiveBoxBinaryService
+    from abxpkg.binary_service import BinaryService
+    from abx_dl.services.process_service import ProcessService as HookProcessService
+    from abx_dl.events import InstallEvent, MachineEvent, slow_warning_timeout
+    from abx_dl.cli import LiveBusUI, ProgressConsole
+    from archivebox.services.machine_service import MachineService
+    from archivebox.services.process_service import ProcessService as PersistedProcessService
+    from abx_dl.services import PluginBinariesService
+    from abx_dl.services.binary_service import PluginBinaryEnvService
+    from archivebox.services.tag_service import TagService
+    from abx_dl.orchestrator import compute_install_phase_timeout, get_install_plugins
+
     from archivebox.config.common import get_config
     from archivebox.machine.models import Machine
     from archivebox.plugins.discovery import get_enabled_plugins

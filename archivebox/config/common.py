@@ -795,7 +795,13 @@ def _plugin_config_properties(plugin_schemas: PluginSchemaDocuments) -> dict[str
 
 
 def _plugin_config_model(plugin_schemas: PluginSchemaDocuments) -> type[BaseModel]:
-    return build_config_model("ArchiveBoxPluginConfig", _plugin_config_properties(plugin_schemas))
+    # Core definitions win over plugin declarations of the same key. Exclude
+    # those declarations before building the plugin model so inheritance can
+    # reuse its remaining fields without rebuilding or overriding core fields.
+    properties = {
+        key: prop for key, prop in _plugin_config_properties(plugin_schemas).items() if key not in ArchiveBoxBaseConfig.model_fields
+    }
+    return build_config_model("ArchiveBoxPluginConfig", properties)
 
 
 @lru_cache(maxsize=1)
@@ -1064,17 +1070,18 @@ class ArchiveBoxBaseConfig(
 
 
 def _build_archivebox_config_model(plugin_schemas: PluginSchemaDocuments) -> type[ArchiveBoxBaseConfig]:
-    core_fields = set(ArchiveBoxBaseConfig.model_fields)
-    plugin_fields: dict[str, Any] = {
-        key: (field.annotation, field) for key, field in _plugin_config_model(plugin_schemas).model_fields.items() if key not in core_fields
-    }
+    # Inherit the already typed plugin fields instead of asking Pydantic to
+    # reconstruct hundreds of FieldInfo objects from annotations a second time.
+    # Pydantic collects bases in reverse order, so keep core fields first. Keep the core
+    # config explicit too: plugin models enable assignment validation,
+    # whereas runtime config has always validated when it is constructed.
     return cast(
         type[ArchiveBoxBaseConfig],
         create_model(
             "ArchiveBoxConfig",
-            __base__=ArchiveBoxBaseConfig,
+            __base__=(_plugin_config_model(plugin_schemas), ArchiveBoxBaseConfig),
+            __config__=SettingsConfigDict(**{**ArchiveBoxBaseConfig.model_config, "validate_assignment": False}),
             __module__=__name__,
-            **plugin_fields,
         ),
     )
 
