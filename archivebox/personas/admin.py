@@ -124,7 +124,8 @@ class PersonaAdmin(ConfigEditorMixin, BaseModelAdmin):
             "<div><strong>auth.json</strong><code>{}</code></div>"
             "</div></details>",
             obj.path,
-            obj.CHROME_USER_DATA_DIR,
+            # Display the configured location without resolving the archive mount.
+            obj.path / "chrome_profile",
             obj.CHROME_DOWNLOADS_DIR,
             obj.COOKIES_FILE or (obj.path / "cookies.txt"),
             obj.AUTH_STORAGE_FILE or (obj.path / "auth.json"),
