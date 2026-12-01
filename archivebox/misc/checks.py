@@ -103,8 +103,8 @@ def check_migrations(*, blocking: bool = True, auto_apply: bool = False, cancel_
     from archivebox import DATA_DIR
     from archivebox.misc.db import apply_migrations, migration_state, pending_migrations
 
-    pending, missing_from_code, _rollback_targets = migration_state()
     is_migrating = any(arg in sys.argv for arg in ["makemigrations", "migrate", "init"]) or os.environ.get("ARCHIVEBOX_WANTS_INIT") == "1"
+    pending, missing_from_code, _rollback_targets = migration_state(record_replacements=auto_apply and not is_migrating)
 
     if missing_from_code:
         print(

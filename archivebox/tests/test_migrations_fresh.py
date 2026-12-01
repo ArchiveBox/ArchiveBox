@@ -68,6 +68,35 @@ def test_status_after_init(tmp_path):
     assert result.returncode == 0, f"Status failed: {result.stderr}"
 
 
+def test_startup_records_completed_replacements_without_changing_schema(initialized_archive):
+    from django.db import connection
+    from archivebox.misc.db import migration_state
+
+    # Collections upgraded before a squash shipped have every original record
+    # but no replacement record. Its schema is already the current schema.
+    with use_archivebox_db(initialized_archive):
+        recorder = MigrationRecorder(connection)
+        replaced = ("machine", "0001_squashed_0023_repair_binary_field_indexes")
+        recorder.record_unapplied(*replaced)
+        before = set(recorder.applied_migrations())
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT name, sql FROM sqlite_schema ORDER BY name")
+            schema = cursor.fetchall()
+        assert migration_state()[:2] == ([], [])
+        assert set(recorder.applied_migrations()) == before
+
+    result = run_archivebox_migration_cmd(initialized_archive, ["status"])
+    assert result.returncode == 0, result.stdout + result.stderr
+
+    with use_archivebox_db(initialized_archive):
+        assert set(MigrationRecorder(connection).applied_migrations()) == before | {replaced}
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT name, sql FROM sqlite_schema ORDER BY name")
+            assert cursor.fetchall() == schema
+            cursor.execute("PRAGMA integrity_check")
+            assert cursor.fetchone() == ("ok",)
+
+
 def test_add_url_after_init(tmp_path):
     """Should be able to add URLs after init with --index-only."""
     env = cli_env(disable_extractors=True)

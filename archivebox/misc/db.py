@@ -566,7 +566,11 @@ HISTORICAL_GHOST_MIGRATIONS: frozenset[tuple[str, str]] = frozenset(
 
 
 @enforce_types
-def migration_state(out_dir: Path = CONSTANTS.DATA_DIR) -> tuple[list[str], list[str], dict[str, str]]:
+def migration_state(
+    out_dir: Path = CONSTANTS.DATA_DIR,
+    *,
+    record_replacements: bool = False,
+) -> tuple[list[str], list[str], dict[str, str]]:
     """Cheaply compare migration files to django_migrations without invoking migrate."""
     from importlib import import_module
     from pkgutil import iter_modules
@@ -630,6 +634,15 @@ def migration_state(out_dir: Path = CONSTANTS.DATA_DIR) -> tuple[list[str], list
     pending = [f"{app}.{name}" for app, name in sorted(set(loader.graph.nodes) - applied)]
     missing_pairs = sorted(applied - disk_migrations - squashed_replaced - HISTORICAL_GHOST_MIGRATIONS)
     missing_from_code = [f"{app}.{name}" for app, name in missing_pairs]
+    if record_replacements and not pending and not missing_from_code and set(loader.replacements) - recorded:
+        from django.db.migrations.executor import MigrationExecutor
+
+        # A newly shipped squash can already be satisfied by its originals.
+        # Django's normal migrate bookkeeping records that fact without running
+        # schema operations. Do it once during writable CLI startup so later
+        # processes can use the filename check instead of rebuilding this graph.
+        # Read-only callers and incomplete/newer schemas never write here.
+        MigrationExecutor(connection).check_replacements()
     rollback_targets = {
         app: (
             max(name for disk_app, name in disk_migrations if disk_app == app)
