@@ -52,12 +52,10 @@ def CrawlerMiddleware(get_response):
     suffix = "(?:" + "|".join(re.escape(path) for path in outputs) + ")" if outputs else r"(?!)"
     direct_path = re.compile(rf"^/{suffix}$")
     snapshot_path = re.compile(rf"^/(?:{'|'.join(PREFIXES[1:])}){suffix}$")
-    robots = "User-agent: *\nDisallow: /\n"
-    robots += "Content-signal: search=no, ai-input=yes, ai-train=no, use=reference\n"
 
     def inspect(request):
         if request.path == "/robots.txt":
-            response = HttpResponse(robots, content_type="text/plain; charset=utf-8")
+            response = HttpResponse("User-agent: *\nDisallow: /\n", content_type="text/plain; charset=utf-8")
             response["Cache-Control"] = "public, max-age=300"
             return response, False
         if request.path in {"/health", "/health/"}:

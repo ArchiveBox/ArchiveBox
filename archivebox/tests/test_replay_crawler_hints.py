@@ -58,11 +58,10 @@ def test_real_replay_crawler_hints_preserve_raw_outputs_and_zip_downloads(snapsh
     with requests.Session() as client:
         client.trust_env = False
         for host in ("admin.archivebox.localhost", "web.archivebox.localhost", snapshot_host):
-            robots = client.get(f"{live_server.url}/robots.txt", headers={"Host": host}, timeout=10)
-            assert robots.status_code == 200
-            assert robots.text.startswith("User-agent: *\nDisallow: /\n")
-            assert robots.text.count("User-agent:") == 1
-            assert "Content-signal: search=no, ai-input=yes, ai-train=no, use=reference\n" in robots.text
+            for agent in ("Mozilla/5.0", "Googlebot/2.1", "GPTBot/1.4", "ChatGPT-User/1.0"):
+                robots = client.get(f"{live_server.url}/robots.txt", headers={"Host": host, "User-Agent": agent}, timeout=10)
+                assert robots.status_code == 200
+                assert robots.content == b"User-agent: *\nDisallow: /\n"
 
         client.headers["Host"] = snapshot_host
         raw = client.get(f"{live_server.url}/wget/index.html?raw=1", timeout=10)
