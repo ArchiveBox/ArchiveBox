@@ -24,6 +24,7 @@ from archivebox.tests.conftest import (
     wait_for_log_count,
     wait_for_pid_to_disappear,
     wait_for_snapshot_capture,
+    wait_for_worker_pid_from_log,
     worker_pid_from_log,
 )
 from archivebox.tests.test_orm_helpers import use_archivebox_db
@@ -59,9 +60,9 @@ def test_behavior_daemonized_server_restarts_cleanly_after_forced_stop(tmp_path,
 
 
 @pytest.mark.timeout(240)
-def test_live_second_server_takes_over_existing_server_process(tmp_path, initialized_archive):
+def test_live_second_server_takes_over_existing_server_process(tmp_path, initialized_archive, free_tcp_port_factory):
 
-    env = cli_env(live=True)
+    env = cli_env(live=True, SEARCH_BACKEND_SONIC_PORT=str(free_tcp_port_factory()))
     port = get_free_port()
     first = None
     second = None
@@ -167,9 +168,9 @@ def test_live_server_keeps_http_runtime_while_update_runs_real_sqlite_indexer(tm
 
 
 @pytest.mark.timeout(420)
-def test_live_repeated_server_startups_take_over_cleanly(tmp_path, initialized_archive):
+def test_live_repeated_server_startups_take_over_cleanly(tmp_path, initialized_archive, free_tcp_port_factory):
 
-    env = cli_env(live=True)
+    env = cli_env(live=True, SEARCH_BACKEND_SONIC_PORT=str(free_tcp_port_factory()))
     port = get_free_port()
     servers: list[subprocess.Popen[str]] = []
     server_pids: list[int] = []
@@ -182,7 +183,7 @@ def test_live_repeated_server_startups_take_over_cleanly(tmp_path, initialized_a
             servers.append(server)
             server_pids.append(server.pid)
             uvicorn_pids.append(worker_pid_from_log(log_path, "worker_uvicorn"))
-            runner_pids.append(worker_pid_from_log(log_path, "worker_runner"))
+            runner_pids.append(wait_for_worker_pid_from_log(log_path, "worker_runner"))
 
             if index > 0:
                 previous_server = servers[index - 1]
