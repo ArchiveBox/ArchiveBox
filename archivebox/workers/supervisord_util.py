@@ -418,7 +418,9 @@ def SERVER_WORKER(host: str, port: str) -> dict[str, str]:
             MALLOC_ARENA_MAX=os.environ.get("MALLOC_ARENA_MAX", "2"),
             WEB_CONCURRENCY=os.environ.get("WEB_CONCURRENCY") or str(resource_admission.http_workers()),
         ),
-        "autostart": "false",
+        # Supervisor replaces the group on config updates. The web listener
+        # must come back even when no ArchiveBox caller is waiting to start it.
+        "autostart": "true",
         "autorestart": "true",
         "stopasgroup": "true",
         "killasgroup": "true",

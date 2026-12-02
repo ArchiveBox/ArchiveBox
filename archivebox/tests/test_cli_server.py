@@ -23,12 +23,14 @@ from types import SimpleNamespace
 import pytest
 
 from archivebox.tests.conftest import (
+    _run_archivebox_manage_shell,
     _wait_for_archivebox_workers,
     assert_no_processes_for_data_dir,
     assert_port_open,
     cli_env,
     find_process,
     get_free_port,
+    get_http_response,
     kill_processes_for_data_dir,
     pid_is_alive,
     resolve_abxpkg_binary_env,
@@ -1163,3 +1165,39 @@ def test_live_servers_in_different_data_dirs_do_not_interfere(initialized_archiv
         kill_processes_for_data_dir(second_data_dir)
         assert_no_processes_for_data_dir(first_data_dir, timeout=12)
         assert_no_processes_for_data_dir(second_data_dir, timeout=12)
+
+
+def test_server_worker_count_update_restores_http_readiness(archivebox_daemon_server):
+    server = archivebox_daemon_server(SEARCH_BACKEND_ENGINE="sqlite", WEB_CONCURRENCY="1")
+    worker_log = server.data_dir / "logs" / "worker_uvicorn.log"
+    wait_for_log_count(worker_log, "Application startup complete.", 1)
+    before = server.wait_for_workers(("worker_uvicorn",))["worker_uvicorn"]["pid"]
+
+    socket_path = (
+        _run_archivebox_manage_shell(
+            server.data_dir,
+            server.env,
+            "from archivebox.workers.supervisord_util import get_sock_file; print(get_sock_file())",
+        )
+        .strip()
+        .splitlines()[-1]
+    )
+    config_dir = Path(socket_path).parent
+    worker_config = config_dir / "workers" / "worker_uvicorn.conf"
+    config = worker_config.read_text()
+    assert 'WEB_CONCURRENCY="1"' in config
+    worker_config.write_text(config.replace('WEB_CONCURRENCY="1"', 'WEB_CONCURRENCY="2"'))
+
+    subprocess.run(
+        [str(Path(sys.executable).with_name("supervisorctl")), "-c", str(config_dir / "supervisord.conf"), "update", "worker_uvicorn"],
+        cwd=server.data_dir,
+        capture_output=True,
+        text=True,
+        timeout=45,
+        check=True,
+    )
+    wait_for_log_count(worker_log, "Application startup complete.", 3, timeout=20)
+    after = server.worker_state()["worker_uvicorn"]
+    assert after["statename"] == "RUNNING" and after["pid"] != before, after
+    response = get_http_response(server.port, host=f"127.0.0.1:{server.port}", path="/health/", timeout=5)
+    assert response.status_code == 200 and response.headers.get("X-ArchiveBox-Health") == "OK"
