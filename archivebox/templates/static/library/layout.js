@@ -1,4 +1,13 @@
 (() => {
+  // Touch scrolling must never turn into a move, including native link/image
+  // drags in read-only sidebars and rows added by streamed searches.
+  const mobileDragViewport = matchMedia('(max-width: 767px)');
+  document.addEventListener('dragstart', event => {
+    if (mobileDragViewport.matches && event.target.closest?.('.snapshot-library')) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    }
+  }, true);
   function setBadgeCounter(row, total, visible) {
     const expanded = row.pills.classList.contains('library-tags-expanded');
     const label = row.pills.dataset.badgeLabel || 'tags';
@@ -256,7 +265,7 @@
 
     const library = sidebar.closest('.snapshot-library');
     const toggle = sidebar.querySelector('.folder-mobile-toggle');
-    const viewport = matchMedia('(max-width: 767px)');
+    const viewport = matchMedia(document.body.matches('.model-snapshot.change-list') ? '(max-width: 1024px)' : '(max-width: 767px)');
     const mode = sidebar.dataset.mode || 'folders';
     const folderName = sidebar.querySelector('.folder-row:has([aria-current="page"])')?.dataset.folderName ||
       sidebar.querySelector('.library-entry [aria-current=page]')?.textContent.trim() ||

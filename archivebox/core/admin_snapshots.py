@@ -663,10 +663,16 @@ class SnapshotAdmin(SearchResultsAdminMixin, ConfigEditorMixin, BaseModelAdmin):
         relative_time = "just now" if minutes_ago == 0 else f"{minutes_ago}m ago" if minutes_ago < 60 else f"{minutes_ago // 60}hr ago"
         date = date_format(created_at, "Y-m-d")
         time = date_format(created_at, "g:i A")
+        permissions = normalize_permissions(obj.__dict__.get("snapshot_permissions", obj.permissions))
+        _, permission_label, _, _ = SNAPSHOT_PERMISSION_META[permissions]
         return format_html(
-            '<span class="snapshot-created-at{}"><span class="snapshot-created-at__date">{}</span><span class="snapshot-created-at__time">{}</span>'
+            '<span class="snapshot-created-at{}"><span class="snapshot-row-permission" role="img" title="{}" aria-label="{}">{}</span>'
+            '<span class="snapshot-created-at__date">{}</span><span class="snapshot-created-at__time">{}</span>'
             '<span class="snapshot-created-at__relative" title="{}">{}</span></span>',
             " snapshot-created-at--today" if created_at.date() == timezone.localdate(now) else "",
+            permission_label,
+            permission_label,
+            render_permission_icon(permissions),
             date,
             time,
             f"{date} {time} {date_format(created_at, 'T')}",
@@ -1317,17 +1323,7 @@ class SnapshotAdmin(SearchResultsAdminMixin, ConfigEditorMixin, BaseModelAdmin):
             attrs={"id": f"tags_inline_{obj.pk}"},
             snapshot_id=str(obj.pk),
         )
-        permissions = normalize_permissions(obj.__dict__.get("snapshot_permissions", obj.permissions))
-        _, permission_label, _, _ = SNAPSHOT_PERMISSION_META[permissions]
-        permission_svg = render_permission_icon(permissions)
-        return format_html(
-            '<span class="snapshot-row-permission" role="img" title="{}" aria-label="{}">{}</span>'
-            '<span class="tags-inline-editor tags-inline-editor--compact">{}</span>',
-            permission_label,
-            permission_label,
-            permission_svg,
-            tags_html,
-        )
+        return format_html('<span class="tags-inline-editor tags-inline-editor--compact">{}</span>', tags_html)
 
     @admin.display(description="Tags")
     def tags_badges(self, obj):

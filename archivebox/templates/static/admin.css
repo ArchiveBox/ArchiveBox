@@ -2439,9 +2439,9 @@ tbody .output-link:hover {opacity: 1;}
 }
 @container snapshot-rows (max-width: 520px) {
     .model-snapshot.change-list #result_list tbody tr {
-        grid-template-columns: 16px minmax(0, 1fr) max-content max-content;
-        column-gap: 6px;
-        padding: 6px !important;
+        /* Keep the checkbox centered under the view toggle and reclaim space beside it. */
+        column-gap: 2px;
+        padding: 4px 4px 4px 6px !important;
     }
 }
 
@@ -2600,6 +2600,11 @@ tbody .output-link:hover {opacity: 1;}
     min-width: 0;
 }
 
+.model-snapshot.change-list .cards .card-date .snapshot-created-at {
+    flex-direction: row;
+    gap: 4px;
+}
+
 .model-snapshot.change-list .cards .card-date {
     flex: none;
     margin-left: 6px;
@@ -2741,10 +2746,6 @@ tbody .output-link:hover {opacity: 1;}
 
     .model-snapshot.change-list #changelist .actions-tags-with-buttons {
         grid-template-columns: minmax(0, 1fr) 34px 34px;
-    }
-
-    .model-snapshot.change-list #result_list tbody tr {
-        gap: 2px 4px;
     }
 
     .model-snapshot.change-list #result_list tbody td.field-files .files-icons {
@@ -4197,7 +4198,7 @@ body.change-list:not(.model-snapshot) #changelist #toolbar .changelist-search-su
     :is(body:not(.embedded-change-list), .snapshot-changelist-widget).model-snapshot.change-list #changelist #changelist-form > .actions-top .action-buttons {
         grid-column: 1 / -1;
         width: auto !important;
-        margin: 0 6px;
+        margin: 0;
     }
 
     :is(body:not(.embedded-change-list), .snapshot-changelist-widget).model-snapshot.change-list #changelist #changelist-form > .actions-top .action-buttons {
@@ -4491,12 +4492,78 @@ html.archivebox-native-app:has(body > #progress-monitor) #progress-monitor #prog
 #content #changelist #changelist-form .actions .actions-folder label { gap: 6px; }
 #content #changelist #changelist-form .actions .actions-folder select { min-height: 34px; margin: 0; padding: 5px 8px; }
 #content #changelist #changelist-form .actions .action-summary { height: auto !important; margin-left: auto !important; }
+/* Keep counts in the search row when selection exposes the bulk controls.
+   Flatten both action wrappers so the existing controls share the outer grid. */
+body.model-snapshot.change-list #changelist .changelist-form-container > div:has(.action-buttons:not([hidden])) {
+    grid-template-columns: minmax(180px, 320px) minmax(0, 1fr) max-content !important;
+    grid-template-areas: "toolbar toolbar counts" "tags actions actions" "results results results" "footer footer footer" !important;
+}
+body.model-snapshot.change-list #content #changelist #changelist-form > .actions-top,
+body.model-snapshot.change-list #content #changelist #changelist-form > .actions-top .actions-left {
+    display: contents !important;
+}
+body.model-snapshot.change-list #content #changelist #changelist-form > .actions-top .action-summary {
+    grid-area: counts !important;
+    align-self: stretch !important;
+    justify-self: stretch;
+    box-sizing: border-box;
+    margin: 0 !important;
+    padding-inline-end: 6px !important;
+    min-height: var(--library-toolbar-height, 44px) !important;
+    border-bottom: 1px solid var(--hairline-color, #e4e7ec);
+}
+body.model-snapshot.change-list #content #changelist #changelist-form > .actions-top:has(.action-buttons:not([hidden])) .actions-tags-with-buttons {
+    grid-area: tags;
+    max-width: none !important;
+    margin: 8px 4px 8px 8px;
+}
+body.model-snapshot.change-list #content #changelist #changelist-form > .actions-top:has(.action-buttons:not([hidden])) .action-buttons {
+    grid-area: actions;
+    align-self: center;
+    margin: 8px 8px 8px 4px;
+}
+.action-tags-toggle { display: none !important; }
 @media (max-width: 767px) {
+    body.model-snapshot.change-list #changelist .changelist-form-container > div:has(.action-buttons:not([hidden])) {
+        grid-template-columns: minmax(0, 1fr) max-content !important;
+        grid-template-areas: "toolbar counts" "actions actions" "tags tags" "results results" "footer footer" !important;
+    }
+    body.model-snapshot.change-list #content #changelist #changelist-form > .actions-top:has(.action-buttons:not([hidden])) :is(.actions-tags-with-buttons, .action-buttons) {
+        width: auto !important;
+        margin: 4px 8px;
+    }
     #content #changelist #changelist-form .actions .actions-tags-with-buttons { max-width: none !important; flex-basis: 100%; }
     #content #changelist #changelist-form .actions .actions-folder select { min-height: 44px; }
     #content #changelist #changelist-form .actions .action-buttons { width: 100% !important; }
     #content #changelist #changelist-form .actions .action-buttons > * { flex: 1 1 calc(50% - 6px); }
     #content #changelist #changelist-form .actions .action-buttons .button { width: 100%; }
+
+    /* Preserve the existing native menus and actions while collapsing their
+       labels. The tag editor expands into its own row only when requested. */
+    body.model-snapshot #content #changelist #changelist-form .actions .action-tags-toggle {
+        display: inline-flex !important;
+    }
+    body.model-snapshot #content #changelist #changelist-form .actions:not(:has(.action-tags-toggle[aria-expanded="true"])) .actions-tags-with-buttons {
+        display: none !important;
+    }
+    body.model-snapshot #content #changelist #changelist-form .actions .action-buttons {
+        flex-wrap: nowrap;
+    }
+    body.model-snapshot #content #changelist #changelist-form .actions .action-buttons > * {
+        flex: 1 1 0;
+        min-width: 0;
+    }
+    body.model-snapshot #content #changelist #changelist-form .actions .action-buttons .button {
+        height: var(--library-control-size, 32px) !important;
+        min-height: var(--library-control-size, 32px) !important;
+        font-size: 0 !important;
+        gap: 0;
+        justify-content: center;
+        padding: 6px !important;
+    }
+    body.model-snapshot #content #changelist #changelist-form .actions .action-buttons .button > span {
+        display: none;
+    }
 
     /* The real select covers the flex item; keep its visible label inside it. */
     #content #changelist #changelist-form .actions .action-buttons > .action-folder-wrapper,

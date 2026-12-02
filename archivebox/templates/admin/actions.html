@@ -24,6 +24,9 @@
       {% if enhanced_actions < 11 or snapshot_action_choices %}</span>{% endif %}
       {% if enhanced_actions < 11 or snapshot_action_choices %}
         <div class="action-buttons" hidden>
+          {% if cl.opts.model_name == 'snapshot' %}
+            <button type="button" class="button action-tags-toggle" aria-label="Edit tags" title="Edit tags" aria-expanded="false">{% include "admin/action_icon.html" with action="tags" %}</button>
+          {% endif %}
           {% if tag_action_choices or snapshot_action_choices %}
             {% if tag_action_choices %}<span class="tag-list-action-group" role="group" aria-label="Tag actions">{% include "admin/snapshot_action_buttons.html" with action_choices=tag_action_choices tagged_list=True %}</span>{% endif %}
             {% if snapshot_action_choices %}<span class="tag-list-action-group" role="group" aria-label="Snapshot actions" data-tagged-snapshot-actions>{% include "admin/snapshot_action_buttons.html" with action_choices=snapshot_action_choices tagged_list=True %}</span>{% endif %}

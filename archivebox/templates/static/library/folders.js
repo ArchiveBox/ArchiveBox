@@ -1242,6 +1242,17 @@ document.addEventListener('DOMContentLoaded', () => {
   let movingFolder = null;
   let expandTimer;
   let badge;
+  const mobileDragViewport = matchMedia('(max-width: 767px)');
+  mobileDragViewport.addEventListener('change', () => {
+    clearDrag();
+    form?.querySelectorAll('input.action-select').forEach(input => {
+      const row = input.closest('tr,.card');
+      if (row) row.draggable = !mobileDragViewport.matches;
+    });
+    sidebar.querySelectorAll('[data-drag-initialized]').forEach(row => {
+      row.draggable = !mobileDragViewport.matches;
+    });
+  });
   function clearDrag() {
     dragging = false;
     movingFolder = null;
@@ -1278,7 +1289,7 @@ document.addEventListener('DOMContentLoaded', () => {
     root?.querySelectorAll('input.action-select').forEach(checkbox => {
       const row = checkbox.closest('tr,.card');
       if (!row) return;
-      row.draggable = true;
+      row.draggable = !mobileDragViewport.matches;
       // Images and links otherwise start their own native drag instead of moving
       // the selected snapshots. Clicking those links still works normally.
       row.querySelectorAll('a,img').forEach(element => {element.draggable = false;});
@@ -1307,7 +1318,7 @@ document.addEventListener('DOMContentLoaded', () => {
   }
   function initializeFolderDragging(folderRows) {
     folderRows.forEach(row => {
-      row.draggable = true;
+      row.draggable = !mobileDragViewport.matches;
       row.addEventListener('dragstart', event => {
         const target = event.target instanceof Element ? event.target : event.target.parentElement;
         if (target?.closest('button,input')) {event.preventDefault(); return;}

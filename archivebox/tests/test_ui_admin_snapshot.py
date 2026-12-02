@@ -2109,6 +2109,17 @@ def test_snapshot_rows_on_mobile_tablet_and_desktop(configured_snapshot_admin, b
             )
             today_row = page.locator("#result_list tbody tr").filter(has_text="Pokémon Legends: Z-A")
             older_row = page.locator("#result_list tbody tr").filter(has_text="Older snapshot")
+            assert today_row.evaluate("row => row.draggable") == (width > 767)
+            if width <= 1024:
+                sidebar_toggle = page.locator(".folder-mobile-toggle")
+                for expanded in (True, False):
+                    sidebar_toggle.click()
+                    assert sidebar_toggle.get_attribute("aria-expanded") == str(expanded).lower()
+                    heading = page.locator(".folder-section-heading").bounding_box()
+                    for selector in (".snapshot-view-icon-toggle", ".filter-pane-toggle"):
+                        button = page.locator(selector).bounding_box()
+                        assert heading["y"] <= button["y"]
+                        assert button["y"] + button["height"] <= heading["y"] + heading["height"]
             original_url = today_row.locator(".snapshot-original-url")
             assert original_url.inner_text() == "example.com/today"
             assert original_url.get_attribute("href") == "https://www.example.com/today"
@@ -2174,9 +2185,11 @@ def test_snapshot_rows_on_mobile_tablet_and_desktop(configured_snapshot_admin, b
             assert preview_box["x"] > title_box["x"]
             assert abs((preview_box["x"] + preview_box["width"] / 2) - (date_box["x"] + date_box["width"] / 2)) < 2
             permission_box = today_row.locator(".snapshot-row-permission").bounding_box()
-            assert abs(permission_box["x"] - url_box["x"]) < 2
+            relative_date = today_row.locator(".snapshot-created-at__relative").bounding_box()
+            assert relative_date["x"] - (permission_box["x"] + permission_box["width"]) == pytest.approx(4, abs=0.5)
+            assert older_date["x"] - (permission["x"] + permission["width"]) == pytest.approx(4, abs=0.5)
             tag_editor = today_row.locator(".tag-editor-inline").bounding_box()
-            assert tag_editor["x"] - (permission_box["x"] + permission_box["width"]) == pytest.approx(2, abs=0.5)
+            assert abs(tag_editor["x"] - title_box["x"]) < 2
             if width == 390:
                 checkbox = today_row.locator(".action-select").bounding_box()
                 assert date_box["x"] > title_box["x"]
@@ -2191,8 +2204,29 @@ def test_snapshot_rows_on_mobile_tablet_and_desktop(configured_snapshot_admin, b
                 assert 0 < today_row.locator(".tag-pill:visible").count() < 5
             else:
                 assert today_row.locator(".tag-pill:visible").count() == 5
+            summary = page.locator(".actions-top .action-summary")
+            summary_top = summary.bounding_box()["y"]
             today_row.locator(".action-select").check()
             assert today_row.locator(".action-select").is_checked()
+            # Selection must expose controls below search without moving its counts.
+            assert summary.bounding_box()["y"] == pytest.approx(summary_top, abs=1)
+            toolbar = page.locator("#toolbar").bounding_box()
+            assert summary.bounding_box()["x"] >= toolbar["x"] + toolbar["width"] - 1
+            tag_toggle = page.locator(".actions-top .action-tags-toggle")
+            if width <= 767:
+                assert tag_toggle.is_visible()
+                assert not page.locator(".actions-top .actions-tags-with-buttons").is_visible()
+                buttons = page.locator(".actions-top .action-buttons > *").all()
+                assert len(buttons) == 5
+                tops = [button.bounding_box()["y"] for button in buttons]
+                assert max(tops) - min(tops) < 1
+                control_height = page.locator(".snapshot-view-icon-toggle").bounding_box()["height"]
+                for button in page.locator(".actions-top .action-buttons .button").all():
+                    assert button.bounding_box()["height"] == pytest.approx(control_height, abs=1)
+                tag_toggle.click()
+                assert page.locator(".actions-top .actions-tags-with-buttons").is_visible()
+            else:
+                assert not tag_toggle.is_visible()
             tag_input = today_row.locator(".tag-inline-input-sm")
             tag_input.focus()
             assert today_row.locator(".tag-remove-btn").first.is_visible()
@@ -2289,6 +2323,7 @@ def test_compact_snapshot_grid_and_svg_permissions(live_server, browser_runtime,
             page.evaluate("document.fonts.ready")
             card = page.locator(".cards .card").filter(has_text=title)
             old_card = page.locator(".cards .card").filter(has_text="Short title")
+            expect(card).to_have_attribute("draggable", "true" if width > 767 else "false")
             assert card.locator(".card-date").inner_text() == relative_date
             assert old_card.locator(".card-date").inner_text() == timezone.localtime(old_date).strftime("%Y-%m-%d")
             assert card.locator(".card-url").inner_text() == "example.com/grid"

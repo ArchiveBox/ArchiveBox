@@ -84,6 +84,11 @@ function fix_actions(container) {
         document.querySelector('#logo').outerHTML = '<div class="loader"></div>'
     }
 
+    container.querySelector('.action-tags-toggle')?.addEventListener('click', function() {
+        const expanded = this.getAttribute('aria-expanded') !== 'true'
+        this.setAttribute('aria-expanded', String(expanded))
+        if (expanded) container.querySelector('.actions-tags-with-buttons input:not([type="hidden"])')?.focus()
+    })
     container.querySelectorAll('button[data-admin-action]').forEach(function(button) {
         button.addEventListener('click', function(event) {
             event.preventDefault()
@@ -123,6 +128,7 @@ function updateActionControlVisibility() {
         el.hidden = checked === 0
     })
     if (!checked) document.querySelectorAll('.action-folder-select').forEach(function(el) { el.value = '__choose__' })
+    if (!checked) document.querySelectorAll('.action-tags-toggle').forEach(function(el) { el.setAttribute('aria-expanded', 'false') })
 }
 function setupActionSummary() {
     const summary = document.querySelector('.action-summary')

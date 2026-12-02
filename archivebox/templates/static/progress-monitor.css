@@ -1,4 +1,19 @@
 /* Progress Monitor Container */
+/* Dock the mobile monitor below the page, with room for the home indicator.
+   Expanded details scroll within the viewport instead of covering navigation. */
+@media (max-width: 767px) {
+    body:has(#progress-monitor:not(.hidden)) {
+        padding-bottom: calc(44px + env(safe-area-inset-bottom));
+    }
+    #progress-monitor {
+        position: fixed !important;
+        inset: auto 0 0;
+        max-height: 70dvh;
+        overflow-y: auto;
+        padding-bottom: env(safe-area-inset-bottom);
+        border-top: 1px solid #30363d;
+    }
+}
 #progress-monitor {
     --progress-surface: linear-gradient(135deg, #0d1117 0%, #161b22 100%);
     background: var(--progress-surface);

@@ -208,6 +208,14 @@ def test_streamed_search_rows_drag_checked_snapshots(live_server, browser_runtim
         expect(page.locator("#result_list tbody tr")).to_have_count(3)
         source = page.locator("#result_list tbody tr").filter(has_text="Streamed capture 0")
         expect(source).to_have_attribute("draggable", "true")
+        # Crossing the mobile breakpoint disables both freshly streamed rows
+        # and folders, then restores the same desktop move flow below.
+        page.set_viewport_size({"width": 390, "height": 844})
+        expect(source).to_have_attribute("draggable", "false")
+        expect(page.locator(f'.folder-row[data-folder-id="{folder.pk}"]')).to_have_attribute("draggable", "false")
+        page.set_viewport_size({"width": 1600, "height": 900})
+        expect(source).to_have_attribute("draggable", "true")
+        expect(page.locator(f'.folder-row[data-folder-id="{folder.pk}"]')).to_have_attribute("draggable", "true")
         for snapshot in snapshots[:2]:
             page.locator(f'input.action-select[value="{snapshot.pk}"]').check()
         if drag_source == "all":
