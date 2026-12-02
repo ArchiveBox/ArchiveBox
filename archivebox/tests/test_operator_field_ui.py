@@ -251,25 +251,32 @@ def test_search_toolbar_aligns_with_sidebar(live_server, admin_user, browser_run
             page.goto(f"http://web.archivebox.localhost:{port}/public/?sidebar=folders")
 
         editor = page.locator("#changelist-search [role=combobox]")
+        long_query = " OR ".join(["(tags:research AND title:reports)"] * 8)
         for width, query, wrapped in (
             (1280, 'tags:solar title:"Solar Panel"', False),
-            (834, " OR ".join(["(tags:research AND title:reports)"] * 8), True),
+            (1100, long_query, True),
+            (1100, "tags:solar", False),
+            (834, long_query, True),
             (834, "tags:solar", False),
         ):
             page.set_viewport_size({"width": width, "height": 830})
             editor.fill(query)
             editor.press("Escape")
             page.wait_for_function(
-                """wrapped => {
+                """([wrapped, stacked]) => {
                     const bar = document.querySelector('.public-snapshot-toolbar, #changelist #toolbar');
                     const library = bar.closest('.snapshot-library');
                     const standard = parseFloat(getComputedStyle(library).getPropertyValue('--library-toolbar-height'));
-                    const header = library.querySelector('.folder-section-heading').getBoundingClientRect();
+                    const sidebar = library.querySelector('.folder-sidebar');
+                    const header = sidebar.querySelector('.folder-section-heading').getBoundingClientRect();
                     const row = bar.getBoundingClientRect();
-                    return Math.abs(row.top - header.top) < 1 && Math.abs(row.bottom - header.bottom) < 1
-                        && (wrapped ? row.height > standard : Math.abs(row.height - standard) < 1);
+                    // At tablet widths the admin places the folder bar directly above search.
+                    const aligned = stacked
+                        ? Math.abs(sidebar.getBoundingClientRect().bottom - row.top) < 1 && Math.abs(header.height - standard) < 1
+                        : Math.abs(row.top - header.top) < 1 && Math.abs(row.bottom - header.bottom) < 1;
+                    return aligned && (wrapped ? row.height > standard : Math.abs(row.height - standard) < 1);
                 }""",
-                arg=wrapped,
+                arg=[wrapped, surface == "admin" and width <= 1024],
             )
         browser.close()
 
