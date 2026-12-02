@@ -1141,7 +1141,7 @@ def supplementary_recipe_views(recipe, owner, source_url=None):
 
 
 def record_unavailable_recipe(plan, snapshot_id, owner, source_url, report):
-    """Only record a terminal native owner failure on a successfully opened capture."""
+    """Record a terminal failure of a supplementary plugin on a sealed snapshot."""
     from archivebox.core.models import ArchiveResult, Snapshot
 
     if not Snapshot.objects.filter(pk=snapshot_id, url=source_url, status=Snapshot.StatusChoices.SEALED).exists():
@@ -1150,8 +1150,6 @@ def record_unavailable_recipe(plan, snapshot_id, owner, source_url, report):
     states = set(results.filter(plugin=owner).values_list("status", flat=True))
     failure = {"failed", "noresults"}
     if not (states & failure) or states - (failure | {"skipped"}):
-        return False
-    if not results.filter(plugin="chrome", hook_name="on_Snapshot__30_chrome_navigate", status="succeeded").exists():
         return False
     recipe = plan["overrides"][owner]
     names = supplementary_recipe_views(recipe, owner, source_url)
