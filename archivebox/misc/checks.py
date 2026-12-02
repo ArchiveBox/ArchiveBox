@@ -91,11 +91,11 @@ def check_data_folder(config=None, **config_kwargs) -> None:
     create_and_chown_dir(CONSTANTS.LOGS_DIR)
 
     # Create /tmp and /lib dirs if they don't exist
-    get_or_create_working_tmp_dir(autofix=True, quiet=False, config=config)
-    get_or_create_working_lib_dir(autofix=True, quiet=False, config=config)
+    tmp_dir = get_or_create_working_tmp_dir(autofix=True, quiet=False, config=config)
+    lib_dir = get_or_create_working_lib_dir(autofix=True, quiet=False, config=config)
 
     # Check data dir permissions, /tmp, and /lib permissions
-    check_data_dir_permissions(config=config)
+    check_data_dir_permissions(config=config, tmp_dir=tmp_dir, lib_dir=lib_dir)
 
 
 def check_migrations(*, blocking: bool = True, auto_apply: bool = False, cancel_delay: int = 3) -> list[str]:
@@ -212,7 +212,7 @@ def check_not_inside_source_dir(path: Path | str | None = None) -> None:
         )
 
 
-def check_data_dir_permissions(config=None, **config_kwargs):
+def check_data_dir_permissions(config=None, *, tmp_dir=None, lib_dir=None, **config_kwargs):
     from archivebox import DATA_DIR
     from archivebox.misc.logging import STDERR
     from archivebox.config.permissions import ARCHIVEBOX_USER, ARCHIVEBOX_GROUP, DEFAULT_UID, DEFAULT_GID, IS_ROOT, USER
@@ -261,21 +261,23 @@ def check_data_dir_permissions(config=None, **config_kwargs):
     from archivebox.config.common import get_config
 
     config = config or get_config(**config_kwargs)
-    try:
-        tmp_dir = get_or_create_working_tmp_dir(autofix=True, quiet=True, config=config) or config.TMP_DIR
-    except Exception:
-        tmp_dir = config.TMP_DIR
+    # Collection startup already selected these directories. The standalone
+    # version command still needs to discover them and report unusable paths.
+    if tmp_dir is None:
+        try:
+            tmp_dir = get_or_create_working_tmp_dir(autofix=True, quiet=True, config=config)
+        except Exception:
+            pass
+    # Discovery can return a writable fallback when UNIX sockets are unsupported.
+    check_tmp_dir(tmp_dir or config.TMP_DIR, throw=False, must_exist=True, config=config)
 
-    try:
-        lib_dir = get_or_create_working_lib_dir(autofix=True, quiet=True, config=config) or config.ABXPKG_LIB_DIR
-    except Exception:
-        lib_dir = config.ABXPKG_LIB_DIR
-
-    # Check /tmp dir permissions
-    check_tmp_dir(tmp_dir, throw=False, must_exist=True, config=config)
-
-    # Check /lib dir permissions
-    check_lib_dir(lib_dir, throw=False, must_exist=True, config=config)
+    if lib_dir is None:
+        try:
+            lib_dir = get_or_create_working_lib_dir(autofix=True, quiet=True, config=config)
+        except Exception:
+            pass
+        if lib_dir is None:
+            check_lib_dir(config.ABXPKG_LIB_DIR, throw=False, must_exist=True, config=config)
 
     # Derive directory mode from file mode by OR-ing the execute bits (matches
     # the old DIR_OUTPUT_PERMISSIONS=755 vs OUTPUT_PERMISSIONS=644 convention).
@@ -292,7 +294,6 @@ def check_tmp_dir(tmp_dir=None, throw=False, quiet=False, must_exist=True, confi
         tmp_dir_socket_path_is_short_enough,
     )
     from archivebox.misc.logging import STDERR
-    from archivebox.misc.logging_util import pretty_path
     from archivebox.config.permissions import ARCHIVEBOX_USER, ARCHIVEBOX_GROUP
     from archivebox.config.common import get_config
 
@@ -318,6 +319,8 @@ def check_tmp_dir(tmp_dir=None, throw=False, quiet=False, must_exist=True, confi
         return True
     except Exception as e:
         if not quiet:
+            from archivebox.misc.logging_util import pretty_path
+
             STDERR.print()
             ERROR_TEXT = "\n".join(
                 (
@@ -356,7 +359,6 @@ def check_tmp_dir(tmp_dir=None, throw=False, quiet=False, must_exist=True, confi
 def check_lib_dir(lib_dir: Path | None = None, throw=False, quiet=False, must_exist=True, config=None, **config_kwargs):
     from archivebox.config.permissions import ARCHIVEBOX_USER, ARCHIVEBOX_GROUP
     from archivebox.misc.logging import STDERR
-    from archivebox.misc.logging_util import pretty_path
     from archivebox.config.paths import dir_is_writable, get_or_create_working_lib_dir
     from archivebox.config.common import get_config
 
@@ -373,6 +375,8 @@ def check_lib_dir(lib_dir: Path | None = None, throw=False, quiet=False, must_ex
         return True
     except Exception as e:
         if not quiet:
+            from archivebox.misc.logging_util import pretty_path
+
             STDERR.print()
             ERROR_TEXT = "\n".join(
                 (

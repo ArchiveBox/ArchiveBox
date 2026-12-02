@@ -706,7 +706,7 @@ def find_config_source(
         if machine is None:
             from archivebox.machine.models import Machine
 
-            machine = Machine.current_readonly()
+            machine = Machine.current_readonly(fields=("config",))
         source_inputs = _config_source_inputs(machine, merged_config)
 
     if key in RUNTIME_REPORTING_CONFIG_KEYS:
@@ -756,7 +756,7 @@ def get_config_with_sources(*, machine: Any = None) -> dict[str, dict[str, Any]]
     if machine is None:
         from archivebox.machine.models import Machine
 
-        machine = Machine.current_readonly()
+        machine = Machine.current_readonly(fields=("config",))
     values = get_config(machine=machine).model_dump(mode="json")
     source_inputs = _config_source_inputs(machine, values)
     # Source labels all look up the same aliases and fallbacks. Flatten the
@@ -784,7 +784,7 @@ def get_request_config(request: Any, *, resolve_plugins: bool = False) -> archiv
                 if apps.ready:
                     from archivebox.machine.models import Machine
 
-                    machine = Machine.current_readonly()
+                    machine = Machine.current_readonly(fields=("config",))
             except (DatabaseError, ImportError, RuntimeError, TypeError, ValueError):
                 pass
             # Core and plugin resolution share one committed config per request.
@@ -862,7 +862,7 @@ def get_config(
             try:
                 from archivebox.machine.models import Machine
 
-                machine = Machine.current_readonly()
+                machine = Machine.current_readonly(fields=("config",))
             except (DatabaseError, ImportError, RuntimeError, TypeError, ValueError):
                 machine = None
 
