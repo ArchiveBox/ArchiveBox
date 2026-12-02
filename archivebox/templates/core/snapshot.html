@@ -258,6 +258,7 @@
             .header-tags { display: block; flex: 0 0 auto; min-width: 0; max-width: var(--snapshot-header-tag-budget, 40%); }
             .header-tags > summary { display: flex; align-items: center; gap: 4px; height: 20px; overflow: hidden; }
             .header-top .header-tags > summary > .tag-pill { flex: none; }
+            .header-top .header-tags > summary > .tag-pill:only-child { flex-shrink: 1; }
             .header-tags .header-tags-more { flex: 0 0 auto; padding: 0 3px; font-size: 10px; }
             .header-tags [hidden] { display: none !important; }
             .header-tags > .header-tags-measuring > .tag-pill[hidden] { display: block !important; }
@@ -1287,7 +1288,7 @@
                                     <details class="header-tags snapshot-variants">
                                         <summary aria-label="Show all tags">
                                             {% for tag in title_tags %}<span class="tag-pill" style="{{tag.style}}" title="{{tag.name}}"{% if forloop.counter > 2 %} hidden{% endif %}>{{tag.name}}</span>{% endfor %}
-                                            <span class="header-tags-more"{% if title_tags|length <= 2 %} hidden{% endif %}>+{{ title_tags|length|add:"-2" }}</span>
+                                            {% if title_tags|length > 1 %}<span class="header-tags-more"{% if title_tags|length <= 2 %} hidden{% endif %}>+{{ title_tags|length|add:"-2" }}</span>{% endif %}
                                         </summary>
                                         <div class="snapshot-variants-list">{% for tag in title_tags %}<span class="tag-pill" style="{{tag.style}}">{{tag.name}}</span>{% endfor %}</div>
                                     </details>
@@ -1920,6 +1921,8 @@
                     const availableWidth = rowWidth - decorationWidth
                     const budget = Math.max(availableWidth * 0.4, availableWidth - title.scrollWidth)
                     details.style.setProperty('--snapshot-header-tag-budget', `${budget}px`)
+                    // A lone tag can show its name with an ellipsis and its full text in the disclosure.
+                    if (!counter) return
                     const gap = parseFloat(style.columnGap) || 0
                     // The disclosure is sized by its visible pills.
                     // Expose all pills for one measurement of its width cap.

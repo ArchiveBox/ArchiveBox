@@ -2097,6 +2097,15 @@ def test_mobile_snapshot_long_title_uses_space_before_tags(snapshot, live_server
         expect(summary.locator(".tag-pill:visible")).to_have_count(1)
         sparse_gap = first_tag_box["x"] - (title_box["x"] + title_box["width"])
 
+        page.set_viewport_size({"width": 320, "height": 568})
+        measure(snapshot, "narrow-one-tag")
+        pill = summary.get_by_text(tags[0], exact=True)
+        expect(pill).to_be_visible()
+        expect(summary.locator(".header-tags-more")).to_be_hidden()
+        summary.click()
+        expect(page.locator(".header-tags .snapshot-variants-list").get_by_text(tags[0], exact=True)).to_be_visible()
+        page.set_viewport_size({"width": 440, "height": 844})
+
         title_box, tags_box, first_tag_box = measure(busy_snapshot, "many-tags")
         row = page.locator(".header-page-metadata")
         gap = row.evaluate("el => parseFloat(getComputedStyle(el).columnGap)")
