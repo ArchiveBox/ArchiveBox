@@ -289,7 +289,9 @@ def get_host_network() -> dict[str, Any]:
     for interface, ips in gateways.items():
         for local_ip in ip_addrs(ips):
             if default_gateway_local_ip == local_ip.address:
-                mac_address = next(mac_addrs(ips)).address
+                # Layer-3 tunnels such as WireGuard have IP addresses but no MAC.
+                mac = next(mac_addrs(ips), None)
+                mac_address = mac.address if mac else ""
                 public_ip = get_public_ip()
                 return {
                     "hostname": max([socket.gethostname(), platform.node()], key=len),
