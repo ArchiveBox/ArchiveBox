@@ -1,3 +1,6 @@
+# ci-workers: 1
+# The daemon cases wait for real runner ownership and crawl events within ten
+# seconds. Concurrent collections also compete for the host's admission budget.
 """
 Tests for archivebox run CLI command.
 
