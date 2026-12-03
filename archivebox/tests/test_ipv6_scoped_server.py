@@ -1,3 +1,6 @@
+# ci-workers: 1
+# Each address and flag combination boots a separate Supervisor and HTTP server.
+# Run one at a time so other full stacks do not consume its startup deadline.
 """Scoped IPv6 listeners must survive Supervisor and Django's autoreloader."""
 
 import socket

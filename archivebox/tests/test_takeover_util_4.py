@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# ci-workers: 1
+# Each handoff already runs competing ArchiveBox commands. Give its Supervisor
+# and workers the runner while measuring when the live server becomes reachable.
 """Takeover utility tests and live command handoff flows."""
 
 import os

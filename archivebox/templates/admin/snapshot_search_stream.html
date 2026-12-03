@@ -88,9 +88,14 @@
 
       var isSubmission = Boolean(eventOrForm && eventOrForm.preventDefault);
       if (isSubmission) eventOrForm.preventDefault();
+      var listUrl = buildListUrl();
+      // A submit can arrive while the initial document is starting the same
+      // stream. Both use the same results and pagination for this list URL.
+      if (activeSearch && !activeSearch.signal.aborted && activeSearch.listUrl === listUrl.href) return;
       if (activeSearch) activeSearch.abort();
 
       var controller = new AbortController();
+      controller.listUrl = listUrl.href;
       controller.progress = searchProgress({{ cl.list_per_page }});
       activeSearch = controller;
       setSearchLoading(controller);
@@ -248,7 +253,6 @@
         }
       }
 
-      var listUrl = buildListUrl();
       // Layout navigation must use the submitted query even while the old
       // toolbar is still displayed and streamed results are in flight.
       history.replaceState(null, "", listUrl);
@@ -317,7 +321,7 @@
     document.addEventListener("input", cancelActiveSearch);
     document.addEventListener("change", cancelActiveSearch);
     document.addEventListener("submit", streamSnapshotSearch);
-    {% if not cl.search_stream_complete %}
+    {% if request.GET.q and not cl.search_stream_complete %}
     var initialForm = document.getElementById("changelist-search");
     if (initialForm && initialForm.tagName === "FORM" && String(new FormData(initialForm).get("q") || "").trim()) {
       streamSnapshotSearch(initialForm);
