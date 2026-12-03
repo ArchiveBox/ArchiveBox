@@ -1,0 +1,18 @@
+archivebox/templates/core/folder_sidebar.html
+  h_923c208e183a7b 30
+archivebox/templates/static/library/folders.js
+  h_923c208e183a7b 945
+archivebox/tests/test_sidebar_mobile_scroll.py
+  h_923c208e183a7b 86-96,98-104
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "96416de6c53715d020cffd39270f3617b95e165c",
+  "prompts": {},
+  "humans": {
+    "h_923c208e183a7b": {
+      "author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
