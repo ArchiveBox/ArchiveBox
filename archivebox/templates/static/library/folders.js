@@ -1449,7 +1449,10 @@ document.addEventListener('DOMContentLoaded', () => {
         status.textContent = '';
       }
       window.archiveboxLibraryLayout?.initializeTags(form);
-      if (form) window.ArchiveBoxPicker.initialize(form);
+      if (form) {
+        window.ArchiveBoxPicker.initialize(form);
+        initializeMenus(form);
+      }
       if (!objectMode) initializeSnapshotDragging();
     }
     selectionChanged();

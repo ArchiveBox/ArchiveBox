@@ -380,12 +380,18 @@ class TagAdmin(BaseModelAdmin):
 
     def changelist_view(self, request, extra_context=None):
         choices = self.get_action_choices(request)
-        snapshot_choices = [(name, label) for name, label in choices if name in TAG_SNAPSHOT_ACTIONS or name == TAGGED_SNAPSHOT_DELETE]
+        snapshot_choices = [
+            (name, "Delete Snapshots" if name == TAGGED_SNAPSHOT_DELETE else label)
+            for name, label in choices
+            if name in TAG_SNAPSHOT_ACTIONS or name == TAGGED_SNAPSHOT_DELETE
+        ]
         if snapshot_choices or self.has_merge_permission(request):
             context = {
                 "snapshot_action_choices": snapshot_choices,
                 "tag_action_choices": [
-                    (name, label) for name, label in choices if name and name not in TAG_SNAPSHOT_ACTIONS and name != TAGGED_SNAPSHOT_DELETE
+                    (name, "Delete Tags" if name == "delete_selected" else label)
+                    for name, label in choices
+                    if name and name not in TAG_SNAPSHOT_ACTIONS and name != TAGGED_SNAPSHOT_DELETE
                 ],
             }
             extra_context = {**(extra_context or {}), **context}

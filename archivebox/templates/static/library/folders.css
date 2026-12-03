@@ -352,6 +352,7 @@ body.model-snapshot.change-list .snapshot-library #changelist #changelist-form>.
   body.model-snapshot.change-list #folder-sidebar.is-collapsed .folder-section-heading > .icon-button:not(.folder-mobile-toggle) {
     display: none !important;
   }
+  body.model-snapshot.change-list .snapshot-library:has(>.folder-sidebar.is-collapsed) .snapshot-list-exports { display: block; }
   body.model-snapshot.change-list #folder-sidebar.is-collapsed .folder-current:not(:empty) {
     display: block;
     overflow: hidden;
