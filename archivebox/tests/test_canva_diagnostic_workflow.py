@@ -17,7 +17,7 @@ def test_canva_probe_is_manual_and_public():
     job = workflow["jobs"]["diagnose"]
     assert "environment" not in job
     assert "secrets." not in text
-    assert job["runs-on"] == "ubuntu-24.04"
+    assert job["runs-on"] == "ubuntu-26.04"
     assert job["timeout-minutes"] == "20"
     steps = job["steps"]
     assert steps[0]["with"]["persist-credentials"] == "false"

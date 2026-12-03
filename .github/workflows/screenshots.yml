@@ -38,7 +38,7 @@ concurrency:
 
 jobs:
   changes:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     outputs:
       changed: ${{ steps.check.outputs.changed }}
       key: ${{ steps.check.outputs.key }}
@@ -50,7 +50,7 @@ jobs:
     name: Gallery public recipe /${{ matrix.lane }}
     needs: changes
     if: needs.changes.outputs.changed == 'true' && github.ref == 'refs/heads/dev' && inputs.plugin_revision == ''
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     permissions:
       contents: read
       id-token: write
@@ -158,7 +158,6 @@ jobs:
             fi
           fi
           sudo --preserve-env=APT_CONFIG,http_proxy,https_proxy,no_proxy apt-get update
-          bash .github/ci_stage_noble_font.sh --lazy
           chrome_sandbox="$(uv run --no-cache --no-sync python - <<'PY'
           import json
           import os
@@ -244,7 +243,7 @@ jobs:
       cancel-in-progress: false
       queue: max
     if: (needs.changes.outputs.changed == 'true' || inputs.plugin_revision != '') && github.ref == 'refs/heads/dev'
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     environment: provider-capture
     permissions:
       contents: read
@@ -600,7 +599,7 @@ jobs:
   assemble:
     needs: [deploy, public_recipes]
     if: inputs.plugin_revision == ''
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -665,6 +664,6 @@ jobs:
     name: 'Scheduled inputs: ${{ needs.changes.outputs.key }}'
     needs: [changes, assemble]
     if: needs.changes.outputs.changed == 'true' && inputs.plugin_revision == ''
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     steps:
       - run: echo 'Scheduled work completed successfully.'

@@ -28,7 +28,7 @@ env:
 jobs:
   discover-tests:
     if: github.repository == 'ArchiveBox/ArchiveBox' && (github.event_name == 'schedule' || github.ref == 'refs/heads/dev')
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     outputs:
       provider-tests: ${{ steps.discover.outputs.provider-tests }}
       sha: ${{ steps.discover.outputs.sha }}
@@ -64,7 +64,7 @@ jobs:
     name: Authenticated provider replay
     needs: discover-tests
     if: needs.discover-tests.outputs.provider-tests != '[]' && github.repository == 'ArchiveBox/ArchiveBox'
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     environment: provider-capture
     permissions:
       contents: read
@@ -228,7 +228,7 @@ jobs:
     name: Public iCloud replay
     needs: discover-tests
     if: needs.discover-tests.outputs.public-tests != '[]' && github.repository == 'ArchiveBox/ArchiveBox'
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     permissions:
       contents: read
       id-token: write

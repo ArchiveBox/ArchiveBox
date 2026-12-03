@@ -93,7 +93,7 @@ jobs:
     if: github.event_name == 'push' && github.ref_name == 'dev'
     # Manifest promotion executes neither image. Keep it off the x86 test queue
     # so completed Docker builds can reach dev-unstable before the full matrix.
-    runs-on: ubuntu-24.04-arm
+    runs-on: ubuntu-26.04-arm
     permissions:
       actions: read
       contents: read
@@ -156,7 +156,7 @@ jobs:
       - python-artifacts
       - docker-digests
       - dev-image
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     steps:
       - name: Verify every required lane succeeded
         env:

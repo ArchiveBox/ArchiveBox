@@ -23,7 +23,7 @@ jobs:
     concurrency:
       group: archivebox-live-publish
       cancel-in-progress: false
-    runs-on: ubuntu-24.04-arm
+    runs-on: ubuntu-26.04-arm
     timeout-minutes: 25
     env:
       RELEASE_DIGEST: ${{ inputs.digest }}

@@ -20,7 +20,7 @@ env:
 
 jobs:
   changes:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     outputs:
       changed: ${{ steps.check.outputs.changed }}
       key: ${{ steps.check.outputs.key }}
@@ -32,7 +32,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.changed == 'true'
     name: Discover documentation examples
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 5
     outputs:
       matrix: ${{ steps.inventory.outputs.matrix }}
@@ -237,6 +237,6 @@ jobs:
     name: 'Scheduled inputs: ${{ needs.changes.outputs.key }}'
     needs: [changes, discover, examples]
     if: needs.changes.outputs.changed == 'true'
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     steps:
       - run: echo 'Scheduled work completed successfully.'

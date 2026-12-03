@@ -6,7 +6,7 @@ on:
       platforms:
         description: Runner matrix for package compatibility
         required: false
-        default: '["ubuntu-24.04"]'
+        default: '["ubuntu-26.04"]'
         type: string
       full_tests:
         description: Run the full package compatibility matrix instead of one release smoke check
@@ -20,7 +20,7 @@ env:
 jobs:
   build:
     name: build distributions
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 

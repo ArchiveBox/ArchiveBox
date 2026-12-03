@@ -30,10 +30,10 @@ jobs:
   discover-tests:
     name: Discover every test
     # Selection must run on GitHub so an offline NAS cannot block the fallback.
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     outputs:
       tests: ${{ steps.discover.outputs.tests }}
-      runner: ${{ steps.runner.outputs.use-runner || '["ubuntu-24.04"]' }}
+      runner: ${{ steps.runner.outputs.use-runner || '["ubuntu-26.04"]' }}
 
     steps:
       - name: Select available CI capacity
@@ -104,7 +104,7 @@ jobs:
     if: >-
       github.repository == 'ArchiveBox/ArchiveBox' && (github.ref_name == 'dev' || github.ref_name == 'main') &&
       (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 10
     concurrency:
       group: chrome-vendor-cache-${{ github.ref }}
@@ -156,7 +156,7 @@ jobs:
     # Ordinary Linux tests are eligible; # ci-runner: hosted declares exceptions.
     # The hosted discovery job falls back when workers are offline or the
     # availability API fails. UGNAS_CI_ENABLED=false disables the pool entirely.
-    runs-on: ${{ fromJSON(matrix.test.ugnas && needs.discover-tests.outputs.runner || '["ubuntu-24.04"]') }}
+    runs-on: ${{ fromJSON(matrix.test.ugnas && needs.discover-tests.outputs.runner || '["ubuntu-26.04"]') }}
     env:
       CHROME_HEADLESS: "true"
 
@@ -313,37 +313,6 @@ jobs:
             extra_args=(--extra "$TEST_EXTRA")
           fi
           uv sync --locked --dev "${extra_args[@]}"
-      # These hosted Chrome lanes repeatedly timed out acquiring this 7.5 MB
-      # Noble universe package. Populate only APT's download cache: the native
-      # Puppeteer dependency installer still resolves and installs the fonts.
-      - name: Restore verified Noble font archive
-        if: >-
-          runner.os == 'Linux' && runner.arch == 'X64' && runner.environment == 'github-hosted' &&
-          (contains(matrix.test.paths, 'archivebox/tests/test_plugin_config_widgets.py') ||
-           contains(matrix.test.paths, 'archivebox/tests/test_plugin_recovery.py') ||
-           contains(matrix.test.paths, 'archivebox/tests/test_snapshot_viewport_preview.py') ||
-           contains(matrix.test.paths, 'archivebox/tests/test_ui_live_progress.py'))
-        id: noble-font-archive
-        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
-        with:
-          path: ${{ runner.temp }}/noble-font-archive
-          key: noble-font-v1-0.9.45-8-496969d65dc5664a3291e678d5cbef6815dc308ee5bf37b656c00af2cb490410
-
-      - name: Verify and stage Noble font archive for APT
-        if: steps.noble-font-archive.outcome == 'success'
-        id: stage-noble-font
-        shell: bash
-        run: bash .github/ci_stage_noble_font.sh
-
-      - name: Save verified Noble font archive
-        if: >-
-          steps.stage-noble-font.outputs.verified == 'true' && steps.noble-font-archive.outputs.cache-hit != 'true' &&
-          contains(matrix.test.paths, 'archivebox/tests/test_ui_live_progress.py')
-        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
-        with:
-          path: ${{ runner.temp }}/noble-font-archive
-          key: ${{ steps.noble-font-archive.outputs.cache-primary-key }}
-
       - name: Check whether this batch needs its pinned Chrome ZIP
         if: runner.environment == 'github-hosted' && runner.os == 'Linux' && runner.arch == 'X64'
         id: chrome-vendor-needed
@@ -400,7 +369,6 @@ jobs:
         env:
           TEST_PATHS: ${{ matrix.test.paths_arg }}
           CI_RUNNER_ENVIRONMENT: ${{ runner.environment }}
-          ABX_CI_STAGE_NOBLE_FONT: ${{ runner.os == 'Linux' && runner.arch == 'X64' && runner.environment == 'github-hosted' }}
         run: |
           set -Eeuo pipefail
           echo "Running pytest with $CI_TEST_WORKERS workers on $CI_RUNNER_ENVIRONMENT"

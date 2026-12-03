@@ -14,7 +14,7 @@ env:
 jobs:
   links:
     name: Documentation links and anchors
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 5
     permissions:
       contents: read

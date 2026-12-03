@@ -44,7 +44,7 @@ jobs:
       github.event.workflow_run.event == 'push' &&
       (github.event.workflow_run.head_branch == 'dev' || github.event.workflow_run.head_branch == 'main') ||
       (github.event_name == 'workflow_dispatch' && inputs.release_branch == 'main')
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     permissions:
       actions: read
       contents: read
@@ -129,7 +129,7 @@ jobs:
     name: Publish tested Python artifacts
     needs: candidate
     if: needs.candidate.outputs.ready == 'true'
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     env:
       CI_RUN_ID: ${{ needs.candidate.outputs.artifact_run_id }}
     environment: pypi
@@ -252,7 +252,7 @@ jobs:
       (github.event.workflow_run.conclusion == 'success' &&
        github.event.workflow_run.event == 'push')
     needs: [candidate, python-release]
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     env:
       DOCKER_DIGEST_RUN_ID: ${{ needs.candidate.outputs.digest_run_id }}
     outputs:

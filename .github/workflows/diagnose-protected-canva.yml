@@ -9,7 +9,7 @@ permissions:
 jobs:
   capture:
     if: github.ref == 'refs/heads/dev'
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 20
     environment: provider-capture
     # Serialize access with the same existing gallery provider persona.
