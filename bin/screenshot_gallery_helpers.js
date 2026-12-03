@@ -577,17 +577,25 @@ async function takeScreenshot() {
         const library = document.querySelector('.snapshot-library:not(.sidebar-hidden)');
         if (innerWidth < 768 || !library) return null;
         const rect = selector => library.querySelector(selector).getBoundingClientRect();
-        // All Snapshots now shares one row with search and the sidebar toggle.
-        // The compact toggle is smaller than search, but their centers must align.
         const header = rect('.folder-section-heading');
+        const sidebar = rect('.folder-sidebar');
         const toolbar = rect('.public-snapshot-toolbar,#changelist #toolbar');
         const toggle = rect('.folder-mobile-toggle');
         const search = rect('#changelist-search .abx-query-control');
         const column = library.querySelector('#table-bookmarks thead th,#result_list thead th');
         const style = column && getComputedStyle(column);
-        return {headerTop:header.top, toolbarTop:toolbar.top, headerBottom:header.bottom, toolbarBottom:toolbar.bottom, toggleCenter:toggle.top + toggle.height / 2, searchCenter:search.top + search.height / 2, borderTop:style?.borderTopWidth, borderBottom:style?.borderBottomWidth};
+        const stacked = document.body.matches('.model-snapshot.change-list') && matchMedia('(max-width: 1024px)').matches;
+        const center = box => (box.top + box.bottom) / 2;
+        const aligned = stacked
+          ? Math.abs(sidebar.bottom - toolbar.top) <= 0.5
+            && Math.abs(center(toggle) - center(header)) <= 0.5
+            && Math.abs(center(search) - center(toolbar)) <= 0.5
+          : Math.abs(header.top - toolbar.top) <= 0.5
+            && Math.abs(header.bottom - toolbar.bottom) <= 0.5
+            && Math.abs(center(toggle) - center(search)) <= 0.5;
+        return {aligned, stacked, width: innerWidth, headerTop: header.top, sidebarBottom: sidebar.bottom, toolbarTop: toolbar.top, toolbarBottom: toolbar.bottom, toggleCenter: center(toggle), searchCenter: center(search), borderTop: style?.borderTopWidth, borderBottom: style?.borderBottomWidth};
       });
-      if (libraryAlignment && (Math.abs(libraryAlignment.headerTop - libraryAlignment.toolbarTop) > 0.5 || Math.abs(libraryAlignment.headerBottom - libraryAlignment.toolbarBottom) > 0.5 || Math.abs(libraryAlignment.toggleCenter - libraryAlignment.searchCenter) > 0.5 || (libraryAlignment.borderTop !== undefined && (libraryAlignment.borderTop !== '0px' || libraryAlignment.borderBottom !== '1px')))) {
+      if (libraryAlignment && (!libraryAlignment.aligned || (libraryAlignment.borderTop !== undefined && (libraryAlignment.borderTop !== '0px' || libraryAlignment.borderBottom !== '1px')))) {
         throw new Error(`Library controls are misaligned: ${JSON.stringify(libraryAlignment)}`);
       }
       if (process.env.SCREENSHOT_WAIT_FOR_MODEL === '1') {
