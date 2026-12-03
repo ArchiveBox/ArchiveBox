@@ -1,4 +1,4 @@
-import { BaseDisk, createKernel, HttpBase } from 'https://cdn.jsdelivr.net/npm/unkernel@0.2.0-261126-fd204d3/dist/web.mjs';
+import { BaseDisk, bundledKernelUrl, createKernel, HttpBase } from 'https://cdn.jsdelivr.net/npm/unkernel@0.3.0-261202-b033dc7/dist/web.mjs';
 import { fetchArchiveBox } from './http.js';
 
 let vm;
@@ -65,6 +65,17 @@ async function prefetchStartup(distro, ranges) {
 	}));
 }
 
+async function openGuestImage() {
+	const plan = JSON.parse(new TextDecoder().decode(await getBytes(runtimeAsset('./startup-ranges.json'), { cache: 'no-cache' })));
+	// Each image stays at an immutable URL while an open guest reads it.
+	const artifacts = new URL(`./artifacts/${plan.version}/`, self.location);
+	const [image, index] = await Promise.all([
+		HttpBase.open(new URL('archivebox.erofs', artifacts).href, { strict: true }),
+		getBytes(new URL('archivebox-index.sqlite3.gz', artifacts)),
+	]);
+	return { plan, image, index };
+}
+
 async function boot() {
 	let slot = performance.now();
 	let bytes = 0;
@@ -87,15 +98,16 @@ async function boot() {
 	const timer = setInterval(report, 400);
 	try {
 		reportStatus('Downloading the virtual machine…');
-		const net = ethernet();
-		net.catch(() => {});
-		const plan = JSON.parse(new TextDecoder().decode(await getBytes(runtimeAsset('./startup-ranges.json'), { cache: 'no-cache' })));
-		// Keep each image at an immutable URL so an upgrade cannot interrupt an open guest's reads.
-		const artifacts = new URL(`./artifacts/${plan.version}/`, self.location);
-		const [image, setup, index] = await Promise.all([
-			HttpBase.open(new URL('archivebox.erofs', artifacts).href, { strict: true }),
+		// The WASM download and network handshake do not depend on the guest disk.
+		// Pass the response to Unkernel so its SMP selection and byte reporting still apply.
+		const [kernel, net, setup, { plan, image, index }] = await Promise.all([
+			fetch(bundledKernelUrl).then(response => {
+				if (!response.ok) throw new Error(`${bundledKernelUrl}: HTTP ${response.status}`);
+				return response;
+			}),
+			ethernet(),
 			getBytes(runtimeAsset('./setup.sh')),
-			getBytes(new URL('archivebox-index.sqlite3.gz', artifacts)),
+			openGuestImage(),
 		]);
 		distro = image;
 		if (plan.imageSize !== distro.size) throw new Error('The ArchiveBox image does not match its startup ranges');
@@ -108,13 +120,14 @@ async function boot() {
 		prefetchStartup(distro, plan.ranges).catch(console.warn);
 		report();
 		vm = await createKernel({
+			kernel,
 			memoryMiB: 2048,
 			// Shared memory keeps capture workers and Chromium on separate guest CPUs.
 			cpus: self.crossOriginIsolated ? Math.min(4, navigator.hardwareConcurrency) : 1,
 			distro: new BaseDisk(distro),
 			disks: [{ kind: 'data', template: 'bundled', size: 8 * 1024 ** 3 }],
 			mounts: { '/mnt/archivebox': { 'setup.sh': setup, 'index.sqlite3.gz': index } },
-			net: await net,
+			net,
 			onProgress(event) {
 				if (event.stage === 'download' && event.what === 'kernel') kernelBytes = event.loaded;
 				if (event.stage === 'compile') reportStatus('Compiling the Linux kernel…');

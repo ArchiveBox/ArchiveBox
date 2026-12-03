@@ -2,7 +2,7 @@ ARG ARCHIVEBOX_IMAGE=archivebox/archivebox:dev
 
 FROM debian:trixie-slim AS erofs
 RUN apt-get update && apt-get install -y --no-install-recommends erofs-utils
-COPY --from=distro debian-18e863fd85a63b26f.erofs /debian.erofs
+COPY --from=distro debian-3287d779063081d0.erofs /debian.erofs
 RUN fsck.erofs --extract=/debian /debian.erofs
 
 FROM ${ARCHIVEBOX_IMAGE} AS guest

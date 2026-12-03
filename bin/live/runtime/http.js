@@ -1,4 +1,4 @@
-import { fetchOver } from 'https://cdn.jsdelivr.net/npm/unkernel@0.2.0-261126-fd204d3/dist/_chunks/core.mjs';
+import { fetchOver } from 'https://cdn.jsdelivr.net/npm/unkernel@0.3.0-261202-b033dc7/dist/web.mjs';
 
 const cookies = new Map();
 const cookieName = /^archivebox_(?:sessionid|csrftoken)_[\w-]+$/;

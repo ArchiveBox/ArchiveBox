@@ -9,9 +9,9 @@ runtime="$work/live-runtime"
 mkdir -p "$distro" "$runtime"
 
 # This disk matches the Unkernel SDK pinned by the launcher.
-base=debian-18e863fd85a63b26f.erofs
-curl -fsSL https://github.com/pithings/unkernel/releases/download/v0.2.0-261126-fd204d3/debian.erofs -o "$distro/$base"
-printf '18e863fd85a63b26f1b017ad76f560f169e8dde74619f0378f72bfaae22db30d  %s\n' "$distro/$base" | sha256sum -c
+base=debian-3287d779063081d0.erofs
+curl -fsSL https://github.com/pithings/unkernel/releases/download/v0.3.0-261202-b033dc7/debian.erofs -o "$distro/$base"
+printf '3287d779063081d036e1e616ef0b41c601736ad46ad778ad048644a26eaa7450  %s\n' "$distro/$base" | sha256sum -c
 "$directory/build-image.sh" "$distro" "$image"
 chmod 755 "$image"
 
@@ -32,5 +32,5 @@ trap 'docker logs "$container"; docker stop "$container" >/dev/null' EXIT
 npm ci --prefix "$directory"
 "$directory/node_modules/.bin/playwright" install --with-deps chromium
 node "$directory/profile-startup.mjs" "$origin/runtime/" "$image"
-# Ship the guest setup used by the profiler with the image it configured.
-install -m 644 "$directory/runtime/setup.sh" "$image/setup.sh"
+# Ship the tested worker with the disk so the updater also selects its Unkernel SDK.
+install -m 644 "$directory/runtime/"{kernel.js,http.js,setup.sh} "$image/"

@@ -67,6 +67,10 @@ jq -e --arg version "$artifact" --argjson imageSize "$size" \
 if [[ -f "$guest/setup.sh" ]]; then
 	install -m 644 "$guest/setup.sh" "$stage/setup.sh"
 fi
+if [[ -f "$guest/kernel.js" ]]; then
+	# Earlier bundles contain only the guest setup. A bundled worker needs its matching HTTP helper.
+	install -m 644 "$guest/http.js" "$guest/kernel.js" "$stage/"
+fi
 
 # The download may have overlapped another promotion. Never activate an old digest.
 [[ "$(dev_digest)" == "$digest" ]] || exit 0
@@ -81,6 +85,10 @@ chmod 644 "$stage/index.html"
 # Publish immutable files before making fresh launcher loads select them.
 if [[ -f "$stage/setup.sh" ]]; then
 	mv -f "$stage/setup.sh" "$runtime/setup.sh"
+fi
+if [[ -f "$stage/kernel.js" ]]; then
+	mv -f "$stage/http.js" "$runtime/http.js"
+	mv -f "$stage/kernel.js" "$runtime/kernel.js"
 fi
 mv -f "$stage/startup-ranges.json" "$runtime/startup-ranges.json"
 mv -f "$stage/index.html" "$runtime/index.html"
