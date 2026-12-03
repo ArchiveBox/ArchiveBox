@@ -296,16 +296,15 @@
     {
       "name": "{NODE_BINARY}",
       "binproviders": "env,npm",
-      "min_version": "24.22.1",
+      "min_version": "26.0.0",
       "overrides": {
         "npm": {
           "install_args": [
-            "node@24.22.1"
+            "node@26"
           ],
           "postinstall_scripts": true
         }
-      },
-      "max_version": "24.22.1"
+      }
     }
   ],
   "release_binaries": [
