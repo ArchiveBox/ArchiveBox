@@ -2637,3 +2637,26 @@ def test_mobile_compact_count(count, label):
     from archivebox.core.templatetags.core_tags import compact_count
 
     assert compact_count(count) == label
+
+
+def test_mobile_view_only_staff_keep_filters(configured_snapshot_admin, browser_runtime, django_user_model, crawl):
+    from django.contrib.auth.models import Permission
+    from playwright.sync_api import sync_playwright, expect
+    from archivebox.core.models import Snapshot
+
+    viewer = django_user_model.objects.create_user(username="mobile-viewer", password="testpassword", is_staff=True)
+    viewer.user_permissions.add(Permission.objects.get(codename="view_snapshot", content_type__app_label="core"))
+    Snapshot.objects.create(url="https://news.ycombinator.com/", title="Hacker News", crawl=crawl, permissions="public")
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(executable_path=str(browser_runtime["chrome_binary"]), args=browser_runtime["chrome_args"])
+        page = browser.new_page(viewport={"width": 390, "height": 844})
+        page.goto(f"{configured_snapshot_admin.url}/admin/login/")
+        page.locator("#id_username").fill(viewer.username)
+        page.locator("#id_password").fill("testpassword")
+        page.locator('input[type="submit"]').click()
+        page.goto(f"{configured_snapshot_admin.url}/admin/core/snapshot/")
+        page.locator(".snapshot-count-toggle").click()
+        page.get_by_role("menuitem", name="Advanced filters…").click()
+        expect(page.locator("#changelist-filter")).to_be_visible()
+        expect(page.locator(".snapshot-mobile-mode")).to_be_visible()
+        browser.close()
