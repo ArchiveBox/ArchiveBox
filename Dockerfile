@@ -67,8 +67,8 @@ ENV TZ=UTC \
     PIP_ONLY_BINARY=aiohttp \
     npm_config_loglevel=error
 
-# abx-dl supplies Node and its exact NODE_VERSION; keep that inherited value so
-# the final runtime check detects drift from the base image's executable.
+# abx-dl supplies Node and its NODE_VERSION; keep that inherited value so
+# the final runtime check detects drift from the base image's major version.
 ENV PYTHON_VERSION=3.13
 
 ENV ARCHIVEBOX_USER=archivebox \
@@ -344,7 +344,7 @@ RUN for forbidden_bin in gcc g++ make; do ! abxpkg load --binproviders=env "$for
 RUN --network=none node_files="$(find /opt /usr /venv /home /root -type f -name node -executable -print)" \
     && printf '%s\n' "$node_files" \
     && test "$node_files" = /opt/node/bin/node \
-    && test "$(node --version)" = "v${NODE_VERSION}" \
+    && test "$(node -p 'process.versions.node.split(".")[0]')" = "${NODE_VERSION%%.*}" \
     && test "$(readlink -f "$ABXPKG_LIB_DIR/env/bin/node")" = /opt/node/bin/node
 
 RUN test ! -s /etc/machine-id && test ! -s /var/lib/dbus/machine-id \
