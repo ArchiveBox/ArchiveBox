@@ -67,8 +67,9 @@ ENV TZ=UTC \
     PIP_ONLY_BINARY=aiohttp \
     npm_config_loglevel=error
 
-ENV PYTHON_VERSION=3.13 \
-    NODE_VERSION=24
+# abx-dl supplies Node and its exact NODE_VERSION; keep that inherited value so
+# the final runtime check detects drift from the base image's executable.
+ENV PYTHON_VERSION=3.13
 
 ENV ARCHIVEBOX_USER=archivebox \
     DEFAULT_ARCHIVEBOX_UID=911 \
@@ -337,6 +338,14 @@ RUN for forbidden_bin in gcc g++ make; do ! abxpkg load --binproviders=env "$for
     && setpriv --reuid="$ARCHIVEBOX_USER" --regid="$ARCHIVEBOX_USER" --init-groups archivebox install \
     && setpriv --reuid="$ARCHIVEBOX_USER" --regid="$ARCHIVEBOX_USER" --init-groups archivebox version 2>&1 | tee -a /VERSION.txt \
     && rm -rf /root/.cache /var/cache/apt/* /var/lib/apt/lists/*
+
+# ArchiveBox-only plugins must reuse abx-dl's Node, including after installation
+# as the runtime user. Symlink projections do not contain a second executable.
+RUN --network=none node_files="$(find /opt /usr /venv /home /root -type f -name node -executable -print)" \
+    && printf '%s\n' "$node_files" \
+    && test "$node_files" = /opt/node/bin/node \
+    && test "$(node --version)" = "v${NODE_VERSION}" \
+    && test "$(readlink -f "$ABXPKG_LIB_DIR/env/bin/node")" = /opt/node/bin/node
 
 RUN test ! -s /etc/machine-id && test ! -s /var/lib/dbus/machine-id \
     && (echo -e "\n\n[√] Finished ArchiveBox multistage Docker build successfully." \
