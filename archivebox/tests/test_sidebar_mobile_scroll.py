@@ -83,11 +83,25 @@ def test_mobile_sidebar_scroll_and_paginate(live_server, admin_user, browser_run
                 assert actions_before["y"] + actions_before["height"] <= box["y"] + box["height"] + 1
                 tree.hover(position={"x": 14, "y": min(12, tree_metrics[0] - 1)})
                 before = page.evaluate("scrollY")
-                for count in counts[1:]:
-                    with page.expect_response(lambda r: "/sidebar/" in r.url and "cursor=" in r.url, timeout=5000) as loaded:
+                loaded_pages = []
+
+                def record_page(response):
+                    if "/sidebar/" in response.url and "cursor=" in response.url:
+                        loaded_pages.append(response)
+
+                # The observer can ask for the next page as soon as the previous
+                # one renders. Listen for the complete scroll, not each wheel.
+                page.on("response", record_page)
+                try:
+                    for count in counts[1:]:
                         page.mouse.wheel(0, tree.evaluate("el => el.scrollHeight"))
-                    assert loaded.value.ok
-                    expect(rows).to_have_count(count)
+                        expect(rows.nth(count - 1)).to_be_attached()
+                    expect(rows).to_have_count(counts[-1])
+                finally:
+                    page.remove_listener("response", record_page)
+                assert len(loaded_pages) == len(counts) - 1
+                assert len({response.url for response in loaded_pages}) == len(loaded_pages)
+                assert all(response.ok for response in loaded_pages)
                 assert tree.evaluate("el => el.scrollTop") > 0 and page.evaluate("scrollY") == before
                 expect(tree.locator(".library-load-more")).to_be_hidden()
                 assert footer.bounding_box() == actions_before

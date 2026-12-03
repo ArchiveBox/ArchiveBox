@@ -942,7 +942,7 @@ document.addEventListener('DOMContentLoaded', () => {
   }
   function replaceTree(fragment, next = '') {
     tree.querySelectorAll('.library-child-more').forEach(button => observer.unobserve(button));
-    tree.replaceChildren(fragment, more);
+    tree.replaceChildren(fragment, more, loading);
     more.dataset.cursor = next;
     more.hidden = !next;
   }
