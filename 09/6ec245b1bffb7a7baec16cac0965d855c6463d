@@ -1,0 +1,14 @@
+bin/screenshot_gallery_helpers.js
+  h_923c208e183a7b 773-774,776-778,780,785,787-790,793
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "096ec245b1bffb7a7baec16cac0965d855c6463d",
+  "prompts": {},
+  "humans": {
+    "h_923c208e183a7b": {
+      "author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
