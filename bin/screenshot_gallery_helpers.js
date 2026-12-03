@@ -957,11 +957,16 @@ async function openFolderSearch(page) {
     const box = selector => document.querySelector(selector).getBoundingClientRect();
     const heading = box('.folder-section-heading');
     const root = document.querySelector('.folder-row[data-parent-id=""]:not([hidden])');
-    const icon = [...root.querySelectorAll('.folder-toggle>svg,.folder-toggle>.folder-title-emoji,.folder-link>svg,.folder-link>.folder-title-emoji')].find(node => node.getClientRects().length);
-    const rootIcon = icon.getBoundingClientRect(), rootText = root.querySelector('.folder-link>span:not(.folder-title-emoji)').getBoundingClientRect();
+    const rootIcon = root.querySelector('.folder-link>svg,.folder-link>.folder-title-emoji').getBoundingClientRect();
+    const rootText = root.querySelector('[data-folder-label]').getBoundingClientRect();
     const input = box('#folder-search'), toggle = box('.folder-search-toggle');
+    const view = document.querySelector('#toolbar .snapshot-view-icon-toggle');
+    const filters = document.querySelector('#toolbar .filter-pane-toggle');
+    const stacked = view && getComputedStyle(view).position === 'absolute';
+    // In the stacked toolbar the folder input shares a row with the view and filter controls.
     return {
-      left: input.x - rootIcon.x,
+      left: stacked ? Math.max(0, view.getBoundingClientRect().right - input.left) : input.left - rootIcon.left,
+      right: stacked ? Math.max(0, input.right - (filters?.getBoundingClientRect().left ?? toggle.left)) : 0,
       labelCenter: rootIcon.y + rootIcon.height / 2 - rootText.y - rootText.height / 2,
       searchCenter: input.y + input.height / 2 - toggle.y - toggle.height / 2,
       mobileHeading: innerWidth >= 768 ? 0 : heading.top - box('.folder-sidebar').top,
