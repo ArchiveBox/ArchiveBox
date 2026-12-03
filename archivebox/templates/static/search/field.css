@@ -132,25 +132,3 @@ body.model-snapshot.change-list #content .snapshot-library #changelist #toolbar:
 
 html[data-theme="light"] .abx-search-field { color-scheme: light; }
 html[data-theme="dark"] .abx-search-field { color-scheme: dark; }
-
-@media (max-width: 600px) {
-  /* Give the editor the first line; the view/filter buttons share the
-     second with Django’s selection counts instead of squeezing the caret. */
-  body.model-snapshot.change-list .snapshot-library:has(> .folder-sidebar:not(.is-collapsed)) #changelist .changelist-form-container > div:has(.abx-search-field):not(:has(.action-buttons:not([hidden]))) {
-    grid-template-areas: "toolbar toolbar" "results results" "footer footer" !important;
-  }
-  body.model-snapshot.change-list .snapshot-library:has(> .folder-sidebar:not(.is-collapsed)) #changelist #toolbar .changelist-toolbar-row:has(.abx-search-field) {
-    flex-wrap: wrap;
-  }
-  body.model-snapshot.change-list .snapshot-library:has(> .folder-sidebar:not(.is-collapsed)) #changelist #toolbar #changelist-search:has(.abx-search-field) {
-    order: -1;
-    flex-basis: 100%;
-  }
-  body.model-snapshot.change-list #content .snapshot-library:has(> .folder-sidebar:not(.is-collapsed)) #changelist .changelist-form-container > div:has(.abx-search-field):not(:has(.action-buttons:not([hidden]))) #changelist-form .action-summary {
-    grid-area: toolbar !important;
-    width: max-content !important;
-    justify-self: end !important;
-    align-self: end !important;
-    z-index: 2;
-  }
-}

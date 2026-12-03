@@ -1,5 +1,20 @@
 {% load i18n core_tags %}
-<span class="action-summary" data-count-exact="{{ cl.result_count_exact|yesno:'true,false' }}" data-page-count="{{ cl.result_list|length }}" data-result-count="{{ cl.result_count }}" data-full-result-count="{{ cl.full_result_count|default:cl.result_count }}">
+<span class="action-summary" data-count-exact="{{ cl.result_count_exact|yesno:'true,false' }}" data-count-cached="{{ cl.result_count_cached|yesno:'true,false' }}" data-display-count="{{ cl.display_result_count|default_if_none:cl.result_count }}" data-page-count="{{ cl.result_list|length }}" data-result-count="{{ cl.result_count }}" data-full-result-count="{{ cl.full_result_count|default:cl.result_count }}">
+  {% if cl.opts.model_name == 'snapshot' and not cl.embedded_changelist %}
+  {% comment %}Keep Django's original counters and selection links below: its actions script
+     and streamed results own the selection state, including select_across.{% endcomment %}
+  <button type="button" class="button snapshot-count-toggle" aria-label="Selection and filters" aria-haspopup="menu" aria-expanded="false" popovertarget="snapshot-count-menu">
+    <span class="snapshot-count-icon" aria-hidden="true"><svg class="snapshot-count-funnel" viewBox="0 0 24 24"><path d="M3 4h18l-7 8v8l-4-2v-6Z"/></svg><svg class="snapshot-count-check" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="m7 12 3 3 7-7"/></svg></span>
+    <span data-mobile-count>{{ cl.display_result_count|default_if_none:cl.result_count|compact_count }}</span>
+  </button>
+  <span id="snapshot-count-menu" class="folder-menu" popover role="menu" aria-label="Selection and filters">
+    <button type="button" role="menuitem" data-selection="none" hidden><svg class="folder-menu-icon" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="m8 8 8 8m-8 0 8-8"/></svg><span>Deselect all</span></button>
+    <button type="button" role="menuitem" data-selection="matches"><svg class="folder-menu-icon" viewBox="0 0 24 24"><rect x="6" y="3" width="15" height="15" rx="2"/><path d="M17 21H3V7m7 3 3 3 4-4"/></svg><span data-select-matches>Select all {{ cl.display_result_count|default_if_none:cl.result_count|intcomma }} matches</span></button>
+    <button type="button" role="menuitem" data-selection="page"><svg class="folder-menu-icon" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="m8 12 3 3 6-6"/></svg><span data-select-page>Select all {{ cl.result_list|length|intcomma }} on this page only</span></button>
+    <a role="menuitem" data-selection="reset" href="{{ cl.clear_all_filters_qs }}"><svg class="folder-menu-icon" viewBox="0 0 24 24"><path d="M3 4h18l-7 8v8l-4-2v-6M3 3l18 18"/></svg><span>Clear all filters &amp; search</span></a>
+    {% if cl.has_filters %}<button type="button" role="menuitem" data-selection="filters"><svg class="folder-menu-icon" viewBox="0 0 24 24"><path d="M4 6h16M7 12h10m-7 6h4"/></svg><span>Advanced filters…</span></button>{% endif %}
+  </span>
+  {% endif %}
   <span class="action-selected-count">
     <span class="action-selected-current">0</span>
     /

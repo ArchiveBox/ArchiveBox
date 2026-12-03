@@ -547,6 +547,19 @@ def intcomma(value: int | str | None) -> str:
         return str(value or "")
 
 
+@register.filter
+def compact_count(value: int | str | None) -> str:
+    """Keep the mobile button narrow; full counts remain in its menu and label."""
+    count = int(value or 0)
+    if count < 1000:
+        return str(count)
+    if count < 10000:
+        return f"{((count + 99) // 100) / 10:g}k"
+    if count < 999500:
+        return f"{(count + 500) // 1000}k"
+    return f"{((count + 50000) // 100000) / 10:g}M"
+
+
 @register.inclusion_tag("admin/snapshots_grid.html", takes_context=True, name="snapshots_grid")
 def result_list(context, cl):
     """

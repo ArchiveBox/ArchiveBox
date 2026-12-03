@@ -624,7 +624,7 @@ document.addEventListener('DOMContentLoaded', () => {
   }
   function initializeMenus(root) {
     const groups = new Map();
-    root.querySelectorAll('.folder-menu-toggle,.library-import-toggle,.library-export-toggle,.library-create-toggle,.library-mode-toggle,.library-sort-toggle').forEach(button => {
+    root.querySelectorAll('.folder-menu-toggle,.library-import-toggle,.library-export-toggle,.library-create-toggle,.library-mode-toggle,.library-sort-toggle,.snapshot-count-toggle').forEach(button => {
       const id = button.getAttribute('popovertarget');
       if (!groups.has(id)) groups.set(id, []);
       groups.get(id).push(button);
@@ -754,7 +754,7 @@ document.addEventListener('DOMContentLoaded', () => {
           menu.setAttribute('data-positioned', '');
           // Keep the first focused item visible when a tall menu is reopened.
           menu.scrollTop = 0;
-          items.find(item => !item.hidden)?.focus({preventScroll:true});
+          items.find(item => !item.hidden && !item.disabled && item.getClientRects().length)?.focus({preventScroll:true});
           window.addEventListener('resize', positionMenu);
           window.addEventListener('scroll', positionMenu, true);
         } else {
@@ -777,7 +777,7 @@ document.addEventListener('DOMContentLoaded', () => {
         if (event.target.matches("[data-tag-merge-input]")) return;
         if (['ArrowDown','ArrowUp','Home','End'].includes(event.key)) {
           event.preventDefault();
-          const visibleItems = items.filter(item => !item.hidden);
+          const visibleItems = items.filter(item => !item.hidden && !item.disabled && item.getClientRects().length);
           const index = visibleItems.indexOf(document.activeElement);
           const next = event.key === 'Home' ? 0 : event.key === 'End' ? visibleItems.length - 1 : (index + (event.key === 'ArrowDown' ? 1 : -1) + visibleItems.length) % visibleItems.length;
           visibleItems[next]?.focus();
@@ -785,6 +785,7 @@ document.addEventListener('DOMContentLoaded', () => {
       });
     });
   }
+  window.archiveboxInitLibraryMenus = initializeMenus;
   window.archiveboxInitDomainRows = root => {
     initializeMenus(root);
     if (window.archiveboxLibraryLayout) {
@@ -1136,7 +1137,10 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   }
   if (sidebarQuery) toggleFolderSearch(true);
-  searchToggle.addEventListener('click', () => toggleFolderSearch(search.hidden));
+  searchToggle.addEventListener('click', () => {
+    if (document.body.matches('.model-snapshot.change-list') && matchMedia('(max-width: 767px)').matches) search.focus();
+    else toggleFolderSearch(search.hidden);
+  });
   const tagName = sidebar.querySelector('.library-tag-name');
   const addTag = tagName ? sidebar.querySelector('.library-add') : null;
   if (addTag) {

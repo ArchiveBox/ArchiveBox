@@ -1,5 +1,6 @@
 """Real streamed search refreshes preserve the user's bulk selection."""
 
+import re
 import shutil
 from uuid import UUID
 
@@ -8,7 +9,8 @@ import pytest
 
 @pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize("across", [False, True])
-def test_search_waves_preserve_selection(archivebox_daemon_server, browser_runtime, across):
+@pytest.mark.parametrize("width", [390, 1600])
+def test_search_waves_preserve_selection(archivebox_daemon_server, browser_runtime, across, width):
     from playwright.sync_api import expect, sync_playwright
 
     from archivebox.core.models import ArchiveResult, Snapshot
@@ -51,7 +53,7 @@ def test_search_waves_preserve_selection(archivebox_daemon_server, browser_runti
     admin_url = f"http://admin.archivebox.localhost:{server.port}"
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(executable_path=str(browser_runtime["chrome_binary"]), args=browser_runtime["chrome_args"])
-        page = browser.new_page(viewport={"width": 1600, "height": 1000})
+        page = browser.new_page(viewport={"width": width, "height": 1000})
         page.goto(f"{admin_url}/admin/login/?next=/admin/core/snapshot/")
         page.locator('[name="username"]').fill(owner.username)
         page.locator('[name="password"]').fill("testpassword")
@@ -71,7 +73,11 @@ def test_search_waves_preserve_selection(archivebox_daemon_server, browser_runti
             source = image.get_attribute("src")
             selected_id = checkboxes.first.input_value()
             if across:
-                page.locator(".action-total-select").click()
+                if width <= 767:
+                    page.locator(".snapshot-count-toggle").click()
+                    page.locator('#snapshot-count-menu [data-selection="matches"]').click()
+                else:
+                    page.locator(".action-total-select").click()
                 expect(page.locator("input.select-across")).to_have_value("1")
             else:
                 checkboxes.first.check()
@@ -85,7 +91,19 @@ def test_search_waves_preserve_selection(archivebox_daemon_server, browser_runti
         expect(page.locator(f'input.action-select[value="{selected_id}"]')).to_be_checked()
         expect(page.locator("input.action-select:checked")).to_have_count(50 if across else 1)
         expect(page.locator("input.select-across")).to_have_value("1" if across else "0")
-        expect(page.locator("#result_list tbody tr").first).to_have_attribute("draggable", "true")
+        expect(page.locator("#result_list tbody tr").first).to_have_attribute("draggable", str(width > 767).lower())
+        if width <= 767:
+            summary = page.locator(".action-summary")
+            count = page.locator(".snapshot-count-toggle")
+            total = summary.get_attribute("data-display-count")
+            expect(count).to_have_text(total if across else f"1/{total}")
+            if across:
+                expect(count).to_have_class(re.compile(r"all-selected"))
+            count.click()
+            expect(page.locator("#snapshot-count-menu [data-select-matches]")).to_have_text(f"Select all {total} matches")
+            page.keyboard.press("Escape")
+            # Native column sorting remains available at the desktop breakpoint.
+            page.set_viewport_size({"width": 1600, "height": 1000})
         sort_requests = []
         page.on("request", lambda request: sort_requests.append(request.url) if "/search-stream/" in request.url else None)
         page.locator("#result_list th.column-title_str .text a").click()

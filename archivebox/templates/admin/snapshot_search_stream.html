@@ -188,7 +188,7 @@
               const summary = currentMain.querySelector('.action-summary');
               const nextSummary = nextMain.querySelector('.action-summary');
               if (summary && nextSummary) {
-                for (const key of ['pageCount', 'resultCount', 'fullResultCount', 'countExact']) {
+                for (const key of ['pageCount', 'resultCount', 'fullResultCount', 'countExact', 'displayCount', 'countCached']) {
                   if (summary.dataset[key] !== nextSummary.dataset[key]) summary.dataset[key] = nextSummary.dataset[key];
                 }
                 const counter = summary.querySelector('.action-counter');
