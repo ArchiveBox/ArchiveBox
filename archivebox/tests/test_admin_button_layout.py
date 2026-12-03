@@ -33,8 +33,22 @@ def test_admin_controls_and_plugin_presets_on_mobile(live_server, browser_runtim
         page.locator("input.action-select").first.check()
         for width in (1280, 390, 320):
             page.set_viewport_size({"width": width, "height": 900})
-            buttons = page.locator(".actions-top .action-buttons .button")
-            expect(buttons.first).to_be_visible()
+            actions = page.locator(".actions-top")
+            buttons = actions.locator(".action-buttons .button:visible")
+            tag_toggle = actions.get_by_role("button", name="Edit tags", exact=True, include_hidden=True)
+            tag_editor = actions.locator(".actions-tags-with-buttons")
+            if width <= 390:
+                expect(tag_toggle).to_be_visible()
+                expect(tag_editor).to_be_hidden()
+                tag_toggle.click()
+                expect(tag_editor).to_be_visible()
+                tag_toggle.click()
+                expect(tag_editor).to_be_hidden()
+            else:
+                expect(tag_toggle).to_be_hidden()
+                expect(tag_editor).to_be_visible()
+            expect(actions.get_by_role("combobox", name="Re-Archive", exact=True)).to_be_visible()
+            expect(actions.get_by_role("combobox", name="Permissions", exact=True)).to_be_visible()
             assert page.locator(".actions-folder").count() == 0
             folder_select = page.get_by_role("combobox", name="Move to folder", exact=True)
             expect(folder_select).to_be_visible()
@@ -64,10 +78,9 @@ def test_admin_controls_and_plugin_presets_on_mobile(live_server, browser_runtim
                 box = control.bounding_box()
                 assert box["x"] >= 0 and box["x"] + box["width"] <= width + 1
                 if width <= 390:
-                    assert box["height"] >= 44, control.evaluate(
-                        "node => ({html:node.outerHTML,min:getComputedStyle(node).minHeight,height:getComputedStyle(node).height,box:getComputedStyle(node).boxSizing})",
-                    )
-            page.locator(".actions-top").screenshot(path=str(output / f"snapshot-toolbar-{width}.png"))
+                    size = control.evaluate("node => parseFloat(getComputedStyle(node).getPropertyValue('--library-control-size'))")
+                    assert box["height"] >= size
+            actions.locator(".action-buttons").screenshot(path=str(output / f"snapshot-toolbar-{width}.png"))
             page.screenshot(path=str(output / f"admin-actions-{width}.png"))
         page.locator(".action-permissions-select").select_option("private")
         expect(page.locator(".messagelist")).to_contain_text("private")
