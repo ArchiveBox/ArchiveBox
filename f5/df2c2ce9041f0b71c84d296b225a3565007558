@@ -1,0 +1,14 @@
+archivebox/tests/test_admin_button_layout.py
+  h_923c208e183a7b 36-51,81-83
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "f5df2c2ce9041f0b71c84d296b225a3565007558",
+  "prompts": {},
+  "humans": {
+    "h_923c208e183a7b": {
+      "author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
