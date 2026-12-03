@@ -1,0 +1,14 @@
+archivebox/templates/static/library/folders.css
+  h_923c208e183a7b 340
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "973a841c6d140b4c887f21efaa9e99aad5931a08",
+  "prompts": {},
+  "humans": {
+    "h_923c208e183a7b": {
+      "author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
