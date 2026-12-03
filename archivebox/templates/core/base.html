@@ -24,6 +24,8 @@
         
         {% block jquery %}<script src="{% static 'jquery.min.js' %}"></script>{% endblock %}
         {% include "core/record_picker_assets.html" %}
+        {# Public pages and Add URLs need the same embedded Back control as admin pages. #}
+        {% include "core/native_embed.html" %}
         {% block extra_head %}
         {% endblock %}
     </head>

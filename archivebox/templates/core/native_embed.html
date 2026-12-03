@@ -69,6 +69,10 @@
     html.archivebox-native-mobile #snapshot-progress-wrapper { display: none !important; }
 
     html.archivebox-native-mobile.archivebox-ios-app #header.archivebox-app-header {
+        /* This is the app's only Back control; keep it reachable while the page scrolls. */
+        position: sticky;
+        top: 0;
+        z-index: 1001;
         min-height: 44px;
         padding: 0 8px !important;
     }
