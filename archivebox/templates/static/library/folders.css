@@ -337,6 +337,7 @@ body.model-snapshot.change-list .snapshot-library #changelist #changelist-form>.
   body.model-snapshot.change-list .snapshot-library {
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: auto auto;
+    align-content: start;
   }
   body.model-snapshot.change-list #container:has(.snapshot-library) {
     height: auto;
