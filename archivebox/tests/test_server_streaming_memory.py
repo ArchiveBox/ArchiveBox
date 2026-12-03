@@ -92,13 +92,13 @@ def test_async_file_stream_close_does_not_block_event_loop_during_pending_read(t
             os.close(write_fd)
 
 
-def test_server_accepts_authenticated_chunked_output_upload(archivebox_daemon_server):
+def test_server_accepts_authenticated_chunked_output_upload(initialized_archive, archivebox_daemon_server):
     from django.core.files.uploadedfile import SimpleUploadedFile
     from django.test.client import BOUNDARY, MULTIPART_CONTENT, encode_multipart
     from archivebox.tests.conftest import api_auth_headers, create_admin_and_token, live_api_request
 
+    token = create_admin_and_token(initialized_archive)
     server = archivebox_daemon_server(SEARCH_BACKEND_ENGINE="sqlite", BASE_URL="http://archivebox.localhost")
-    token = create_admin_and_token(server.data_dir)
     snapshot = live_api_request(
         server.port,
         "post",
