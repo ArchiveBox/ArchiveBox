@@ -769,24 +769,28 @@ async function prepareLibrary(page, adminBaseUrl, crawlId, librarySource) {
   if (!await page.$eval('.folder-mobile-toggle', button => button.getAttribute('aria-expanded') === 'true' && document.activeElement === button)) throw new Error('Restoring desktop folders lost keyboard focus.');
   await page.goto(result.url, {waitUntil: 'domcontentloaded'});
   await page.waitForSelector('.snapshot-library:not(.sidebar-hidden)');
-  // Keep the real-capture gallery checking the flush sidebar at responsive sizes.
   const viewport = page.viewport();
-  for (const [width, height] of [[1440, 1000], [1024, 768], [768, 1024], [390, 844], [320, 640]]) {
+  for (const [width, height] of [[1440, 1000], [1025, 768], [1024, 768], [768, 1024], [390, 844], [320, 640]]) {
+    const stacked = width <= 1024;
     await page.setViewport({width, height});
-    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(resolve)));
-    if (width < 768) {
-      if (await page.$eval('.folder-current', node => node.textContent.trim()) !== title) throw new Error('The mobile folder bar lost the selected folder.');
+    await page.waitForSelector(`.folder-mobile-toggle[aria-expanded="${!stacked}"]`);
+    if (stacked) {
+      if (await page.$eval('.folder-current', node => node.textContent.trim()) !== title) throw new Error('The compact folder bar lost the selected folder.');
       await page.click('.folder-mobile-toggle');
+      await page.waitForSelector('.folder-mobile-toggle[aria-expanded="true"]');
     }
     const layout = await page.evaluate(() => {
       const sidebar = document.querySelector('.folder-sidebar').getBoundingClientRect();
       const table = document.querySelector('#result_list').getBoundingClientRect();
-      return {left: sidebar.left, bottom: sidebar.bottom, gap: table.left - sidebar.right, overflow: document.documentElement.scrollWidth > innerWidth};
+      return {left: sidebar.left, right: sidebar.right, bottom: sidebar.bottom, tableLeft: table.left, tableTop: table.top, overflow: document.documentElement.scrollWidth > innerWidth};
     });
-    if (layout.overflow || Math.abs(layout.left) > 1 || (width >= 768 && (Math.abs(layout.gap) > 1 || Math.abs(layout.bottom - height) > 1))) {
+    const fits = stacked
+      ? Math.abs(layout.tableLeft - layout.left) <= 1 && Math.abs(layout.right - width) <= 1 && layout.bottom <= layout.tableTop + 1
+      : Math.abs(layout.tableLeft - layout.right) <= 1 && Math.abs(layout.bottom - height) <= 1;
+    if (layout.overflow || Math.abs(layout.left) > 1 || !fits) {
       throw new Error(`Folder layout at ${width}x${height}: ${JSON.stringify(layout)}`);
     }
-    if (width < 768) await page.click('.folder-mobile-toggle');
+    if (stacked) await page.click('.folder-mobile-toggle');
   }
   await page.setViewport(viewport);
   await page.goto(result.addUrl, {waitUntil: 'domcontentloaded'});
