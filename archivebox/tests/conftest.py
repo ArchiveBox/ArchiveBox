@@ -1011,8 +1011,8 @@ def _wait_for_log_match(log_path: Path, pattern: str, *, fixed: bool, count: int
 
         def wait_for_change(remaining: float) -> None:
             events = event_queue.control(None, 1, remaining)
-            assert events, f"timed out waiting for filesystem event on {log_path}"
-            refresh_file_watcher()
+            if events:
+                refresh_file_watcher()
 
         def close_watcher() -> None:
             event_queue.close()
@@ -1032,8 +1032,8 @@ def _wait_for_log_match(log_path: Path, pattern: str, *, fixed: bool, count: int
 
         def wait_for_change(remaining: float) -> None:
             readable, _writable, _errors = select.select([inotify_fd], [], [], remaining)
-            assert readable, f"timed out waiting for filesystem event on {log_path}"
-            os.read(inotify_fd, 65536)
+            if readable:
+                os.read(inotify_fd, 65536)
 
         def close_watcher() -> None:
             os.close(inotify_fd)
@@ -1046,6 +1046,8 @@ def _wait_for_log_match(log_path: Path, pattern: str, *, fixed: bool, count: int
                 return content
             remaining = deadline - time.monotonic()
             assert remaining > 0, f"timed out waiting for {pattern!r} in {log_path}:\n{content}"
+            # Re-read on timeout as well. The final log contents distinguish a
+            # command that exited early from one still waiting for its worker.
             wait_for_change(remaining)
     finally:
         close_watcher()

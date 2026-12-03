@@ -814,7 +814,8 @@ class TestRecoverOrchestratorState:
         ).exists()
 
     @pytest.mark.django_db(transaction=True)
-    def test_run_due_snapshot_migrates_filesystem_before_returning_after_fast_finalize(self):
+    @pytest.mark.parametrize("plugins", ["wget", "title,wget"])
+    def test_run_due_snapshot_migrates_filesystem_before_recapturing(self, recursive_test_site, plugins):
         from django.utils import timezone
 
         from archivebox.base_models.models import get_or_create_system_user_pk
@@ -822,14 +823,19 @@ class TestRecoverOrchestratorState:
         from archivebox.crawls.models import Crawl
         from archivebox.workers.runner import run_due_snapshot
 
+        # A queued snapshot runs its selected hooks again, even with a saved
+        # result. Title uses the shared Chrome crawl path, while wget alone
+        # runs directly against the claimed snapshot.
+        url = recursive_test_site["root_url"]
         crawl = Crawl.objects.create(
-            urls="https://example.com/legacy-fast-finalize",
+            urls=url,
+            config={"PLUGINS": plugins, "CHROME_ISOLATION": "crawl"},
             created_by_id=get_or_create_system_user_pk(),
             status=Crawl.StatusChoices.STARTED,
             retry_at=timezone.now(),
         )
         snapshot = Snapshot.objects.create(
-            url="https://example.com/legacy-fast-finalize",
+            url=url,
             crawl=crawl,
             status=Snapshot.StatusChoices.QUEUED,
             retry_at=timezone.now(),
@@ -855,6 +861,9 @@ class TestRecoverOrchestratorState:
         assert snapshot.fs_version == Snapshot._fs_current_version()
         assert snapshot.output_dir.joinpath("index.html").read_text(encoding="utf-8") == "legacy archive"
         assert not legacy_dir.exists()
+        assert any("<title>Root</title>" in page.read_text() for page in (snapshot.output_dir / "wget").rglob("*.html"))
+        if "title" in plugins:
+            assert (snapshot.output_dir / "title" / "title.txt").read_text().strip() == "Root"
 
     @pytest.mark.django_db(transaction=True)
     def test_run_due_snapshot_migrates_filesystem_after_sealed_parent_reconciliation(self):
