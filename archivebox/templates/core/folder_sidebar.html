@@ -17,7 +17,7 @@
 </defs></svg>
 {% if cl.opts.model_name == 'snapshot' and not cl.embedded_changelist %}
   <button type="button" class="button library-mode-toggle snapshot-mobile-mode" aria-label="Choose sidebar view" title="Choose sidebar view" aria-haspopup="menu" aria-expanded="false" popovertarget="library-mode-menu">
-    <svg aria-hidden="true"><use href="#{% if sidebar_mode == 'tags' %}library-tag{% elif sidebar_mode == 'domains' %}library-globe{% elif sidebar_mode == 'importers' %}library-tray{% elif sidebar_mode == 'scheduled-crawls' %}library-schedule{% elif sidebar_mode == 'personas' %}library-persona{% else %}library-folder{% endif %}"/></svg>
+    {% for item in sidebar_mode_items %}{% if item.mode == sidebar_mode %}<svg aria-hidden="true"><use href="#{% if item.mode == 'folders' %}library-folder{% else %}{{ item.icon }}{% endif %}"/></svg>{% endif %}{% endfor %}
   </button>
 {% endif %}
 <nav id="folder-sidebar" class="folder-sidebar" aria-label="{% if sidebar_mode == 'folders' %}Folders{% else %}{{ sidebar_label }}{% endif %}" data-mode="{{ sidebar_mode }}"{% if sidebar_tree_navigation %} data-tree-navigation{% endif %} data-sidebar-url="{{ sidebar_url }}" data-next="{{ sidebar_next }}" data-folder-path="{% for folder in folder_breadcrumbs %}{{ folder.pk }},{% endfor %}" {% if not folder_readonly %}data-move-url="{% url 'admin:core_folder_move' %}"{% endif %}>
