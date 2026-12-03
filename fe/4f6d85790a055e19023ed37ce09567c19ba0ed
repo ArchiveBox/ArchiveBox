@@ -1,0 +1,23 @@
+archivebox/tests/test_takeover_util_4.py
+  s_1cccbdc93e7585::t_4297464286e3b1 2-4
+archivebox/templates/admin/snapshot_search_stream.html
+  s_1cccbdc93e7585::t_58cf0c783053d1 91-94,98,324
+archivebox/tests/test_ipv6_scoped_server.py
+  s_1cccbdc93e7585::t_4297464286e3b1 1-3
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "fe4f6d85790a055e19023ed37ce09567c19ba0ed",
+  "prompts": {},
+  "sessions": {
+    "s_1cccbdc93e7585": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a22c67-b0ab-77c1-addc-8c01d1cdde40",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
