@@ -1,0 +1,28 @@
+bin/live/update-image.sh
+  s_1cccbdc93e7585::t_1a5d82117fe7e9 70-73,89-92
+bin/live/build-release.sh
+  s_1cccbdc93e7585::t_1a5d82117fe7e9 12-14,35-36
+bin/live/runtime/kernel.js
+  s_1cccbdc93e7585::t_7cc221632396c0 1,101-102,104-108,123,130
+  s_1cccbdc93e7585::t_c16db30334db21 68-78,103,110
+bin/live/Dockerfile
+  s_1cccbdc93e7585::t_3d0541cd7146db 5
+bin/live/runtime/http.js
+  s_1cccbdc93e7585::t_436b750d2c9787 1
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "04e087a191cf730322cd66ca63f062fb5e80ecf0",
+  "prompts": {},
+  "sessions": {
+    "s_1cccbdc93e7585": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a22c67-b0ab-77c1-addc-8c01d1cdde40",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
