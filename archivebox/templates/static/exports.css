@@ -23,8 +23,11 @@
 #export-notifications .success .export-notification-detail{flex-basis:auto}
 #export-notifications .export-notification-elapsed{font-size:12px}
 #export-notifications .success .export-notification-elapsed{margin-left:auto}
-#export-notifications .snapshot-export-status a[data-export-download]{display:inline-flex;align-items:center;justify-content:space-between;gap:10px;flex:1;padding:5px 10px;border:1px solid #15803d;border-radius:4px;background:#15803d;color:#fff;text-decoration:none;line-height:20px;animation:export-download-pulse 2s ease-out infinite}
+#export-notifications .snapshot-export-status a[data-export-download]{display:inline-flex;align-items:center;justify-content:space-between;gap:6px;flex:1;min-width:0;padding:5px 10px;border:1px solid #15803d;border-radius:4px;background:#15803d;color:#fff;text-decoration:none;line-height:20px;animation:export-download-pulse 2s ease-out infinite}
 #export-notifications .snapshot-export-status a[data-export-download]:hover{background:#166534;border-color:#166534}
 #export-notifications .snapshot-export-status a[data-export-download] svg{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 @keyframes export-download-pulse{0%,100%{box-shadow:0 0 0 0 #15803d00}50%{box-shadow:0 0 0 3px #15803d30}}
 @media(prefers-reduced-motion:reduce){#export-notifications .snapshot-export-status a[data-export-download]{animation:none}}
+
+#export-notifications [data-export-download]>span{flex:none;white-space:nowrap}
+#export-notifications [data-export-download]>.export-download-filename{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

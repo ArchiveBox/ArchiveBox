@@ -516,6 +516,8 @@ assert Path(status.json()["result"]["destination"]).is_absolute()
 assert client.get(job["download_url"]).status_code == 403
 response = client.get(job["download_url"], **headers)
 assert response.status_code == 200
+assert status.json()["filename"].endswith(".zip") and "-part-" not in status.json()["filename"]
+assert status.json()["filename"] in response["Content-Disposition"]
 with zipfile.ZipFile(io.BytesIO(b"".join(response.streaming_content))) as bundle:
     pages = json.loads(bundle.read("pages.json"))
     assert {page["url"] for page in pages} == {snapshot.url for snapshot, _, _ in saved}
@@ -588,6 +590,7 @@ for ready in (first_status, second_status):
     response = client.get(ready["download_url"], **headers)
     assert response.status_code == 200
     assert f"part-{ready['result']['part']:03d}.wacz" in response["Content-Disposition"]
+    assert ready["filename"] in response["Content-Disposition"]
     with zipfile.ZipFile(io.BytesIO(b"".join(response.streaming_content))) as bundle:
         assert len(json.loads(bundle.read("datapackage.json"))["resources"]) == 1
         assert bundle.testzip() is None

@@ -349,6 +349,13 @@ def export_snapshots_to_directory(
             # parent lookups. Stable sorting retains the query order in each group.
             batch.sort(key=lambda snapshot: snapshot.parent_snapshot_id is not None)
             consumed_ids.extend(snapshot.pk for snapshot in batch)
+            # ID and folder selections need the same descriptive filename as
+            # domain exports, without a separate query or filesystem scan.
+            for snapshot in batch:
+                domain = urlsplit(snapshot.url).hostname or "snapshots"
+                state.setdefault("domain", domain)
+                if state["domain"] != domain:
+                    state["domain"] = "snapshots"
             yield from batch
             offset += len(batch)
 

@@ -165,7 +165,15 @@ export async function startSnapshotExport(url, {format, anchor, data = new FormD
         if (format === 'html_zip' || format === 'wacz') {
           const download = document.createElement('a');
           download.href = job.download_url;
-          download.textContent = `${multipart ? `Download Part ${result.part}` : 'Download'} (${formatSize(result.bytes)})`;
+          const label = document.createElement('span');
+          label.textContent = 'Download';
+          const filename = document.createElement('span');
+          filename.className = 'export-download-filename';
+          filename.textContent = job.filename;
+          const size = document.createElement('span');
+          size.textContent = `(${formatSize(result.bytes)})`;
+          download.append(label, filename, size);
+          download.title = job.filename;
           const icon = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
           icon.setAttribute('viewBox', '0 0 24 24');
           icon.setAttribute('aria-hidden', 'true');
@@ -173,7 +181,7 @@ export async function startSnapshotExport(url, {format, anchor, data = new FormD
           path.setAttribute('d', 'M12 3v13m-5-5 5 5 5-5M4 15v5a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-5');
           icon.append(path);
           download.append(icon);
-          download.setAttribute('download', '');
+          download.setAttribute('download', job.filename);
           download.dataset.exportDownload = '';
           downloads.hidden = false;
           downloads.append(download);

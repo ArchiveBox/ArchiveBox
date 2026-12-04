@@ -502,6 +502,23 @@ def _job_urls(process, *, api=False):
     }
 
 
+def _export_filename(process):
+    from django.utils.text import get_valid_filename
+
+    format = process.cmd[process.cmd.index("--format") + 1]
+    extension = {"html_zip": "zip", "wacz": "wacz"}.get(format)
+    if not extension:
+        return ""
+    # The frozen selection date stays the same across all parts. Sharing this
+    # name with Content-Disposition keeps the button and actual file identical.
+    before = parse_datetime(process.cmd[process.cmd.index("--before") + 1])
+    date = (before or process.created_at).strftime("%Y%m%d")
+    domain = get_valid_filename(process.export_report.get("domain") or "snapshots")
+    part = process.export_report.get("part", 0)
+    suffix = f"-part-{part:03d}" if part > 1 or process.export_report.get("remaining", 0) > 0 else ""
+    return f"{date}_{domain}{suffix}.{extension}"
+
+
 def _job_data(process, *, api=False):
     from django.db.models import Q
     from archivebox.machine.models import Process
@@ -527,6 +544,7 @@ def _job_data(process, *, api=False):
         "timeout": process.timeout,
         "exit_code": process.exit_code,
         "result": process.export_report,
+        "filename": _export_filename(process),
         "can_cancel": "--public-only" not in process.cmd,
         **_job_urls(process, api=api),
     }
@@ -723,9 +741,7 @@ def snapshot_export_job_view(request, process_id, *, action="status", api=False)
         if not file.is_file() or file.is_symlink() or file.stat().st_size > MAX_ARCHIVE_BYTES:
             return HttpResponse(status=404)
         stream = file.open("rb")
-        part = process.export_report.get("part")
-        download_name = filename.replace("site.", f"site-part-{part:03d}.") if part else filename
-        response = FileResponse(stream, as_attachment=True, filename=download_name)
+        response = FileResponse(stream, as_attachment=True, filename=_export_filename(process))
         # Django otherwise buffers the synchronous file iterator under ASGI.
         if _is_asgi_request(request):
             response.streaming_content = _stream_ranged_file_async(RangedFileReader(stream))
