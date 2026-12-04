@@ -394,6 +394,42 @@ jobs:
           tailscale-audience: ${{ vars.ARCHIVEBOX_PROXY_TAILSCALE_AUDIENCE_PROVIDER_CAPTURE }}
           browser: 'true'
 
+      # Use the plugin documentation workflow's real verifier setup. Public
+      # verifier availability must not decide whether a gallery proof is captured.
+      - name: Start an owned TLSNotary verifier for gallery proofs
+        run: |
+          umask 077
+          export HUB_DATA_DIR="$RUNNER_TEMP/gallery-tlsnotary"
+          export TLSNOTARY_GALLERY_PROJECT="tlsnotary-gallery-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          export TLSNOTARY_GATEWAY_IMAGE="$TLSNOTARY_GALLERY_PROJECT:latest"
+          mkdir -p "$HUB_DATA_DIR/tlsnotary"
+          openssl genpkey -algorithm ED25519 -out "$HUB_DATA_DIR/tlsnotary/signing.pem"
+          TLSNOTARY_TRUSTED_KEY="$(openssl pkey -in "$HUB_DATA_DIR/tlsnotary/signing.pem" -pubout -outform DER | openssl base64 -A)"
+          export TLSNOTARY_TRUSTED_KEY
+          # Persist cleanup configuration before building or starting anything.
+          for name in HUB_DATA_DIR TLSNOTARY_GALLERY_PROJECT TLSNOTARY_GATEWAY_IMAGE TLSNOTARY_TRUSTED_KEY; do
+            printf '%s=%s\n' "$name" "${!name}" >> "$GITHUB_ENV"
+          done
+          docker build --platform linux/amd64 -t "$TLSNOTARY_GATEWAY_IMAGE" .gallery-plugins/abx_plugins/plugins/tlsnotary/hub
+          # Keep gallery proof services isolated from examples using port 5781.
+          printf 'services:\n  gateway:\n    ports: !override ["127.0.0.1::7047"]\n' > "$HUB_DATA_DIR/compose.ports.yml"
+          compose=(docker compose --env-file /dev/null --project-name "$TLSNOTARY_GALLERY_PROJECT" --file .gallery-plugins/abx_plugins/plugins/tlsnotary/hub/docker-compose.yml --file "$HUB_DATA_DIR/compose.ports.yml")
+          "${compose[@]}" up --detach --no-build --wait verifier gateway
+          TLSNOTARY_VERIFIER_URL="http://$("${compose[@]}" port gateway 7047)"
+          export TLSNOTARY_VERIFIER_URL
+          deadline=$((SECONDS + 30))
+          until curl -fsS "$TLSNOTARY_VERIFIER_URL/key" > "$HUB_DATA_DIR/public-key.json"; do
+            (( SECONDS < deadline )) || exit 1
+            sleep 0.2
+          done
+          uv run --no-project python - <<'PY'
+          import json, os
+          from pathlib import Path
+          actual = json.loads((Path(os.environ["HUB_DATA_DIR"]) / "public-key.json").read_text())
+          assert actual["publicKey"] == os.environ["TLSNOTARY_TRUSTED_KEY"]
+          PY
+          echo "TLSNOTARY_VERIFIER_URL=$TLSNOTARY_VERIFIER_URL" >> "$GITHUB_ENV"
+
       - name: Prepare authorized provider persona and browser display
         env:
           PROVIDER_AUTH_STORAGE_JSON: ${{ secrets.PROVIDER_AUTH_STORAGE_JSON }}
@@ -604,6 +640,15 @@ jobs:
           path: ${{ runner.temp }}/gallery-failure-diagnostics
           if-no-files-found: ignore
           retention-days: 14
+
+      - name: Stop the gallery TLSNotary verifier
+        if: always()
+        run: |
+          if [[ -n "${TLSNOTARY_GALLERY_PROJECT:-}" ]]; then
+            docker compose --env-file /dev/null --project-name "$TLSNOTARY_GALLERY_PROJECT" \
+              --file .gallery-plugins/abx_plugins/plugins/tlsnotary/hub/docker-compose.yml down --volumes --remove-orphans
+          fi
+          rm -rf "$RUNNER_TEMP/gallery-tlsnotary"
 
       - name: Remove provider persona and browser profiles
         if: always()

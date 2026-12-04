@@ -349,5 +349,18 @@
     "path": "/web/20261204/www.icloud.com/06b12b93e0c578bc80004a1391b3f317#iwork",
     "captured_at": "2026-12-04T13:07:19.508239+00:00",
     "source_revision": "586e6728c5c2abdc2dedd78a3f8387925ee195c6"
+  },
+  "snapshot-view-twocaptcha": {
+    "name": "Snapshot View (twocaptcha)",
+    "url": "http://web.archivebox.localhost:5797/web/20261204/2captcha.com/06b12be24f3871d980005b81338d5d2d#screenshot",
+    "source": "archivebox/templates/core/snapshot.html",
+    "filename": "snapshot-view-twocaptcha-mobile.png",
+    "profile": "mobile",
+    "width": 390,
+    "height": 844,
+    "ttfb_ms": 102,
+    "path": "/web/20261204/2captcha.com/06b12be24f3871d980005b81338d5d2d#screenshot",
+    "captured_at": "2026-12-04T13:24:34+00:00",
+    "source_revision": "33926a8d833fa47a0296464a3db436f0d5589af1"
   }
 }

@@ -1186,6 +1186,11 @@ def record_unavailable_recipe(plan, snapshot_id, owner, source_url, report):
     failure = {"failed", "noresults"}
     if not (states & failure) or states - (failure | {"skipped"}):
         return False
+    # Optional provider failures keep the other captures usable, but their
+    # native hook error must remain in CI logs so missing images are actionable.
+    for result in results.filter(plugin=owner, status__in=failure):
+        if result.notes:
+            print(f"[{owner}] {result.notes}", file=sys.stderr)
     recipe = plan["overrides"][owner]
     names = supplementary_recipe_views(recipe, owner, source_url)
     if not names or any(name in REQUIRED_VIEW_NAMES or plan["owned_views"].get(name) != owner for name in names):
