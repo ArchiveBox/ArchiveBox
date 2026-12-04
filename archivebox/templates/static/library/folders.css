@@ -85,6 +85,31 @@ body.model-snapshot.change-list .snapshot-library:not(:has(> .snapshot-library-r
 }
 /* Fill the scroll area below short result lists with the pagination surface. */
 .snapshot-library>#content-main{min-width:0;float:none;margin:0!important;background:var(--body-bg,#fff)}
+/* Grow the existing scroll content, not the pagination itself. A short list
+   leaves free space before its footer; a long list keeps the footer in flow. */
+body.model-snapshot.change-list:not(.embedded-change-list) #container:has(.snapshot-library) { min-height: 100dvh; }
+body.model-snapshot.change-list #content:has(> .snapshot-library) { display: flex; flex-direction: column; flex: 1; }
+body.model-snapshot.change-list #content:has(> .snapshot-library) > .clear { display: none; }
+body.model-snapshot.change-list .snapshot-library { flex: 1; }
+body.model-snapshot.change-list .snapshot-library > #content-main { display: flex; flex-direction: column; }
+body.model-snapshot.change-list .snapshot-library #changelist { flex: 1; align-items: stretch; }
+body.model-snapshot.change-list .snapshot-library #changelist .changelist-form-container { display: flex; flex-direction: column; }
+body.model-snapshot.change-list .snapshot-library #changelist .changelist-form-container > div {
+  flex: 1;
+  grid-template-areas: "toolbar counts" "status status" "results results" "footer footer" !important;
+  grid-template-rows: auto auto minmax(min-content, 1fr) auto;
+}
+@media (min-width: 768px) {
+  /* Selecting rows adds bulk controls above results; reserve the stream row
+     independently so a new search cannot overlap those controls. */
+  body.model-snapshot.change-list .snapshot-library #changelist .changelist-form-container > div:has(.action-buttons:not([hidden])) {
+    grid-template-areas: "toolbar toolbar counts" "status status status" "tags actions actions" "results results results" "footer footer footer" !important;
+    grid-template-rows: auto auto auto minmax(min-content, 1fr) auto;
+  }
+}
+.snapshot-library #changelist .archivebox-search-stream-status { grid-area: status; }
+.snapshot-library #changelist-form > :is(.results, .cards) { grid-area: results; }
+.snapshot-library #changelist-form > .changelist-footer { grid-area: footer; }
 .library-symbols{position:absolute;width:0;height:0;overflow:hidden}
 .folder-sidebar{position:relative;display:flex;flex-direction:column;min-width:0;padding:0;background:var(--body-bg,#fff);border-right:1px solid var(--hairline-color,#e4e7ec)}
 .folder-sidebar svg,.library-entry .folder-menu-toggle svg,.library-domain-icon svg{width:16px;height:16px;flex:0 0 16px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
@@ -345,8 +370,8 @@ body.model-snapshot.change-list .snapshot-library #changelist #changelist-form>.
 @media (min-width: 768px) and (max-width: 1024px) {
   body.model-snapshot.change-list .snapshot-library {
     grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: auto auto;
-    align-content: start;
+    grid-template-rows: auto minmax(min-content, 1fr);
+    align-content: stretch;
   }
   body.model-snapshot.change-list #container:has(.snapshot-library) {
     height: auto;
@@ -726,6 +751,7 @@ body.model-snapshot.change-list .snapshot-library #changelist #changelist-form>.
     --library-toolbar-height: 44px;
     grid-template-columns: max-content minmax(0, 1fr) 44px !important;
     grid-template-areas: "counts toolbar mode" "status status status" "sidebar sidebar sidebar" "filters filters filters" "actions actions actions" "tags tags tags" "results results results" "footer footer footer" !important;
+    grid-template-rows: auto auto auto auto auto auto minmax(min-content, 1fr) auto;
     gap: 0;
     background: #fff;
     color-scheme: light;

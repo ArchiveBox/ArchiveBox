@@ -5,7 +5,7 @@ import pytest
 
 
 @pytest.mark.django_db(transaction=True)
-@pytest.mark.parametrize("width", [390, 1032, 1440])
+@pytest.mark.parametrize("width", [390, 820, 1032, 1440])
 def test_search_waits_for_final_table(live_server, admin_user, crawl, browser_runtime, width):
     from playwright.sync_api import expect, sync_playwright
     from archivebox.core.models import Snapshot
@@ -23,6 +23,16 @@ def test_search_waits_for_final_table(live_server, admin_user, crawl, browser_ru
         timestamp="1900000000",
         crawl=crawl,
     )
+    for index, module in enumerate(
+        "os sys pathlib json csv sqlite3 asyncio threading subprocess socket ssl http urllib email html xml logging unittest doctest argparse configparser datetime calendar time math random statistics decimal fractions collections itertools functools operator typing enum dataclasses contextlib tempfile shutil glob".split(),
+    ):
+        Snapshot.objects.create(
+            url=f"https://docs.python.org/3/library/{module}.html",
+            title=f"Python {module}",
+            timestamp=str(1900000100 + index),
+            crawl=crawl,
+        )
+
     admin_url = live_server.url.replace("localhost", "admin.archivebox.localhost")
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(
@@ -70,4 +80,29 @@ def test_search_waits_for_final_table(live_server, admin_user, crawl, browser_ru
         assert page.locator(".snapshot-library > #content-main").evaluate("e => getComputedStyle(e).backgroundColor") == page.locator(
             ".snapshot-pagination",
         ).evaluate("e => getComputedStyle(e).backgroundColor")
+        for suffix in ("", "grid/"):
+            page.goto(f"{admin_url}/admin/core/snapshot/{suffix}?q=rendercompletion")
+            expect(page.locator("#changelist-form input.action-select")).to_have_count(1)
+            # A short list leaves its pagination at the viewport bottom, rather
+            # than stranding page controls directly under the only result.
+            footer = page.locator(".changelist-footer").bounding_box()
+            reserved = page.locator("#container").evaluate("e => parseFloat(getComputedStyle(e, '::after').height) || 0")
+            assert footer["y"] + footer["height"] == pytest.approx(1000 - reserved, abs=2)
+            expect(page.locator(".changelist-footer .snapshot-list-exports")).to_have_count(0)
+            # The same controls remain available from the existing sidebar.
+            expect(page.locator("#folder-sidebar .library-export-toggle")).to_have_count(1)
+            expect(page.locator("#folder-sidebar .library-import-toggle")).to_have_count(1)
+
+        for suffix in ("", "grid/"):
+            page.goto(f"{admin_url}/admin/core/snapshot/{suffix}")
+            expect(page.locator("#changelist-form input.action-select")).to_have_count(41)
+            footer = page.locator(".changelist-footer")
+            assert footer.bounding_box()["y"] > 1000
+            footer.scroll_into_view_if_needed()
+            expect(footer).to_be_in_viewport()
+            assert (
+                page.locator("#changelist-form > .results, #changelist-form > .cards").evaluate("e => e.getBoundingClientRect().bottom")
+                <= footer.bounding_box()["y"] + 1
+            )
+            assert footer.evaluate("e => getComputedStyle(e).position") == "static"
         browser.close()
