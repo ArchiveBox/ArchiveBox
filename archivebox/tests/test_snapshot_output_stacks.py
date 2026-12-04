@@ -689,6 +689,11 @@ def test_snapshot_header_tags_overflow_without_hiding_url(snapshot, live_server,
             url = page.locator(".header-url-text")
             if long_url:
                 assert url.bounding_box()["width"] >= 120
+                if width >= 768:
+                    # Long metadata must retain its share instead of being
+                    # squeezed out by the URL's newly reclaimed spare space.
+                    metadata = page.locator(".header-page-metadata").bounding_box()
+                    assert abs(url.bounding_box()["width"] / metadata["width"] - 9 / 11) < 0.01
             else:
                 assert url.evaluate("el => el.scrollWidth <= el.clientWidth")
             page.locator(".header-top").screenshot(path=str(tmp_path / f"header-{width}.png"))
@@ -701,6 +706,52 @@ def test_snapshot_header_tags_overflow_without_hiding_url(snapshot, live_server,
             if width == 1440:
                 page.screenshot(path=str(tmp_path / "tags-menu-1440.png"))
             summary.click()
+        browser.close()
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("native_app", [False, True])
+def test_snapshot_header_url_uses_space_left_by_short_metadata(snapshot, live_server, browser_runtime, tmp_path, native_app):
+    from urllib.parse import urlsplit
+
+    from playwright.sync_api import sync_playwright
+
+    from archivebox.machine.models import Machine
+
+    port = urlsplit(live_server.url).port
+    machine = Machine.current()
+    machine.config = {**machine.config, "BASE_URL": f"http://archivebox.localhost:{port}"}
+    machine.save(update_fields=["config"])
+    snapshot.permissions = "public"
+    snapshot.title = "Spacecraft - NASA Science"
+    snapshot.url = "https://science.nasa.gov/mission/voyager/spacecraft/"
+    snapshot.save(update_fields=["permissions", "title", "url"])
+    snapshot.save_tags(["pdf-link-rule"])
+
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(
+            executable_path=str(browser_runtime["chrome_binary"]),
+            args=browser_runtime["chrome_args"],
+        )
+        page = browser.new_page(
+            **({"user_agent": "Mozilla/5.0 (iPad; CPU OS 26_0 like Mac OS X) ArchiveBoxNative/iOS"} if native_app else {}),
+        )
+        page.goto(f"http://web.archivebox.localhost:{port}{snapshot.get_absolute_url()}/index.html")
+        for width in (1062, 1280, 1920):
+            page.set_viewport_size({"width": width, "height": 900})
+            page.evaluate("() => document.fonts.ready.then(() => new Promise(requestAnimationFrame))")
+            url = page.locator(".header-url-text")
+            title = page.locator(".header-title-text")
+            tag = page.locator(".header-tags > summary")
+            page.locator(".header-top").screenshot(path=str(tmp_path / f"short-metadata-{width}.png"))
+            assert url.evaluate("el => el.scrollWidth <= el.clientWidth + 1")
+            assert title.evaluate("""el => {
+                const text = document.createRange();
+                text.selectNodeContents(el);
+                return text.getBoundingClientRect().width <= el.getBoundingClientRect().width;
+            }""")
+            assert abs(url.bounding_box()["y"] - title.bounding_box()["y"]) < 5
+            assert title.bounding_box()["x"] + title.bounding_box()["width"] <= tag.bounding_box()["x"]
         browser.close()
 
 

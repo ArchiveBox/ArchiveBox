@@ -250,7 +250,9 @@
             }
             .header-top .header-url { display: flex; gap: 0; padding: 0; }
             .header-page-link { display: contents; }
-            .header-page-metadata { display: flex; flex: 11 1 0; min-width: 0; align-items: center; gap: 6px; }
+            /* Keep the 45/55 URL/metadata split when both are long, but let a
+               short title and sparse tags lend their unused share to the URL. */
+            .header-page-metadata { display: flex; flex: 11 1 0; min-width: 0; max-width: max-content; align-items: center; gap: 6px; }
             .header-url-location { display: flex; align-items: center; flex: 1; min-width: 0; }
             .header-url-content { display: flex; flex: 1; align-items: center; gap: 6px; min-width: 0; padding: 0 7px; }
             .header-top .header-url-text { flex: 9 1 0; min-width: 40px; max-width: max-content; padding: 0; color: #fff; font-size: 13px; line-height: 26px; }
@@ -324,7 +326,7 @@
                 .header-url-location, .header-url-content, .header-page-link { display: contents; }
                 .header-top .header-url-text { grid-column: 1 / -1; grid-row: 1; margin-left: 38px; min-width: 0; max-width: none; padding: 0 7px; height: 28px; border: 1px solid #ffffff30; border-radius: 5px; background: #00000012; }
                 .header-url-favicon { grid-column: 1; grid-row: 2; margin-left: 0; }
-                .header-page-metadata { display: flex; align-items: center; gap: 6px; grid-column: 2 / -1; grid-row: 2; min-width: 0; }
+                .header-page-metadata { display: flex; align-items: center; gap: 6px; grid-column: 2 / -1; grid-row: 2; min-width: 0; max-width: none; }
                 .header-tags { margin-inline-start: auto; }
                 .header-tags .snapshot-variants-list { max-width: calc(100cqi - 54px); }
                 .header-text-dot { display: none; }
@@ -1909,21 +1911,43 @@
 
                 function fitPills(fontsReady = false) {
                     const style = getComputedStyle(summary)
-                    const rowWidth = row.clientWidth
+                    // Include collapsed pills in the intrinsic metadata width.
+                    // Otherwise a narrow layout's +N state caps this row even
+                    // after the window grows and there is room for every tag.
+                    summary.classList.add('header-tags-measuring')
+                    const gap = parseFloat(style.columnGap) || 0
+                    const intrinsicWidths = pills.map(pill => {
+                        const css = getComputedStyle(pill)
+                        return Math.min(parseFloat(css.maxWidth) || Infinity,
+                            pill.scrollWidth + parseFloat(css.borderLeftWidth) + parseFloat(css.borderRightWidth))
+                    })
+                    summary.classList.remove('header-tags-measuring')
                     const rowGap = parseFloat(getComputedStyle(row).columnGap) || 0
                     const decorationWidth = [...separators].reduce((width, dot) => width + dot.getBoundingClientRect().width, 0)
                         + rowGap * (row.childElementCount - 1)
+                    // scrollWidth rounds down fractional glyph widths in WebKit,
+                    // which can leave an ellipsis even for a fully fitting title.
+                    const titleRange = document.createRange()
+                    titleRange.selectNodeContents(title)
+                    const titleWidth = Math.ceil(titleRange.getBoundingClientRect().width)
+                    if (getComputedStyle(row.closest('.header-url-content')).display === 'flex') {
+                        row.style.maxWidth = `${titleWidth + decorationWidth
+                            + intrinsicWidths.reduce((sum, width) => sum + width, 0) + gap * (pills.length - 1)}px`
+                    } else {
+                        // The phone's separate metadata row keeps its full width.
+                        row.style.removeProperty('max-width')
+                    }
+                    const rowWidth = row.clientWidth
                     if (rowWidth === lastWidth && decorationWidth === lastDecorationWidth && !fontsReady) return
                     lastWidth = rowWidth
                     lastDecorationWidth = decorationWidth
                     // Share the usable title/tag row 60/40 when both need space.
                     // A short title lends its unused share; sparse pills use only what they need.
                     const availableWidth = rowWidth - decorationWidth
-                    const budget = Math.max(availableWidth * 0.4, availableWidth - title.scrollWidth)
+                    const budget = Math.max(availableWidth * 0.4, availableWidth - titleWidth)
                     details.style.setProperty('--snapshot-header-tag-budget', `${budget}px`)
                     // A lone tag can show its name with an ellipsis and its full text in the disclosure.
                     if (!counter) return
-                    const gap = parseFloat(style.columnGap) || 0
                     // The disclosure is sized by its visible pills.
                     // Expose all pills for one measurement of its width cap.
                     summary.classList.add('header-tags-measuring')
@@ -1947,8 +1971,9 @@
                     summary.classList.remove('header-tags-measuring')
                 }
 
-                // Observe only the fixed metadata row, not the content we fit.
-                new ResizeObserver(() => fitPills()).observe(row)
+                // Observe the surrounding header, not the row whose width we
+                // adjust, so fitting metadata cannot feed back into its observer.
+                new ResizeObserver(() => fitPills()).observe(row.closest('.header-nav'))
                 document.fonts.ready.then(() => fitPills(true))
             }
 
