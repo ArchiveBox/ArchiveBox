@@ -375,5 +375,18 @@
     "path": "/web/20261204/example.com/06b12c0343ca72558000173dda3abda3#tlsnotary",
     "captured_at": "2026-12-04T13:30:48.865176+00:00",
     "source_revision": "8482a2486c6542b083d6e7d7322e28a0605cb032"
+  },
+  "snapshot-view-browserharness": {
+    "name": "Snapshot View (browserharness)",
+    "url": "http://web.archivebox.localhost:8758/web/20261204/pirate.github.io/06b12c4ec605722e8000253e423cb3b2#screenshot",
+    "source": "archivebox/templates/core/snapshot.html",
+    "filename": "snapshot-view-browserharness-mobile.png",
+    "profile": "mobile",
+    "width": 390,
+    "height": 844,
+    "ttfb_ms": 87,
+    "path": "/web/20261204/pirate.github.io/06b12c4ec605722e8000253e423cb3b2#screenshot",
+    "captured_at": "2026-12-04T13:51:52.287533+00:00",
+    "source_revision": "cc01d43a600d91a1627bac1f7136a0541f46b600"
   }
 }
