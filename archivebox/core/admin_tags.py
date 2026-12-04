@@ -65,6 +65,7 @@ TAG_SNAPSHOT_ACTIONS = frozenset(
     {
         "move_to_folder",
         "crawl_outlinks",
+        "crawl_entire_domain",
         "resnapshot_snapshot",
         "update_snapshots",
         "overwrite_snapshots",

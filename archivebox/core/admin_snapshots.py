@@ -628,6 +628,7 @@ class SnapshotAdmin(SearchResultsAdminMixin, ConfigEditorMixin, BaseModelAdmin):
         "add_tags",
         "remove_tags",
         "crawl_outlinks",
+        "crawl_entire_domain",
         "resnapshot_snapshot",
         "update_snapshots",
         "overwrite_snapshots",
@@ -1802,6 +1803,18 @@ class SnapshotAdmin(SearchResultsAdminMixin, ConfigEditorMixin, BaseModelAdmin):
         # The seed is already archived. Only recurring crawls can refresh a
         # known seed while leaving ONLY_NEW enabled for the children.
         return redirect(reverse("add", query={"url": urls[0], "depth": "1", "max_urls": "100", "url_filters_only_new": "0"}))
+
+    @admin.action(description="🌐 Crawl entire domain", permissions=["crawl_outlinks"])
+    def crawl_entire_domain(self, request, queryset):
+        urls = list(queryset.order_by().values_list("url", flat=True)[:2])
+        if len(urls) != 1:
+            self.message_user(request, "Select exactly one snapshot to crawl its entire domain.", level=messages.WARNING)
+            return None
+        # Start at the host root, not the selected article's path. Reuse the
+        # Domains form so its limits, sitemap seeds and scope validation remain
+        # identical to a domain crawl created there directly.
+        root = urlsplit(urls[0])._replace(path="/", query="", fragment="").geturl()
+        return redirect(reverse("domains:index", query={"url": root, "add": "1"}))
 
     @admin.action(
         description="🆕 Archive Now",
