@@ -140,6 +140,13 @@ def test_live_progress_reports_finished_browser_while_snapshot_processing_contin
         finally:
             connections.close_all()
 
+    def finish_snapshot():
+        try:
+            Snapshot.objects.filter(pk=snapshot.pk).update(status=Snapshot.StatusChoices.SEALED, retry_at=None)
+            Snapshot.objects.create(crawl=crawl, url="https://news.ycombinator.com/")
+        finally:
+            connections.close_all()
+
     with ThreadPoolExecutor(max_workers=1) as writer, sync_playwright() as playwright:
         browser = playwright.chromium.launch(
             executable_path=str(browser_runtime["chrome_binary"]),
@@ -154,12 +161,15 @@ def test_live_progress_reports_finished_browser_while_snapshot_processing_contin
         if toggle.get_attribute("aria-expanded") == "false":
             toggle.click()
         pane = page.locator("#screencast-panel")
-        expect(pane.locator(".screencast-placeholder-title")).to_have_text("Browser not launched yet")
+        expect(pane.locator(".screencast-placeholder-title")).to_have_text("Waiting for browser")
 
         writer.submit(finish_browser).result(timeout=10)
         expect(pane.locator(".screencast-placeholder-title")).to_have_text("Browser finished")
         expect(pane.locator(".screencast-url")).to_have_text(snapshot.url)
         expect(pane.locator(".screencast-frame")).not_to_have_attribute("href", f"/admin/crawls/crawl/{crawl.pk}/change/")
+        writer.submit(finish_snapshot).result(timeout=10)
+        expect(pane.locator(".screencast-placeholder-title")).to_have_text("Waiting for capture")
+        expect(pane.locator(".screencast-url")).to_have_text(f"Crawl #{str(crawl.pk)[-8:]}")
         browser.close()
 
 
@@ -283,6 +293,63 @@ def real_crawl_setup_process(snapshot, cached_abxpkg_lib_dir):
 
 
 class TestLiveProgressView:
+    def test_crawl_badges_use_full_header_width(self, crawl, admin_user, live_server, browser_runtime, real_crawl_setup_process, tmp_path):
+        from urllib.parse import urlsplit
+
+        from playwright.sync_api import expect, sync_playwright
+
+        from archivebox.machine.models import Machine
+        from archivebox.personas.models import Persona
+
+        port = urlsplit(live_server.url).port
+        origin = f"http://admin.archivebox.localhost:{port}"
+        machine = Machine.current()
+        machine.config = {**machine.config, "BASE_URL": f"http://archivebox.localhost:{port}"}
+        machine.save(update_fields=["config"])
+        crawl.persona = Persona.objects.create(name="Daily browsing", created_by=admin_user)
+        crawl.tags_str = "hacker-news,daily"
+        crawl.save()
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(
+                executable_path=str(browser_runtime["chrome_binary"]),
+                args=browser_runtime["chrome_args"],
+            )
+            try:
+                page = browser.new_page(viewport={"width": 1440, "height": 900})
+                page.goto(f"{origin}/admin/login/?next=/admin/")
+                page.locator("#id_username").fill(admin_user.username)
+                page.locator("#id_password").fill("testpassword")
+                page.locator('input[type="submit"]').click()
+                toggle = page.locator("#progress-collapse")
+                if toggle.get_attribute("aria-expanded") == "false":
+                    toggle.click()
+                header = page.locator(f'.crawl-item[data-crawl-id="{crawl.pk}"] .crawl-header')
+                expect(header).to_be_visible()
+                for width in [1440, 1024, 901, 768, 390, 320]:
+                    page.set_viewport_size({"width": width, "height": 900})
+                    layout = header.evaluate("""header => {
+                        const info = header.querySelector('.crawl-info').getBoundingClientRect();
+                        const link = header.querySelector('.crawl-header-link').getBoundingClientRect();
+                        return {infoWidth: info.width, linkWidth: link.width,
+                            overflow: header.scrollWidth - header.clientWidth,
+                            clipped: [...header.querySelectorAll('.crawl-badge')].filter(
+                                badge => badge.scrollWidth > badge.clientWidth + 1
+                            ).map(badge => badge.textContent)};
+                    }""")
+                    assert layout["infoWidth"] >= layout["linkWidth"] - 1, layout
+                    assert layout["overflow"] <= 1, layout
+                    assert layout["clipped"] == [], layout
+                    card = header.locator("..")
+                    hook_labels = card.locator(".extractor-badge .badge-label")
+                    expect(hook_labels.first).to_be_visible()
+                    assert hook_labels.evaluate_all("""labels => labels.every(label =>
+                        label.scrollWidth <= label.clientWidth + 1 && label.scrollHeight <= label.clientHeight + 1
+                    )""")
+                    card.screenshot(path=str(tmp_path / f"crawl-header-{width}.png"))
+                print(f"Crawl header screenshots: {tmp_path}")
+            finally:
+                browser.close()
+
     @pytest.mark.parametrize("title", ["", "Why Children Aren't Behaving, And What You Can Do About It " * 3])
     def test_snapshot_header_uses_available_width_on_small_screens(
         self,

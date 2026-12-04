@@ -317,6 +317,7 @@
         const hookText = (item) => `${item.plugin || ''} ${item.hook_name || ''} ${item.label || ''}`.toLowerCase();
         const isChromeTab = (item) => item.plugin === 'chrome' && hookText(item).includes('chrome tab');
         let fallback = null;
+        let waiting = null;
         for (const crawl of data.active_crawls || []) {
             for (const snapshot of crawl.active_snapshots || []) {
                 if (!Array.isArray(snapshot) && snapshot.screencast_url) {
@@ -379,18 +380,18 @@
                 };
                 continue;
             }
-            if ((crawl.status === 'queued' || crawl.status === 'started') && !setupPlugins.some((item) => hookText(item).includes('chrome launch'))) {
-                fallback = {
-                    type: 'placeholder',
-                    crawl,
-                    state: 'not-launched',
-                    icon: '▯',
-                    title: 'Browser not launched yet',
-                    subtitle: 'Waiting for the crawl setup hooks to start Chrome.',
+            // Setup history is deliberately bounded by the API. Its missing
+            // launch hook cannot prove Chrome never ran, particularly between
+            // snapshots in a long crawl. Prefer an active browser over an idle
+            // crawl while retaining the explicit launch/finish states above.
+            if (!crawl.started_snapshots) {
+                waiting ||= {
+                    type: 'placeholder', crawl, state: 'not-launched', icon: '▯',
+                    title: 'Waiting for capture',
                 };
             }
         }
-        return fallback;
+        return fallback || ((data.active_crawls || []).some(crawl => crawl.started_snapshots) ? null : waiting);
     }
 
     function updateScreencastPanel(data) {
@@ -447,7 +448,8 @@
             const crawlUrl = target.crawl?.id ? `/admin/crawls/crawl/${target.crawl.id}/change/` : '/admin/';
             const finished = target.state === 'finished';
             const targetUrl = finished && target.snapshot.view_url ? target.snapshot.view_url : crawlUrl;
-            const targetLabel = finished ? (target.snapshot.full_url || target.snapshot.url || '') : 'Crawl setup';
+            const targetLabel = finished ? (target.snapshot.full_url || target.snapshot.url || '')
+                : target.crawl ? `Crawl #${target.crawl.id.slice(-8)}` : '';
             const linkTitle = finished ? 'Open snapshot' : 'Open crawl admin';
             const placeholderKey = [target.state, target.title, target.subtitle, targetUrl, targetLabel].join('|');
             if (screencastPanel.dataset.mode === 'placeholder' && screencastPanel.dataset.key === placeholderKey) {

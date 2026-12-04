@@ -385,7 +385,7 @@
 }
 #progress-monitor .crawl-header {
     display: flex;
-    align-items: center;
+    align-items: flex-start;
     gap: 10px;
     padding: 8px 12px;
     background: rgba(0,0,0,0.2);
@@ -395,6 +395,7 @@
 }
 #progress-monitor .crawl-header-link {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: 12px;
     flex: 1;
@@ -417,7 +418,9 @@
     text-decoration: none !important;
 }
 #progress-monitor .crawl-info {
-    flex: 1;
+    /* The tree shares desktop space with the screencast. Reserve a full row
+       for its details instead of squeezing them beside all process badges. */
+    flex: 1 0 100%;
     min-width: 0;
 }
 #progress-monitor .crawl-label {
@@ -437,7 +440,8 @@
     display: inline-flex;
     align-items: center;
     gap: 4px;
-    max-width: 240px;
+    max-width: 100%;
+    min-width: 0;
     padding: 2px 7px;
     border-radius: 999px;
     font-size: 11px;
@@ -445,9 +449,8 @@
     color: #c9d1d9;
     background: rgba(110, 118, 129, 0.16);
     border: 1px solid rgba(110, 118, 129, 0.22);
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
+    white-space: normal;
+    overflow-wrap: anywhere;
 }
 #progress-monitor a.crawl-badge {
     cursor: pointer;
@@ -458,6 +461,7 @@
     filter: brightness(1.14);
 }
 #progress-monitor .crawl-badge strong {
+    flex-shrink: 0;
     color: #8b949e;
     font-weight: 600;
 }
@@ -725,15 +729,16 @@
     align-items: center;
     gap: 6px;
     min-width: 0;
-    height: 22px;
-    padding: 0 8px;
+    min-height: 22px;
+    padding: 4px 8px;
     border-radius: 4px;
     font-family: 'Monaco', 'Menlo', 'Ubuntu Mono', monospace;
     font-size: 10px;
+    line-height: 12px;
     background-color: #161b22;
     color: #8b949e;
     overflow: hidden;
-    white-space: nowrap;
+    white-space: normal;
     text-decoration: none;
     transition: background-color 0.4s ease, color 0.4s ease;
     animation: hook-badge-enter 0.35s ease-out;
@@ -778,8 +783,9 @@
 #progress-monitor .extractor-badge .badge-label {
     flex: 1 1 auto;
     min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
+    /* Keep the status and duration aligned while long plugin names use the
+       cell's height; their label is needed to identify which hook is running. */
+    overflow-wrap: anywhere;
 }
 #progress-monitor .extractor-badge .badge-time {
     flex: 0 0 auto;
@@ -956,7 +962,7 @@
         min-width: 0;
     }
     #progress-monitor .crawl-badge {
-        max-width: min(100%, 260px);
+        max-width: 100%;
     }
     #progress-monitor .crawl-stats {
         grid-column: 1 / 2;
@@ -1026,7 +1032,7 @@
     }
     #progress-monitor .crawl-header {
         display: grid;
-        grid-template-columns: minmax(0, 1fr) auto;
+        grid-template-columns: minmax(0, 1fr) auto auto;
         padding: 8px;
     }
     #progress-monitor .crawl-header-link {
@@ -1046,7 +1052,7 @@
         max-width: 100%;
         min-width: 0;
         font-size: 10px;
-        white-space: nowrap;
+        white-space: normal;
     }
     #progress-monitor .crawl-stats {
         gap: 4px;
