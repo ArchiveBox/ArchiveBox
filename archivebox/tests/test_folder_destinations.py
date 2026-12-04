@@ -72,6 +72,39 @@ def test_schedule_folder_inheritance_and_deletion(client, api_headers):
     assert scheduled.enqueue().folder_id is None
 
 
+@pytest.mark.django_db(transaction=True)
+def test_schedule_uses_items_after_destination_becomes_parent(client, api_headers):
+    folder = Folder.objects.create(name="Scheduled reading")
+    response = client.post(
+        "/api/v1/cli/schedule",
+        data={"every": "daily", "import_path": "https://news.ycombinator.com/", "folder_id": folder.pk, "quiet": True},
+        content_type="application/json",
+        **api_headers,
+    )
+    assert response.status_code == 200, response.content
+    scheduled = CrawlSchedule.objects.get(pk=response.json()["result"]["created_schedule_ids"][0])
+    # Keep the cached template: the scheduler must read its updated destination after conversion.
+    assert scheduled.template.folder_id == folder.pk
+    response = client.post(
+        "/api/v1/core/folders",
+        data={"name": "Recent", "parent_id": str(folder.pk)},
+        content_type="application/json",
+        **api_headers,
+    )
+    assert response.status_code == 200, response.content
+    folder.refresh_from_db()
+    assert folder.is_container
+    items = folder.children.get(name="Items")
+    assert Crawl.objects.get(pk=scheduled.template.pk).folder_id == items.pk
+    crawl = scheduled.enqueue()
+    snapshot = crawl.create_snapshots_from_urls()[0]
+    crawl.refresh_from_db()
+    snapshot.refresh_from_db()
+    assert crawl.folder_id == snapshot.folder_id == items.pk
+    assert not folder.snapshots.exists()
+    assert Folder.select_snapshots(Snapshot.objects.all(), folder.pk).filter(pk=snapshot.pk).exists()
+
+
 def test_destination_never_moves_existing_captures(client, api_headers, api_admin_user):
     original = Folder.objects.create(name="Original")
     destination = Folder.objects.create(name="New captures")
