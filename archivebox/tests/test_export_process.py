@@ -120,6 +120,7 @@ def test_export_status_does_not_load_full_process_logs(admin_client, admin_user,
         assert response.status_code == 200, response.content
         assert response.json()["result"] == {"destination": "local-test", "complete": True, "bytes": 23}
         assert response.json()["status"] == Process.StatusChoices.EXITED
+        assert response.json()["filename"] == f"{process.created_at:%Y%m%d}_snapshots.zip"
         process_selects = [q["sql"] for q in queries.captured_queries if q["sql"].startswith("SELECT") and '"machine_process"' in q["sql"]]
         assert process_selects
         assert all('"stdout"' not in sql and '"stderr"' not in sql for sql in process_selects)

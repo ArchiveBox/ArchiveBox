@@ -511,7 +511,7 @@ def _export_filename(process):
         return ""
     # The frozen selection date stays the same across all parts. Sharing this
     # name with Content-Disposition keeps the button and actual file identical.
-    before = parse_datetime(process.cmd[process.cmd.index("--before") + 1])
+    before = parse_datetime(process.cmd[process.cmd.index("--before") + 1]) if "--before" in process.cmd else None
     date = (before or process.created_at).strftime("%Y%m%d")
     domain = get_valid_filename(process.export_report.get("domain") or "snapshots")
     part = process.export_report.get("part", 0)
