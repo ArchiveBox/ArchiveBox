@@ -64,6 +64,11 @@ export async function startSnapshotExport(url, {format, anchor, data = new FormD
   const text = document.createElement('span');
   text.className = 'export-notification-title';
   status.append(text);
+  const ready = document.createElement('span');
+  ready.className = 'export-notification-ready';
+  ready.textContent = 'Download ready';
+  ready.hidden = true;
+  status.append(ready);
   const stop = document.createElement('button');
   stop.type = 'button';
   stop.textContent = 'Stop';
@@ -78,7 +83,7 @@ export async function startSnapshotExport(url, {format, anchor, data = new FormD
   dismiss.addEventListener('click', () => status.remove());
   status.append(dismiss);
   const detail = document.createElement('p');
-  detail.className = 'export-notification-detail';
+  detail.className = 'export-notification-detail export-notification-count';
   detail.textContent = 'This may take several minutes.';
   const progress = document.createElement('progress');
   progress.max = 1;
@@ -99,7 +104,9 @@ export async function startSnapshotExport(url, {format, anchor, data = new FormD
     // Display the worker's enforced deadline only while it is still active.
     const total = timeout ? `${Math.floor(timeout / 3600)}:${String(Math.floor(timeout / 60) % 60).padStart(2, '0')}:${String(timeout % 60).padStart(2, '0')}` : '…';
     const finished = ['exited', 'failed'].includes(status.dataset.status);
-    elapsed.textContent = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')} elapsed${finished ? '' : ` · Timeout: ${total}`}`;
+    const duration = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+    elapsed.textContent = finished ? `${duration}s` : `${duration} elapsed · Timeout: ${total}`;
+    elapsed.setAttribute('aria-label', `${duration} elapsed${finished ? '' : ` · Timeout: ${total}`}`);
   };
   updateElapsed();
   let clock = setInterval(updateElapsed, 1000);
@@ -161,19 +168,31 @@ export async function startSnapshotExport(url, {format, anchor, data = new FormD
         text.textContent = `${labels[format]}${partLabel}`;
         progress.value = 1;
         detail.hidden = false;
-        detail.textContent = `${snapshots} ${snapshots === 1 ? 'snapshot' : 'snapshots'} included`;
+        detail.textContent = `${snapshots} ${snapshots === 1 ? 'snapshot' : 'snapshots'}`;
         if (format === 'html_zip' || format === 'wacz') {
+          ready.hidden = false;
           const download = document.createElement('a');
           download.href = job.download_url;
-          const label = document.createElement('span');
-          label.textContent = 'Download';
           const filename = document.createElement('span');
           filename.className = 'export-download-filename';
-          filename.textContent = job.filename;
+          // Keep the extension visible and give the domain room before the date:
+          // CSS truncates the middle without changing the actual download name.
+          const date = document.createElement('span');
+          date.className = 'export-download-date';
+          date.textContent = job.filename.match(/^\d{8}_/)?.[0] || '';
+          const name = document.createElement('span');
+          name.className = 'export-download-name';
+          const extension = document.createElement('span');
+          extension.className = 'export-download-extension';
+          const extensionStart = job.filename.lastIndexOf('.');
+          name.textContent = job.filename.slice(date.textContent.length, extensionStart);
+          extension.textContent = job.filename.slice(extensionStart);
+          filename.append(date, name, extension);
           const size = document.createElement('span');
-          size.textContent = `(${formatSize(result.bytes)})`;
-          download.append(label, filename, size);
+          size.textContent = formatSize(result.bytes);
+          download.append(filename, size);
           download.title = job.filename;
+          download.setAttribute('aria-label', `Download ${job.filename} (${formatSize(result.bytes)})`);
           const icon = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
           icon.setAttribute('viewBox', '0 0 24 24');
           icon.setAttribute('aria-hidden', 'true');
@@ -192,7 +211,10 @@ export async function startSnapshotExport(url, {format, anchor, data = new FormD
           dismiss.before(path);
         }
         if (result.remaining > 0) {
-          detail.textContent += ` · ${result.remaining_snapshots ?? result.remaining} snapshots remaining`;
+          const remaining = document.createElement('p');
+          remaining.className = 'export-notification-detail';
+          remaining.textContent = `${result.remaining_snapshots ?? result.remaining} snapshots remaining`;
+          status.append(remaining);
           const next = document.createElement('button');
           next.type = 'button';
           next.textContent = `Export next part (${formatSize(result.max_bytes)} max)`;
@@ -213,11 +235,12 @@ export async function startSnapshotExport(url, {format, anchor, data = new FormD
           });
           actions.remove();
           if (!proceed) {
-            text.textContent = `${labels[format]} export stopped`;
-            detail.textContent = `Part ${result.part} is ready to download. Remaining parts cancelled.`;
+            remaining.textContent = 'Remaining parts cancelled.';
             dismiss.hidden = false;
             return job;
           }
+          remaining.remove();
+          ready.hidden = true;
           status.classList.replace('success', 'info');
           status.dataset.status = 'queued';
           partNumber = result.part + 1;

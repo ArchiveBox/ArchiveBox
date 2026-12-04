@@ -16,14 +16,14 @@
 @media(max-width:600px){#export-notifications{right:12px;bottom:max(12px,env(safe-area-inset-bottom));width:calc(100vw - 24px)}}
 
 /* Let the button shrink inside the popup so the filename can ellipsize. */
-#export-notifications .export-notification-actions{display:flex;flex-wrap:wrap;gap:6px 8px;flex-basis:100%;min-width:0}
+#export-notifications .export-notification-actions{display:flex;flex-wrap:wrap;gap:6px 8px;flex-basis:100%;min-width:0;container-type:inline-size}
 
-/* Keep completed counts and timing together; the download replaces the full bar. */
+/* Keep the ready state in one compact row above the download. */
 #export-notifications .success progress{display:none}
-#export-notifications .success .export-notification-title{flex-basis:100%}
-#export-notifications .success .export-notification-detail{flex-basis:auto}
+#export-notifications .success .export-notification-title{flex:0 0 auto}
+#export-notifications .export-notification-ready{font-size:12px;color:var(--header-bg,#862447)}
 #export-notifications .export-notification-elapsed{font-size:12px}
-#export-notifications .success .export-notification-elapsed{margin-left:auto}
+#export-notifications .success :is(.export-notification-count,.export-notification-elapsed){flex-basis:auto;font-size:12px;padding:1px 5px;border-radius:4px;background:var(--body-bg,#fff);border:1px solid color-mix(in srgb,var(--header-bg,#862447) 20%,var(--body-bg,#fff))}
 #export-notifications .snapshot-export-status a[data-export-download]{display:inline-flex;align-items:center;justify-content:space-between;gap:6px;flex:1;min-width:0;padding:5px 10px;border:1px solid #15803d;border-radius:4px;background:#15803d;color:#fff;text-decoration:none;line-height:20px;animation:export-download-pulse 2s ease-out infinite}
 #export-notifications .snapshot-export-status a[data-export-download]:hover{background:#166534;border-color:#166534}
 #export-notifications .snapshot-export-status a[data-export-download] svg{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
@@ -31,4 +31,9 @@
 @media(prefers-reduced-motion:reduce){#export-notifications .snapshot-export-status a[data-export-download]{animation:none}}
 
 #export-notifications [data-export-download]>span{flex:none;white-space:nowrap}
-#export-notifications [data-export-download]>.export-download-filename{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#export-notifications [data-export-download]>.export-download-filename{display:flex;flex:1;min-width:0;overflow:hidden;white-space:nowrap}
+#export-notifications .export-download-date{flex:none}
+#export-notifications .export-download-name{flex:0 1 auto;min-width:4ch;overflow:hidden;text-overflow:ellipsis}
+#export-notifications .export-download-extension{flex:none}
+/* On narrow buttons, identifying the domain matters more than the export date. */
+@container(max-width:270px){#export-notifications .export-download-date{display:none}}
