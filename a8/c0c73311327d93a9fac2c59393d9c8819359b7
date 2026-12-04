@@ -1,0 +1,19 @@
+archivebox/tests/test_folder_destinations.py
+  s_9b8a771fcc7794::t_46c1e7c0884897 75-107
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "a8c0c73311327d93a9fac2c59393d9c8819359b7",
+  "prompts": {},
+  "sessions": {
+    "s_9b8a771fcc7794": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a241aa-743e-7453-ac5c-9ca8a32ff650",
+        "model": "gpt-6-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
