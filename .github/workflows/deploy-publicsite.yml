@@ -113,6 +113,12 @@ jobs:
                   continue
               capture = captures.get(view, {})
               if image.name in manifest["files"]:
+                  existing = manifest.get("manual_captures", {}).get(image.name, {})
+                  # Repair the gallery link for this same capture without
+                  # replacing its image or claiming a newer capture date.
+                  if (capture.get("source_path") and existing.get("captured_at") == capture.get("captured_at")
+                      and existing.get("source_revision") == capture.get("source_revision")):
+                      existing.setdefault("source_path", capture["source_path"])
                   # Only a newer dated capture may replace a qualified image.
                   manual_time = capture_time(capture.get("captured_at"))
                   existing_time = capture_time(manifest.get("manual_captures", {}).get(image.name, {}).get("captured_at")) or gallery_time
