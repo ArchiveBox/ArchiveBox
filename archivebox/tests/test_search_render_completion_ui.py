@@ -5,7 +5,8 @@ import pytest
 
 
 @pytest.mark.django_db(transaction=True)
-def test_search_waits_for_final_table(live_server, admin_user, crawl, browser_runtime):
+@pytest.mark.parametrize("width", [390, 1032, 1440])
+def test_search_waits_for_final_table(live_server, admin_user, crawl, browser_runtime, width):
     from playwright.sync_api import expect, sync_playwright
     from archivebox.core.models import Snapshot
     from archivebox.machine.models import Machine
@@ -28,7 +29,7 @@ def test_search_waits_for_final_table(live_server, admin_user, crawl, browser_ru
             executable_path=str(browser_runtime["chrome_binary"]),
             args=browser_runtime["chrome_args"],
         )
-        page = browser.new_page()
+        page = browser.new_page(viewport={"width": width, "height": 1000})
         page.goto(f"{admin_url}/admin/login/?next=/admin/core/snapshot/")
         page.locator('[name="username"]').fill(admin_user.username)
         page.locator('[name="password"]').fill("testpassword")
@@ -56,6 +57,17 @@ def test_search_waits_for_final_table(live_server, admin_user, crawl, browser_ru
         ):
             page.locator('#changelist-search [role="combobox"]').press("Enter")
         expect(page.locator("#changelist-search")).to_have_attribute("aria-busy", "true")
+        # The status is a row of the same grid as the toolbar/counts. Its
+        # divider must reach the results edge at every responsive breakpoint.
+        status = page.locator(".archivebox-search-stream-status")
+        progress = status.bounding_box()
+        results = page.locator("#result_list").bounding_box()
+        assert progress["x"] == pytest.approx(results["x"], abs=1)
+        assert progress["x"] + progress["width"] == pytest.approx(results["x"] + results["width"], abs=1)
+        assert progress["y"] + progress["height"] <= results["y"] + 1
         expect(page.locator("#result_list input.action-select")).to_have_count(1)
         expect(page.locator("#changelist-search")).not_to_have_attribute("aria-busy", "true")
+        assert page.locator(".snapshot-library > #content-main").evaluate("e => getComputedStyle(e).backgroundColor") == page.locator(
+            ".snapshot-pagination",
+        ).evaluate("e => getComputedStyle(e).backgroundColor")
         browser.close()
