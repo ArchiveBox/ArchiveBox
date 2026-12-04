@@ -261,6 +261,10 @@ jobs:
           # Chromium can also inherit the system proxy from HTTPS_PROXY;
           # keep browser state live while dependency installers use the cache.
           export CHROME_ARGS_EXTRA="$(jq -c '. + ["--no-proxy-server"]' <<<"${CHROME_ARGS_EXTRA:-[]}")"
+          # Solver polling and model responses must reflect this capture,
+          # including newly funded or refreshed provider credentials.
+          export NO_PROXY="${NO_PROXY:-},.anthropic.com,api.openai.com,2captcha.com,.2captcha.com"
+          export no_proxy="$NO_PROXY"
           xvfb-run -a bin/collect_ui_screenshots.sh
         env:
           PUBLIC_RECIPE: ${{ matrix.lane }}
@@ -458,7 +462,7 @@ jobs:
           tailscale-tags: ${{ vars.ARCHIVEBOX_PROXY_TAILSCALE_TAGS }}
           tailscale-client-id: ${{ vars.ARCHIVEBOX_PROXY_TAILSCALE_CLIENT_ID_PROVIDER_CAPTURE }}
           tailscale-audience: ${{ vars.ARCHIVEBOX_PROXY_TAILSCALE_AUDIENCE_PROVIDER_CAPTURE }}
-          browser: 'true'
+          browser: 'false'
 
       # Use the plugin documentation workflow's real verifier setup. Public
       # verifier availability must not decide whether a gallery proof is captured.
@@ -559,7 +563,13 @@ jobs:
           sudo --preserve-env=APT_CONFIG,http_proxy,https_proxy,no_proxy apt-get install -y xvfb xauth poppler-utils ffmpeg
 
       - name: Build UI screenshot gallery
-        run: xvfb-run -a bin/collect_ui_screenshots.sh
+        run: |
+          # Match public recipes: cache dependencies, never live editor state
+          # or paid API responses used to generate the actual screenshot.
+          export CHROME_ARGS_EXTRA="$(jq -c '. + ["--no-proxy-server"]' <<<"${CHROME_ARGS_EXTRA:-[]}")"
+          export NO_PROXY="${NO_PROXY:-},.anthropic.com,api.openai.com,2captcha.com,.2captcha.com"
+          export no_proxy="$NO_PROXY"
+          xvfb-run -a bin/collect_ui_screenshots.sh
         env:
           # The already-running gallery supervisor, not just the later
           # configure command, must inherit this Machine-only dependency flag.
