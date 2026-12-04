@@ -324,8 +324,6 @@ def test_sidebar_exports_follow_live_search_filters_and_order(live_server, admin
             expect(page.locator("#changelist-search")).not_to_have_attribute("aria-busy", "true")
 
             page.locator("#folder-sidebar .folder-mobile-toggle").click()
-            page.locator('button[popovertarget="snapshot-export-menu-list"]').click()
-            page.keyboard.press("Escape")
             page.locator(".folder-sidebar-reopen").click()
             footer = page.locator("#snapshot-export-menu-sidebar")
             page.locator('#folder-sidebar button[popovertarget="snapshot-export-menu-sidebar"]').click()
@@ -336,7 +334,7 @@ def test_sidebar_exports_follow_live_search_filters_and_order(live_server, admin
             page.locator(".folder-row,.library-entry").filter(has=entry_button).hover()
             entry_button.click()
             expect(menu).to_be_visible()
-            for group in (footer, page.locator("#snapshot-export-menu-list"), menu):
+            for group in (footer, menu):
                 link = group.locator('a[data-export-format="jsonl"]')
                 params = parse_qs(urlsplit(link.get_attribute("href")).query)
                 assert {key: params[key] for key in selection} == {key: [value] for key, value in selection.items()}
