@@ -1090,6 +1090,12 @@ input:focus, select:focus, textarea:focus, button:focus {
 
 /* Responsive layout */
 @media (max-width: 768px) {
+  /* iOS zooms focused fields below 16px. Match the URL overlay so its
+     highlighting stays aligned while typing and after the keyboard closes. */
+  #add-form :is(textarea, select, input, .url-highlight-layer) {
+    font-size: 16px;
+  }
+
   .add-page {
     overflow-x: hidden;
   }
