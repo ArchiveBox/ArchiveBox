@@ -310,5 +310,44 @@
     "path": "/web/20261204/getbootstrap.com/06b12a0f571e77968000d1fa9d7c73a4#screenshot",
     "captured_at": "2026-12-04T11:17:45.455596+00:00",
     "source_revision": "b2e894dc91399d904d53b32fb7808961f7b9efdb"
+  },
+  "snapshot-view-archivedotorg": {
+    "name": "Snapshot View (archivedotorg)",
+    "url": "http://web.archivebox.localhost:8755/web/20261204/arstechnica.com/06b12b7a26ea777a8000563a406d50c4#archivedotorg/?files=1",
+    "source": "archivebox/templates/core/snapshot.html",
+    "filename": "snapshot-view-archivedotorg-mobile.png",
+    "profile": "mobile",
+    "width": 390,
+    "height": 844,
+    "ttfb_ms": 786,
+    "path": "/web/20261204/arstechnica.com/06b12b7a26ea777a8000563a406d50c4#archivedotorg/?files=1",
+    "captured_at": "2026-12-04T13:06:56.803832+00:00",
+    "source_revision": "586e6728c5c2abdc2dedd78a3f8387925ee195c6"
+  },
+  "snapshot-view-drawio": {
+    "name": "Snapshot View (drawio)",
+    "url": "http://web.archivebox.localhost:8755/web/20261204/app.diagrams.net/06b12b8677ec72ac8000e44aea91927a#drawio",
+    "source": "archivebox/templates/core/snapshot.html",
+    "filename": "snapshot-view-drawio-mobile.png",
+    "profile": "mobile",
+    "width": 390,
+    "height": 844,
+    "ttfb_ms": 346,
+    "path": "/web/20261204/app.diagrams.net/06b12b8677ec72ac8000e44aea91927a#drawio",
+    "captured_at": "2026-12-04T13:07:07.269711+00:00",
+    "source_revision": "586e6728c5c2abdc2dedd78a3f8387925ee195c6"
+  },
+  "snapshot-view-iwork": {
+    "name": "Snapshot View (iwork)",
+    "url": "http://web.archivebox.localhost:8755/web/20261204/www.icloud.com/06b12b93e0c578bc80004a1391b3f317#iwork",
+    "source": "archivebox/templates/core/snapshot.html",
+    "filename": "snapshot-view-iwork-mobile.png",
+    "profile": "mobile",
+    "width": 390,
+    "height": 844,
+    "ttfb_ms": 254,
+    "path": "/web/20261204/www.icloud.com/06b12b93e0c578bc80004a1391b3f317#iwork",
+    "captured_at": "2026-12-04T13:07:19.508239+00:00",
+    "source_revision": "586e6728c5c2abdc2dedd78a3f8387925ee195c6"
   }
 }
