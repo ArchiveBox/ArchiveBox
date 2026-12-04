@@ -246,6 +246,7 @@ def write_static_site(destination, snapshots, *, title, progress, max_bytes=0):
 
 def write_wacz_site(destination, snapshots, *, title, progress, max_bytes=0, pending=None, remaining=None):
     recordings = []
+    snapshot_ids = {}
     seen = set()
     reported_at = 0.0
     main_url = ""
@@ -273,6 +274,7 @@ def write_wacz_site(destination, snapshots, *, title, progress, max_bytes=0, pen
                         progress({})
                         reported_at = now
                     recordings.append(path)
+                    snapshot_ids[path] = str(snapshot.pk)
                     seen.add(path)
                 if not main_url or (urlsplit(snapshot.url).path in {"", "/"} and urlsplit(main_url).path not in {"", "/"}):
                     main_url = snapshot.url
@@ -287,6 +289,7 @@ def write_wacz_site(destination, snapshots, *, title, progress, max_bytes=0, pen
             progress=progress,
             max_bytes=max_bytes,
             remaining=remaining,
+            snapshot_ids=snapshot_ids,
         )
     return count
 

@@ -9,6 +9,7 @@ from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
 from archivebox.crawls.models import Crawl
+from archivebox.config import CONSTANTS
 from archivebox.machine.models import Process
 from archivebox.domains.scope import crawl_site_scope, site_snapshot_filters
 from archivebox.domains.export_service import FORMATS, export_lock, launch_next_export
@@ -77,7 +78,11 @@ class Command(BaseCommand):
             # the kernel lock and advancing the server queue.
             raise CommandError("Export stopped")
 
+        def timeout_export(signum, frame):
+            raise CommandError("Export timed out")
+
         old_handler = signal.signal(signal.SIGTERM, stop_export)
+        old_alarm_handler = signal.signal(signal.SIGALRM, timeout_export)
         try:
             identity = process or Process.current()
             attributes = {
@@ -91,6 +96,9 @@ class Command(BaseCommand):
                 if getattr(user, "email", None):
                     attributes["user.email"] = user.email
             with export_lock(), plugin_operation("site_export", normalize_runtime_config(settings.CONFIG), attributes=attributes):
+                # Bound the background worker itself, including blocked file I/O.
+                # Start after queue admission so waiting does not spend its budget.
+                signal.alarm((process.timeout if process else 0) or CONSTANTS.MAX_HOOK_RUNTIME_SECONDS)
                 queryset = get_export_queryset(query, user=user, public_only=options["public_only"], selection_before=before)
                 previous = None
                 if options["previous"]:
@@ -121,6 +129,8 @@ class Command(BaseCommand):
         except Exception as error:
             raise CommandError(str(error)) from error
         finally:
+            signal.alarm(0)
+            signal.signal(signal.SIGALRM, old_alarm_handler)
             signal.signal(signal.SIGTERM, old_handler)
             if process:
                 Process.objects.filter(pk=process.pk).update(

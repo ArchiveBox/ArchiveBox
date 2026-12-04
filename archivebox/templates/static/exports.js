@@ -94,17 +94,15 @@ export async function startSnapshotExport(url, {format, anchor, data = new FormD
   let timeout = 0;
   const updateElapsed = () => {
     const seconds = Math.floor((performance.now() - startedAt) / 1000);
-    // The worker outlives HTTP requests; display its own deadline, including
-    // unlimited jobs, rather than implying a polling request ends the export.
-    const total = timeout ? `${Math.floor(timeout / 60)}:${String(timeout % 60).padStart(2, '0')}` : 'None';
-    elapsed.textContent = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')} elapsed · Timeout: ${total}`;
+    // Display the worker's enforced deadline only while it is still active.
+    const total = timeout ? `${Math.floor(timeout / 3600)}:${String(Math.floor(timeout / 60) % 60).padStart(2, '0')}:${String(timeout % 60).padStart(2, '0')}` : '…';
+    const finished = ['exited', 'failed'].includes(status.dataset.status);
+    elapsed.textContent = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')} elapsed${finished ? '' : ` · Timeout: ${total}`}`;
   };
   updateElapsed();
   let clock = setInterval(updateElapsed, 1000);
   let job;
   let partNumber = 0;
-  let included = 0;
-  let completedParts = 0;
   let stopping = false;
   const headers = {'Accept': 'application/json', ...(csrf ? {'X-CSRFToken': csrf} : {})};
   stop.addEventListener('click', async () => {
@@ -120,9 +118,11 @@ export async function startSnapshotExport(url, {format, anchor, data = new FormD
     job = await jsonResponse(await fetch(url, {method: 'POST', body: api ? JSON.stringify({}) : data, headers: api ? {...headers, 'Content-Type': 'application/json'} : headers, credentials: 'same-origin'}));
     while (true) {
       timeout = job.timeout || 0;
-      updateElapsed();
       const result = job.result || {};
       status.dataset.status = job.status;
+      updateElapsed();
+      const snapshots = result.snapshots ?? result.pages ?? 0;
+      const totalSnapshots = result.total_snapshots ?? result.total_pages ?? 0;
       status.dataset.jobId = job.id;
       status.dataset.exitCode = job.exit_code ?? '';
       status.dataset.exportPath = result.destination || '';
@@ -139,29 +139,23 @@ export async function startSnapshotExport(url, {format, anchor, data = new FormD
         detail.textContent = 'This may take several minutes.';
         progress.removeAttribute('value');
       }
-      // Site exports have no overall timeout and outlive individual HTTP
-      // requests. Discovery totals grow, so show determinate progress only
-      // after the writer has finished discovering the selected recordings.
+      // Discovery totals grow, so show determinate progress only after the
+      // writer has finished discovering the selected snapshots' saved files.
       if (result.total_recordings > 0 && result.total_bytes > 0) {
         progress.value = Math.min(0.99, (result.bytes || 0) / result.total_bytes);
-        detail.textContent = `${result.recordings || 0} / ${result.total_recordings} recordings · ${Math.floor(progress.value * 100)}% copied`;
+        detail.textContent = `${snapshots} / ${totalSnapshots} snapshots · ${Math.floor(progress.value * 100)}% copied`;
       } else if (result.total_pages > 0) {
         progress.value = Math.min(0.99, (result.pages || 0) / result.total_pages);
-        detail.textContent = `${result.pages || 0} / ${result.total_pages} ${result.total_pages === 1 ? 'page' : 'pages'} copied`;
+        detail.textContent = `${snapshots} / ${totalSnapshots} ${totalSnapshots === 1 ? 'snapshot' : 'snapshots'} copied`;
       }
       if (job.status === 'exited') {
         if (!result.complete || job.exit_code !== 0) throw new Error(result.error || (stopping ? 'Export stopped' : 'Export failed'));
         status.classList.replace('info', 'success');
         dismiss.hidden = false;
-        text.textContent = `${labels[format]}${partLabel} complete`;
+        text.textContent = `${labels[format]}${partLabel}`;
         progress.value = 1;
         detail.hidden = false;
-        detail.textContent = result.total_recordings
-          ? `${result.recordings} recordings included${result.part ? '' : ` · ${result.skipped_recordings || 0} omitted${result.skipped_recordings ? ' at the 4 GB limit' : ''}`}`
-          : `${result.pages || 0} ${result.pages === 1 ? 'page' : 'pages'} included`;
-        included += result.recordings || result.pages || 0;
-        completedParts += 1;
-        if (completedParts > 1) detail.textContent = `${included} ${format === 'wacz' ? 'recordings' : 'pages'} included across ${completedParts} parts`;
+        detail.textContent = `${snapshots} ${snapshots === 1 ? 'snapshot' : 'snapshots'} included`;
         if (format === 'html_zip' || format === 'wacz') {
           const download = document.createElement('a');
           download.href = job.download_url;
@@ -184,7 +178,7 @@ export async function startSnapshotExport(url, {format, anchor, data = new FormD
           dismiss.before(path);
         }
         if (result.remaining > 0) {
-          detail.textContent += ` · ${result.remaining} ${format === 'wacz' ? 'recordings' : 'pages'} remaining`;
+          detail.textContent += ` · ${result.remaining_snapshots ?? result.remaining} snapshots remaining`;
           const next = document.createElement('button');
           next.type = 'button';
           next.textContent = `Export next part (${formatSize(result.max_bytes)} max)`;
@@ -211,6 +205,7 @@ export async function startSnapshotExport(url, {format, anchor, data = new FormD
             return job;
           }
           status.classList.replace('success', 'info');
+          status.dataset.status = 'queued';
           text.textContent = `Preparing ${labels[format]} next part…`;
           progress.removeAttribute('value');
           startedAt = performance.now();

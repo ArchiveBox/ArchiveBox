@@ -474,6 +474,7 @@ response = client.post("/api/v1/core/snapshots/export/html_zip", json.dumps({"qu
 assert response.status_code == 202, response.content
 job = response.json()
 process = Process.objects.get(pk=job["id"])
+assert job["timeout"] == process.timeout == 12 * 60 * 60
 assert token.token not in " ".join(process.cmd)
 assert "--query" in process.cmd and "--user" in process.cmd
 assert process.cmd[process.cmd.index("--max-bytes") + 1] == str(4 * 1024**3)

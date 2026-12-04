@@ -45,6 +45,26 @@ def test_site_wacz_preserves_recordings_and_replay_offsets(tmp_path):
     assert [path.read_bytes() for path in sources] == before
 
 
+@pytest.mark.django_db
+def test_site_wacz_counts_snapshots_once(tmp_path, snapshot):
+    fixtures = Path(__file__).parent / "fixtures"
+    sources = [fixtures / "memento/iframetest.wacz", fixtures / "responsive-images/google-drive.wacz"]
+    progress = []
+    with (tmp_path / "site.wacz").open("wb") as stream:
+        write_site_wacz(
+            stream,
+            sources,
+            title=snapshot.title,
+            main_url=snapshot.url,
+            progress=progress.append,
+            snapshot_ids={path.resolve(): str(snapshot.pk) for path in sources},
+        )
+    assert progress[-1]["recordings"] == 2
+    assert next(state for state in progress if state["recordings"] == 1)["snapshots"] == 0
+    assert progress[-1]["snapshots"] == progress[-1]["total_snapshots"] == 1
+    assert progress[-1]["remaining_snapshots"] == 0
+
+
 def test_site_wacz_requires_existing_recordings(tmp_path):
     output = tmp_path / "site.wacz"
     with output.open("wb") as stream, pytest.raises(ValueError, match="No WACZ recordings"):

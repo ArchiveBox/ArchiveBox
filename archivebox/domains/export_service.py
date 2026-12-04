@@ -95,7 +95,7 @@ def launch_export(
         parent=previous or Process.current(),
         process_type=Process.TypeChoices.CLI,
         worker_type="site-export",
-        timeout=0,
+        timeout=CONSTANTS.MAX_HOOK_RUNTIME_SECONDS,
     )
     destination = parent / f"site-{process.pk}"
     logs = Path(export_log_prefix(query=query, user=user, public_only=public_only)) / str(process.pk)

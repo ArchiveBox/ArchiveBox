@@ -27,6 +27,7 @@ def write_site_wacz(
     progress: Callable[[dict], None] | None = None,
     max_bytes: int = 0,
     remaining: list | None = None,
+    snapshot_ids: dict | None = None,
 ) -> int:
     """Write one portable WACZ and return its recording count.
 
@@ -94,6 +95,10 @@ def write_site_wacz(
     copied_bytes = 0
     reported_at = 0.0
     resources = package["resources"]
+    # Several saved WACZ files may belong to one snapshot. Count snapshots for
+    # the UI without changing the archive's file-level copying and byte budget.
+    total_snapshots = len({snapshot_ids[path] for path in paths}) if snapshot_ids is not None else 0
+    remaining_snapshots = len({snapshot_ids[Path(path)] for path in remaining or []}) if snapshot_ids is not None else 0
 
     def report(completed: int, force: bool = False):
         nonlocal reported_at
@@ -107,6 +112,15 @@ def write_site_wacz(
                     "total_recordings": len(paths),
                     **({"skipped_recordings": skipped} if skipped else {}),
                     **({"remaining": len(remaining)} if remaining is not None else {}),
+                    **(
+                        {
+                            "snapshots": total_snapshots - len({snapshot_ids[path] for path in paths[completed:]}),
+                            "total_snapshots": total_snapshots,
+                            "remaining_snapshots": remaining_snapshots,
+                        }
+                        if snapshot_ids is not None
+                        else {}
+                    ),
                 },
             )
             reported_at = now
