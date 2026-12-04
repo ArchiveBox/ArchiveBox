@@ -34,11 +34,10 @@ permissions:
   actions: read
 
 concurrency:
-  # Finish the current automatic capture; only the latest waiting push remains.
-  # Scheduled checks cannot replace a waiting push, even when they do no work.
-  # Explicit manual captures retain their own per-run group.
+  # New pushes supersede older automatic captures. Explicit repair runs retain
+  # their own group and share the protected provider persona serially below.
   group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name == 'workflow_dispatch' && format('manual-{0}-{1}', inputs.plugin_revision != '' && 'plugin-capture' || 'default', github.run_id) || github.event_name == 'schedule' && 'scheduled' || 'default' }}
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   changes:
@@ -57,6 +56,10 @@ jobs:
         run: |
           revision="${PLUGIN_REVISION:-$(gh api repos/ArchiveBox/abx-plugins/commits/main --jq .sha)}"
           [[ "$revision" =~ ^[0-9a-f]{40}$ ]]
+          if [[ -n "$PLUGIN_REVISION" ]]; then
+            ancestry="$(gh api "repos/ArchiveBox/abx-plugins/compare/$revision...main" --jq .status)"
+            [[ "$ancestry" == ahead || "$ancestry" == identical ]]
+          fi
           echo "revision=$revision" >> "$GITHUB_OUTPUT"
       - id: check
         uses: ArchiveBox/monorepo/.github/actions/changed-scheduled-inputs@main
