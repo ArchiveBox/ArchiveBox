@@ -1,5 +1,5 @@
 #export-notifications{position:fixed;right:20px;bottom:20px;z-index:10000;width:min(500px,calc(100vw - 40px));max-height:50vh;overflow:auto;list-style:none;padding:0;margin:0;display:flex;flex-direction:column;gap:8px}
-#export-notifications .snapshot-export-status{position:relative;display:flex;align-items:center;flex-wrap:wrap;gap:6px 10px;margin:0;padding:12px 36px 12px 14px;border:1px solid color-mix(in srgb,var(--header-bg,#862447) 35%,var(--body-bg,#fff));border-left:4px solid var(--header-bg,#862447);border-radius:6px;background:color-mix(in srgb,var(--header-bg,#862447) 8%,var(--body-bg,#fff));color:var(--body-fg,#334155);box-shadow:0 4px 16px #0003;font:13px/1.4 var(--font-family-primary,"Open Sans",Arial,sans-serif);box-sizing:border-box}
+#export-notifications .snapshot-export-status{position:relative;display:flex;align-items:center;flex-wrap:wrap;gap:4px 8px;margin:0;padding:9px 32px 9px 10px;border:1px solid color-mix(in srgb,var(--header-bg,#862447) 35%,var(--body-bg,#fff));border-left:4px solid var(--header-bg,#862447);border-radius:6px;background:color-mix(in srgb,var(--header-bg,#862447) 8%,var(--body-bg,#fff));color:var(--body-fg,#334155);box-shadow:0 4px 16px #0003;font:13px/1.4 var(--font-family-primary,"Open Sans",Arial,sans-serif);box-sizing:border-box}
 #export-notifications .export-notification-title{flex:1;min-width:0;font-size:14px;font-weight:600;overflow-wrap:anywhere}
 #export-notifications .export-notification-detail{flex-basis:100%;margin:0;color:inherit}
 #export-notifications progress{display:block;flex-basis:100%;width:100%;height:6px;border:0;border-radius:3px;overflow:hidden;appearance:none;background:var(--darkened-bg,#e8e8e8);accent-color:var(--header-bg,#862447)}
@@ -16,3 +16,14 @@
 @media(max-width:600px){#export-notifications{right:12px;bottom:max(12px,env(safe-area-inset-bottom));width:calc(100vw - 24px)}}
 
 #export-notifications .export-notification-actions{display:flex;flex-wrap:wrap;gap:6px 8px;flex-basis:100%}
+
+/* Keep completed counts and timing together; the download replaces the full bar. */
+#export-notifications .success progress{display:none}
+#export-notifications .success .export-notification-detail{flex-basis:auto}
+#export-notifications .export-notification-elapsed{font-size:12px}
+#export-notifications .success .export-notification-elapsed{margin-left:auto}
+#export-notifications a[data-export-download]{display:inline-flex;align-items:center;justify-content:space-between;gap:10px;flex:1;padding:5px 10px;border:1px solid #15803d;border-radius:4px;background:#15803d;color:#fff;text-decoration:none;line-height:20px;animation:export-download-pulse 2s ease-out infinite}
+#export-notifications a[data-export-download]:hover{background:#166534;border-color:#166534}
+#export-notifications a[data-export-download] svg{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+@keyframes export-download-pulse{0%,100%{box-shadow:0 0 0 0 #15803d00}50%{box-shadow:0 0 0 3px #15803d30}}
+@media(prefers-reduced-motion:reduce){#export-notifications a[data-export-download]{animation:none}}

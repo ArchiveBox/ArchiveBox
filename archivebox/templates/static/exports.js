@@ -14,7 +14,7 @@ window.archiveboxExportURL = link => {
   const url = new URL(link.dataset.exportRoute.replace('{format}', format), location.href);
   url.search = link.dataset.exportQuery;
   const menu = link.closest('[data-entry-filter]');
-  if (menu?.dataset.entryValue) url.searchParams.set(menu.dataset.entryFilter, menu.dataset.entryValue);
+  if (menu?.dataset.entryValue) url.searchParams.append(menu.dataset.entryFilter, menu.dataset.entryValue);
   return url.href;
 };
 
@@ -82,7 +82,7 @@ export async function startSnapshotExport(url, {format, anchor, data = new FormD
   progress.max = 1;
   progress.setAttribute('aria-label', `${labels[format]} export progress`);
   const elapsed = document.createElement('span');
-  elapsed.className = 'export-notification-detail';
+  elapsed.className = 'export-notification-detail export-notification-elapsed';
   // Keep the clock out of the live region so screen readers do not announce
   // every second while a background export is preparing or copying files.
   elapsed.setAttribute('aria-live', 'off');
@@ -165,7 +165,14 @@ export async function startSnapshotExport(url, {format, anchor, data = new FormD
         if (format === 'html_zip' || format === 'wacz') {
           const download = document.createElement('a');
           download.href = job.download_url;
-          download.textContent = `${result.part ? `Download Part ${result.part}` : 'Download again'} (${formatSize(result.bytes)})`;
+          download.textContent = `${result.part ? `Download Part ${result.part}` : 'Download'} (${formatSize(result.bytes)})`;
+          const icon = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+          icon.setAttribute('viewBox', '0 0 24 24');
+          icon.setAttribute('aria-hidden', 'true');
+          const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+          path.setAttribute('d', 'M12 3v13m-5-5 5 5 5-5M4 15v5a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-5');
+          icon.append(path);
+          download.append(icon);
           download.setAttribute('download', '');
           download.dataset.exportDownload = '';
           downloads.hidden = false;
