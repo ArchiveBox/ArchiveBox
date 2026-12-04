@@ -1,0 +1,76 @@
+archivebox/tests/test_sidebar_modes.py
+  s_cb5f16e3b37e36::t_51d1e52f9644b2 373-377,391-402,404-408,411
+.github/manual-screenshot-captures.json
+  s_cb5f16e3b37e36::t_51d1e52f9644b2 124-179,181-182
+  s_c3ced55da049e9::t_2cf2eac58d1a8f 180,183-221
+  s_c3ced55da049e9::t_166957bc15d564 222-234
+archivebox/core/admin_snapshots.py
+  s_cb5f16e3b37e36::t_51d1e52f9644b2 114
+archivebox/templates/static/admin.css
+  s_cb5f16e3b37e36::t_51d1e52f9644b2 3197,3226-3228,4420-4425,4462,4488,4490,4498-4506
+archivebox/domains/templates/domains/base.html
+  s_cb5f16e3b37e36::t_51d1e52f9644b2 18,53,55-63,83,93-95
+archivebox/domains/templates/domains/index.html
+  s_cb5f16e3b37e36::t_51d1e52f9644b2 99,186,193,198-203,206-210
+  s_cb5f16e3b37e36::t_2ef08fc4025850 211
+archivebox/domains/templates/domains/table.html
+  s_cb5f16e3b37e36::t_51d1e52f9644b2 4
+archivebox/templates/static/exports.js
+  s_2dda088eb3096c::t_2700974b01706b 17-19
+archivebox/domains/views.py
+  s_cb5f16e3b37e36::t_51d1e52f9644b2 110,118,121-122,138,142-149,152-162,179,203-213,218,220,232-236,250,270,273,277-279,298-309,321,354-355,366,371-372,385,388
+  s_2dda088eb3096c::t_fa089e9b0aba8c 119-120,139-141
+bin/screenshot_gallery_helpers.js
+  s_cb5f16e3b37e36::t_51d1e52f9644b2 573-584
+archivebox/templates/admin/actions.html
+  s_cb5f16e3b37e36::t_51d1e52f9644b2 28
+archivebox/templates/static/library/folders.css
+  s_cb5f16e3b37e36::t_51d1e52f9644b2 910
+archivebox/core/models.py
+  s_cb5f16e3b37e36::t_51d1e52f9644b2 858-861,1040,1062
+archivebox/templates/static/library/folders.js
+  s_cb5f16e3b37e36::t_51d1e52f9644b2 635-637
+archivebox/core/exports.py
+  s_cb5f16e3b37e36::t_51d1e52f9644b2 222
+archivebox/tests/test_snapshot_domains.py
+  s_2dda088eb3096c::t_fa089e9b0aba8c 669
+  s_cb5f16e3b37e36::t_51d1e52f9644b2 601,607,623-668,670-688
+archivebox/search/query.py
+  s_cb5f16e3b37e36::t_51d1e52f9644b2 67-70
+archivebox/templates/admin/search_form.html
+  s_cb5f16e3b37e36::t_51d1e52f9644b2 43
+archivebox/domains/templates/domains/domain_actions.html
+  s_cb5f16e3b37e36::t_51d1e52f9644b2 2-3
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "6a10481c7b97875ea42e6bb271732fddd573c88d",
+  "prompts": {},
+  "sessions": {
+    "s_2dda088eb3096c": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a24045-0a14-77b1-819b-d3886071a52c",
+        "model": "gpt-6-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    },
+    "s_c3ced55da049e9": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23f95-2c41-79d0-b57a-4353188a0d35",
+        "model": "gpt-6-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    },
+    "s_cb5f16e3b37e36": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23f75-48e1-7460-8cd0-f82b0f3dfb85",
+        "model": "gpt-6-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
