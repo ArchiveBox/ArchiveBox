@@ -49,7 +49,7 @@ export async function startSnapshotExport(url, {format, anchor, data = new FormD
   if (!notifications) {
     notifications = document.createElement('ul');
     notifications.id = 'export-notifications';
-    notifications.className = 'messagelist';
+    // Django's message-list colors use !important and override export styling.
     notifications.setAttribute('aria-label', 'Export notifications');
     document.body.append(notifications);
   }
