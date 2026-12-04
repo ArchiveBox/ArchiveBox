@@ -362,5 +362,18 @@
     "path": "/web/20261204/2captcha.com/06b12be24f3871d980005b81338d5d2d#screenshot",
     "captured_at": "2026-12-04T13:24:34+00:00",
     "source_revision": "33926a8d833fa47a0296464a3db436f0d5589af1"
+  },
+  "snapshot-view-tlsnotary": {
+    "name": "Snapshot View (tlsnotary)",
+    "url": "http://web.archivebox.localhost:8756/web/20261204/example.com/06b12c0343ca72558000173dda3abda3#tlsnotary",
+    "source": "archivebox/templates/core/snapshot.html",
+    "filename": "snapshot-view-tlsnotary-mobile.png",
+    "profile": "mobile",
+    "width": 390,
+    "height": 844,
+    "ttfb_ms": 68,
+    "path": "/web/20261204/example.com/06b12c0343ca72558000173dda3abda3#tlsnotary",
+    "captured_at": "2026-12-04T13:30:48.865176+00:00",
+    "source_revision": "8482a2486c6542b083d6e7d7322e28a0605cb032"
   }
 }
