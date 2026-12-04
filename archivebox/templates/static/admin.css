@@ -43,6 +43,13 @@ div.breadcrumbs {
 }
 div.breadcrumbs a, div.breadcrumbs a:link, div.breadcrumbs a:visited { color: #485663; }
 div.breadcrumbs a:hover { color: #252c35; }
+.breadcrumbs a[href$="/admin/core/"],
+.breadcrumbs a[href$="/admin/crawls/"],
+.breadcrumbs > li:has(> a[href$="/admin/core/"], > a[href$="/admin/crawls/"]) { display: none; }
+
+/* Core pages provide their existing breadcrumb to the native header, while
+   regular browser visits keep the navigation toolbar. */
+#header > .breadcrumbs { display: none; }
 
 #toolbar #searchbar {
     height: 25px;

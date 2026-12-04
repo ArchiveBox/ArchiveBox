@@ -129,12 +129,31 @@ select {
 
 /* Crawl explanation box */
 .crawl-explanation {
+  position: relative;
   background-color: #e8f4f8;
   border-left: 4px solid #004882;
-  padding: 15px 20px;
+  padding: 15px 48px 15px 20px;
   margin-bottom: 20px;
   border-radius: 4px;
 }
+
+.crawl-tip-dismiss {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: #004882;
+  font: 24px/1 var(--font-family-primary);
+  cursor: pointer;
+}
+.crawl-tip-dismiss:hover { background: #00488212; }
+.crawl-tip-dismiss:focus-visible { outline: 2px solid #004882; }
 
 .crawl-explanation p {
   margin: 0;
@@ -289,6 +308,8 @@ select {
 .field-label-with-icon label {
   margin-bottom: 0;
 }
+
+.persona-field label small { font-size: .75em; font-weight: normal; white-space: nowrap; }
 
 .field-label-icon {
   font-size: 17px;
@@ -1057,6 +1078,7 @@ input:focus, select:focus, textarea:focus, button:focus {
   .form-section {
     padding: 12px;
   }
+  .crawl-explanation { padding-right: 44px; }
 
   .crawl-tip > span[style*="float"] {
     display: block;
@@ -1114,8 +1136,4 @@ html.archivebox-native-app #content {
   min-width: 0;
   max-width: 100%;
   box-sizing: border-box;
-}
-
-html.archivebox-native-app .add-page .crawl-explanation:has(.crawl-tip) {
-  display: none !important;
 }

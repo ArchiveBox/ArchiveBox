@@ -131,6 +131,19 @@
                         {% if title %} &rsaquo; {{ title }}{% endif %}
                     </div>
                 {% endblock %}
+                <script>
+                    // Django emits separators as bare text. Keep the Core and
+                    // Crawl Jobs app separators inside their links so display:none
+                    // hides both on list, change, history, and deletion pages alike.
+                    for (const link of document.querySelectorAll('.breadcrumbs a:is([href$="/admin/core/"], [href$="/admin/crawls/"])')) {
+                        const separator = link.nextSibling;
+                        const prefix = separator?.nodeType === Node.TEXT_NODE && separator.textContent.match(/^\s*›\s*/);
+                        if (prefix) {
+                            separator.splitText(prefix[0].length);
+                            link.append(separator);
+                        }
+                    }
+                </script>
             {% endif %}
 
             {% block messages %}

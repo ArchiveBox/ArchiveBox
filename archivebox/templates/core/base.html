@@ -43,7 +43,7 @@
                     </h1>
                 </div>
                 {% include 'navigation.html' %}
-               
+                {% block breadcrumbs %}{% endblock %}
             </div>
             <main id="content" class="flex" tabindex="-1">
                 {% block body %}

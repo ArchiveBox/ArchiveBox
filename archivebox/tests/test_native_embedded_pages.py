@@ -5,6 +5,61 @@ from playwright.sync_api import expect, sync_playwright
 
 
 @pytest.mark.django_db(transaction=True)
+def test_native_add_header_and_tip_dismissal(admin_user, live_server, browser_runtime, tmp_path):
+    from archivebox.machine.models import Machine
+
+    machine = Machine.current()
+    machine.config = {**machine.config, "BASE_URL": f"http://archivebox.localhost:{urlsplit(live_server.url).port}"}
+    machine.save(update_fields=["config"])
+    base = live_server.url.replace("localhost", "admin.archivebox.localhost")
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(executable_path=str(browser_runtime["chrome_binary"]), args=browser_runtime["chrome_args"])
+        page = browser.new_page(
+            viewport={"width": 402, "height": 874},
+            user_agent="Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X) ArchiveBoxNative/iOS",
+        )
+        page.goto(base + "/admin/login/")
+        page.locator("#id_username").fill(admin_user.username)
+        page.locator("#id_password").fill("testpassword")
+        page.get_by_role("button", name="Log in", exact=True).click()
+        page.goto(base + "/add/")
+        expect(page.locator("#header .breadcrumbs")).to_have_text("Home › Create Crawl")
+        expect(page.locator("#header #user-tools")).to_be_hidden()
+        back = page.get_by_role("link", name="Back", exact=True)
+        expect(back).to_have_attribute("href", "archivebox://back")
+        logo = back.locator("img").bounding_box()
+        assert logo["x"] >= back.bounding_box()["x"] + 18
+        label = page.locator(".persona-field label")
+        expect(label.locator("small")).to_have_text("(configuration profile)")
+        assert label.get_attribute("for") == "id_persona"
+        assert label.locator("small").evaluate("e => parseFloat(getComputedStyle(e).fontSize)") < label.evaluate(
+            "e => parseFloat(getComputedStyle(e).fontSize)",
+        )
+        tip = page.locator(".crawl-explanation")
+        expect(tip).to_be_visible()
+        page.screenshot(path=str(tmp_path / "add-native-tip.png"))
+        tip.get_by_role("button", name="Dismiss tip", exact=True).click()
+        expect(tip).to_be_hidden()
+        page.reload()
+        expect(tip).to_be_hidden()
+        # Hide app segments and their separators, preserving model/detail links.
+        for path, expected in (
+            ("/admin/core/snapshot/", "Snapshots"),
+            ("/admin/core/tag/add/", "Tags"),
+            ("/admin/crawls/crawl/", "Crawl Jobs"),
+        ):
+            page.goto(base + path)
+            crumbs = page.locator(".breadcrumbs")
+            expect(crumbs).to_contain_text(expected)
+            expect(crumbs.locator('a:is([href$="/admin/core/"], [href$="/admin/crawls/"])')).to_be_hidden()
+            rendered = crumbs.inner_text()
+            assert "Core" not in rendered
+            assert "› ›" not in " ".join(rendered.split())
+            assert rendered.count(expected) == 1
+        browser.close()
+
+
+@pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize("platform", ["ios", "android", "browser", "desktop"])
 def test_server_owns_native_header_and_progress(platform, admin_user, snapshot, live_server, browser_runtime, tmp_path):
     from archivebox.machine.models import Machine

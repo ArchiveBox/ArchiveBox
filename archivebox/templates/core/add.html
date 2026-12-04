@@ -66,6 +66,7 @@
                     </p>
                 </center>
                 <div class="crawl-explanation">
+                    <button type="button" class="crawl-tip-dismiss" aria-label="Dismiss tip">×</button>
                     <p class="crawl-tip" style="user-select: none;">
                         <span style="float: right">
                             {% plugin_ui "add" %}
@@ -145,7 +146,7 @@
                         <div class="form-field persona-field">
                             <div class="field-label-with-icon">
                                 <span class="field-label-icon" aria-hidden="true">👤</span>
-                                {{ form.persona.label_tag }}
+                                <label for="{{ form.persona.id_for_label }}">Persona <small>(configuration profile)</small>:</label>
                             </div>
                             {{ form.persona }}
                             {% if form.persona.errors %}

@@ -19,7 +19,9 @@
         tip.addEventListener('click', (event) => {
             // Keep links and the selectable example URL fully interactive.
             if (event.target.closest('a, .crawl-tip-url')) return;
-            clicks = Math.max(clicks, readClicks()) + 1;
+            // The explicit close control uses the existing persisted dismissal
+            // count, including browsers that already dismissed the old tip.
+            clicks = event.target.closest('.crawl-tip-dismiss') ? dismissAfter : Math.max(clicks, readClicks()) + 1;
             try {
                 localStorage.setItem(key, String(clicks));
             } catch (_) {
