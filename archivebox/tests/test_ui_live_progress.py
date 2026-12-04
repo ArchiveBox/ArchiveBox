@@ -2012,6 +2012,27 @@ def _progress_snapshot_id(item) -> str:
 
 
 class TestLiveProgressDisplayWindow:
+    @pytest.mark.parametrize(
+        ("urls", "expected_url"),
+        [
+            ('{"type":"Snapshot","url":"https://rerun.io/","title":"Rerun"}\nhttps://science.nasa.gov/', "https://rerun.io/"),
+            ('  # Imported bookmarks\n\n{"type":"Snapshot","url":"https://rerun.io/"}', "https://rerun.io/"),
+            ('{"type":"Crawl"}\nhttps://science.nasa.gov/', "https://science.nasa.gov/"),
+            ("  # Empty crawl\n\n", None),
+        ],
+    )
+    def test_live_progress_labels_crawls_with_parsed_seed_url(self, client, admin_user, urls, expected_url):
+        from archivebox.crawls.models import Crawl
+
+        crawl = Crawl.objects.create(urls=urls, created_by=admin_user)
+        Crawl.objects.filter(pk=crawl.pk).update(status=Crawl.StatusChoices.STARTED)
+        client.force_login(admin_user)
+        response = client.get(reverse("live_progress"), HTTP_HOST=ADMIN_TEST_HOST)
+        assert response.status_code == 200, response.content
+        displayed = next(item for item in response.json()["active_crawls"] if item["id"] == str(crawl.pk))
+        assert displayed["label"] == (expected_url or str(crawl.pk))[:60]
+        assert displayed["urls_preview"] == expected_url
+
     def test_live_progress_shows_three_crawls_started_then_paused_then_queued(self, client, admin_user):
         from datetime import timedelta
         from django.contrib.auth import get_user_model

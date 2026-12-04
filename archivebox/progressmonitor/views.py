@@ -1079,12 +1079,16 @@ def live_progress_view(request, *, authorized_snapshot=None):
 
             # Check if crawl can start (for debugging stuck crawls)
             can_start = bool(crawl["urls"])
-            urls_preview = crawl["urls"][:60] if crawl["urls"] else None
+            # Imports store JSONL Snapshot records alongside plain URL lines.
+            # Reuse the crawl parser so UI labels never expose serialized records
+            # or comments, and stop after the first URL on large imported crawls.
+            first_url = next((url for _line, url in Crawl.iter_url_lines(crawl["urls"]) if url), "")
+            urls_preview = first_url[:60] or None
             crawl_tags = [tag.strip() for tag in (crawl["tags_str"] or "").replace("\n", ",").split(",") if tag.strip()]
             persona_details = persona_details_by_id.get(str(crawl["persona_id"])) if crawl["persona_id"] else None
             persona_name = persona_details["name"] if persona_details else "Default"
             persona_details = persona_details or persona_details_by_name.get(persona_name)
-            crawl_label = (next((line.strip() for line in (crawl["urls"] or "").splitlines() if line.strip()), "") or crawl_id)[:60]
+            crawl_label = (first_url or crawl_id)[:60]
             if not is_admin:
                 # WHY: non-admins only reach this through one public/unlisted
                 # snapshot (or its replay cookie on hostile snap-* JS). Its crawl
