@@ -41,7 +41,7 @@ def auth_using_token(token: str | None, request: HttpRequest | None = None) -> U
     if not submitted_empty_form:
         try:
             api_token = APIToken.objects.get(token=token)
-            if api_token.is_valid() and isinstance(api_token.created_by, User):
+            if api_token.is_valid() and isinstance(api_token.created_by, User) and api_token.created_by.is_active:
                 user = api_token.created_by
                 if request is not None:
                     setattr(request, "_api_token", api_token)
@@ -92,6 +92,8 @@ def auth_using_password(username: str | None, password: str | None, request: Htt
 
 def _require_superuser(user: User | None, request: HttpRequest, auth_method: str) -> User | None:
     if user and user.pk:
+        if not user.is_active:
+            return None
         request.user = user
         setattr(request, "_api_auth_method", auth_method)
         if not user.is_superuser:
