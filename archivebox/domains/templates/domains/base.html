@@ -15,7 +15,7 @@
   .siteclone-grid {display:grid;grid-template-columns:repeat(4,minmax(100px,1fr));gap:12px}
   body:not(.change-list) #content #siteclone-form > .field {display:block}
   body:not(.change-list) #content #siteclone-form > .siteclone-grid {display:grid;grid-template-columns:repeat(4,minmax(100px,1fr));gap:12px}
-  .domains .button,.domains button:not(.tag-remove-btn,.folder-menu-toggle,.library-tags-toggle) {display:inline-flex;align-items:center;justify-content:center;border:1px solid var(--archivebox-accent,#a51c50);border-radius:4px;padding:5px 9px;font:inherit;font-size:12px;line-height:1.4;background:var(--archivebox-accent,#a51c50);color:#fff;cursor:pointer;text-decoration:none;min-height:28px}
+  .domains .button,.domains button:not(.tag-remove-btn,.folder-menu-toggle,.folder-toggle,.library-tags-toggle) {display:inline-flex;align-items:center;justify-content:center;border:1px solid var(--archivebox-accent,#a51c50);border-radius:4px;padding:5px 9px;font:inherit;font-size:12px;line-height:1.4;background:var(--archivebox-accent,#a51c50);color:#fff;cursor:pointer;text-decoration:none;min-height:28px}
   .domains .secondary {background:var(--body-bg);border-color:var(--border-color);color:var(--body-fg)}
   .siteclone-actions,.domain-toolbar,.domain-metrics {display:flex;align-items:center;gap:8px;flex-wrap:wrap}
   .domain-toolbar {justify-content:space-between;margin:0 0 8px}
@@ -75,7 +75,10 @@
   .site-domain-list #result_list {min-width:900px}
   #content .site-domain-list #result_list td,#content .site-domain-list #result_list th {padding:6px 8px;white-space:nowrap;vertical-align:middle}
   .site-domain-list .domain-identity {gap:6px;min-height:32px;padding-right:28px}
-  .site-domain-list .domain-identity>a {flex-shrink:0}
+  .site-domain-list .domain-identity {max-width:360px}
+  .site-domain-list .domain-identity>a {min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:400}
+  .site-domain-list tr[data-parent-id]:not([data-parent-id=""]) .domain-identity {padding-left:24px}
+  .site-domain-list .folder-toggle {flex-shrink:0}
   .site-domain-list .library-domain-icon {color:var(--body-quiet-color)}
   .site-domain-list .domain-personas {display:flex;align-items:flex-start;gap:4px;max-width:250px}
   .site-domain-list .domain-personas .tag-pill {max-width:110px}

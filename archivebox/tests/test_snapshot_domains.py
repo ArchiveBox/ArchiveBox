@@ -529,3 +529,93 @@ def test_domain_summary_deduplicates_filtered_tag_joins(admin_user):
     assert len(rows) == 1
     assert rows[0]["domain"] == "example.com"
     assert rows[0]["snapshot_count"] == 2
+
+
+def test_domain_children_use_exact_scopes_and_existing_menus(admin_client, admin_user):
+    from urllib.parse import parse_qs, urlsplit
+    from lxml import html
+    from django.test import Client
+    from archivebox.machine.models import Machine
+    from archivebox.tests.conftest import WEB_TEST_HOST
+
+    urls = [
+        "https://sweeting.me/",
+        "https://docs.sweeting.me/s/archivebox",
+        "https://docs.sweeting.me/s/self-hosting",
+        "https://www.sweeting.me/",
+        "https://someuser:somepass@docs.sweeting.me/private",
+        "https://docs.sweeting.me:3000/",
+        "https://mail.google.co.uk/",
+        "https://maps.google.co.uk/",
+    ]
+    pages = create_pages(admin_user, urls)
+    Snapshot.objects.filter(pk__in=[page.pk for page in pages]).update(config={"PERMISSIONS": "public"})
+    Snapshot.objects.filter(pk=pages[4].pk).update(config={"PERMISSIONS": "private"})
+    Machine.from_json({"config": {"PUBLIC_INDEX": True}})
+    scopes, cursor = Snapshot.objects.domain_children_page("sweeting.me", limit=2)
+    assert list(scopes) == ["docs.sweeting.me", "someuser:somepass@docs.sweeting.me"]
+    assert list(Snapshot.objects.domain_children_page("sweeting.me", limit=2, cursor=cursor)[0]) == ["www.sweeting.me"]
+    assert list(Snapshot.objects.domain_children_page("sweeting.me:3000")[0]) == ["docs.sweeting.me:3000"]
+    assert list(Snapshot.objects.domain_children_page("google.co.uk")[0]) == ["mail.google.co.uk", "maps.google.co.uk"]
+    assert list(Snapshot.objects.filter(domain="someuser:somepass@docs.sweeting.me").values_list("url", flat=True)) == [urls[4]]
+    assert list(Snapshot.objects.filter(domain="someuser:wrong@docs.sweeting.me")) == []
+
+    for browser, host, path in [
+        (admin_client, ADMIN_TEST_HOST, "/admin/core/snapshot/sidebar/"),
+        (Client(), WEB_TEST_HOST, "/public/sidebar/"),
+    ]:
+        response = browser.get(path, {"sidebar": "domains", "parent": "sweeting.me", "sidebar_sort": "name"}, HTTP_HOST=host)
+        assert response.status_code == 200
+        doc = html.fromstring(response.json()["html"])
+        names = doc.xpath("//*[@data-name]/@data-name")
+        assert "docs.sweeting.me" in names and "www.sweeting.me" in names
+        assert ("someuser:somepass@docs.sweeting.me" in names) == (browser is admin_client)
+        assert not doc.xpath('//*[contains(@class,"library-domain-icon")]')
+        assert doc.xpath('//strong[text()="docs."]')
+        assert doc.xpath('//*[@data-parent-id="sweeting.me"]')
+        for entry in doc.xpath("//*[@data-name]"):
+            assert entry.xpath('.//button[@popovertarget="library-entry-menu"]')
+            if browser is admin_client:
+                assert parse_qs(urlsplit(entry.get("data-delete-snapshots-url")).query)["domain"] == [entry.get("data-name")]
+
+    response = admin_client.get("/admin/domains/", {"table": "1", "parent": "sweeting.me", "o": "-count"}, HTTP_HOST=ADMIN_TEST_HOST)
+    assert response.status_code == 200
+    rows = response.context["domains"]
+    assert [row["domain"] for row in rows] == ["docs.sweeting.me", "someuser:somepass@docs.sweeting.me", "www.sweeting.me"]
+    assert [row["snapshot_count"] for row in rows] == [3, 1, 1]
+    doc = html.fromstring("<table>" + response.content.decode() + "</table>")
+    assert len(doc.xpath('//tr[@data-parent-id="sweeting.me"]')) == 3
+    assert len(doc.xpath('//input[@class="action-select"]')) == 3
+    assert not doc.xpath('//*[contains(@class,"library-domain-icon")]')
+    assert not doc.xpath('//button[contains(@class,"folder-toggle")]')
+    for row in rows:
+        assert parse_qs(urlsplit(row["delete_snapshots_url"]).query)["domain"] == [row["domain"]]
+
+
+def test_domain_child_pages_keep_sort_scope_and_all_siblings(admin_client, admin_user):
+    from lxml import html
+
+    languages = "en de fr es it pt ru ja zh ar bn hi id ko nl pl sv uk vi fa cs he tr hu fi no da ro th el bg ca hr sr sk sl lt lv et ms simple eo ta te ml mr kn ur eu gl af sw cy ga".split()
+    create_pages(admin_user, [f"https://{language}.wikipedia.org/" for language in languages])
+    for ordering in ("domain", "-domain", "count", "-count", "size", "personas", "newest", "oldest"):
+        params = {"table": "1", "parent": "wikipedia.org", "o": ordering}
+        first = admin_client.get("/admin/domains/", params, HTTP_HOST=ADMIN_TEST_HOST)
+        assert first.status_code == 200
+        assert len(first.context["domains"]) == 50
+        doc = html.fromstring("<table>" + first.content.decode() + "</table>")
+        (next_url,) = doc.xpath("//*[@data-domain-next]/@data-domain-next")
+        second = admin_client.get("/admin/domains/" + next_url, HTTP_HOST=ADMIN_TEST_HOST)
+        assert second.status_code == 200
+        names = [row["domain"] for response in (first, second) for row in response.context["domains"]]
+        assert len(names) == len(set(names)) == len(languages)
+        assert set(names) == {f"{language}.wikipedia.org" for language in languages}
+        if ordering in {"domain", "-domain", "count", "-count", "size", "personas"}:
+            assert names == sorted(names, reverse=ordering == "-domain")
+        assert second.context["domain_next_url"] is None
+        assert (
+            admin_client.get(
+                "/admin/domains/" + next_url.replace("parent=wikipedia.org", "parent=python.org"),
+                HTTP_HOST=ADMIN_TEST_HOST,
+            ).status_code
+            == 404
+        )

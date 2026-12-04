@@ -108,6 +108,38 @@ def domain_label_from_key(key: str) -> str:
     return group_domain_key(key)[0] if key else ""
 
 
+def domain_row_data(name, *, parent=""):
+    """Share escaped label parts and stable, lexicographic shading between views."""
+    from django.utils.html import format_html
+
+    key = domain_key_from_url("https://" + name)
+    if not key:
+        return {"id": name, "parent_id": parent, "label": name}
+    host, _ = domain_key_parts(key)
+    base, _ = group_host(host)
+    parsed = urlsplit("//" + name)
+    port = ":" + name.rsplit(":", 1)[1] if parsed.port is not None else ""
+    authority = parsed.netloc.rsplit("@", 1)[-1]
+    if port:
+        authority = authority[: -len(port)]
+    prefix = name.rsplit("@", 1)[0] + "@" if "@" in name else ""
+    subdomain = authority[: -len(base)] if authority.lower().endswith("." + base) else ""
+    authority = authority[len(subdomain) :]
+    # A positional value preserves lexical proximity without recoloring rows
+    # when a different page of siblings loads or their snapshot counts change.
+    alphabet = "-.0123456789abcdefghijklmnopqrstuvwxyz"
+    value = sum(
+        (alphabet.find(char) + 1) / (len(alphabet) + 1) ** (index + 1) for index, char in enumerate((subdomain or name).lower()[:4])
+    )
+    return {
+        "id": name,
+        "parent_id": parent,
+        "has_children": not parent,
+        "label": format_html("{}<strong>{}</strong>{}<strong>{}</strong>", prefix, subdomain, authority, port),
+        "style": f"--domain-hue:{round(value * 360)}",
+    }
+
+
 def domain_search_term(value: str) -> str:
     term = value.strip().casefold().removeprefix("*.")
     host, _, port = term.rpartition(":")

@@ -14,6 +14,7 @@ from django.views.decorators.http import require_GET
 from django.views.decorators.cache import never_cache
 
 from archivebox.config.common import get_request_config
+from archivebox.core.domain_grouping import domain_row_data
 from archivebox.core.exports import normalize_export_query
 from archivebox.core.list_results_util import favicon_results, snapshot_favicon_data
 from archivebox.core.models import Folder, Snapshot, Tag
@@ -163,7 +164,7 @@ def sidebar_context(request, *, public=False, folder_tree=None):
         "sidebar_search_label": search_label,
         "sidebar_object_icon": icon,
         "sidebar_object_mode": mode in adapters,
-        "sidebar_tree_navigation": mode == "folders" or mode in adapters,
+        "sidebar_tree_navigation": mode in {"folders", "domains"} or mode in adapters,
         "sidebar_active_scope": bool(selected),
         "sidebar_root_query": root_filters.urlencode(),
         "sidebar_url": reverse("public-sidebar" if public else "admin-sidebar"),
@@ -248,11 +249,26 @@ def sidebar_page(request, *, mode, public=False, folder_tree=None, adapters=None
                 },
             )
     elif mode == "domains":
-        choices, next_key = ranked_domains_page(snapshots, term, public=public, sort=sort, cursor=cursor, limit=DOMAIN_SIDEBAR_PAGE_SIZE)
+        if parent:
+            choices, next_key = snapshots.domain_children_page(
+                parent,
+                sort={"name": "domain", "count": "-count", "newest": "-newest"}[sort],
+                cursor=cursor,
+                limit=DOMAIN_SIDEBAR_PAGE_SIZE,
+            )
+        else:
+            choices, next_key = ranked_domains_page(
+                snapshots,
+                term,
+                public=public,
+                sort=sort,
+                cursor=cursor,
+                limit=DOMAIN_SIDEBAR_PAGE_SIZE,
+            )
         ids = snapshots.domain_representative_ids(key for scope, key in choices.values())
         roots = dict(snapshots.filter(pk__in=ids.values()).values_list("pk", "reversed_domain"))
         results = defaultdict(list)
-        for result in favicon_results().filter(snapshot_id__in=roots):
+        for result in favicon_results().filter(snapshot_id__in=roots if not parent else []):
             results[result.snapshot_id].append(result)
         for name, (scope, key) in choices.items():
             root_id = ids.get(key)
@@ -265,7 +281,7 @@ def sidebar_page(request, *, mode, public=False, folder_tree=None, adapters=None
             favicon = snapshot_favicon_data(root_id, results[root_id], request=request)
             entries.append(
                 {
-                    "id": root_id,
+                    **domain_row_data(name, parent=parent),
                     "name": name,
                     "filter_value": scope,
                     "url": url,

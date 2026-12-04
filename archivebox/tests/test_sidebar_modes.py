@@ -273,6 +273,22 @@ def test_sidebar_modes_in_browser(live_server, admin_user, browser_runtime, tmp_
         expect(sidebar.locator(".library-entry:visible")).to_have_count(1)
         page.keyboard.press("Escape")
         page.screenshot(path=str(evidence / "domains.png"))
+        sidebar.get_by_role("button", name="Expand djangoproject.com", exact=True).click()
+        child = sidebar.get_by_role("link", name="docs.djangoproject.com", exact=True)
+        expect(child).to_be_visible()
+        expect(child.locator("strong")).to_have_text(["docs.", ""])
+        expect(child.locator(".library-domain-icon")).to_have_count(0)
+        child.hover()
+        sidebar.get_by_role("button", name="Actions for docs.djangoproject.com", exact=True).click()
+        child_menu = page.get_by_role("menu", name="docs.djangoproject.com", exact=True)
+        expect(child_menu).to_be_visible()
+        assert parse_qs(urlsplit(child_menu.get_by_role("menuitem", name="CSV", exact=True).get_attribute("href")).query)["domain"] == [
+            "docs.djangoproject.com",
+        ]
+        page.screenshot(path=str(evidence / "domain-sidebar-children.png"))
+        page.keyboard.press("Escape")
+        sidebar.get_by_role("button", name="Collapse djangoproject.com", exact=True).click()
+        expect(child).to_be_hidden()
         sidebar.get_by_role("link", name="djangoproject.com", exact=True).hover()
         sidebar.get_by_role("button", name="Actions for djangoproject.com", exact=True).click()
         menu = page.locator(".folder-menu:popover-open")
@@ -348,6 +364,25 @@ def test_sidebar_modes_in_browser(live_server, admin_user, browser_runtime, tmp_
         expect(archivebox_row.get_by_role("link", name="Reference Library")).to_be_visible()
         archivebox_row.get_by_role("button", name="Show fewer personas").click()
         expect(archivebox_row.get_by_role("link", name="Reference Library")).to_be_hidden()
+        django_row.get_by_role("button", name="Expand djangoproject.com", exact=True).click()
+        child_row = page.locator('tr[data-domain="docs.djangoproject.com"]')
+        expect(child_row).to_be_visible()
+        expect(child_row.locator(".library-domain-icon")).to_have_count(0)
+        child_row.get_by_role("checkbox").check()
+        with page.expect_download() as child_export:
+            page.get_by_role("combobox", name="Export selected domains").select_option("csv")
+        assert parse_qs(urlsplit(child_export.value.url).query)["domain"] == ["docs.djangoproject.com"]
+        child_row.get_by_role("button", name="Actions for docs.djangoproject.com", exact=True).press("ArrowDown")
+        child_menu = page.get_by_role("menu", name="docs.djangoproject.com", exact=True)
+        expect(child_menu).to_be_visible()
+        assert parse_qs(urlsplit(child_menu.get_by_role("menuitem", name="Delete snapshots", exact=True).get_attribute("href")).query)[
+            "domain"
+        ] == ["docs.djangoproject.com"]
+        page.screenshot(path=str(evidence / "admin-domain-children.png"))
+        page.keyboard.press("Escape")
+        django_row.get_by_role("button", name="Collapse djangoproject.com", exact=True).click()
+        expect(child_row).to_be_hidden()
+        expect(child_row.get_by_role("checkbox", include_hidden=True)).not_to_be_checked()
         django_row.get_by_role("checkbox", name="Select djangoproject.com").check()
         with page.expect_download() as bulk_export:
             page.get_by_role("combobox", name="Export selected domains").select_option("csv")

@@ -735,8 +735,7 @@ class SnapshotQuerySet(PagedQuerySet):
                 raise ValueError("Enter a domain, optionally prefixed by *. or separated by commas.") from error
             if (
                 not host
-                or parsed.username
-                or parsed.password
+                or ((parsed.username is not None or parsed.password is not None) and (wildcard or parsed.scheme))
                 or parsed.path not in {"", "/"}
                 or parsed.query
                 or parsed.fragment
@@ -750,9 +749,14 @@ class SnapshotQuerySet(PagedQuerySet):
                 spellings.append(host.encode("ascii").decode("idna"))
             except UnicodeError:
                 pass
+            authority_query = Q()
+            if parsed.username is not None:
+                # Keep the indexed host/port restriction, then match literal
+                # credentials. Regex escaping prevents a menu scope widening.
+                authority_query = Q(url__regex=r"^[hH][tT][tT][pP][sS]?://" + re.escape(parsed.netloc) + r"(?:[/?#]|$)")
             for spelling in dict.fromkeys(spellings):
                 key = domain_key(spelling, port)
-                matching |= Q(reversed_domain=key)
+                matching |= Q(reversed_domain=key) & authority_query
                 if wildcard and ":" not in host:
                     # A bytewise range over the dot separator selects only
                     # descendants and uses the same index as equality.
@@ -835,6 +839,68 @@ class SnapshotQuerySet(PagedQuerySet):
             if len(batch) < limit + 1:
                 return choices, None
 
+    def domain_children_page(self, parent, *, sort="domain", cursor=None, limit=50):
+        """Page exact authorities inside an existing domain scope."""
+        from django.db.models import Count, Max, Min
+        from django.db.models.functions import Concat, Replace, StrIndex, Substr
+        from archivebox.core.domain_grouping import domain_key_from_url, group_domain_key
+
+        key = domain_key_from_url("https://" + parent)
+        if not key or group_domain_key(key)[0] != parent:
+            raise ValueError("Invalid parent domain")
+        scope = group_domain_key(key)[1]
+        # SQL string functions work on both databases. Only the expanded
+        # parent's indexed scope is examined, and paths never become children.
+        urls = Substr("url", StrIndex("url", Value("://")) + 3)
+        separated = Concat(Replace(Replace(urls, Value("?"), Value("/")), Value("#"), Value("/")), Value("/"))
+        authority = Substr(separated, 1, StrIndex(separated, Value("/")) - 1)
+        snapshots = self.filter_by_domain(scope).order_by()
+        # Ordinary hosts include authenticated captures, just like domain_q.
+        # Credential-qualified rows are additional, narrower action scopes.
+        hosts = snapshots.annotate(
+            authority=models.Func("reversed_domain", function="archivebox_domain_authority", output_field=models.TextField()),
+        )
+        credentials = snapshots.filter(url__contains="@").annotate(authority=authority).filter(authority__contains="@")
+        metrics = {
+            "count": Count("pk"),
+            "size": Sum("output_size"),
+            "personas": Count("crawl__persona_id", distinct=True),
+            "newest": Max("created_at"),
+            "oldest": Min("created_at"),
+        }
+        field = sort.lstrip("-")
+        descending = sort.startswith("-")
+
+        def page(rows):
+            rows = rows.exclude(authority=parent).values("authority").annotate(metric=metrics.get(field, Count("pk")))
+            if cursor:
+                boundary = datetime.fromisoformat(cursor[0]) if field in {"newest", "oldest"} else cursor[0]
+                if field == "domain":
+                    rows = rows.filter(**{"authority__lt" if descending else "authority__gt": boundary})
+                else:
+                    rows = rows.filter(
+                        Q(**{"metric__lt" if descending else "metric__gt": boundary}) | Q(metric=boundary, authority__gt=cursor[1]),
+                    )
+            return rows
+
+        rows = page(hosts).union(page(credentials))
+        rows = list(
+            rows.order_by(
+                ("-authority" if descending else "authority") if field == "domain" else ("-metric" if descending else "metric"),
+                "authority",
+            )[: limit + 1],
+        )
+        next_key = None
+        if len(rows) > limit:
+            last = rows[limit - 1]
+            metric = last["metric"]
+            next_key = (
+                [last["authority"]]
+                if field == "domain"
+                else [metric.isoformat() if isinstance(metric, datetime) else metric, last["authority"]]
+            )
+        return {row["authority"]: (row["authority"], domain_key_from_url("https://" + row["authority"])) for row in rows[:limit]}, next_key
+
     def domain_representative_ids(self, keys):
         """Fetch one capture per displayed group with bounded index lookups."""
         from django.db import connections
@@ -908,7 +974,7 @@ class SnapshotQuerySet(PagedQuerySet):
 
     _domain_summary_fields = ("pk", "url", "reversed_domain", "created_at", "output_size", "crawl__persona_id")
 
-    def domain_page_summary(self, choices, *, per_group_limit=64) -> list[dict]:
+    def domain_page_summary(self, choices, *, per_group_limit=64, children=False) -> list[dict]:
         """Summarize only a bounded number of captures per visible domain."""
         from django.db import connections
 
@@ -949,7 +1015,7 @@ class SnapshotQuerySet(PagedQuerySet):
         summaries = {}
         for name, captures in samples.items():
             unique = {capture[0]: (*capture[:-1], personas.get(capture[-1])) for capture in captures[:per_group_limit]}
-            for row in self._summarize_domain_rows(unique.values()):
+            for row in self._summarize_domain_rows(unique.values(), domain_scope=(name, choices[name][0]) if children else None):
                 if row["domain"] == name:
                     row["totals_limited"] = len(captures) > per_group_limit
                     summaries[name] = row
@@ -992,13 +1058,13 @@ class SnapshotQuerySet(PagedQuerySet):
         return self._summarize_domain_rows(iter_metadata())
 
     @staticmethod
-    def _summarize_domain_rows(metadata) -> list[dict]:
+    def _summarize_domain_rows(metadata, *, domain_scope=None) -> list[dict]:
         from archivebox.core.domain_grouping import group_domain_key
 
         rows, hosts, personas, root_ranks = {}, {}, {}, {}
         for snapshot_id, url, key, created, size, persona in metadata:
             if key not in hosts:
-                hosts[key] = group_domain_key(key)
+                hosts[key] = domain_scope or group_domain_key(key)
             domain, scope = hosts[key]
             if domain not in rows:
                 rows[domain] = {

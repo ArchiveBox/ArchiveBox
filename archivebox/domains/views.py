@@ -28,7 +28,7 @@ from .scope import crawl_site_scope, normalize_site_scope
 from archivebox.core.admin_site import archivebox_admin
 from archivebox.core.list_results_util import favicon_results, snapshot_favicon_data
 from archivebox.core.models import Snapshot
-from archivebox.core.domain_grouping import domain_key_from_url
+from archivebox.core.domain_grouping import domain_key_from_url, domain_row_data
 from archivebox.progressmonitor.collection import _refresh_lock
 from archivebox.core.permissions import PERMISSIONS_PUBLIC, get_snapshot_permissions
 from archivebox.core.routes_util import build_original_url, build_snapshot_detail_url, build_snapshot_export_urls, is_snapshot_subdomain
@@ -111,24 +111,33 @@ def _domain_index_page(request, query, ordering):
     # A page of names comes from the same index and grouping as the sidebar.
     # Sample only the displayed groups and leave the collection total unknown.
     descending = ordering.startswith("-")
+    parent = request.GET.get("parent", "")
     backwards, cursor = False, None
     if token := request.GET.get("cursor"):
         try:
-            saved_query, saved_ordering, backwards, cursor = signing.loads(token, salt="archivebox-domain-page")
-            if (saved_query, saved_ordering) != (query, ordering):
+            saved_query, saved_ordering, saved_parent, backwards, cursor = signing.loads(token, salt="archivebox-domain-page")
+            if (saved_query, saved_ordering, saved_parent) != (query, ordering, parent):
                 raise ValueError
         except (ValueError, signing.BadSignature) as error:
             raise Http404("Invalid domain page cursor") from error
 
     snapshots = Snapshot.objects.all()
-    choices, further = snapshots.domain_choices_page(query, 50, cursor, descending=descending != backwards)
+    if parent:
+        try:
+            choices, further = snapshots.domain_children_page(parent, sort=ordering, cursor=cursor)
+        except ValueError as error:
+            raise Http404("Invalid parent domain") from error
+    else:
+        choices, further = snapshots.domain_choices_page(query, 50, cursor, descending=descending != backwards)
     if backwards:
         choices = dict(reversed(choices.items()))
 
     def page_url(reverse, boundary):
-        token = signing.dumps([query, ordering, reverse, boundary], salt="archivebox-domain-page", compress=True)
-        return "?" + urlencode({"q": query, "o": ordering, "cursor": token})
+        token = signing.dumps([query, ordering, parent, reverse, boundary], salt="archivebox-domain-page", compress=True)
+        return "?" + urlencode({"q": query, "o": ordering, "cursor": token, **({"parent": parent, "table": "1"} if parent else {})})
 
+    if parent:
+        return snapshots.domain_page_summary(choices, children=True), None, page_url(False, further) if further else None
     previous_url = next_url = None
     if choices:
         first = next(iter(choices.values()))[1]
@@ -168,10 +177,11 @@ def index(request):
     descending = ordering.startswith("-")
     fragment = request.GET.get("table") == "1"
     loading = not fragment
+    parent = request.GET.get("parent", "") if fragment else ""
     domain_total = domain_page = previous_url = next_url = None
     if loading:
         domains = ()
-    elif field == "domain":
+    elif field == "domain" or parent:
         domains, previous_url, next_url = _domain_index_page(request, query, ordering)
     else:
         rows = Snapshot.objects.filter_by_domain_search(query).domain_summary() if query else _domain_rows()
@@ -200,7 +210,7 @@ def index(request):
             .prefetch_related(
                 Prefetch(
                     "archiveresult_set",
-                    queryset=favicon_results().filter(snapshot_id__in={row["root_id"] for row in domains}),
+                    queryset=favicon_results().filter(snapshot_id__in={row["root_id"] for row in domains} if not parent else []),
                     to_attr="favicon_results",
                 ),
             )
@@ -215,6 +225,7 @@ def index(request):
         }
         config = get_request_config(request)
         for row in domains:
+            row.update(domain_row_data(row["domain"], parent=parent))
             latest = captures[str(row["newest_id"])]
             earliest = captures[str(row["oldest_id"])]
             root = captures[str(row["root_id"])]
@@ -292,12 +303,13 @@ def index(request):
     table_params = {"q": query, "o": ordering, "page": request.GET.get("page"), "cursor": request.GET.get("cursor"), "table": "1"}
     return render(
         request,
-        "domains/table.html" if fragment else "domains/index.html",
+        "domains/rows.html" if parent else "domains/table.html" if fragment else "domains/index.html",
         {
             **archivebox_admin.each_context(request),
             "title": "Domains",
             "form": form,
             "domains": domains,
+            "domain_parent": parent,
             "domain_table_loading": loading,
             "domain_table_url": "?" + urlencode({key: value for key, value in table_params.items() if value}),
             "domain_total": domain_total,

@@ -102,6 +102,84 @@ function initializeDomainTable() {
   const actionsUrl = new URL(form.getAttribute('action'), location.href).href;
   const selectAcross = form.elements.select_across;
   const selected = () => [...form.querySelectorAll('.action-select:checked')].map(input => input.value);
+  // Django delegates checkbox changes to tbody. Keep its original array live
+  // as branches load so select-all, shift selection and counters include them.
+  const actionRows = [...form.querySelectorAll('.action-select')];
+  if (actionRows.length) window.Actions(actionRows);
+  const expansionKey = 'archivebox.library-expansion.domains';
+  let saved = {};
+  try {saved = JSON.parse(localStorage.getItem(expansionKey) || '{}');} catch (_) {}
+  const expanded = new Set(saved.expanded || []);
+  const tbody = form.querySelector('tbody');
+  function refreshSelection() {
+    actionRows.splice(0, actionRows.length, ...tbody.querySelectorAll('tr:not([hidden]) .action-select'));
+    form.querySelector('.action-counter').dataset.actionsIcnt = actionRows.length;
+    form.querySelector('.action-summary').dataset.pageCount = actionRows.length;
+    actionRows[0]?.dispatchEvent(new Event('change', {bubbles:true}));
+  }
+  async function loadChildren(button, url, replace) {
+    button.disabled = true;
+    try {
+      const response = await fetch(url, {credentials:'same-origin'});
+      if (!response.ok || response.redirected) throw new Error('Could not load subdomains.');
+      const rows = document.createElement('tbody');
+      rows.innerHTML = await response.text();
+      const anchor = button.closest('tr');
+      if (replace && !expanded.has(anchor.dataset.parentId)) [...rows.children].forEach(row => row.hidden = true);
+      anchor.after(...rows.children);
+      if (replace) anchor.remove();
+      else anchor.dataset.childrenLoaded = 'true';
+      window.archiveboxInitDomainRows(tbody);
+    } catch (error) {
+      button.title = error.message;
+      console.error(error);
+    } finally {button.disabled = false;}
+  }
+  tbody.addEventListener('click', async event => {
+    const button = event.target.closest('.folder-toggle,[data-domain-next]');
+    if (!button) return;
+    const row = button.closest('tr');
+    if (button.dataset.domainNext) {
+      await loadChildren(button, button.dataset.domainNext, true);
+    } else {
+      const name = row.dataset.domain;
+      const open = button.getAttribute('aria-expanded') !== 'true';
+      button.setAttribute('aria-expanded', String(open));
+      button.title = `${open ? 'Collapse' : 'Expand'} ${name}`;
+      button.setAttribute('aria-label', button.title);
+      if (open && !row.dataset.childrenLoaded) {
+        const url = new URL(location.href);
+        url.searchParams.delete('cursor');
+        url.searchParams.delete('page');
+        url.searchParams.set('parent', name);
+        url.searchParams.set('table', '1');
+        await loadChildren(button, url, false);
+        if (!row.dataset.childrenLoaded) {
+          button.setAttribute('aria-expanded', 'false');
+          button.setAttribute('aria-label', `Expand ${name}`);
+          return;
+        }
+      }
+      for (const child of tbody.querySelectorAll('tr[data-parent-id]')) {
+        if (child.dataset.parentId !== name) continue;
+        child.hidden = !open;
+        if (!open) {
+          const checkbox = child.querySelector('.action-select');
+          if (checkbox) checkbox.checked = false;
+          child.classList.remove('selected');
+        }
+      }
+      if (open) expanded.add(name); else expanded.delete(name);
+      saved.expanded = [...expanded];
+      saved.collapsed = (saved.collapsed || []).filter(id => id !== name);
+      if (!open) saved.collapsed.push(name);
+      try {localStorage.setItem(expansionKey, JSON.stringify(saved));} catch (_) {}
+    }
+    refreshSelection();
+  });
+  tbody.querySelectorAll('tr[data-domain] .folder-toggle').forEach(button => {
+    if (expanded.has(button.closest('tr').dataset.domain)) button.click();
+  });
 
   function urlWithSelection(base) {
     const url = new URL(base, location.href);
@@ -160,8 +238,6 @@ if (table.dataset.url) {
       const response = await fetch(table.dataset.url, {credentials: 'same-origin'});
       if (!response.ok || response.redirected) throw new Error('Could not load domains.');
       table.innerHTML = await response.text();
-      const rows = table.querySelectorAll('#result_list input.action-select');
-      if (rows.length) window.Actions(rows);
       initializeDomainTable();
       window.archiveboxInitAdminChangelist();
       window.archiveboxInitDomainRows(table);

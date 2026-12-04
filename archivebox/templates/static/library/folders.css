@@ -899,3 +899,11 @@ body.model-snapshot.change-list .snapshot-library #changelist #changelist-form>.
     }
   }
 }
+
+/* Child shading is deliberately faint so selection and focus stay prominent. */
+.library-domain-row[data-parent-id]:not([data-parent-id=""]),#content tr.library-domain-row[data-parent-id]:not([data-parent-id=""]):not(.selected)>:is(td,th) {background:color-mix(in srgb,hsl(var(--domain-hue) 55% 65%) 9%,var(--body-bg,#fff))}
+.library-domain-row strong {font-weight:650}
+.library-domain-row .folder-toggle {display:grid;place-items:center;width:24px;height:24px;padding:0;border:0;border-radius:4px;background:transparent;color:var(--body-quiet-color,#667085);cursor:pointer}
+.library-domain-row .folder-toggle svg {width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+.library-domain-row .folder-toggle:hover {background:var(--darkened-bg,#f5f5f5)}
+.library-domain-row[hidden] {display:none}
