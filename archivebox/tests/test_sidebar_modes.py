@@ -441,6 +441,36 @@ def test_sidebar_modes_in_browser(live_server, admin_user, browser_runtime, tmp_
         expect(footer.get_by_role("button", name="Export")).to_be_in_viewport()
         expect(footer.get_by_role("button", name="Import")).to_be_in_viewport()
         expect(list_exports).to_be_hidden()
+        # A narrow mouse viewport and a wide touch device both need discoverable
+        # row actions before any hover, without changing wide mouse behavior.
+        for width, touch in ((390, False), (820, False), (1440, True), (1440, False)):
+            context = browser.new_context(
+                viewport={"width": width, "height": 1000},
+                has_touch=touch,
+                storage_state=page.context.storage_state(),
+            )
+            review = context.new_page()
+            for mode in ("folders", "tags", "domains"):
+                review.goto(f"{origin}/admin/core/snapshot/?sidebar={mode}")
+                if width < 768:
+                    review.locator(".snapshot-mobile-mode").click()
+                    review.locator("#library-mode-menu").get_by_role("menuitem", name=mode.title(), exact=True).click()
+                if width >= 768 and review.locator(".folder-sidebar-reopen").is_visible():
+                    review.locator(".folder-sidebar-reopen").click()
+                if width >= 768 and review.locator("#folder-sidebar .folder-mobile-toggle[aria-expanded=false]").is_visible():
+                    review.locator("#folder-sidebar .folder-mobile-toggle").click()
+                review.mouse.move(0, 0)
+                actions = review.locator("#folder-sidebar .folder-row-actions:visible").first
+                expect(actions).to_have_css("opacity", "1" if width <= 1024 or touch else "0")
+                if width <= 1024 or touch:
+                    expect(actions).to_have_css("pointer-events", "auto")
+                    trigger = actions.locator(".folder-menu-toggle")
+                    expect(trigger).to_have_css("width", "36px")
+                    assert trigger.evaluate("e => e.getBoundingClientRect().top >= e.closest('.folder-tree').getBoundingClientRect().top")
+                    trigger.click()
+                    expect(review.locator(".folder-menu:popover-open")).to_be_visible()
+                    review.keyboard.press("Escape")
+            context.close()
         assert errors == []
         browser.close()
     assert Tag.objects.filter(name="new-sidebar-tag").exists()

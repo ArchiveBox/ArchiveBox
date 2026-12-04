@@ -1137,10 +1137,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   }
   if (sidebarQuery) toggleFolderSearch(true);
-  searchToggle.addEventListener('click', () => {
-    if (document.body.matches('.model-snapshot.change-list') && matchMedia('(max-width: 767px)').matches) search.focus();
-    else toggleFolderSearch(search.hidden);
-  });
+  searchToggle.addEventListener('click', () => toggleFolderSearch(search.hidden));
   const tagName = sidebar.querySelector('.library-tag-name');
   const addTag = tagName ? sidebar.querySelector('.library-add') : null;
   if (addTag) {

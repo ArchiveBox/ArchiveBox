@@ -666,6 +666,21 @@ body.model-snapshot.change-list .snapshot-library #changelist #changelist-form>.
 .library-load-status{padding:4px 12px;font-size:11px!important;color:var(--body-quiet-color)}
 .library-entry.has-open-menu .folder-row-actions{opacity:1;pointer-events:auto;background:var(--body-bg,#fff)}
 
+/* Touch users cannot discover hover-only actions. Keep the same menus visible
+   on compact layouts and touch-capable devices, including hybrid laptops. */
+@media (max-width: 1024px), (hover: none), (any-pointer: coarse) {
+  .folder-sidebar .folder-row-actions { opacity: 1; pointer-events: auto; }
+  .folder-sidebar .folder-row-actions > .icon-button { width: 36px; height: 36px; flex-basis: 36px; }
+  /* The scroll container clips a taller button when its row stays at 32px. */
+  .folder-sidebar :is(.folder-row, .library-entry):has(> .folder-row-actions) { min-height: 36px; }
+  .folder-sidebar .folder-row-actions > .icon-button:focus-visible { outline-offset: -2px; }
+  .folder-row:not(:has(> .folder-toggle)):has(.folder-row-actions) .folder-link { padding-right: 40px !important; }
+  .folder-row:not(:has(> .folder-toggle)):has(.folder-row-actions > .folder-new) .folder-link { padding-right: 76px !important; }
+  .folder-sidebar .library-entry:has(.folder-row-actions) > .library-link { padding-right: 40px; }
+  .folder-row .folder-count { display: none; }
+  .folder-row > .folder-toggle[aria-expanded=true] > svg { visibility: visible; }
+}
+
 .folder-sidebar .library-tag-name[hidden],.folder-sidebar .folder-search-toggle[hidden]{display:none}
 .folder-sidebar .library-add[aria-expanded=true] svg{transform:rotate(45deg)}
 
@@ -813,15 +828,14 @@ body.model-snapshot.change-list .snapshot-library #changelist #changelist-form>.
     }
     #folder-search { display: block !important; flex: 1; min-width: 0; }
     .folder-section-heading:has(.library-tag-name:not([hidden])) #folder-search { display: none !important; }
-    /* Join the existing filter toggle and input visually, without replacing
-       either control or its search/add-tag handlers. */
-    .folder-search-toggle { order: -1; border: 1px solid #d0d5dd; border-right: 0; border-radius: 4px 0 0 4px; background: #f7f8fa; }
+    /* The mobile field is always visible, so its leading icon is decorative.
+       Keep the existing search toggle for the other breakpoints. */
+    .folder-search-toggle { display: none !important; }
+    .folder-search-filter { display: grid !important; place-items: center; flex: 0 0 32px; height: 32px; box-sizing: border-box; color: #667085; order: -1; border: 1px solid #d0d5dd; border-right: 0; border-radius: 4px 0 0 4px; background: #f7f8fa; }
     #folder-sidebar .folder-section-heading > #folder-search { margin-left: -6px; border-radius: 0 4px 4px 0; }
     .folder-section-heading > :is(.library-create-toggle, .library-sort-toggle, .library-add) { border: 1px solid #d0d5dd; border-radius: 4px; }
     &::before { content: ''; position: absolute; left: 0; right: 0; top: 43px; border-bottom: 1px solid #e4e7ec; pointer-events: none; z-index: 1; }
-    .folder-search-toggle svg { width: 15px; height: 15px; }
-    .folder-search-toggle .folder-search-filter { display: block !important; }
-    .folder-search-toggle :is(.folder-search-open, .folder-search-close) { display: none; }
+    .folder-search-filter svg { width: 15px; height: 15px; }
     .folder-actions { padding-block: 0; }
     .folder-actions, .folder-actions .snapshot-export-block, .folder-actions .snapshot-export-links { min-height: 33px; }
     .folder-actions :is(.library-import-toggle, .library-export-toggle) { height: 33px; min-height: 33px; padding-block: 3px; }
