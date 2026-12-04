@@ -1,0 +1,25 @@
+.github/workflows/screenshots.yml
+  s_c3ced55da049e9::t_9646299a244c22 398
+  s_c3ced55da049e9::t_6f3a47e70aa9d4 397
+  s_c3ced55da049e9::t_a8f0dd4d003d2e 399-401
+bin/screenshot_gallery_helpers.py
+  s_c3ced55da049e9::t_c4aeaf8c0f7347 1189-1193
+.github/manual-screenshot-captures.json
+  s_c3ced55da049e9::t_6f26a32f3f0b53 352-364
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "73d45f9d0ef324a670450d199f5a32a9104dff3b",
+  "prompts": {},
+  "sessions": {
+    "s_c3ced55da049e9": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23f95-2c41-79d0-b57a-4353188a0d35",
+        "model": "gpt-6-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
