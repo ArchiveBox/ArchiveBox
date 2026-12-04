@@ -137,7 +137,7 @@ def sidebar_context(request, *, public=False, folder_tree=None):
     mode_queries = {}
     mode_items = []
     for option, (item_label, _, item_icon, _) in modes.items():
-        query = mode_filters.copy()
+        query = (export_filters if option == mode else mode_filters).copy()
         if option != "folders":
             query["sidebar"] = option
         if option in SORTABLE_SIDEBARS and _sidebar_sort(request) != "count":

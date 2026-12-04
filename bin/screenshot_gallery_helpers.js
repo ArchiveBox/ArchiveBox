@@ -776,18 +776,7 @@ async function prepareLibrary(page, adminBaseUrl, crawlId, librarySource) {
     await page.waitForSelector(`.folder-mobile-toggle[aria-expanded="${!stacked}"]`);
     if (stacked) {
       if (await page.$eval('.folder-current', node => node.textContent.trim()) !== title) throw new Error('The compact folder bar lost the selected folder.');
-      if (width < 768) {
-        // Phones reopen the sidebar by choosing a view from the toolbar.
-        await page.locator('.snapshot-mobile-mode').click();
-        await page.waitForSelector('#library-mode-menu:popover-open');
-        await Promise.all([
-          page.waitForNavigation({waitUntil: 'domcontentloaded'}),
-          page.locator('#library-mode-menu [data-sidebar-mode-link="folders"]').click(),
-        ]);
-      } else {
-        await page.locator('.folder-mobile-toggle').click();
-      }
-      await page.waitForSelector('.folder-mobile-toggle[aria-expanded="true"]');
+      await revealLibrarySidebar(page);
     }
     const layout = await page.evaluate(() => {
       const sidebar = document.querySelector('.folder-sidebar').getBoundingClientRect();
@@ -865,9 +854,27 @@ async function prepareExports(page, adminBaseUrl, libraryUrl, homepage) {
   ];
 }
 
-async function openFolderMenu(page) {
+async function revealLibrarySidebar(page) {
   if (await page.$('.snapshot-library.sidebar-hidden')) await page.click('.folder-sidebar-reopen');
-  if (await page.$('.folder-mobile-toggle[aria-expanded="false"]')) await page.click('.folder-mobile-toggle');
+  if (!await page.$('#folder-sidebar .folder-mobile-toggle[aria-expanded="false"]')) return;
+  const mobile = await page.$('.snapshot-mobile-mode');
+  if (mobile && await mobile.boundingBox()) {
+    // The phone toolbar is the only visible way to reveal the collapsed sidebar.
+    const mode = await page.$eval('#folder-sidebar', sidebar => sidebar.dataset.mode);
+    await mobile.click();
+    await page.waitForSelector('#library-mode-menu:popover-open');
+    await Promise.all([
+      page.waitForNavigation({waitUntil: 'domcontentloaded'}),
+      page.locator(`#library-mode-menu [data-sidebar-mode-link="${mode}"]`).click(),
+    ]);
+  } else {
+    await page.locator('#folder-sidebar .folder-mobile-toggle').click();
+  }
+  await page.waitForSelector('#folder-sidebar .folder-mobile-toggle[aria-expanded="true"]');
+}
+
+async function openFolderMenu(page) {
+  await revealLibrarySidebar(page);
   const row = '.folder-row:has(> .folder-link[aria-current="page"])';
   const button = `${row} > .folder-row-actions > .folder-menu-toggle`;
   await page.waitForSelector(row, {visible: true});
@@ -892,8 +899,7 @@ async function openFolderMenu(page) {
 }
 
 async function openImportMenu(page) {
-  if (await page.$('.snapshot-library.sidebar-hidden')) await page.click('.folder-sidebar-reopen');
-  if (await page.$('.folder-mobile-toggle[aria-expanded="false"]')) await page.click('.folder-mobile-toggle');
+  await revealLibrarySidebar(page);
   let id;
   for (const button of await page.$$('.library-import-toggle')) {
     if (!await button.boundingBox()) continue;
@@ -941,12 +947,16 @@ async function openImportMenu(page) {
 }
 
 async function openFolderSearch(page) {
-  if (await page.$('.snapshot-library.sidebar-hidden')) await page.click('.folder-sidebar-reopen');
-  if (await page.$('.folder-mobile-toggle[aria-expanded="false"]')) await page.click('.folder-mobile-toggle');
-  if (await page.$('#folder-search[hidden]')) {
+  await revealLibrarySidebar(page);
+  const toggle = await page.$('.folder-search-toggle');
+  const hasSearchToggle = Boolean(await toggle.boundingBox());
+  if (hasSearchToggle && await page.$('#folder-search[hidden]')) {
     const height = await page.$eval('.folder-section-heading', node => node.getBoundingClientRect().height);
-    await page.click('.folder-search-toggle');
+    await toggle.click();
     if (await page.$eval('.folder-section-heading', node => node.getBoundingClientRect().height) !== height) throw new Error('Folder search changed the heading height.');
+  }
+  await page.waitForSelector('#folder-search', {visible: true});
+  if (!await page.$eval('#folder-search', node => node.value)) {
     const name = await page.$eval('.folder-row', node => node.dataset.folderName);
     await page.type('#folder-search', name);
   }
@@ -955,30 +965,32 @@ async function openFolderSearch(page) {
     return term && document.querySelector('.library-load-status').hidden &&
       [...document.querySelectorAll('.folder-row:not([hidden])')].some(row => row.dataset.folderName === term);
   });
-  if (!await page.$eval('.folder-section-label', node => node.hidden)) throw new Error('Folder search did not replace its label.');
-  const aligned = await page.evaluate(() => {
+  if (!await page.$eval('.library-mode-heading', node => !node.getClientRects().length)) throw new Error('Folder search did not replace its label.');
+  const aligned = await page.evaluate(hasSearchToggle => {
     const box = selector => document.querySelector(selector).getBoundingClientRect();
     const heading = box('.folder-section-heading');
     const root = document.querySelector('.folder-row[data-parent-id=""]:not([hidden])');
     const rootIcon = root.querySelector('.folder-link>svg,.folder-link>.folder-title-emoji').getBoundingClientRect();
     const rootText = root.querySelector('[data-folder-label]').getBoundingClientRect();
-    const input = box('#folder-search'), toggle = box('.folder-search-toggle');
+    const input = box('#folder-search');
+    const toggle = box(hasSearchToggle ? '.folder-search-toggle' : '.folder-search-filter');
     const view = document.querySelector('#toolbar .snapshot-view-icon-toggle');
     const filters = document.querySelector('#toolbar .filter-pane-toggle');
     const stacked = view && getComputedStyle(view).position === 'absolute';
     // In the stacked toolbar the folder input shares a row with the view and filter controls.
     return {
-      left: stacked ? Math.max(0, view.getBoundingClientRect().right - input.left) : input.left - rootIcon.left,
-      right: stacked ? Math.max(0, input.right - (filters?.getBoundingClientRect().left ?? toggle.left)) : 0,
+      left: !hasSearchToggle ? Math.abs(input.left - toggle.right) : stacked ? Math.max(0, view.getBoundingClientRect().right - input.left) : input.left - rootIcon.left,
+      right: !hasSearchToggle ? Math.max(0, input.right - heading.right) : stacked ? Math.max(0, input.right - (filters?.getBoundingClientRect().left ?? toggle.left)) : 0,
       labelCenter: rootIcon.y + rootIcon.height / 2 - rootText.y - rootText.height / 2,
       searchCenter: input.y + input.height / 2 - toggle.y - toggle.height / 2,
       mobileHeading: innerWidth >= 768 ? 0 : heading.top - box('.folder-sidebar').top,
     };
-  });
+  }, hasSearchToggle);
   if (Object.values(aligned).some(offset => offset !== 0)) throw new Error(`Folder navigation icons, labels or search controls are misaligned: ${JSON.stringify(aligned)}`);
 }
 
 async function openViewExportMenu(page) {
+  await revealLibrarySidebar(page);
   const buttons = await page.$$('.library-export-toggle');
   for (const button of buttons) {
     if (!await button.boundingBox()) continue;
@@ -1055,8 +1067,7 @@ async function prepareSmartFolder(page, adminBaseUrl, crawlId, source) {
 
 async function openSmartFolder(page) {
   if (await page.$('#folder-dialog[open]')) return;
-  if (await page.$('.folder-sidebar.is-collapsed')) await page.click('.folder-mobile-toggle');
-  if (await page.$('.folder-sidebar-reopen:not([hidden])')) await page.click('.folder-sidebar-reopen');
+  await revealLibrarySidebar(page);
   const row=await page.$('.folder-row:has(.folder-link[aria-current="page"])');
   await row.hover();
   await (await row.$('.folder-menu-toggle')).click();
