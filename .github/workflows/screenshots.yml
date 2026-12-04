@@ -45,7 +45,6 @@ jobs:
     outputs:
       changed: ${{ steps.check.outputs.changed == 'true' || github.event_name == 'schedule' }}
       plugin_revision: ${{ steps.plugins.outputs.revision }}
-      runner: ${{ steps.runner.outputs.use-runner || '["ubuntu-26.04"]' }}
       key: ${{ steps.check.outputs.key }}
     steps:
       # Resolve main once: every shard must use the same current recipes even
@@ -62,12 +61,6 @@ jobs:
             [[ "$ancestry" == ahead || "$ancestry" == identical ]]
           fi
           echo "revision=$revision" >> "$GITHUB_OUTPUT"
-      - name: Select available Canva CI capacity
-        id: runner
-        if: vars.UGNAS_CI_ENABLED == 'true' && github.ref == 'refs/heads/dev'
-        uses: ArchiveBox/monorepo/.github/actions/select-ci-runner@main
-        with:
-          github-token: ${{ secrets.RUNNER_STATUS_TOKEN }}
       - id: check
         uses: ArchiveBox/monorepo/.github/actions/changed-scheduled-inputs@main
 
@@ -255,9 +248,6 @@ jobs:
           case "$PUBLIC_RECIPE" in
             cad|boards|documents|parsers|archiveimport|web) export OPENDATALOADER_ENABLED=True ;;
           esac
-          # Match the native plugin fixture for stock root runner containers.
-          # Chromium refuses root launches with its process sandbox enabled.
-          if [[ "$(id -u)" == 0 ]]; then export CHROME_SANDBOX=false; fi
           # Chromium can also inherit the system proxy from HTTPS_PROXY;
           # keep browser state live while dependency installers use the cache.
           export CHROME_ARGS_EXTRA="$(jq -c '. + ["--no-proxy-server"]' <<<"${CHROME_ARGS_EXTRA:-[]}")"
@@ -322,10 +312,9 @@ jobs:
     name: Gallery provider recipe /${{ matrix.lane }}
     needs: changes
     if: needs.changes.outputs.changed == 'true' && github.ref == 'refs/heads/dev' && inputs.plugin_revision == '' && (inputs.plugins == '' || inputs.plugins == 'canva')
-    # Canva's integration test uses the same online ugNAS selection because
-    # hosted egress receives a Cloudflare challenge before the editor loads.
-    # Keep the Docker-based TLSNotary verifier on the hosted base job.
-    runs-on: ${{ fromJSON(needs.changes.outputs.runner) }}
+    # Match the passing headed Canva tests. Stock runner containers prohibit
+    # Chrome's sandbox namespaces; hosted runners support the installed helper.
+    runs-on: ubuntu-26.04
     environment: provider-capture
     concurrency:
       group: gallery-provider-capture-${{ github.ref }}-${{ matrix.lane }}
