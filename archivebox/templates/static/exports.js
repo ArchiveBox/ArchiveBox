@@ -104,6 +104,7 @@ export async function startSnapshotExport(url, {format, anchor, data = new FormD
   updateElapsed();
   let clock = setInterval(updateElapsed, 1000);
   let job;
+  let pollAfter = 1000;
   let partNumber = 0;
   let stopping = false;
   const headers = {'Accept': 'application/json', ...(csrf ? {'X-CSRFToken': csrf} : {})};
@@ -222,8 +223,16 @@ export async function startSnapshotExport(url, {format, anchor, data = new FormD
         }
         return job;
       }
-      await new Promise(resolve => setTimeout(resolve, 1000));
-      job = await jsonResponse(await fetch(job.status_url, {headers, credentials: 'same-origin'}));
+      await new Promise(resolve => setTimeout(resolve, pollAfter));
+      const response = await fetch(job.status_url, {headers, credentials: 'same-origin'});
+      // Admission can reject a status read while the background job continues.
+      // Keep its last state and cancellation control, honoring the server delay.
+      if (response.status === 429) {
+        pollAfter = Math.max(1, Number(response.headers.get('Retry-After')) || 1) * 1000;
+        continue;
+      }
+      pollAfter = 1000;
+      job = await jsonResponse(response);
     }
   } catch (error) {
     status.dataset.status = 'failed';
