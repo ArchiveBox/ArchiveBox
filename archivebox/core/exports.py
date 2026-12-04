@@ -524,6 +524,7 @@ def _job_data(process, *, api=False):
         "id": str(process.pk),
         "status": process.status,
         "queued_ahead": ahead,
+        "timeout": process.timeout,
         "exit_code": process.exit_code,
         "result": process.export_report,
         "can_cancel": "--public-only" not in process.cmd,

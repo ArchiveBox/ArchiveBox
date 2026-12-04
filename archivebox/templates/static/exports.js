@@ -91,9 +91,13 @@ export async function startSnapshotExport(url, {format, anchor, data = new FormD
   downloads.hidden = true;
   status.append(detail, progress, elapsed, downloads);
   let startedAt = performance.now();
+  let timeout = 0;
   const updateElapsed = () => {
     const seconds = Math.floor((performance.now() - startedAt) / 1000);
-    elapsed.textContent = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')} elapsed`;
+    // The worker outlives HTTP requests; display its own deadline, including
+    // unlimited jobs, rather than implying a polling request ends the export.
+    const total = timeout ? `${Math.floor(timeout / 60)}:${String(timeout % 60).padStart(2, '0')}` : 'None';
+    elapsed.textContent = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')} elapsed · Timeout: ${total}`;
   };
   updateElapsed();
   let clock = setInterval(updateElapsed, 1000);
@@ -115,6 +119,8 @@ export async function startSnapshotExport(url, {format, anchor, data = new FormD
   try {
     job = await jsonResponse(await fetch(url, {method: 'POST', body: api ? JSON.stringify({}) : data, headers: api ? {...headers, 'Content-Type': 'application/json'} : headers, credentials: 'same-origin'}));
     while (true) {
+      timeout = job.timeout || 0;
+      updateElapsed();
       const result = job.result || {};
       status.dataset.status = job.status;
       status.dataset.jobId = job.id;
@@ -127,7 +133,7 @@ export async function startSnapshotExport(url, {format, anchor, data = new FormD
       if (job.status === 'queued' && !stopping) {
         text.textContent = `${labels[format]} export queued${partLabel}`;
         const ahead = job.queued_ahead || 0;
-        detail.textContent = ahead ? `${ahead} export${ahead === 1 ? '' : 's'} ahead of you. This may take several minutes.` : 'Your export is next.';
+        detail.textContent = ahead ? `${ahead} export${ahead === 1 ? '' : 's'} ahead of you.` : 'Your export is next.';
         progress.value = 0;
       } else if (!result.total_recordings && !result.total_pages) {
         detail.textContent = 'This may take several minutes.';
@@ -138,10 +144,10 @@ export async function startSnapshotExport(url, {format, anchor, data = new FormD
       // after the writer has finished discovering the selected recordings.
       if (result.total_recordings > 0 && result.total_bytes > 0) {
         progress.value = Math.min(0.99, (result.bytes || 0) / result.total_bytes);
-        detail.textContent = `${result.recordings || 0} / ${result.total_recordings} recordings · ${Math.floor(progress.value * 100)}% copied. This may take several minutes.`;
+        detail.textContent = `${result.recordings || 0} / ${result.total_recordings} recordings · ${Math.floor(progress.value * 100)}% copied`;
       } else if (result.total_pages > 0) {
         progress.value = Math.min(0.99, (result.pages || 0) / result.total_pages);
-        detail.textContent = `${result.pages || 0} / ${result.total_pages} ${result.total_pages === 1 ? 'page' : 'pages'} copied. This may take several minutes.`;
+        detail.textContent = `${result.pages || 0} / ${result.total_pages} ${result.total_pages === 1 ? 'page' : 'pages'} copied`;
       }
       if (job.status === 'exited') {
         if (!result.complete || job.exit_code !== 0) throw new Error(result.error || (stopping ? 'Export stopped' : 'Export failed'));
