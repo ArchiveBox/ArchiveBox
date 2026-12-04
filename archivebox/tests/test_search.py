@@ -622,9 +622,11 @@ class TestPublicIndexSearch:
     def test_public_index_shows_cached_total_count_and_page_count_for_100_plus_snapshots(self, client, crawl, public_snapshot):
         import time
 
-        from django.core.cache import cache
+        from django.core.cache import caches
         from archivebox.core.models import Snapshot
 
+        # Collection totals are shared across HTTP workers through this backend.
+        cache = caches["progress"]
         base_time = public_snapshot.bookmarked_at + timedelta(seconds=1)
 
         Snapshot.objects.bulk_create(

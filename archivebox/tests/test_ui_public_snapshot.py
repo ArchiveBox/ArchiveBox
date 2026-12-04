@@ -706,13 +706,15 @@ class TestPublicIndex:
     def test_public_count_uses_permission_index_for_uniform_visibility(self, client, admin_user):
         import time
 
-        from django.core.cache import cache
+        from django.core.cache import caches
         from django.db import connection, transaction
         from django.db.backends.signals import connection_created
         from django.test.utils import CaptureQueriesContext
         from archivebox.core.models import Snapshot
         from archivebox.crawls.models import Crawl
 
+        # Observe the same shared backend used by the background count and HTTP workers.
+        cache = caches["progress"]
         crawl = Crawl.objects.create(urls="https://public-count.example", created_by=admin_user, config={"PERMISSIONS": "public"})
         Snapshot.objects.bulk_create(
             [
