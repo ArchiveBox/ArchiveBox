@@ -337,6 +337,14 @@ DATABASE_ROUTERS = []
 
 CACHES = {
     "default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"},
+    # Collection totals must survive requests moving between HTTP workers.
+    # Keep these small, owner-scoped samples on the same local scratch volume
+    # as shared search results; the archive filesystem is never scanned here.
+    "progress": {
+        "BACKEND": "django.core.cache.backends.filebased.FileBasedCache",
+        "LOCATION": CONFIG.TMP_DIR / "progress",
+        "KEY_PREFIX": hashlib.sha256(str(CONSTANTS.DATA_DIR).encode()).hexdigest(),
+    },
     # A search stream and the HTTP request that renders its rows can land
     # on different workers. Use the collection's local scratch volume for IDs.
     "search_results": {

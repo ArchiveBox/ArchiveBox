@@ -1,16 +1,25 @@
 import re
 import time
+import json
+import subprocess
+import sys
 
 import pytest
-from django.core.cache import cache
+from django.conf import settings
+from django.core.cache import caches
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
 
 from .conftest import ADMIN_TEST_HOST
 
 
+@pytest.fixture
+def cache():
+    return caches["progress"]
+
+
 @pytest.mark.django_db(transaction=True)
-def test_archive_size_does_not_scan_collection_while_rendering(client, admin_user, snapshot):
+def test_archive_size_does_not_scan_collection_while_rendering(client, admin_user, snapshot, cache):
     cache.clear()
     client.force_login(admin_user)
     with CaptureQueriesContext(connection) as queries:
@@ -34,7 +43,7 @@ def _wait_for_collection(client, expected_bytes):
 
 @pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize("size", [0, 1, 54 * 1024**3 + 1, 1024**4, 11 * 1024**4 // 10 + 1])
-def test_progress_archive_size(client, admin_user, snapshot, size):
+def test_progress_archive_size(client, admin_user, snapshot, size, cache):
     from archivebox.core.models import Snapshot
 
     cache.clear()
@@ -52,7 +61,7 @@ def test_progress_archive_size(client, admin_user, snapshot, size):
 
 
 @pytest.mark.django_db(transaction=True)
-def test_archive_size_only_counts_staff_owners_snapshots(client, admin_user, snapshot):
+def test_archive_size_only_counts_staff_owners_snapshots(client, admin_user, snapshot, cache):
     from django.contrib.auth import get_user_model
     from archivebox.core.models import Snapshot
     from archivebox.crawls.models import Crawl
@@ -71,7 +80,31 @@ def test_archive_size_only_counts_staff_owners_snapshots(client, admin_user, sna
 
 
 @pytest.mark.django_db(transaction=True)
-def test_progress_archive_size_browser(live_server, admin_user, snapshot, browser_runtime):
+def test_collection_totals_are_shared_between_worker_processes(client, admin_user, snapshot, cache):
+    from archivebox.core.models import Snapshot
+
+    cache.clear()
+    Snapshot.objects.filter(pk=snapshot.pk).update(output_size=12345)
+    client.force_login(admin_user)
+    summary = _wait_for_collection(client, 12345)
+    # A new Python process has no LocMemCache values from the HTTP worker.
+    # Read the actual sampled total through Django's configured shared cache.
+    command = [
+        sys.executable,
+        "-c",
+        "import json,sys; from django.conf import settings; settings.CACHES=json.loads(sys.argv[1]); "
+        "from django.core.cache import caches; print(json.dumps(caches['progress'].get(sys.argv[2])))",
+        json.dumps(settings.CACHES, default=str),
+    ]
+    found = subprocess.run([*command, "progress-collection:all"], check=True, text=True, capture_output=True)
+    assert json.loads(found.stdout) == summary
+    # Another owner's key must never receive a privileged collection total.
+    absent = subprocess.run([*command, f"progress-collection:{admin_user.pk}"], check=True, text=True, capture_output=True)
+    assert json.loads(absent.stdout) is None
+
+
+@pytest.mark.django_db(transaction=True)
+def test_progress_archive_size_browser(live_server, admin_user, snapshot, browser_runtime, cache):
     from playwright.sync_api import expect, sync_playwright
     from archivebox.core.models import Snapshot
     from archivebox.machine.models import Machine

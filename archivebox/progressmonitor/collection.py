@@ -16,7 +16,7 @@ from contextvars import copy_context
 from threading import Lock, Thread
 from time import time
 
-from django.core.cache import cache
+from django.core.cache import cache, caches
 from django.db import close_old_connections, connections
 from django.db.models import Count, Sum
 
@@ -80,7 +80,11 @@ def collection_summary(user, *, public=False, refresh=True):
     """
     user_id = None if user.is_superuser else user.pk
     key = "progress-collection:public" if public else f"progress-collection:{'all' if user_id is None else user_id}"
-    summary = cache.get(key)
+    # HTTP keep-alive and load balancing do not guarantee worker affinity.
+    # A process-local sample leaves another worker cold even after the count
+    # has finished, making clients repeatedly receive unavailable totals.
+    collection_cache = caches["progress"]
+    summary = collection_cache.get(key)
     # A separate connection cannot count this transaction's uncommitted rows
     # and may block on its writes. Leave the next committed request to refresh.
     if not refresh or connections["default"].in_atomic_block:
@@ -90,8 +94,14 @@ def collection_summary(user, *, public=False, refresh=True):
     # a single non-blocking lock prevents a queue of scans from concurrent clients.
     if (summary is None or time() - summary["sampled_at"] >= 60) and _refresh_lock.acquire(blocking=False):
         # Throttle failures too: a broken/locked database must not trigger work
-        # and log output on every sidebar poll. This cache is local to each worker.
-        if not cache.add(f"{key}:refresh", True, timeout=60):
+        # and log output on every sidebar poll, including on another worker.
+        try:
+            refresh_due = collection_cache.add(f"{key}:refresh", True, timeout=60)
+        except Exception:
+            # A disk-cache error must not retain the shared statistics slot.
+            _refresh_lock.release()
+            raise
+        if not refresh_due:
             _refresh_lock.release()
             return summary
 
@@ -124,7 +134,7 @@ def collection_summary(user, *, public=False, refresh=True):
                 # Retain old totals longer than the 60s refresh interval so a
                 # slow/failed refresh does not force every tab back to a cold
                 # count. Staleness is acceptable; blocking page loads is not.
-                cache.set(key, totals, timeout=3600)
+                collection_cache.set(key, totals, timeout=3600)
             except Exception:
                 logging.getLogger(__name__).exception("Could not refresh collection totals")
             finally:

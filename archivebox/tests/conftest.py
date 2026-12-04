@@ -498,6 +498,7 @@ def isolate_test_runtime(tmp_path, wayback_server, settings):
     settings.CACHES = {
         **settings.CACHES,
         "search_results": {**settings.CACHES["search_results"], "LOCATION": tmp_path / "tmp" / "search-results"},
+        "progress": {**settings.CACHES["progress"], "LOCATION": tmp_path / "tmp" / "progress"},
     }
     wayback_server.clear()
     wayback_server.expect_request(re.compile(r"^/save/")).respond_with_handler(

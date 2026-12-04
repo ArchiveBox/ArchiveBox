@@ -612,7 +612,9 @@ class TestLiveProgressView:
 
     def test_collection_summary_reports_stored_sizes(self, client, admin_user, snapshot):
         import time
-        from django.core.cache import cache
+        from django.core.cache import caches
+
+        cache = caches["progress"]
         from django.db.models import Count, Sum
         from archivebox.core.models import Snapshot
 
@@ -652,7 +654,9 @@ class TestLiveProgressView:
         print(f"cached progress response: median={sorted(timings)[10]:.1f}ms max={max(timings):.1f}ms")
 
     def test_collection_refresh_is_not_starved_by_crawl_totals(self, client, admin_user, snapshot, monkeypatch):
-        from django.core.cache import cache
+        from django.core.cache import caches
+
+        cache = caches["progress"]
 
         from archivebox.core.models import Snapshot
         from archivebox.crawls.models import Crawl
@@ -689,7 +693,9 @@ class TestLiveProgressView:
 
     def test_collection_summary_is_scoped_to_staff_owner(self, client, admin_user, snapshot):
         import time
-        from django.core.cache import cache
+        from django.core.cache import caches
+
+        cache = caches["progress"]
         from archivebox.core.models import Snapshot
 
         admin_user.is_superuser = False
