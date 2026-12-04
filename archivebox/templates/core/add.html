@@ -155,7 +155,7 @@
                             <div class="help-text">
                                 Authentication + configuration settings to use when saving URLs (cookies, user agent, resolution, timeouts, etc.)
                                 {% if can_override_crawl_config %}
-                                <a href="/admin/personas/persona/add/" target="_blank">Create new profile / import from Chrome -&gt;</a>
+                                <a href="/admin/personas/persona/add/" class="persona-import-btn" target="_blank" rel="noopener"><span aria-hidden="true">{% plugin_icon "chrome" %}</span> Import from Chrome</a>
                                 {% endif %}
                                 <span id="add-persona-status" role="status"></span>
                             </div>

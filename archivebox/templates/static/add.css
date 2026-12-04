@@ -278,9 +278,34 @@ select {
   height: 62px;
 }
 
-.persona-field .help-text a {
-  display: inline-block;
-  margin-top: 2px;
+.persona-field .help-text .persona-import-btn {
+  display: flex;
+  width: fit-content;
+  align-items: center;
+  gap: 4px;
+  margin-top: 4px;
+  padding: 2px 7px;
+  border: 1px solid var(--border-color, #ddd);
+  border-radius: 4px;
+  background: var(--darkened-bg, #f8f8f8);
+  color: var(--body-quiet-color, #666);
+  font-size: 12px;
+  font-style: normal;
+  line-height: 20px;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.persona-field .help-text .persona-import-btn:hover {
+  border-color: var(--link-fg, #417690);
+  color: var(--link-fg, #417690);
+}
+
+.persona-import-btn > span { display: inline-flex; }
+
+.persona-field .help-text .persona-import-btn:focus-visible {
+  outline: 2px solid var(--link-fg, #417690);
+  outline-offset: 2px;
 }
 
 .settings-row {
