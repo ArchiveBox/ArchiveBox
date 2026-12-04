@@ -57,7 +57,7 @@
 body.model-snapshot.change-list .snapshot-library:not(:has(> #content-main)) > #folder-sidebar { visibility: hidden; }
 /* The counts column sizes to its contents. Stream the complete toolbar as a
    single visual unit before exposing it; rows can still outline as they arrive. */
-body.model-snapshot.change-list .snapshot-library:not(:has(#changelist-form > .snapshot-library-toolbar-ready)) #changelist :is(#toolbar, .actions-top) {
+body.model-snapshot.change-list .snapshot-library:not(:has(#changelist-form > .snapshot-library-toolbar-ready)) :is(#changelist #toolbar, #changelist .actions-top, .snapshot-mobile-mode) {
   visibility: hidden;
 }
 /* Keep titles and tags in their final columns from their first paint. While
@@ -74,6 +74,13 @@ body.model-snapshot.change-list .snapshot-library:not(:has(> .snapshot-library-r
     pointer-events: none;
     background: inherit;
     box-shadow: inset 0 -1px var(--hairline-color, #e4e7ec);
+  }
+}
+@media (max-width: 767px) {
+  /* The filter pane arrives after the table in the HTML, but sits above it
+     in the mobile grid. Do not paint results or the footer in the wrong row. */
+  body.model-snapshot.change-list:not(.filters-collapsed) .snapshot-library:not(:has(> .snapshot-library-ready)) {
+    #changelist-form > :is(.results, .changelist-footer), #result_list tr::after { visibility: hidden; }
   }
 }
 .snapshot-library>#content-main{min-width:0;float:none;margin:0!important}

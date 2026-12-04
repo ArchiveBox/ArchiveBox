@@ -69,7 +69,11 @@ def test_server_binds_scoped_ipv6(initialized_archive, flags, numeric_scope):
                 assert len(reloaded_workers) == 1
                 assert reloaded_workers[0].environ()["ARCHIVEBOX_RUNSERVER_BIND_URL"] == f"http://[::1%{interface_index}]:{port}"
         else:
-            wait_for_log(initialized_archive / "logs/worker_uvicorn.log", "Uvicorn running on", timeout=30)
+            # The listener is bound by the manager before any worker finishes
+            # Django startup; a connected socket can still be sitting in its backlog.
+            worker_log = initialized_archive / "logs/worker_uvicorn.log"
+            startup = wait_for_log(worker_log, "Application startup complete.", timeout=30)
+            assert f"Uvicorn running on socket ('::1', {port}," in startup
         with requests.Session() as session:
             session.trust_env = False
             # The scope selects the listener's interface. A remote HTTP Host
