@@ -13,15 +13,18 @@ from archivebox.tests.test_original_domain_replay import saved_site  # noqa: F40
 pytestmark = pytest.mark.django_db(transaction=True)
 
 
-@pytest.mark.parametrize("format", ["html", "html_zip", "wacz"])
-def test_main_domain_export_options_validate_server_directory(admin_client, saved_site, format):
-    from archivebox.machine.models import Process
-
+def test_domains_use_shared_portable_export_links(admin_client, saved_site):
     page = admin_client.get("/admin/domains/", {"table": "1"}, HTTP_HOST=ADMIN_TEST_HOST)
     assert page.status_code == 200
-    assert page.content.count(f'<option value="{format}">'.encode()) == 1
-    # The shared per-domain menu offers the same portable formats as the sidebar.
-    assert (f'data-export-format="{format}"'.encode() in page.content) == (format in {"html_zip", "wacz"})
+    for format in ("html_zip", "wacz"):
+        assert f'data-export-format="{format}" role="menuitem"'.encode() in page.content
+        assert f'href="/admin/core/snapshot/export.{format}?'.encode() in page.content
+
+
+@pytest.mark.parametrize("format", ["html", "html_zip", "wacz"])
+def test_domain_export_rejects_relative_server_directory(admin_client, saved_site, format):
+    from archivebox.machine.models import Process
+
     response = admin_client.post(
         f"/admin/core/snapshot/export.{format}",
         {"directory": "relative/path"},
