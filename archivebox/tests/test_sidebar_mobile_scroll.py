@@ -44,7 +44,7 @@ def test_mobile_sidebar_scroll_and_paginate(live_server, admin_user, browser_run
             if toggle.get_attribute("aria-expanded") == "true":
                 toggle.click()
             expect(toggle).to_have_attribute("aria-expanded", "false")
-            nav.get_by_role("button", name="Choose sidebar view").click()
+            page.locator(".snapshot-mobile-mode").click()
             option = nav.get_by_role("menuitem", name=menu_name, exact=True)
             if mode == "domains":
                 option.press("Enter")
@@ -65,7 +65,8 @@ def test_mobile_sidebar_scroll_and_paginate(live_server, admin_user, browser_run
                 tree = nav.locator(".folder-tree")
                 toggle = nav.locator(".folder-mobile-toggle")
                 if toggle.get_attribute("aria-expanded") == "false":
-                    toggle.click()
+                    page.locator(".snapshot-mobile-mode").click()
+                    nav.get_by_role("menuitem", name=mode.title(), exact=True).click()
                 expect(toggle).to_have_attribute("aria-expanded", "true")
                 row_sel = ".folder-row" if mode == "folders" else ".library-entry"
                 rows = tree.locator(row_sel)

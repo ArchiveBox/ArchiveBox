@@ -784,10 +784,13 @@ body.model-snapshot.change-list .snapshot-library #changelist #changelist-form>.
     #changelist-form > .changelist-footer { grid-area: footer; min-width: 0; }
     #folder-sidebar {
       grid-area: sidebar;
-      max-height: min(50dvh, 420px);
+      max-height: max(25dvh, 124px);
       border-bottom: 3px solid #aeb6c2;
       min-height: 0;
     }
+    /* Keep the existing compact pane height, with enough room to see a nested
+       search result and its ancestors while the always-visible field is used. */
+    #folder-sidebar[data-mode=folders]:focus-within { max-height: max(25dvh, calc(88px + 3 * var(--library-row-height))); }
     #folder-sidebar.is-collapsed { height: 0; border: 0; overflow: visible; }
     #folder-sidebar.is-collapsed .folder-section-heading { height: 0; min-height: 0; padding: 0; visibility: hidden; }
     #library-mode-menu { visibility: visible; }
