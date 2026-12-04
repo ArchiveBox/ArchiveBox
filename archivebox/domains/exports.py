@@ -477,6 +477,20 @@ def export_snapshot_part(queryset, *, destination, format, max_bytes=None, progr
     rest = ids if format == "wacz" and remaining else ids[len(selected) :] if format == "html_zip" else []
     selection = {"part": part, "ids": selected, "remaining_ids": rest, "recordings": remaining}
     (destination / "selection.json").write_text(json.dumps(selection))
-    result.update(part=part, remaining=len(remaining) if format == "wacz" else len(rest))
+    # Use saved sizes for the estimate instead of walking the entire collection
+    # before offering cancellation. Whole recordings and rewritten ZIP assets
+    # can change how many parts fit; only completed downloads have exact sizes.
+    if format == "wacz":
+        remaining_bytes = sum(Path(path).stat().st_size for path in remaining)
+    else:
+        remaining_ids = set(rest)
+        remaining_bytes = sum(size or 0 for pk, size in queryset.values_list("pk", "output_size").iterator() if str(pk) in remaining_ids)
+    remaining_count = len(remaining) if format == "wacz" else len(rest)
+    result.update(
+        part=part,
+        max_bytes=max_bytes,
+        remaining=remaining_count,
+        remaining_parts=max(1, (remaining_bytes + max_bytes - 1) // max_bytes) if remaining_count else 0,
+    )
     report(result)
     return result

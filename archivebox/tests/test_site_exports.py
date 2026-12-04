@@ -854,6 +854,9 @@ def test_archive_parts_preserve_selection_and_finished_downloads(saved_site, tmp
         assert report["complete"] and report["part"] == number
         archive = destination / ("site.wacz" if format == "wacz" else "site.zip")
         assert archive.stat().st_size <= limit
+        assert report["bytes"] == archive.stat().st_size
+        assert report["max_bytes"] == limit
+        assert (report["remaining_parts"] > 0) == (report["remaining"] > 0)
         with zipfile.ZipFile(archive) as bundle:
             assert bundle.testzip() is None
             if format == "wacz":

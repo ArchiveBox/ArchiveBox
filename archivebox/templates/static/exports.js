@@ -1,5 +1,9 @@
 const archiveFormats = new Set(['html_zip', 'wacz', 'html', 'replay']);
 const labels = {html_zip: 'ZIP', wacz: 'WACZ', html: 'HTML', replay: 'ReplayWeb.page'};
+const formatSize = bytes => {
+  const unit = Math.min(3, Math.floor(Math.log2(Math.max(1, bytes)) / 10));
+  return `${Number((bytes / (1024 ** unit)).toFixed(1))} ${['B', 'KB', 'MB', 'GB'][unit]}`;
+};
 const style = document.createElement('link');
 style.rel = 'stylesheet';
 style.href = new URL('exports.css', import.meta.url).href;
@@ -155,7 +159,7 @@ export async function startSnapshotExport(url, {format, anchor, data = new FormD
         if (format === 'html_zip' || format === 'wacz') {
           const download = document.createElement('a');
           download.href = job.download_url;
-          download.textContent = result.part ? `Download part ${result.part}` : 'Download again';
+          download.textContent = `${result.part ? `Download Part ${result.part}` : 'Download again'} (${formatSize(result.bytes)})`;
           download.setAttribute('download', '');
           download.dataset.exportDownload = '';
           downloads.hidden = false;
@@ -170,10 +174,10 @@ export async function startSnapshotExport(url, {format, anchor, data = new FormD
           detail.textContent += ` · ${result.remaining} ${format === 'wacz' ? 'recordings' : 'pages'} remaining`;
           const next = document.createElement('button');
           next.type = 'button';
-          next.textContent = 'Export next part';
+          next.textContent = `Export next part (${formatSize(result.max_bytes)} max)`;
           const cancel = document.createElement('button');
           cancel.type = 'button';
-          cancel.textContent = 'Cancel remaining';
+          cancel.textContent = `Cancel remaining (~${result.remaining_parts} ${result.remaining_parts === 1 ? 'part' : 'parts'})`;
           const actions = document.createElement('div');
           actions.className = 'export-notification-actions';
           actions.append(next, cancel);

@@ -1,4 +1,4 @@
-#export-notifications{position:fixed;right:20px;bottom:20px;z-index:10000;width:min(460px,calc(100vw - 40px));max-height:50vh;overflow:auto;list-style:none;padding:0;margin:0;display:flex;flex-direction:column;gap:12px}
+#export-notifications{position:fixed;right:20px;bottom:20px;z-index:10000;width:min(560px,calc(100vw - 40px));max-height:50vh;overflow:auto;list-style:none;padding:0;margin:0;display:flex;flex-direction:column;gap:12px}
 #export-notifications .snapshot-export-status{position:relative;display:flex;align-items:center;flex-wrap:wrap;gap:10px 12px;margin:0;padding:20px 44px 20px 20px;border:1px solid var(--hairline-color,#d8dde5);border-left:4px solid var(--primary,#82334f);border-radius:10px;background:var(--body-bg,#fff);color:var(--body-fg,#334155);box-shadow:0 8px 28px #0003;font:14px/1.5 var(--font-family-primary,"Open Sans",Arial,sans-serif);box-sizing:border-box}
 #export-notifications .export-notification-title{flex:1;min-width:0;font-size:16px;font-weight:600;overflow-wrap:anywhere}
 #export-notifications .export-notification-detail{flex-basis:100%;margin:0;color:inherit}
@@ -15,4 +15,4 @@
 #export-notifications [hidden]{display:none}#export-notifications code{flex-basis:100%;overflow-wrap:anywhere;min-width:0;font-size:11px}#export-notifications :focus-visible{outline:2px solid currentColor;outline-offset:2px}
 @media(max-width:600px){#export-notifications{right:12px;bottom:max(12px,env(safe-area-inset-bottom));width:calc(100vw - 24px)}}
 
-#export-notifications .export-notification-actions{display:flex;gap:12px;flex-basis:100%}
+#export-notifications .export-notification-actions{display:flex;flex-wrap:wrap;gap:12px;flex-basis:100%}
