@@ -206,12 +206,9 @@ def test_streamed_search_rows_drag_checked_snapshots(live_server, browser_runtim
         page.get_by_role("button", name="Log in", exact=True).click()
         original_form = page.locator("#changelist-form").element_handle()
         page.locator('#changelist-search [role="combobox"]').fill("meta:Streamed")
-        with page.expect_response(
-            lambda response: (
-                "/admin/core/snapshot/?" in response.url and response.request.headers.get("x-requested-with") == "XMLHttpRequest"
-            ),
-        ):
+        with page.expect_response(lambda response: urlsplit(response.url).path == "/admin/core/snapshot/search-stream/") as search_response:
             page.locator('#changelist-search [role="combobox"]').press("Enter")
+        assert search_response.value.ok
         page.wait_for_function("oldForm => !oldForm.isConnected", arg=original_form)
         expect(page.locator("#result_list tbody tr")).to_have_count(3)
         source = page.locator("#result_list tbody tr").filter(has_text="Streamed capture 0")

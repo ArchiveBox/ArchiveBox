@@ -141,7 +141,7 @@ function setupActionSummary() {
     const formatter = new Intl.NumberFormat()
     const selectAllParam = '_archivebox_select_all'
     const mobileButton = summary.querySelector('.snapshot-count-toggle')
-    const mobileMenu = summary.querySelector('#snapshot-count-menu')
+    const mobileMenu = mobileButton?.popoverTargetElement
     const compactCount = function(count) {
         if (count < 1000) return String(count)
         if (count < 10000) return `${Math.ceil(count / 100) / 10}k`
@@ -242,7 +242,7 @@ function setupActionSummary() {
         if (totalCount) {
             totalCount.hidden = false
         }
-        if (mobileButton) {
+        if (mobileMenu) {
             // Cached totals and streaming lower bounds are presentation only.
             // select_across remains Django's authority for selecting unseen rows.
             const matches = Number(summary.dataset.displayCount || summary.dataset.resultCount || 0)
