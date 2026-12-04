@@ -30,7 +30,7 @@ SIDEBAR_PAGE_SIZE = 100
 DOMAIN_SIDEBAR_PAGE_SIZE = 50
 INITIAL_FOLDER_PAGE_SIZE = 50
 SIDEBAR_SORTS = {"count", "name", "newest", "size"}
-SORTABLE_SIDEBARS = {"tags", "domains", "importers"}
+SORTABLE_SIDEBARS = {"tags", "domains", "importers", "personas", "scheduled-crawls"}
 
 SIDEBAR_SCOPES = {"folders": "folder", "tags": "tag", "domains": "domain"}
 

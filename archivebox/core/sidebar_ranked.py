@@ -1,12 +1,15 @@
 """Short-lived, visibility-scoped counts for Library sidebar ordering."""
 
+from datetime import datetime, timezone
 from heapq import nsmallest
 from hashlib import sha256
 from types import SimpleNamespace
 
 from django.core.cache import caches
 from django.db import connections
-from django.db.models import Count, Exists, Max, Sum
+from django.db.models import BigIntegerField, Case, Count, DateTimeField, Exists, Max, OuterRef, Q, Subquery, Sum, Value, When
+from django.db.models.functions import Coalesce
+from archivebox.uuid_compat import compact_uuid
 
 from archivebox.core.domain_grouping import domain_search_term, group_domain_key
 from archivebox.core.tag_util import SnapshotTag, _tag_snapshot_memberships
@@ -94,3 +97,83 @@ def ranked_domains_page(snapshots, term, *, public, sort, cursor, limit):
         order = lambda row: (_sort_value(sort, row[3]), row[0].casefold(), row[1])  # noqa: E731
     rows, next_key = _rank(entries, order, cursor, limit)
     return {name: (scope, key) for name, scope, key, _ in rows}, next_key
+
+
+def annotate_snapshot_metric(objects, scope, sort):
+    from archivebox.core.models import Snapshot
+    from archivebox.crawls.models import Crawl
+    from archivebox.importers.models import ImporterRun
+
+    empty = datetime(1, 1, 1, tzinfo=timezone.utc) if sort == "newest" else 0
+    field = DateTimeField() if sort == "newest" else BigIntegerField()
+    if scope == "persona":
+
+        def collect():
+            # Older collections lack a persona_id index. Read the crawl mapping
+            # once, not once per persona, and reuse the existing sidebar cache.
+            # Group by the indexed crawl_id before joining in Python so large
+            # crawl configs/seed lists are not reread for every snapshot either.
+            personas = dict(Crawl.objects.using(objects.db).order_by().values_list("pk", "persona_id"))
+            totals = {}
+            metrics = (
+                Snapshot.objects.using(objects.db)
+                .order_by()
+                .values("crawl_id")
+                .annotate(
+                    count=Count("*"),
+                    size=Sum("output_size"),
+                    newest=Max("created_at"),
+                )
+            )
+            for row in metrics.iterator(chunk_size=1000):
+                if persona := personas.get(row["crawl_id"]):
+                    total = totals.setdefault(persona, {"count": 0, "size": 0, "newest": None})
+                    total["count"] += row["count"]
+                    total["size"] += row["size"] or 0
+                    total["newest"] = max(filter(None, (total["newest"], row["newest"])), default=None)
+            return totals
+
+        totals = _totals(("personas",), objects.db, collect)
+        return objects.annotate(
+            sort_metric=Case(
+                *(When(pk=pk, then=Value(metrics[sort])) for pk, metrics in totals.items()),
+                default=Value(empty),
+                output_field=field,
+            ),
+        )
+
+    # Match the snapshot list's importer provenance. A crawl may have multiple
+    # runs, so use a semijoin before counting captures or summing their bytes.
+    if scope == "importer":
+        crawls = ImporterRun.objects.filter(source_id=OuterRef(OuterRef("pk")), action=ImporterRun.Action.IMPORT).values("crawl_id")
+        snapshots = Snapshot.objects.using(objects.db).filter(crawl_id__in=crawls)
+    else:
+        relation = {"crawl_schedule": "crawl__schedule_id", "crawl": "crawl_id"}[scope]
+        snapshots = Snapshot.objects.using(objects.db).filter(**{relation: OuterRef("pk")})
+    # COUNT(*) can use the existing crawl_id covering index. Counting UUIDs
+    # instead forces SQLite to fetch every potentially large snapshot row.
+    metric = {"count": Count("*"), "size": Sum("output_size"), "newest": Max("created_at")}[sort]
+    totals = snapshots.order_by().annotate(group=Value(1)).values("group").annotate(metric=metric)
+    return objects.annotate(sort_metric=Coalesce(Subquery(totals.values("metric")), Value(empty), output_field=field))
+
+
+def sidebar_cursor_filter(order, cursor):
+    """Seek after a stable metric/name/ID tuple without OFFSET scans."""
+    if not isinstance(cursor, list) or len(cursor) != len(order):
+        raise ValueError("Invalid sidebar cursor")
+    after, equal = Q(pk__in=[]), Q()
+    for column, value in zip(order, cursor, strict=True):
+        field = column.lstrip("-")
+        value = compact_uuid(value) if field == "pk" else value
+        after |= equal & Q(**{field + ("__lt" if column.startswith("-") else "__gt"): value})
+        equal &= Q(**{field: value})
+    return after
+
+
+def sidebar_cursor_key(row, order):
+    key = []
+    for column in order:
+        field = column.lstrip("-")
+        value = row[field] if isinstance(row, dict) else getattr(row, field)
+        key.append(value.isoformat() if isinstance(value, datetime) else str(value) if field == "pk" else value)
+    return key

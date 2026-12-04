@@ -169,4 +169,6 @@ def test_schedule_sidebar_query_is_bounded_with_many_roots_and_runs(admin_user):
     assert root_cursor and run_cursor and len(roots) == len(runs) == len(next_runs) == 20
     assert not ({row["id"] for row in runs} & {row["id"] for row in next_runs})
     assert len(captured) == 3
-    assert all("COUNT(" not in item["sql"].upper() and "LIMIT 21" in item["sql"].upper() for item in captured)
+    # Counts now determine ordering; pagination must still fetch one bounded
+    # page per query instead of counting or loading the entire result in Python.
+    assert all("LIMIT 21" in item["sql"].upper() and "OFFSET" not in item["sql"].upper() for item in captured)

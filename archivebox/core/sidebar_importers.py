@@ -3,10 +3,11 @@
 from collections import defaultdict
 from datetime import datetime, timezone
 
-from django.db.models import BigIntegerField, Case, Count, DateTimeField, IntegerField, Max, OuterRef, Q, Subquery, Sum, Value, When
-from django.db.models.functions import Coalesce, Lower
+from django.db.models import Case, IntegerField, Max, Q, Sum, Value, When
+from django.db.models.functions import Lower
 from django.urls import NoReverseMatch, reverse
 
+from archivebox.core.sidebar_ranked import annotate_snapshot_metric, sidebar_cursor_filter, sidebar_cursor_key
 from archivebox.importers.catalog import get_importer_providers, get_importers
 from archivebox.importers.models import ImporterSource
 from archivebox.plugins.discovery import USER_PLUGINS_DIR, get_plugin_catalog
@@ -145,25 +146,11 @@ def _source_row(pk, name, definition, parent):
     }
 
 
-def _source_metrics(sources, sort):
-    from archivebox.core.models import Snapshot
-    from archivebox.importers.models import ImporterRun
-
-    # Match the snapshot list's importer provenance. A crawl may have multiple
-    # runs, so use a semijoin before counting captures or summing their bytes.
-    crawls = ImporterRun.objects.filter(source_id=OuterRef(OuterRef("pk")), action=ImporterRun.Action.IMPORT).values("crawl_id")
-    metric = {"count": Count("pk"), "size": Sum("output_size"), "newest": Max("created_at")}[sort]
-    totals = Snapshot.objects.filter(crawl_id__in=crawls).order_by().annotate(group=Value(1)).values("group").annotate(metric=metric)
-    empty = datetime(1, 1, 1, tzinfo=timezone.utc) if sort == "newest" else 0
-    field = DateTimeField() if sort == "newest" else BigIntegerField()
-    return sources.annotate(sort_metric=Coalesce(Subquery(totals.values("metric")), Value(empty), output_field=field))
-
-
 def _source_page(sources, cursor, limit, *, families=(), sort="name"):
     sources = sources.annotate(sort_name=Lower("name"))
     order = ("sort_name", "pk")
     if sort != "name":
-        sources = _source_metrics(sources, sort)
+        sources = annotate_snapshot_metric(sources, "importer", sort)
         order = ("-sort_metric", *order)
     if families:
         # Search pages must introduce families in the same order as the root,
@@ -176,25 +163,12 @@ def _source_page(sources, cursor, limit, *, families=(), sort="name"):
         )
         order = ("sort_family", *order)
     if cursor:
-        if len(cursor) != len(order):
-            raise ValueError("Invalid importer source cursor")
-        after, equal = Q(pk__in=[]), Q()
-        for column, value in zip(order, cursor, strict=True):
-            field = column.lstrip("-")
-            value = compact_uuid(value) if field == "pk" else value
-            after |= equal & Q(**{field + ("__lt" if column.startswith("-") else "__gt"): value})
-            equal &= Q(**{field: value})
-        sources = sources.filter(after)
-    values = list(
-        sources.order_by(*order).values_list("pk", "name", "plugin", "feed", *(column.lstrip("-") for column in order[:-1]))[: limit + 1],
-    )
+        sources = sources.filter(sidebar_cursor_filter(order, cursor))
+    fields = ("pk", "name", "plugin", "feed")
+    values = list(sources.order_by(*order).values(*fields, *(column.lstrip("-") for column in order[:-1]))[: limit + 1])
     rows = values[:limit]
-    next_key = (
-        [*(value.isoformat() if isinstance(value, datetime) else value for value in rows[-1][4:]), str(compact_uuid(rows[-1][0]))]
-        if len(values) > limit
-        else None
-    )
-    return [row[:4] for row in rows], next_key
+    next_key = sidebar_cursor_key(rows[-1], order) if len(values) > limit else None
+    return [tuple(row[field] for field in fields) for row in rows], next_key
 
 
 def _selected_source(request, importer_id):
@@ -223,7 +197,7 @@ def importer_entries_page(request, *, term, parent, cursor, limit):
         aggregate = Max("sort_metric") if sort == "newest" else Sum("sort_metric")
         totals = {
             (row["plugin"], row["feed"]): row["metric"]
-            for row in _source_metrics(sources, sort).order_by().values("plugin", "feed").annotate(metric=aggregate)
+            for row in annotate_snapshot_metric(sources, "importer", sort).order_by().values("plugin", "feed").annotate(metric=aggregate)
         }
         empty = datetime(1, 1, 1, tzinfo=timezone.utc) if sort == "newest" else 0
 

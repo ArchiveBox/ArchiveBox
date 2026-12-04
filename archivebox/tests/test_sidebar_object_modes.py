@@ -108,6 +108,17 @@ def test_snapshot_object_sidebar_modes_in_browser(live_server, admin_user, brows
         def row(pk):
             return sidebar.locator(f'.library-object-row[data-folder-id="{pk}"]')
 
+        def sort_by(label, value):
+            sidebar.locator(".library-sort-toggle").click()
+            menu = sidebar.locator("#library-sort-menu")
+            expect(menu.get_by_role("menuitemradio")).to_have_count(4)
+            menu.get_by_role("menuitemradio", name=label, exact=True).click()
+            if value == "count":
+                assert "sidebar_sort" not in parse_qs(urlsplit(page.url).query)
+            else:
+                expect(page).to_have_url(re.compile(r"sidebar_sort=" + value))
+            assert parse_qs(urlsplit(page.url).query)["q"] == [search]
+
         def action_menu(entry):
             entry.hover()
             entry.get_by_role("button", name="Actions for", exact=False).click()
@@ -143,6 +154,8 @@ def test_snapshot_object_sidebar_modes_in_browser(live_server, admin_user, brows
             page.goto(previous)
 
         choose("Personas", "personas")
+        sort_by("Total size", "size")
+        sort_by("Most snapshots", "count")
         add_persona = sidebar.get_by_role("link", name="Add Persona", exact=True)
         expect(add_persona).to_have_attribute("href", reverse("admin:personas_persona_add"))
         sidebar.get_by_role("button", name="Find a persona").click()
@@ -201,6 +214,8 @@ def test_snapshot_object_sidebar_modes_in_browser(live_server, admin_user, brows
         page.goto(origin + view)
 
         choose("Scheduled Crawls", "scheduled-crawls")
+        sort_by("Newest snapshot first", "newest")
+        sort_by("Most snapshots", "count")
         expect(sidebar.get_by_role("link", name="New Scheduled Crawl", exact=True)).to_have_attribute(
             "href",
             reverse("admin:crawls_crawlschedule_add"),
@@ -215,14 +230,15 @@ def test_snapshot_object_sidebar_modes_in_browser(live_server, admin_user, brows
         if toggle.get_attribute("aria-expanded") == "false":
             toggle.click()
         expect(row(later_runs[-1].pk)).to_be_visible()
-        expect(row(first_run.pk)).to_have_count(0)
+        expect(row(first_run.pk)).to_be_visible()
+        expect(row(later_runs[0].pk)).to_have_count(0)
         more = sidebar.locator(f'.library-child-more[data-parent="{schedule.pk}"]')
         with page.expect_response(
             lambda response: "cursor" in (params := parse_qs(urlsplit(response.url).query)) and params.get("parent") == [str(schedule.pk)],
         ) as next_page:
             more.scroll_into_view_if_needed()
         assert next_page.value.ok
-        expect(row(first_run.pk)).to_be_visible()
+        expect(row(later_runs[0].pk)).to_be_visible()
         page.goto(origin + view)
         choose("Scheduled Crawls", "scheduled-crawls")
         select(row(schedule.pk), "crawl_schedule", schedule.pk, [first_run_snapshot, related_snapshot])

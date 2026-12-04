@@ -25,7 +25,7 @@ def _create_personas(owner, *names):
 
 def test_persona_sidebar_queries_one_bounded_page_per_cursor(rf, admin_user):
     personas = _create_personas(admin_user, *(f"Research {number:02d}" for number in range(5)))
-    request = rf.get("/")
+    request = rf.get("/", {"sidebar_sort": "name"})
     request.user = admin_user
     with CaptureQueriesContext(connection) as queries:
         entries, cursor = _personas_page(request, term="research")
@@ -37,6 +37,24 @@ def test_persona_sidebar_queries_one_bounded_page_per_cursor(rf, admin_user):
     assert end is None
     assert entries[0]["actions"] == [{"label": "Edit", "url": reverse("admin:personas_persona_change", args=[personas[0].pk])}]
     assert persona_add_actions(request) == [{"label": "Add Persona", "url": reverse("admin:personas_persona_add")}]
+
+
+@pytest.mark.django_db(transaction=True)
+def test_persona_sidebar_reuses_metrics_across_sorts(rf, admin_user):
+    from archivebox.core.models import Snapshot
+    from archivebox.crawls.models import Crawl
+
+    (persona,) = _create_personas(admin_user, "Research")
+    crawl = Crawl.objects.create(created_by=admin_user, persona=persona, urls="https://news.ycombinator.com/")
+    Snapshot.objects.create(crawl=crawl, url=crawl.urls, output_size=1024)
+    for sort, query_count in [("count", 3), ("size", 1), ("newest", 1)]:
+        request = rf.get("/", {"sidebar_sort": sort})
+        request.user = admin_user
+        with CaptureQueriesContext(connection) as queries:
+            entries, _ = _personas_page(request)
+        assert entries[0]["id"] == str(persona.pk)
+        assert len(queries) == query_count
+        assert all('"config"' not in query["sql"] and '"urls"' not in query["sql"] for query in queries)
 
 
 def test_persona_sidebar_pins_off_page_selection_without_duplicates(rf, admin_user):

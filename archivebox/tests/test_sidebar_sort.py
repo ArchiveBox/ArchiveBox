@@ -73,3 +73,65 @@ def test_sidebar_order_stays_scoped_and_consistent_across_pages(admin_client, ad
     assert loaded.status_code == 200
     assert loaded.context["sidebar_sort"] == "newest"
     assert "sidebar_sort" not in str(loaded.context["sidebar_export_urls"])
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("mode", ["personas", "scheduled-crawls"])
+def test_object_sidebar_sorts_snapshot_metrics_and_child_pages(rf, admin_user, mode):
+    from archivebox.core.sidebar_personas import persona_entries_page
+    from archivebox.core.sidebar_schedules import schedule_entries_page
+    from archivebox.personas.models import Persona
+    from archivebox.crawls.models import CrawlSchedule
+
+    page = persona_entries_page if mode == "personas" else schedule_entries_page
+    origins = []
+    start = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    for index, (name, count, size) in enumerate([("Zulu", 3, 10), ("Alpha", 1, 200), ("Empty", 0, 0)]):
+        crawl = Crawl.objects.create(created_by=admin_user, urls=f"https://{name.lower()}.org/", created_at=start + timedelta(days=index))
+        if mode == "personas":
+            origin = Persona.objects.create(name=name, created_by=admin_user)
+            crawl.persona = origin
+            crawl.save(update_fields=["persona"])
+        else:
+            origin = CrawlSchedule.objects.create(
+                created_by=admin_user,
+                template=crawl,
+                label=name,
+                schedule="@daily",
+                created_at=start + timedelta(days=index),
+            )
+        origins.append(origin)
+        for number in range(count):
+            Snapshot.objects.create(
+                crawl=crawl,
+                url=f"https://{name.lower()}.org/{number}",
+                output_size=size,
+                created_at=start + timedelta(days=index),
+            )
+    for sort, expected in [("count", [0, 1, 2]), ("size", [1, 0, 2]), ("newest", [1, 0, 2]), ("name", [1, 2, 0])]:
+        request = rf.get("/", {} if sort == "count" else {"sidebar_sort": sort})
+        request.user = admin_user
+        cursor, entries = None, []
+        while True:
+            rows, cursor = page(request, term="", parent="", cursor=cursor, limit=1)
+            entries.extend(rows)
+            if cursor is None:
+                break
+        assert [row["id"] for row in entries if row["id"] in {str(origin.pk) for origin in origins}] == [
+            str(origins[index].pk) for index in expected
+        ]
+        if mode == "scheduled-crawls":
+            parent = origins[0]
+            run = Crawl.objects.create(created_by=admin_user, schedule=parent, urls="https://news.ycombinator.com/")
+            Snapshot.objects.create(
+                crawl=run,
+                url=f"https://news.ycombinator.com/{sort}",
+                output_size=1000,
+                created_at=start + timedelta(days=10),
+            )
+            children, cursor = page(request, term="", parent=str(parent.pk), cursor=None, limit=1)
+            if sort in {"size", "newest"}:
+                assert children[0]["id"] == str(run.pk)
+            assert cursor is not None
+            # Remove this run's metric contribution before testing the next root order.
+            run.delete()

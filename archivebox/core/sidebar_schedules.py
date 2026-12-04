@@ -6,8 +6,9 @@ from django.db.models import Exists, F, OuterRef, Q
 from django.db.models.functions import Substr
 from django.urls import reverse
 from django.utils import timezone
-from django.utils.dateparse import parse_datetime
 
+from archivebox.core.sidebar import _sidebar_sort
+from archivebox.core.sidebar_ranked import _rank, annotate_snapshot_metric, sidebar_cursor_filter, sidebar_cursor_key
 from archivebox.crawls.models import Crawl, CrawlSchedule
 from archivebox.crawls.schedule_util import SCHEDULE_ALIASES, normalize_schedule
 from archivebox.uuid_compat import compact_uuid
@@ -47,16 +48,6 @@ def _schedule_name(row):
     label = ",".join(hostnames) or f"Scheduled Crawl {str(row['pk'])[-8:]}"
     frequency = FREQUENCIES.get(normalize_schedule(row["schedule"]), row["schedule"])
     return f"{label} ({frequency.lower()})"
-
-
-def _cursor_filter(cursor):
-    if len(cursor) != 2 or not all(isinstance(value, str) for value in cursor):
-        raise ValueError("Invalid scheduled crawl cursor")
-    timestamp = parse_datetime(cursor[0])
-    pk = compact_uuid(cursor[1])
-    if timestamp is None or timezone.is_naive(timestamp):
-        raise ValueError("Invalid scheduled crawl cursor")
-    return Q(created_at__lt=timestamp) | Q(created_at=timestamp, pk__lt=pk)
 
 
 def _selection(request, parent):
@@ -100,8 +91,13 @@ def schedule_entries_page(request, *, term, parent, cursor, limit):
             if alias:
                 match |= Q(schedule=alias)
             rows = rows.filter(match)
+    sort = _sidebar_sort(request)
+    order = ("created_at", "pk") if sort == "name" else ("-sort_metric", "-created_at", "-pk")
+    if sort != "name":
+        rows = annotate_snapshot_metric(rows, scope, sort)
     if cursor is not None:
-        rows = rows.filter(_cursor_filter(cursor))
+        if sort != "name" or parent:
+            rows = rows.filter(sidebar_cursor_filter(order, cursor))
         if selected:
             # The selected entry was already revealed on the first page.
             rows = rows.exclude(pk=selected)
@@ -109,12 +105,20 @@ def schedule_entries_page(request, *, term, parent, cursor, limit):
     model_name = "crawl" if parent else "crawlschedule"
     action = "Edit" if user.has_perm(f"crawls.change_{model_name}") else "View"
     can_delete = user.has_perm(f"crawls.delete_{model_name}")
-    page = list(rows.order_by("-created_at", "-pk")[: limit + 1])
-    next_key = None
-    if len(page) > limit:
-        last = page[limit - 1]
-        next_key = [last["created_at"].isoformat(), str(last["pk"])]
-    page = page[:limit]
+    if sort == "name" and not parent:
+        # Schedule names come from Crawl's seed parser, including JSONL and
+        # comments. Reuse it instead of sorting a different SQL approximation.
+        # Only schedule metadata is streamed; no snapshots or archive files.
+        page, next_key = _rank(
+            rows.order_by().iterator(chunk_size=1000),
+            lambda row: (_schedule_name(row).casefold(), str(row["pk"])),
+            cursor,
+            limit,
+        )
+    else:
+        page = list(rows.order_by(*order)[: limit + 1])
+        next_key = sidebar_cursor_key(page[limit - 1], order) if len(page) > limit else None
+        page = page[:limit]
     if selected and cursor is None and all(row["pk"] != selected for row in page):
         # Keep one explicit selection reachable without loading its earlier pages.
         if selected_row := rows.filter(pk=selected).first():
