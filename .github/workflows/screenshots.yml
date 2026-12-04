@@ -255,6 +255,9 @@ jobs:
           case "$PUBLIC_RECIPE" in
             cad|boards|documents|parsers|archiveimport|web) export OPENDATALOADER_ENABLED=True ;;
           esac
+          # Chromium can also inherit the system proxy from HTTPS_PROXY;
+          # keep browser state live while dependency installers use the cache.
+          export CHROME_ARGS_EXTRA="$(jq -c '. + ["--no-proxy-server"]' <<<"${CHROME_ARGS_EXTRA:-[]}")"
           xvfb-run -a bin/collect_ui_screenshots.sh
         env:
           PUBLIC_RECIPE: ${{ matrix.lane }}
@@ -550,6 +553,7 @@ jobs:
           OPENCODE_ENABLED: 'True'
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           TWOCAPTCHA_ENABLED: 'False'
           TWOCAPTCHA_API_KEY: ${{ secrets.TWOCAPTCHA_API_KEY }}
           UI_SCREENSHOT_AI_MODEL: openai/gpt-5.4-mini

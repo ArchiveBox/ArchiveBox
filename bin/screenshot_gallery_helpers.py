@@ -1105,9 +1105,11 @@ def plugin_screenshot_plan() -> dict:
                     example["plugins"].append(plugin)
         # Options shown in the configuration UI do not require actually
         # enabling their extractors. An app-only recipe (e.g. a server
-        # route), however, must retain its collection-level enable.
+        # route), however, must retain its collection-level enable. Explicit
+        # recipe enable flags also stay scoped: the CAPTCHA demo must not
+        # override a collection's disabled solver for unrelated pages.
         if (
-            enable_schema.get("default") is False
+            (enable_schema.get("default") is False or enabled_key in recipe.get("config_overrides", {}))
             and plugin in enabled_plugins
             and (recipe.get("url") or recipe.get("importer") or f"Snapshot View ({plugin})" in required[first_view:])
         ):
