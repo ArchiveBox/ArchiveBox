@@ -85,7 +85,7 @@ jobs:
           - lane: web
             plugins: forumdl,gallerydl,microsoft365,nextcloud,wetransfer
           - lane: browser-automation
-            plugins: playwright,puppeteer
+            plugins: playwright,puppeteer,ublock,infiniscroll,modalcloser,istilldontcareaboutcookies,twocaptcha
           - lane: iwork
             plugins: iwork
     steps:
@@ -204,6 +204,10 @@ jobs:
           xvfb-run -a bin/collect_ui_screenshots.sh
         env:
           PUBLIC_RECIPE: ${{ matrix.lane }}
+          # Only the CAPTCHA demo opts in to solving; other captures retain
+          # their normal behavior without spending the solver balance.
+          TWOCAPTCHA_ENABLED: 'False'
+          TWOCAPTCHA_API_KEY: ${{ matrix.lane == 'browser-automation' && secrets.TWOCAPTCHA_API_KEY || '' }}
           BASE_URL: http://archivebox.localhost:5797
           CHROME_HEADLESS: 'false'
           ARCHIVEDOTORG_ENABLED: 'False'
@@ -466,6 +470,9 @@ jobs:
           # configure command, must inherit this Machine-only dependency flag.
           OPENCODE_ENABLED: 'True'
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          TWOCAPTCHA_ENABLED: 'False'
+          TWOCAPTCHA_API_KEY: ${{ secrets.TWOCAPTCHA_API_KEY }}
           UI_SCREENSHOT_AI_MODEL: openai/gpt-5.4-mini
           BASE_URL: http://archivebox.localhost:5797
           AUTH_STORAGE_FILE: ${{ runner.temp }}/provider-auth.json

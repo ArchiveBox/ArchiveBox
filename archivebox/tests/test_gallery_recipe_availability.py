@@ -6,6 +6,19 @@ import pytest
 from archivebox.core.models import ArchiveResult, Snapshot
 
 
+def test_gallery_recipe_settings_reach_the_running_supervisor():
+    helper = Path(__file__).resolve().parents[2] / "bin/screenshot_gallery_helpers.py"
+    spec = importlib.util.spec_from_file_location("screenshot_gallery_helpers", helper)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+
+    plan = module.plugin_screenshot_plan()
+    config, persona_overrides = module.capture_settings(plan, ["puppeteer"])
+    assert config["PUPPETEER_SCRIPT"]
+    assert persona_overrides["PUPPETEER_SCRIPT"] == config["PUPPETEER_SCRIPT"]
+    assert persona_overrides["PUPPETEER_TIMEOUT"] == config["PUPPETEER_TIMEOUT"]
+
+
 @pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize(
     ("snapshot_status", "owner_status", "expected"),

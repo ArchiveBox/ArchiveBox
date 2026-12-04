@@ -1172,7 +1172,10 @@ def capture_settings(plan, plugin_names):
             if key in config and config[key] != value:
                 raise ValueError(f"Conflicting screenshot config for {key}")
             config[key] = value
-    overrides = {key: config.get(key, True) for plugin in owners if (key := plan["capture_opt_ins"].get(plugin))}
+    # The gallery's supervisor is already running, so the add command's
+    # environment alone cannot deliver page actions or capture waits to it.
+    # Scope the whole recipe to its persona, restoring it after the capture.
+    overrides = {**config, **{key: config.get(key, True) for plugin in owners if (key := plan["capture_opt_ins"].get(plugin))}}
     return config, overrides
 
 
