@@ -754,7 +754,7 @@ async function prepareLibrary(page, adminBaseUrl, crawlId, librarySource) {
   if (!message.includes(`Moved ${rows.length} snapshot(s)`)) throw new Error('Dragging the checked captures did not save their folder.');
   const result = {name: 'Nested snapshot folders', url: `${adminBaseUrl}/admin/core/snapshot/?folder=${parent}`, path: `/admin/core/snapshot/?folder=${parent}`, source: 'archivebox/core/admin_snapshots.py', addUrl: `${adminBaseUrl}/add/?${new URLSearchParams({folder: child, url: homepage})}`};
   await page.goto(result.url, {waitUntil: 'domcontentloaded'});
-  await page.click('.library-mode-toggle');
+  await page.locator('#folder-sidebar button[popovertarget="library-mode-menu"]').click();
   await page.waitForSelector('#library-mode-menu:popover-open');
   const domains = await page.$eval('#library-mode-menu a[data-sidebar-mode-link="domains"]', node => ({
     label: node.textContent.trim(),
@@ -784,7 +784,17 @@ async function prepareLibrary(page, adminBaseUrl, crawlId, librarySource) {
     await page.waitForSelector(`.folder-mobile-toggle[aria-expanded="${!stacked}"]`);
     if (stacked) {
       if (await page.$eval('.folder-current', node => node.textContent.trim()) !== title) throw new Error('The compact folder bar lost the selected folder.');
-      await page.click('.folder-mobile-toggle');
+      if (width < 768) {
+        // Phones reopen the sidebar by choosing a view from the toolbar.
+        await page.locator('.snapshot-mobile-mode').click();
+        await page.waitForSelector('#library-mode-menu:popover-open');
+        await Promise.all([
+          page.waitForNavigation({waitUntil: 'domcontentloaded'}),
+          page.locator('#library-mode-menu [data-sidebar-mode-link="folders"]').click(),
+        ]);
+      } else {
+        await page.locator('.folder-mobile-toggle').click();
+      }
       await page.waitForSelector('.folder-mobile-toggle[aria-expanded="true"]');
     }
     const layout = await page.evaluate(() => {
@@ -798,7 +808,8 @@ async function prepareLibrary(page, adminBaseUrl, crawlId, librarySource) {
     if (layout.overflow || Math.abs(layout.left) > 1 || !fits) {
       throw new Error(`Folder layout at ${width}x${height}: ${JSON.stringify(layout)}`);
     }
-    if (stacked) await page.click('.folder-mobile-toggle');
+    if (width < 768) await page.goto(result.url, {waitUntil: 'domcontentloaded'});
+    else if (stacked) await page.click('.folder-mobile-toggle');
   }
   await page.setViewport(viewport);
   await page.goto(result.addUrl, {waitUntil: 'domcontentloaded'});
