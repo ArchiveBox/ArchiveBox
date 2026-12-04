@@ -1,5 +1,15 @@
-#export-notifications{position:fixed;right:16px;bottom:16px;z-index:10000;width:min(380px,calc(100vw - 32px));max-height:50vh;overflow:auto;list-style:none;padding:0;margin:0;display:flex;flex-direction:column;gap:8px}
-#export-notifications .snapshot-export-status{position:relative;display:flex;align-items:center;flex-wrap:wrap;gap:8px 12px;margin:0;padding:12px 40px 12px 14px;border:1px solid var(--hairline-color,#d8dde5);border-radius:8px;background:var(--body-bg,#fff);color:var(--body-fg,#334155);box-shadow:0 4px 18px #0002;font:13px/1.5 var(--font-family-primary)}
+#export-notifications{position:fixed;right:20px;bottom:20px;z-index:10000;width:min(460px,calc(100vw - 40px));max-height:50vh;overflow:auto;list-style:none;padding:0;margin:0;display:flex;flex-direction:column;gap:12px}
+#export-notifications .snapshot-export-status{position:relative;display:flex;align-items:center;flex-wrap:wrap;gap:10px 12px;margin:0;padding:20px 44px 20px 20px;border:1px solid var(--hairline-color,#d8dde5);border-left:4px solid var(--primary,#82334f);border-radius:10px;background:var(--body-bg,#fff);color:var(--body-fg,#334155);box-shadow:0 8px 28px #0003;font:14px/1.5 var(--font-family-primary);box-sizing:border-box}
+#export-notifications .export-notification-title{flex:1;min-width:0;font-size:16px;font-weight:600;overflow-wrap:anywhere}
+#export-notifications .export-notification-detail{flex-basis:100%;margin:0;color:inherit}
+#export-notifications progress{display:block;flex-basis:100%;width:100%;height:10px;border:0;border-radius:5px;overflow:hidden;appearance:none;background:var(--darkened-bg,#e8e8e8);accent-color:var(--primary,#82334f)}
+#export-notifications progress::-webkit-progress-bar{background:var(--darkened-bg,#e8e8e8);border-radius:5px}
+#export-notifications progress::-webkit-progress-value{background:var(--primary,#82334f);border-radius:5px;transition:width .3s}
+#export-notifications progress::-moz-progress-bar{background:var(--primary,#82334f);border-radius:5px}
+#export-notifications progress:indeterminate{background:linear-gradient(90deg,transparent 0 35%,var(--primary,#82334f) 35% 65%,transparent 65%) 100% 0/200% 100% var(--darkened-bg,#e8e8e8);animation:export-progress 1.5s ease-in-out infinite alternate}
+#export-notifications progress:indeterminate::-webkit-progress-bar{background:transparent}
+@keyframes export-progress{to{background-position:0 0}}
+@media(prefers-reduced-motion:reduce){#export-notifications progress:indeterminate{animation:none}#export-notifications progress::-webkit-progress-value{transition:none}}
 #export-notifications .success{background:#f0fdf4;border-color:#bbf7d0;color:#166534}#export-notifications .error{background:#fef2f2;border-color:#fecaca;color:#991b1b}
 #export-notifications button{padding:2px 6px;border:1px solid currentColor;border-radius:4px;background:transparent;color:inherit;font:inherit;cursor:pointer}#export-notifications a{color:inherit;text-decoration:underline}#export-notifications .export-notification-dismiss{position:absolute;top:8px;right:8px;display:grid;place-items:center;width:28px;height:28px;padding:0;border:0;font-size:22px;line-height:1}
 #export-notifications [hidden]{display:none}#export-notifications code{flex-basis:100%;overflow-wrap:anywhere;min-width:0;font-size:11px}#export-notifications :focus-visible{outline:2px solid currentColor;outline-offset:2px}

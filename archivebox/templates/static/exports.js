@@ -56,6 +56,7 @@ export async function startSnapshotExport(url, {format, anchor, data = new FormD
   status.setAttribute('aria-live', 'polite');
   notifications.append(status);
   const text = document.createElement('span');
+  text.className = 'export-notification-title';
   status.append(text);
   const stop = document.createElement('button');
   stop.type = 'button';
@@ -70,6 +71,25 @@ export async function startSnapshotExport(url, {format, anchor, data = new FormD
   dismiss.hidden = true;
   dismiss.addEventListener('click', () => status.remove());
   status.append(dismiss);
+  const detail = document.createElement('p');
+  detail.className = 'export-notification-detail';
+  detail.textContent = 'This may take several minutes.';
+  const progress = document.createElement('progress');
+  progress.max = 1;
+  progress.setAttribute('aria-label', `${labels[format]} export progress`);
+  const elapsed = document.createElement('span');
+  elapsed.className = 'export-notification-detail';
+  // Keep the clock out of the live region so screen readers do not announce
+  // every second while a background export is preparing or copying files.
+  elapsed.setAttribute('aria-live', 'off');
+  status.append(detail, progress, elapsed);
+  const startedAt = performance.now();
+  const updateElapsed = () => {
+    const seconds = Math.floor((performance.now() - startedAt) / 1000);
+    elapsed.textContent = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')} elapsed`;
+  };
+  updateElapsed();
+  const clock = setInterval(updateElapsed, 1000);
   let job;
   let stopping = false;
   const headers = {'Accept': 'application/json', ...(csrf ? {'X-CSRFToken': csrf} : {})};
@@ -92,11 +112,23 @@ export async function startSnapshotExport(url, {format, anchor, data = new FormD
       status.dataset.exportPath = result.destination || '';
       stop.hidden = !job.can_cancel || job.status === 'exited';
       text.textContent = stopping ? `Stopping ${labels[format]} export…` : `Exporting ${labels[format]}…`;
+      // Site exports have no overall timeout and outlive individual HTTP
+      // requests. Discovery totals grow, so show determinate progress only
+      // after the writer has finished discovering the selected recordings.
+      if (result.total_recordings > 0 && result.total_bytes > 0) {
+        progress.value = Math.min(0.99, (result.bytes || 0) / result.total_bytes);
+        detail.textContent = `${result.recordings || 0} / ${result.total_recordings} recordings · ${Math.floor(progress.value * 100)}% copied. This may take several minutes.`;
+      } else if (result.total_pages > 0) {
+        progress.value = Math.min(0.99, (result.pages || 0) / result.total_pages);
+        detail.textContent = `${result.pages || 0} / ${result.total_pages} pages copied. This may take several minutes.`;
+      }
       if (job.status === 'exited') {
         if (!result.complete || job.exit_code !== 0) throw new Error(result.error || (stopping ? 'Export stopped' : 'Export failed'));
         status.classList.replace('info', 'success');
         dismiss.hidden = false;
         text.textContent = `${labels[format]} export complete`;
+        progress.value = 1;
+        detail.hidden = true;
         if (format === 'html_zip' || format === 'wacz') {
           const download = document.createElement('a');
           download.href = job.download_url;
@@ -123,7 +155,12 @@ export async function startSnapshotExport(url, {format, anchor, data = new FormD
     dismiss.hidden = false;
     text.textContent = `${labels[format]} · ${error.message}`;
     stop.hidden = true;
+    detail.hidden = true;
+    progress.hidden = true;
     throw error;
+  } finally {
+    clearInterval(clock);
+    updateElapsed();
   }
 }
 
