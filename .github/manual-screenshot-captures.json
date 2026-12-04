@@ -271,5 +271,44 @@
     "path": "/web/20261204/www.yahoo.com/06b129d29b22791f8000a763d95af198#screenshot",
     "captured_at": "2026-12-04T11:05:44.624011+00:00",
     "source_revision": "f55ac5277e26c91c9dd0a583b48585ce914a750f"
+  },
+  "snapshot-view-infiniscroll": {
+    "name": "Snapshot View (infiniscroll)",
+    "url": "http://web.archivebox.localhost:8755/web/20261204/infinite-scroll.com/06b129fa2ca67f71800026bb20263968#screenshot",
+    "source": "archivebox/templates/core/snapshot.html",
+    "filename": "snapshot-view-infiniscroll-mobile.png",
+    "profile": "mobile",
+    "width": 390,
+    "height": 844,
+    "ttfb_ms": 85,
+    "path": "/web/20261204/infinite-scroll.com/06b129fa2ca67f71800026bb20263968#screenshot",
+    "captured_at": "2026-12-04T11:17:37.948275+00:00",
+    "source_revision": "b2e894dc91399d904d53b32fb7808961f7b9efdb"
+  },
+  "snapshot-view-istilldontcareaboutcookies": {
+    "name": "Snapshot View (istilldontcareaboutcookies)",
+    "url": "http://web.archivebox.localhost:8755/web/20261204/www.bbc.com/06b12a04316173a08000adac89d5fa41#screenshot",
+    "source": "archivebox/templates/core/snapshot.html",
+    "filename": "snapshot-view-istilldontcareaboutcookies-mobile.png",
+    "profile": "mobile",
+    "width": 390,
+    "height": 844,
+    "ttfb_ms": 25,
+    "path": "/web/20261204/www.bbc.com/06b12a04316173a08000adac89d5fa41#screenshot",
+    "captured_at": "2026-12-04T11:17:41.829274+00:00",
+    "source_revision": "b2e894dc91399d904d53b32fb7808961f7b9efdb"
+  },
+  "snapshot-view-modalcloser": {
+    "name": "Snapshot View (modalcloser)",
+    "url": "http://web.archivebox.localhost:8755/web/20261204/getbootstrap.com/06b12a0f571e77968000d1fa9d7c73a4#screenshot",
+    "source": "archivebox/templates/core/snapshot.html",
+    "filename": "snapshot-view-modalcloser-mobile.png",
+    "profile": "mobile",
+    "width": 390,
+    "height": 844,
+    "ttfb_ms": 22,
+    "path": "/web/20261204/getbootstrap.com/06b12a0f571e77968000d1fa9d7c73a4#screenshot",
+    "captured_at": "2026-12-04T11:17:45.455596+00:00",
+    "source_revision": "b2e894dc91399d904d53b32fb7808961f7b9efdb"
   }
 }
