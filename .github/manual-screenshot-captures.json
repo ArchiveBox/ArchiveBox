@@ -232,5 +232,44 @@
     "path": "/admin/storage/",
     "captured_at": "2026-12-04T10:50:45.125237+00:00",
     "source_revision": "24ffa53fc91b6ff061a64956c16cd085be51f6da"
+  },
+  "snapshot-view-iclouddrive": {
+    "name": "Snapshot View (iclouddrive)",
+    "url": "http://web.archivebox.localhost:8755/web/20261204/drive.icloud.com/06b129c67bb6738080000b48e6c68281#iclouddrive",
+    "source": "archivebox/templates/core/snapshot.html",
+    "filename": "snapshot-view-iclouddrive-mobile.png",
+    "profile": "mobile",
+    "width": 390,
+    "height": 844,
+    "ttfb_ms": 64,
+    "path": "/web/20261204/drive.icloud.com/06b129c67bb6738080000b48e6c68281#iclouddrive",
+    "captured_at": "2026-12-04T11:02:13.639792+00:00",
+    "source_revision": "9b2c74c532a5a7015acb82faa3cd8daa1d9b0234"
+  },
+  "snapshot-view-importer-sheets": {
+    "name": "Snapshot View (importer_sheets)",
+    "url": "http://web.archivebox.localhost:8755/web/20261204/docs.google.com/06b129ccda347e878000e19a9febb6b2#screenshot",
+    "source": "archivebox/templates/core/snapshot.html",
+    "filename": "snapshot-view-importer-sheets-mobile.png",
+    "profile": "mobile",
+    "width": 390,
+    "height": 844,
+    "ttfb_ms": 76,
+    "path": "/web/20261204/docs.google.com/06b129ccda347e878000e19a9febb6b2#screenshot",
+    "captured_at": "2026-12-04T11:02:17.508454+00:00",
+    "source_revision": "9b2c74c532a5a7015acb82faa3cd8daa1d9b0234"
+  },
+  "snapshot-view-ublock": {
+    "name": "Snapshot View (ublock)",
+    "url": "http://web.archivebox.localhost:8755/web/20261204/www.yahoo.com/06b129d29b22791f8000a763d95af198#screenshot",
+    "source": "archivebox/templates/core/snapshot.html",
+    "filename": "snapshot-view-ublock-mobile.png",
+    "profile": "mobile",
+    "width": 390,
+    "height": 844,
+    "ttfb_ms": 59,
+    "path": "/web/20261204/www.yahoo.com/06b129d29b22791f8000a763d95af198#screenshot",
+    "captured_at": "2026-12-04T11:02:21.646314+00:00",
+    "source_revision": "9b2c74c532a5a7015acb82faa3cd8daa1d9b0234"
   }
 }

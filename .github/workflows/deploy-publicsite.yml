@@ -79,6 +79,21 @@ jobs:
               return timestamp if timestamp.utcoffset() is not None else None
 
           gallery_time = capture_time(manifest.get("generated_at"))
+          tracked_images = subprocess.check_output(["git", "ls-files", "publicsite/screenshots/*.png"], text=True).splitlines()
+          tracked_names = {Path(filename).name for filename in tracked_images}
+          # A provider failure must not erase a verified screenshot. Retain
+          # its real capture date and revision in manual_captures below.
+          recovered = {
+              view for view, capture in captures.items()
+              if capture_time(capture.get("captured_at")) and capture.get("source_revision")
+              and {f"{view}-{profile}.png" for profile in ("desktop", "tablet", "mobile")} <= tracked_names
+          }
+          for outcome in manifest.get("optional_recipe_captures", {}).values():
+              if set(outcome["views"]) <= recovered:
+                  outcome["status"] = "captured"
+          for provider in manifest.get("optional_provider_captures", {}):
+              if f"snapshot-view-{provider}" in recovered:
+                  manifest["optional_provider_captures"][provider] = "captured"
           omitted_views = {
               view
               for outcome in manifest.get("optional_recipe_captures", {}).values()
@@ -86,7 +101,7 @@ jobs:
               for view in outcome["views"]
           }
           applied = {}
-          for filename in subprocess.check_output(["git", "ls-files", "publicsite/screenshots/*.png"], text=True).splitlines():
+          for filename in tracked_images:
               image = Path(filename)
               view = image.stem.rsplit("-", 1)[0]
               if view in omitted_views or (
