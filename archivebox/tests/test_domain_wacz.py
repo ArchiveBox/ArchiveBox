@@ -56,8 +56,8 @@ def test_site_wacz_checks_limit_before_discovering_later_files(tmp_path):
     source = Path(__file__).parent / "fixtures/memento/iframetest.wacz"
     output = tmp_path / "site.wacz"
 
-    # A later recording is absent on disk. The first actual file already
-    # exceeds the budget, so its limit error must win before visiting that path.
+    # Even the package metadata exceeds this budget. Reject it before opening
+    # recordings, including the later path that is absent on disk.
     with output.open("wb") as stream, pytest.raises(ValueError, match="exceeds.*100 bytes"):
         write_site_wacz(
             stream,

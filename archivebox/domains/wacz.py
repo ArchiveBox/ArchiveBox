@@ -37,28 +37,73 @@ def write_site_wacz(
     paths = []
     seen = set()
     total_bytes = 0
+    skipped = 0
+    package = {
+        "profile": "multi-wacz-package",
+        "title": title,
+        "mainPageUrl": main_url,
+        "created": datetime.now(UTC).isoformat(),
+        "software": "ArchiveBox",
+        "resources": [],
+    }
+
+    def member_overhead(name):
+        # Reserve both ZIP headers, maximum ZIP64 extras, and a streaming data
+        # descriptor. The actual ZIP can cross the 2 GiB ZIP64 boundary even
+        # when each recording is small. Whole recordings must remain intact.
+        return 30 + 46 + 2 * len(name.encode("utf-8")) + 20 + 28 + 24
+
+    digest_bytes = json.dumps({"path": "datapackage.json", "hash": "sha256:" + "0" * 64}).encode("utf-8")
+    estimated_bytes = (
+        22
+        + 76
+        + member_overhead("datapackage.json")
+        + member_overhead("datapackage-digest.json")
+        + len(json.dumps(package, ensure_ascii=False).encode("utf-8"))
+        + len(digest_bytes)
+    )
+    if max_bytes and estimated_bytes > max_bytes:
+        raise ValueError(f"Export exceeds the {max_bytes} bytes limit.")
     for path in recordings:
         path = Path(path).resolve()
         if path in seen:
             continue
-        total_bytes += path.stat().st_size
-        # Check each source before consuming the rest of a potentially
-        # collection-wide iterable, without emitting a progress log per file.
-        if max_bytes and total_bytes > max_bytes:
-            raise ValueError(f"Export exceeds the {max_bytes} bytes limit.")
-        paths.append(path)
         seen.add(path)
+        size = path.stat().st_size
+        name = f"recordings/{len(paths):06d}.wacz"
+        resource = {"name": name, "path": name, "hash": "sha256:" + "0" * 64, "bytes": size}
+        # SHA256 text has a fixed length, so metadata can be budgeted before
+        # reading gigabytes of source data. Include the UT extra in both headers
+        # and JSON separators, then continue past large files to fill free space.
+        additional_bytes = size + member_overhead(name) + 18 + len(json.dumps(resource).encode("utf-8")) + (2 if paths else 0)
+        if max_bytes and estimated_bytes + additional_bytes > max_bytes:
+            skipped += 1
+            continue
+        estimated_bytes += additional_bytes
+        total_bytes += size
+        paths.append(path)
+        package["resources"].append(resource)
     if not paths:
+        if skipped:
+            raise ValueError(f"Export exceeds the {max_bytes} bytes limit: no complete WACZ recording fits.")
         raise ValueError("No WACZ recordings are available. Capture pages with a WACZ recorder enabled first.")
     copied_bytes = 0
     reported_at = 0.0
-    resources = []
+    resources = package["resources"]
 
     def report(completed: int, force: bool = False):
         nonlocal reported_at
         now = time.monotonic()
         if progress is not None and (force or now - reported_at >= 1):
-            progress({"bytes": copied_bytes, "total_bytes": total_bytes, "recordings": completed, "total_recordings": len(paths)})
+            progress(
+                {
+                    "bytes": copied_bytes,
+                    "total_bytes": total_bytes,
+                    "recordings": completed,
+                    "total_recordings": len(paths),
+                    **({"skipped_recordings": skipped} if skipped else {}),
+                },
+            )
             reported_at = now
 
     report(0, force=True)
@@ -69,8 +114,8 @@ def write_site_wacz(
             # recorder replacing the pathname between those two operations.
             with path.open("rb") as source:
                 with zipfile.ZipFile(source) as recording:
-                    package = json.loads(recording.read("datapackage.json"))
-                    if not package.get("resources"):
+                    recording_package = json.loads(recording.read("datapackage.json"))
+                    if not recording_package.get("resources"):
                         raise ValueError(f"WACZ has no recorded resources: {path.name}")
                 source.seek(0)
                 name = f"recordings/{index:06d}.wacz"
@@ -83,33 +128,30 @@ def write_site_wacz(
                 info = zipfile.ZipInfo(name)
                 source_stat = os.fstat(source.fileno())
                 info.file_size = source_stat.st_size
+                if info.file_size != resources[index]["bytes"]:
+                    raise ValueError(f"WACZ recording changed during export: {path.name}")
                 # Standard extended modification time also keeps a central
                 # extra field at zipfile's conservative ZIP64 size boundary,
                 # where a local ZIP64 field may precede a 32-bit central size.
                 info.extra = struct.pack("<HHBI", 0x5455, 5, 1, max(0, min(int(source_stat.st_mtime), 0xFFFFFFFF)))
                 with bundle.open(info, "w") as member:
                     while chunk := source.read(1024 * 1024):
-                        # A recorder may grow after discovery; keep enforcing
-                        # the source-byte budget while copying its actual bytes.
-                        if max_bytes and copied_bytes + len(chunk) > max_bytes:
-                            raise ValueError(f"Export exceeds the {max_bytes} bytes limit.")
+                        # A changing source would invalidate both the reserved
+                        # ZIP budget and replay offsets; never truncate it.
+                        if size + len(chunk) > info.file_size:
+                            raise ValueError(f"WACZ recording changed during export: {path.name}")
                         member.write(chunk)
                         digest.update(chunk)
                         size += len(chunk)
                         copied_bytes += len(chunk)
                         report(index)
-                resources.append({"name": name, "path": name, "hash": f"sha256:{digest.hexdigest()}", "bytes": size})
+                if size != info.file_size:
+                    raise ValueError(f"WACZ recording changed during export: {path.name}")
+                resources[index]["hash"] = f"sha256:{digest.hexdigest()}"
                 report(index + 1, force=True)
 
         package_bytes = json.dumps(
-            {
-                "profile": "multi-wacz-package",
-                "title": title,
-                "mainPageUrl": main_url,
-                "created": datetime.now(UTC).isoformat(),
-                "software": "ArchiveBox",
-                "resources": resources,
-            },
+            package,
             ensure_ascii=False,
         ).encode("utf-8")
         bundle.writestr("datapackage.json", package_bytes)

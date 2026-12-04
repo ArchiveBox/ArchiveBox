@@ -241,7 +241,6 @@ def write_static_site(destination, snapshots, *, title, progress, max_bytes=0):
 def write_wacz_site(destination, snapshots, *, title, progress, max_bytes=0):
     recordings = []
     seen = set()
-    total_bytes = 0
     reported_at = 0.0
     main_url = ""
     for snapshot in snapshots:
@@ -258,14 +257,12 @@ def write_wacz_site(destination, snapshots, *, title, progress, max_bytes=0):
             path = (root / relative).resolve()
             if path.is_relative_to(root) and path.suffix.lower() == ".wacz" and path.is_file():
                 if path not in seen:
-                    total_bytes += path.stat().st_size
-                    # Check every artifact, but do not emit one progress log for
-                    # every recording in a large selection.
-                    if max_bytes and total_bytes > max_bytes:
-                        raise ValueError(f"Export exceeds the {printable_filesize(max_bytes)} ({max_bytes} bytes) limit.")
+                    # Discover the full authorized selection: a later small
+                    # recording can fit even when an earlier large one cannot.
+                    # The writer budgets complete recordings plus ZIP metadata.
                     now = time.monotonic()
                     if now - reported_at >= 1:
-                        progress({"total_bytes": total_bytes})
+                        progress({})
                         reported_at = now
                     recordings.append(path)
                     seen.add(path)

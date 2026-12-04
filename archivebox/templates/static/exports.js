@@ -128,7 +128,10 @@ export async function startSnapshotExport(url, {format, anchor, data = new FormD
         dismiss.hidden = false;
         text.textContent = `${labels[format]} export complete`;
         progress.value = 1;
-        detail.hidden = true;
+        detail.hidden = !result.skipped_recordings;
+        if (result.skipped_recordings) {
+          detail.textContent = `${result.recordings} recordings included · ${result.skipped_recordings} omitted at the 4 GB limit`;
+        }
         if (format === 'html_zip' || format === 'wacz') {
           const download = document.createElement('a');
           download.href = job.download_url;

@@ -143,7 +143,7 @@ def test_static_export_preserves_non_utf8_capture_bytes(saved_site, tmp_path):
 
 
 @pytest.mark.parametrize("format", ["html_zip", "wacz"])
-def test_archive_limit_stops_discovery_before_next_snapshot_batch(saved_site, tmp_path, format):
+def test_archive_limit_discovery_across_snapshot_batches(saved_site, tmp_path, format):
     from pathlib import Path
     from django.db import connection
     from django.test.utils import CaptureQueriesContext
@@ -158,8 +158,8 @@ def test_archive_limit_stops_discovery_before_next_snapshot_batch(saved_site, tm
         source.parent.mkdir(parents=True)
         source.write_bytes(recording.read_bytes())
         ArchiveResult.objects.create(snapshot=first, plugin="archivewebpage", status="succeeded", output_str="archivewebpage/archive.wacz")
-    # Real repeated captures exceed one discovery batch; the first saved artifact
-    # already exceeds this limit, so none of the next batch should be queried.
+    # HTML stops at the first oversized artifact. WACZ must discover later
+    # recordings too, because smaller recordings can still fit the budget.
     for _ in range(100):
         crawl = Crawl.objects.create(urls=first.url, created_by=first.crawl.created_by)
         Snapshot.objects.create(url=first.url, crawl=crawl)
@@ -172,7 +172,8 @@ def test_archive_limit_stops_discovery_before_next_snapshot_batch(saved_site, tm
             destination=str(destination),
             max_bytes=100,
         )
-    assert not [query["sql"] for query in queries if 'FROM "core_snapshot"' in query["sql"] and "OFFSET 100" in query["sql"]]
+    later_batches = [query["sql"] for query in queries if 'FROM "core_snapshot"' in query["sql"] and "OFFSET 100" in query["sql"]]
+    assert bool(later_batches) is (format == "wacz")
     assert not destination.exists()
 
 
@@ -210,6 +211,63 @@ def test_wacz_limit_counts_selected_recordings_not_other_saved_files(saved_site,
         package = json.loads(archive.read("datapackage.json"))
         assert len(package["resources"]) == 1
         assert archive.read(package["resources"][0]["path"]) == selected.read_bytes()
+
+
+def test_wacz_export_fills_limit_across_accessible_owners(saved_site, admin_user, tmp_path):
+    from io import StringIO
+    from pathlib import Path
+    import zipfile
+
+    from archivebox.core.models import ArchiveResult
+
+    fixtures = Path(__file__).parent / "fixtures"
+    small = (fixtures / "memento/iframetest.wacz").read_bytes()
+    large = (fixtures / "responsive-images/google-drive.wacz").read_bytes()
+    assert len(large) > 2 * len(small) + 4096
+    from django.contrib.auth import get_user_model
+
+    owner = get_user_model().objects.create_user(username="recording-owner")
+    crawl = saved_site[0][0].crawl
+    crawl.created_by = owner
+    crawl.save(update_fields=["created_by"])
+    sources = []
+    for index, (snapshot, _, _) in enumerate(saved_site):
+        snapshot.crawl = crawl
+        # The requesting administrator can export another owner's captures.
+        assert snapshot.crawl.created_by_id != admin_user.pk
+        source = snapshot.output_dir / "archivewebpage/archive.wacz"
+        source.parent.mkdir(parents=True, exist_ok=True)
+        source.write_bytes(large if index == 1 else small)
+        sources.append(source)
+        ArchiveResult.objects.create(
+            snapshot=snapshot,
+            plugin="archivewebpage",
+            status="succeeded",
+            output_str="archivewebpage/archive.wacz",
+        )
+    limit = 2 * len(small) + 4096
+    destination = tmp_path / "capped-wacz"
+    stdout = StringIO()
+    call_command(
+        "site_export",
+        query="domain=news.ycombinator.com&sort=created_at",
+        user=str(admin_user.pk),
+        format="wacz",
+        destination=str(destination),
+        max_bytes=limit,
+        stdout=stdout,
+    )
+    output = destination / "site.wacz"
+    assert 2 * len(small) < output.stat().st_size <= limit
+    with zipfile.ZipFile(output) as bundle:
+        assert bundle.testzip() is None
+        package = json.loads(bundle.read("datapackage.json"))
+        assert len(package["resources"]) == 2
+        assert [bundle.read(item["path"]) for item in package["resources"]] == [small, small]
+    report = json.loads(stdout.getvalue().splitlines()[-1])
+    assert report["complete"] is True
+    assert report["skipped_recordings"] == 1
+    assert [path.read_bytes() for path in sources] == [small, large, small]
 
 
 @pytest.mark.parametrize("format", ["html_zip", "wacz"])
