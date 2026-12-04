@@ -1307,21 +1307,13 @@ async function domainExportViews(page, clone, directory, baseUrl) {
   fs.mkdirSync(directory, {recursive: true});
   const row = await findDomainRow(page, clone.url, clone.homeUrl);
   await (await row.$('input.action-select')).click();
-  const destinationPrompt = new Promise(resolve => page.once('dialog', async dialog => {
-    await dialog.accept(directory);
-    resolve();
-  }));
-  await Promise.all([
-    page.select('.site-domain-export', 'html'),
-    destinationPrompt,
-  ]);
-  await page.waitForFunction(() => ['exited', 'failed'].includes(document.querySelector('.snapshot-export-status')?.dataset.status), {timeout: 120000});
-  const status = await page.$eval('.snapshot-export-status', element => ({...element.dataset}));
-  if (new URL(page.url()).pathname !== '/admin/domains/') throw new Error('Export navigated away from Domains.');
-  if (String(status.exitCode) !== '0') throw new Error('Static site export failed; inspect its process log.');
-  const exported = status.exportPath;
-  if (!path.isAbsolute(exported) || !fs.statSync(exported).isDirectory()) throw new Error('Export did not create its server directory.');
-  if (!exported.startsWith(path.resolve(directory) + path.sep)) throw new Error('Export did not use the selected server directory.');
+  // Domains now uses the shared download menu. Exercise its actual ZIP
+  // download and extract it as a user would before checking offline navigation.
+  await openViewExportMenu(page);
+  const {file} = await downloadExport(page, directory, () => page.click('.folder-menu:popover-open [data-export-format="html_zip"]'));
+  const exported = fs.mkdtempSync(path.join(directory, 'html-export-'));
+  const extraction = spawnSync('uv', ['run', '--no-sync', 'python', '-m', 'zipfile', '-e', file, exported], {encoding: 'utf8'});
+  if (extraction.status !== 0) throw new Error(`Could not extract the downloaded HTML ZIP: ${extraction.stderr}`);
   const relative = path.relative(directory, exported);
   const root = new URL(`${relative.split(path.sep).map(encodeURIComponent).join('/')}/`, baseUrl);
   const index = new URL('index.html', root).href;
@@ -1408,20 +1400,20 @@ function matchesReplayUrl(frameUrl, playerUrl, originalUrl) {
   return Boolean(embedded) && URL.parse(embedded + replay.search + replay.hash)?.href === new URL(originalUrl).href;
 }
 
-async function downloadWacz(page, directory, trigger) {
+async function downloadExport(page, directory, trigger) {
 
   fs.mkdirSync(directory, {recursive: true});
-  const downloadDirectory = fs.mkdtempSync(path.join(directory, 'wacz-download-'));
+  const downloadDirectory = fs.mkdtempSync(path.join(directory, 'export-download-'));
   const before = page.url();
   const cdp = await page.browser().target().createCDPSession();
   await cdp.send('Browser.setDownloadBehavior', {behavior: 'allowAndName', downloadPath: downloadDirectory, eventsEnabled: true});
   let downloadUrl, downloadTimeout;
   const downloaded = new Promise((resolve, reject) => {
-    downloadTimeout = setTimeout(() => reject(new Error('WACZ did not finish downloading.')), 120000);
+    downloadTimeout = setTimeout(() => reject(new Error('Export did not finish downloading.')), 120000);
     cdp.on('Browser.downloadWillBegin', event => { downloadUrl = event.url; });
     cdp.on('Browser.downloadProgress', event => {
       if (event.state === 'completed') { clearTimeout(downloadTimeout); resolve(path.join(downloadDirectory, event.guid)); }
-      if (event.state === 'canceled') { clearTimeout(downloadTimeout); reject(new Error('WACZ download was canceled.')); }
+      if (event.state === 'canceled') { clearTimeout(downloadTimeout); reject(new Error('Export download was canceled.')); }
     });
   });
   let file;
@@ -1432,8 +1424,8 @@ async function downloadWacz(page, directory, trigger) {
         await trigger();
         await page.waitForFunction(() => ['exited', 'failed'].includes(document.querySelector('.snapshot-export-status')?.dataset.status), {timeout: 120000});
         const status = await page.$eval('.snapshot-export-status', element => ({...element.dataset}));
-        if (status.exitCode !== '0') throw new Error('WACZ export failed; inspect its native Process log.');
-        if (page.url() !== before) throw new Error('WACZ export navigated away from the selected view.');
+        if (status.exitCode !== '0') throw new Error('Export export failed; inspect its native Process log.');
+        if (page.url() !== before) throw new Error('Export export navigated away from the selected view.');
       })(),
     ]);
   } finally {
@@ -1441,7 +1433,7 @@ async function downloadWacz(page, directory, trigger) {
     await cdp.detach();
   }
   const expectedDownload = await page.$eval('[data-export-download]', link => link.href);
-  if (downloadUrl !== expectedDownload || !fs.statSync(file).size) throw new Error('The browser did not download the selected WACZ.');
+  if (downloadUrl !== expectedDownload || !fs.statSync(file).size) throw new Error('The browser did not download the selected export.');
   return {file, downloadUrl};
 }
 
@@ -1483,7 +1475,7 @@ async function exportPlayer(page, siteUrl, directory, baseUrl, originalUrl) {
   const snapshotsUrl = await row.$eval('.field-count a', link => link.href);
   await row.hover();
   await (await row.$('.folder-menu-toggle')).click();
-  const {file} = await downloadWacz(page, directory, () => page.click('#library-entry-menu:popover-open [data-export-format="wacz"]'));
+  const {file} = await downloadExport(page, directory, () => page.click('#library-entry-menu:popover-open [data-export-format="wacz"]'));
   return replayHarness(page, file, directory, baseUrl, siteUrl, originalUrl, snapshotsUrl);
 }
 
@@ -1538,7 +1530,7 @@ async function folderViews(page, libraryUrl, source, directory, baseUrl) {
   if (new URL(exportUrl).searchParams.get('folder') !== new URL(libraryUrl).searchParams.get('folder')) {
     throw new Error('The WACZ export lost the selected folder.');
   }
-  const {file: exportedWacz, downloadUrl} = await downloadWacz(page, directory, () => page.click(link));
+  const {file: exportedWacz, downloadUrl} = await downloadExport(page, directory, () => page.click(link));
   const sourceDigest = await digest(exportedWacz);
   const {url, directory: playerDirectory} = await replayHarness(page, exportedWacz, directory, baseUrl, libraryUrl, originHomepage);
   const playerWacz = path.join(playerDirectory, 'site.wacz');

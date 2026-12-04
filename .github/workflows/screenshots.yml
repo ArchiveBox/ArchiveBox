@@ -40,9 +40,20 @@ jobs:
   changes:
     runs-on: ubuntu-26.04
     outputs:
-      changed: ${{ steps.check.outputs.changed }}
+      changed: ${{ steps.check.outputs.changed == 'true' || github.event_name == 'schedule' }}
+      plugin_revision: ${{ steps.plugins.outputs.revision }}
       key: ${{ steps.check.outputs.key }}
     steps:
+      # Resolve main once: every shard must use the same current recipes even
+      # when ArchiveBox's published dependency pin has not caught up yet.
+      - id: plugins
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PLUGIN_REVISION: ${{ inputs.plugin_revision }}
+        run: |
+          revision="${PLUGIN_REVISION:-$(gh api repos/ArchiveBox/abx-plugins/commits/main --jq .sha)}"
+          [[ "$revision" =~ ^[0-9a-f]{40}$ ]]
+          echo "revision=$revision" >> "$GITHUB_OUTPUT"
       - id: check
         uses: ArchiveBox/monorepo/.github/actions/changed-scheduled-inputs@main
 
@@ -105,6 +116,22 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
+      - &gallery-plugin-checkout
+        name: Checkout current plugin recipes
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          repository: ArchiveBox/abx-plugins
+          ref: ${{ needs.changes.outputs.plugin_revision }}
+          persist-credentials: false
+          path: .gallery-plugins
+      - &gallery-plugin-source
+        name: Use current plugin recipes
+        env:
+          PLUGIN_REVISION: ${{ needs.changes.outputs.plugin_revision }}
+        run: |
+          test "$(git -C .gallery-plugins rev-parse HEAD)" = "$PLUGIN_REVISION"
+          echo "PYTHONPATH=$GITHUB_WORKSPACE/.gallery-plugins" >> "$GITHUB_ENV"
+          echo "PLUGIN_REVISION=$PLUGIN_REVISION" >> "$GITHUB_ENV"
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: '3.13'
@@ -259,31 +286,8 @@ jobs:
         with:
           fetch-depth: 1
 
-      - name: Validate plugin revision
-        if: inputs.plugin_revision != ''
-        env:
-          PLUGIN_REVISION: ${{ inputs.plugin_revision }}
-        run: '[[ "$PLUGIN_REVISION" =~ ^[0-9a-f]{40}$ ]]'
-
-      - name: Checkout plugin revision
-        if: inputs.plugin_revision != ''
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          repository: ArchiveBox/abx-plugins
-          ref: ${{ inputs.plugin_revision }}
-          fetch-depth: 0
-          path: .gallery-plugins
-
-      - name: Use plugin revision for this capture
-        if: inputs.plugin_revision != ''
-        env:
-          PLUGIN_REVISION: ${{ inputs.plugin_revision }}
-        run: |
-          set -Eeuo pipefail
-          git -C .gallery-plugins fetch origin main
-          test "$(git -C .gallery-plugins rev-parse HEAD)" = "$PLUGIN_REVISION"
-          git -C .gallery-plugins merge-base --is-ancestor HEAD FETCH_HEAD
-          echo "PYTHONPATH=$GITHUB_WORKSPACE/.gallery-plugins" >> "$GITHUB_ENV"
+      - *gallery-plugin-checkout
+      - *gallery-plugin-source
 
       - name: Setup Python
         uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
@@ -300,7 +304,6 @@ jobs:
         run: uv sync --no-cache --frozen
 
       - name: Verify plugin capture source imports
-        if: inputs.plugin_revision != ''
         run: |
           uv run --no-sync python - <<'PY'
           import os, sys
@@ -587,7 +590,7 @@ jobs:
           rm -rf "$RUNNER_TEMP/provider-gallery-data"
 
   assemble:
-    needs: [deploy, public_recipes]
+    needs: [changes, deploy, public_recipes]
     if: inputs.plugin_revision == ''
     runs-on: ubuntu-26.04
     timeout-minutes: 15
@@ -595,6 +598,8 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
+      - *gallery-plugin-checkout
+      - *gallery-plugin-source
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: '3.13'

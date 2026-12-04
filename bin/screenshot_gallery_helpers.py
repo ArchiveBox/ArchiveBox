@@ -1237,7 +1237,7 @@ def capture_add(plan, plugin_names, source_url, *, scoped, tag="screenshot-galle
             main(args=sys.argv[1:])
 
 
-def build_provenance() -> dict[str, str]:
+def build_provenance() -> dict[str, object]:
     version = tomllib.loads((REPO_DIR / "pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
     revision = os.environ.get("GITHUB_SHA", "").strip()
     if not revision:
@@ -1252,6 +1252,7 @@ def build_provenance() -> dict[str, str]:
         "version": version,
         "revision": revision,
         "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        **({"plugin_capture_revisions": {"abx-plugins": os.environ["PLUGIN_REVISION"]}} if os.environ.get("PLUGIN_REVISION") else {}),
     }
 
 
@@ -1640,6 +1641,9 @@ def identity():
     return {
         **{key: os.environ[key] for key in ("GITHUB_SHA", "GITHUB_RUN_ID", "GITHUB_RUN_ATTEMPT")},
         "pins": {package: version(package) for package in ("abx-plugins", "abx-dl", "abxpkg", "abxbus")},
+        # Package metadata still names the release pin when PYTHONPATH selects
+        # current plugin source; include that source in the shard identity.
+        **({"PLUGIN_REVISION": os.environ["PLUGIN_REVISION"]} if os.environ.get("PLUGIN_REVISION") else {}),
     }
 
 
