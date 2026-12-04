@@ -179,12 +179,19 @@ volumes:
 
 ArchiveBox stores snapshot content under `data/archive/users/<user>/snapshots/<date>/<domain>/<uuid>/` and keeps backwards-compatible `data/archive/<timestamp>` symlinks. Object-storage mounts must enable Rclone's VFS symlink translation so both parts of this layout work.
 
-Install the `rclone` binary through `abxpkg`:
+Use an [official Rclone build](https://rclone.org/install/) (v1.69 or newer) with `mount` support. On Linux x86-64:
 
 ```bash
-uv tool install abxpkg
-abxpkg install rclone
-abxpkg run rclone version
+(
+    tmp=$(mktemp -d)
+    trap 'rm -rf -- "$tmp"' EXIT
+    curl -fsSL https://downloads.rclone.org/rclone-current-linux-amd64.zip -o "$tmp/rclone.zip" &&
+    unzip -p "$tmp/rclone.zip" '*/rclone' > "$tmp/rclone" &&
+    install -Dm755 "$tmp/rclone" "$HOME/.local/bin/rclone"
+)
+export PATH="$HOME/.local/bin:$PATH"
+rclone version
+rclone mount --help | grep -E -- '^[[:space:]]+--vfs-links[[:space:]]'
 ```
 
 Then install the FUSE 3 system integration supplied by your OS. For example, on Ubuntu:
@@ -198,7 +205,7 @@ grep -qxF user_allow_other /etc/fuse.conf ||
 Then define your remote storage config `~/.config/rclone/rclone.conf`:
 
 > [!TIP]
-> You can also create `rclone.conf` using the Rclone Web GUI: `abxpkg run rclone rcd --rc-web-gui`
+> You can also create `rclone.conf` using the Rclone Web GUI: `rclone rcd --rc-web-gui`
 
 ```ini
 # Example rclone.conf using Amazon S3 for storage:
@@ -236,7 +243,7 @@ region = us-east-1
 > Stop ArchiveBox before migrating its archive directory. `rclone sync` makes the remote destination match the local source and can delete files already present at the destination. Run it with `--dry-run` first, make a separate backup, and do not move the local copy until `rclone check` succeeds.
 
 ```bash
-abxpkg run rclone sync \
+rclone sync \
     --dry-run \
     --links \
     --fast-list \
@@ -246,14 +253,14 @@ abxpkg run rclone sync \
     archivebox-s3:data/archive/
 
 # Remove --dry-run only after reviewing the proposed changes, then verify them.
-abxpkg run rclone sync \
+rclone sync \
     --links \
     --fast-list \
     --transfers 20 \
     --progress \
     /opt/archivebox/data/archive/ \
     archivebox-s3:data/archive/
-abxpkg run rclone check --links /opt/archivebox/data/archive/ archivebox-s3:data/archive/
+rclone check --links /opt/archivebox/data/archive/ archivebox-s3:data/archive/
 
 mv /opt/archivebox/data/archive /opt/archivebox/data/archive.localbackup
 mkdir -p /opt/archivebox/data/archive
@@ -263,7 +270,7 @@ mkdir -p /opt/archivebox/data/archive
 Run the mount as the numeric user that owns the local ArchiveBox collection. The command stays in the foreground so a service manager can supervise it.
 
 ```bash
-abxpkg run rclone mount \
+rclone mount \
     archivebox-s3:data/archive/ \
     /opt/archivebox/data/archive/ \
     --allow-other \
