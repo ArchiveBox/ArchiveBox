@@ -145,7 +145,7 @@ def write_site_wacz(
                         size += len(chunk)
                         copied_bytes += len(chunk)
                         report(index)
-                if size != info.file_size:
+                if size != resources[index]["bytes"]:
                     raise ValueError(f"WACZ recording changed during export: {path.name}")
                 resources[index]["hash"] = f"sha256:{digest.hexdigest()}"
                 report(index + 1, force=True)
