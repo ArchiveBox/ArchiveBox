@@ -20,6 +20,10 @@ on:
     - cron: '37 5,17 * * *'
   workflow_dispatch:
     inputs:
+      plugins:
+        description: Comma-separated plugins to capture for a targeted repair
+        required: false
+        type: string
       plugin_revision:
         description: Full abx-plugins main revision to capture before its release
         required: false
@@ -60,7 +64,7 @@ jobs:
   public_recipes:
     name: Gallery public recipe /${{ matrix.lane }}
     needs: changes
-    if: needs.changes.outputs.changed == 'true' && github.ref == 'refs/heads/dev' && inputs.plugin_revision == ''
+    if: needs.changes.outputs.changed == 'true' && github.ref == 'refs/heads/dev' && inputs.plugin_revision == '' && inputs.plugins == ''
     runs-on: ubuntu-26.04
     permissions:
       contents: read
@@ -219,7 +223,7 @@ jobs:
           echo 'CHROME_DEVEL_SANDBOX=/usr/local/sbin/archivebox-chrome-sandbox' >> "$GITHUB_ENV"
 
       - name: Install screenshot display dependencies
-        run: sudo --preserve-env=APT_CONFIG,http_proxy,https_proxy,no_proxy apt-get install -y xvfb xauth poppler-utils
+        run: sudo --preserve-env=APT_CONFIG,http_proxy,https_proxy,no_proxy apt-get install -y xvfb xauth poppler-utils ffmpeg
 
       - name: Capture native public recipe
         run: |
@@ -447,7 +451,7 @@ jobs:
               path.write_text(json.dumps(original))
           PYAUTH
           sudo --preserve-env=APT_CONFIG,http_proxy,https_proxy,no_proxy apt-get update
-          sudo --preserve-env=APT_CONFIG,http_proxy,https_proxy,no_proxy apt-get install -y xvfb xauth poppler-utils
+          sudo --preserve-env=APT_CONFIG,http_proxy,https_proxy,no_proxy apt-get install -y xvfb xauth poppler-utils ffmpeg
 
       - name: Build UI screenshot gallery
         run: xvfb-run -a bin/collect_ui_screenshots.sh
@@ -465,18 +469,19 @@ jobs:
           CHROME_HEADLESS: "false"
           UI_SCREENSHOT_DATA_DIR: ${{ runner.temp }}/provider-gallery-data
           SCREENSHOT_FAILURE_DIR: ${{ runner.temp }}/gallery-failure-diagnostics
-          UI_SCREENSHOT_SPLIT_PUBLIC: ${{ inputs.plugin_revision == '' && '1' || '0' }}
+          UI_SCREENSHOT_SPLIT_PUBLIC: ${{ inputs.plugin_revision == '' && inputs.plugins == '' && '1' || '0' }}
+          UI_SCREENSHOT_PLUGINS: ${{ inputs.plugins }}
           UI_SCREENSHOT_MANIFEST_OUT: ${{ runner.temp }}/base-capture.jsonl
           UI_SCREENSHOT_UNAVAILABLE_OUT: ${{ runner.temp }}/base-unavailable.txt
 
       - name: Validate and package the native base captures
-        if: inputs.plugin_revision == ''
+        if: inputs.plugin_revision == '' && inputs.plugins == ''
         run: |
           uv run --no-sync python bin/screenshot_gallery_helpers.py pack base \
             "$RUNNER_TEMP/base-capture.jsonl" publicsite/screenshots "$RUNNER_TEMP/base-bundle" --unavailable "$RUNNER_TEMP/base-unavailable.txt"
 
       - name: Upload native base capture shard
-        if: inputs.plugin_revision == ''
+        if: inputs.plugin_revision == '' && inputs.plugins == ''
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: gallery-capture-${{ github.run_attempt }}-base
@@ -484,8 +489,22 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+      # A targeted repair uses the same recipes, persona, and capture command.
+      # Keep its partial artifact separate from complete publication candidates.
+      - name: Save selected plugin screenshots
+        if: inputs.plugins != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: selected-plugin-screenshots
+          path: |
+            publicsite/screenshots
+            ${{ runner.temp }}/base-capture.jsonl
+            ${{ runner.temp }}/base-unavailable.txt
+          if-no-files-found: error
+          retention-days: 14
+
       - name: Record plugin capture revisions
-        if: inputs.plugin_revision != ''
+        if: inputs.plugin_revision != '' && inputs.plugins == ''
         env:
           PLUGIN_REVISION: ${{ inputs.plugin_revision }}
         run: |
@@ -503,7 +522,7 @@ jobs:
           PY
 
       - name: Verify gallery was generated from this exact revision
-        if: inputs.plugin_revision != ''
+        if: inputs.plugin_revision != '' && inputs.plugins == ''
         run: |
           uv run --no-cache --no-sync python - <<'PY'
           import json
@@ -529,7 +548,7 @@ jobs:
           PY
 
       - name: Save validated screenshots
-        if: inputs.plugin_revision != ''
+        if: inputs.plugin_revision != '' && inputs.plugins == ''
         uses: actions/upload-artifact@v4
         with:
           name: site-screenshots
@@ -591,7 +610,7 @@ jobs:
 
   assemble:
     needs: [changes, deploy, public_recipes]
-    if: inputs.plugin_revision == ''
+    if: inputs.plugin_revision == '' && inputs.plugins == ''
     runs-on: ubuntu-26.04
     timeout-minutes: 15
     steps:
@@ -658,7 +677,7 @@ jobs:
   complete:
     name: 'Scheduled inputs: ${{ needs.changes.outputs.key }}'
     needs: [changes, assemble]
-    if: needs.changes.outputs.changed == 'true' && inputs.plugin_revision == ''
+    if: needs.changes.outputs.changed == 'true' && inputs.plugin_revision == '' && inputs.plugins == ''
     runs-on: ubuntu-26.04
     steps:
       - run: echo 'Scheduled work completed successfully.'
