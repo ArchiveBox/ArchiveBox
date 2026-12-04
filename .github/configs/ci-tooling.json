@@ -295,8 +295,7 @@
   "node_binaries": [
     {
       "name": "{NODE_BINARY}",
-      "binproviders": "env",
-      "min_version": "26.0.0"
+      "binproviders": "env"
     }
   ],
   "release_binaries": [
