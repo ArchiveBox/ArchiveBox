@@ -1,0 +1,19 @@
+bin/collect_ui_screenshots.sh
+  s_c3ced55da049e9::t_420dad52d69268 404-407,443,450
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "c24a5da93eed3e26eb372d428bc8e8090e79152e",
+  "prompts": {},
+  "sessions": {
+    "s_c3ced55da049e9": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23f95-2c41-79d0-b57a-4353188a0d35",
+        "model": "gpt-6-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
