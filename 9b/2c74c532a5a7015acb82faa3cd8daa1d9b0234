@@ -1,0 +1,19 @@
+archivebox/templates/static/exports.js
+  s_cb5f16e3b37e36::t_064c15e7282562 107,226-235
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "9b2c74c532a5a7015acb82faa3cd8daa1d9b0234",
+  "prompts": {},
+  "sessions": {
+    "s_cb5f16e3b37e36": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23f75-48e1-7460-8cd0-f82b0f3dfb85",
+        "model": "gpt-6-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
