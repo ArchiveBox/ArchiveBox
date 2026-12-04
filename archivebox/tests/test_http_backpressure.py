@@ -147,6 +147,9 @@ def test_real_http_overload_rejects_without_queueing_and_recovers(initialized_ar
                 admin_url = f"http://127.0.0.1:{port}/admin/"
                 login = client.get(admin_url + "login/", headers={"Host": admin_host}, timeout=5)
                 assert login.status_code == 200
+                # Receiving the form does not release its ASGI slot. Complete
+                # setup requests before testing overload with held readers.
+                wait_completed()
                 csrf = re.search(r'name="csrfmiddlewaretoken" value="([^"]+)"', login.text)[1]
                 logged_in = client.post(
                     admin_url + "login/",
@@ -161,6 +164,7 @@ def test_real_http_overload_rejects_without_queueing_and_recovers(initialized_ar
                 warm = client.get(url, headers={"Host": host, "Range": f"bytes=0-{len(prefix) - 1}"}, timeout=5)
                 assert warm.status_code == 206
                 assert warm.content == prefix
+                wait_completed()
 
                 # Real TCP receive windows hold the streams open after headers.
                 # A fixed burst based on the observed resource budget exercises
