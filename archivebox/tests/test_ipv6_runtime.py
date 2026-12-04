@@ -53,7 +53,9 @@ def test_dual_family_server_preserves_proxy_peer_trust(initialized_archive, trus
             start_new_session=True,
         )
     try:
-        wait_for_log(initialized_archive / "logs/worker_uvicorn.log", "Uvicorn running on", timeout=30)
+        # A parent-bound socket can accept a connection before Django startup.
+        startup = wait_for_log(initialized_archive / "logs/worker_uvicorn.log", "Application startup complete.", timeout=30)
+        assert "Uvicorn running on" in startup
         trusted_peer = trusted_network.split("/")[0]
         for host, peer in [("127.0.0.1", "127.0.0.1"), ("[::1]", "::1")]:
             with requests.Session() as session:
