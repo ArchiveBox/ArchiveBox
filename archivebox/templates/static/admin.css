@@ -4458,6 +4458,7 @@ html.archivebox-native-app:has(body > #progress-monitor) #progress-monitor #prog
 #content #changelist #changelist-form .actions .actions-tags-with-buttons .button { height: auto; min-height: 0; width: var(--action-control-height); min-width: var(--action-control-height); border-width: 0 0 0 1px; border-radius: 0; padding: 7px; }
 #content #changelist #changelist-form .actions .actions-tags-with-buttons .button:last-child { border-radius: 0 5px 5px 0; }
 @media (max-width: 767px) {
+    .model-crawl #content #changelist #changelist-form .actions { --action-control-height: 44px; }
     .submit-row input, .submit-row button, .submit-row a.button,
     #content .object-tools a, #content .object-tools button { min-height: 44px; padding: 10px 12px; }
 }
