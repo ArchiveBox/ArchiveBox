@@ -863,10 +863,7 @@ async function revealLibrarySidebar(page) {
     const mode = await page.$eval('#folder-sidebar', sidebar => sidebar.dataset.mode);
     await mobile.click();
     await page.waitForSelector('#library-mode-menu:popover-open');
-    await Promise.all([
-      page.waitForNavigation({waitUntil: 'domcontentloaded'}),
-      page.locator(`#library-mode-menu [data-sidebar-mode-link="${mode}"]`).click(),
-    ]);
+    await page.locator(`#library-mode-menu [data-sidebar-mode-link="${mode}"]`).click();
   } else {
     await page.locator('#folder-sidebar .folder-mobile-toggle').click();
   }

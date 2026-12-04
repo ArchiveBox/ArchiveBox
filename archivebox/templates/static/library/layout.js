@@ -282,6 +282,16 @@
       const link = event.target.closest('a[href]');
       if (!link || !viewport.matches || event.defaultPrevented || event.button !== 0 ||
           event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      // When the phone toolbar is the only reopen control, keep the current view.
+      if (state.mobileCollapsed && link.dataset.sidebarModeLink === mode &&
+          document.querySelector('.snapshot-mobile-mode')?.getClientRects().length) {
+        event.preventDefault();
+        event.currentTarget.hidePopover();
+        state.mobileCollapsed = false;
+        apply();
+        toggle.focus();
+        return;
+      }
       try {sessionStorage.setItem(modeDestinationKey, link.pathname + link.search);} catch (_) {}
     });
     function apply() {

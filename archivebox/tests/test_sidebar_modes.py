@@ -441,6 +441,13 @@ def test_sidebar_modes_in_browser(live_server, admin_user, browser_runtime, tmp_
         expect(footer.get_by_role("button", name="Export")).to_be_in_viewport()
         expect(footer.get_by_role("button", name="Import")).to_be_in_viewport()
         expect(list_exports).to_have_count(0)
+        selected_tag_url = f"{origin}/admin/core/snapshot/?sidebar=tags&tag={python_tag_id}"
+        page.goto(selected_tag_url)
+        expect(footer).to_be_hidden()
+        page.locator(".snapshot-mobile-mode").click()
+        sidebar.get_by_role("menuitem", name="Tags", exact=True).click()
+        expect(page).to_have_url(selected_tag_url)
+        expect(footer.get_by_role("button", name="Export")).to_be_in_viewport()
         # A narrow mouse viewport and a wide touch device both need discoverable
         # row actions before any hover, without changing wide mouse behavior.
         for width, touch in ((390, False), (820, False), (1440, True), (1440, False)):
