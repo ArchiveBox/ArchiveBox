@@ -15,6 +15,9 @@ def test_cpu_and_io_admission_uses_visible_cgroup_pressure():
         scoped_sources = {str(path / f"{resource}.pressure") for path in cgroup_paths()}
         observed_scoped = scoped_sources.intersection(admission._stalls)
         if observed_scoped:
+            # Ancestors include unrelated jobs: only the nearest readable
+            # cgroup describes whether this capture is actually waiting.
+            assert len(observed_scoped) == 1, observed_scoped
             assert f"/proc/pressure/{resource}" not in admission._stalls
         elif Path(f"/proc/pressure/{resource}").is_file():
             assert f"/proc/pressure/{resource}" in admission._stalls

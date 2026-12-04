@@ -461,10 +461,12 @@ class ResourceAdmission:
             host_pressure = Path(f"/proc/pressure/{resource}")
             scoped_pressure_available = False
             for path in [*[p / f"{resource}.pressure" for p in cgroups], host_pressure]:
-                # Other containers or disks can stall without delaying this
-                # cgroup. Host memory pressure remains shared physical pressure.
-                if path == host_pressure and resource != "memory" and scoped_pressure_available:
-                    continue
+                # Ancestors include sibling jobs and unrelated disks. Once the
+                # nearest cgroup reports CPU/I/O stalls, broader samples cannot
+                # tell whether this capture is waiting. Memory pressure remains
+                # shared, and ancestor quotas/limits are checked separately.
+                if resource != "memory" and scoped_pressure_available:
+                    break
                 try:
                     line = next(line for line in path.read_text().splitlines() if line.startswith(f"{signal} "))
                     fields = dict(field.split("=", 1) for field in line.split()[1:])
