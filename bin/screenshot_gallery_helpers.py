@@ -1945,6 +1945,51 @@ def normalize_filenames(destination):
     validate_published_gallery(destination)
 
 
+def retain_published_plugin_captures(destination, published):
+    """Keep real prior previews when a new optional provider capture is absent."""
+    artifacts = pages_artifacts()
+    path = destination / MANIFEST
+    current = json.loads(path.read_text())
+    recovered = []
+    for outcome in current.get("optional_recipe_captures", {}).values():
+        names = {f"{view}-{profile}.png" for view in outcome["views"] for profile in CAPTURE_PROFILES}
+        if outcome["status"] == "unavailable" and names <= published["files"].keys():
+            recovered.append((outcome, names))
+    if not recovered:
+        return
+
+    # This changes only website publication, never the native CI capture
+    # artifact. Retained images keep their own provenance instead of claiming
+    # that an unavailable provider succeeded in the new capture run.
+    old_html = artifacts.fetch(BASE, "index.html").decode()
+    gallery_path = destination / "index.html"
+    gallery = gallery_path.read_text()
+    for outcome, names in recovered:
+        for name in sorted(names):
+            data = artifacts.fetch(BASE, name)
+            digest = published["files"][name]
+            if hashlib.sha256(data).hexdigest() != digest:
+                raise ValueError(f"Published screenshot checksum mismatch: {name}")
+            (destination / artifacts.relative_path(name)).write_bytes(data)
+            current["files"][name] = digest
+            current.setdefault("manual_captures", {})[name] = published.get("manual_captures", {}).get(name) or {
+                "captured_at": published["generated_at"],
+                "source_revision": published["revision"],
+                "revision": published["revision"],
+                "source": "Previously published native screenshot",
+            }
+        for view in outcome["views"]:
+            pattern = r'<article id="' + re.escape(view) + r'">.*?</article>'
+            if section := re.search(pattern, old_html, re.DOTALL):
+                gallery = re.sub(pattern, "", gallery, flags=re.DOTALL)
+                gallery = gallery.replace("</main>", section[0] + "</main>", 1)
+        outcome["status"] = "captured"
+    current["capture_count"] = len(current["files"])
+    path.write_text(json.dumps(current, indent=2, sort_keys=True) + "\n")
+    gallery_path.write_text(gallery)
+    validate_published_gallery(destination)
+
+
 def restore_gallery(destination):
     artifacts = pages_artifacts()
     destination.mkdir(parents=True, exist_ok=True)
@@ -1963,6 +2008,7 @@ def restore_gallery(destination):
             artifacts.download(REPO, run, "site-screenshots", destination)
             validate_published_gallery(destination, run)
             normalize_filenames(destination)
+            retain_published_plugin_captures(destination, manifest)
             print(f"Restored validated screenshots from {run['id']} ({run['head_sha']})")
             return
     names = [*manifest["files"], "index.html"]

@@ -115,7 +115,8 @@ jobs:
               if image.name in manifest["files"]:
                   # Only a newer dated capture may replace a qualified image.
                   manual_time = capture_time(capture.get("captured_at"))
-                  if manual_time is None or gallery_time is None or manual_time <= gallery_time:
+                  existing_time = capture_time(manifest.get("manual_captures", {}).get(image.name, {}).get("captured_at")) or gallery_time
+                  if manual_time is None or existing_time is None or manual_time <= existing_time:
                       continue
               shutil.copyfile(Path(os.environ["RUNNER_TEMP"]) / "manual-screenshots" / image.name, image)
               if capture:
