@@ -125,7 +125,10 @@ jobs:
           tailscale-tags: ${{ vars.ARCHIVEBOX_PROXY_TAILSCALE_TAGS }}
           tailscale-client-id: ${{ vars.ARCHIVEBOX_PROXY_TAILSCALE_CLIENT_ID_DEV }}
           tailscale-audience: ${{ vars.ARCHIVEBOX_PROXY_TAILSCALE_AUDIENCE_DEV }}
-          browser: 'true'
+          # Gallery interactions need live provider state. The dependency
+          # proxy deliberately caches API responses too, which can freeze
+          # export-status polling and replay obsolete editor controls.
+          browser: 'false'
 
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
