@@ -82,15 +82,21 @@ export async function startSnapshotExport(url, {format, anchor, data = new FormD
   // Keep the clock out of the live region so screen readers do not announce
   // every second while a background export is preparing or copying files.
   elapsed.setAttribute('aria-live', 'off');
-  status.append(detail, progress, elapsed);
-  const startedAt = performance.now();
+  const downloads = document.createElement('div');
+  downloads.className = 'export-notification-actions';
+  downloads.hidden = true;
+  status.append(detail, progress, elapsed, downloads);
+  let startedAt = performance.now();
   const updateElapsed = () => {
     const seconds = Math.floor((performance.now() - startedAt) / 1000);
     elapsed.textContent = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')} elapsed`;
   };
   updateElapsed();
-  const clock = setInterval(updateElapsed, 1000);
+  let clock = setInterval(updateElapsed, 1000);
   let job;
+  let partNumber = 0;
+  let included = 0;
+  let completedParts = 0;
   let stopping = false;
   const headers = {'Accept': 'application/json', ...(csrf ? {'X-CSRFToken': csrf} : {})};
   stop.addEventListener('click', async () => {
@@ -111,9 +117,11 @@ export async function startSnapshotExport(url, {format, anchor, data = new FormD
       status.dataset.exitCode = job.exit_code ?? '';
       status.dataset.exportPath = result.destination || '';
       stop.hidden = !job.can_cancel || job.status === 'exited';
-      text.textContent = stopping ? `Stopping ${labels[format]} export…` : `Exporting ${labels[format]}…`;
+      partNumber = result.part || partNumber;
+      const partLabel = partNumber ? ` · Part ${partNumber}` : '';
+      text.textContent = stopping ? `Stopping ${labels[format]} export…` : `Exporting ${labels[format]}${partLabel}…`;
       if (job.status === 'queued' && !stopping) {
-        text.textContent = `${labels[format]} export queued`;
+        text.textContent = `${labels[format]} export queued${partLabel}`;
         const ahead = job.queued_ahead || 0;
         detail.textContent = ahead ? `${ahead} export${ahead === 1 ? '' : 's'} ahead of you. This may take several minutes.` : 'Your export is next.';
         progress.value = 0;
@@ -135,24 +143,64 @@ export async function startSnapshotExport(url, {format, anchor, data = new FormD
         if (!result.complete || job.exit_code !== 0) throw new Error(result.error || (stopping ? 'Export stopped' : 'Export failed'));
         status.classList.replace('info', 'success');
         dismiss.hidden = false;
-        text.textContent = `${labels[format]} export complete`;
+        text.textContent = `${labels[format]}${partLabel} complete`;
         progress.value = 1;
         detail.hidden = false;
         detail.textContent = result.total_recordings
-          ? `${result.recordings} recordings included · ${result.skipped_recordings || 0} omitted${result.skipped_recordings ? ' at the 4 GB limit' : ''}`
+          ? `${result.recordings} recordings included${result.part ? '' : ` · ${result.skipped_recordings || 0} omitted${result.skipped_recordings ? ' at the 4 GB limit' : ''}`}`
           : `${result.pages || 0} ${result.pages === 1 ? 'page' : 'pages'} included`;
+        included += result.recordings || result.pages || 0;
+        completedParts += 1;
+        if (completedParts > 1) detail.textContent = `${included} ${format === 'wacz' ? 'recordings' : 'pages'} included across ${completedParts} parts`;
         if (format === 'html_zip' || format === 'wacz') {
           const download = document.createElement('a');
           download.href = job.download_url;
-          download.textContent = 'Download again';
+          download.textContent = result.part ? `Download part ${result.part}` : 'Download again';
           download.setAttribute('download', '');
           download.dataset.exportDownload = '';
-          dismiss.before(download);
+          downloads.hidden = false;
+          downloads.append(download);
           download.click();
         } else {
           const path = document.createElement('code');
           path.textContent = result.destination;
           dismiss.before(path);
+        }
+        if (result.remaining > 0) {
+          detail.textContent += ` · ${result.remaining} ${format === 'wacz' ? 'recordings' : 'pages'} remaining`;
+          const next = document.createElement('button');
+          next.type = 'button';
+          next.textContent = 'Export next part';
+          const cancel = document.createElement('button');
+          cancel.type = 'button';
+          cancel.textContent = 'Cancel remaining';
+          const actions = document.createElement('div');
+          actions.className = 'export-notification-actions';
+          actions.append(next, cancel);
+          status.append(actions);
+          dismiss.hidden = true;
+          clearInterval(clock);
+          // No job is queued while waiting: an accidental collection-wide
+          // selection can consume at most one part without another click.
+          const proceed = await new Promise(resolve => {
+            next.addEventListener('click', () => resolve(true), {once: true});
+            cancel.addEventListener('click', () => resolve(false), {once: true});
+          });
+          actions.remove();
+          if (!proceed) {
+            text.textContent = `${labels[format]} export stopped`;
+            detail.textContent = `Part ${result.part} is ready to download. Remaining parts cancelled.`;
+            dismiss.hidden = false;
+            return job;
+          }
+          status.classList.replace('success', 'info');
+          text.textContent = `Preparing ${labels[format]} next part…`;
+          progress.removeAttribute('value');
+          startedAt = performance.now();
+          updateElapsed();
+          clock = setInterval(updateElapsed, 1000);
+          job = await jsonResponse(await fetch(job.next_url, {method: 'POST', headers, credentials: 'same-origin'}));
+          continue;
         }
         return job;
       }

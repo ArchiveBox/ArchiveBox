@@ -99,5 +99,5 @@ def test_domain_table_uses_native_snapshot_actions_and_links(admin_client, saved
     assert 'id="changelist-form"' in body
     assert 'name="_selected_action" value="*.ycombinator.com"' in body
     assert 'value="resnapshot_snapshot"' in body and 'value="delete_selected"' in body
-    assert 'value="html_zip"' in body and "MAX 4GB" in body
+    assert 'value="html_zip"' in body and "4GB / PART" in body
     assert "Site crawls" not in body

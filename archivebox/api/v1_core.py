@@ -114,6 +114,13 @@ def cancel_snapshot_export(request: HttpRequest, process_id: str):
     return snapshot_export_job_view(request, process_id, action="cancel", api=True)
 
 
+@router.post("/snapshots/exports/{process_id}/next/", auth=None, url_name="next_snapshot_export")
+def next_snapshot_export(request: HttpRequest, process_id: str):
+    from archivebox.core.exports import snapshot_export_job_view
+
+    return snapshot_export_job_view(request, process_id, action="next", api=True)
+
+
 ARCHIVERESULT_UPLOAD_HOOK_NAME = Snapshot.BROWSER_EXTENSION_UPLOAD_HOOK_NAME
 ARCHIVERESULT_UPLOAD_PLUGIN_RE = re.compile(r"^[A-Za-z0-9_.-]{1,32}$")
 

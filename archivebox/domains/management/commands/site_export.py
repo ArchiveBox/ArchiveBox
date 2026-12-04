@@ -1,6 +1,7 @@
 import os
 from pathlib import Path
 import json
+import signal
 
 from django.core.management.base import BaseCommand, CommandError
 from django.contrib.auth import get_user_model
@@ -11,7 +12,7 @@ from archivebox.crawls.models import Crawl
 from archivebox.machine.models import Process
 from archivebox.domains.scope import crawl_site_scope, site_snapshot_filters
 from archivebox.domains.export_service import FORMATS, export_lock, launch_next_export
-from archivebox.domains.exports import export_snapshots_to_directory
+from archivebox.domains.exports import export_snapshots_to_directory, export_snapshot_part
 
 
 class Command(BaseCommand):
@@ -28,6 +29,8 @@ class Command(BaseCommand):
         parser.add_argument("--destination", required=True)
         parser.add_argument("--process-id", default="")
         parser.add_argument("--max-bytes", type=int, default=0)
+        parser.add_argument("--parts", action="store_true")
+        parser.add_argument("--previous", default="")
 
     def handle(self, *args, **options):
         from django.conf import settings
@@ -68,6 +71,13 @@ class Command(BaseCommand):
             self.stdout.flush()
 
         code = 1
+
+        def stop_export(signum, frame):
+            # Let the writer remove only this unfinished part before releasing
+            # the kernel lock and advancing the server queue.
+            raise CommandError("Export stopped")
+
+        old_handler = signal.signal(signal.SIGTERM, stop_export)
         try:
             identity = process or Process.current()
             attributes = {
@@ -82,18 +92,36 @@ class Command(BaseCommand):
                     attributes["user.email"] = user.email
             with export_lock(), plugin_operation("site_export", normalize_runtime_config(settings.CONFIG), attributes=attributes):
                 queryset = get_export_queryset(query, user=user, public_only=options["public_only"], selection_before=before)
-                export_snapshots_to_directory(
+                previous = None
+                if options["previous"]:
+                    prior = Process.objects.get(
+                        pk=options["previous"],
+                        worker_type="site-export",
+                        status=Process.StatusChoices.EXITED,
+                        exit_code=0,
+                    )
+                    if not process or process.parent_id != prior.pk:
+                        raise ValueError("Process does not belong to this export.")
+                    previous = Path(prior.cmd[prior.cmd.index("--destination") + 1])
+                writer = (
+                    export_snapshot_part
+                    if options["parts"] and options["format"] in {"html_zip", "wacz"}
+                    else export_snapshots_to_directory
+                )
+                writer(
                     queryset,
                     destination=destination,
                     format=options["format"],
                     max_bytes=options["max_bytes"],
                     title=title,
                     progress=progress,
+                    **({"previous": previous} if writer is export_snapshot_part else {}),
                 )
             code = 0
         except Exception as error:
             raise CommandError(str(error)) from error
         finally:
+            signal.signal(signal.SIGTERM, old_handler)
             if process:
                 Process.objects.filter(pk=process.pk).update(
                     pid=os.getpid(),

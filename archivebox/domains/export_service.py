@@ -60,7 +60,19 @@ def export_log_prefix(scope=None, *, query=None, user=None, public_only=False):
     return str(CONSTANTS.DATA_DIR / "logs" / "site-exports" / key) + "/"
 
 
-def launch_export(crawl=None, *, scope=None, query=None, user=None, public_only=False, directory, format, max_bytes=None):
+def launch_export(
+    crawl=None,
+    *,
+    scope=None,
+    query=None,
+    user=None,
+    public_only=False,
+    directory,
+    format,
+    max_bytes=None,
+    previous=None,
+    parts=False,
+):
     from django.conf import settings
     from archivebox.config.common import normalize_runtime_config
     from archivebox.core.exports import MAX_ARCHIVE_BYTES, normalize_export_query
@@ -80,7 +92,7 @@ def launch_export(crawl=None, *, scope=None, query=None, user=None, public_only=
     parent = parent.resolve()
     process = Process(
         machine=Machine.current(),
-        parent=Process.current(),
+        parent=previous or Process.current(),
         process_type=Process.TypeChoices.CLI,
         worker_type="site-export",
         timeout=0,
@@ -97,7 +109,7 @@ def launch_export(crawl=None, *, scope=None, query=None, user=None, public_only=
         "--query",
         query.urlencode(),
         "--before",
-        timezone.now().isoformat(),
+        previous.cmd[previous.cmd.index("--before") + 1] if previous else timezone.now().isoformat(),
         "--format",
         format,
         "--destination",
@@ -105,6 +117,10 @@ def launch_export(crawl=None, *, scope=None, query=None, user=None, public_only=
         "--process-id",
         str(process.pk),
     ]
+    if parts:
+        process.cmd.append("--parts")
+    if previous:
+        process.cmd.extend(["--previous", str(previous.pk)])
     if user is not None and user.is_authenticated:
         process.cmd.extend(["--user", str(user.pk)])
     if public_only:

@@ -32,6 +32,10 @@ from .wacz import write_site_wacz
 CSS_URL = re.compile(r"(?:url\(\s*|@import\s+)[\"']?([^\s\"'()]+)", re.IGNORECASE)
 
 
+class ExportLimitExceeded(ValueError):
+    """A whole snapshot needs a smaller part or exceeds the archive budget."""
+
+
 def captured_pages(snapshots):
     """Use the same saved HTML preference as original-domain replay."""
     pages = []
@@ -143,7 +147,9 @@ def write_static_site(destination, snapshots, *, title, progress, max_bytes=0):
                 for source in _snapshot_files(root):
                     discovered_bytes += source.stat().st_size
                     if discovered_bytes > max_bytes:
-                        raise ValueError(f"Static HTML export exceeds the {printable_filesize(max_bytes)} ({max_bytes} bytes) limit.")
+                        raise ExportLimitExceeded(
+                            f"Static HTML export exceeds the {printable_filesize(max_bytes)} ({max_bytes} bytes) limit.",
+                        )
                     now = time.monotonic()
                     if now - reported_at >= 1:
                         progress({"total_bytes": discovered_bytes})
@@ -168,7 +174,7 @@ def write_static_site(destination, snapshots, *, title, progress, max_bytes=0):
     def report_bytes(count):
         nonlocal size, reported_at
         if max_bytes and size + count > max_bytes:
-            raise ValueError(f"Static HTML export exceeds the {printable_filesize(max_bytes)} ({max_bytes} bytes) limit.")
+            raise ExportLimitExceeded(f"Static HTML export exceeds the {printable_filesize(max_bytes)} ({max_bytes} bytes) limit.")
         size += count
         now = time.monotonic()
         if now - reported_at >= 1:
@@ -238,7 +244,7 @@ def write_static_site(destination, snapshots, *, title, progress, max_bytes=0):
     return len(sources)
 
 
-def write_wacz_site(destination, snapshots, *, title, progress, max_bytes=0):
+def write_wacz_site(destination, snapshots, *, title, progress, max_bytes=0, pending=None, remaining=None):
     recordings = []
     seen = set()
     reported_at = 0.0
@@ -257,6 +263,8 @@ def write_wacz_site(destination, snapshots, *, title, progress, max_bytes=0):
             path = (root / relative).resolve()
             if path.is_relative_to(root) and path.suffix.lower() == ".wacz" and path.is_file():
                 if path not in seen:
+                    if pending is not None and str(path) not in pending:
+                        continue
                     # Discover the full authorized selection: a later small
                     # recording can fit even when an earlier large one cannot.
                     # The writer budgets complete recordings plus ZIP metadata.
@@ -269,11 +277,32 @@ def write_wacz_site(destination, snapshots, *, title, progress, max_bytes=0):
                 if not main_url or (urlsplit(snapshot.url).path in {"", "/"} and urlsplit(main_url).path not in {"", "/"}):
                     main_url = snapshot.url
     with (destination / "site.wacz").open("xb") as output:
-        count = write_site_wacz(output, recordings, title=title, main_url=main_url, progress=progress, max_bytes=max_bytes)
+        if pending is not None and seen != {Path(path) for path in pending}:
+            raise ValueError("The remaining recordings changed. Start a new export.")
+        count = write_site_wacz(
+            output,
+            recordings,
+            title=title,
+            main_url=main_url,
+            progress=progress,
+            max_bytes=max_bytes,
+            remaining=remaining,
+        )
     return count
 
 
-def export_snapshots_to_directory(queryset, *, destination, format, max_bytes=None, progress=None, title="Snapshots"):
+def export_snapshots_to_directory(
+    queryset,
+    *,
+    destination,
+    format,
+    max_bytes=None,
+    progress=None,
+    title="Snapshots",
+    pending=None,
+    remaining=None,
+    snapshot_ids=None,
+):
     from archivebox.core.exports import MAX_ARCHIVE_BYTES, selection_digest
     from .export_service import FORMATS
 
@@ -301,7 +330,18 @@ def export_snapshots_to_directory(queryset, *, destination, format, max_bytes=No
         offset = 0
         # Stored paths depend on the crawl owner. Load those relations once with
         # each batch instead of querying Crawl and User separately for every page.
-        while batch := list(queryset.select_related("crawl__created_by").prefetch_related("archiveresult_set")[offset : offset + 100]):
+        while True:
+            selected = (
+                queryset.filter(pk__in=snapshot_ids[offset : offset + 100]) if snapshot_ids is not None else queryset[offset : offset + 100]
+            )
+            batch = list(selected.select_related("crawl__created_by").prefetch_related("archiveresult_set"))
+            if snapshot_ids is not None and len(batch) != len(snapshot_ids[offset : offset + 100]):
+                raise ValueError("The selected snapshots changed. Start a new export.")
+            if not batch:
+                break
+            if snapshot_ids is not None:
+                order = {pk: index for index, pk in enumerate(snapshot_ids[offset : offset + 100])}
+                batch.sort(key=lambda snapshot: order[str(snapshot.pk)])
             # Prefer directly saved pages without a collection-wide SQL sort or
             # parent lookups. Stable sorting retains the query order in each group.
             batch.sort(key=lambda snapshot: snapshot.parent_snapshot_id is not None)
@@ -316,14 +356,22 @@ def export_snapshots_to_directory(queryset, *, destination, format, max_bytes=No
         if format in {"html", "html_zip"}:
             write_static_site(destination, snapshots(), title=title, progress=report, max_bytes=max_bytes)
         else:
-            write_wacz_site(destination, snapshots(), title=title, progress=report, max_bytes=max_bytes)
+            write_wacz_site(
+                destination,
+                snapshots(),
+                title=title,
+                progress=report,
+                max_bytes=max_bytes,
+                pending=pending,
+                remaining=remaining,
+            )
         if format == "html_zip":
             with zipfile.ZipFile(archive_file, "x", compression=zipfile.ZIP_DEFLATED, allowZip64=True) as bundle:
                 for item in destination.rglob("*"):
                     if item.is_file() and item != archive_file:
                         bundle.write(item, item.relative_to(destination).as_posix())
             if max_bytes and archive_file.stat().st_size > max_bytes:
-                raise ValueError(f"Export ZIP exceeds the {printable_filesize(max_bytes)} ({max_bytes} bytes) limit.")
+                raise ExportLimitExceeded(f"Export ZIP exceeds the {printable_filesize(max_bytes)} ({max_bytes} bytes) limit.")
             for item in destination.iterdir():
                 if item != archive_file:
                     shutil.rmtree(item) if item.is_dir() else item.unlink()
@@ -344,3 +392,91 @@ def export_snapshots_to_directory(queryset, *, destination, format, max_bytes=No
             shutil.rmtree(destination)
         report({"error": str(error), "complete": False})
         raise
+
+
+def export_snapshot_part(queryset, *, destination, format, max_bytes=None, progress=None, title="Snapshots", previous=None):
+    """Export one independent archive; keep continuation beside its saved output.
+
+    Waiting for the user's next click must consume neither a worker nor a queue
+    slot. A small file freezes the remaining selection without database state.
+    Completed parts are never reopened or deleted when a later part is stopped.
+    """
+    from archivebox.core.exports import MAX_ARCHIVE_BYTES
+
+    max_bytes = min(max_bytes or MAX_ARCHIVE_BYTES, MAX_ARCHIVE_BYTES)
+    destination = Path(destination)
+    previous_selection = json.loads((Path(previous) / "selection.json").read_text()) if previous else {}
+    ids = previous_selection.get("remaining_ids") if previous else [str(pk) for pk in queryset.values_list("pk", flat=True)]
+    part = previous_selection.get("part", 0) + 1
+    if not ids:
+        raise ValueError("No snapshots remain to export.")
+    if previous:
+        # Recheck access on every part. A saved selection never grants access
+        # after a folder, snapshot permission, or requesting account changes.
+        allowed = {str(pk) for pk in queryset.values_list("pk", flat=True).iterator(chunk_size=1000)}
+        if not set(ids).issubset(allowed):
+            raise ValueError("The remaining selection changed. Start a new export.")
+    remaining = []
+    selected = ids
+    if format == "html_zip":
+        # Bound discovery before copying. Rewritten HTML and bundled players
+        # are measured by the existing writer below, not guessed from DB sizes.
+        selected = []
+        size = 0
+        for offset in range(0, len(ids), 100):
+            rows = {
+                str(row.pk): row for row in Snapshot.objects.filter(pk__in=ids[offset : offset + 100]).select_related("crawl__created_by")
+            }
+            for pk in ids[offset : offset + 100]:
+                snapshot_size = sum(path.stat().st_size for path in _snapshot_files(rows[pk].output_dir.resolve()))
+                if selected and size + snapshot_size > max_bytes:
+                    break
+                selected.append(pk)
+                size += snapshot_size
+                if progress:
+                    progress(
+                        {
+                            "destination": str(destination),
+                            "format": format,
+                            "part": part,
+                            "bytes": 0,
+                            "remaining": len(ids) - len(selected),
+                        },
+                    )
+                if size > max_bytes:
+                    break
+            if len(selected) < offset + len(rows) or size >= max_bytes:
+                break
+
+    def report(state):
+        if progress:
+            progress({**state, "part": part, "remaining": state.get("remaining", len(ids) - len(selected))})
+
+    while True:
+        try:
+            result = export_snapshots_to_directory(
+                queryset,
+                destination=destination,
+                format=format,
+                max_bytes=max_bytes,
+                snapshot_ids=selected,
+                progress=report,
+                title=title,
+                pending=set(previous_selection["recordings"]) if previous and format == "wacz" else None,
+                remaining=remaining if format == "wacz" else None,
+            )
+            break
+        except ExportLimitExceeded:
+            if len(selected) <= 1:
+                raise
+            # A static page includes rewritten replay copies and player assets.
+            # If those push a part over budget, halve this candidate prefix and
+            # defer the rest. Only the exact size-limit exception permits this;
+            # unreadable or corrupt saved files must still fail the export.
+            selected = selected[: max(1, len(selected) // 2)]
+    rest = ids if format == "wacz" and remaining else ids[len(selected) :] if format == "html_zip" else []
+    selection = {"part": part, "ids": selected, "remaining_ids": rest, "recordings": remaining}
+    (destination / "selection.json").write_text(json.dumps(selection))
+    result.update(part=part, remaining=len(remaining) if format == "wacz" else len(rest))
+    report(result)
+    return result

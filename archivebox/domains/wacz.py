@@ -26,6 +26,7 @@ def write_site_wacz(
     main_url: str,
     progress: Callable[[dict], None] | None = None,
     max_bytes: int = 0,
+    remaining: list | None = None,
 ) -> int:
     """Write one portable WACZ and return its recording count.
 
@@ -77,14 +78,17 @@ def write_site_wacz(
         # and JSON separators, then continue past large files to fill free space.
         additional_bytes = size + member_overhead(name) + 18 + len(json.dumps(resource).encode("utf-8")) + (2 if paths else 0)
         if max_bytes and estimated_bytes + additional_bytes > max_bytes:
-            skipped += 1
+            if remaining is not None:
+                remaining.append(str(path))
+            else:
+                skipped += 1
             continue
         estimated_bytes += additional_bytes
         total_bytes += size
         paths.append(path)
         package["resources"].append(resource)
     if not paths:
-        if skipped:
+        if skipped or remaining:
             raise ValueError(f"Export exceeds the {max_bytes} bytes limit: no complete WACZ recording fits.")
         raise ValueError("No WACZ recordings are available. Capture pages with a WACZ recorder enabled first.")
     copied_bytes = 0
@@ -102,6 +106,7 @@ def write_site_wacz(
                     "recordings": completed,
                     "total_recordings": len(paths),
                     **({"skipped_recordings": skipped} if skipped else {}),
+                    **({"remaining": len(remaining)} if remaining is not None else {}),
                 },
             )
             reported_at = now

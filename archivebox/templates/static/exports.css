@@ -14,3 +14,5 @@
 #export-notifications button{padding:2px 6px;border:1px solid currentColor;border-radius:4px;background:transparent;color:inherit;font:inherit;cursor:pointer}#export-notifications a{color:inherit;text-decoration:underline}#export-notifications .export-notification-dismiss{position:absolute;top:8px;right:8px;display:grid;place-items:center;width:28px;height:28px;padding:0;border:0;font-size:22px;line-height:1}
 #export-notifications [hidden]{display:none}#export-notifications code{flex-basis:100%;overflow-wrap:anywhere;min-width:0;font-size:11px}#export-notifications :focus-visible{outline:2px solid currentColor;outline-offset:2px}
 @media(max-width:600px){#export-notifications{right:12px;bottom:max(12px,env(safe-area-inset-bottom));width:calc(100vw - 24px)}}
+
+#export-notifications .export-notification-actions{display:flex;gap:12px;flex-basis:100%}

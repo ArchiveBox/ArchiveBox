@@ -536,6 +536,48 @@ response = client.get(following["status_url"], **headers)
 assert response.status_code == 200 and response.json()["status"] == "running", response.content
 following_process = Process.objects.get(pk=following["id"])
 assert following_process.wait(timeout=30) == 0, following_process.stderr_file.read_text()
+# Real small-budget jobs exercise continuation, queue fairness and cancellation
+# without constructing multi-gigabyte test archives.
+from archivebox.domains.export_service import launch_export
+first_part = launch_export(query=query, user=user, directory=str(Path.cwd() / "exports"), format="wacz", max_bytes=8192, parts=True)
+assert first_part.wait(timeout=30) == 0, first_part.stderr_file.read_text()
+part_url = f"/api/v1/core/snapshots/exports/{first_part.pk}"
+first_status = client.get(part_url, **headers).json()
+assert first_status["result"]["remaining"] == 2, first_status
+assert first_status["result"]["part"] == 1
+assert not Process.objects.filter(parent=first_part, worker_type="site-export").exists()
+first_file = Path(first_status["result"]["destination"]) / "site.wacz"
+first_bytes = first_file.read_bytes()
+response = client.post(first_status["next_url"], **headers)
+assert response.status_code == 202, response.content
+second_part = response.json()
+assert client.post(first_status["next_url"], **headers).json()["id"] == second_part["id"]
+second_process = Process.objects.get(pk=second_part["id"])
+assert second_process.wait(timeout=30) == 0, second_process.stderr_file.read_text()
+second_status = client.get(second_part["status_url"], **headers).json()
+assert second_status["result"]["remaining"] == 1 and second_status["result"]["part"] == 2, second_status
+assert first_file.read_bytes() == first_bytes
+# Hold a real unrelated export so the requested third part waits in the queue.
+blocker = launch_export(query=query, user=user, directory=str(Path.cwd() / "exports"), format="wacz", parts=True)
+os.kill(blocker.pid, signal.SIGSTOP)
+try:
+    third_part = client.post(second_status["next_url"], **headers).json()
+    assert third_part["status"] == "queued" and third_part["queued_ahead"] == 1, third_part
+    cancelled = client.post(third_part["cancel_url"], **headers)
+    assert cancelled.status_code == 200, cancelled.content
+    assert not Path(third_part["result"]["destination"]).exists()
+finally:
+    os.kill(blocker.pid, signal.SIGCONT)
+assert blocker.wait(timeout=30) == 0, blocker.stderr_file.read_text()
+assert first_file.read_bytes() == first_bytes
+for ready in (first_status, second_status):
+    response = client.get(ready["download_url"], **headers)
+    assert response.status_code == 200
+    assert f"part-{ready['result']['part']:03d}.wacz" in response["Content-Disposition"]
+    with zipfile.ZipFile(io.BytesIO(b"".join(response.streaming_content))) as bundle:
+        assert len(json.loads(bundle.read("datapackage.json"))["resources"]) == 1
+        assert bundle.testzip() is None
+    response.close()
 # Public jobs use the same worker and become unavailable after visibility changes.
 response = client.post("/api/v1/core/snapshots/export/html_zip", json.dumps({"query": query}), content_type="application/json")
 assert response.status_code == 202, response.content
@@ -760,3 +802,71 @@ def test_snapshot_export_formats_share_query_and_sort(admin_client, saved_site, 
     with ZipFile(destination / "site.zip") as archive:
         assert [row["url"] for row in json.loads(archive.read("pages.json"))] == expected
         assert [json.loads(line)["url"] for line in archive.read("index.jsonl").splitlines()] == expected
+
+
+@pytest.mark.parametrize("format", ["html_zip", "wacz"])
+def test_archive_parts_preserve_selection_and_finished_downloads(saved_site, tmp_path, format):
+    import zipfile
+    from pathlib import Path
+    from archivebox.core.models import ArchiveResult, Snapshot
+    from archivebox.domains.exports import export_snapshot_part
+
+    source = Path(__file__).parent / "fixtures/memento/iframetest.wacz"
+    for snapshot, _, _ in saved_site:
+        path = snapshot.output_dir / "archivewebpage/archive.wacz"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(source.read_bytes())
+        ArchiveResult.objects.create(
+            snapshot=snapshot,
+            plugin="archivewebpage",
+            status="succeeded",
+            output_str="archivewebpage/archive.wacz",
+        )
+    queryset = Snapshot.objects.filter(pk__in=[snapshot.pk for snapshot, _, _ in saved_site]).order_by("created_at", "pk")
+    # Measure a real single-page export to use the same code with a small budget.
+    single = tmp_path / "single"
+    export_snapshot_part(queryset.filter(pk=queryset.first().pk), destination=single, format=format, max_bytes=1024**3)
+    limit = (single / ("site.wacz" if format == "wacz" else "site.zip")).stat().st_size * 2 + 1024
+    if format == "html_zip":
+        # The static writer budgets uncompressed files, including replay copies.
+        from archivebox.domains.exports import export_snapshots_to_directory
+
+        sizes = []
+        for snapshot in queryset:
+            unpacked = tmp_path / f"unpacked-{snapshot.pk}"
+            export_snapshots_to_directory(queryset.filter(pk=snapshot.pk), destination=unpacked, format="html")
+            sizes.append(sum(path.stat().st_size for path in unpacked.rglob("*") if path.is_file()))
+        limit = max(sizes) + 1024
+    previous = None
+    parts = []
+    included = []
+    for number in range(1, len(saved_site) + 1):
+        destination = tmp_path / f"part-{number}"
+        report = export_snapshot_part(queryset, destination=destination, format=format, max_bytes=limit, previous=previous)
+        assert report["complete"] and report["part"] == number
+        archive = destination / ("site.wacz" if format == "wacz" else "site.zip")
+        assert archive.stat().st_size <= limit
+        with zipfile.ZipFile(archive) as bundle:
+            assert bundle.testzip() is None
+            if format == "wacz":
+                resources = json.loads(bundle.read("datapackage.json"))["resources"]
+                included.extend(bundle.read(resource["path"]) for resource in resources)
+            else:
+                included.extend(page["url"] for page in json.loads(bundle.read("pages.json")))
+        parts.append((archive, archive.read_bytes()))
+        if not report["remaining"]:
+            break
+        if number == 1:
+            with pytest.raises(ValueError, match="remaining selection changed"):
+                export_snapshot_part(
+                    queryset.exclude(pk=queryset.last().pk),
+                    destination=tmp_path / "changed-selection",
+                    format=format,
+                    max_bytes=limit,
+                    previous=destination,
+                )
+            assert not (tmp_path / "changed-selection").exists()
+        previous = destination
+    assert len(parts) > 1
+    assert included == ([source.read_bytes()] * len(saved_site) if format == "wacz" else [snapshot.url for snapshot in queryset])
+    assert all(path.read_bytes() == original for path, original in parts)

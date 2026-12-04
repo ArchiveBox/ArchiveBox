@@ -494,7 +494,12 @@ def _principal(request, *, session_authorized=False):
 
 def _job_urls(process, *, api=False):
     base = f"/api/v1/core/snapshots/exports/{process.pk}" if api else reverse("admin:core_snapshot_export_job", args=[process.pk])
-    return {"status_url": base, "download_url": base.rstrip("/") + "/download/", "cancel_url": base.rstrip("/") + "/cancel/"}
+    return {
+        "status_url": base,
+        "download_url": base.rstrip("/") + "/download/",
+        "cancel_url": base.rstrip("/") + "/cancel/",
+        "next_url": base.rstrip("/") + "/next/",
+    }
 
 
 def _job_data(process, *, api=False):
@@ -588,6 +593,7 @@ def snapshot_export_view(request, format, *, api=False):
                 directory=directory or str(CONSTANTS.DATA_DIR / "exports"),
                 format=format,
                 max_bytes=MAX_ARCHIVE_BYTES if format in {"html_zip", "wacz"} else None,
+                parts=True,
             )
         except (ValueError, OSError):
             logging.getLogger(__name__).exception("Unable to start snapshot export")
@@ -639,21 +645,46 @@ def snapshot_export_job_view(request, process_id, *, action="status", api=False)
     process = next((job for job in jobs if job.pk == process.pk), None)
     if process is None:
         return HttpResponse(status=404)
-    if action == "cancel":
+    if action in {"cancel", "next"}:
         if request.method != "POST":
             from django.http import HttpResponseNotAllowed
 
             return HttpResponseNotAllowed(["POST"])
-        if public_only:
+        if public_only and action == "cancel":
             return HttpResponse(status=403)
         from archivebox.api.auth import token_from_request
 
-        if not token_from_request(request):
+        if not public_only and not token_from_request(request):
             from django.middleware.csrf import CsrfViewMiddleware
 
             rejected = CsrfViewMiddleware(lambda request: HttpResponse()).process_view(request, snapshot_export_job_view, (), {})
             if rejected:
                 return rejected
+        if action == "next":
+            from archivebox.domains.export_service import launch_export
+            import fcntl
+
+            if process.status != Process.StatusChoices.EXITED or process.exit_code != 0 or not process.export_report.get("remaining"):
+                return HttpResponse("No remaining part is ready to export.", status=409)
+            # Two clicks/tabs must enqueue only one continuation. This short
+            # per-job lock is independent of the lock held by a running writer.
+            with (Path(process.pwd) / "next.lock").open("a") as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                following = Process.objects.filter(parent=process, worker_type="site-export").first()
+                if following is None:
+                    following = launch_export(
+                        query=query,
+                        user=principal,
+                        public_only=public_only,
+                        directory=str(Path(value("--destination")).parent),
+                        format=value("--format"),
+                        max_bytes=int(value("--max-bytes", str(MAX_ARCHIVE_BYTES))),
+                        previous=process,
+                        parts=True,
+                    )
+                following = export_jobs(query=query, user=principal, public_only=public_only, process_id=following.pk)[0]
+                following.export_report.setdefault("part", process.export_report.get("part", 1) + 1)
+                return JsonResponse(_job_data(following, api=api), status=202)
         process.kill()
         return JsonResponse(_job_data(process, api=api))
     if request.method not in {"GET", "HEAD"}:
@@ -673,7 +704,15 @@ def snapshot_export_job_view(request, process_id, *, action="status", api=False)
                 config=getattr(request, "archivebox_config", None),
                 selection_before=cutoff,
             )
-            if process.export_report.get("selection_digest") != selection_digest(snapshots, stream_queryset=True):
+            if "--parts" in args:
+                selection_file = Path(value("--destination")) / "selection.json"
+                if not selection_file.is_file():
+                    return HttpResponse(status=404)
+                ids = set(json.loads(selection_file.read_text())["ids"])
+                digest = selection_digest(pk for pk in snapshots.values_list("pk", flat=True).iterator(chunk_size=1000) if str(pk) in ids)
+            else:
+                digest = selection_digest(snapshots, stream_queryset=True)
+            if process.export_report.get("selection_digest") != digest:
                 return HttpResponse("The public selection changed. Export it again.", status=409)
         destination = Path(value("--destination"))
         if value("--format") not in {"html_zip", "wacz"}:
@@ -683,7 +722,9 @@ def snapshot_export_job_view(request, process_id, *, action="status", api=False)
         if not file.is_file() or file.is_symlink() or file.stat().st_size > MAX_ARCHIVE_BYTES:
             return HttpResponse(status=404)
         stream = file.open("rb")
-        response = FileResponse(stream, as_attachment=True, filename=filename)
+        part = process.export_report.get("part")
+        download_name = filename.replace("site.", f"site-part-{part:03d}.") if part else filename
+        response = FileResponse(stream, as_attachment=True, filename=download_name)
         # Django otherwise buffers the synchronous file iterator under ASGI.
         if _is_asgi_request(request):
             response.streaming_content = _stream_ranged_file_async(RangedFileReader(stream))
