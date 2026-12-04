@@ -38,8 +38,10 @@ from django.utils import timezone
 from django.views import View
 from django.views.decorators.cache import never_cache
 from django.views.decorators.csrf import csrf_exempt, csrf_protect
+from django.views.csrf import csrf_failure as django_csrf_failure
 from django.views.generic import FormView
 from django.views.generic.list import ListView
+
 
 from archivebox.config import CONSTANTS, CONSTANTS_CONFIG, VERSION
 from archivebox.config.common import (
@@ -126,6 +128,29 @@ from archivebox.search.config import (
 )
 from archivebox.search.query import url_search_q
 from archivebox.search.views import get_cached_public_search_state, ranked_page_ids, search_row_cursor, streamed_page_ids
+
+
+@never_cache
+def csrf_failure(request: HttpRequest, reason: str = "") -> HttpResponse:
+    # First-run setup and another tab's login can invalidate the displayed form.
+    # Discard the rejected POST and get a new form/cookie; never replay credentials
+    # or turn an origin/referer rejection into an accepted login.
+    match = request.resolver_match
+    if request.method == "POST" and match and match.view_name in {"admin:login", "account_login"} and reason.startswith("CSRF "):
+        from django.contrib.auth import REDIRECT_FIELD_NAME
+        from django.urls import reverse
+
+        query = QueryDict(mutable=True)
+        destination = request.POST.get(REDIRECT_FIELD_NAME) or request.GET.get(REDIRECT_FIELD_NAME)
+        if destination and url_has_allowed_host_and_scheme(
+            destination,
+            allowed_hosts={request.get_host()},
+            require_https=request.is_secure(),
+        ):
+            query[REDIRECT_FIELD_NAME] = destination
+        url = reverse(match.view_name)
+        return redirect(f"{url}?{query.urlencode(safe='/')}" if query else url)
+    return django_csrf_failure(request, reason=reason)
 
 
 def _files_index_target(snapshot: Snapshot, archivefile: str | None) -> str:
