@@ -771,7 +771,7 @@ def prepare_library(evidence_dir, *, model=""):
             if snapshot := ai_snapshots.get(plugin):
                 snapshot_path = build_snapshot_detail_path(snapshot.archive_path_from_db)
                 views.append(
-                    f"{name}|{base}{snapshot_path}#{plugin}/{artifact}|{snapshot_path}|archivebox/templates/core/snapshot.html",
+                    f"{name}|{base}{snapshot_path}#{plugin}/{artifact}|{snapshot_path}|archivebox/templates/core/snapshot.html|snapshot-expanded",
                 )
             else:
                 raise RuntimeError(f"No captured output for {name}")
@@ -1041,7 +1041,8 @@ def plugin_screenshot_plan() -> dict:
         enable_schema = config.get("properties", {}).get(enabled_key, {})
         enabled = enable_schema.get("default", False)
         if recipe.get("enabled") or recipe.get("url"):
-            enabled_plugins.append(plugin)
+            if enable_schema:
+                enabled_plugins.append(plugin)
             enabled = True
         if page := recipe.get("app_page"):
             app_pages.append({**page, "name": recipe["view"], "plugin": plugin})
@@ -1071,6 +1072,9 @@ def plugin_screenshot_plan() -> dict:
                 if recipe.get("importer"):
                     required.append(config_name)
                 feed = next(iter(config.get("importers", {})), None)
+                server_only = bool(config.get("properties")) and all(
+                    field.get("x-scope") == "server" for field in config["properties"].values()
+                )
                 config_views.append(
                     {
                         "name": config_name,
@@ -1079,7 +1083,7 @@ def plugin_screenshot_plan() -> dict:
                         "source": "archivebox/importers/templates/importers/configure.html"
                         if feed
                         else "archivebox/templates/plugins/plugin_config_grid.html",
-                        "mode": "" if feed else f"plugin-config:{plugin}",
+                        "mode": "" if feed else f"{'machine-config' if server_only else 'plugin-config'}:{plugin}",
                     },
                 )
         elif enabled and (
@@ -1130,6 +1134,37 @@ def plugin_screenshot_plan() -> dict:
         "config_views": config_views,
         "importer_views": importer_views,
     }
+
+
+def recipe_output_succeeded(snapshot_id, owner, output_plugin):
+    """Verify native work, or the source preview for an importer-only plugin."""
+    from abx_plugins import get_plugins_dir
+    from archivebox.core.models import ArchiveResult
+
+    plugin_dir = get_plugins_dir() / owner
+    config = json.loads((plugin_dir / "config.json").read_text())
+    # Importers illustrate their source document without inventing a Snapshot
+    # hook result or creating an importer merely to photograph that document.
+    if config.get("importers") and not any(plugin_dir.glob("on_Snapshot__*")):
+        owner = output_plugin
+    return ArchiveResult.objects.filter(
+        snapshot_id=snapshot_id,
+        plugin=owner,
+        status__in=[ArchiveResult.StatusChoices.SUCCEEDED, ArchiveResult.StatusChoices.NORESULTS],
+    ).exists()
+
+
+def file_browser_preview(snapshot_id, plugin):
+    """Show real saved files for plugins without a selectable output card."""
+    from urllib.parse import quote
+    from archivebox.core.models import ArchiveResult
+
+    for result in ArchiveResult.objects.filter(snapshot_id=snapshot_id, plugin=plugin, status=ArchiveResult.StatusChoices.SUCCEEDED):
+        if output := result.embed_path_db():
+            # Browsing the containing directory shows the actual generated
+            # thumbnails, including favicon.ico and pdftoppm's nested PNGs.
+            return quote(Path(output).parent.as_posix() + "/", safe="/") + "?files=1"
+    return ""
 
 
 def supplementary_recipe_views(recipe, owner, source_url=None):

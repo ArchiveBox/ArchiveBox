@@ -448,7 +448,7 @@ add_supplementary_template_capture() {
 
     uv run --no-sync --project "$REPO_DIR" "$REPO_DIR/bin/screenshot_gallery_helpers.py" validate "$discovery_report" "$snapshot_view_path"
 
-    local supplementary_plugin output_plugin discovered_preview_url capture_mode
+    local supplementary_plugin output_plugin discovered_preview_url capture_mode preview_path
     for supplementary_plugin in "${supplementary_plugins[@]}"; do
         output_plugin="$(uv run --no-project python -c 'import json,sys; print(json.load(open(sys.argv[1]))["overrides"][sys.argv[2]].get("output_plugin", sys.argv[2]))' "$PLUGIN_SCREENSHOT_PLAN" "$supplementary_plugin")"
         discovered_preview_url="$(
@@ -456,13 +456,23 @@ add_supplementary_template_capture() {
                 uv run --no-cache --project "$REPO_DIR" python -c \
                 'import json, os; report=json.load(open(os.environ["UI_SCREENSHOT_DISCOVERY_REPORT"])); match=next((output for output in report["checks"]["snapshotOutputs"] if output["plugin"] == os.environ["UI_SCREENSHOT_EXPECT_PLUGIN"]), None); print(match["previewUrl"] if match else "")'
         )"
+        preview_path="$output_plugin"
+        if [[ -z "$discovered_preview_url" ]]; then
+            preview_path="$(
+                cd "$DATA_DIR"
+                UI_SCREENSHOT_SNAPSHOT_ID="$snapshot_id" UI_SCREENSHOT_OUTPUT_PLUGIN="$output_plugin" \
+                    uv run --no-cache --project "$REPO_DIR" archivebox manage shell --no-imports -c \
+                    'import os; from screenshot_gallery_helpers import file_browser_preview; print(file_browser_preview(os.environ["UI_SCREENSHOT_SNAPSHOT_ID"], os.environ["UI_SCREENSHOT_OUTPUT_PLUGIN"]))'
+            )"
+            [[ -z "$preview_path" ]] || discovered_preview_url="$snapshot_view_url#$preview_path"
+        fi
         # A delegated output must follow the owner's native execution. A
         # successful no-op is also useful: pages may already be ad/modal-free.
         if [[ "$output_plugin" != "$supplementary_plugin" ]] && ! (
             cd "$DATA_DIR"
-            UI_SCREENSHOT_SNAPSHOT_ID="$snapshot_id" UI_SCREENSHOT_OWNER="$supplementary_plugin" \
+            UI_SCREENSHOT_SNAPSHOT_ID="$snapshot_id" UI_SCREENSHOT_OWNER="$supplementary_plugin" UI_SCREENSHOT_OUTPUT_PLUGIN="$output_plugin" \
                 uv run --no-cache --project "$REPO_DIR" archivebox manage shell --no-imports -c \
-                    'import os; from archivebox.core.models import ArchiveResult; raise SystemExit(not ArchiveResult.objects.filter(snapshot_id=os.environ["UI_SCREENSHOT_SNAPSHOT_ID"], plugin=os.environ["UI_SCREENSHOT_OWNER"], status__in=[ArchiveResult.StatusChoices.SUCCEEDED, ArchiveResult.StatusChoices.NORESULTS]).exists())'
+                    'import os; from screenshot_gallery_helpers import recipe_output_succeeded; raise SystemExit(not recipe_output_succeeded(os.environ["UI_SCREENSHOT_SNAPSHOT_ID"], os.environ["UI_SCREENSHOT_OWNER"], os.environ["UI_SCREENSHOT_OUTPUT_PLUGIN"]))'
         ); then
             discovered_preview_url=""
         fi
@@ -487,7 +497,7 @@ add_supplementary_template_capture() {
             "$PLUGIN_SCREENSHOT_PLAN" "$supplementary_plugin")"
         recipe_url="$(uv run --no-cache --project "$REPO_DIR" python -c 'import json,sys; print(json.load(open(sys.argv[1]))["overrides"][sys.argv[2]]["url"])' "$PLUGIN_SCREENSHOT_PLAN" "$supplementary_plugin")"
         if [[ "$source_url" == "$recipe_url" ]]; then
-            VIEWS+=("Snapshot View ($supplementary_plugin)|$snapshot_view_url#$output_plugin|$snapshot_view_path|archivebox/templates/core/snapshot.html|$capture_mode")
+            VIEWS+=("Snapshot View ($supplementary_plugin)|$snapshot_view_url#$preview_path|$snapshot_view_path|archivebox/templates/core/snapshot.html|$capture_mode")
         fi
         output_views="$(uv run --no-cache --project "$REPO_DIR" python - "$PLUGIN_SCREENSHOT_PLAN" "$supplementary_plugin" "$source_url" "$discovered_preview_url" <<'PYVIEWS'
 import json, sys
@@ -554,6 +564,12 @@ config_views="$(uv run --no-cache --project "$REPO_DIR" python -c \
     "$PLUGIN_SCREENSHOT_PLAN")"
 while IFS='|' read -r config_name config_path config_source config_mode; do
     [[ -z "$config_path" ]] && continue
+    # Server-scoped settings are edited on the current Machine, not on a crawl.
+    if [[ "$config_mode" == machine-config:* ]]; then
+        machine_id="$(cd "$DATA_DIR"; uv run --no-sync --project "$REPO_DIR" archivebox manage shell --no-imports -c 'from archivebox.machine.models import Machine; print(Machine.current().pk)')"
+        config_path="/admin/machine/machine/$machine_id/change/"
+        config_mode="plugin-config:${config_mode#machine-config:}"
+    fi
     VIEWS+=("$config_name|$ADMIN_BASE_URL$config_path|$config_path|$config_source|$config_mode")
 done <<<"$config_views"
 
@@ -606,6 +622,7 @@ while [[ "$capture_index" -lt "${#VIEWS[@]}" ]]; do
     snapshot_header=expanded
     [[ "$name" != "Snapshot View ("* ]] || snapshot_header=collapsed
     [[ "$capture_mode" != "snapshot-collapsed" ]] || snapshot_header=collapsed
+    [[ "$capture_mode" != "snapshot-expanded" && "$url" != *"?files=1" ]] || snapshot_header=expanded
     wait_for_text=""
     [[ "$capture_mode" != wait-text:* ]] || wait_for_text="${capture_mode#wait-text:}"
     wait_for_selector=""
@@ -625,6 +642,7 @@ while [[ "$capture_index" -lt "${#VIEWS[@]}" ]]; do
     export SCREENSHOT_REPLAY_URL=""
     [[ "$capture_mode" != wait-replay-url:* ]] || export SCREENSHOT_REPLAY_URL="${capture_mode#wait-replay-url:}"
     config_selector=""
+    [[ "$capture_mode" != wait-selector:* ]] || config_selector="$wait_for_selector"
     [[ "$name" != "Rule scripts" ]] || config_selector="#actions"
     [[ "$capture_mode" != "persona-state" ]] || config_selector=".persona-browser-state"
     config_click_selector=""

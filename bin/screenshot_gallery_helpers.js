@@ -142,6 +142,16 @@ async function waitForVisibleCardPreviews(page, timeout = 45000) {
       && new URL(location.href).searchParams.get('files') === '1'
       && Boolean(document.querySelector('.directory-list'));
   }, {timeout}, await previewHandle.evaluate((iframe) => iframe.src));
+  if (await preview.$('replay-web-page')) {
+    // The WACZ wrapper finishes loading before its nested replay has rendered.
+    // Wait for content, without coupling screenshots to the captured site's UI.
+    const replay = await page.waitForFrame(frame => {
+      let ancestor = frame.parentFrame();
+      while (ancestor && ancestor !== preview) ancestor = ancestor.parentFrame();
+      return ancestor === preview && /\/replay\/w\//.test(frame.url());
+    }, {timeout});
+    await replay.waitForFunction(() => Boolean(document.body?.innerText.trim()), {timeout});
+  }
   for (const pdfHandle of await preview.$$('iframe', {isolate: false})) {
     const visiblePdf = await pdfHandle.evaluate((iframe) => {
       const rect = iframe.getBoundingClientRect();
