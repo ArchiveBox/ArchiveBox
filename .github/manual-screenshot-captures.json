@@ -254,10 +254,10 @@
     "profile": "mobile",
     "width": 390,
     "height": 844,
-    "ttfb_ms": 76,
+    "ttfb_ms": 88,
     "path": "/web/20261204/docs.google.com/06b129ccda347e878000e19a9febb6b2#screenshot",
-    "captured_at": "2026-12-04T11:02:17.508454+00:00",
-    "source_revision": "9b2c74c532a5a7015acb82faa3cd8daa1d9b0234"
+    "captured_at": "2026-12-04T11:05:44.569833+00:00",
+    "source_revision": "f55ac5277e26c91c9dd0a583b48585ce914a750f"
   },
   "snapshot-view-ublock": {
     "name": "Snapshot View (ublock)",
@@ -267,9 +267,9 @@
     "profile": "mobile",
     "width": 390,
     "height": 844,
-    "ttfb_ms": 59,
+    "ttfb_ms": 88,
     "path": "/web/20261204/www.yahoo.com/06b129d29b22791f8000a763d95af198#screenshot",
-    "captured_at": "2026-12-04T11:02:21.646314+00:00",
-    "source_revision": "9b2c74c532a5a7015acb82faa3cd8daa1d9b0234"
+    "captured_at": "2026-12-04T11:05:44.624011+00:00",
+    "source_revision": "f55ac5277e26c91c9dd0a583b48585ce914a750f"
   }
 }
