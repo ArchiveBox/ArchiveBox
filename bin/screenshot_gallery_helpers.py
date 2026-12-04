@@ -1593,6 +1593,7 @@ def refresh_gallery(html_path: Path) -> None:
 
 
 PUBLIC_LANES = {
+    "canva": ("canva",),
     **{plugin: (plugin,) for plugin in ("git", "packageregistry", "papersdl", "staticfile", "ytdlp", "iwork")},
     "cad": ("caddl",),
     "boards": ("drawio", "excalidraw", "tldraw"),
@@ -1628,7 +1629,7 @@ def recipes(plan, split):
         if split and known:
             owners = {PUBLIC_OWNERS[name] for name in known}
             if len(owners) != 1 or names != known:
-                raise ValueError("An anonymous recipe would split a native source across lanes")
+                raise ValueError("A gallery recipe would split a native source across lanes")
             lane = owners.pop()
             url = example["url"]
             for name in known:
@@ -1636,12 +1637,12 @@ def recipes(plan, split):
                 views = [f"Snapshot View ({name})"] if url == recipe["url"] else []
                 views.extend(output["name"] for output in recipe.get("outputs", ()) if output.get("url", recipe["url"]) == url)
                 if moved[lane].intersection(views):
-                    raise ValueError(f"Anonymous lane captures a view more than once: {lane}")
+                    raise ValueError(f"Gallery lane captures a view more than once: {lane}")
                 moved[lane].update(views)
             continue
         yield ",".join(example["plugins"]) + "|" + example["url"]
     if split and moved != public_views(plan):
-        raise ValueError("Anonymous recipe partition no longer covers the exact public gallery views")
+        raise ValueError("Gallery recipe partition no longer covers the exact assigned views")
 
 
 def identity():

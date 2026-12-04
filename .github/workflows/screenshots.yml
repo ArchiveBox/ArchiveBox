@@ -45,6 +45,7 @@ jobs:
     outputs:
       changed: ${{ steps.check.outputs.changed == 'true' || github.event_name == 'schedule' }}
       plugin_revision: ${{ steps.plugins.outputs.revision }}
+      runner: ${{ steps.runner.outputs.use-runner || '["ubuntu-26.04"]' }}
       key: ${{ steps.check.outputs.key }}
     steps:
       # Resolve main once: every shard must use the same current recipes even
@@ -61,6 +62,12 @@ jobs:
             [[ "$ancestry" == ahead || "$ancestry" == identical ]]
           fi
           echo "revision=$revision" >> "$GITHUB_OUTPUT"
+      - name: Select available Canva CI capacity
+        id: runner
+        if: vars.UGNAS_CI_ENABLED == 'true' && github.ref == 'refs/heads/dev'
+        uses: ArchiveBox/monorepo/.github/actions/select-ci-runner@main
+        with:
+          github-token: ${{ secrets.RUNNER_STATUS_TOKEN }}
       - id: check
         uses: ArchiveBox/monorepo/.github/actions/changed-scheduled-inputs@main
 
@@ -106,14 +113,14 @@ jobs:
             plugins: playwright,puppeteer,ublock,infiniscroll,modalcloser,istilldontcareaboutcookies,twocaptcha
           - lane: iwork
             plugins: iwork
-    steps:
+    steps: &gallery-recipe-steps
       - name: Set up archivebox-proxy
         if: >-
           github.repository == 'ArchiveBox/ArchiveBox' && github.ref == 'refs/heads/dev' &&
           (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
         uses: ArchiveBox/monorepo/.github/actions/setup-archivebox-proxy@f91164d859e94809c97b1df8d0d45bac01fb89d3
         with:
-          proxy: ${{ vars.ARCHIVEBOX_PROXY_TAILNET_URL }}
+          proxy: ${{ vars[runner.environment == 'self-hosted' && 'ARCHIVEBOX_PROXY_LAN_URL' || 'ARCHIVEBOX_PROXY_TAILNET_URL'] }}
           ca: ${{ vars.ARCHIVEBOX_PROXY_CA }}
           tailscale-tags: ${{ vars.ARCHIVEBOX_PROXY_TAILSCALE_TAGS }}
           tailscale-client-id: ${{ vars.ARCHIVEBOX_PROXY_TAILSCALE_CLIENT_ID_DEV }}
@@ -228,7 +235,17 @@ jobs:
       - name: Install screenshot display dependencies
         run: sudo --preserve-env=APT_CONFIG,http_proxy,https_proxy,no_proxy apt-get install -y xvfb xauth poppler-utils ffmpeg
 
-      - name: Capture native public recipe
+      - name: Prepare the authorized Canva persona
+        if: matrix.lane == 'canva'
+        env:
+          AUTH_STORAGE_JSON: ${{ secrets.CANVA_AUTH_STORAGE_JSON || secrets.PROVIDER_AUTH_STORAGE_JSON }}
+        run: |
+          test -n "$AUTH_STORAGE_JSON"
+          umask 077
+          printf '%s' "$AUTH_STORAGE_JSON" > "$RUNNER_TEMP/provider-auth.json"
+          echo "AUTH_STORAGE_FILE=$RUNNER_TEMP/provider-auth.json" >> "$GITHUB_ENV"
+
+      - name: Capture native plugin recipe
         run: |
           # Match the tested compound-view experiment without changing the
           # existing five singleton jobs' default extractor configuration.
@@ -257,20 +274,50 @@ jobs:
           UI_SCREENSHOT_MANIFEST_OUT: ${{ runner.temp }}/public-recipe-capture.jsonl
           UI_SCREENSHOT_UNAVAILABLE_OUT: ${{ runner.temp }}/public-recipe-unavailable.txt
 
-      - name: Validate and package native public recipe
+      - name: Validate and package native plugin recipe
         env:
           PUBLIC_RECIPE: ${{ matrix.lane }}
         run: |
           uv run --no-sync python bin/screenshot_gallery_helpers.py pack "$PUBLIC_RECIPE" \
             "$RUNNER_TEMP/public-recipe-capture.jsonl" "$RUNNER_TEMP/public-recipe-png" "$RUNNER_TEMP/public-recipe-bundle" --unavailable "$RUNNER_TEMP/public-recipe-unavailable.txt"
 
-      - name: Upload anonymous capture shard
+      - name: Upload capture shard
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: gallery-capture-${{ github.run_attempt }}-${{ matrix.lane }}
           path: ${{ runner.temp }}/public-recipe-bundle
           if-no-files-found: error
           retention-days: 7
+
+      - name: Remove provider persona and browser profiles
+        if: always() && matrix.lane == 'canva'
+        run: |
+          rm -f "$RUNNER_TEMP/provider-auth.json"
+          rm -rf "$RUNNER_TEMP/public-recipe-data"
+
+  provider_recipes:
+    name: Gallery provider recipe /${{ matrix.lane }}
+    needs: changes
+    if: needs.changes.outputs.changed == 'true' && github.ref == 'refs/heads/dev' && inputs.plugin_revision == '' && (inputs.plugins == '' || inputs.plugins == 'canva')
+    # Canva's integration test uses the same online ugNAS selection because
+    # hosted egress receives a Cloudflare challenge before the editor loads.
+    # Keep the Docker-based TLSNotary verifier on the hosted base job.
+    runs-on: ${{ fromJSON(needs.changes.outputs.runner) }}
+    environment: provider-capture
+    concurrency:
+      group: gallery-provider-capture-${{ github.ref }}-${{ matrix.lane }}
+      cancel-in-progress: false
+      queue: max
+    permissions:
+      contents: read
+      id-token: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - lane: canva
+            plugins: canva
+    steps: *gallery-recipe-steps
 
   deploy:
     needs: changes
@@ -280,7 +327,7 @@ jobs:
       group: gallery-provider-capture-${{ github.ref }}
       cancel-in-progress: false
       queue: max
-    if: (needs.changes.outputs.changed == 'true' || inputs.plugin_revision != '') && github.ref == 'refs/heads/dev'
+    if: (needs.changes.outputs.changed == 'true' || inputs.plugin_revision != '') && github.ref == 'refs/heads/dev' && inputs.plugins != 'canva'
     runs-on: ubuntu-26.04
     environment: provider-capture
     permissions:
@@ -657,7 +704,7 @@ jobs:
           rm -rf "$RUNNER_TEMP/provider-gallery-data"
 
   assemble:
-    needs: [changes, deploy, public_recipes]
+    needs: [changes, deploy, public_recipes, provider_recipes]
     if: inputs.plugin_revision == '' && inputs.plugins == ''
     runs-on: ubuntu-26.04
     timeout-minutes: 15
