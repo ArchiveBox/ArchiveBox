@@ -409,9 +409,17 @@ def test_query_export_combines_native_filters_and_public_visibility(saved_site, 
     assert not (tmp_path / "private/site.zip").exists()
 
 
-def test_archive_job_api_exports_selected_files_and_revokes_public_download(initialized_archive):
+def test_archive_job_api_exports_selected_files_and_revokes_public_download(cached_abxpkg_lib_dir, initialized_archive):
+    import os
     from pathlib import Path
+
+    from abx_plugins import get_plugins_dir
+    from abx_plugins.plugins.base.testing import install_required_binary_from_config
+
     from archivebox.tests.conftest import run_python_cwd
+
+    # Saved WACZ bytes alone do not provide the offline replay bundle.
+    install_required_binary_from_config(Path(get_plugins_dir()) / "archivewebpage", "archivewebpage", env=dict(os.environ))
 
     fixture = Path(__file__).parent / "fixtures/original-domain-replay"
     script = """
