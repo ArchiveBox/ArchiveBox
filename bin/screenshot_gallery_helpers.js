@@ -842,22 +842,10 @@ async function prepareExports(page, adminBaseUrl, libraryUrl, homepage) {
     const invalidStatus = await page.evaluate(async url => (await fetch(url, {credentials: 'include'})).status, url.href);
     if (invalidStatus !== 401) throw new Error(`Invalid ${format} key inherited browser permissions: ${invalidStatus}`);
   }
-  await page.goto(`${adminBaseUrl}/admin/importers/`, {waitUntil: 'domcontentloaded'});
-  let sourceUrl = await page.$$eval('table a', links => links.find(link => link.textContent.trim() === 'Hacker News RSS')?.href);
-  if (!sourceUrl) {
-    await page.goto(`${adminBaseUrl}/admin/importers/new/importer_rss/feed/`, {waitUntil: 'domcontentloaded'});
-    await page.type('#id_setting_IMPORTER_RSS_URL', 'https://news.ycombinator.com/rss');
-    await page.click('details.advanced summary');
-    await page.$eval('#id_name', node => { node.value = ''; });
-    await page.type('#id_name', 'Hacker News RSS');
-    await page.type('#id_schedule', 'daily');
-    await submit(page, '.form-card button[type="submit"]');
-    sourceUrl = page.url();
-    if (!/\/admin\/importers\/[0-9a-f-]+\/$/.test(new URL(sourceUrl).pathname)) throw new Error('Native RSS importer was not saved.');
-  }
+  // The importer_rss screenshot recipe owns its settings view. Adding the same
+  // title here with a different URL gives the gallery conflicting metadata.
   return [
     {name: 'Filtered snapshot exports', url: libraryUrl, path: new URL(libraryUrl).pathname + new URL(libraryUrl).search, source: 'archivebox/core/admin_snapshots.py'},
-    {name: 'RSS importer settings', url: `${sourceUrl}edit/`, path: `${new URL(sourceUrl).pathname}edit/`, source: 'archivebox/importers/views.py'},
   ];
 }
 
