@@ -113,11 +113,13 @@ jobs:
           (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
         uses: ArchiveBox/monorepo/.github/actions/setup-archivebox-proxy@f91164d859e94809c97b1df8d0d45bac01fb89d3
         with:
-          proxy: ${{ vars[runner.environment == 'self-hosted' && 'ARCHIVEBOX_PROXY_LAN_URL' || 'ARCHIVEBOX_PROXY_TAILNET_URL'] }}
+          proxy: ${{ vars.ARCHIVEBOX_PROXY_TAILNET_URL }}
           ca: ${{ vars.ARCHIVEBOX_PROXY_CA }}
           tailscale-tags: ${{ vars.ARCHIVEBOX_PROXY_TAILSCALE_TAGS }}
-          tailscale-client-id: ${{ vars.ARCHIVEBOX_PROXY_TAILSCALE_CLIENT_ID_DEV }}
-          tailscale-audience: ${{ vars.ARCHIVEBOX_PROXY_TAILSCALE_AUDIENCE_DEV }}
+          # Protected provider jobs have a different OIDC subject from public
+          # recipes. Reuse the base capture's existing workload identity.
+          tailscale-client-id: ${{ vars[matrix.lane == 'canva' && 'ARCHIVEBOX_PROXY_TAILSCALE_CLIENT_ID_PROVIDER_CAPTURE' || 'ARCHIVEBOX_PROXY_TAILSCALE_CLIENT_ID_DEV'] }}
+          tailscale-audience: ${{ vars[matrix.lane == 'canva' && 'ARCHIVEBOX_PROXY_TAILSCALE_AUDIENCE_PROVIDER_CAPTURE' || 'ARCHIVEBOX_PROXY_TAILSCALE_AUDIENCE_DEV'] }}
           # Gallery interactions need live provider state. The dependency
           # proxy deliberately caches API responses too, which can freeze
           # export-status polling and replay obsolete editor controls.
