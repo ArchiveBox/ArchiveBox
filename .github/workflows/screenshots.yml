@@ -464,7 +464,7 @@ jobs:
           SCREENSHOT_FAILURE_DIR: ${{ runner.temp }}/gallery-failure-diagnostics
           UI_SCREENSHOT_SPLIT_PUBLIC: ${{ inputs.plugin_revision == '' && '1' || '0' }}
           UI_SCREENSHOT_MANIFEST_OUT: ${{ runner.temp }}/base-capture.jsonl
-          UI_SCREENSHOT_UNAVAILABLE_OUT: ${{ inputs.plugin_revision == '' && format('{0}/base-unavailable.txt', runner.temp) || '' }}
+          UI_SCREENSHOT_UNAVAILABLE_OUT: ${{ runner.temp }}/base-unavailable.txt
 
       - name: Validate and package the native base captures
         if: inputs.plugin_revision == ''
