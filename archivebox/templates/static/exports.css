@@ -15,7 +15,8 @@
 #export-notifications [hidden]{display:none}#export-notifications code{flex-basis:100%;overflow-wrap:anywhere;min-width:0;font-size:11px}#export-notifications :focus-visible{outline:2px solid currentColor;outline-offset:2px}
 @media(max-width:600px){#export-notifications{right:12px;bottom:max(12px,env(safe-area-inset-bottom));width:calc(100vw - 24px)}}
 
-#export-notifications .export-notification-actions{display:flex;flex-wrap:wrap;gap:6px 8px;flex-basis:100%}
+/* Let the button shrink inside the popup so the filename can ellipsize. */
+#export-notifications .export-notification-actions{display:flex;flex-wrap:wrap;gap:6px 8px;flex-basis:100%;min-width:0}
 
 /* Keep completed counts and timing together; the download replaces the full bar. */
 #export-notifications .success progress{display:none}
