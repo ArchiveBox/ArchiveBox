@@ -796,6 +796,9 @@ body.model-snapshot.change-list .snapshot-library #changelist #changelist-form>.
     #changelist .snapshot-count-toggle.has-selection { color: #862447; }
     #changelist-filter { grid-area: filters; width: auto; margin: 0; }
     #changelist-form > .results { grid-area: results; min-width: 0; }
+    /* The action wrappers use display:contents, so the results own the divider
+       below both the selected-row buttons and the optional tag editor. */
+    &:has(.action-buttons:not([hidden])) #changelist-form > .results { border-top: 1px solid #e4e7ec; }
     #changelist-form > .changelist-footer { grid-area: footer; min-width: 0; }
     #folder-sidebar {
       grid-area: sidebar;
