@@ -409,17 +409,22 @@ def test_query_export_combines_native_filters_and_public_visibility(saved_site, 
     assert not (tmp_path / "private/site.zip").exists()
 
 
-def test_archive_job_api_exports_selected_files_and_revokes_public_download(cached_abxpkg_lib_dir, initialized_archive):
+@pytest.fixture
+def export_replay_bundle(cached_abxpkg_lib_dir):
     import os
     from pathlib import Path
 
     from abx_plugins import get_plugins_dir
     from abx_plugins.plugins.base.testing import install_required_binary_from_config
 
-    from archivebox.tests.conftest import run_python_cwd
-
     # Saved WACZ bytes alone do not provide the offline replay bundle.
     install_required_binary_from_config(Path(get_plugins_dir()) / "archivewebpage", "archivewebpage", env=dict(os.environ))
+
+
+def test_archive_job_api_exports_selected_files_and_revokes_public_download(export_replay_bundle, initialized_archive):
+    from pathlib import Path
+
+    from archivebox.tests.conftest import run_python_cwd
 
     fixture = Path(__file__).parent / "fixtures/original-domain-replay"
     script = """
@@ -813,7 +818,7 @@ def test_snapshot_export_formats_share_query_and_sort(admin_client, saved_site, 
 
 
 @pytest.mark.parametrize("format", ["html_zip", "wacz"])
-def test_archive_parts_preserve_selection_and_finished_downloads(saved_site, tmp_path, format):
+def test_archive_parts_preserve_selection_and_finished_downloads(export_replay_bundle, saved_site, tmp_path, format):
     import zipfile
     from pathlib import Path
     from archivebox.core.models import ArchiveResult, Snapshot
