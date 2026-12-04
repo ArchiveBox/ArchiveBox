@@ -140,6 +140,15 @@ function setupActionSummary() {
     const counter = summary.querySelector('.action-counter')
     const formatter = new Intl.NumberFormat()
     const selectAllParam = '_archivebox_select_all'
+    const mobileButton = summary.querySelector('.snapshot-count-toggle')
+    const mobileMenu = summary.querySelector('#snapshot-count-menu')
+    const compactCount = function(count) {
+        if (count < 1000) return String(count)
+        if (count < 10000) return `${Math.ceil(count / 100) / 10}k`
+        if (count < 999500) return `${Math.round(count / 1000)}k`
+        return `${Math.round(count / 100000) / 10}M`
+    }
+
     const getSelectedCount = function() {
         const selectAcross = document.querySelector('div.actions input.select-across')?.value === '1'
         if (selectAcross) {
@@ -233,8 +242,63 @@ function setupActionSummary() {
         if (totalCount) {
             totalCount.hidden = false
         }
+        if (mobileButton) {
+            // Cached totals and streaming lower bounds are presentation only.
+            // select_across remains Django's authority for selecting unseen rows.
+            const matches = Number(summary.dataset.displayCount || summary.dataset.resultCount || 0)
+            const exact = summary.dataset.countExact === 'true'
+            const all = selectAcross || (exact && selected > 0 && selected === Number(summary.dataset.resultCount))
+            mobileButton.classList.toggle('has-selection', selected > 0)
+            mobileButton.classList.toggle('all-selected', all)
+            mobileButton.querySelector('[data-mobile-count]').textContent =
+                (selected && !all ? compactCount(selected) + '/' : '') + compactCount(matches)
+            const qualifier = exact ? '' : summary.dataset.countCached === 'true' ? 'approximately ' : 'at least '
+            const description = `${qualifier}${formatter.format(matches)} matches`
+            mobileButton.setAttribute('aria-label', `${all ? 'All matches selected; ' : selected ? formatter.format(selected) + ' selected; ' : ''}${description}. Selection and filters`)
+            mobileButton.title = mobileButton.getAttribute('aria-label')
+            mobileMenu.querySelector('[data-selection="none"]').hidden = !selected && !selectAcross
+            mobileMenu.querySelector('[data-select-matches]').textContent = `Select all ${formatter.format(matches)} matches`
+            mobileMenu.querySelector('[data-select-page]').textContent = `Select all ${formatter.format(pageCount)} on this page only`
+            mobileMenu.querySelector('[data-selection="matches"]').disabled = !matches
+            mobileMenu.querySelector('[data-selection="page"]').disabled = !pageCount
+        }
         updateActionControlVisibility()
     }
+    mobileMenu?.addEventListener('click', function(event) {
+        const item = event.target.closest('[data-selection]')
+        if (!item) return
+        event.preventDefault()
+        const command = item.dataset.selection
+        if (command === 'none' || command === 'page') {
+            // Going from all matches to this page must clear select_across even
+            // when every visible checkbox was already checked. Use Django's
+            // clear link first so its counter and lastChecked state stay in sync.
+            if (document.getElementById('action-toggle')) summary.querySelector('.clear a')?.click()
+            const across = document.querySelector('div.actions input.select-across')
+            if (across) across.value = '0'
+            document.querySelectorAll('#changelist-form input.action-select:checked').forEach(box => {
+                box.checked = false
+                box.dispatchEvent(new Event('change', {bubbles: true}))
+                box.closest('.card')?.classList.remove('selected-card')
+            })
+            const toggle = document.getElementById('action-toggle')
+            if (toggle) toggle.checked = false
+            if (command === 'page') selectCurrentPageWithDjango()
+        } else if (command === 'matches') {
+            selectCurrentResultsWithDjango()
+        } else if (command === 'filters') {
+            if (document.body.classList.contains('filters-collapsed')) document.getElementById('changelist-toolbar-filter-toggle')?.click()
+        } else if (command === 'reset') {
+            const url = new URL(location.href)
+            // Keep presentation choices; remove search, scopes and pagination.
+            url.hash = ''
+            const keep = new Set(['o', 'ot', 'view', 'sidebar', 'search_mode'])
+            for (const key of [...url.searchParams.keys()]) if (!keep.has(key)) url.searchParams.delete(key)
+            location.assign(url.href)
+        }
+        mobileMenu.hidePopover()
+        update()
+    })
     new MutationObserver(update).observe(counter, { childList: true, characterData: true, subtree: true })
     document.querySelector('#changelist-form')?.addEventListener('change', function() {
         window.setTimeout(update, 0)
@@ -264,6 +328,7 @@ function setupActionSummary() {
             update()
         }, 0)
     }
+    window.archiveboxInitLibraryMenus?.(document)
     update()
 }
 function setupSearchModeSelect() {

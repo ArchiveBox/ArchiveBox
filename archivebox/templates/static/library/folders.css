@@ -666,6 +666,21 @@ body.model-snapshot.change-list .snapshot-library #changelist #changelist-form>.
 .library-load-status{padding:4px 12px;font-size:11px!important;color:var(--body-quiet-color)}
 .library-entry.has-open-menu .folder-row-actions{opacity:1;pointer-events:auto;background:var(--body-bg,#fff)}
 
+/* Touch users cannot discover hover-only actions. Keep the same menus visible
+   on compact layouts and touch-capable devices, including hybrid laptops. */
+@media (max-width: 1024px), (hover: none), (any-pointer: coarse) {
+  .folder-sidebar .folder-row-actions { opacity: 1; pointer-events: auto; }
+  .folder-sidebar .folder-row-actions > .icon-button { width: 36px; height: 36px; flex-basis: 36px; }
+  /* The scroll container clips a taller button when its row stays at 32px. */
+  .folder-sidebar :is(.folder-row, .library-entry):has(> .folder-row-actions) { min-height: 36px; }
+  .folder-sidebar .folder-row-actions > .icon-button:focus-visible { outline-offset: -2px; }
+  .folder-row:not(:has(> .folder-toggle)):has(.folder-row-actions) .folder-link { padding-right: 40px !important; }
+  .folder-row:not(:has(> .folder-toggle)):has(.folder-row-actions > .folder-new) .folder-link { padding-right: 76px !important; }
+  .folder-sidebar .library-entry:has(.folder-row-actions) > .library-link { padding-right: 40px; }
+  .folder-row .folder-count { display: none; }
+  .folder-row > .folder-toggle[aria-expanded=true] > svg { visibility: visible; }
+}
+
 .folder-sidebar .library-tag-name[hidden],.folder-sidebar .folder-search-toggle[hidden]{display:none}
 .folder-sidebar .library-add[aria-expanded=true] svg{transform:rotate(45deg)}
 
@@ -690,3 +705,160 @@ body.model-snapshot.change-list .snapshot-library #changelist #changelist-form>.
 .folder-sidebar .library-branch-label{border:0;background:none;text-align:left;cursor:pointer}
 .library-object-create-menu .library-menu-group{padding:6px 8px 2px;color:var(--body-quiet-color,#667085);font-size:11px;font-weight:600}
 .library-object-create-menu .folder-menu-label{white-space:normal}
+
+/* Mobile reuses the real forms, sidebar and Django action summary. Flattening
+   their layout boxes lets one grid place them without moving/recreating DOM,
+   losing listeners, or waiting for JavaScript before the first paint. */
+.snapshot-mobile-mode, .snapshot-mobile-views, .snapshot-count-toggle,
+.library-mode-folder-mobile, .folder-search-filter { display: none !important; }
+@media (max-width: 767px) {
+  body.model-snapshot.change-list:not(.embedded-change-list) #content .snapshot-library {
+    --library-control-size: 32px;
+    --library-toolbar-height: 44px;
+    grid-template-columns: max-content minmax(0, 1fr) 44px !important;
+    grid-template-areas: "counts toolbar mode" "sidebar sidebar sidebar" "filters filters filters" "actions actions actions" "tags tags tags" "results results results" "footer footer footer" !important;
+    gap: 0;
+    background: #fff;
+    color-scheme: light;
+
+    > #content-main, #changelist, .changelist-form-container,
+    #changelist .changelist-form-container > div, #changelist-form {
+      display: contents !important;
+    }
+    #changelist #toolbar {
+      grid-area: toolbar;
+      width: auto !important;
+      min-width: 0;
+      padding: 6px 0 !important;
+      height: 44px !important;
+      background: #fff;
+    }
+    #toolbar :is(.snapshot-view-icon-toggle, .folder-sidebar-reopen, .filter-pane-toggle) { display: none !important; }
+    #toolbar .changelist-toolbar-row, #changelist-search { min-width: 0; width: 100%; }
+    #changelist-search .abx-query-control { height: 32px; min-height: 32px; }
+    #changelist-search .abx-query-icon { flex: 0 0 30px !important; padding: 0; }
+    #changelist-search .query { min-width: 0; }
+    .snapshot-mobile-mode {
+      display: flex !important;
+      grid-area: mode;
+      align-self: center;
+      justify-self: center;
+      padding: 6px;
+      width: 32px;
+      height: 32px;
+      box-sizing: border-box;
+    }
+    .snapshot-mobile-mode, #changelist .snapshot-count-toggle {
+      align-items: center;
+      justify-content: center;
+      gap: 5px;
+      border: 1px solid #d0d5dd;
+      border-radius: 4px;
+      background: #f7f8fa;
+      color: #667085;
+      margin: 0;
+      font: 12px/1.2 var(--font-family-primary);
+    }
+    /* Extend vertical hit areas inside the 44px row; the visible border stays
+       on the 32px control, including on hover and tap. */
+    .snapshot-mobile-mode, #changelist .snapshot-count-toggle { position: relative; }
+    .snapshot-mobile-mode::after, .snapshot-count-toggle::after { content: ''; position: absolute; inset: -6px 0; }
+    .snapshot-mobile-mode svg, .snapshot-count-icon svg, .snapshot-mobile-views svg {
+      width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round;
+    }
+    #changelist #changelist-form > .actions-top .action-summary {
+      grid-area: counts !important;
+      padding: 6px !important;
+      height: 44px !important;
+      min-height: 44px !important;
+      display: flex !important;
+      align-items: center;
+      background: #fff;
+    }
+    #changelist #changelist-form > .actions-top .action-summary > :not(.snapshot-count-toggle, #snapshot-count-menu) { display: none !important; }
+    #changelist .snapshot-count-toggle {
+      display: inline-flex !important;
+      box-sizing: border-box;
+      height: 32px !important;
+      min-height: 32px !important;
+      padding: 0 6px !important;
+      background: #f7f8fa !important;
+      white-space: nowrap;
+    }
+    #changelist .snapshot-count-toggle [data-mobile-count] { font-size: 12px; color: inherit; }
+    .snapshot-count-icon { position: relative; width: 18px; height: 18px; flex: none; }
+    .snapshot-count-check { display: none; }
+    .has-selection .snapshot-count-check {
+      display: block; position: absolute; width: 11px; height: 11px; bottom: -2px; right: -2px; background: #f7f8fa;
+    }
+    .all-selected .snapshot-count-funnel { display: none; }
+    .all-selected .snapshot-count-check { inset: 0; width: 18px; height: 18px; }
+    #changelist .snapshot-count-toggle.has-selection { color: #862447; }
+    #changelist-filter { grid-area: filters; width: auto; margin: 0; }
+    #changelist-form > .results { grid-area: results; min-width: 0; }
+    /* The action wrappers use display:contents, so the results own the divider
+       below both the selected-row buttons and the optional tag editor. */
+    &:has(.action-buttons:not([hidden])) #changelist-form > .results { border-top: 1px solid #e4e7ec; }
+    #changelist-form > .changelist-footer { grid-area: footer; min-width: 0; }
+    #folder-sidebar {
+      grid-area: sidebar;
+      max-height: max(25dvh, 124px);
+      border-bottom: 3px solid #aeb6c2;
+      min-height: 0;
+    }
+    /* Keep the existing compact pane height, with enough room to see a nested
+       search result and its ancestors while the always-visible field is used. */
+    #folder-sidebar[data-mode=folders]:focus-within { max-height: max(25dvh, calc(88px + 3 * var(--library-row-height))); }
+    #folder-sidebar.is-collapsed { height: 0; border: 0; overflow: visible; }
+    #folder-sidebar.is-collapsed .folder-section-heading { height: 0; min-height: 0; padding: 0; visibility: hidden; }
+    #library-mode-menu { visibility: visible; }
+    @media (scripting: enabled) { #library-mode-menu:not([data-positioned]) { visibility: hidden; } }
+    #folder-sidebar .folder-section-label { display: contents !important; }
+    .folder-section-label > :not(#library-mode-menu) { display: none !important; }
+    .folder-section-heading { gap: 6px; }
+    #folder-sidebar .folder-section-heading > .folder-search {
+      margin: 0;
+      height: 32px;
+      min-height: 32px;
+      border: 1px solid #d0d5dd;
+      border-radius: 4px;
+      padding: 3px 7px !important;
+      font: 14px/21px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif !important;
+      color: #1d2939 !important;
+      background: #fff !important;
+      border-color: #d0d5dd !important;
+      &::placeholder { color: #667085; opacity: 1; }
+    }
+    #folder-search { display: block !important; flex: 1; min-width: 0; }
+    .folder-section-heading:has(.library-tag-name:not([hidden])) #folder-search { display: none !important; }
+    /* The mobile field is always visible, so its leading icon is decorative.
+       Keep the existing search toggle for the other breakpoints. */
+    .folder-search-toggle { display: none !important; }
+    .folder-search-filter { display: grid !important; place-items: center; flex: 0 0 32px; height: 32px; box-sizing: border-box; color: #667085; order: -1; border: 1px solid #d0d5dd; border-right: 0; border-radius: 4px 0 0 4px; background: #f7f8fa; }
+    #folder-sidebar .folder-section-heading > #folder-search { margin-left: -6px; border-radius: 0 4px 4px 0; }
+    .folder-section-heading > :is(.library-create-toggle, .library-sort-toggle, .library-add) { border: 1px solid #d0d5dd; border-radius: 4px; }
+    &::before { content: ''; position: absolute; left: 0; right: 0; top: 43px; border-bottom: 1px solid #e4e7ec; pointer-events: none; z-index: 1; }
+    .folder-search-filter svg { width: 15px; height: 15px; }
+    .folder-actions { padding-block: 0; }
+    .folder-actions, .folder-actions .snapshot-export-block, .folder-actions .snapshot-export-links { min-height: 33px; }
+    .folder-actions :is(.library-import-toggle, .library-export-toggle) { height: 33px; min-height: 33px; padding-block: 3px; }
+    #library-mode-menu > [role="menuitem"] { min-height: 40px; }
+    #library-mode-menu .library-mode-folder-default { display: none; }
+    #library-mode-menu .library-mode-folder-mobile { display: block !important; }
+    .snapshot-mobile-views {
+      display: flex !important; border-top: 1px solid #e4e7ec; margin-top: 5px; padding-top: 5px;
+    }
+    .snapshot-mobile-views > button { flex: 1; justify-content: center; gap: 6px; min-width: 0; }
+    .snapshot-mobile-views > button + button { border-left: 1px solid #e4e7ec; border-radius: 0; }
+    .snapshot-mobile-views [aria-checked="true"] { color: #862447; background: #f4f5f7; }
+    #snapshot-count-menu { min-width: 270px; max-width: calc(100vw - 16px); text-align: left; }
+    #snapshot-count-menu > [hidden] { display: none !important; }
+    #snapshot-count-menu :is(button, a) { min-height: 44px; gap: 10px; }
+    :is(button, .button) {
+      transition: background-color 70ms, box-shadow 70ms;
+      &:hover, &:active { box-shadow: inset 0 0 0 1px #d0d5dd; }
+      &:focus:not(:focus-visible) { outline: none; }
+      &:focus-visible { outline: 2px solid #862447; outline-offset: 1px; }
+    }
+  }
+}

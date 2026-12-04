@@ -2110,7 +2110,18 @@ def test_snapshot_rows_on_mobile_tablet_and_desktop(configured_snapshot_admin, b
             today_row = page.locator("#result_list tbody tr").filter(has_text="Pokémon Legends: Z-A")
             older_row = page.locator("#result_list tbody tr").filter(has_text="Older snapshot")
             assert today_row.evaluate("row => row.draggable") == (width > 767)
-            if width <= 1024:
+            if width <= 767:
+                page.locator(".snapshot-mobile-mode").click()
+                page.locator('#library-mode-menu [data-sidebar-mode-link="folders"]').click()
+                sidebar_toggle = page.locator(".folder-mobile-toggle")
+                assert sidebar_toggle.get_attribute("aria-expanded") == "true"
+                assert page.locator("#folder-sidebar #folder-search").is_visible()
+                sidebar_toggle.click()
+                assert not sidebar_toggle.is_visible()
+                assert page.locator(".snapshot-mobile-mode").is_visible()
+                assert not page.locator(".snapshot-view-icon-toggle").is_visible()
+                assert not page.locator(".filter-pane-toggle").is_visible()
+            elif width <= 1024:
                 sidebar_toggle = page.locator(".folder-mobile-toggle")
                 for expanded in (True, False):
                     sidebar_toggle.click()
@@ -2211,7 +2222,10 @@ def test_snapshot_rows_on_mobile_tablet_and_desktop(configured_snapshot_admin, b
             # Selection must expose controls below search without moving its counts.
             assert summary.bounding_box()["y"] == pytest.approx(summary_top, abs=1)
             toolbar = page.locator("#toolbar").bounding_box()
-            assert summary.bounding_box()["x"] >= toolbar["x"] + toolbar["width"] - 1
+            if width <= 767:
+                assert summary.bounding_box()["x"] + summary.bounding_box()["width"] <= toolbar["x"] + 1
+            else:
+                assert summary.bounding_box()["x"] >= toolbar["x"] + toolbar["width"] - 1
             tag_toggle = page.locator(".actions-top .action-tags-toggle")
             if width <= 767:
                 assert tag_toggle.is_visible()
@@ -2220,7 +2234,7 @@ def test_snapshot_rows_on_mobile_tablet_and_desktop(configured_snapshot_admin, b
                 assert len(buttons) == 5
                 tops = [button.bounding_box()["y"] for button in buttons]
                 assert max(tops) - min(tops) < 1
-                control_height = page.locator(".snapshot-view-icon-toggle").bounding_box()["height"]
+                control_height = page.locator(".snapshot-mobile-mode").bounding_box()["height"]
                 for button in page.locator(".actions-top .action-buttons .button").all():
                     assert button.bounding_box()["height"] == pytest.approx(control_height, abs=1)
                 tag_toggle.click()
@@ -2531,3 +2545,118 @@ def test_snapshot_folder_action_is_one_native_button_menu(admin_client, snapshot
     )
     assert choices.status_code == 200
     assert choices.json()["choices"] == [{"id": str(folder.pk), "name": "Research"}]
+
+
+@pytest.mark.parametrize("grid", [False, True])
+def test_mobile_selection_menu_preserves_django_scope(configured_snapshot_admin, browser_runtime, admin_user, crawl, grid):
+    from playwright.sync_api import sync_playwright, expect
+    from archivebox.core.models import Snapshot
+
+    for number in range(53):
+        Snapshot.objects.create(url=f"https://news.ycombinator.com/item?id={number}", title="Selection scope", crawl=crawl)
+    Snapshot.objects.create(url="https://news.ycombinator.com/", title="Outside scope", crawl=crawl)
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(executable_path=str(browser_runtime["chrome_binary"]), args=browser_runtime["chrome_args"])
+        page = browser.new_page(viewport={"width": 390, "height": 844})
+        page.goto(f"{configured_snapshot_admin.url}/admin/login/")
+        page.locator("#id_username").fill(admin_user.username)
+        page.locator("#id_password").fill("testpassword")
+        page.locator('input[type="submit"]').click()
+        route = reverse("admin:grid") if grid else reverse("admin:core_snapshot_changelist")
+        page.goto(f"{configured_snapshot_admin.url}{route}?q=title:Selection&o=-1")
+        summary = page.locator(".action-summary")
+        # The first page has a 51-row lower bound; the existing background count
+        # can already have filled its cache by the time the grid loads. Verify
+        # either value against its provenance, not the rounded button text.
+        expect(summary).to_have_attribute("data-count-exact", "false")
+        display_count = summary.get_attribute("data-display-count")
+        assert display_count == ("53" if summary.get_attribute("data-count-cached") == "true" else "51")
+        count = page.locator(".snapshot-count-toggle")
+        menu = page.locator("#snapshot-count-menu")
+        boxes = page.locator("#changelist-form input.action-select")
+        expect(boxes).to_have_count(50)
+        expect(count).to_have_text(display_count)
+        expect(page.locator(".action-buttons")).not_to_be_visible()
+        count.click()
+        expect(menu.locator('[data-selection="none"]')).not_to_be_visible()
+        menu.locator('[data-selection="matches"]').click()
+        expect(count).to_have_class(re.compile(r"all-selected"))
+        assert page.locator("input.select-across").input_value() == "1"
+        assert boxes.evaluate_all("(boxes) => boxes.every(box => box.checked)")
+        # A page-only selection after select-across must never submit all matches.
+        count.click()
+        menu.locator('[data-selection="page"]').click()
+        expect(count).to_have_text(f"50/{display_count}")
+        assert page.locator("input.select-across").input_value() == "0"
+        posted = page.locator("#changelist-form").evaluate("(form) => [...new FormData(form).entries()]")
+        assert len([value for key, value in posted if key == "_selected_action"]) == 50
+        assert ["select_across", "0"] in posted
+        count.click()
+        menu.locator('[data-selection="none"]').click()
+        expect(count).to_have_text(display_count)
+        assert boxes.evaluate_all("(boxes) => boxes.every(box => !box.checked)")
+        boxes.nth(0).check()
+        boxes.nth(1).check()
+        expect(count).to_have_text(f"2/{display_count}")
+        expect(page.locator(".action-buttons")).to_be_visible()
+        page.locator(".action-tags-toggle").click()
+        expect(page.locator(".actions-tags-with-buttons")).to_be_visible()
+        count.click()
+        menu.locator('[data-selection="none"]').click()
+        expect(page.locator(".actions-tags-with-buttons")).not_to_be_visible()
+        count.click()
+        menu.locator('[data-selection="filters"]').click()
+        expect(page.locator("#changelist-filter")).to_be_visible()
+        count.click()
+        menu.locator('[data-selection="reset"]').click()
+        expect(page).to_have_url(f"{configured_snapshot_admin.url}{route}?o=-1")
+        expect(page.locator(".action-summary")).to_have_attribute("data-page-count", "50")
+        browser.close()
+
+
+@pytest.mark.parametrize(
+    ("count", "label"),
+    [
+        (0, "0"),
+        (999, "999"),
+        (1000, "1k"),
+        (1001, "1.1k"),
+        (9200, "9.2k"),
+        (9999, "10k"),
+        (10000, "10k"),
+        (45598, "46k"),
+        (240000, "240k"),
+        (999000, "999k"),
+        (999500, "1M"),
+        (1000000, "1M"),
+        (1050000, "1.1M"),
+        (9800000, "9.8M"),
+    ],
+)
+def test_mobile_compact_count(count, label):
+    from archivebox.core.templatetags.core_tags import compact_count
+
+    assert compact_count(count) == label
+
+
+def test_mobile_view_only_staff_keep_filters(configured_snapshot_admin, browser_runtime, django_user_model, crawl):
+    from django.contrib.auth.models import Permission
+    from playwright.sync_api import sync_playwright, expect
+    from archivebox.core.models import Snapshot
+
+    viewer = django_user_model.objects.create_user(username="mobile-viewer", password="testpassword", is_staff=True)
+    viewer.user_permissions.add(Permission.objects.get(codename="view_snapshot", content_type__app_label="core"))
+    Snapshot.objects.create(url="https://news.ycombinator.com/", title="Hacker News", crawl=crawl, permissions="public")
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(executable_path=str(browser_runtime["chrome_binary"]), args=browser_runtime["chrome_args"])
+        page = browser.new_page(viewport={"width": 390, "height": 844})
+        page.goto(f"{configured_snapshot_admin.url}/admin/login/")
+        page.locator("#id_username").fill(viewer.username)
+        page.locator("#id_password").fill("testpassword")
+        page.locator('input[type="submit"]').click()
+        page.goto(f"{configured_snapshot_admin.url}/admin/core/snapshot/")
+        page.locator(".snapshot-count-toggle").click()
+        page.get_by_role("menuitem", name="Advanced filters…").click()
+        expect(page.locator("#changelist-filter")).to_be_visible()
+        expect(page.locator(".snapshot-mobile-mode")).to_be_visible()
+        browser.close()
