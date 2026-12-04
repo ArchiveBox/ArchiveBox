@@ -128,7 +128,10 @@ export async function startSnapshotExport(url, {format, anchor, data = new FormD
       status.dataset.exportPath = result.destination || '';
       stop.hidden = !job.can_cancel || job.status === 'exited';
       partNumber = result.part || partNumber;
-      const partLabel = partNumber ? ` · Part ${partNumber}` : '';
+      // The first part may hold everything. Only number it once discovery and
+      // writing confirm that another part is needed, or a continuation starts.
+      const multipart = partNumber > 1 || (result.complete && result.remaining > 0);
+      const partLabel = multipart ? ` · Part ${partNumber}` : '';
       text.textContent = stopping ? `Stopping ${labels[format]} export…` : `Exporting ${labels[format]}${partLabel}…`;
       if (job.status === 'queued' && !stopping) {
         text.textContent = `${labels[format]} export queued${partLabel}`;
@@ -159,7 +162,7 @@ export async function startSnapshotExport(url, {format, anchor, data = new FormD
         if (format === 'html_zip' || format === 'wacz') {
           const download = document.createElement('a');
           download.href = job.download_url;
-          download.textContent = `${result.part ? `Download Part ${result.part}` : 'Download'} (${formatSize(result.bytes)})`;
+          download.textContent = `${multipart ? `Download Part ${result.part}` : 'Download'} (${formatSize(result.bytes)})`;
           const icon = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
           icon.setAttribute('viewBox', '0 0 24 24');
           icon.setAttribute('aria-hidden', 'true');
@@ -206,6 +209,7 @@ export async function startSnapshotExport(url, {format, anchor, data = new FormD
           }
           status.classList.replace('success', 'info');
           status.dataset.status = 'queued';
+          partNumber = result.part + 1;
           text.textContent = `Preparing ${labels[format]} next part…`;
           progress.removeAttribute('value');
           startedAt = performance.now();
