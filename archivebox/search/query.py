@@ -64,7 +64,10 @@ def apply_snapshot_filters(
     from archivebox.core.snapshot_status import filter_snapshots_by_status
 
     if domain:
-        queryset = queryset.filter_by_domain(domain)
+        # Repeated scopes intersect the current filter with a row/bulk action;
+        # comma-separated authorities within a scope retain their union meaning.
+        for scope in domain if isinstance(domain, (list, tuple)) else [domain]:
+            queryset = queryset.filter_by_domain(scope)
     if site_scopes:
         from archivebox.domains.scope import site_snapshot_q
 

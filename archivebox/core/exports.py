@@ -219,7 +219,7 @@ def get_export_queryset(query, *, user=None, public_only=True, config=None, requ
     try:
         queryset = apply_snapshot_filters(
             queryset,
-            domain=params.get("domain"),
+            domain=params.getlist("domain"),
             site_scopes=params.getlist("site_scope"),
             domain_search=params.get("domain_search"),
             folder_id=params.get("folder"),

@@ -598,12 +598,13 @@ def test_domain_child_pages_keep_sort_scope_and_all_siblings(admin_client, admin
     languages = "en de fr es it pt ru ja zh ar bn hi id ko nl pl sv uk vi fa cs he tr hu fi no da ro th el bg ca hr sr sk sl lt lv et ms simple eo ta te ml mr kn ur eu gl af sw cy ga".split()
     create_pages(admin_user, [f"https://{language}.wikipedia.org/" for language in languages])
     for ordering in ("domain", "-domain", "count", "-count", "size", "personas", "newest", "oldest"):
-        params = {"table": "1", "parent": "wikipedia.org", "o": ordering}
+        params = {"table": "1", "parent": "wikipedia.org", "o": ordering, "url__icontains": "wikipedia"}
         first = admin_client.get("/admin/domains/", params, HTTP_HOST=ADMIN_TEST_HOST)
         assert first.status_code == 200
         assert len(first.context["domains"]) == 50
         doc = html.fromstring("<table>" + first.content.decode() + "</table>")
         (next_url,) = doc.xpath("//*[@data-domain-next]/@data-domain-next")
+        assert "url__icontains=wikipedia" in next_url
         second = admin_client.get("/admin/domains/" + next_url, HTTP_HOST=ADMIN_TEST_HOST)
         assert second.status_code == 200
         names = [row["domain"] for response in (first, second) for row in response.context["domains"]]
@@ -619,3 +620,69 @@ def test_domain_child_pages_keep_sort_scope_and_all_siblings(admin_client, admin
             ).status_code
             == 404
         )
+
+
+def test_domain_hierarchy_preserves_filters_sorting_and_actions(admin_client, admin_user):
+    from urllib.parse import parse_qs, urlsplit
+
+    pages = create_pages(
+        admin_user,
+        [
+            "https://docs.python.org/3/",
+            "https://www.python.org/",
+            "https://www.python.org/downloads/",
+            "https://en.wikipedia.org/wiki/Python",
+            "https://de.wikipedia.org/wiki/Python",
+        ],
+    )
+    for index, page in enumerate(pages):
+        Snapshot.objects.filter(pk=page.pk).update(output_size=(index + 1) * 100, created_at=timezone.now() + timedelta(days=index))
+    params = {"output_size__gte": "200", "o": "-size"}
+    shell = admin_client.get("/admin/domains/", params, HTTP_HOST=ADMIN_TEST_HOST)
+    assert parse_qs(urlsplit(shell.context["domain_table_url"]).query)["output_size__gte"] == ["200"]
+    for ordering, roots, children in (
+        ("-size", ["wikipedia.org", "python.org"], ["de.wikipedia.org", "en.wikipedia.org"]),
+        ("size", ["python.org", "wikipedia.org"], ["en.wikipedia.org", "de.wikipedia.org"]),
+        ("-newest", ["wikipedia.org", "python.org"], ["de.wikipedia.org", "en.wikipedia.org"]),
+        ("oldest", ["python.org", "wikipedia.org"], ["en.wikipedia.org", "de.wikipedia.org"]),
+    ):
+        params.update(table="1", o=ordering)
+        response = admin_client.get("/admin/domains/", params, HTTP_HOST=ADMIN_TEST_HOST)
+        assert response.status_code == 200
+        assert [row["domain"] for row in response.context["domains"]] == roots
+        response = admin_client.get("/admin/domains/", {**params, "parent": "wikipedia.org"}, HTTP_HOST=ADMIN_TEST_HOST)
+        assert [row["domain"] for row in response.context["domains"]] == children
+    response = admin_client.get("/admin/domains/", {**params, "parent": "python.org"}, HTTP_HOST=ADMIN_TEST_HOST)
+    (row,) = response.context["domains"]
+    assert (row["domain"], row["snapshot_count"], row["total_size"]) == ("www.python.org", 2, 500)
+    assert parse_qs(urlsplit(row["snapshot_url"]).query) == {"output_size__gte": ["200"], "domain": ["www.python.org"]}
+    assert "output_size__gte=200" in response.context["domain_export_urls"]["csv"]
+    response = admin_client.get("/admin/domains/", {**params, "parent": "python.org", "q": "wikipedia"}, HTTP_HOST=ADMIN_TEST_HOST)
+    assert not response.context["domains"]
+    response = admin_client.get("/admin/domains/", {**params, "domain": "www.python.org"}, HTTP_HOST=ADMIN_TEST_HOST)
+    (row,) = response.context["domains"]
+    assert row["snapshot_count"] == 2
+    # Selecting the parent must not widen a pre-existing exact-host filter.
+    from archivebox.core.exports import get_export_queryset
+
+    assert set(
+        get_export_queryset(urlsplit(row["snapshot_url"]).query, user=admin_user, public_only=False).values_list("pk", flat=True),
+    ) == {
+        pages[1].pk,
+        pages[2].pk,
+    }
+    response = admin_client.get(row["snapshot_url"], HTTP_HOST=ADMIN_TEST_HOST)
+    assert response.status_code == 200
+    assert set(response.context["cl"].queryset.values_list("pk", flat=True)) == {pages[1].pk, pages[2].pk}
+    from archivebox.core.models import Tag
+
+    first, second = Tag.objects.create(name="docs"), Tag.objects.create(name="python")
+    pages[1].tags.add(first, second)
+    pages[2].tags.add(first)
+    response = admin_client.get(
+        "/admin/domains/",
+        {**params, "parent": "python.org", "o": "-size", "tags__id__in": f"{first.pk},{second.pk}"},
+        HTTP_HOST=ADMIN_TEST_HOST,
+    )
+    (row,) = response.context["domains"]
+    assert (row["snapshot_count"], row["total_size"]) == (2, 500)

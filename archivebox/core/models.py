@@ -855,6 +855,10 @@ class SnapshotQuerySet(PagedQuerySet):
         separated = Concat(Replace(Replace(urls, Value("?"), Value("/")), Value("#"), Value("/")), Value("/"))
         authority = Substr(separated, 1, StrIndex(separated, Value("/")) - 1)
         snapshots = self.filter_by_domain(scope).order_by()
+        if snapshots.query.distinct:
+            # Django relation filters can join one capture more than once.
+            # Deduplicate captures before summing sizes or counting children.
+            snapshots = self.model.objects.using(self.db).filter(pk__in=snapshots.values("pk")).order_by()
         # Ordinary hosts include authenticated captures, just like domain_q.
         # Credential-qualified rows are additional, narrower action scopes.
         hosts = snapshots.annotate(
@@ -1033,7 +1037,7 @@ class SnapshotQuerySet(PagedQuerySet):
                     summaries[name] = row
         return [summaries[name] for name in choices if name in summaries]
 
-    def domain_summary(self) -> list[dict]:
+    def domain_summary(self, *, domain_scope=None) -> list[dict]:
         """Aggregate narrow metadata in bounded primary-key batches.
 
         Parsing the URL expression in three SQL aggregates/window sorts made
@@ -1055,7 +1059,7 @@ class SnapshotQuerySet(PagedQuerySet):
                     break
                 last = batch[-1][0]
 
-        return self._summarize_domain_rows(iter_metadata())
+        return self._summarize_domain_rows(iter_metadata(), domain_scope=domain_scope)
 
     @staticmethod
     def _summarize_domain_rows(metadata, *, domain_scope=None) -> list[dict]:

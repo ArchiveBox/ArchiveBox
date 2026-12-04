@@ -370,7 +370,11 @@ def test_sidebar_modes_in_browser(live_server, admin_user, browser_runtime, tmp_
         expect(child_row.locator(".library-domain-icon")).to_have_count(0)
         child_row.get_by_role("checkbox").check()
         with page.expect_download() as child_export:
-            page.get_by_role("combobox", name="Export selected domains").select_option("csv")
+            page.get_by_role("button", name="Export", exact=True).click()
+            export_menu = page.locator("#snapshot-export-menu-list")
+            expect(export_menu.locator("small").first).to_be_visible()
+            expect(export_menu.locator("small").first).to_have_text("4GB / PART")
+            export_menu.get_by_role("menuitem", name="CSV", exact=True).click()
         assert parse_qs(urlsplit(child_export.value.url).query)["domain"] == ["docs.djangoproject.com"]
         child_row.get_by_role("button", name="Actions for docs.djangoproject.com", exact=True).press("ArrowDown")
         child_menu = page.get_by_role("menu", name="docs.djangoproject.com", exact=True)
@@ -384,10 +388,27 @@ def test_sidebar_modes_in_browser(live_server, admin_user, browser_runtime, tmp_
         expect(child_row).to_be_hidden()
         expect(child_row.get_by_role("checkbox", include_hidden=True)).not_to_be_checked()
         django_row.get_by_role("checkbox", name="Select djangoproject.com").check()
+        page.set_viewport_size({"width": 640, "height": 900})
+        expect(page.get_by_placeholder("Search domains...")).to_be_visible()
+        controls = [
+            page.get_by_role("button", name="Export", exact=True),
+            page.locator(".action-rearchive-wrapper"),
+            page.locator('button[data-admin-action="delete_selected"]'),
+            page.locator(".action-summary"),
+        ]
+        boxes = [control.bounding_box() for control in controls]
+        assert max(box["y"] for box in boxes) < min(box["y"] + box["height"] for box in boxes)
+        assert len({box["height"] for box in boxes[:3]}) == 1
+        page.screenshot(path=str(evidence / "admin-domain-actions-tablet.png"))
         with page.expect_download() as bulk_export:
-            page.get_by_role("combobox", name="Export selected domains").select_option("csv")
+            page.get_by_role("button", name="Export", exact=True).click()
+            export_menu = page.locator("#snapshot-export-menu-list")
+            expect(export_menu.locator("small").first).to_be_visible()
+            expect(export_menu.locator("small").first).to_have_text("4GB / PART")
+            export_menu.get_by_role("menuitem", name="CSV", exact=True).click()
         assert bulk_export.value.suggested_filename.endswith(".csv")
         assert parse_qs(urlsplit(bulk_export.value.url).query)["domain"] == ["*.djangoproject.com"]
+        page.set_viewport_size({"width": 1440, "height": 1000})
         django_row.get_by_role("button", name="Actions for djangoproject.com", exact=True).press("ArrowDown")
         menu = page.get_by_role("menu", name="djangoproject.com")
         expect(menu).to_be_visible()

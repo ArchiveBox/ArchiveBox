@@ -25,6 +25,7 @@
       {% if cl.opts.model_name == "snapshot" or enhanced_actions < 11 or snapshot_action_choices %}</span>{% endif %}
       {% if cl.opts.model_name == "snapshot" or enhanced_actions < 11 or snapshot_action_choices %}
         <div class="action-buttons" hidden>
+          {% block actions-extra %}{% endblock %}
           {% if cl.opts.model_name == 'snapshot' %}
             <button type="button" class="button action-tags-toggle" aria-label="Edit tags" title="Edit tags" aria-expanded="false">{% include "admin/action_icon.html" with action="tags" %}</button>
           {% endif %}

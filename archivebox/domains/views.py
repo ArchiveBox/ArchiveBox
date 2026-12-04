@@ -107,7 +107,7 @@ def _domain_rows():
     return rows
 
 
-def _domain_index_page(request, query, ordering):
+def _domain_index_page(request, query, ordering, snapshots, filters):
     # A page of names comes from the same index and grouping as the sidebar.
     # Sample only the displayed groups and leave the collection total unknown.
     descending = ordering.startswith("-")
@@ -115,13 +115,15 @@ def _domain_index_page(request, query, ordering):
     backwards, cursor = False, None
     if token := request.GET.get("cursor"):
         try:
-            saved_query, saved_ordering, saved_parent, backwards, cursor = signing.loads(token, salt="archivebox-domain-page")
-            if (saved_query, saved_ordering, saved_parent) != (query, ordering, parent):
+            saved_query, saved_ordering, saved_parent, saved_filters, backwards, cursor = signing.loads(
+                token,
+                salt="archivebox-domain-page",
+            )
+            if (saved_query, saved_ordering, saved_parent, saved_filters) != (query, ordering, parent, filters.urlencode()):
                 raise ValueError
         except (ValueError, signing.BadSignature) as error:
             raise Http404("Invalid domain page cursor") from error
 
-    snapshots = Snapshot.objects.all()
     if parent:
         try:
             choices, further = snapshots.domain_children_page(parent, sort=ordering, cursor=cursor)
@@ -133,11 +135,31 @@ def _domain_index_page(request, query, ordering):
         choices = dict(reversed(choices.items()))
 
     def page_url(reverse, boundary):
-        token = signing.dumps([query, ordering, parent, reverse, boundary], salt="archivebox-domain-page", compress=True)
-        return "?" + urlencode({"q": query, "o": ordering, "cursor": token, **({"parent": parent, "table": "1"} if parent else {})})
+        token = signing.dumps(
+            [query, ordering, parent, filters.urlencode(), reverse, boundary],
+            salt="archivebox-domain-page",
+            compress=True,
+        )
+        params = request.GET.copy()
+        params.pop("page", None)
+        if not parent:
+            # Root pagination navigates the full page; children load a fragment.
+            params.pop("table", None)
+        params["q"], params["o"], params["cursor"] = query, ordering, token
+        return "?" + params.urlencode()
 
     if parent:
-        return snapshots.domain_page_summary(choices, children=True), None, page_url(False, further) if further else None
+        # Reuse the streaming summary for metric sorts so displayed totals and
+        # dates match the order, without loading a large host into memory.
+        if ordering.lstrip("-") == "domain":
+            rows = snapshots.domain_page_summary(choices, children=True)
+        else:
+            rows = [
+                row
+                for name, (scope, _) in choices.items()
+                for row in snapshots.filter_by_domain(scope).domain_summary(domain_scope=(name, scope))
+            ]
+        return rows, None, page_url(False, further) if further else None
     previous_url = next_url = None
     if choices:
         first = next(iter(choices.values()))[1]
@@ -154,7 +176,7 @@ def _domain_index_page(request, query, ordering):
 @clone_admin
 @require_http_methods(["GET", "POST"])
 def index(request):
-    from archivebox.core.exports import ALL_EXPORT_FORMATS
+    from archivebox.core.exports import get_export_queryset, normalize_export_query
 
     form = DomainCrawlForm(request.POST if request.method == "POST" else None)
     if request.method == "POST" and form.is_valid():
@@ -178,13 +200,24 @@ def index(request):
     fragment = request.GET.get("table") == "1"
     loading = not fragment
     parent = request.GET.get("parent", "") if fragment else ""
+    # Use the existing snapshot filter path for both levels and their actions.
+    # Domain search and table ordering are view controls, not snapshot search.
+    filters = normalize_export_query(request.GET)
+    for parameter in ("q", "o", "cursor", "table", "parent", "add"):
+        filters.pop(parameter, None)
+    if query:
+        filters["domain_search"] = query
+    try:
+        snapshots = get_export_queryset(filters, user=request.user, public_only=False, request=request)
+    except ValueError as error:
+        raise Http404("Invalid snapshot filters") from error
     domain_total = domain_page = previous_url = next_url = None
     if loading:
         domains = ()
     elif field == "domain" or parent:
-        domains, previous_url, next_url = _domain_index_page(request, query, ordering)
+        domains, previous_url, next_url = _domain_index_page(request, query, ordering, snapshots, filters)
     else:
-        rows = Snapshot.objects.filter_by_domain_search(query).domain_summary() if query else _domain_rows()
+        rows = snapshots.domain_summary() if filters else _domain_rows()
         page = Paginator(rows, 50).get_page(request.GET.get("page"))
         domain_total, domain_page = page.paginator.count, page.number
         start, end = max(page.start_index() - 1, 0), page.end_index()
@@ -196,7 +229,11 @@ def index(request):
             domains = sorted(rows, key=sort_key, reverse=descending)[start:end]
 
         def page_url(number):
-            return "?" + urlencode({"q": query, "o": ordering, "page": number})
+            params = request.GET.copy()
+            params.pop("cursor", None)
+            params.pop("table", None)
+            params["page"] = number
+            return "?" + params.urlencode()
 
         previous_url = page_url(page.previous_page_number()) if page.has_previous() else None
         next_url = page_url(page.next_page_number()) if page.has_next() else None
@@ -210,7 +247,7 @@ def index(request):
             .prefetch_related(
                 Prefetch(
                     "archiveresult_set",
-                    queryset=favicon_results().filter(snapshot_id__in={row["root_id"] for row in domains} if not parent else []),
+                    queryset=favicon_results().filter(snapshot_id__in=ids if not parent else []),
                     to_attr="favicon_results",
                 ),
             )
@@ -230,14 +267,16 @@ def index(request):
             earliest = captures[str(row["oldest_id"])]
             root = captures[str(row["root_id"])]
             try:
-                matches = Snapshot.objects.filter_by_domain(row["scope"])
+                matches = snapshots.filter_by_domain(row["scope"])
             except ValueError:
                 # Match the legacy-host fallback used by domain_page_summary.
-                matches = Snapshot.objects.filter(reversed_domain=domain_key_from_url(root.url))
+                matches = snapshots.filter(reversed_domain=domain_key_from_url(root.url))
             # Counts use the domain index even when other metadata is sampled
             # or cached. Keep the number identical to the linked snapshot scope.
             row["snapshot_count"] = matches.count()
-            snapshot_url = reverse("admin:core_snapshot_changelist") + "?" + urlencode({"domain": row["scope"]})
+            row_filters = filters.copy()
+            row_filters.appendlist("domain", row["scope"])
+            snapshot_url = reverse("admin:core_snapshot_changelist") + "?" + row_filters.urlencode()
             original = urlsplit(root.url)
             domain_url = build_snapshot_detail_url(root.archive_path_from_db, request=request) + "?header=collapsed"
             # Original-domain replay already rewrites saved links without changing
@@ -256,6 +295,18 @@ def index(request):
                     original.path + ("?" + original.query if original.query else ""),
                     request=request,
                 )
+            favicon = snapshot_favicon_data(root.pk, root.favicon_results, request=request)
+            if not parent and not favicon:
+                # Use another displayed capture if the representative saved no icon.
+                # All candidates share the same prefetch, avoiding per-domain queries.
+                favicon = next(
+                    (
+                        snapshot_favicon_data(capture.pk, capture.favicon_results, request=request)
+                        for capture in (earliest, latest)
+                        if capture.favicon_results
+                    ),
+                    None,
+                )
             row.update(
                 {
                     "domain_url": domain_url,
@@ -267,7 +318,7 @@ def index(request):
                     ),
                     "oldest_url": build_snapshot_detail_url(earliest.archive_path_from_db, request=request),
                     "newest_url": build_snapshot_detail_url(latest.archive_path_from_db, request=request),
-                    "favicon": snapshot_favicon_data(root.pk, root.favicon_results, request=request),
+                    "favicon": favicon,
                 },
             )
     headers = []
@@ -300,7 +351,8 @@ def index(request):
         ("overwrite_snapshots", "Reset and retry"),
         ("delete_selected", "Delete"),
     ]
-    table_params = {"q": query, "o": ordering, "page": request.GET.get("page"), "cursor": request.GET.get("cursor"), "table": "1"}
+    table_params = request.GET.copy()
+    table_params["table"] = "1"
     return render(
         request,
         "domains/rows.html" if parent else "domains/table.html" if fragment else "domains/index.html",
@@ -311,13 +363,13 @@ def index(request):
             "domains": domains,
             "domain_parent": parent,
             "domain_table_loading": loading,
-            "domain_table_url": "?" + urlencode({key: value for key, value in table_params.items() if value}),
+            "domain_table_url": "?" + table_params.urlencode(),
             "domain_total": domain_total,
             "domain_page": domain_page,
             "domain_previous_url": previous_url,
             "domain_next_url": next_url,
-            "export_formats": ALL_EXPORT_FORMATS.items(),
-            "domain_export_urls": build_snapshot_export_urls({}, request=request),
+            "domain_filters": filters.urlencode(),
+            "domain_export_urls": build_snapshot_export_urls(filters, request=request),
             "export_directory": str(CONSTANTS.DATA_DIR / "exports"),
             "domain_headers": headers,
             "domain_query": query,
@@ -330,8 +382,10 @@ def index(request):
                 "result_count_exact": domain_total is not None,
                 "full_result_count": domain_total,
                 "search_fields": ["domain"],
+                "search_placeholder": "Search domains...",
                 "query": query,
                 "params": {"q": query, "o": ordering},
+                "filter_params": {key: values for key, values in request.GET.lists() if key not in {"table", "parent", "cursor", "page"}},
                 "opts": {"model_name": "site_domain", "verbose_name_plural": "domains"},
                 "model_admin": {"show_search_mode_selector": False},
                 "has_filters": False,

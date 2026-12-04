@@ -570,11 +570,18 @@ async function takeScreenshot() {
         checks.exportDownload = await exportDownload;
         if (!checks.exportDownload.bytes) throw new Error('The gallery export download is empty.');
       }
-      if (process.env.SCREENSHOT_LIBRARY_MENU === 'view-export') await openViewExportMenu(page);
-      if (process.env.SCREENSHOT_LIBRARY_MENU === 'smart') await openSmartFolder(page);
-      if (process.env.SCREENSHOT_LIBRARY_MENU === 'search') await openFolderSearch(page);
-      if (process.env.SCREENSHOT_LIBRARY_MENU === 'folder') await openFolderMenu(page);
-      if (process.env.SCREENSHOT_LIBRARY_MENU === 'import') await openImportMenu(page);
+      // These menus only frame the photograph. A moved or unavailable control
+      // must not discard completed plugin captures; export execution above
+      // still verifies the actual download and reports failures normally.
+      try {
+        if (process.env.SCREENSHOT_LIBRARY_MENU === 'view-export') await openViewExportMenu(page);
+        if (process.env.SCREENSHOT_LIBRARY_MENU === 'smart') await openSmartFolder(page);
+        if (process.env.SCREENSHOT_LIBRARY_MENU === 'search') await openFolderSearch(page);
+        if (process.env.SCREENSHOT_LIBRARY_MENU === 'folder') await openFolderMenu(page);
+        if (process.env.SCREENSHOT_LIBRARY_MENU === 'import') await openImportMenu(page);
+      } catch (error) {
+        console.warn(`Gallery menu could not be framed; capturing the current page: ${error.message}`);
+      }
       // Resizing can move the target to a different row/column. Re-anchor each
       // gallery variant so it photographs the requested controls at every width.
       if (process.env.SCREENSHOT_SCROLL_SELECTOR) {

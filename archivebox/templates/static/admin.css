@@ -3194,7 +3194,7 @@ body:not(.filters-collapsed) .filter-pane-toggle .filters-closed-label {
     box-shadow: none;
     background: transparent;
     box-sizing: border-box;
-    padding-left: 48px !important;
+    padding-left: 44px !important;
 }
 
 #toolbar .search-input-wrap-with-mode #searchbar,
@@ -3223,9 +3223,9 @@ body:not(.filters-collapsed) .filter-pane-toggle .filters-closed-label {
 }
 
 #content form .search-input-wrap:not(.search-input-wrap-with-mode) .search-input-addon {
-    width: 46px !important;
-    min-width: 46px !important;
-    max-width: 46px !important;
+    width: 34px !important;
+    min-width: 34px !important;
+    max-width: 34px !important;
     padding: 0 !important;
 }
 
@@ -4417,7 +4417,12 @@ html.archivebox-native-app:has(body > #progress-monitor) #progress-monitor #prog
 
 /* Size the bordered group and standalone buttons by their outer boxes. */
 #content #changelist #changelist-form .actions { --action-control-height: 34px; }
-#content #changelist #changelist-form .actions .button {
+#content #changelist #changelist-form .actions :is(.button, .library-export-toggle) {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: 0 0 auto;
+    width: auto;
     box-sizing: border-box;
     min-height: var(--action-control-height);
     height: var(--action-control-height);
@@ -4453,10 +4458,8 @@ html.archivebox-native-app:has(body > #progress-monitor) #progress-monitor #prog
 #content #changelist #changelist-form .actions .actions-tags-with-buttons .button { height: auto; min-height: 0; width: var(--action-control-height); min-width: var(--action-control-height); border-width: 0 0 0 1px; border-radius: 0; padding: 7px; }
 #content #changelist #changelist-form .actions .actions-tags-with-buttons .button:last-child { border-radius: 0 5px 5px 0; }
 @media (max-width: 767px) {
-    #content #changelist #changelist-form .actions { --action-control-height: 44px; }
     .submit-row input, .submit-row button, .submit-row a.button,
-    #content .object-tools a, #content .object-tools button,
-    #content #changelist #changelist-form .actions .button { min-height: 44px; padding: 10px 12px; }
+    #content .object-tools a, #content .object-tools button { min-height: 44px; padding: 10px 12px; }
 }
 
 /* Selected-row controls get their own wrapping row rather than covering search. */
@@ -4482,7 +4485,9 @@ html.archivebox-native-app:has(body > #progress-monitor) #progress-monitor #prog
 }
 #content #changelist #changelist-form .actions .action-buttons {
     display: flex !important;
+    flex: 0 1 auto;
     flex-wrap: wrap;
+    align-items: center;
     width: auto;
     min-width: 0;
     max-width: 100%;
@@ -4490,7 +4495,15 @@ html.archivebox-native-app:has(body > #progress-monitor) #progress-monitor #prog
     gap: 6px;
 }
 #content #changelist #changelist-form .actions .action-buttons[hidden] { display: none !important; }
-#content #changelist #changelist-form .actions .action-buttons .button { width: auto; }
+/* Dropdown wrappers and their labels must size to content, just like buttons;
+   stretching each child to half the row separated actions from their counts. */
+#content #changelist #changelist-form .actions .action-buttons > *,
+#content #changelist #changelist-form .actions .action-buttons :is(.button, .library-export-toggle) > span {
+    flex: 0 0 auto;
+    width: auto;
+    margin: 0;
+}
+#content #changelist #changelist-form .actions .library-export-toggle > svg { flex: 0 0 16px; }
 #content #changelist #changelist-form .actions .actions-tags-with-buttons {
     flex: 1 1 180px;
     width: auto !important;
@@ -4541,9 +4554,6 @@ body.model-snapshot.change-list #content #changelist #changelist-form > .actions
     }
     #content #changelist #changelist-form .actions .actions-tags-with-buttons { max-width: none !important; flex-basis: 100%; }
     #content #changelist #changelist-form .actions .actions-folder select { min-height: 44px; }
-    #content #changelist #changelist-form .actions .action-buttons { width: 100% !important; }
-    #content #changelist #changelist-form .actions .action-buttons > * { flex: 1 1 calc(50% - 6px); }
-    #content #changelist #changelist-form .actions .action-buttons .button { width: 100%; }
 
     /* Preserve the existing native menus and actions while collapsing their
        labels. The tag editor expands into its own row only when requested. */

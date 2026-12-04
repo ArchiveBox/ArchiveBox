@@ -14,7 +14,9 @@ window.archiveboxExportURL = link => {
   const url = new URL(link.dataset.exportRoute.replace('{format}', format), location.href);
   url.search = link.dataset.exportQuery;
   const menu = link.closest('[data-entry-filter]');
-  if (menu?.dataset.entryValue) url.searchParams.append(menu.dataset.entryFilter, menu.dataset.entryValue);
+  if (menu?.dataset.entryValue && !url.searchParams.getAll(menu.dataset.entryFilter).includes(menu.dataset.entryValue)) {
+    url.searchParams.append(menu.dataset.entryFilter, menu.dataset.entryValue);
+  }
   return url.href;
 };
 

@@ -40,7 +40,7 @@
     <span class="search-input-addon">
         <label for="searchbar"><img src="{% static "admin/img/search.svg" %}" alt="Search"></label>
     </span>
-    <input type="text" size="40" name="{{ search_var }}" value="{{ cl.query }}" id="searchbar" aria-label="Search"{% if cl.search_help_text %} aria-describedby="searchbar_helptext"{% endif %}>
+    <input type="text" size="40" name="{{ search_var }}" value="{{ cl.query }}" id="searchbar" aria-label="Search"{% if cl.search_placeholder %} placeholder="{{ cl.search_placeholder }}"{% endif %}{% if cl.search_help_text %} aria-describedby="searchbar_helptext"{% endif %}>
 </span>
 {% endif %}
 <button type="{% if cl.embedded_changelist %}button{% else %}submit{% endif %}" class="changelist-search-submit">{% translate 'Search' %}</button>

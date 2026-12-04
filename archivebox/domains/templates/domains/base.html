@@ -15,7 +15,7 @@
   .siteclone-grid {display:grid;grid-template-columns:repeat(4,minmax(100px,1fr));gap:12px}
   body:not(.change-list) #content #siteclone-form > .field {display:block}
   body:not(.change-list) #content #siteclone-form > .siteclone-grid {display:grid;grid-template-columns:repeat(4,minmax(100px,1fr));gap:12px}
-  .domains .button,.domains button:not(.tag-remove-btn,.folder-menu-toggle,.folder-toggle,.library-tags-toggle) {display:inline-flex;align-items:center;justify-content:center;border:1px solid var(--archivebox-accent,#a51c50);border-radius:4px;padding:5px 9px;font:inherit;font-size:12px;line-height:1.4;background:var(--archivebox-accent,#a51c50);color:#fff;cursor:pointer;text-decoration:none;min-height:28px}
+  .domains .button,.domains button:not(.tag-remove-btn,.folder-menu-toggle,.folder-toggle,.library-tags-toggle,.library-export-toggle,[role=menuitem]) {display:inline-flex;align-items:center;justify-content:center;border:1px solid var(--archivebox-accent,#a51c50);border-radius:4px;padding:5px 9px;font:inherit;font-size:12px;line-height:1.4;background:var(--archivebox-accent,#a51c50);color:#fff;cursor:pointer;text-decoration:none;min-height:28px}
   .domains .secondary {background:var(--body-bg);border-color:var(--border-color);color:var(--body-fg)}
   .siteclone-actions,.domain-toolbar,.domain-metrics {display:flex;align-items:center;gap:8px;flex-wrap:wrap}
   .domain-toolbar {justify-content:space-between;margin:0 0 8px}
@@ -50,14 +50,17 @@
   .siteclone-export-job small {color:var(--body-quiet-color)}
   .siteclone-replay-settings {display:flex;gap:8px;align-items:center;margin-top:8px;flex-wrap:wrap}
   .siteclone-replay-settings label {margin:0;font-weight:400}
-  #siteclone-form {margin:18px 0 22px}
+  #siteclone-form {margin:8px 0 10px}
   #siteclone-form .site-add-entry {display:flex;gap:10px;max-width:850px;margin:0 auto;align-items:center}
-  #siteclone-form .site-add-entry #id_url {height:44px;flex:1;min-width:0;border-color:var(--archivebox-accent,#a51c50);box-shadow:0 0 0 3px color-mix(in srgb,var(--archivebox-accent,#a51c50) 8%,transparent);padding:10px 14px}
-  #siteclone-form #site-add-button {height:44px;min-width:84px;padding:0 22px;font-weight:600;background:linear-gradient(180deg,#bb2861,var(--archivebox-accent,#a51c50));box-shadow:0 2px 5px #a51c5022,inset 0 1px 0 #ffffff33}
-  #siteclone-form .site-add-help {max-width:850px;margin:9px auto 0;font-size:12px;color:var(--body-quiet-color)}
-  #siteclone-form > .url-filters-widget {max-width:850px;margin:10px auto;display:flex;flex-wrap:wrap;gap:4px 16px;align-items:start}
-  #siteclone-form > .url-filters-widget > .url-filter-patterns {flex-basis:100%;order:1;margin:0}
-  #siteclone-form > .url-filters-widget .url-filters-toggle {margin:0}
+  #siteclone-form .site-add-entry #id_url {height:36px;flex:1;min-width:0;border-color:var(--archivebox-accent,#a51c50);box-shadow:0 0 0 3px color-mix(in srgb,var(--archivebox-accent,#a51c50) 8%,transparent);padding:10px 14px}
+  #siteclone-form #site-add-button {height:36px;min-width:84px;padding:0 22px;font-weight:600;background:linear-gradient(180deg,#bb2861,var(--archivebox-accent,#a51c50));box-shadow:0 2px 5px #a51c5022,inset 0 1px 0 #ffffff33}
+  #siteclone-form .site-add-help {max-width:850px;margin:5px auto 0;font-size:12px;color:var(--body-quiet-color)}
+  #siteclone-form > .url-filters-widget {max-width:850px;margin:6px auto;display:flex;flex-wrap:wrap;gap:4px 16px;align-items:start}
+  #siteclone-form > .url-filters-widget > .url-filter-patterns {order:1;margin:0}
+  #siteclone-form > .url-filters-widget > .url-filter-patterns[open] {flex-basis:100%}
+  #siteclone-form > .url-filters-widget .url-filters-toggle {margin:0;flex:0 0 auto}
+  #siteclone-form .url-filters-toggle-with-help {max-width:180px}
+  #siteclone-form .url-filters-toggle-with-help small {display:none}
   #siteclone-form .url-filter-label-row {flex-wrap:wrap;gap:3px 8px}
   #siteclone-form .url-filter-label-note {white-space:normal;flex:1 1 180px;margin-left:0;text-align:left}
   #site-add-options {padding-top:18px}
@@ -77,6 +80,7 @@
   .site-domain-list .domain-identity {gap:6px;min-height:32px;padding-right:28px}
   .site-domain-list .domain-identity {max-width:360px}
   .site-domain-list .domain-identity>a {min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:400}
+  #content .site-domain-list .domain-identity>a {color:var(--link-fg);text-decoration:none}
   .site-domain-list tr[data-parent-id]:not([data-parent-id=""]) .domain-identity {padding-left:24px}
   .site-domain-list .folder-toggle {flex-shrink:0}
   .site-domain-list .library-domain-icon {color:var(--body-quiet-color)}
@@ -86,18 +90,10 @@
   .site-domain-list .domain-personas .tag-pills-inline:not(.library-tags-expanded) .tag-pill:nth-child(n+3) {display:none}
   .site-domain-list #result_list input[type=checkbox] {margin:0;vertical-align:middle}
   #changelist #result_list thead .domain-sort-arrow {display:inline;margin-left:4px}
-  .site-domain-export-control {order:-1}
+  body.site-domain-index #content {padding:0 8px}
+  body.site-domain-index #changelist {border-radius:0}
+  #siteclone-form .url-filter-patterns > summary {font:inherit;font-size:14px;font-weight:400;line-height:22px;padding:0}
   @media(max-width:700px) {body:not(.change-list) #content #siteclone-form > .siteclone-grid,#siteclone-form .site-add-settings,#siteclone-form .site-add-advanced{grid-template-columns:1fr 1fr}.siteclone-export-fields,#siteclone-form .site-add-primary{grid-template-columns:1fr}.domain-metrics{gap:8px 16px}.siteclone-pages{min-width:600px}.siteclone-domains{min-width:700px}}
-  @media(max-width:700px) {
-    body.site-domain-index.change-list.filters-collapsed #changelist .changelist-form-container > div {grid-template-columns:minmax(0,1fr)!important;grid-template-areas:"toolbar" "counts" "results" "footer"!important}
-    body.site-domain-index.change-list.filters-collapsed #changelist #changelist-form > .actions-top {height:auto!important;padding:0!important}
-    body.site-domain-index.change-list.filters-collapsed #changelist #changelist-form > .actions-top .actions-left {flex-direction:row!important;flex-wrap:wrap!important;justify-content:flex-start!important;width:100%!important;height:auto!important;gap:6px!important}
-    body.site-domain-index.change-list.filters-collapsed #changelist .actions-left .action-rearchive-wrapper {width:auto!important;flex:0 0 auto!important}
-    body.site-domain-index.change-list.filters-collapsed #changelist #changelist-form > .actions-top .action-buttons {width:auto!important;flex:0 0 auto!important}
-    body.site-domain-index.change-list.filters-collapsed #changelist #changelist-form > .actions-top .button {flex:0 0 auto!important;width:max-content!important;min-width:max-content!important;padding:5px 9px!important}
-    body.site-domain-index.change-list.filters-collapsed #changelist #changelist-form > .actions-top .action-summary {margin-left:auto!important}
-    body.site-domain-index.change-list.filters-collapsed #changelist .action-rearchive-wrapper > .button > span {width:auto!important;flex:0 0 auto!important}
-  }
 </style>
 {% endblock %}
 {% block breadcrumbs %}<div class="breadcrumbs"><a href="{% url 'admin:index' %}">Home</a> &rsaquo; <a href="{% url 'domains:index' %}">Domains</a>{% if site_scope %} &rsaquo; {{ site_scope }}{% elif crawl %} &rsaquo; {{ crawl.label }}{% endif %}</div>{% endblock %}

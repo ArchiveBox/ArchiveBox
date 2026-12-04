@@ -1,7 +1,7 @@
 {% load core_tags %}
 <div id="changelist" class="module site-domain-list"><div class="changelist-form-container"><div>
   {% include "admin/search_form.html" with search_var="q" %}
-  <form method="post" id="changelist-form" novalidate action="{% url 'admin:core_snapshot_changelist' %}" data-domain-query="{{ domain_query }}" data-export-url="{% url 'admin:core_snapshot_export' '__format__' %}">
+  <form method="post" id="changelist-form" novalidate action="{% url 'admin:core_snapshot_changelist' %}" data-domain-query="{{ domain_query }}" data-domain-filters="{{ domain_filters }}">
     {% csrf_token %}<input type="hidden" name="directory" value="{{ export_directory }}">
     {% include "domains/domain_actions.html" %}
     <div class="results">

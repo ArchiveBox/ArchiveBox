@@ -96,7 +96,7 @@
 </div>
 {% if domain_table_loading %}<noscript><p><a href="{{ domain_table_url }}">View domains</a></p></noscript>{% endif %}
 <script type="module">
-import {startSnapshotExport} from "{% static 'exports.js' %}";
+import "{% static 'exports.js' %}";
 function initializeDomainTable() {
   const form = document.getElementById('changelist-form');
   const actionsUrl = new URL(form.getAttribute('action'), location.href).href;
@@ -183,39 +183,31 @@ function initializeDomainTable() {
 
   function urlWithSelection(base) {
     const url = new URL(base, location.href);
+    if (base === actionsUrl) url.search = form.dataset.domainFilters;
     if (base !== actionsUrl) url.searchParams.set('sort', '-created_at,-id');
     if (selectAcross.value === '1') {
       url.searchParams.set('domain_search', form.dataset.domainQuery);
     } else {
       const scopes = selected();
       if (!scopes.length) return null;
-      url.searchParams.set('domain', scopes.join(','));
+      url.searchParams.append('domain', scopes.join(','));
     }
     return url;
   }
 
-  document.querySelectorAll('.site-domain-export').forEach(select => {
-    select.addEventListener('change', () => {
-      const format = select.value;
-      select.value = '';
-      if (!format) return;
-      const url = urlWithSelection(form.dataset.exportUrl.replace('__format__', format));
-      if (!url) {
-        alert('Select at least one domain.');
-        return;
-      }
-      if (['html_zip', 'wacz', 'html', 'replay'].includes(format)) {
-        const data = new FormData();
-        const directory = format === 'html' ? prompt('Save export to server directory (absolute path):', form.elements.directory.value) : '';
-        if (directory === null) return;
-        if (directory) data.set('directory', directory);
-        startSnapshotExport(url.href, {
-          format, anchor: select, data, csrf: form.elements.csrfmiddlewaretoken.value, session: true,
-        }).catch(() => {});
-      } else {
-        location.href = url.href;
-      }
+  // Reuse the shared menu and export handler; only its selection is specific
+  // to Domains. Update links before opening so copying/opening them also works.
+  const exportMenu = document.getElementById('snapshot-export-menu-list');
+  exportMenu.addEventListener('beforetoggle', () => {
+    exportMenu.querySelectorAll('a[data-export-format]').forEach(link => {
+      link.href = urlWithSelection(window.archiveboxExportURL(link))?.href || '#';
     });
+  });
+  exportMenu.addEventListener('click', event => {
+    if (!event.target.closest('a[data-export-format]') || selectAcross.value === '1' || selected().length) return;
+    event.preventDefault();
+    event.stopPropagation();
+    alert('Select at least one domain.');
   });
 
   form.addEventListener('submit', event => {

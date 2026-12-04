@@ -111,7 +111,7 @@ class SnapshotDomainListFilter(admin.SimpleListFilter):
 
     def queryset(self, request, queryset):
         try:
-            return apply_snapshot_filters(queryset, domain=self.value())
+            return apply_snapshot_filters(queryset, domain=request.GET.getlist(self.parameter_name))
         except (ValueError, ValidationError):
             return queryset.none()
 

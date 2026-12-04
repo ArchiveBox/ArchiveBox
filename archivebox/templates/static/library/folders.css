@@ -907,3 +907,4 @@ body.model-snapshot.change-list .snapshot-library #changelist #changelist-form>.
 .library-domain-row .folder-toggle svg {width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
 .library-domain-row .folder-toggle:hover {background:var(--darkened-bg,#f5f5f5)}
 .library-domain-row[hidden] {display:none}
+.library-domain-row > .folder-link {color:var(--link-fg);text-decoration:none}
