@@ -1572,7 +1572,9 @@ def test_responsive_header_and_expanded_stack_scroll_with_page(
             assert bounds["bottom"] <= bounds["pageHeight"] + 1, bounds
         page.get_by_role("button", name="Collapse stack", exact=True).click()
         assert group.get_attribute("aria-expanded") == "false"
-        assert page.locator(".header-top").bounding_box()["y"] == 0
+        # Collapsing a stack need not scroll the window back to the top.
+        collapsed_header = page.locator(".header-top").evaluate(header_position)
+        assert abs(collapsed_header["top"] + collapsed_header["scrollY"]) <= 1, collapsed_header
         page.set_viewport_size({"width": 640, "height": 240})
         page.get_by_role("button", name="Toggle saved outputs", exact=True).click()
         assert not page.locator(".header-bottom").is_visible()
