@@ -401,7 +401,10 @@ VIEWS=(
 add_supplementary_template_capture() {
     local plugin_names="$1"
     local source_url="$2"
-    local capture_log="$CAPTURE_ROOT/${plugin_names}-supplementary-capture.log"
+    # Recipes sharing a URL run together. Their combined names can exceed the
+    # filesystem component limit; the first owner is enough to label diagnostics.
+    local capture_name="${plugin_names%%,*}"
+    local capture_log="$CAPTURE_ROOT/${capture_name}-supplementary-capture.log"
     local supplementary_plugins=()
     IFS=',' read -r -a supplementary_plugins <<<"$plugin_names"
     # Use normal capture defaults and dependencies, plus this recipe's owned
@@ -437,14 +440,14 @@ add_supplementary_template_capture() {
 
     local snapshot_id snapshot_view_url snapshot_view_path
     IFS=$'\t' read -r snapshot_id snapshot_view_url snapshot_view_path <<<"$snapshot_record"
-    local discovery_report="$CAPTURE_ROOT/${plugin_names}-output-discovery.json"
+    local discovery_report="$CAPTURE_ROOT/${capture_name}-output-discovery.json"
     NODE_PATH="$ABXPKG_LIB_DIR/pnpm/packages/chrome/node_modules" \
         CHROME_BINARY="$SCREENSHOT_CHROME_BINARY" \
         SCREENSHOT_USER_DATA_DIR="$PERSONAS_DIR/$ACTIVE_PERSONA/chrome_profile" \
         SCREENSHOT_SNAPSHOT_HEADER=collapsed \
         SCREENSHOT_WIDTH=1600 \
         SCREENSHOT_HEIGHT=1000 \
-        node "$REPO_DIR/bin/screenshot_gallery_helpers.js" "$snapshot_view_url" "$CAPTURE_ROOT/${plugin_names}-output-discovery.png" >"$discovery_report"
+        node "$REPO_DIR/bin/screenshot_gallery_helpers.js" "$snapshot_view_url" "$CAPTURE_ROOT/${capture_name}-output-discovery.png" >"$discovery_report"
 
     uv run --no-sync --project "$REPO_DIR" "$REPO_DIR/bin/screenshot_gallery_helpers.py" validate "$discovery_report" "$snapshot_view_path"
 
