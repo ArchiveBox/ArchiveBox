@@ -1,4 +1,5 @@
 {% load i18n core_tags %}
+{# Snapshot controls must not change layout when another action is registered. #}
 {% with enhanced_actions=action_form.action.field.choices|length %}
 <div class="actions {% if action_index|default:0 == 0 %}actions-top{% else %}actions-bottom{% endif %}">
   <div class="actions-left">
@@ -10,19 +11,19 @@
             {% include "admin/action_tags.html" with tags_field=field action_choices=action_form.action.field.choices %}
           {% endif %}
         {% elif field.name == "folder_destination" %}
-          {% if enhanced_actions >= 11 and not snapshot_action_choices %}<span class="actions-folder" hidden><label>{{ field.label }} {{ field }}</label></span>{% endif %}
+          {% if cl.opts.model_name != "snapshot" and enhanced_actions >= 11 and not snapshot_action_choices %}<span class="actions-folder" hidden><label>{{ field.label }} {{ field }}</label></span>{% endif %}
         {% elif field.name == "action" %}
-          {% if enhanced_actions < 11 or snapshot_action_choices %}<span hidden>{{ field }}</span>{% elif field.label %}<label>{{ field.label }} {{ field }}</label>{% else %}{{ field }}{% endif %}
+          {% if cl.opts.model_name == "snapshot" or enhanced_actions < 11 or snapshot_action_choices %}<span hidden>{{ field }}</span>{% elif field.label %}<label>{{ field.label }} {{ field }}</label>{% else %}{{ field }}{% endif %}
         {% else %}
           {% if field.label %}<label>{{ field.label }} {{ field }}</label>{% else %}{{ field }}{% endif %}
         {% endif %}
       {% endfor %}
       {% endblock %}
       {% block actions-submit %}
-      {% if enhanced_actions < 11 or snapshot_action_choices %}<span hidden>{% endif %}
+      {% if cl.opts.model_name == "snapshot" or enhanced_actions < 11 or snapshot_action_choices %}<span hidden>{% endif %}
       <button type="submit" class="button" name="index" value="{{ action_index|default:0 }}">{% translate "Run" %}</button>
-      {% if enhanced_actions < 11 or snapshot_action_choices %}</span>{% endif %}
-      {% if enhanced_actions < 11 or snapshot_action_choices %}
+      {% if cl.opts.model_name == "snapshot" or enhanced_actions < 11 or snapshot_action_choices %}</span>{% endif %}
+      {% if cl.opts.model_name == "snapshot" or enhanced_actions < 11 or snapshot_action_choices %}
         <div class="action-buttons" hidden>
           {% if cl.opts.model_name == 'snapshot' %}
             <button type="button" class="button action-tags-toggle" aria-label="Edit tags" title="Edit tags" aria-expanded="false">{% include "admin/action_icon.html" with action="tags" %}</button>

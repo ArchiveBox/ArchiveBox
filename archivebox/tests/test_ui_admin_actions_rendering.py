@@ -251,7 +251,9 @@ def test_streamed_search_rows_drag_checked_snapshots(live_server, browser_runtim
 
 
 @pytest.mark.django_db(transaction=True)
-def test_crawl_outlinks_opens_native_add_for_one_snapshot(live_server, browser_runtime, admin_user, crawl):
+@pytest.mark.parametrize("crawl_action", ["crawl_outlinks", "crawl_entire_domain"])
+def test_crawl_outlinks_opens_native_add_for_one_snapshot(live_server, browser_runtime, admin_user, crawl, crawl_action):
+    from concurrent.futures import ThreadPoolExecutor
     from urllib.parse import parse_qs, urlsplit
 
     from playwright.sync_api import expect, sync_playwright
@@ -292,7 +294,19 @@ def test_crawl_outlinks_opens_native_add_for_one_snapshot(live_server, browser_r
             panel.locator(f'input.action-select[value="{selected_id}"]').check()
             action = panel.get_by_role("combobox", name="Re-Archive", exact=True)
             assert action.locator("option:not([hidden])").first.text_content().strip() == "🕸️ Crawl outlinks"
-            action.select_option("crawl_outlinks")
+            assert action.locator('option[value="crawl_entire_domain"]').text_content().strip() == "🌐 Crawl entire domain"
+            action.select_option(crawl_action)
+            if crawl_action == "crawl_entire_domain":
+                expect(page.locator("#siteclone-form")).to_be_visible()
+                assert urlsplit(page.url).path == reverse("domains:index")
+                expect(page.locator('#siteclone-form [name="url"]')).to_have_value("https://example.org/")
+                expect(page.locator('#siteclone-form [name="max_depth"]')).to_have_value("3")
+                expect(page.locator('#siteclone-form [name="max_urls"]')).to_have_value("100")
+                expect(page.locator('#siteclone-form [name="url_filters_only_new"]')).to_be_checked()
+                expect(page.locator('#siteclone-form [name="url_filters_same_domain_only"]')).to_be_checked()
+                expect(page.locator('#siteclone-form [name="url_filters_subpaths_only"]')).not_to_be_checked()
+                domain_form_url = page.url
+                continue
             expect(page.locator("#add-form")).to_be_visible()
             assert parse_qs(urlsplit(page.url).query) == {
                 "url": [url],
@@ -309,8 +323,27 @@ def test_crawl_outlinks_opens_native_add_for_one_snapshot(live_server, browser_r
         page.goto(live_server.url + snapshots_url)
         for selected_id in (seed.pk, other.pk):
             page.locator(f'input.action-select[value="{selected_id}"]').check()
-        page.get_by_role("combobox", name="Re-Archive", exact=True).select_option("crawl_outlinks")
-        expect(page.get_by_text("Select exactly one snapshot to crawl its outlinks.")).to_be_visible()
+        page.get_by_role("combobox", name="Re-Archive", exact=True).select_option(crawl_action)
+        scope = "its outlinks" if crawl_action == "crawl_outlinks" else "its entire domain"
+        expect(page.get_by_text(f"Select exactly one snapshot to crawl {scope}.")).to_be_visible()
         assert urlsplit(page.url).path == snapshots_url
+        # Playwright owns an event loop here; read the real database outside
+        # that thread before submitting the form that should create the crawl.
+        with ThreadPoolExecutor(max_workers=1) as db_thread:
+            assert db_thread.submit(lambda: (Crawl.objects.count(), Snapshot.objects.count())).result() == counts
+        if crawl_action == "crawl_entire_domain":
+            page.goto(domain_form_url)
+            page.locator("#site-add-button").click()
+            expect(page.locator(".messagelist")).to_contain_text("Crawl queued.")
         browser.close()
-    assert (Crawl.objects.count(), Snapshot.objects.count()) == counts
+    assert Snapshot.objects.count() == counts[1]
+    assert Crawl.objects.count() == counts[0] + (crawl_action == "crawl_entire_domain")
+    if crawl_action == "crawl_entire_domain":
+        created = Crawl.objects.exclude(pk=crawl.pk).latest("created_at")
+        assert created.urls.splitlines() == ["https://example.org/", "https://example.org/sitemap.xml"]
+        assert created.max_depth == 3
+        assert created.config["CRAWL_MAX_URLS"] == 100
+        assert created.config["ONLY_NEW"] is True
+        assert created.config["CRAWL_MAX_CONCURRENT_SNAPSHOTS"] == 2
+        assert created.config["CRAWL_TIMEOUT"] == 3600
+        assert created.config["PERMISSIONS"] == "private"
