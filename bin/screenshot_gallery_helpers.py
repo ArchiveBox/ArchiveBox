@@ -1214,12 +1214,12 @@ def capture_settings(plan, plugin_names):
     return config, overrides
 
 
-def capture_add(plan, plugin_names, source_url, *, scoped, tag="screenshot-gallery"):
+def capture_add(plan, plugin_names, source_url, *, tag="screenshot-gallery"):
     config, overrides = capture_settings(plan, plugin_names)
     os.environ.update({key: json.dumps(value) if isinstance(value, (dict, list)) else str(value) for key, value in config.items()})
 
     sys.argv = ["archivebox", "add", "--depth=0", "--overwrite", f"--tag={tag}", source_url]
-    if not scoped or not overrides:
+    if not overrides:
         os.execvp(sys.argv[0], sys.argv)
 
     from archivebox.cli import main
@@ -1228,6 +1228,8 @@ def capture_add(plan, plugin_names, source_url, *, scoped, tag="screenshot-galle
     from archivebox.core.shutdown_util import foreground_shutdown_signals
 
     # A shared supervisor does not inherit a later CLI's execution flags.
+    # This also applies to reused collections: their existing supervisor cannot
+    # inherit recipe dependency flags from this CLI's environment either.
     # Temporarily scope them to the same Persona and preserve its browser state.
     with foreground_shutdown_signals(first_signal_message=None):
         setup_django()
@@ -2137,7 +2139,6 @@ def main():
     commands.add_parser("plugin-plan")
     capture = commands.add_parser("capture-add")
     capture.add_argument("plan", type=Path)
-    capture.add_argument("scoped", choices=("0", "1"))
     capture.add_argument("plugins")
     capture.add_argument("url")
     capture.add_argument("--tag", default="screenshot-gallery")
@@ -2180,7 +2181,6 @@ def main():
             json.loads(args.plan.read_text()),
             list(filter(None, args.plugins.split(","))),
             args.url,
-            scoped=args.scoped == "1",
             tag=args.tag,
         )
     elif args.command == "refresh":

@@ -236,7 +236,7 @@ run_gallery_add() {
     shift 2
     cd "$DATA_DIR"
     exec uv run --no-cache --project "$REPO_DIR" "$REPO_DIR/bin/screenshot_gallery_helpers.py" \
-        capture-add "$PLUGIN_SCREENSHOT_PLAN" "$SCOPED_GALLERY_OPT_INS" "$plugin_names" "$source_url" "$@"
+        capture-add "$PLUGIN_SCREENSHOT_PLAN" "$plugin_names" "$source_url" "$@"
 }
 
 if [[ -z "$PLUGIN_VIEWS" ]]; then
