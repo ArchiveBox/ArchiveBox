@@ -485,6 +485,9 @@ class CrawlAdminForm(forms.ModelForm):
                 continue
             parsed = urlparse(url)
             domain = (parsed.hostname or "").lower()
+            # URL authorities include brackets around IPv6 literals, while
+            # urllib's hostname strips them; match the actual URL spelling.
+            domain = f"[{domain}]" if ":" in domain else domain
             if not domain or domain in seen:
                 continue
             seen.add(domain)

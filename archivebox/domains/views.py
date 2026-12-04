@@ -147,9 +147,7 @@ def _domain_index_page(request, query, ordering):
 def index(request):
     from archivebox.core.exports import ALL_EXPORT_FORMATS
 
-    # Snapshot actions prefill only the seed; the form remains the source of
-    # crawl defaults and validates the URL normally when the user submits it.
-    form = DomainCrawlForm(request.POST if request.method == "POST" else None, initial={"url": request.GET.get("url", "")})
+    form = DomainCrawlForm(request.POST if request.method == "POST" else None)
     if request.method == "POST" and form.is_valid():
         crawl = form.save(request.user)
         messages.success(request, "Crawl queued.")

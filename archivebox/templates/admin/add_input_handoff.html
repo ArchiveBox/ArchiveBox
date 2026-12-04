@@ -1,0 +1,13 @@
+{% load static %}
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Add URLs | ArchiveBox</title>
+  <script src="{% static 'add-input-handoff.js' %}" defer></script>
+</head>
+<body data-add-url="{{ add_url }}">
+  {{ add_input|json_script:"add-input-handoff" }}
+  <p role="alert" id="add-input-error" hidden></p>
+</body>
+</html>

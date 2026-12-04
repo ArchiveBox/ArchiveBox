@@ -32,3 +32,16 @@ window.archiveboxAddInput = {
         }
     },
 };
+
+// Admin actions resolve the full filtered selection on the server, then use
+// the same one-shot handoff as file imports. Opening Add never queues a crawl.
+const addInputHandoff = document.getElementById('add-input-handoff');
+if (addInputHandoff) {
+    window.archiveboxAddInput.transfer(JSON.parse(addInputHandoff.textContent))
+        .then(() => window.location.replace(document.body.dataset.addUrl))
+        .catch(() => {
+            const error = document.getElementById('add-input-error');
+            error.textContent = 'Could not open Add. Return to your selection and try again.';
+            error.hidden = false;
+        });
+}

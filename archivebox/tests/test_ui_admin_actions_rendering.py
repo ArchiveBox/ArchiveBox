@@ -252,9 +252,9 @@ def test_streamed_search_rows_drag_checked_snapshots(live_server, browser_runtim
 
 @pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize("crawl_action", ["crawl_outlinks", "crawl_entire_domain"])
-def test_crawl_outlinks_opens_native_add_for_one_snapshot(live_server, browser_runtime, admin_user, crawl, crawl_action):
-    from concurrent.futures import ThreadPoolExecutor
-    from urllib.parse import parse_qs, urlsplit
+@pytest.mark.parametrize("width", [390, 820, 1440])
+def test_crawl_actions_prefill_selected_snapshots(live_server, browser_runtime, admin_user, crawl, crawl_action, width):
+    from urllib.parse import urlsplit
 
     from playwright.sync_api import expect, sync_playwright
 
@@ -265,85 +265,138 @@ def test_crawl_outlinks_opens_native_add_for_one_snapshot(live_server, browser_r
     machine = Machine.current()
     machine.config.update(BASE_URL=live_server.url, SERVER_SECURITY_MODE="safe-onedomain-nojsreplay")
     machine.save(update_fields=["config"])
-    url = "https://example.org/wiki/Article?query=a%2Bb&tag=x#section"
-    seed = Snapshot.objects.create(crawl=crawl, url=url, title="Wiki article", status="sealed")
-    other = Snapshot.objects.create(crawl=crawl, url="https://example.org/other", status="sealed")
-    tag = Tag.objects.create(name="wiki-article")
-    seed.tags.add(tag)
+    urls = [
+        "https://news.ycombinator.com/item?id=50730738",
+        "https://news.ycombinator.com/newest",
+        "https://blog.cloudflare.com/project-quantum-leap/",
+    ]
+    snapshots = [Snapshot.objects.create(crawl=crawl, url=url, status="sealed") for url in urls]
+    tag = Tag.objects.create(name="crawl-selection")
+    for snapshot in snapshots:
+        snapshot.tags.add(tag)
     counts = (Crawl.objects.count(), Snapshot.objects.count())
-    snapshots_url = reverse("admin:core_snapshot_changelist")
+    expected_urls = (
+        urls
+        if crawl_action == "crawl_outlinks"
+        else [
+            "https://news.ycombinator.com/",
+            "https://news.ycombinator.com/sitemap.xml",
+            "https://blog.cloudflare.com/",
+            "https://blog.cloudflare.com/sitemap.xml",
+        ]
+    )
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(executable_path=str(browser_runtime["chrome_binary"]), args=browser_runtime["chrome_args"])
-        page = browser.new_page()
+        page = browser.new_page(viewport={"width": width, "height": 900})
         page.goto(live_server.url + reverse("admin:login"))
         page.locator("#id_username").fill(admin_user.username)
         page.locator("#id_password").fill("testpassword")
         page.get_by_role("button", name="Log in").click()
-
-        for route, selected_id, scope in (
-            (snapshots_url, seed.pk, "#changelist-form"),
-            (reverse("admin:grid"), seed.pk, "#changelist-form"),
-            (reverse("admin:crawls_crawl_change", args=[crawl.pk]), seed.pk, ".snapshot-changelist-widget"),
-            (reverse("admin:core_tag_changelist"), tag.pk, "#changelist-form"),
+        for route, selected_ids, scope in (
+            (reverse("admin:core_snapshot_changelist"), [s.pk for s in snapshots], "#changelist-form"),
+            (reverse("admin:grid"), [s.pk for s in snapshots], "#changelist-form"),
+            (reverse("admin:crawls_crawl_change", args=[crawl.pk]), [s.pk for s in snapshots], ".snapshot-changelist-widget"),
+            (reverse("admin:core_tag_changelist"), [tag.pk], "#changelist-form"),
         ):
             page.goto(live_server.url + route)
-            panel = page.locator(scope)
-            # Preserve the explicit prefill even when the browser remembers a
-            # previous max-URLs setting on the native Add form.
+            # The existing crawl page auto-expands progress; collapse it as a
+            # user would before interacting with the embedded mobile list.
+            progress = page.locator("#progress-collapse")
+            if progress.get_attribute("aria-expanded") == "true":
+                progress.click()
             page.evaluate("localStorage.setItem('archivebox_add_form_state', JSON.stringify({max_urls: '1', 'depth:0': true}))")
-            panel.locator(f'input.action-select[value="{selected_id}"]').check()
+            panel = page.locator(scope)
+            for selected_id in selected_ids:
+                panel.locator(f'input.action-select[value="{selected_id}"]').check()
             action = panel.get_by_role("combobox", name="Re-Archive", exact=True)
-            assert action.locator("option:not([hidden])").first.text_content().strip() == "🕸️ Crawl outlinks"
-            assert action.locator('option[value="crawl_entire_domain"]').text_content().strip() == "🌐 Crawl entire domain"
+            options = action.locator("option:not([hidden])").all_text_contents()
+            assert [option.strip() for option in options[:2]] == ["🕸️ Crawl outlinks", "🌐 Crawl entire domain"]
             action.select_option(crawl_action)
-            if crawl_action == "crawl_entire_domain":
-                expect(page.locator("#siteclone-form")).to_be_visible()
-                assert urlsplit(page.url).path == reverse("domains:index")
-                expect(page.locator('#siteclone-form [name="url"]')).to_have_value("https://example.org/")
-                expect(page.locator('#siteclone-form [name="max_depth"]')).to_have_value("3")
-                expect(page.locator('#siteclone-form [name="max_urls"]')).to_have_value("100")
-                expect(page.locator('#siteclone-form [name="url_filters_only_new"]')).to_be_checked()
-                expect(page.locator('#siteclone-form [name="url_filters_same_domain_only"]')).to_be_checked()
-                expect(page.locator('#siteclone-form [name="url_filters_subpaths_only"]')).not_to_be_checked()
-                domain_form_url = page.url
-                continue
             expect(page.locator("#add-form")).to_be_visible()
-            assert parse_qs(urlsplit(page.url).query) == {
-                "url": [url],
-                "depth": ["1"],
-                "max_urls": ["100"],
-                "url_filters_only_new": ["0"],
-            }
             assert urlsplit(page.url).path == reverse("add")
-            expect(page.locator('#add-form [name="url"]')).to_have_value(url)
-            expect(page.locator('#add-form [name="depth"][value="1"]')).to_be_checked()
-            expect(page.locator('#add-form [name="max_urls"]')).to_have_value("100")
-            expect(page.locator('#add-form [name="url_filters_only_new"]')).not_to_be_checked()
-
-        page.goto(live_server.url + snapshots_url)
-        for selected_id in (seed.pk, other.pk):
-            page.locator(f'input.action-select[value="{selected_id}"]').check()
-        page.get_by_role("combobox", name="Re-Archive", exact=True).select_option(crawl_action)
-        scope = "its outlinks" if crawl_action == "crawl_outlinks" else "its entire domain"
-        expect(page.get_by_text(f"Select exactly one snapshot to crawl {scope}.")).to_be_visible()
-        assert urlsplit(page.url).path == snapshots_url
-        # Playwright owns an event loop here; read the real database outside
-        # that thread before submitting the form that should create the crawl.
-        with ThreadPoolExecutor(max_workers=1) as db_thread:
-            assert db_thread.submit(lambda: (Crawl.objects.count(), Snapshot.objects.count())).result() == counts
-        if crawl_action == "crawl_entire_domain":
-            page.goto(domain_form_url)
-            page.locator("#site-add-button").click()
-            expect(page.locator(".messagelist")).to_contain_text("Crawl queued.")
+            expect(page.locator('#add-form [name="url"]')).not_to_have_value("")
+            assert set(page.locator('#add-form [name="url"]').input_value().splitlines()) == set(expected_urls)
+            expect(page.locator(f'#add-form [name="depth"][value="{4 if crawl_action == "crawl_entire_domain" else 1}"]')).to_be_checked()
+            expect(page.locator('#add-form [name="max_urls"]')).to_have_value("1000" if crawl_action == "crawl_entire_domain" else "100")
+            expect(page.locator("#id_max_urls")).to_have_value("1000" if crawl_action == "crawl_entire_domain" else "100")
+            assert page.locator('#add-form [name="url_filters_only_new"]').is_checked() is (crawl_action == "crawl_entire_domain")
+            if crawl_action == "crawl_entire_domain":
+                expect(page.locator('#add-form [name="url_filters_same_domain_only"]')).to_be_checked()
+                expect(page.locator('#add-form [name="url_filters_subpaths_only"]')).not_to_be_checked()
+                expect(page.locator('#add-form [name="permissions"]')).to_have_value("private")
+                expect(page.locator('#add-form [name="crawl_timeout"]')).to_have_value("3600")
+                expect(page.locator("#id_crawl_timeout")).to_have_value("1")
+                expect(page.locator("#id_crawl_timeout").locator("..").locator("select")).to_have_value("h")
+                expect(page.locator('#add-form [name="crawl_max_concurrent_snapshots"]')).to_have_value("2")
         browser.close()
-    assert Snapshot.objects.count() == counts[1]
-    assert Crawl.objects.count() == counts[0] + (crawl_action == "crawl_entire_domain")
-    if crawl_action == "crawl_entire_domain":
-        created = Crawl.objects.exclude(pk=crawl.pk).latest("created_at")
-        assert created.urls.splitlines() == ["https://example.org/", "https://example.org/sitemap.xml"]
-        assert created.max_depth == 3
-        assert created.config["CRAWL_MAX_URLS"] == 100
-        assert created.config["ONLY_NEW"] is True
-        assert created.config["CRAWL_MAX_CONCURRENT_SNAPSHOTS"] == 2
-        assert created.config["CRAWL_TIMEOUT"] == 3600
-        assert created.config["PERMISSIONS"] == "private"
+    assert (Crawl.objects.count(), Snapshot.objects.count()) == counts
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("crawl_action", ["crawl_outlinks", "crawl_entire_domain"])
+def test_crawl_actions_include_all_matching_pages(admin_client, admin_user, crawl, crawl_action):
+    from django.contrib.admin.helpers import ACTION_CHECKBOX_NAME
+
+    from archivebox.core.models import Folder, Snapshot
+    from archivebox.crawls.models import Crawl
+
+    folder = Folder.objects.create(name="Bulk crawl", created_by=admin_user)
+    snapshots = [
+        Snapshot.objects.create(crawl=crawl, folder=folder, url=f"https://news.ycombinator.com/item?id={index}") for index in range(1200)
+    ]
+    Snapshot.objects.create(crawl=crawl, url="https://unselected.test/article")
+    before = Crawl.objects.count()
+    response = admin_client.post(
+        reverse("admin:core_snapshot_changelist") + f"?folder={folder.pk.hex}",
+        {"action": crawl_action, ACTION_CHECKBOX_NAME: [str(snapshots[0].pk)], "select_across": "1"},
+        HTTP_HOST=ADMIN_TEST_HOST,
+    )
+    assert response.status_code == 200
+    assert Crawl.objects.count() == before
+    payload = response.context_data["add_input"]
+    assert response.context_data["add_url"].split("?", 1)[0] == reverse("add")
+    expected = (
+        {s.url for s in snapshots}
+        if crawl_action == "crawl_outlinks"
+        else {"https://news.ycombinator.com/", "https://news.ycombinator.com/sitemap.xml"}
+    )
+    assert set(payload["text"].splitlines()) == expected
+    assert len(payload["text"].splitlines()) == len(expected)
+
+
+@pytest.mark.django_db(transaction=True)
+def test_crawl_entire_domain_normalizes_and_deduplicates_roots(admin_client, crawl):
+    from django.contrib.admin.helpers import ACTION_CHECKBOX_NAME
+
+    from archivebox.core.models import Snapshot
+    from archivebox.crawls.models import Crawl
+
+    urls = [
+        "http://NEWS.YCOMBINATOR.COM/item?id=50730738#comments",
+        "https://news.ycombinator.com/newest",
+        "https://news.ycombinator.com/sitemap.xml",
+        "https://münchen.de/über",
+        "https://xn--mnchen-3ya.de/another",
+        "http://[2606:4700:4700::1111]:8443/article?x=1",
+    ]
+    snapshots = [Snapshot.objects.create(crawl=crawl, url=url) for url in urls]
+    response = admin_client.post(
+        reverse("admin:core_snapshot_changelist"),
+        {"action": "crawl_entire_domain", ACTION_CHECKBOX_NAME: [str(s.pk) for s in snapshots]},
+        HTTP_HOST=ADMIN_TEST_HOST,
+    )
+    assert response.status_code == 200
+    assert not Crawl.objects.exclude(pk=crawl.pk).exists()
+    payload = response.context_data["add_input"]
+    assert set(payload["text"].splitlines()) == {
+        "https://news.ycombinator.com/",
+        "https://news.ycombinator.com/sitemap.xml",
+        "https://xn--mnchen-3ya.de/",
+        "https://xn--mnchen-3ya.de/sitemap.xml",
+        "http://[2606:4700:4700::1111]:8443/",
+        "https://[2606:4700:4700::1111]:8443/sitemap.xml",
+    }
+    assert len(payload["text"].splitlines()) == 6
+    patterns = Crawl.split_filter_patterns(payload["fields"]["url_filters_allowlist"])
+    assert all(crawl.url_passes_compiled_filters(url, allowlist=patterns, denylist=[]) for url in payload["text"].splitlines())
+    assert not crawl.url_passes_compiled_filters("https://news.ycombinator.com.evil.test/", allowlist=patterns, denylist=[])

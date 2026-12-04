@@ -1791,30 +1791,69 @@ class SnapshotAdmin(SearchResultsAdminMixin, ConfigEditorMixin, BaseModelAdmin):
             messages.info(request, "No failed extractors were found in the selected snapshots.")
 
     def has_crawl_outlinks_permission(self, request):
-        # The native Add view accepts depth and crawl-limit prefills for superusers.
+        # Match the native Add view's permission to override crawl limits.
         return request.user.is_active and request.user.is_superuser
 
     @admin.action(description="🕸️ Crawl outlinks", permissions=["crawl_outlinks"])
-    def crawl_outlinks(self, request, queryset):
-        urls = list(queryset.order_by().values_list("url", flat=True)[:2])
-        if len(urls) != 1:
-            self.message_user(request, "Select exactly one snapshot to crawl its outlinks.", level=messages.WARNING)
+    def crawl_outlinks(self, request, queryset, *, entire_domain=False):
+        from django.template.response import TemplateResponse
+        from archivebox.crawls.admin import CrawlAdminForm
+        from archivebox.misc.util import iri_to_uri, validate_url
+
+        urls = queryset.order_by().values_list("url", flat=True).iterator(chunk_size=2000)
+        if entire_domain:
+            roots = {}
+            for url in urls:
+                parts = urlsplit(iri_to_uri(validate_url(url)))
+                host = parts.hostname.lower()
+                host = f"[{host}]" if ":" in host else host
+                authority = f"{host}:{parts.port}" if parts.port is not None else host
+                # Many selected articles can share one host. Keep only one
+                # root per authority, preferring HTTPS when both were saved;
+                # article paths, queries, fragments and credentials aren't seeds.
+                if authority not in roots or parts.scheme == "https":
+                    roots[authority] = parts._replace(netloc=authority, path="/", query="", fragment="").geturl()
+            seeds = [url for host, root in roots.items() for url in (root, f"https://{host}/sitemap.xml")]
+        else:
+            seeds = list(dict.fromkeys(urls))
+        if not seeds:
+            self.message_user(request, "No snapshots selected.", level=messages.WARNING)
             return None
-        # The seed is already archived. Only recurring crawls can refresh a
-        # known seed while leaving ONLY_NEW enabled for the children.
-        return redirect(reverse("add", query={"url": urls[0], "depth": "1", "max_urls": "100", "url_filters_only_new": "0"}))
+
+        # Reuse the tab-local import handoff: thousands of selected URLs and
+        # host filters cannot safely fit in a redirect's query string. Django
+        # resolves select_across and permissions before anything reaches Add.
+        source = "\n".join(seeds)
+        fields = {
+            "depth": "4" if entire_domain else "1",
+            "max_urls": "1000" if entire_domain else "100",
+            # Outlinks must refresh the already archived seeds to discover links.
+            "url_filters_only_new": entire_domain,
+        }
+        if entire_domain:
+            fields.update(
+                permissions="private",
+                crawl_max_concurrent_snapshots="2",
+                crawl_timeout="3600",
+                url_filters_same_domain_only=True,
+                url_filters_subpaths_only=False,
+                url_filters_allowlist=CrawlAdminForm.generated_host_allowlist(source),
+            )
+        return TemplateResponse(
+            request,
+            "admin/add_input_handoff.html",
+            {
+                # Render quantity controls with their final values/units on
+                # the server. Only bounded settings belong in the URL; seeds
+                # and the potentially large host allowlist stay in the handoff.
+                "add_url": reverse("add", query={key: value for key, value in fields.items() if not key.startswith("url_filters_")}),
+                "add_input": {"files": [], "text": source, "fields": fields},
+            },
+        )
 
     @admin.action(description="🌐 Crawl entire domain", permissions=["crawl_outlinks"])
     def crawl_entire_domain(self, request, queryset):
-        urls = list(queryset.order_by().values_list("url", flat=True)[:2])
-        if len(urls) != 1:
-            self.message_user(request, "Select exactly one snapshot to crawl its entire domain.", level=messages.WARNING)
-            return None
-        # Start at the host root, not the selected article's path. Reuse the
-        # Domains form so its limits, sitemap seeds and scope validation remain
-        # identical to a domain crawl created there directly.
-        root = urlsplit(urls[0])._replace(path="/", query="", fragment="").geturl()
-        return redirect(reverse("domains:index", query={"url": root, "add": "1"}))
+        return self.crawl_outlinks(request, queryset, entire_domain=True)
 
     @admin.action(
         description="🆕 Archive Now",

@@ -1188,7 +1188,7 @@
         }
     }
 
-    function loadFormState() {
+    function loadFormState(fields = {}) {
         const state = getSavedFormState();
         personaCookie = getPersonaCookie();
         const options = personaSelect ? [...personaSelect.options] : [];
@@ -1201,9 +1201,19 @@
         const selectedPersona = linkedPersona === undefined && preferredPersona ? preferredPersona : initialPersona;
         const initial = embeddedPersona(initialPersona);
         const initializedByServer = form.hasAttribute('data-persona-config-lazy');
-        const prefilled = location.search ? [...form.elements]
-            .filter(el => params.has(el.name) && el !== personaSelect)
-            .map(el => ({el, value: el.value, checked: el.checked})) : [];
+        // Bulk admin actions carry prefills through the existing import
+        // handoff. Protect them from saved state and late persona responses
+        // exactly like the native URL-query prefills.
+        const prefilled = [...form.elements]
+            .filter(el => (params.has(el.name) || Object.hasOwn(fields, el.name)) && el !== personaSelect)
+            .map(el => {
+                const supplied = Object.hasOwn(fields, el.name);
+                return {
+                    el,
+                    value: supplied && el.type !== 'checkbox' && el.type !== 'radio' ? fields[el.name] : el.value,
+                    checked: supplied ? (el.type === 'radio' ? el.value === fields[el.name] : fields[el.name] === true) : el.checked,
+                };
+            });
         restoringFormState = true;
         for (const [key, value] of Object.entries(state)) {
             const [name, val] = key.split(':');
@@ -1256,7 +1266,8 @@
         el.value = value;
         if (el.type === 'checkbox' || el.type === 'radio') el.checked = checked;
         if (el.type === 'hidden') el.dispatchEvent(new Event('archivebox:sync-tags', {bubbles: true}));
-        if (el.name === 'crawl_max_concurrent_snapshots') el.dispatchEvent(new Event('input', {bubbles: true}));
+        // Keep the visible quantity controls synchronized with their canonical inputs.
+        el.dispatchEvent(new Event('input', {bubbles: true}));
     }
 
     function finishRestoringFormState() {
@@ -1287,9 +1298,8 @@
         });
     }
 
-    loadFormState();
-
     window.archiveboxAddInput.transfer().then(function(input) {
+        loadFormState(input?.fields);
         if (!input) return;
         if (input.files.length) importURLFiles(input.files);
         else {
@@ -1298,6 +1308,7 @@
             urlTextarea.focus();
         }
     }).catch(function() {
+        loadFormState();
         setUploadStatus('Could not open the dropped input. Drop it here again or use Upload.', true);
     });
 
