@@ -1,9 +1,10 @@
 """Importer catalog and active source navigation for the snapshot sidebar."""
 
 from collections import defaultdict
+from datetime import datetime, timezone
 
-from django.db.models import Case, IntegerField, Q, Value, When
-from django.db.models.functions import Lower
+from django.db.models import BigIntegerField, Case, Count, DateTimeField, IntegerField, Max, OuterRef, Q, Subquery, Sum, Value, When
+from django.db.models.functions import Coalesce, Lower
 from django.urls import NoReverseMatch, reverse
 
 from archivebox.importers.catalog import get_importer_providers, get_importers
@@ -144,9 +145,26 @@ def _source_row(pk, name, definition, parent):
     }
 
 
-def _source_page(sources, cursor, limit, *, families=()):
+def _source_metrics(sources, sort):
+    from archivebox.core.models import Snapshot
+    from archivebox.importers.models import ImporterRun
+
+    # Match the snapshot list's importer provenance. A crawl may have multiple
+    # runs, so use a semijoin before counting captures or summing their bytes.
+    crawls = ImporterRun.objects.filter(source_id=OuterRef(OuterRef("pk")), action=ImporterRun.Action.IMPORT).values("crawl_id")
+    metric = {"count": Count("pk"), "size": Sum("output_size"), "newest": Max("created_at")}[sort]
+    totals = Snapshot.objects.filter(crawl_id__in=crawls).order_by().annotate(group=Value(1)).values("group").annotate(metric=metric)
+    empty = datetime(1, 1, 1, tzinfo=timezone.utc) if sort == "newest" else 0
+    field = DateTimeField() if sort == "newest" else BigIntegerField()
+    return sources.annotate(sort_metric=Coalesce(Subquery(totals.values("metric")), Value(empty), output_field=field))
+
+
+def _source_page(sources, cursor, limit, *, families=(), sort="name"):
     sources = sources.annotate(sort_name=Lower("name"))
     order = ("sort_name", "pk")
+    if sort != "name":
+        sources = _source_metrics(sources, sort)
+        order = ("-sort_metric", *order)
     if families:
         # Search pages must introduce families in the same order as the root,
         # even when several pages of matching sources belong to one family.
@@ -158,17 +176,24 @@ def _source_page(sources, cursor, limit, *, families=()):
         )
         order = ("sort_family", *order)
     if cursor:
-        *family, sort_name, pk = cursor
-        after = Q(sort_name__gt=sort_name) | Q(sort_name=sort_name, pk__gt=compact_uuid(pk))
-        if families:
-            (rank,) = family
-            after = Q(sort_family__gt=rank) | (Q(sort_family=rank) & after)
-        elif family:
+        if len(cursor) != len(order):
             raise ValueError("Invalid importer source cursor")
+        after, equal = Q(pk__in=[]), Q()
+        for column, value in zip(order, cursor, strict=True):
+            field = column.lstrip("-")
+            value = compact_uuid(value) if field == "pk" else value
+            after |= equal & Q(**{field + ("__lt" if column.startswith("-") else "__gt"): value})
+            equal &= Q(**{field: value})
         sources = sources.filter(after)
-    values = list(sources.order_by(*order).values_list("pk", "name", "plugin", "feed", *order[:-1])[: limit + 1])
+    values = list(
+        sources.order_by(*order).values_list("pk", "name", "plugin", "feed", *(column.lstrip("-") for column in order[:-1]))[: limit + 1],
+    )
     rows = values[:limit]
-    next_key = [*rows[-1][4:], str(compact_uuid(rows[-1][0]))] if len(values) > limit else None
+    next_key = (
+        [*(value.isoformat() if isinstance(value, datetime) else value for value in rows[-1][4:]), str(compact_uuid(rows[-1][0]))]
+        if len(values) > limit
+        else None
+    )
     return [row[:4] for row in rows], next_key
 
 
@@ -187,15 +212,33 @@ def importer_entries_page(request, *, term, parent, cursor, limit):
     if not importer_sidebar_allowed(request):
         return [], None
 
+    from archivebox.core.sidebar import _sidebar_sort
+
     definitions, providers = _sidebar_catalog(request)
     sources = ImporterSource.objects.filter(enabled=True)
+    sort = _sidebar_sort(request)
+    if sort != "name" and not parent:
+        # Rank the bounded catalog by its active sources, retaining the catalog's
+        # stable order for ties and empty families. Children use the same metric.
+        aggregate = Max("sort_metric") if sort == "newest" else Sum("sort_metric")
+        totals = {
+            (row["plugin"], row["feed"]): row["metric"]
+            for row in _source_metrics(sources, sort).order_by().values("plugin", "feed").annotate(metric=aggregate)
+        }
+        empty = datetime(1, 1, 1, tzinfo=timezone.utc) if sort == "newest" else 0
+
+        def family_metric(item):
+            values = [totals.get((feed.plugin, feed.feed), empty) for feed in item[1]["feeds"]]
+            return max(values, default=empty) if sort == "newest" else sum(values)
+
+        providers = dict(sorted(providers.items(), key=family_metric, reverse=True))
 
     if parent:
         if parent not in providers:
             return [], None
         provider = providers[parent]
         sources = sources.filter(_pair_filter(provider["feeds"]), _matches_filter([provider], term))
-        rows, next_key = _source_page(sources, cursor, limit)
+        rows, next_key = _source_page(sources, cursor, limit, sort=sort)
         return [_source_row(pk, name, definitions[plugin, feed], parent) for pk, name, plugin, feed in rows], next_key
 
     family_by_pair = {(feed.plugin, feed.feed): key for key, provider in providers.items() for feed in provider["feeds"]}
@@ -204,7 +247,7 @@ def importer_entries_page(request, *, term, parent, cursor, limit):
         # ancestors in memory. This keeps matching children visible without
         # a separate lookup/query for each family.
         matches = sources.filter(_pair_filter(definitions.values()), _matches_filter(providers.values(), term))
-        matched, next_key = _source_page(matches, cursor, limit, families=tuple(providers.values()))
+        matched, next_key = _source_page(matches, cursor, limit, families=tuple(providers.values()), sort=sort)
         grouped = defaultdict(list)
         for pk, name, plugin, feed in matched:
             key = family_by_pair[plugin, feed]

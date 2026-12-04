@@ -6,7 +6,7 @@ from types import SimpleNamespace
 
 from django.core.cache import caches
 from django.db import connections
-from django.db.models import Count, Exists, Max
+from django.db.models import Count, Exists, Max, Sum
 
 from archivebox.core.domain_grouping import domain_search_term, group_domain_key
 from archivebox.core.tag_util import SnapshotTag, _tag_snapshot_memberships
@@ -24,8 +24,8 @@ def _totals(key, using, build):
 
 
 def _sort_value(sort, metric):
-    if sort == "count":
-        return -metric
+    if sort in {"count", "size"}:
+        return -(metric or 0)
     # Missing snapshots sort after any real capture.
     return -metric.timestamp() if metric is not None else 1e20
 
@@ -46,9 +46,10 @@ def ranked_tags_page(tags, *, public, sort, cursor, limit):
         if public:
             memberships = memberships.filter(snapshot__permissions="public")
         aggregates = memberships.values("tag_id").annotate(
-            **({"total": Count("*")} if sort == "count" else {"newest": Max("snapshot__created_at")}),
+            total=Count("*"),
+            metric={"count": Count("*"), "size": Sum("snapshot__output_size"), "newest": Max("snapshot__created_at")}[sort],
         )
-        return {int(row["tag_id"]): (row.get("total", 1), row.get("newest")) for row in aggregates if row["tag_id"] is not None}
+        return {int(row["tag_id"]): (row["total"], row["metric"]) for row in aggregates if row["tag_id"] is not None}
 
     stats = _totals(("tags", public, sort), tags.db, collect)
     if public:
@@ -57,7 +58,7 @@ def ranked_tags_page(tags, *, public, sort, cursor, limit):
     entries = ((pk, name, *stats.get(pk, (0, None))) for pk, name in tags.order_by().values_list("pk", "name"))
     rows, next_key = _rank(
         entries,
-        lambda row: (_sort_value(sort, row[2] if sort == "count" else row[3]), row[1].casefold(), row[0]),
+        lambda row: (_sort_value(sort, row[3]), row[1].casefold(), row[0]),
         cursor,
         limit,
     )
@@ -69,7 +70,7 @@ def ranked_domains_page(snapshots, term, *, public, sort, cursor, limit):
         groups = {}
         hosts = snapshots.filter(reversed_domain__gt="").order_by().values("reversed_domain")
         if sort != "name":
-            alias, annotation = ("metric", Count("*") if sort == "count" else Max("created_at"))
+            alias, annotation = ("metric", {"count": Count("*"), "size": Sum("output_size"), "newest": Max("created_at")}[sort])
             hosts = hosts.annotate(**{alias: annotation})
         else:
             hosts = hosts.distinct()
@@ -79,7 +80,7 @@ def ranked_domains_page(snapshots, term, *, public, sort, cursor, limit):
             metric = value[0] if value else 0
             if name in groups:
                 _, prev_key, prev_metric = groups[name]
-                metric = prev_metric + metric if sort == "count" else max(prev_metric, metric)
+                metric = prev_metric + metric if sort in {"count", "size"} else max(prev_metric, metric)
                 key = min(prev_key, key)
             groups[name] = (scope, key, metric)
         return groups

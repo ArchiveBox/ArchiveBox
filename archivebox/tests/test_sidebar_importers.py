@@ -34,7 +34,7 @@ def _create(user, provider, name, **extra):
 @pytest.mark.django_db
 def test_catalog_families_include_empty_groups_without_reading_sources(request_for, providers, django_assert_num_queries):
     first, second = providers[:2]
-    req = request_for()
+    req = request_for(sidebar_sort="name")
     with django_assert_num_queries(0):
         rows, cursor = importer_entries_page(req, term="", parent="", cursor=None, limit=1)
         first_rows, cursor = importer_entries_page(req, term="", parent="", cursor=cursor, limit=1)
@@ -85,7 +85,7 @@ def test_importer_siblings_have_stable_bounded_name_id_pages(request_for, admin_
         for name in ("same Name", "SAME NAME", "Same name", "alpha", "Zebra")
     ]
     _create(admin_user, provider, "Before everything", enabled=False)
-    req = request_for()
+    req = request_for(sidebar_sort="name")
     families, _ = importer_entries_page(req, term="", parent="", cursor=None, limit=10)
     parent = families[1]["id"]
 
@@ -116,7 +116,7 @@ def test_importer_search_and_offpage_selection_reveal_bounded_ancestors(
     a = _create(admin_user, second, "Needle A")
     b = _create(admin_user, second, "Needle B")
     _create(admin_user, second, "Needle C paused", enabled=False)
-    req = request_for(importer=str(b.pk))
+    req = request_for(importer=str(b.pk), sidebar_sort="name")
 
     with django_assert_num_queries(1):
         rows, root_cursor = importer_entries_page(req, term="", parent="", cursor=None, limit=1)
@@ -145,7 +145,7 @@ def test_catalog_add_options_and_non_superuser_privacy(request_for, providers, d
 
     catalog_read = Mock(wraps=get_importers)
     monkeypatch.setattr("archivebox.core.sidebar_importers.get_importers", catalog_read)
-    req = request_for()
+    req = request_for(sidebar_sort="name")
     with django_assert_num_queries(0):
         actions = importer_add_actions(req)
         importer_entries_page(req, term="", parent="", cursor=None, limit=10)
@@ -210,9 +210,49 @@ def test_custom_importer_sources_keep_native_provenance_and_creation_workflow(re
         return reverse(name, *args, **kwargs)
 
     monkeypatch.setattr(sidebar_importers, "reverse", reverse_without_opencode)
-    req = request_for()
+    req = request_for(sidebar_sort="name")
     assert not any(action.get("method") == "post" for action in importer_add_actions(req))
     parents, _ = importer_entries_page(req, term="", parent="", cursor=None, limit=1)
     assert parents[0]["id"] == CUSTOM_AI_FAMILY and parents[0]["actions"] == []
     children, _ = importer_entries_page(req, term="", parent=CUSTOM_AI_FAMILY, cursor=None, limit=4)
     assert [(row["id"], row["name"]) for row in children] == [(str(source.pk), source.name)]
+
+
+@pytest.mark.django_db
+def test_importer_sort_uses_saved_snapshots_for_families_and_sources(request_for, admin_user, providers):
+    from datetime import timedelta
+    from django.utils import timezone
+    from archivebox.core.models import Snapshot
+    from archivebox.crawls.models import Crawl
+    from archivebox.importers.models import ImporterRun
+
+    first, second = providers[:2]
+    sources = [_create(admin_user, provider, name) for provider, name in ((first, "Zulu"), (first, "Alpha"), (second, "Other"))]
+    for index, (source, count, size) in enumerate(zip(sources, (3, 1, 2), (10, 200, 20), strict=True)):
+        crawl = Crawl.objects.create(created_by=admin_user, urls="https://news.ycombinator.com/")
+        for number in range(count):
+            Snapshot.objects.create(
+                crawl=crawl,
+                url=f"https://news.ycombinator.com/item?id={index * 10 + number}",
+                output_size=size,
+                created_at=timezone.now() + timedelta(days=index),
+            )
+        # Multiple import runs pointing at one crawl must not multiply its size/count.
+        ImporterRun.objects.create(source=source, crawl=crawl, status=ImporterRun.Status.SUCCEEDED)
+        ImporterRun.objects.create(source=source, crawl=crawl, status=ImporterRun.Status.SUCCEEDED)
+    expected = {
+        "count": [first["name"], second["name"]],
+        "size": [first["name"], second["name"]],
+        "newest": [second["name"], first["name"]],
+    }
+    for sort, names in expected.items():
+        req = request_for(**({"sidebar_sort": sort} if sort != "count" else {}))
+        families, _ = importer_entries_page(req, term="", parent="", cursor=None, limit=100)
+        assert [row["name"] for row in families[:2]] == names
+        parent = next(row["id"] for row in families if row["name"] == first["name"])
+        children, cursor = importer_entries_page(req, term="", parent=parent, cursor=None, limit=1)
+        remaining, end = importer_entries_page(req, term="", parent=parent, cursor=cursor, limit=1)
+        assert [row["name"] for row in children + remaining] == (["Zulu", "Alpha"] if sort == "count" else ["Alpha", "Zulu"])
+        assert end is None
+        searched, _ = importer_entries_page(req, term="Alpha", parent="", cursor=None, limit=100)
+        assert [row["name"] for row in searched if row["scope"]] == ["Alpha"]

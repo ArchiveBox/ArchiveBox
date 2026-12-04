@@ -1,5 +1,6 @@
 """Exercise object sidebar modes through the native Snapshot library UI."""
 
+import re
 from datetime import timedelta
 from urllib.parse import parse_qs, urlencode, urljoin, urlsplit
 
@@ -17,7 +18,7 @@ from archivebox.tests.test_snapshot_exports import exported_body_ids
 
 
 @pytest.mark.django_db(transaction=True)
-def test_snapshot_object_sidebar_modes_in_browser(live_server, admin_user, browser_runtime):
+def test_snapshot_object_sidebar_modes_in_browser(live_server, admin_user, browser_runtime, tmp_path):
     from playwright.sync_api import expect, sync_playwright
 
     from archivebox.core.sidebar import INITIAL_FOLDER_PAGE_SIZE
@@ -53,6 +54,7 @@ def test_snapshot_object_sidebar_modes_in_browser(live_server, admin_user, brows
     )
     imported_crawl = new_crawl()
     imported_snapshot = new_snapshot(imported_crawl, "imported-match", "Collection Needle")
+    Snapshot.objects.filter(pk=imported_snapshot.pk).update(output_size=1024)
     ImporterRun.objects.create(source=importer, crawl=imported_crawl, status=ImporterRun.Status.SUCCEEDED)
     family_id = f"importer-family:{definition.plugin}:{definition.feed}"
 
@@ -85,6 +87,17 @@ def test_snapshot_object_sidebar_modes_in_browser(live_server, admin_user, brows
         page.goto(origin + view)
         sidebar = page.locator("#folder-sidebar")
         expect(sidebar).to_be_visible()
+        page.locator(".action-select").first.check()
+        page.set_viewport_size({"width": 640, "height": 900})
+        buttons = page.locator(".action-buttons .button").evaluate_all(
+            "buttons => buttons.map(button => button.getBoundingClientRect().toJSON()).filter(box => box.width && box.height)",
+        )
+        assert len(buttons) == 5
+        assert len({(box["width"], box["height"], box["y"]) for box in buttons}) == 1
+        assert buttons[0]["width"] == buttons[0]["height"] == 32
+        page.screenshot(path=str(tmp_path / "snapshot-mobile-actions.png"))
+        page.locator(".action-select").first.uncheck()
+        page.set_viewport_size({"width": 1440, "height": 900})
 
         def choose(label, mode):
             sidebar.get_by_role("button", name="Choose sidebar view").click()
@@ -159,7 +172,13 @@ def test_snapshot_object_sidebar_modes_in_browser(live_server, admin_user, brows
         expect(new_menu.locator(f'a[href="{native_add}"]')).to_be_visible()
         page.keyboard.press("Escape")
         expect(row(importer.pk)).to_have_count(0)
-        expect(sidebar.locator(".library-object-row").first).to_have_attribute("data-folder-id", CUSTOM_AI_FAMILY)
+        expect(sidebar.locator(".library-object-row").first).to_have_attribute("data-folder-id", family_id)
+        sidebar.get_by_role("button", name="Sort importers", exact=True).click()
+        sort_menu = sidebar.get_by_role("menu", name="Sort importers", exact=True)
+        expect(sort_menu.get_by_role("menuitemradio", name="Most snapshots")).to_have_attribute("aria-checked", "true")
+        sort_menu.get_by_role("menuitemradio", name="Total size", exact=True).click()
+        expect(page).to_have_url(re.compile(r"sidebar_sort=size"))
+        expect(sidebar.locator(".library-object-row").first).to_have_attribute("data-folder-id", family_id)
         ai_menu = action_menu(row(CUSTOM_AI_FAMILY))
         expect(ai_menu.get_by_role("menuitem", name="Add importer").locator("xpath=parent::form")).to_have_attribute("action", ai_setup_url)
         page.keyboard.press("Escape")

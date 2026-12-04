@@ -33,6 +33,7 @@ def test_sidebar_order_stays_scoped_and_consistent_across_pages(admin_client, ad
             crawl=crawl,
             url=f"https://{host}/{i}",
             timestamp=str(1910000000 + i),
+            output_size=(i + 1) * 100,
             created_at=start + timedelta(days=i),
             config={"PERMISSIONS": access},
         )
@@ -49,6 +50,7 @@ def test_sidebar_order_stays_scoped_and_consistent_across_pages(admin_client, ad
         "count": ["zebra", "hidden", "alpha", "gamma"],
         "name": ["alpha", "gamma", "hidden", "zebra"],
         "newest": ["hidden", "gamma", "alpha", "zebra"],
+        "size": ["hidden", "gamma", "zebra", "alpha"],
     }
     for sort, ordered in expected.items():
         params = {} if sort == "count" else {"sidebar_sort": sort}

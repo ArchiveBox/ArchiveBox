@@ -1085,7 +1085,7 @@ document.addEventListener('DOMContentLoaded', () => {
       return url;
     };
     history.replaceState(history.state, '', setSort(new URL(location.href)));
-    sidebar.querySelectorAll('.library-root-link, [data-sidebar-mode-link="tags"], [data-sidebar-mode-link="domains"]').forEach(link => {
+    sidebar.querySelectorAll('.library-root-link, [data-sidebar-mode-link="tags"], [data-sidebar-mode-link="domains"], [data-sidebar-mode-link="importers"]').forEach(link => {
       link.href = setSort(new URL(link.href));
     });
     sortMenu.querySelectorAll('[data-sidebar-sort]').forEach(item => {

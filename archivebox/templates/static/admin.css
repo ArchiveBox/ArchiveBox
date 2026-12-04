@@ -4566,12 +4566,15 @@ body.model-snapshot.change-list #content #changelist #changelist-form > .actions
     }
     body.model-snapshot #content #changelist #changelist-form .actions .action-buttons {
         flex-wrap: nowrap;
+        justify-content: flex-start;
     }
     body.model-snapshot #content #changelist #changelist-form .actions .action-buttons > * {
-        flex: 1 1 0;
+        /* Size wrapper-backed menus and standalone icon buttons identically. */
+        flex: 0 0 var(--library-control-size, 32px);
         min-width: 0;
     }
     body.model-snapshot #content #changelist #changelist-form .actions .action-buttons .button {
+        width: 100%;
         height: var(--library-control-size, 32px) !important;
         min-height: var(--library-control-size, 32px) !important;
         font-size: 0 !important;

@@ -29,8 +29,8 @@ from archivebox.uuid_compat import compact_uuid
 SIDEBAR_PAGE_SIZE = 100
 DOMAIN_SIDEBAR_PAGE_SIZE = 50
 INITIAL_FOLDER_PAGE_SIZE = 50
-SIDEBAR_SORTS = {"count", "name", "newest"}
-SORTABLE_SIDEBARS = {"tags", "domains"}
+SIDEBAR_SORTS = {"count", "name", "newest", "size"}
+SORTABLE_SIDEBARS = {"tags", "domains", "importers"}
 
 SIDEBAR_SCOPES = {"folders": "folder", "tags": "tag", "domains": "domain"}
 
@@ -160,6 +160,7 @@ def sidebar_context(request, *, public=False, folder_tree=None):
         "sidebar_mode_items": mode_items,
         "sidebar_mode": mode,
         "sidebar_sort": _sidebar_sort(request),
+        "sidebar_sortable": mode in SORTABLE_SIDEBARS,
         "sidebar_label": label,
         "sidebar_search_label": search_label,
         "sidebar_object_icon": icon,
@@ -202,6 +203,8 @@ def sidebar_page(request, *, mode, public=False, folder_tree=None, adapters=None
         for scope in (*SIDEBAR_SCOPES.values(), *(scope for _, _, _, scopes in OBJECT_SIDEBAR_MODES.values() for scope in scopes)):
             filters.pop(scope, None)
         filters["sidebar"] = mode
+        if sort and sort != "count":
+            filters["sidebar_sort"] = sort
         for entry in entries:
             if scope := entry.get("scope"):
                 scope_filters = filters.copy()
@@ -252,7 +255,7 @@ def sidebar_page(request, *, mode, public=False, folder_tree=None, adapters=None
         if parent:
             choices, next_key = snapshots.domain_children_page(
                 parent,
-                sort={"name": "domain", "count": "-count", "newest": "-newest"}[sort],
+                sort={"name": "domain", "count": "-count", "newest": "-newest", "size": "-size"}[sort],
                 cursor=cursor,
                 limit=DOMAIN_SIDEBAR_PAGE_SIZE,
             )
