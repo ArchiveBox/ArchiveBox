@@ -143,6 +143,10 @@
                             link.append(separator);
                         }
                     }
+                    // The header and breadcrumbs are complete now. Prepare the
+                    // native Back control before content paints, without waiting
+                    // for deferred form assets to finish downloading.
+                    window.archiveBoxPrepareHeader?.();
                 </script>
             {% endif %}
 

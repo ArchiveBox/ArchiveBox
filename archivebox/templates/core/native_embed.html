@@ -35,17 +35,18 @@
     root.classList.add('archivebox-native-app', 'archivebox-ios-app');
     if (/iPhone|iPod/.test(ua)) root.classList.add('archivebox-ios-phone');
 
-    document.addEventListener('DOMContentLoaded', () => {
-        if (searchEditor()) window.webkit?.messageHandlers?.archiveBoxNativeSearch?.postMessage('ready');
+    window.archiveBoxPrepareHeader = () => {
         const header = document.querySelector('#header');
         const adminBrand = header?.querySelector('#branding a:has(img)');
         const replayBrand = document.querySelector('.header-top .header-archivebox:has(img)');
         const activityBrand = document.querySelector('[data-native-activity-back]');
         const brand = adminBrand || replayBrand || activityBrand;
-        if (!brand) return;
+        if (!brand || brand.classList.contains('archivebox-native-back')) return;
         if (activityBrand) activityBrand.parentElement.hidden = false;
         if (adminBrand) {
             let crumbs = document.querySelector('.breadcrumbs');
+            // Pages without breadcrumbs need their content title, parsed later.
+            if (!crumbs && document.readyState === 'loading') return;
             if (!crumbs) {
                 crumbs = document.createElement('nav');
                 crumbs.className = 'breadcrumbs';
@@ -61,6 +62,10 @@
         brand.setAttribute('aria-label', 'Back');
         brand.classList.add('archivebox-native-back');
         window.webkit?.messageHandlers?.archiveBoxNativeHeader?.postMessage('ready');
+    };
+    document.addEventListener('DOMContentLoaded', () => {
+        if (searchEditor()) window.webkit?.messageHandlers?.archiveBoxNativeSearch?.postMessage('ready');
+        window.archiveBoxPrepareHeader();
     }, {once: true});
 })();
 </script>

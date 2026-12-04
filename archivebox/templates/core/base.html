@@ -45,6 +45,11 @@
                 {% include 'navigation.html' %}
                 {% block breadcrumbs %}{% endblock %}
             </div>
+            <script>
+                // Match admin pages: prepare the native header before its content
+                // paints, even while deferred form controls are still loading.
+                window.archiveBoxPrepareHeader?.();
+            </script>
             <main id="content" class="flex" tabindex="-1">
                 {% block body %}
 
