@@ -456,13 +456,13 @@ add_supplementary_template_capture() {
                 uv run --no-cache --project "$REPO_DIR" python -c \
                 'import json, os; report=json.load(open(os.environ["UI_SCREENSHOT_DISCOVERY_REPORT"])); match=next((output for output in report["checks"]["snapshotOutputs"] if output["plugin"] == os.environ["UI_SCREENSHOT_EXPECT_PLUGIN"]), None); print(match["previewUrl"] if match else "")'
         )"
-        # A delegated output (e.g. a normal screenshot) is not proof that the
-        # recipe owner actually performed its native work.
+        # A delegated output must follow the owner's native execution. A
+        # successful no-op is also useful: pages may already be ad/modal-free.
         if [[ "$output_plugin" != "$supplementary_plugin" ]] && ! (
             cd "$DATA_DIR"
             UI_SCREENSHOT_SNAPSHOT_ID="$snapshot_id" UI_SCREENSHOT_OWNER="$supplementary_plugin" \
                 uv run --no-cache --project "$REPO_DIR" archivebox manage shell --no-imports -c \
-                    'import os; from archivebox.core.models import ArchiveResult; raise SystemExit(not ArchiveResult.objects.filter(snapshot_id=os.environ["UI_SCREENSHOT_SNAPSHOT_ID"], plugin=os.environ["UI_SCREENSHOT_OWNER"], status=ArchiveResult.StatusChoices.SUCCEEDED).exists())'
+                    'import os; from archivebox.core.models import ArchiveResult; raise SystemExit(not ArchiveResult.objects.filter(snapshot_id=os.environ["UI_SCREENSHOT_SNAPSHOT_ID"], plugin=os.environ["UI_SCREENSHOT_OWNER"], status__in=[ArchiveResult.StatusChoices.SUCCEEDED, ArchiveResult.StatusChoices.NORESULTS]).exists())'
         ); then
             discovered_preview_url=""
         fi
@@ -497,7 +497,9 @@ for output in recipe.get("outputs", []):
     if output.get("url", recipe["url"]) != sys.argv[3]:
         continue
     url = urljoin(sys.argv[4], output["path"])
-    print("|".join((output["name"], url, urlsplit(url).path, "archivebox/misc/serve_static.py", "model" if output.get("model") else "")))
+    ready = output.get("ready", recipe.get("output_ready", {}))
+    mode = "wait-selector:" + ready["selector"] if ready.get("selector") else ""
+    print("|".join((output["name"], url, urlsplit(url).path, "archivebox/misc/serve_static.py", mode)))
 PYVIEWS
         )"
         while IFS= read -r output_view; do
@@ -565,9 +567,9 @@ while [[ "$capture_index" -lt "${#VIEWS[@]}" ]]; do
             uv run --no-cache --project "$REPO_DIR" archivebox manage shell --no-imports -c \
                 'from django.utils import timezone; print(timezone.now().isoformat())'
         ) | tail -1)"
-        # Keep the live frame independent of a repeat visit to the reference site.
-        LIVE_SOURCE_URL="http://127.0.0.1:$SITE_EXPORT_PORT/site-navigation/index.html?gallery=live-progress"
-        echo "[*] Starting a real local site capture for the live progress view"
+        # Capture a public page, just as a user would, for the live browser view.
+        LIVE_SOURCE_URL="https://news.ycombinator.com/?gallery=live-progress"
+        echo "[*] Starting a live Hacker News capture for the progress view"
         (run_gallery_add "" "$LIVE_SOURCE_URL") >"$CAPTURE_ROOT/article-live-capture.log" 2>&1 &
         ARCHIVE_PID=$!
 

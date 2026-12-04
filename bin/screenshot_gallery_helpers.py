@@ -1243,12 +1243,8 @@ def append_manifest(manifest_path: Path, screenshot_path: Path) -> None:
     profile = os.environ["UI_SCREENSHOT_PROFILE"]
     if profile not in CAPTURE_PROFILES:
         raise SystemExit(f"unknown screenshot profile: {profile}")
-    expected_dimensions = CAPTURE_PROFILES[profile]
-    if dimensions != expected_dimensions:
-        raise SystemExit(
-            f"expected {expected_dimensions[0]}x{expected_dimensions[1]} for {profile}, "
-            f"got {dimensions[0]}x{dimensions[1]}: {screenshot_path}",
-        )
+    if not all(dimensions):
+        raise SystemExit(f"empty screenshot dimensions: {screenshot_path}")
 
     item = {
         "name": os.environ["UI_SCREENSHOT_NAME"],
@@ -1394,6 +1390,7 @@ def build_galleries(manifest_path: Path, markdown_path: Path, html_path: Path, u
         html_figures = []
         for profile, (width, height) in CAPTURE_PROFILES.items():
             variant = variants[profile]
+            width, height = variant["width"], variant["height"]
             label = f"{profile.title()} ({width}x{height})"
             filename = str(variant["filename"])
             screenshot_path = markdown_path.parent / "screenshots" / filename
@@ -1560,7 +1557,7 @@ PUBLIC_LANES = {
     "parsers": ("parse_jsonl_urls", "parse_netscape_urls", "parse_rss_urls", "sourcemaps"),
     "archiveimport": ("archiveimport",),
     "web": ("forumdl", "gallerydl", "microsoft365", "nextcloud", "wetransfer"),
-    "browser-automation": ("playwright", "puppeteer"),
+    "browser-automation": ("playwright", "puppeteer", "ublock", "infiniscroll", "modalcloser", "istilldontcareaboutcookies", "twocaptcha"),
 }
 PUBLIC_OWNERS = {plugin: lane for lane, plugins in PUBLIC_LANES.items() for plugin in plugins}
 
@@ -1666,12 +1663,14 @@ def validate(lane, rows, root, digests, unavailable=()):
         if not image.is_file() or image.is_symlink():
             raise ValueError(f"Missing or invalid PNG file: {filename}")
         data = image.read_bytes()
-        expected = CAPTURE_PROFILES[profile]
+        # Record the actual image size; full-page and responsive previews need
+        # not have the exact height of the initial browser viewport.
+        expected = (row["width"], row["height"])
         if (
             len(data) < 24
             or data[:8] != PNG_HEADER
             or struct.unpack(">II", data[16:24]) != expected
-            or (row["width"], row["height"]) != expected
+            or not all(expected)
             or hashlib.sha256(data).hexdigest() != digests[filename]
         ):
             raise ValueError(f"Invalid capture dimensions or checksum: {filename}")

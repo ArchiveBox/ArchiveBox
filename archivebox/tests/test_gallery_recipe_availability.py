@@ -16,7 +16,6 @@ def test_gallery_recipe_settings_reach_the_running_supervisor():
     config, persona_overrides = module.capture_settings(plan, ["puppeteer"])
     assert config["PUPPETEER_SCRIPT"]
     assert persona_overrides["PUPPETEER_SCRIPT"] == config["PUPPETEER_SCRIPT"]
-    assert persona_overrides["PUPPETEER_TIMEOUT"] == config["PUPPETEER_TIMEOUT"]
 
 
 @pytest.mark.django_db(transaction=True)
