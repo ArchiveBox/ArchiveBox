@@ -2,10 +2,8 @@
 """Takeover utility tests and live command handoff flows."""
 
 import os
-import json
 import signal
 import subprocess
-import sys
 import pty
 import select
 import termios
@@ -25,6 +23,7 @@ from archivebox.tests.conftest import (
     cli_env,
     pid_is_alive,
     run_archivebox_cmd,
+    resolve_abxpkg_binary_env,
     start_archivebox_server,
     stop_archivebox_process,
     get_http_response,
@@ -38,21 +37,13 @@ def _resolve_sonic_env(env: dict[str, str]) -> dict[str, str]:
     from abx_plugins import get_plugins_dir
 
     config = Path(get_plugins_dir()) / "search_backend_sonic" / "config.json"
-    result = subprocess.run(
-        [
-            str(Path(sys.executable).with_name("abxpkg")),
-            "env",
-            "--install",
-            "--json",
-            f"--lib={env['ABXPKG_LIB_DIR']}",
-            f"--deps-from={config}:required_binaries",
-        ],
-        capture_output=True,
-        text=True,
+    # Apply abxpkg's PATH delta to the caller's environment so subsequent
+    # plugin shebangs can still find the same abxpkg executable.
+    payload = resolve_abxpkg_binary_env(
+        Path(env["ABXPKG_LIB_DIR"]),
         env=env,
+        deps_from=config,
     )
-    assert result.returncode == 0, result.stderr or result.stdout
-    payload = {str(key): str(value) for key, value in json.loads(result.stdout).items()}
     assert Path(payload["SONIC_BINARY"]).is_file()
     return payload
 
