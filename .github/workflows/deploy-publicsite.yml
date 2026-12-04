@@ -21,7 +21,9 @@ env:
 
 # One production queue covers restore, build and deploy. PRs have separate queues.
 concurrency:
-  group: pages-${{ github.event_name == 'pull_request' && github.ref || 'production' }}
+  # A skipped notification from a failed/cancelled capture must not replace
+  # the pending push that publishes newly committed screenshots.
+  group: pages-${{ github.event_name == 'pull_request' && github.ref || github.event_name == 'workflow_run' && github.event.workflow_run.conclusion != 'success' && github.run_id || 'production' }}
   cancel-in-progress: false
 
 jobs:
