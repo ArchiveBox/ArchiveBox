@@ -275,7 +275,10 @@ def test_snapshot_list_layout_is_stable_from_first_paint(browser_runtime, live_s
                         "latency": 0,
                         # Leave time for Chromium to paint the streamed row
                         # outlines even if parallel CI tests delay its frames.
-                        "downloadThroughput": 32 * 1024 if row_count == 50 else -1,
+                        # Phones also parse the sidebar before the toolbar;
+                        # exercise that intermediate layout instead of only
+                        # slowing the larger desktop response.
+                        "downloadThroughput": 32 * 1024,
                         "uploadThroughput": -1,
                     },
                 ],

@@ -751,7 +751,9 @@ body.model-snapshot.change-list .snapshot-library #changelist #changelist-form>.
     --library-toolbar-height: 44px;
     grid-template-columns: max-content minmax(0, 1fr) 44px !important;
     grid-template-areas: "counts toolbar mode" "status status status" "sidebar sidebar sidebar" "filters filters filters" "actions actions actions" "tags tags tags" "results results results" "footer footer footer" !important;
-    grid-template-rows: auto auto auto auto auto auto minmax(min-content, 1fr) auto;
+    /* The sidebar arrives before the toolbar in streamed HTML. Reserve the
+       toolbar row immediately so the sidebar does not move when it arrives. */
+    grid-template-rows: minmax(var(--library-toolbar-height), auto) auto auto auto auto auto minmax(min-content, 1fr) auto;
     gap: 0;
     background: #fff;
     color-scheme: light;
