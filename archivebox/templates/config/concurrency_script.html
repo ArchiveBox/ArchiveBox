@@ -1,8 +1,9 @@
 <style>
 .config-concurrency { display: grid; gap: 10px; }
 .config-concurrency input { box-sizing: border-box; min-width: 0; }
-.config-concurrency-limit { display: flex; gap: 10px; align-items: center; }
-.config-concurrency-limit input[type="range"] { min-width: 60px; width: 100%; accent-color: #007aff; }
+/* Narrow crawl-limit cards need a second row instead of overflowing the form. */
+.config-concurrency-limit { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.config-concurrency-limit input[type="range"] { min-width: 60px; width: auto; flex: 1 1 60px; accent-color: #007aff; }
 .config-concurrency-limit input[type="number"] { width: 110px; flex: 0 0 110px; }
 .config-concurrency-status { font-size: 11px; color: #6e7078; }
 </style>

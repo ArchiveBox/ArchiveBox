@@ -1161,6 +1161,10 @@ input:focus, select:focus, textarea:focus, button:focus {
 html.archivebox-native-app #container {
   min-width: 0;
   width: 100%;
+  /* Django's viewport-height container otherwise releases the sticky Back
+     header before the longer crawl form has finished scrolling. */
+  height: auto;
+  min-height: 100vh;
 }
 
 html.archivebox-native-app #content {

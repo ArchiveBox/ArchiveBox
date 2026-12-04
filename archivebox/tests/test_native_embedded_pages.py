@@ -42,6 +42,9 @@ def test_native_add_header_and_tip_dismissal(admin_user, live_server, browser_ru
         expect(tip).to_be_hidden()
         page.reload()
         expect(tip).to_be_hidden()
+        # The native Back link must remain reachable while editing lower fields.
+        page.locator("#add-form #submit").scroll_into_view_if_needed()
+        expect(back).to_be_in_viewport()
         # Hide app segments and their separators, preserving model/detail links.
         for path, expected in (
             ("/admin/core/snapshot/", "Snapshots"),
