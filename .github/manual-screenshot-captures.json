@@ -406,5 +406,20 @@
     "captured_at": "2026-12-04T13:51:52.287533+00:00",
     "source_revision": "cc01d43a600d91a1627bac1f7136a0541f46b600",
     "source_path": "archivebox/templates/core/snapshot.html"
+  },
+  "snapshot-view-canva": {
+    "name": "Snapshot View (canva)",
+    "url": "http://web.archivebox.localhost:5797/web/20261204/www.canva.com/06b12dcff0a5747480007321bafa37bf#canva",
+    "source": "archivebox/templates/core/snapshot.html",
+    "filename": "snapshot-view-canva-mobile.png",
+    "profile": "mobile",
+    "width": 390,
+    "height": 844,
+    "ttfb_ms": 134,
+    "path": "/web/20261204/www.canva.com/06b12dcff0a5747480007321bafa37bf#canva",
+    "captured_at": "2026-12-04T15:43:09.187049+00:00",
+    "source_revision": "964b390d285323d4db015dc2a95900cc97b20cdd",
+    "plugin_revision": "2f5c6b08e633cc88e79fd6a2c49f370e563012c4",
+    "source_path": "archivebox/templates/core/snapshot.html"
   }
 }
