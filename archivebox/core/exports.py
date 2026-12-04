@@ -498,9 +498,27 @@ def _job_urls(process, *, api=False):
 
 
 def _job_data(process, *, api=False):
+    from django.db.models import Q
+    from archivebox.machine.models import Process
+
+    ahead = 0
+    if process.status == Process.StatusChoices.QUEUED:
+        # Count across users and formats, without exposing anyone else's jobs.
+        ahead = (
+            Process.objects.filter(machine_id=process.machine_id, worker_type="site-export")
+            .filter(
+                Q(status=Process.StatusChoices.RUNNING)
+                | (
+                    Q(status=Process.StatusChoices.QUEUED)
+                    & (Q(created_at__lt=process.created_at) | Q(created_at=process.created_at, id__lt=process.pk))
+                ),
+            )
+            .count()
+        )
     return {
         "id": str(process.pk),
         "status": process.status,
+        "queued_ahead": ahead,
         "exit_code": process.exit_code,
         "result": process.export_report,
         "can_cancel": "--public-only" not in process.cmd,

@@ -112,6 +112,15 @@ export async function startSnapshotExport(url, {format, anchor, data = new FormD
       status.dataset.exportPath = result.destination || '';
       stop.hidden = !job.can_cancel || job.status === 'exited';
       text.textContent = stopping ? `Stopping ${labels[format]} export…` : `Exporting ${labels[format]}…`;
+      if (job.status === 'queued' && !stopping) {
+        text.textContent = `${labels[format]} export queued`;
+        const ahead = job.queued_ahead || 0;
+        detail.textContent = ahead ? `${ahead} export${ahead === 1 ? '' : 's'} ahead of you. This may take several minutes.` : 'Your export is next.';
+        progress.value = 0;
+      } else if (!result.total_recordings && !result.total_pages) {
+        detail.textContent = 'This may take several minutes.';
+        progress.removeAttribute('value');
+      }
       // Site exports have no overall timeout and outlive individual HTTP
       // requests. Discovery totals grow, so show determinate progress only
       // after the writer has finished discovering the selected recordings.
@@ -120,7 +129,7 @@ export async function startSnapshotExport(url, {format, anchor, data = new FormD
         detail.textContent = `${result.recordings || 0} / ${result.total_recordings} recordings · ${Math.floor(progress.value * 100)}% copied. This may take several minutes.`;
       } else if (result.total_pages > 0) {
         progress.value = Math.min(0.99, (result.pages || 0) / result.total_pages);
-        detail.textContent = `${result.pages || 0} / ${result.total_pages} pages copied. This may take several minutes.`;
+        detail.textContent = `${result.pages || 0} / ${result.total_pages} ${result.total_pages === 1 ? 'page' : 'pages'} copied. This may take several minutes.`;
       }
       if (job.status === 'exited') {
         if (!result.complete || job.exit_code !== 0) throw new Error(result.error || (stopping ? 'Export stopped' : 'Export failed'));
@@ -128,10 +137,10 @@ export async function startSnapshotExport(url, {format, anchor, data = new FormD
         dismiss.hidden = false;
         text.textContent = `${labels[format]} export complete`;
         progress.value = 1;
-        detail.hidden = !result.skipped_recordings;
-        if (result.skipped_recordings) {
-          detail.textContent = `${result.recordings} recordings included · ${result.skipped_recordings} omitted at the 4 GB limit`;
-        }
+        detail.hidden = false;
+        detail.textContent = result.total_recordings
+          ? `${result.recordings} recordings included · ${result.skipped_recordings || 0} omitted${result.skipped_recordings ? ' at the 4 GB limit' : ''}`
+          : `${result.pages || 0} ${result.pages === 1 ? 'page' : 'pages'} included`;
         if (format === 'html_zip' || format === 'wacz') {
           const download = document.createElement('a');
           download.href = job.download_url;

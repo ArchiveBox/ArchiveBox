@@ -3,6 +3,8 @@
 import json
 import hashlib
 import sys
+import fcntl
+from contextlib import contextmanager
 from pathlib import Path
 
 from archivebox.config import CONSTANTS
@@ -12,6 +14,40 @@ from django.utils import timezone
 from .scope import crawl_site_scope, site_snapshot_filters
 
 FORMATS = {"html_zip": "Static HTML ZIP", "html": "Static HTML to Disk", "wacz": "WACZ"}
+
+
+@contextmanager
+def export_lock(*, blocking=True):
+    # One local lock covers scheduling and the entire writer. The kernel releases
+    # it on cancellation/crash; never unlink it, which would create a second lock.
+    path = CONSTANTS.DEFAULT_TMP_DIR / "site-export.lock"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | (0 if blocking else fcntl.LOCK_NB))
+        except BlockingIOError:
+            yield False
+            return
+        yield True
+
+
+def launch_next_export():
+    with export_lock(blocking=False) as acquired:
+        if not acquired:
+            return
+        jobs = Process.objects.filter(machine=Machine.current(), worker_type="site-export").defer("stdout", "stderr")
+        # A launched child may still be importing Django before it acquires the
+        # same lock. Its existing Process row closes that startup race.
+        for running in jobs.filter(status=Process.StatusChoices.RUNNING):
+            running.poll()
+            if running.status == Process.StatusChoices.RUNNING:
+                return
+        if queued := jobs.filter(status=Process.StatusChoices.QUEUED).order_by("created_at", "id").first():
+            try:
+                queued.launch(background=True, cwd=str(CONSTANTS.DATA_DIR))
+            except OSError:
+                Process.objects.filter(pk=queued.pk).update(status=Process.StatusChoices.EXITED, exit_code=1, ended_at=timezone.now())
+                raise
 
 
 def export_log_prefix(scope=None, *, query=None, user=None, public_only=False):
@@ -91,16 +127,21 @@ def launch_export(crawl=None, *, scope=None, query=None, user=None, public_only=
     with plugin_operation("site_export.launch", config, attributes=attributes):
         process.env.update(get_subprocess_env(config))
         process.save()
-        return process.launch(background=True, cwd=str(CONSTANTS.DATA_DIR))
+        launch_next_export()
+        process.refresh_from_db()
+        return process
 
 
 def export_jobs(crawl=None, *, scope=None, query=None, user=None, public_only=False, process_id=None):
+    # Polling also advances the queue after an exporter was killed or crashed.
+    launch_next_export()
     query = query if query is not None else site_snapshot_filters(scope or crawl_site_scope(crawl))
     prefix = export_log_prefix(query=query, user=user, public_only=public_only)
     selected = Process.objects.filter(worker_type="site-export", pwd__startswith=prefix).defer("stdout", "stderr").order_by("-created_at")
     jobs = list(selected.filter(pk=process_id) if process_id is not None else selected[:10])
     for process in jobs:
-        process.poll()
+        if process.status != Process.StatusChoices.QUEUED:
+            process.poll()
         process.export_report = {}
         path = process.stdout_file
         if path:

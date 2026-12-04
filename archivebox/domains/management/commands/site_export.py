@@ -10,7 +10,7 @@ from django.utils.dateparse import parse_datetime
 from archivebox.crawls.models import Crawl
 from archivebox.machine.models import Process
 from archivebox.domains.scope import crawl_site_scope, site_snapshot_filters
-from archivebox.domains.export_service import FORMATS
+from archivebox.domains.export_service import FORMATS, export_lock, launch_next_export
 from archivebox.domains.exports import export_snapshots_to_directory
 
 
@@ -80,7 +80,7 @@ class Command(BaseCommand):
                 attributes.update({"user.id": str(user.pk), "user.name": user.get_username()})
                 if getattr(user, "email", None):
                     attributes["user.email"] = user.email
-            with plugin_operation("site_export", normalize_runtime_config(settings.CONFIG), attributes=attributes):
+            with export_lock(), plugin_operation("site_export", normalize_runtime_config(settings.CONFIG), attributes=attributes):
                 queryset = get_export_queryset(query, user=user, public_only=options["public_only"], selection_before=before)
                 export_snapshots_to_directory(
                     queryset,
@@ -101,3 +101,4 @@ class Command(BaseCommand):
                     exit_code=code,
                     ended_at=timezone.now(),
                 )
+                launch_next_export()

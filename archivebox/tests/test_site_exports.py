@@ -420,7 +420,7 @@ from pathlib import Path
 os.environ["DATA_DIR"] = str(Path.cwd())
 import django
 django.setup()
-import asyncio, gzip, hashlib, io, json, zipfile
+import asyncio, gzip, hashlib, io, json, signal, zipfile
 import psutil
 from urllib.parse import urlencode
 from django.contrib.auth import get_user_model
@@ -446,6 +446,10 @@ for index, record in enumerate(json.loads((fixture / "captures.json").read_text(
     output.write_bytes(body)
     ArchiveResult.objects.create(snapshot=snapshot, plugin="dom", hook_name="on_Snapshot__53_dom.js", status="succeeded", output_str="dom/output.html", output_files={"dom/output.html": {"size": len(body), "mimetype": "text/html"}}, output_size=len(body))
     saved.append((snapshot, output, body))
+    recording = snapshot.output_dir / "archivewebpage/archive.wacz"
+    recording.parent.mkdir(parents=True, exist_ok=True)
+    recording.write_bytes((fixture.parent / "memento/iframetest.wacz").read_bytes())
+    ArchiveResult.objects.create(snapshot=snapshot, plugin="archivewebpage", status="succeeded", output_str="archivewebpage/archive.wacz")
 from archivebox.api.models import Rule
 hook = Rule(name="Export exited", ref="archivebox.machine.models.Process", signal="EXITED", actions=[{"type":"python", "code":"import sys; print(sys.stdin.read())"}])
 hook.full_clean()
@@ -460,7 +464,33 @@ process = Process.objects.get(pk=job["id"])
 assert token.token not in " ".join(process.cmd)
 assert "--query" in process.cmd and "--user" in process.cmd
 assert process.cmd[process.cmd.index("--max-bytes") + 1] == str(4 * 1024**3)
+# Pause the real first exporter while submitting two more jobs through the API.
+# Waiting jobs must retain only their DB rows, not idle Python subprocesses.
+os.kill(process.pid, signal.SIGSTOP)
+try:
+    queued = []
+    for ahead, export_format in ((1, "html_zip"), (2, "wacz")):
+        response = client.post(f"/api/v1/core/snapshots/export/{export_format}", json.dumps({"query": query}), content_type="application/json", **headers)
+        assert response.status_code == 202, response.content
+        waiting = response.json()
+        queued.append(waiting)
+        assert waiting["status"] == "queued", waiting
+        assert waiting["queued_ahead"] == ahead, waiting
+        assert Process.objects.get(pk=waiting["id"]).pid is None
+        assert not Path(waiting["result"]["destination"]).exists()
+    response = client.post(queued[0]["cancel_url"], **headers)
+    assert response.status_code == 200, response.content
+    waiting = client.get(queued[1]["status_url"], **headers).json()
+    assert waiting["status"] == "queued" and waiting["queued_ahead"] == 1, waiting
+finally:
+    os.kill(process.pid, signal.SIGCONT)
 assert process.wait(timeout=30) == 0, process.stderr_file.read_text()
+next_process = Process.objects.get(pk=queued[1]["id"])
+assert next_process.wait(timeout=30) == 0, next_process.stderr_file.read_text()
+with zipfile.ZipFile(Path(queued[1]["result"]["destination"]) / "site.wacz") as bundle:
+    assert len(json.loads(bundle.read("datapackage.json"))["resources"]) == 3
+    assert bundle.testzip() is None
+assert not Path(queued[0]["result"]["destination"]).exists()
 deliveries = [json.loads(row.stdout) for row in Process.objects.filter(worker_type="rule", env__ARCHIVEBOX_RULE_ID=str(hook.pk))]
 export_events = [row for row in deliveries if row["id"] == str(process.pk)]
 assert len(export_events) == 1, export_events
@@ -492,6 +522,20 @@ async def download_asgi():
     assert response.closed
     assert str(archive_path) not in {file.path for file in psutil.Process().open_files()}
 asyncio.run(download_asgi())
+# A killed exporter must not leave a stale lock blocking later jobs.
+response = client.post("/api/v1/core/snapshots/export/wacz", json.dumps({"query": query}), content_type="application/json", **headers)
+interrupted = Process.objects.get(pk=response.json()["id"])
+os.kill(interrupted.pid, signal.SIGSTOP)
+response = client.post("/api/v1/core/snapshots/export/html_zip", json.dumps({"query": query}), content_type="application/json", **headers)
+following = response.json()
+assert following["status"] == "queued" and following["queued_ahead"] == 1, following
+interrupted_os_process = psutil.Process(interrupted.pid)
+assert interrupted.kill(signal.SIGKILL)
+interrupted_os_process.wait(timeout=5)
+response = client.get(following["status_url"], **headers)
+assert response.status_code == 200 and response.json()["status"] == "running", response.content
+following_process = Process.objects.get(pk=following["id"])
+assert following_process.wait(timeout=30) == 0, following_process.stderr_file.read_text()
 # Public jobs use the same worker and become unavailable after visibility changes.
 response = client.post("/api/v1/core/snapshots/export/html_zip", json.dumps({"query": query}), content_type="application/json")
 assert response.status_code == 202, response.content
