@@ -784,6 +784,45 @@ def importer_view_names(name):
     return (name, name + " history", name + " snapshots", name + " export")
 
 
+def prepare_importer_settings(admin_base_url, plugin, example):
+    from django.apps import apps
+    from django.urls import reverse
+
+    if not apps.ready:
+        from archivebox.config.django import setup_django
+
+        setup_django()
+
+    from archivebox.base_models.models import get_or_create_system_user_pk
+    from archivebox.crawls.schedule_util import validate_schedule
+    from archivebox.importers.models import ImporterSource
+    from archivebox.importers.service import save_source
+
+    fields = {
+        "plugin": plugin,
+        "feed": example["feed"],
+        "name": example["name"],
+        "schedule": validate_schedule(example["schedule"]) if example.get("schedule") else "",
+        "tags": "screenshot-gallery",
+        # This fixture only needs the saved form; it should never run imports.
+        "enabled": False,
+    }
+    owner = get_or_create_system_user_pk()
+    settings = example["settings"]
+    source = next(
+        (
+            source
+            for source in ImporterSource.objects.filter(created_by_id=owner, **fields)
+            if all(source.settings.get(k) == v for k, v in settings.items())
+        ),
+        None,
+    )
+    if source is None:
+        source = save_source(ImporterSource(created_by_id=owner), {**fields, "settings": settings})
+    path = reverse("importers:edit", args=[source.pk])
+    return "|".join((example["view"], admin_base_url + path, path, "archivebox/importers/templates/importers/configure.html", ""))
+
+
 def prepare_importers(admin_base_url, recipes, *, capture_opt_ins=None):
     def command(*args, settings=None):
         extra = {"env": {**os.environ, **settings}} if settings else {}
@@ -802,6 +841,10 @@ def prepare_importers(admin_base_url, recipes, *, capture_opt_ins=None):
 
     views = []
     for recipe in recipes:
+        if example := recipe.get("settings_example"):
+            views.append(prepare_importer_settings(admin_base_url, recipe["plugin"], example))
+            continue
+
         sources = json.loads(command("importer", "list", "--format", "json"))
         source = next(
             (
@@ -1060,6 +1103,9 @@ def plugin_screenshot_plan() -> dict:
                     "mode": mode,
                 },
             )
+        if example := recipe.get("settings_example"):
+            required.append(example["view"])
+            importer_views.append({"plugin": plugin, "settings_example": example})
         if recipe.get("view"):
             required.append(recipe["view"])
             if recipe.get("importer"):
