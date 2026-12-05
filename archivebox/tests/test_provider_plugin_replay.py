@@ -115,6 +115,11 @@ def capture_and_replay(plugin, root, browser_runtime, *, headless=True):
             stack = page.get_by_role("button", name="Embedded media,", exact=False)
             transitions = None
             if plugin == "notion":
+                # The provider viewer can be the default when it is the only
+                # capture. Start from the sandboxed Files view to exercise
+                # the boundary crossing regardless of output ordering.
+                page.goto(f"{page.url}#all")
+                expect(page.frame_locator("#main-frame").get_by_role("searchbox", name="Filter files")).to_be_visible()
                 assert page.locator("#main-frame").get_attribute("sandbox") is not None
                 transitions = page.evaluate_handle("""() => {
                     const frames = [];
@@ -129,7 +134,7 @@ def capture_and_replay(plugin, root, browser_runtime, *, headless=True):
             stack.click()
             card = page.locator(f'.thumb-card[data-plugin-name="{plugin}"]')
             if transitions is not None:
-                # Crossing from archived HTML to a trusted plugin viewer must
+                # Crossing from the sandboxed Files view to a trusted viewer must
                 # replace the frame once and navigate that connected frame.
                 # A reentrant history event must not replace it mid-selection.
                 selected_frames = transitions.evaluate("""({frames, observer}) => {

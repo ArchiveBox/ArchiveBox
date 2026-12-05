@@ -91,7 +91,7 @@ def test_search_waves_preserve_selection(archivebox_daemon_server, browser_runti
         expect(page.locator(f'input.action-select[value="{selected_id}"]')).to_be_checked()
         expect(page.locator("input.action-select:checked")).to_have_count(50 if across else 1)
         expect(page.locator("input.select-across")).to_have_value("1" if across else "0")
-        expect(page.locator("#result_list tbody tr").first).to_have_attribute("draggable", str(width > 767).lower())
+        expect(page.locator("#result_list tbody tr").first).to_have_js_property("draggable", width > 767)
         if width <= 767:
             summary = page.locator(".action-summary")
             count = page.locator(".snapshot-count-toggle")

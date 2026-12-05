@@ -962,12 +962,12 @@ for enabled in [False, True]:
     profiles = [payload for kind, payload in items if kind == "profile_chunk"]
     assert profiles
     assert any(profile["profile"]["samples"] for profile in profiles)
-    assert any("archivebox" in frame.get("module", "") for profile in profiles for frame in profile["profile"]["frames"])
+    assert any("archivebox" in (frame.get("module") or "") for profile in profiles for frame in profile["profile"]["frames"])
     assert all(
         frame.get("in_app") is True
         for profile in profiles
         for frame in profile["profile"]["frames"]
-        if frame.get("module", "").split(".")[0] in {"archivebox", "abx_plugins", "abx_dl", "abxpkg", "abxbus"}
+        if (frame.get("module") or "").split(".")[0] in {"archivebox", "abx_plugins", "abx_dl", "abxpkg", "abxbus"}
     )
     profiler_ids = {profile["profiler_id"] for profile in profiles}
     assert any(span["attributes"].get("sentry.profiler_id") in profiler_ids for span in server_requests)

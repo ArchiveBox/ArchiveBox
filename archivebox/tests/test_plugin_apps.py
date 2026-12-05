@@ -52,7 +52,7 @@ def test_plugin_apps_use_django_app_registry():
         assert app.path.endswith(f"/plugins/{name}")
 
 
-@pytest.mark.parametrize("app,route", [("linkhealth", "link-health"), ("storageaudit", "storage-audit"), ("storage", "storage")])
+@pytest.mark.parametrize("app,route", [("linkhealth", "link-health"), ("storageaudit", "storage-audit")])
 def test_removed_apps_are_not_installed_or_routed(admin_client, app, route):
     from django.apps import apps
     from django.core.management import get_commands
@@ -60,3 +60,8 @@ def test_removed_apps_are_not_installed_or_routed(admin_client, app, route):
     assert not apps.is_installed(f"archivebox.{app}")
     assert app not in get_commands()
     assert admin_client.get(f"/admin/{route}/", HTTP_HOST=ADMIN_TEST_HOST).status_code == 404
+
+
+def test_installed_storage_app_owns_admin_route(admin_client):
+    assert resolve("/admin/storage/").func.func.__module__.startswith("abx_plugins.plugins.storage.")
+    assert admin_client.get("/admin/storage/", HTTP_HOST=ADMIN_TEST_HOST).status_code == 200

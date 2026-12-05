@@ -9,7 +9,7 @@ from urllib.parse import urlsplit
 
 import pytest
 from django.db import connections
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import expect, sync_playwright
 
 from archivebox.core.models import ArchiveResult
 from archivebox.machine.models import Machine
@@ -54,6 +54,11 @@ def test_article_viewer_height_grows_and_shrinks_without_nested_scrolling(snapsh
         try:
             page = browser.new_page()
             target = f"http://web.archivebox.localhost:{port}{snapshot.get_absolute_url()}/index.html"
+            articles = {
+                "tall.html": "crontab guru",
+                "short.html": "ArchiveBox consolelog preview fixture",
+                "table.html": "Hacker News",
+            }
             for filename in ("tall.html", "short.html", "table.html", "tall.html"):
                 # Exercise the plugin reader for each primary article; subsidiary
                 # HTML files intentionally use the generic saved-page viewer.
@@ -61,8 +66,7 @@ def test_article_viewer_height_grows_and_shrinks_without_nested_scrolling(snapsh
                 page.goto(f"{target}#{plugin}/{filename}?preview=1", wait_until="domcontentloaded")
                 viewer = page.locator("#main-frame").content_frame
                 article = viewer.locator("#reader").content_frame
-                article.locator("body").wait_for()
-                assert article.locator("body").inner_text()
+                expect(article.locator("body")).to_contain_text(articles[filename], use_inner_text=True)
                 viewer_frame = viewer.locator("html").element_handle().owner_frame()
                 heights = []
                 for width, height in ((1440, 900), (390, 844), (844, 390), (320, 700), (1440, 900)):

@@ -28,7 +28,7 @@ def test_documentation_matches_installed_gallery_metadata():
             slug = re.sub(r"[^a-z0-9]+", "-", recipe.get("view", f"Snapshot View ({name})").lower()).strip("-")
             assert links["screenshot_url"] == f"https://archivebox.io/screenshots/{slug}-desktop.png"
             assert links["screenshot_page_url"] == f"https://archivebox.io/screenshots/#{slug}"
-    assert get_plugin_documentation("mobilesize")["screenshot_url"].endswith("/mobile-size-configuration-desktop.png")
+    assert get_plugin_documentation("mobilesize")["screenshot_url"].endswith("/snapshot-view-mobilesize-desktop.png")
     assert get_plugin_documentation("screenshot")["screenshot_url"].endswith("/snapshot-view-screenshot-desktop.png")
     assert get_plugin_documentation("ssl")["screenshot_url"] == ""
 
