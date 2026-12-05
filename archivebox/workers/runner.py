@@ -432,7 +432,9 @@ class CrawlRunner:
                 return
             if not await self.crawl_is_cancelled():
                 continue
-            abort_event = parent_event.emit(CrawlAbortEvent(user_initiated=False))
+            # The database watcher runs outside an event handler, where the
+            # parent has no current bus. Preserve its lineage on our own bus.
+            abort_event = self.bus.emit(CrawlAbortEvent(user_initiated=False, event_parent_id=parent_event.event_id))
             await _run_event_now(abort_event, abort_event.event_timeout)
             return
 

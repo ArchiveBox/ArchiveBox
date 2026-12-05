@@ -38,6 +38,31 @@ def test_pending_snapshots_keep_creation_order_when_timestamps_tie(crawl):
 
 
 @pytest.mark.django_db(transaction=True)
+def test_database_cancellation_reaches_runner_outside_event_handler(crawl, tmp_path):
+    from abx_dl.events import CrawlAbortEvent, CrawlEvent
+
+    from archivebox.workers.runner import CrawlRunner
+
+    runner = CrawlRunner(crawl)
+    parent = CrawlEvent(url=crawl.urls, snapshot_id=str(crawl.pk), output_dir=str(tmp_path))
+    aborts = []
+    runner.bus.on(CrawlAbortEvent, lambda event: aborts.append(event))
+    crawl.cancel()
+
+    async def watch():
+        try:
+            runner.bus.emit(parent)
+            await runner.watch_for_cancelled_crawl(parent, poll_interval=0)
+        finally:
+            await runner.bus.destroy(clear=False)
+
+    asyncio.run(watch())
+    assert len(aborts) == 1
+    assert aborts[0].event_parent_id == parent.event_id
+    assert runner.execution_interrupted()
+
+
+@pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize(
     ("user_initiated", "error"),
     [(False, ""), (True, ""), (False, "Required crawl resource failed")],
