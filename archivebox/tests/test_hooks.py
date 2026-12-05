@@ -378,11 +378,11 @@ class TestHookExecution:
         assert records[0]["status"] == "succeeded"
 
     @pytest.mark.django_db(transaction=True)
-    def test_js_hook_execution(self, tmp_path, hermetic_lib_dir):
+    def test_js_hook_execution(self, tmp_path, hermetic_chrome_lib_dir):
         """A shipped JavaScript hook should execute through projected Node."""
         from archivebox.workers.runner import run_install
 
-        lib_dir = hermetic_lib_dir
+        lib_dir = hermetic_chrome_lib_dir
         run_install(plugin_names=["chrome"])
         chrome_config = Path(
             str(files("abx_plugins.plugins.chrome").joinpath("config.json")),
@@ -424,11 +424,11 @@ class TestHookExecution:
         assert "chrome zombies" in result.stdout
 
     @pytest.mark.django_db(transaction=True)
-    def test_real_js_hook_runs_through_abxpkg_shebang(self, tmp_path, hermetic_lib_dir):
+    def test_real_js_hook_runs_through_abxpkg_shebang(self, tmp_path, hermetic_chrome_lib_dir):
         from archivebox.tests.conftest import run_test_hook
         from archivebox.workers.runner import run_install
 
-        lib_dir = hermetic_lib_dir
+        lib_dir = hermetic_chrome_lib_dir
         run_install(plugin_names=["chrome"])
         node_env = resolve_abxpkg_binary_env(lib_dir, deps_from=CHROME_CONFIG)
         crawl_dir = tmp_path / "crawl"
@@ -545,12 +545,12 @@ class TestSnapshotHookOutput:
 
 
 @pytest.mark.django_db(transaction=True)
-def test_abx_dl_hook_execution_exports_singular_node_modules_dir_with_colon_node_path(tmp_path, hermetic_lib_dir):
+def test_abx_dl_hook_execution_exports_singular_node_modules_dir_with_colon_node_path(tmp_path, hermetic_chrome_lib_dir):
     """Hook subprocesses must get a real NODE_MODULES_DIR even when NODE_PATH has multiple entries."""
     from archivebox.tests.conftest import run_test_hook
     from archivebox.workers.runner import run_install
 
-    lib_dir = hermetic_lib_dir
+    lib_dir = hermetic_chrome_lib_dir
     run_install(plugin_names=["chrome"])
     chrome_config = Path(str(files("abx_plugins.plugins.chrome").joinpath("config.json")))
     node_env = resolve_abxpkg_binary_env(

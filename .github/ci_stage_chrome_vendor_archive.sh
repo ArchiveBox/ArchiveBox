@@ -6,7 +6,7 @@ checksum="${CHROME_VENDOR_SHA256:?}"
 archive_dir="$RUNNER_TEMP/chrome-vendor-archive"
 filename="$version-chrome-linux64.zip"
 archive="$archive_dir/$filename"
-# Never seed a per-test isolated abxpkg installation.
+# Share the vendor ZIP, not the installed browser cache.
 cache="$RUNNER_TEMP/archivebox-lib/puppeteer/cache/chrome"
 browser="$cache/linux-$version/chrome-linux64/chrome"
 
@@ -33,6 +33,9 @@ case "${1:?}" in
     mkdir -p "$cache"
     # Puppeteer still extracts the archive and installs system dependencies.
     ln -f "$archive" "$cache/$filename"
+    if [[ -n "${GITHUB_ENV:-}" ]]; then
+      printf 'CHROME_VENDOR_ARCHIVE=%s\n' "$archive" >> "$GITHUB_ENV"
+    fi
     ;;
   *)
     exit 2

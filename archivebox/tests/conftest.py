@@ -574,6 +574,18 @@ def hermetic_lib_dir(tmp_path):
 
 
 @pytest.fixture
+def hermetic_chrome_lib_dir(hermetic_lib_dir):
+    # Reuse CI's verified download without sharing Puppeteer's installed
+    # browser, process state, or binary projection between tests.
+    if archive_path := os.environ.get("CHROME_VENDOR_ARCHIVE"):
+        archive = Path(archive_path)
+        cache = hermetic_lib_dir / "puppeteer" / "cache" / "chrome"
+        cache.mkdir(parents=True)
+        shutil.copyfile(archive, cache / archive.name)
+    return hermetic_lib_dir
+
+
+@pytest.fixture
 def cached_abxpkg_lib_dir():
     """Reuse one real abxpkg installation cache for the current pytest session."""
     lib_dir = Path(os.environ["ABXPKG_LIB_DIR"]) if os.environ.get("ABXPKG_LIB_DIR") else SESSION_DATA_DIR / "lib"
