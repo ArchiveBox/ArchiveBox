@@ -52,11 +52,8 @@ jobs:
         with:
           python-version: ${{ env.CI_PYTHON_VERSION }}
 
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-        with:
-          version: "0.13.5"
-          enable-cache: false
-          cache-dependency-glob: uv.lock
+      - name: Install uv from the project lock
+        run: bash .github/scripts/setup_locked_uv.sh
 
       - name: Resolve discovery tools through abxpkg
         env:
@@ -221,11 +218,8 @@ jobs:
           architecture: x64
         id: python
 
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-        with:
-          version: "0.13.5"
-          enable-cache: false
-          cache-dependency-glob: uv.lock
+      - name: Install uv from the project lock
+        run: bash .github/scripts/setup_locked_uv.sh
 
       # Self-hosted tool storage survives jobs. Normal abxpkg validation and
       # install locks allow reuse across files; cold-install tests use tmp_path.

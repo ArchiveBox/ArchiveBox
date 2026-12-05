@@ -310,6 +310,7 @@ def test_plugin_icon_anchors_open_the_same_previews(snapshot, live_server, brows
             cover = plain.locator(".files-icon-pile-cover.files-icon-plugin--git")
             icon = cover.locator(":scope > img.abx-output-icon--git")
             expect(icon).to_have_attribute("src", re.compile(r"/static/plugin-icons/git/[a-f0-9]{20}\.svg$"))
+            expect(icon).to_have_js_property("complete", True)
             assert icon.evaluate("image => image.complete && image.naturalWidth > 0")
             assert "CC BY 3.0" in plain.locator("#abx-file-icon-git").inner_html()
             plain.set_viewport_size({"width": 390, "height": 844})

@@ -494,9 +494,11 @@ def isolate_test_runtime(tmp_path, wayback_server, settings):
     # Keep sampler files and other temporary output inside this test collection.
     os.environ["TMP_DIR"] = str(tmp_path / "tmp")
     # Django built the disk cache before pytest switched to this collection.
-    # Parallel databases reuse user IDs and queries, but must not share results.
+    # Tests reset database rows, so lookups cached by a preceding test must
+    # not survive the new collection, including the in-memory runner sample.
     settings.CACHES = {
         **settings.CACHES,
+        "default": {**settings.CACHES["default"], "LOCATION": str(tmp_path / "default-cache")},
         "search_results": {**settings.CACHES["search_results"], "LOCATION": tmp_path / "tmp" / "search-results"},
         "progress": {**settings.CACHES["progress"], "LOCATION": tmp_path / "tmp" / "progress"},
     }
