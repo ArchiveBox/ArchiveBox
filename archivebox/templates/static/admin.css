@@ -693,6 +693,13 @@ body.change-list:not(.model-snapshot) #changelist #changelist-form > .results {
     margin: 0;
     background: transparent;
 }
+/* Keep the disclosure arrow's fallback glyph from setting the row's
+   line box when the filter font arrives after first paint. */
+#content #changelist-filter details > summary {
+    display: flex;
+    align-items: center;
+    gap: 0.25em;
+}
 #content #changelist-filter ul {
     padding: 0 6px 8px;
     margin: 0;
