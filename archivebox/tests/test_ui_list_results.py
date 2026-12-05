@@ -293,7 +293,7 @@ def test_plugin_icon_anchors_open_the_same_previews(snapshot, live_server, brows
                 pile.locator(f".files-icon-pile-popup .files-icon-plugin--{result.plugin}").click()
                 expect(page.locator(f'.selected-card[data-plugin-name="{result.plugin}"]')).to_have_count(1)
                 frame = page.locator("#main-frame")
-                expect(frame).to_have_attribute("src", re.compile(r".+"))
+                expect(frame).to_have_attribute("src", re.compile(r"^(?!about:blank$).+"))
                 card_src = frame.get_attribute("src")
                 assert urlsplit(page.url).fragment == result.plugin
                 page.goto(page.url.split("#")[0] + "#" + result.embed_path())
