@@ -780,6 +780,8 @@ def test_unconfigured_public_host_superuser_can_reach_setup_wizard(tmp_path: Pat
         disable_extractors=True,
         ALLOWED_HOSTS="*",
         BIND_ADDR=f"127.0.0.1:{port}",
+        SEARCH_BACKEND_SONIC_HOST_NAME="127.0.0.1",
+        SEARCH_BACKEND_SONIC_PORT=str(get_free_port()),
     )
     env.pop("BASE_URL", None)
     env.pop("SERVER_SECURITY_MODE", None)
