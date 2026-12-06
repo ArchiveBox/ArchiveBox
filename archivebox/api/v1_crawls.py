@@ -290,7 +290,9 @@ def delete_crawl(request: HttpRequest, crawl_id: str):
     from archivebox.workers.runner import run_pending_crawls
 
     with crawl_lifecycle_lock(crawl_id_str):
-        run_pending_crawls(crawl_id=crawl_id_str, daemon=False)
+        # Cancellation still needs to settle open children, but a sealed
+        # child awaiting a plugin retry is already safe to remove.
+        run_pending_crawls(crawl_id=crawl_id_str, daemon=False, skip_sealed_snapshot_maintenance=True)
         crawl = get_crawl_by_ref(crawl_id_str)
         snapshot_count = crawl.snapshot_set.count()
         deleted_count, _ = crawl.delete()

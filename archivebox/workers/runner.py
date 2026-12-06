@@ -2497,6 +2497,7 @@ def run_pending_crawls(
     crawl_id: str | None = None,
     maintenance_only: bool = False,
     interactive_interrupts: bool = False,
+    skip_sealed_snapshot_maintenance: bool = False,
 ) -> int:
     from archivebox.config.common import get_config
     from archivebox.crawls.models import Crawl, CrawlSchedule
@@ -2717,7 +2718,7 @@ def run_pending_crawls(
                 ):
                     continue
 
-            if not maintenance_only and has_due_snapshots:
+            if not maintenance_only and not skip_sealed_snapshot_maintenance and has_due_snapshots:
                 # Final snapshots can still have an explicit filesystem/index-json
                 # maintenance tick. Search extraction is invoked directly by the
                 # update path and never enters this scheduler through ArchiveResult.
