@@ -51,7 +51,8 @@ from archivebox.plugins.discovery import current_process_attributes, get_plugin_
 from archivebox.plugins.selection import parse_plugin_selection
 from archivebox.workers.models import ACTIVE_STATE_LEASE_SECONDS
 from archivebox.uuid_compat import compact_uuid
-from archivebox.crawls.locks import crawl_lifecycle_lock
+from archivebox.config.constants import CONSTANTS
+from archivebox.crawls.locks import after_lifecycle_locks, crawl_lifecycle_lock
 
 
 def _bus_name(prefix: str, identifier: str) -> str:
@@ -542,7 +543,14 @@ class CrawlRunner:
                         pass
                     self._live_stream = None
                 if run_state_loaded:
-                    await sync_to_async(project_abxpkg_derived_cache_to_db, thread_sensitive=True)(self.base_config.get("ABXPKG_LIB_DIR"))
+                    # The library is shared across crawls. Discovering its
+                    # binaries must not hold up operations on this crawl.
+                    lib_dir = self.base_config["ABXPKG_LIB_DIR"]
+                    archive_dir = CONSTANTS.ARCHIVE_DIR.resolve()
+                    overlaps_archive = lib_dir.is_relative_to(archive_dir) or archive_dir.is_relative_to(lib_dir)
+                    projection = partial(project_abxpkg_derived_cache_to_db, lib_dir)
+                    if overlaps_archive or not after_lifecycle_locks(projection):
+                        await sync_to_async(projection, thread_sensitive=True)()
                     await sync_to_async(self.finalize_run_state, thread_sensitive=True)()
                 if self._user_aborted:
                     raise KeyboardInterrupt
