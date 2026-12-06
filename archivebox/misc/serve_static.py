@@ -565,7 +565,11 @@ def _render_directory_index(
             from archivebox.core.models import ArchiveResult
 
             results = snapshot.archiveresult_set.filter(output_size__gt=0).only(
-                "id", "modified_at", "plugin", "output_files", "output_size"
+                "id",
+                "modified_at",
+                "plugin",
+                "output_files",
+                "output_size",
             )
             files, _ = ArchiveResult.recorded_output_sizes(results)
             prefix = path.strip("/")
