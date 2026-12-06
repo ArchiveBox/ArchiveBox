@@ -364,12 +364,19 @@ print('REPLAY=' + json.dumps({'id': str(snapshot.id), 'host': get_snapshot_host(
                 # A captured, valid signed assertion cannot log in a new browser session.
                 replay = browser.new_context()
                 replay_page = replay.new_page()
-                response = replay.request.post(
-                    f"{origin}/accounts/saml/keycloak/acs/",
-                    data=saml_posts[0],
-                    headers={"Content-Type": "application/x-www-form-urlencoded"},
+                # The fixture listens on IPv4. Use Chromium's loopback
+                # resolution, as in the original login, instead of Node's
+                # separate API client, which can select the unbound ::1.
+                replay_page.goto(f"{origin}/accounts/login/")
+                response_url = replay_page.evaluate(
+                    """async body => (await fetch('/accounts/saml/keycloak/acs/', {
+                        method: 'POST',
+                        body,
+                        headers: {'Content-Type': 'application/x-www-form-urlencoded'},
+                    })).url""",
+                    saml_posts[0],
                 )
-                replay_page.goto(response.url)
+                replay_page.goto(response_url)
                 replay_page.goto(f"{origin}/admin/")
                 assert urlsplit(replay_page.url).path == ("/admin/login/" if mode == "closed" else "/accounts/login/")
                 replay.close()
