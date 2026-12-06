@@ -56,7 +56,12 @@ def capture_and_replay(plugin, root, browser_runtime, *, headless=True):
         BASE_URL=f"http://archivebox.localhost:{port}",
         BIND_ADDR=f"127.0.0.1:{port}",
     )
-    captured = run_archivebox_cmd(["add", f"--plugins={plugin},title", recipe["url"]], cwd=root, env=env, timeout=240)
+    captured = run_archivebox_cmd(
+        ["add", f"--plugins={plugin},title", recipe["url"]],
+        cwd=root,
+        env={**env, "ARCHIVEBOX_PROVIDER_CAPTURE_TRACE": "1"},
+        timeout=240,
+    )
     (root / "capture.log").write_text(captured.stdout + captured.stderr)
     assert captured.returncode == 0, captured.stdout + captured.stderr
     listed = run_archivebox_cmd(["list", "--json"], cwd=root, env=env, timeout=30)
