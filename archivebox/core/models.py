@@ -5667,6 +5667,33 @@ class ArchiveResult(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithNotes):
         transaction.on_commit(cleanup, using=using)
 
     @staticmethod
+    def recorded_output_sizes(results) -> tuple[dict[str, int], int]:
+        """Return distinct snapshot-relative sizes and bytes without a saved path."""
+        files: dict[str, int] = {}
+        unattributed_bytes = 0
+        # Later records are more likely to describe bytes from a retried hook.
+        for result in sorted(results, key=lambda item: (item.modified_at, item.pk), reverse=True):
+            # Current persisted manifests already contain their sizes and
+            # path metadata. Normalize only older non-mapping encodings.
+            file_map = result.output_files
+            if not isinstance(file_map, dict) or not all(isinstance(value, dict) for value in file_map.values()):
+                file_map = result.output_file_map()
+            attributed = 0
+            for key, metadata in file_map.items():
+                path = ArchiveResult._resolve_output_file_path(result.plugin, key, file_map)
+                if not path:
+                    continue
+                path = "/".join(part for part in path.split("/") if part not in ("", "."))
+                if not path:
+                    continue
+                size = ArchiveResult._coerce_output_file_size(metadata.get("size"))
+                files.setdefault(path, size)
+                attributed += size
+            # Old results sometimes have only the materialized byte count.
+            unattributed_bytes += max((result.output_size or 0) - attributed, 0)
+        return files, unattributed_bytes
+
+    @staticmethod
     def refresh_snapshot_output_sizes(snapshot_ids):
         for snapshot_id in snapshot_ids:
             total_size = ArchiveResult.objects.filter(snapshot_id=snapshot_id).aggregate(total_size=Sum("output_size"))["total_size"] or 0

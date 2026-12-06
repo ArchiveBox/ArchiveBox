@@ -555,8 +555,33 @@ def _render_directory_index(
                 continue
             visible_entries.append((Path(entry.path), stat_result))
     visible_entries.sort(key=lambda item: (not stat.S_ISDIR(item[1].st_mode), item[0].name.lower()))
+    directory_sizes: dict[str, int] = {}
+    snapshot = request.__dict__.get("archivebox_snapshot") if request is not None and request.GET.get("files") else None
+    if snapshot is not None:
+        directories = {entry.name for entry, result in visible_entries if stat.S_ISDIR(result.st_mode)}
+        if directories:
+            # File browsing is one directory deep. Use saved sizes rather than
+            # recursively opening directories on remote archive storage.
+            from archivebox.core.models import ArchiveResult
+
+            results = snapshot.archiveresult_set.filter(output_size__gt=0).only(
+                "id", "modified_at", "plugin", "output_files", "output_size"
+            )
+            files, _ = ArchiveResult.recorded_output_sizes(results)
+            prefix = path.strip("/")
+            prefix = f"{prefix}/" if prefix and prefix != "." else ""
+            for file_path, size in files.items():
+                if not file_path.startswith(prefix):
+                    continue
+                child, separator, _ = file_path.removeprefix(prefix).partition("/")
+                if separator and child in directories:
+                    directory_sizes[child] = directory_sizes.get(child, 0) + size
     for entry, stat_result in visible_entries:
         is_dir = stat.S_ISDIR(stat_result.st_mode)
+        directory_size = directory_sizes.get(entry.name) if is_dir else None
+        size = "—" if directory_size is None else f"≈{printable_filesize(directory_size)}"
+        if not is_dir:
+            size = printable_filesize(stat_result.st_size)
         url = str(entry.relative_to(fullpath))
         if is_dir:
             url += "/"
@@ -582,9 +607,9 @@ def _render_directory_index(
                 "plugin_preview": not is_dir and entry.suffix.lower() in get_file_preview_providers(),
                 "preview_url": quote(os.path.relpath(document_root / preview_path, fullpath), safe="/") if preview_path else "",
                 "mimetype": "Directory" if is_dir else mime,
-                "size_bytes": 0 if is_dir else stat_result.st_size,
+                "size_bytes": (directory_size or 0) if is_dir else stat_result.st_size,
                 "is_dir": is_dir,
-                "size": "—" if is_dir else printable_filesize(stat_result.st_size),
+                "size": size,
                 "timestamp": _format_direntry_timestamp(stat_result),
             },
         )
