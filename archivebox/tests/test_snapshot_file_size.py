@@ -64,7 +64,12 @@ def test_reconciled_snapshot_size_counts_shared_paths_once_and_keeps_legacy_byte
         ("extractor", "reference", {"wget/movie.mp4": {"size": 8, "root_relative": True}}),
     ):
         ArchiveResult.objects.create(
-            snapshot=snapshot, plugin=plugin, hook_name=hook, output_size=8, output_files=paths, status="succeeded"
+            snapshot=snapshot,
+            plugin=plugin,
+            hook_name=hook,
+            output_size=8,
+            output_files=paths,
+            status="succeeded",
         )
     ArchiveResult.objects.create(snapshot=snapshot, plugin="legacy", output_size=3, status="succeeded")
     ArchiveResult.refresh_snapshot_output_sizes({snapshot.pk})
