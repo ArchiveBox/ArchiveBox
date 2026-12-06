@@ -1392,8 +1392,12 @@ class SnapshotAdmin(SearchResultsAdminMixin, ConfigEditorMixin, BaseModelAdmin):
 
     @admin.display(description=" ", empty_value="")
     def snapshot_summary(self, obj):
-        stats = self._get_progress_stats(obj)
-        archive_size = stats["output_size"] or 0
+        results = self._get_prefetched_results(obj)
+        if results:
+            files, unattributed_bytes = ArchiveResult.recorded_output_sizes(result for result in results if result.output_size)
+            archive_size = sum(files.values()) + unattributed_bytes
+        else:
+            archive_size = obj.output_size or 0
         size_txt = printable_filesize(archive_size) if archive_size else "pending"
         screenshot_html = format_html(
             '<a href="{}" title="Open snapshot live view" style="display:block;flex:0 0 220px;">{}</a>',

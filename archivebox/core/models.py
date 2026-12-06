@@ -4120,6 +4120,11 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
             return
 
         self.hydrate_archiveresult_output_metadata(snapshot_dir=output_dir)
+        # Hook rows may share a directory or explicitly reference another
+        # hook's file. Reconcile once here rather than rereading siblings on
+        # every hook write; list pages keep their cheap materialized total.
+        if self.archiveresult_set.exists():
+            ArchiveResult.refresh_snapshot_output_sizes({self.pk})
 
         # Keep empty historical rows. ArchiveResults for the same plugin share
         # one output directory, so deleting any row can remove another row's
@@ -4457,8 +4462,11 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
         completed = succeeded + failed + skipped + noresults
         percent = int((completed / total * 100) if total > 0 else 0)
 
-        # Sum output sizes
-        output_size = results.aggregate(total_size=Sum("output_size"))["total_size"] or 0
+        # Sealed snapshots have reconciled their shared output paths; active
+        # snapshots are still accumulating hook-by-hook sizes.
+        output_size = (
+            self.output_size if self.status == self.StatusChoices.SEALED else results.aggregate(total_size=Sum("output_size"))["total_size"]
+        ) or 0
 
         # Check if sealed
         is_sealed = self.status not in (self.StatusChoices.QUEUED, self.StatusChoices.STARTED)
@@ -5696,9 +5704,16 @@ class ArchiveResult(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithNotes):
     @staticmethod
     def refresh_snapshot_output_sizes(snapshot_ids):
         for snapshot_id in snapshot_ids:
-            total_size = ArchiveResult.objects.filter(snapshot_id=snapshot_id).aggregate(total_size=Sum("output_size"))["total_size"] or 0
+            results = ArchiveResult.objects.filter(snapshot_id=snapshot_id, output_size__gt=0).only(
+                "id",
+                "modified_at",
+                "plugin",
+                "output_files",
+                "output_size",
+            )
+            files, unattributed_bytes = ArchiveResult.recorded_output_sizes(results)
             Snapshot.objects.filter(pk=snapshot_id).update(
-                output_size=total_size,
+                output_size=sum(files.values()) + unattributed_bytes,
                 modified_at=timezone.now(),
             )
 

@@ -54,3 +54,21 @@ def test_file_browser_counts_distinct_saved_paths_without_descending(snapshot, c
     denied = client.get("/", {"files": "1"}, HTTP_HOST=host)
     assert denied.status_code == 302
     assert "replay-auth" in denied["Location"]
+
+
+@pytest.mark.django_db
+def test_reconciled_snapshot_size_counts_shared_paths_once_and_keeps_legacy_bytes(snapshot):
+    for plugin, hook, paths in (
+        ("wget", "capture", {"movie.mp4": {"size": 8}}),
+        ("wget", "retry", {"wget/movie.mp4": {"size": 8}}),
+        ("extractor", "reference", {"wget/movie.mp4": {"size": 8, "root_relative": True}}),
+    ):
+        ArchiveResult.objects.create(
+            snapshot=snapshot, plugin=plugin, hook_name=hook, output_size=8, output_files=paths, status="succeeded"
+        )
+    ArchiveResult.objects.create(snapshot=snapshot, plugin="legacy", output_size=3, status="succeeded")
+    ArchiveResult.refresh_snapshot_output_sizes({snapshot.pk})
+    snapshot.refresh_from_db()
+    assert snapshot.output_size == 11
+    snapshot.status = snapshot.StatusChoices.SEALED
+    assert snapshot.get_progress_stats()["output_size"] == 11
