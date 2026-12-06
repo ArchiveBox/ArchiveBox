@@ -1,3 +1,5 @@
+# ci-workers: 1
+
 """Large-collection CLI regression tests.
 
 Keep the million-row export in its own discovered CI job: competing CLI tests

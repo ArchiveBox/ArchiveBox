@@ -393,6 +393,36 @@ def test_ci_batches_preserve_inventory_runner_ownership_and_single_file_runs(tmp
         assert len([item for item in matrix if item["paths"] == [requested]]) == 1
 
 
+def test_ci_nas_share_scales_with_online_capacity_without_changing_test_coverage(tmp_path):
+    script = REPO_ROOT / ".github/scripts/discover_test_matrix.py"
+
+    def discover(online):
+        result = subprocess.run(
+            ["uv", "run", "--no-cache", "--no-project", "python", str(script)],
+            cwd=tmp_path,
+            env={**os.environ, "TEST_FILE": "", "UGNAS_CI_MAX_JOBS": "10", "UGNAS_CI_ONLINE_RUNNERS": str(online)},
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        return json.loads(result.stdout.splitlines()[1])
+
+    healthy = discover(4)
+
+    def route(matrix):
+        return [job["name"] for job in matrix if job["ugnas"]]
+
+    def job_shape(matrix):
+        return [{key: value for key, value in job.items() if key != "ugnas"} for job in matrix]
+
+    nominal_route = route(healthy)
+    assert len(nominal_route) == 10
+    for online, expected in [(0, 0), (1, 2), (2, 5), (3, 7), (4, 10), (6, 10)]:
+        matrix = discover(online)
+        assert job_shape(matrix) == job_shape(healthy)
+        assert route(matrix) == (nominal_route[-expected:] if expected else [])
+
+
 def test_ci_discovery_handles_added_renamed_and_deleted_files_without_timing_edits(tmp_path):
     script = tmp_path / ".github/scripts/discover_test_matrix.py"
     script.parent.mkdir(parents=True)

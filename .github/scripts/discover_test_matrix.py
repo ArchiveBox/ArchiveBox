@@ -106,7 +106,12 @@ def main() -> None:
     # Keep a bounded NAS share so hosted capacity continues working in parallel.
     # This is queued work, not a worker count: several waves keep the capped
     # runners occupied while hosted jobs run in parallel.
-    nas_job_limit = int(os.environ.get("UGNAS_CI_MAX_JOBS", "3"))
+    # The configured share is for the full four-worker NAS pool. Scale it
+    # down with outages so extra capacity doesn't become the critical path.
+    full_nas_pool = 4
+    online_nas_runners = int(os.environ.get("UGNAS_CI_ONLINE_RUNNERS", str(full_nas_pool)))
+    configured_nas_jobs = int(os.environ.get("UGNAS_CI_MAX_JOBS", "3"))
+    nas_job_limit = max(0, configured_nas_jobs) * max(0, min(online_nas_runners, full_nas_pool)) // full_nas_pool
     # Keep long jobs early in the hosted queue. Giving the longest jobs to the
     # CPU-capped NAS instead created a tail after hosted work had finished; use
     # its extra slots for measured short work. An unknown duration is only a
