@@ -277,6 +277,38 @@ class Crawl(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelWith
                 )
         return resumed
 
+    def delete(self, using=None, keep_parents=False):
+        from django.db import connections, router
+        from django.db.models.deletion import Collector
+
+        using = using or router.db_for_write(type(self), instance=self)
+        connection = connections[using]
+        if connection.vendor != "sqlite" or connection.in_atomic_block or self.pk is None:
+            return super().delete(using=using, keep_parents=keep_parents)
+        collector = Collector(using=using, origin=self)
+        collector.collect([self], keep_parents=keep_parents)
+        prepared = []
+        try:
+            # Resolving an archive path can touch remote storage. Preserve the
+            # existing containment check without pinning SQLite's writer.
+            for _model, obj in collector.instances_with_model():
+                if isinstance(obj, ModelWithOutputDir):
+                    obj._prepared_delete_paths = obj.validate_output_paths_for_delete(obj.output_paths_for_delete())
+                    prepared.append(obj)
+            # Signals read inside the collector's transaction before its first
+            # UPDATE. SQLite cannot upgrade that snapshot after another commit.
+            previous_mode = connection.transaction_mode
+            connection.transaction_mode = "IMMEDIATE"
+            try:
+                return collector.delete()
+            finally:
+                connection.transaction_mode = previous_mode
+        finally:
+            for obj in prepared:
+                del obj._prepared_delete_paths
+
+    delete.alters_data = True
+
     def cancel(self) -> None:
         now = timezone.now()
         self.schedule_child_snapshots_for_sealing()

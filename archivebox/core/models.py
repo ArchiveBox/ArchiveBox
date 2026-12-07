@@ -5661,7 +5661,7 @@ class ArchiveResult(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithNotes):
         """Remove shared plugin output and refresh persisted Snapshot metadata after commit."""
         snapshot_id = self.snapshot_id
         plugin = self.plugin
-        paths = self.validate_output_paths_for_delete(self.output_paths_for_delete())
+        paths = self._delete_cleanup_paths()
 
         def cleanup() -> None:
             results = type(self).objects.using(using) if using else type(self).objects

@@ -421,9 +421,15 @@ class ModelWithOutputDir(ModelWithUUID):
                 continue
             raise OSError(f"Output path still exists after deletion: {path}")
 
+    def _delete_cleanup_paths(self) -> tuple[Path, ...]:
+        paths = getattr(self, "_prepared_delete_paths", None)
+        if paths is None:
+            return self.validate_output_paths_for_delete(self.output_paths_for_delete())
+        return paths
+
     def schedule_delete_cleanup(self, *, using: str | None = None) -> None:
         """Capture output paths before DB deletion and remove them after commit."""
-        paths = self.validate_output_paths_for_delete(self.output_paths_for_delete())
+        paths = self._delete_cleanup_paths()
         transaction.on_commit(lambda: self.delete_output_paths(paths), using=using)
 
     @classmethod
