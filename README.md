@@ -364,6 +364,7 @@ See <a href="#cli-usage">below</a> for usage examples using the CLI, Web UI, or 
 <br/>
 <ul>
 <li><a href="https://elest.io/open-source/archivebox"><img src="https://img.shields.io/badge/Managed_Hosting-Elest.io-%23193f7e.svg?style=flat" height="22px"/></a></li>
+<li><a href="https://corehost.io/p/archivebox?utm_source=github&utm_medium=readme"><picture><source media="(prefers-color-scheme: dark)" srcset="https://api.corehost.io/public/v1/apps/archivebox/badge/price?theme=dark"><img alt="ArchiveBox on CoreHost: from US$2.30/mo" src="https://api.corehost.io/public/v1/apps/archivebox/badge/price?theme=light" height="22px"></picture></a></li>
 <li><a href="https://www.stellarhosted.com/archivebox/"><img src="https://img.shields.io/badge/Semi_Managed_Hosting-StellarHosted.com-%23193f7e.svg?style=flat" height="22px"/></a> (USD $29-250/mo, <a href="https://www.stellarhosted.com/archivebox/#pricing">pricing</a>)</li>
 <li><a href="https://www.pikapods.com/pods?run=archivebox"><img src="https://img.shields.io/badge/Semi_Managed_Hosting-PikaPods.com-%2343a047.svg?style=flat" height="22px"/></a> (from USD $2.6/mo)</li>
 <li><a href="https://pethost.dev/templates/archivebox/"><img src="https://img.shields.io/badge/Semi_Managed_Hosting-Pethost.dev-%230e0e0e.svg?style=flat" height="22px"/></a> (from EUR €9.99/mo)</li>
