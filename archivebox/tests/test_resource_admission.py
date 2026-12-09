@@ -5,6 +5,7 @@ import sys
 from pathlib import Path
 
 from archivebox.machine.detect import cgroup_paths
+from archivebox.workers import resource_admission as resources
 from archivebox.workers.resource_admission import ResourceAdmission, disk_backed_swap_free_bytes
 
 
@@ -54,10 +55,96 @@ def test_http_admission_requires_measured_pressure():
                 expected = min(expected, 101)
             assert limit == expected
             assert (
-                sample["memory_headroom_bytes"] == 0 or (sample["cpu_percent"] or 0) >= 90 or sample["pressure_percent"].get("io", 0) >= 90
+                sample["memory_headroom_bytes"] == 0
+                or (sample["cpu_percent"] or 0) >= 90
+                or sample["pressure_percent"].get("cpu", 0) >= resources.CPU_SOME_STALL_PERCENT
+                or sample["pressure_percent"].get("io", 0) >= 90
             )
         else:
             assert limit is None
+
+
+def test_http_admission_prefers_valid_leaf_cpu_stalls_over_busy_host(monkeypatch, tmp_path):
+    admission = ResourceAdmission()
+    leaf = tmp_path / "leaf"
+    leaf.mkdir()
+    (leaf / "cpu.stat").write_text("usage_usec 42\nnr_throttled 0\n")
+    quota = leaf / "cpu.max"
+    quota.write_text("350000 100000")
+    pressure = leaf / "cpu.pressure"
+    (tmp_path / "cpu.max").write_text("max 100000")
+    (tmp_path / "cpu.stat").write_text("usage_usec 1000\nnr_throttled 0\n")
+    (tmp_path / "cpu.pressure").write_text("some avg10=99 total=100000000\n")
+    monkeypatch.setattr(resources, "cgroup_paths", lambda: [leaf, tmp_path])
+    original_read_text = Path.read_text
+
+    def deterministic_read(path, *args, **kwargs):
+        if path.is_relative_to("/proc/pressure"):
+            raise FileNotFoundError(path)
+        return original_read_text(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", deterministic_read)
+    monkeypatch.setattr(admission, "cpu_capacity", lambda: 3.5)
+    monkeypatch.setattr(admission, "http_memory_headroom", lambda: 3 * 1024**3)
+    now = 1.0
+    monkeypatch.setattr(resources.time, "monotonic", lambda: now)
+    cpu = {"host": 100.0, "worker": 2.0, str(leaf): 1.0}
+    monkeypatch.setattr(admission, "observe_http_cpu", lambda source, *_: cpu.get(source))
+
+    def limit(psi):
+        nonlocal now
+        now += 3.0
+        pressure.write_text("some " + psi + "\n")
+        return admission.http_limit(workers=4, active=6)
+
+    # A fresh web worker must not admit against a cgroup's previous burst
+    # before it has evidence of pressure during its own sample interval.
+    cpu["host"] = 10.0
+    assert limit("avg10=62 total=10000") is None
+
+    # Identical host utilization can either be unrelated CPU work or real
+    # app starvation; observe both cumulative and current pressure.
+    cpu["host"] = 100.0
+    assert limit("avg10=2 total=10000") is None
+    assert admission.http_sample["cpu_utilization_percent"]["host"] == 100
+    assert limit("avg10=62 total=2110000") == 7
+    assert admission.http_sample["limiting_resource"] == "app CPU stalls"
+    assert limit("avg10=62 total=2110000") is None
+    # Recent wait can corroborate busy-host pressure before the rolling
+    # average catches up; a low-utilization host still needs sustained stalls.
+    assert limit("avg10=2 total=4210000") == 7
+    assert admission.http_sample["limiting_resource"].startswith("host CPU utilization")
+    cpu["host"] = 10.0
+    assert limit("avg10=2 total=6310000") is None
+    cpu["host"] = 100.0
+    assert limit("avg10=2 total=6310000") is None
+
+    # Worker and quota consumption are independent backstops even with valid
+    # PSI showing no CPU waits.
+    cpu["worker"] = 95.0
+    assert limit("avg10=2 total=6310000") == 7
+    assert admission.http_sample["limiting_resource"].startswith("worker CPU utilization")
+    cpu["worker"], cpu[str(leaf)] = 2.0, 96.0
+    assert limit("avg10=2 total=6310000") == 7
+    assert admission.http_sample["limiting_resource"].startswith("CPU quota CPU utilization")
+    cpu[str(leaf)] = 60.0
+    (leaf / "cpu.stat").write_text("usage_usec 42\nnr_throttled 18\n")
+    assert limit("avg10=2 total=6310000") == 7
+    assert admission.http_sample["limiting_resource"].startswith("host CPU utilization")
+    assert limit("avg10=2 total=6310000") is None
+    cpu[str(leaf)] = 1.0
+
+    # Malformed leaf PSI and the actual hierarchy root must not suppress the
+    # existing host fallback, even if an ancestor exposes a PSI file.
+    assert limit("avg10=NaN total=6400000") == 7
+    assert admission.http_sample["limiting_resource"].startswith("host CPU utilization")
+    assert limit("avg10=2 total=6400000") is None
+    assert limit("avg10=2 total=100") == 7
+    assert admission.http_sample["limiting_resource"].startswith("host CPU utilization")
+    assert limit("avg10=2 total=200") is None
+    quota.unlink()
+    assert limit("avg10=2 total=300") == 7
+    assert admission.http_sample["limiting_resource"].startswith("host CPU utilization")
 
 
 def test_http_cpu_utilization_requires_two_samples_and_respects_fractional_quota():

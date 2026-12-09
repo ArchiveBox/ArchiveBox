@@ -100,6 +100,9 @@ class ResourceAdmission:
         self._checked_at = float("-inf")
         self._reason: str | None = None
         self._pressure_percent: dict[str, float] = {}
+        self._scoped_cpu_stalled: bool | None = None
+        self._scoped_cpu_waiting = False
+        self._cpu_quota_throttling = False
         self.http_sample: dict | None = None
         self._http_cpu: dict[str, tuple[float, float]] = {}
         self.observed_snapshot_cost: int | None = None
@@ -175,13 +178,24 @@ class ResourceAdmission:
                     utilizations["CPU quota"] = max(utilizations.get("CPU quota", 0), utilization)
             except (OSError, ValueError, KeyError, ZeroDivisionError):
                 continue
-        cpu_source = max(utilizations, key=utilizations.get) if utilizations else None
-        cpu_percent = utilizations[cpu_source] if cpu_source else None
         self.resource_pressure()
         headroom = self.http_memory_headroom()
         reasons = []
-        if cpu_percent is not None and cpu_percent >= 90:
-            reasons.append(f"{cpu_source} CPU utilization {cpu_percent:.1f}%")
+        # A busy sibling can consume the entire host without keeping this
+        # server off CPU. Prefer measured scheduling contention in the server's
+        # cgroup; without a valid scoped observation, keep the host backstop.
+        # Keep the host backstop when local tasks are already waiting for CPU
+        # but the rolling average still reflects the preceding quiet period.
+        # Quota throttling can independently limit a fractional CPU allocation.
+        host_backstop = not self._scoped_cpu_stalled and (
+            self._scoped_cpu_stalled is None or self._scoped_cpu_waiting or self._cpu_quota_throttling
+        )
+        saturated = {source: pct for source, pct in utilizations.items() if pct >= 90 and (source != "host" or host_backstop)}
+        if saturated:
+            source = max(saturated, key=saturated.__getitem__)
+            reasons.append(f"{source} CPU utilization {saturated[source]:.1f}%")
+        if self._scoped_cpu_stalled:
+            reasons.append("app CPU stalls")
         if headroom <= 0:
             reasons.append("memory reserve reached")
         if self._pressure_percent.get("io", 0) >= 90:
@@ -203,7 +217,7 @@ class ResourceAdmission:
             "limit": limit,
             "workers": workers,
             "cpu_capacity": cpu_capacity,
-            "cpu_percent": cpu_percent,
+            "cpu_percent": max(utilizations.values(), default=None),
             "cpu_utilization_percent": utilizations,
             "memory_headroom_bytes": headroom,
             "pressure": pressure,
@@ -453,16 +467,26 @@ class ResourceAdmission:
             return self._reason
         self._checked_at = now
         self._pressure_percent = {}
+        self._scoped_cpu_stalled = None
+        self._scoped_cpu_waiting = False
+        self._cpu_quota_throttling = False
         reasons = []
         cgroups = cgroup_paths()
-        for path in cgroups:
+        scoped_cpu_path = None
+        for index, path in enumerate(cgroups):
             try:
                 cpu_stat = dict(line.split() for line in (path / "cpu.stat").read_text().splitlines())
                 # PSI measures waiting, not remaining CPU quota. One runnable
                 # task can exhaust a fractional quota with almost no PSI.
-                _, period_usec = (path / "cpu.max").read_text().split()
-                if self.observe_cpu_throttling(str(path), int(cpu_stat["nr_throttled"]), now, int(period_usec)):
+                quota, period = (path / "cpu.max").read_text().split()
+                period_usec = int(period)
+                if self.observe_cpu_throttling(str(path), int(cpu_stat["nr_throttled"]), now, period_usec):
+                    self._cpu_quota_throttling = True
                     reasons.append("cpu quota throttling")
+                # Private cgroup namespaces also mount their leaf at /. Unlike
+                # the actual hierarchy root, a valid non-root scope has cpu.max.
+                if index == 0 and period_usec > 0 and (quota == "max" or int(quota) > 0):
+                    scoped_cpu_path = path / "cpu.pressure"
             except (OSError, ValueError, KeyError):
                 pass
             try:
@@ -491,9 +515,19 @@ class ResourceAdmission:
                     line = next(line for line in path.read_text().splitlines() if line.startswith(f"{signal} "))
                     fields = dict(field.split("=", 1) for field in line.split()[1:])
                     total, avg10 = int(fields["total"]), float(fields["avg10"])
+                    if path == scoped_cpu_path and (total < 0 or not 0 <= avg10 <= 100):
+                        continue
                     self._pressure_percent[resource] = max(self._pressure_percent.get(resource, 0), avg10)
                     scoped_pressure_available |= path != host_pressure
-                    if self.observe_stalls(str(path), total, avg10, now, threshold):
+                    source = str(path)
+                    previous = self._stalls.get(source) if path == scoped_cpu_path else None
+                    stalled = self.observe_stalls(source, total, avg10, now, threshold)
+                    # A new worker inherits the cgroup's rolling average, which
+                    # may describe a burst that ended before this worker started.
+                    if path == scoped_cpu_path and previous is not None and total >= previous[0] and now > previous[1]:
+                        self._scoped_cpu_stalled = stalled
+                        self._scoped_cpu_waiting = (total - previous[0]) * 100 >= CPU_SOME_STALL_PERCENT * (now - previous[1]) * 1_000_000
+                    if stalled:
                         reasons.append(f"{resource} stalls")
                 except (OSError, ValueError, KeyError, StopIteration):
                     continue
