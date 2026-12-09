@@ -34,6 +34,9 @@ jobs:
     outputs:
       tests: ${{ steps.discover.outputs.tests }}
       runner: ${{ steps.runner.outputs.use-runner || '["ubuntu-26.04"]' }}
+      source_pack_supported: ${{ steps.source-pack.outputs.supported }}
+      source_pack_id: ${{ steps.source-upload.outputs.artifact-id }}
+      source_pack_sha256: ${{ steps.source-pack.outputs.sha256 }}
 
     steps:
       - name: Select available CI capacity
@@ -47,6 +50,43 @@ jobs:
         with:
           submodules: true
           fetch-depth: 1
+
+      - name: Pack the exact shallow source for hosted tests
+        id: source-pack
+        run: |
+          set -Eeuo pipefail
+          [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]] || exit 1
+          unsupported() {
+            echo "supported=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          }
+          case "$GITHUB_REF" in
+            refs/heads/*|refs/pull/*) ;;
+            *) unsupported ;;
+          esac
+          [[ "$(git rev-parse --is-shallow-repository)" == true ]] || unsupported
+          [[ "$(cat "$(git rev-parse --git-path shallow)")" == "$GITHUB_SHA" ]] || unsupported
+          gitlinks="$(git ls-tree -r --format='%(objectmode)' "$GITHUB_SHA" | grep -c '^160000$' || [[ "$?" == 1 ]])"
+          lfs="$(git grep -l -F 'filter=lfs' "$GITHUB_SHA" -- .gitattributes ':(glob)**/.gitattributes' || [[ "$?" == 1 ]])"
+          if [[ "$gitlinks" != 0 || -n "$lfs" || -e .gitmodules || -e .lfsconfig ]]; then
+            unsupported
+          fi
+          # Transfer only objects reachable at this shallow boundary, never checkout credentials or workspace files.
+          printf '%s\n' "$GITHUB_SHA" | git pack-objects --stdout --revs > "$RUNNER_TEMP/test-source.pack"
+          digest="$(sha256sum "$RUNNER_TEMP/test-source.pack")"
+          echo "sha256=${digest%% *}" >> "$GITHUB_OUTPUT"
+          echo "supported=true" >> "$GITHUB_OUTPUT"
+
+      - name: Upload the shallow test source
+        id: source-upload
+        if: steps.source-pack.outputs.supported == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: test-source-${{ github.run_attempt }}-${{ github.sha }}
+          path: ${{ runner.temp }}/test-source.pack
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 30
 
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
@@ -202,9 +242,63 @@ jobs:
           } >> "$GITHUB_ENV"
 
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        if: runner.environment != 'github-hosted' || needs.discover-tests.outputs.source_pack_supported == 'false'
         with:
           submodules: true
           fetch-depth: 1
+
+      - name: Check the discovery artifact reference
+        if: runner.environment == 'github-hosted' && needs.discover-tests.outputs.source_pack_supported != 'false'
+        env:
+          SOURCE_PACK_SUPPORTED: ${{ needs.discover-tests.outputs.source_pack_supported }}
+          SOURCE_PACK_ID: ${{ needs.discover-tests.outputs.source_pack_id }}
+          SOURCE_PACK_SHA256: ${{ needs.discover-tests.outputs.source_pack_sha256 }}
+        # A missing ID must not make download-artifact fetch all artifacts.
+        run: '[[ "$SOURCE_PACK_SUPPORTED" == true && "$SOURCE_PACK_ID" =~ ^[1-9][0-9]*$ && "$SOURCE_PACK_SHA256" =~ ^[0-9a-f]{64}$ ]]'
+
+      - name: Download the exact shallow test source
+        if: runner.environment == 'github-hosted' && needs.discover-tests.outputs.source_pack_supported == 'true'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          # Failed-job reruns can reuse discovery from an earlier attempt.
+          artifact-ids: ${{ needs.discover-tests.outputs.source_pack_id }}
+          path: ${{ runner.temp }}/test-source
+          merge-multiple: true
+
+      - name: Restore the shallow Git checkout
+        if: runner.environment == 'github-hosted' && needs.discover-tests.outputs.source_pack_supported == 'true'
+        env:
+          SOURCE_PACK_SHA256: ${{ needs.discover-tests.outputs.source_pack_sha256 }}
+          GIT_LFS_SKIP_SMUDGE: '1'
+        run: |
+          set -Eeuo pipefail
+          [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ && ! -e .git ]]
+          pack="$RUNNER_TEMP/test-source/test-source.pack"
+          digest="$(sha256sum "$pack")"
+          [[ "${digest%% *}" == "$SOURCE_PACK_SHA256" ]] || exit 1
+          git init --quiet --template= --initial-branch=main
+          git config --local gc.auto 0
+          git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+          printf '%s\n' "$GITHUB_SHA" > .git/shallow
+          git index-pack --stdin --strict < "$pack"
+          case "$GITHUB_REF" in
+            refs/heads/*)
+              branch="${GITHUB_REF#refs/heads/}"
+              remote_ref="refs/remotes/origin/$branch"
+              git update-ref "$remote_ref" "$GITHUB_SHA"
+              git checkout --quiet -B "$branch" "$remote_ref"
+              ;;
+            refs/pull/*)
+              remote_ref="refs/remotes/pull/${GITHUB_REF#refs/pull/}"
+              git update-ref "$remote_ref" "$GITHUB_SHA"
+              git checkout --quiet --detach "$remote_ref"
+              ;;
+            *) exit 1 ;;
+          esac
+          [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
+          [[ "$(git rev-parse --is-shallow-repository)" == true && "$(git rev-list --count HEAD)" == 1 ]]
+          status="$(git status --porcelain=v1 --untracked-files=all)"
+          [[ -z "$status" ]]
 
       - name: Use the standard Ubuntu archive on hosted Linux
         if: runner.os == 'Linux' && runner.environment == 'github-hosted'
