@@ -837,6 +837,7 @@ def test_mobile_snapshot_header_fits_short_title_tags_and_keeps_output_toggle_se
 @pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize("javascript", [False, True])
 def test_responses_card_paints_only_largest_nine_tiles_in_three_by_three_grid(snapshot, live_server, browser_runtime, javascript):
+    import base64
     import hashlib
     import json
     from urllib.parse import urlsplit
@@ -866,14 +867,26 @@ def test_responses_card_paints_only_largest_nine_tiles_in_three_by_three_grid(sn
             executable_path=str(browser_runtime["chrome_binary"]),
             args=[f"--host-resolver-rules=MAP {host} 127.0.0.1"],
         )
-        # Pages like Facebook posts capture 100+ images. Save real PNG bodies
-        # with distinct sizes the way the responses hook names and indexes them.
+        # The grid needs real PNG bytes, not a compositor frame for every fixture image.
         renderer = browser.new_page()
+        png_images = renderer.evaluate(
+            """() => Array.from({length: 24}, (_, number) => {
+                const canvas = document.createElement("canvas");
+                canvas.width = 40 + number * 12;
+                canvas.height = 30 + number * 8;
+                const ctx = canvas.getContext("2d");
+                ctx.fillStyle = `hsl(${number * 15} 70% 50%)`;
+                ctx.fillRect(0, 0, canvas.width, canvas.height);
+                ctx.fillStyle = "black";
+                ctx.font = "bold 32px serif";
+                ctx.textBaseline = "top";
+                ctx.fillText(String(number), 0, 0);
+                return canvas.toDataURL("image/png").split(",")[1];
+            })""",
+        )
         output_files, index = {}, []
-        for number in range(24):
-            renderer.set_viewport_size({"width": 40 + number * 12, "height": 30 + number * 8})
-            renderer.set_content(f"<body style='margin:0;background:hsl({number * 15} 70% 50%)'><h1>{number}</h1></body>")
-            body = renderer.screenshot()
+        for number, png_image in enumerate(png_images):
+            body = base64.b64decode(png_image)
             name = f"all/20261012T1247{number:02d}__GET__{uuid4()}__https_3A_2F_2Fexample.com_2Fimage-{number}.png"
             (responses_dir / name).write_bytes(body)
             output_files[name] = {"size": len(body), "mimetype": "image/png", "extension": "png"}
