@@ -34,7 +34,8 @@ def test_server_normalizes_mapped_ipv6_bind_to_ipv4(initialized_archive, bind_ho
             start_new_session=True,
         )
     try:
-        wait_for_log(initialized_archive / "logs/worker_uvicorn.log", "Uvicorn running on", timeout=30)
+        # The listening socket is bound before Uvicorn starts the application.
+        wait_for_log(initialized_archive / "logs/worker_uvicorn.log", "Application startup complete.", timeout=30)
         with requests.Session() as session:
             session.trust_env = False
             response = session.get(f"http://127.0.0.1:{port}/health/", timeout=5)
