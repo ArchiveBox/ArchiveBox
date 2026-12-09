@@ -157,6 +157,10 @@ jobs:
     runs-on: ${{ fromJSON(matrix.test.ugnas && needs.discover-tests.outputs.runner || '["ubuntu-26.04"]') }}
     env:
       CHROME_HEADLESS: "true"
+      REPAIR_HOSTED_UBUNTU_APT: >-
+        ${{ github.repository == 'ArchiveBox/ArchiveBox' &&
+            (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main') &&
+            (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
 
     strategy:
       fail-fast: false
@@ -204,6 +208,8 @@ jobs:
 
       - name: Use the standard Ubuntu archive on hosted Linux
         if: runner.os == 'Linux' && runner.environment == 'github-hosted'
+        env:
+          HOSTED_ARCH: ${{ runner.arch }}
         run: |
           # Prefer the public archive over the remaining cloud-local mirror.
           # The Azure mirror can trickle bytes indefinitely without triggering
@@ -211,6 +217,9 @@ jobs:
           if [[ -f /etc/apt/apt-mirrors.txt ]]; then
             sudo sed -Ei '\|^http://azure\.archive\.ubuntu\.com/ubuntu/[[:space:]]+priority:1$|d' /etc/apt/apt-mirrors.txt
             sudo sed -Ei 's|^(https://archive\.ubuntu\.com/ubuntu/[[:space:]]+)priority:2$|\1priority:0|' /etc/apt/apt-mirrors.txt
+          fi
+          if [[ "$HOSTED_ARCH" == X64 && "$REPAIR_HOSTED_UBUNTU_APT" == true ]]; then
+            bash .github/ci_prepare_hosted_ubuntu_apt.sh
           fi
 
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
@@ -317,8 +326,8 @@ jobs:
           read -r -a test_paths <<< "$TEST_PATHS"
           needed="$(uv run --no-sync --no-sources python .github/scripts/needs_chrome_vendor_archive.py "$CHROME_VENDOR_VERSION" "${test_paths[@]}")"
           if [[ "$needed" == true ]]; then
-            # The cached Chrome ZIP does not supply the host CJK font index.
-            if ! apt-cache show fonts-wqy-zenhei >/dev/null 2>&1; then
+            # Untrusted jobs use only their runner-provided source configuration.
+            if [[ "$REPAIR_HOSTED_UBUNTU_APT" != true ]] && ! apt-cache show fonts-wqy-zenhei >/dev/null 2>&1; then
               sudo -n --preserve-env=APT_CONFIG,http_proxy,https_proxy,no_proxy apt-get -o APT::Update::Error-Mode=any update
               apt-cache show fonts-wqy-zenhei >/dev/null
             fi
