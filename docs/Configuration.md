@@ -630,8 +630,10 @@ If ArchiveBox detects the configured `TMP_DIR` is unwritable or too long, it wil
 
 ---
 #### `ABXPKG_LIB_DIR`
-**Possible Values:** [`<user-config>/abx/lib`]/`/opt/archivebox/lib`/`~/.config/abx/lib`/...
+**Possible Values:** [`<user-config>/abx/lib`]/`/data/lib/x86_64-linux-docker`/`~/.config/abx/lib`/...
 Path for installed binary dependencies (`chromium`, `single-file`, `yt-dlp`, etc.) managed by `abxpkg`. The default is the platform-standard user-config location (`~/.config/abx/lib` on Linux, `~/Library/Application Support/abx/lib` on macOS, `%APPDATA%\abx\lib` on Windows) so a single binary installation can be shared across multiple collections on the same machine without re-downloading.
+
+In the Docker image the default is `/data/lib/<arch>-linux-docker`, inside the collection, filled from the image's preinstalled dependencies on first start (see [Docker: Dependencies in `/data/lib`](https://github.com/ArchiveBox/ArchiveBox/wiki/Docker#dependencies-in-data)).
 
 > [!NOTE]
 > `ABXPKG_LIB_DIR` can grow to several GB. Put it on a fast local disk — running extractors off a network-mounted `ABXPKG_LIB_DIR` will be painfully slow.

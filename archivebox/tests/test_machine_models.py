@@ -1323,3 +1323,36 @@ def test_binary_config_sanitizer_preserves_existing_external_paths(tmp_path):
     # A real uninstall/move still clears a now-missing managed symlink.
     managed.unlink()
     assert "OLD_BINARY" not in _sanitize_machine_config(config, lib_dir=active_lib)
+
+
+def test_docker_lib_seed_binary_pins_are_dropped_once_the_collection_has_its_own_lib(initialized_archive, tmp_path):
+    from archivebox.config.configset import read_ini_config
+    from archivebox.tests.conftest import run_archivebox_cmd
+
+    # Docker images used to run their dependencies straight from the seed, so
+    # older collections pinned binaries there. The seed still exists read-only.
+    seed_dir = tmp_path / "image-lib-seed"
+    seeded_wget = seed_dir / "env" / "bin" / "wget"
+    seeded_wget.parent.mkdir(parents=True)
+    seeded_wget.symlink_to(sys.executable)
+    external_node = str(Path(sys.executable).resolve())
+    config_file = initialized_archive / "ArchiveBox.conf"
+    set_result = run_archivebox_cmd(
+        ["config", "--set", f"WGET_BINARY={seeded_wget}", f"NODE_BINARY={external_node}"],
+        cwd=initialized_archive,
+        default_cli_env=True,
+    )
+    assert set_result.returncode == 0, set_result.stdout + set_result.stderr
+
+    lib_env = {"ABXPKG_LIB_DIR": str(initialized_archive / "lib")}
+    without_seed = run_archivebox_cmd(["config", "--get", "WGET_BINARY"], cwd=initialized_archive, env=lib_env, default_cli_env=True)
+    assert without_seed.returncode == 0, without_seed.stdout + without_seed.stderr
+    assert read_ini_config(config_file)["WGET_BINARY"] == str(seeded_wget)
+
+    seed_env = {**lib_env, "ARCHIVEBOX_LIB_SEED_DIR": str(seed_dir)}
+    with_seed = run_archivebox_cmd(["config", "--get", "WGET_BINARY"], cwd=initialized_archive, env=seed_env, default_cli_env=True)
+    assert with_seed.returncode == 0, with_seed.stdout + with_seed.stderr
+    stored = read_ini_config(config_file)
+    assert "WGET_BINARY" not in stored
+    assert stored["NODE_BINARY"] == external_node
+    assert str(seed_dir) not in with_seed.stdout

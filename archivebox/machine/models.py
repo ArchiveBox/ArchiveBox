@@ -147,12 +147,33 @@ def _get_process_binary_env_keys(plugin_name: str, hook_path: str, env: dict[str
     return keys
 
 
+def _replaced_docker_lib_seed() -> Path | None:
+    """The Docker image's dependency seed, when the collection uses its own copy.
+
+    The image installs its dependencies into ``ARCHIVEBOX_LIB_SEED_DIR`` and
+    the entrypoint copies them into ``ABXPKG_LIB_DIR``. Collections from images
+    that ran straight from the seed recorded its paths as ``*_BINARY``
+    overrides. Those paths still exist, read-only, so they are not stale by
+    existence; they belong to the lib dir the collection no longer uses.
+    """
+    seed_dir = os.environ.get("ARCHIVEBOX_LIB_SEED_DIR", "").strip()
+    lib_dir = os.environ.get("ABXPKG_LIB_DIR", "").strip()
+    if not seed_dir or not lib_dir:
+        return None
+    seed_path = Path(seed_dir)
+    lib_path = Path(lib_dir)
+    if lib_path == seed_path or seed_path in lib_path.parents:
+        return None
+    return seed_path
+
+
 def _sanitize_machine_config(config: dict[str, Any] | None, *, lib_dir: str | Path | None = None) -> dict[str, Any]:
     """Validate ``Machine.config`` in place.
 
     Drops stale ``*_BINARY`` overrides whose path no longer exists (including
-    broken managed symlinks after uninstall or a lib_dir move). Existing
-    external paths are valid user overrides, regardless of ``lib_dir``.
+    broken managed symlinks after uninstall or a lib_dir move), and those in
+    the Docker image's dependency seed once the collection has its own copy.
+    Other existing external paths are valid user overrides, regardless of ``lib_dir``.
     This is stale-path cleanup, not executable/provider validation. Non-``_BINARY`` keys
     (``BASE_URL``, ``SERVER_SECURITY_MODE``, plugin tunables, etc.) are
     pass-through — they're arbitrary config overrides and not ours to filter.
@@ -160,6 +181,7 @@ def _sanitize_machine_config(config: dict[str, Any] | None, *, lib_dir: str | Pa
     if not isinstance(config, dict):
         return {}
 
+    replaced_seed = _replaced_docker_lib_seed()
     sanitized = dict(config)
     for key, value in list(sanitized.items()):
         if not str(key).endswith("_BINARY"):
@@ -174,6 +196,9 @@ def _sanitize_machine_config(config: dict[str, Any] | None, *, lib_dir: str | Pa
             try:
                 path = Path(value).expanduser()
                 if not path.exists():
+                    sanitized.pop(key, None)
+                    continue
+                if replaced_seed is not None and (path == replaced_seed or replaced_seed in path.parents):
                     sanitized.pop(key, None)
                     continue
             except OSError:

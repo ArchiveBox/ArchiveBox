@@ -153,6 +153,24 @@ Then open [`http://web.archivebox.localhost:5797`](http://web.archivebox.localho
 
 Use port **5797** for new deployments. The Docker container also listens on the old port **8000** so existing port mappings remain compatible.
 
+<a id="dependencies-in-data"></a>
+#### Dependencies in `/data/lib`
+
+The image ships every plugin dependency preinstalled, and each collection keeps its own copy of them in [`ABXPKG_LIB_DIR`](https://github.com/ArchiveBox/ArchiveBox/wiki/Configuration#abxpkg_lib_dir), `/data/lib/<arch>-linux-docker` (for example `/data/lib/x86_64-linux-docker`). The entrypoint copies them there on first start and again whenever a new image ships different dependencies, which takes about 10 seconds on a local SSD and uses about 1.7 GB per collection and architecture. Dependencies installed later with `archivebox install` are kept with the collection until the next image with different dependencies replaces the copy. Collections from older images, which linked `/data/lib` to `/opt/archivebox/lib`, are moved to their own copy on the first start.
+
+The entrypoint only fills an empty lib dir or one it filled before. If `/data/lib/<arch>-linux-docker` already holds other files it stops with an error instead; move them away, or point `ABXPKG_LIB_DIR` at another directory. A lib dir outside `/data` is left as configured.
+
+<a id="read-only-root-filesystem"></a>
+#### Read-only root filesystem
+
+Since nothing is written outside `/data` but temporary files and the `archivebox` user's home, the image can run with a read-only root filesystem (`docker run --read-only`, Kubernetes `readOnlyRootFilesystem: true`). Give it writable `/tmp` and `/home/archivebox`:
+
+```bash
+docker run --read-only --tmpfs /tmp --tmpfs /home/archivebox:uid=911,gid=911 -v "$PWD":/data -p 5797:5797 archivebox/archivebox:dev
+```
+
+On Kubernetes, mount `emptyDir` volumes at `/tmp` and `/home/archivebox`. [`PUID`/`PGID`](#docker-puid--pgid) remaps write `/etc/passwd`, so with a read-only root start the container as the UID/GID that owns `/data` instead (`--user`, `runAsUser`/`runAsGroup`).
+
 <br/>
 
 ### Configuration

@@ -243,7 +243,7 @@ COPY --chown=root:root --chmod=755 bin "$CODE_DIR/bin/"
 # filesystem is already runtime-clean. Preserve that ancestry: starting again
 # from archivebox-runtime-base and COPYing /venv would bake a second full venv
 # over the inherited one instead of recording only ArchiveBox's package delta.
-FROM archivebox-builder
+FROM archivebox-builder AS archivebox
 
 LABEL name="archivebox" \
     maintainer="Nick Sweeting <dockerfile@archivebox.io>" \
@@ -352,6 +352,17 @@ RUN --network=none node_files="$(find /opt /usr /venv /home /root -type f -name 
     && test "$(node -p 'process.versions.node.split(".")[0]')" = "${NODE_VERSION%%.*}" \
     && test "$(readlink -f "$ABXPKG_LIB_DIR/env/bin/node")" = /opt/node/bin/node
 
+# Everything above installs into /opt/archivebox/lib. At runtime it is only the
+# seed: the entrypoint copies it into the collection's own lib dir under
+# DATA_DIR/lib (on first start and whenever these dependencies change), so the
+# root filesystem can be read-only and later installs persist with the
+# collection. Record the seed's identity and let a remapped PUID read it. The
+# build collection's link to the seed goes too.
+RUN --network=none /venv/bin/python3 "$CODE_DIR/bin/docker_lib_seed.py" prepare "$ABXPKG_LIB_DIR" \
+    && rm -f "$DATA_DIR/lib"
+ENV ARCHIVEBOX_LIB_SEED_DIR=/opt/archivebox/lib \
+    XDG_CACHE_HOME=/home/archivebox/.cache
+
 RUN test ! -s /etc/machine-id && test ! -s /var/lib/dbus/machine-id \
     && (echo -e "\n\n[√] Finished ArchiveBox multistage Docker build successfully." \
     && echo -e "PLATFORM=${TARGETPLATFORM} ARCH=$(uname -m) (${TARGETARCH} ${TARGETVARIANT})" \
@@ -369,3 +380,17 @@ HEALTHCHECK --interval=30s --start-period=30s --start-interval=1s --timeout=20s 
 
 ENTRYPOINT ["dumb-init", "--", "/app/bin/docker_entrypoint.sh"]
 CMD ["archivebox", "server", "--init"]
+
+# A collection's lib dir is DATA_DIR/lib/<machine type>, the per-platform
+# directory ArchiveBox already supports there, so containers of either
+# architecture can share a collection. ENV cannot compute it, so each
+# platform's stage names its own and the last step checks it.
+FROM archivebox AS archivebox-amd64
+ENV ABXPKG_LIB_DIR=/data/lib/x86_64-linux-docker
+
+FROM archivebox AS archivebox-arm64
+ENV ABXPKG_LIB_DIR=/data/lib/aarch64-linux-docker
+
+FROM archivebox-${TARGETARCH}
+ENV PLAYWRIGHT_BROWSERS_PATH="$ABXPKG_LIB_DIR/playwright/cache"
+RUN --network=none test "$ABXPKG_LIB_DIR" = "$DATA_DIR/lib/$(/venv/bin/python3 -c 'from archivebox.config.paths import get_machine_type; print(get_machine_type())')"
