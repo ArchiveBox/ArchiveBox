@@ -288,6 +288,65 @@ def test_memory_deferral_keeps_durable_work_and_recovers(explicit_snapshots, req
 
 
 @pytest.mark.django_db(transaction=True)
+def test_foreground_crawl_finishes_after_transient_memory_pressure(fresh_memory_history):
+    import logging
+
+    import psutil
+
+    urls = ("https://archivebox.io/", "https://docs.archivebox.io/")
+    crawl = Crawl.objects.create(
+        urls="\n".join(urls),
+        config={"PLUGINS": "parse_txt_urls", "CRAWL_MAX_CONCURRENT_SNAPSHOTS": 1},
+        created_by_id=get_or_create_system_user_pk(),
+    )
+    first, second = [Snapshot.objects.create(crawl=crawl, url=url) for url in urls]
+    for snapshot, link in zip((first, second), reversed(urls), strict=True):
+        source = snapshot.output_dir / "staticfile" / "links.txt"
+        source.parent.mkdir(parents=True)
+        source.write_text(f"{link}\n")
+
+    runner = CrawlRunner(crawl, show_progress=False, config_overrides={"MEMORY_MIN_FREE": 0})
+    reserve = psutil.virtual_memory().total + psutil.swap_memory().total + 1
+
+    def set_reserve(event: SnapshotCompletedEvent):
+        if event.snapshot_id == str(first.id):
+            runner.config_overrides["MEMORY_MIN_FREE"] = reserve
+
+    class RestoreReserve(logging.Handler):
+        restored = False
+
+        def emit(self, record):
+            if (
+                record.msg == "Capture admission deferred for crawl %s: %s"
+                and str(record.args[0]) == str(crawl.id)
+                and runner.config_overrides["MEMORY_MIN_FREE"] == reserve
+            ):
+                runner.config_overrides["MEMORY_MIN_FREE"] = 0
+                self.restored = True
+
+    # Restore actual capacity at the deferral boundary, before the next check,
+    # rather than relying on CPU load to change at the right instant.
+    runner.bus.on(SnapshotCompletedEvent, set_reserve)
+    logger = logging.getLogger("archivebox.workers.runner")
+    handler = RestoreReserve()
+    logger.addHandler(handler)
+    try:
+        asyncio.run(runner.run())
+    finally:
+        logger.removeHandler(handler)
+
+    assert handler.restored
+    assert set(
+        ArchiveResult.objects.filter(snapshot__crawl=crawl, plugin="parse_txt_urls", status="succeeded").values_list(
+            "snapshot_id", flat=True
+        )
+    ) == {
+        first.id,
+        second.id,
+    }
+
+
+@pytest.mark.django_db(transaction=True)
 def test_sealed_plugin_request_survives_resource_deferral(cached_abxpkg_lib_dir):
     import psutil
     from django.utils import timezone

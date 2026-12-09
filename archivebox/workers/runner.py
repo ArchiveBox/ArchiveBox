@@ -213,6 +213,7 @@ class CrawlRunner:
         self.process_discovered_snapshots_inline = process_discovered_snapshots_inline
         self.schedule_all_crawls = schedule_all_crawls
         self.wait_for_resources = wait_for_resources
+        self._requeue_on_pressure = not wait_for_resources or schedule_all_crawls
         self.on_admission = on_admission
         self.claimed_snapshot = claimed_snapshot
         self._scheduler_yielded = False
@@ -565,11 +566,12 @@ class CrawlRunner:
             self._resource_deferred = await sync_to_async(defer_crawl_for_resources, thread_sensitive=True)(
                 self.crawl,
                 config_overrides=self.config_overrides,
-                claimed_snapshot=claimed_snapshot if not self.wait_for_resources or self.schedule_all_crawls else None,
+                claimed_snapshot=claimed_snapshot if self._requeue_on_pressure else None,
+                requeue=self._requeue_on_pressure,
             )
             if not self._resource_deferred:
                 return True
-            if not self.wait_for_resources or self.schedule_all_crawls:
+            if self._requeue_on_pressure:
                 return False
             await asyncio.sleep(RESOURCE_RECHECK_SECONDS)
 
@@ -587,6 +589,7 @@ class CrawlRunner:
             self.crawl,
             excluded_snapshot_ids=list(self.snapshot_tasks),
             config_overrides=self.config_overrides,
+            requeue=self._requeue_on_pressure,
         ):
             self._resource_deferred = True
             return
@@ -832,6 +835,7 @@ class CrawlRunner:
                 self._resource_deferred = await sync_to_async(defer_crawl_for_resources, thread_sensitive=True)(
                     self.crawl,
                     config_overrides=self.config_overrides,
+                    requeue=self._requeue_on_pressure,
                 )
             return
         if self.schedule_all_crawls and await sync_to_async(_higher_priority_crawl_waiting, thread_sensitive=True)(
@@ -1823,6 +1827,7 @@ def defer_crawl_for_resources(
     required_memory: int | None = None,
     config_overrides=None,
     claimed_snapshot: tuple[str, str, datetime] | None = None,
+    requeue: bool = True,
 ) -> bool:
     """Leave extraction durable; never delay cancellation or final cleanup."""
     from archivebox.core.models import Snapshot
@@ -1850,6 +1855,10 @@ def defer_crawl_for_resources(
     if crawl.snapshot_set.exists() and not pending.exists():
         return False
     logging.getLogger(__name__).warning("Capture admission deferred for crawl %s: %s", crawl.id, reason)
+    if not requeue:
+        # The foreground runner still owns this crawl. Moving its due work
+        # into the future can make the queue look empty as soon as pressure clears.
+        return True
     now = timezone.now()
     retry_at = now + timedelta(seconds=RESOURCE_RECHECK_SECONDS)
     # Conditional short updates cannot resurrect a concurrent pause/cancel.
