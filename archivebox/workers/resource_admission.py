@@ -15,6 +15,7 @@ from archivebox.machine.detect import cgroup_paths
 
 
 RESOURCE_RECHECK_SECONDS = 2.0
+IDLE_SNAPSHOT_HEADROOM_BYTES = 2 * 1024**3
 # Scheduling policy, not a minimum-RAM claim: stop increasing extraction
 # load when all non-idle work loses at least one second out of ten to memory
 # stalls. Require both recent and rolling pressure so transient reclaim does
@@ -26,6 +27,12 @@ IO_FULL_STALL_PERCENT = 10.0
 # at least half of both the recent interval and the rolling ten-second window.
 CPU_SOME_STALL_PERCENT = 50.0
 ZRAM_DEVICE_NAME = re.compile(r"zram\d+")
+
+
+def snapshot_memory_requirement(observed_cost: int, *, active: bool) -> int:
+    # An idle runner must be able to measure cheaper work; otherwise the
+    # capture that set an old peak can prevent the estimate from ever falling.
+    return observed_cost if active else min(observed_cost, IDLE_SNAPSHOT_HEADROOM_BYTES)
 
 
 def zram_swap_identifiers(sys_block: Path = Path("/sys/block")) -> set[str]:
@@ -285,7 +292,10 @@ class ResourceAdmission:
             # the full conservative reservation; excess usage adds no credit.
             remaining_growth = max(0, active * observed_cost - max(0, active_memory or 0))
             unpromised = max(0, available - remaining_growth)
-            slots = min(slots, unpromised // observed_cost)
+            affordable = unpromised // observed_cost
+            if not active and available >= snapshot_memory_requirement(observed_cost, active=False):
+                affordable = max(1, affordable)
+            slots = min(slots, affordable)
         return slots
 
     def memory_headroom(

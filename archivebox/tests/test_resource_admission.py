@@ -417,15 +417,28 @@ print(json.dumps(admission.process_tree_memory()), flush=True)
             assert allocator.wait(timeout=10) == 0
 
 
-def test_idle_admission_defers_a_capture_larger_than_real_headroom():
+def test_admission_rejects_an_explicit_requirement_larger_than_total_memory():
     import psutil
 
     admission = ResourceAdmission()
     # This requirement exceeds the actual machine's entire RAM and swap;
     # no allocation, fake pressure source, or modified host limit is needed.
     cost = psutil.virtual_memory().total + psutil.swap_memory().total + 1
-    assert admission.additional_snapshot_slots(3, active=0, observed_cost=cost) == 0
     assert "memory headroom" in admission.resource_pressure(required_memory=cost)
+
+
+def test_an_idle_capture_can_remeasure_when_the_previous_peak_no_longer_fits(monkeypatch):
+    admission = ResourceAdmission()
+    peak = 4_576_567_296
+    ample = 2 * 1024**3
+    assert admission.slots_for_headroom(3, active=0, observed_cost=peak, available=ample - 1) == 0
+    assert admission.slots_for_headroom(3, active=0, observed_cost=peak, available=ample) == 1
+    assert admission.slots_for_headroom(3, active=1, observed_cost=peak, available=ample) == 0
+    assert admission.slots_for_headroom(0, active=0, observed_cost=peak, available=ample) == 0
+
+    monkeypatch.setattr(admission, "memory_headroom", lambda **kwargs: ample)
+    monkeypatch.setattr(admission, "resource_pressure", lambda: "I/O stalls")
+    assert admission.additional_snapshot_slots(3, active=0, observed_cost=peak) == 0
 
 
 def test_snapshot_admission_preserves_the_real_hook_memory_reserve():

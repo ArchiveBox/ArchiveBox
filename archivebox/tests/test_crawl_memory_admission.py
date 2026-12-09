@@ -339,3 +339,40 @@ def test_sealed_plugin_request_survives_resource_deferral(cached_abxpkg_lib_dir)
     assert preserved.read_text() == "Already archived bytes\n"
     assert (snapshot.output_dir / "hashes/hashes.json").is_file()
     assert ArchiveResult.objects.get(snapshot=snapshot, plugin="hashes").status == ArchiveResult.StatusChoices.SUCCEEDED
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("explicit_snapshots", [False, True], ids=["projected", "explicit"])
+def test_runner_can_capture_with_a_previous_peak_larger_than_available_memory(monkeypatch, explicit_snapshots, fresh_memory_history):
+    from archivebox.workers.resource_admission import resource_admission
+
+    # Keep both caller paths and the real parser; control only the resource
+    # sample so the previous capture peaks higher than this one can need.
+    monkeypatch.setattr(resource_admission, "memory_headroom", lambda **kwargs: 3 * 1024**3)
+    monkeypatch.setattr(resource_admission, "_checked_at", float("inf"))
+    monkeypatch.setattr(resource_admission, "_reason", None)
+    resource_admission.observed_snapshot_cost = 4_576_567_296
+
+    crawl = Crawl.objects.create(
+        urls="https://archivebox.io/",
+        config={"PLUGINS": "parse_txt_urls", "CRAWL_MAX_CONCURRENT_SNAPSHOTS": 3},
+        created_by_id=get_or_create_system_user_pk(),
+    )
+    snapshot = Snapshot.objects.create(crawl=crawl, url=crawl.urls)
+    source = snapshot.output_dir / "staticfile" / "links.txt"
+    source.parent.mkdir(parents=True)
+    source.write_text("https://docs.archivebox.io/\n")
+    runner = CrawlRunner(
+        crawl,
+        snapshot_ids=[str(snapshot.id)] if explicit_snapshots else None,
+        selected_plugins=["parse_txt_urls"],
+        show_progress=False,
+        wait_for_resources=False,
+    )
+
+    asyncio.run(runner.run())
+    snapshot.refresh_from_db()
+    assert not runner._resource_deferred
+    assert snapshot.status == "sealed"
+    assert ArchiveResult.objects.filter(snapshot=snapshot, plugin="parse_txt_urls", status="succeeded").exists()
+    assert resource_admission.observed_snapshot_cost < 4_576_567_296

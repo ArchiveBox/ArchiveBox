@@ -34,7 +34,7 @@ if TYPE_CHECKING:
     from abx_dl.cli import LiveBusUI
     from abx_dl.events import CrawlAbortEvent, CrawlStartEvent, SnapshotCleanupEvent, SnapshotEvent
 
-from archivebox.workers.resource_admission import RESOURCE_RECHECK_SECONDS, resource_admission
+from archivebox.workers.resource_admission import RESOURCE_RECHECK_SECONDS, resource_admission, snapshot_memory_requirement
 
 from archivebox.config.common import (
     RUNTIME_REPORTING_CONFIG_KEYS,
@@ -564,7 +564,6 @@ class CrawlRunner:
                 return False
             self._resource_deferred = await sync_to_async(defer_crawl_for_resources, thread_sensitive=True)(
                 self.crawl,
-                required_memory=self._observed_snapshot_cost,
                 config_overrides=self.config_overrides,
                 claimed_snapshot=claimed_snapshot if not self.wait_for_resources or self.schedule_all_crawls else None,
             )
@@ -832,7 +831,6 @@ class CrawlRunner:
             if not active_snapshot_ids:
                 self._resource_deferred = await sync_to_async(defer_crawl_for_resources, thread_sensitive=True)(
                     self.crawl,
-                    required_memory=self._observed_snapshot_cost,
                     config_overrides=self.config_overrides,
                 )
             return
@@ -1832,8 +1830,13 @@ def defer_crawl_for_resources(
 
     if crawl.status not in (crawl.StatusChoices.QUEUED, crawl.StatusChoices.STARTED):
         return False
+    if required_memory is None:
+        required_memory = snapshot_memory_requirement(
+            resource_admission.observed_snapshot_cost or 0,
+            active=bool(excluded_snapshot_ids),
+        )
     reason = resource_admission.resource_pressure(
-        required_memory=(resource_admission.observed_snapshot_cost or 0) if required_memory is None else required_memory,
+        required_memory=required_memory,
         minimum_free=int(get_config(crawl=crawl, overrides=config_overrides)["MEMORY_MIN_FREE"]),
     )
     if reason is None:
