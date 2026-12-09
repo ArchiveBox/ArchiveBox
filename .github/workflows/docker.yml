@@ -491,7 +491,15 @@ jobs:
           "$DOCKER_BINARY" run --rm --platform '${{ matrix.platform }}' --no-healthcheck --entrypoint bash \
             "$IMAGE" -c '
               umask 022
-              "$@" >/dev/null 2>&1 || true
+              # No server runs here, so the healthcheck must fail the way it
+              # does when no listener answers, not because it could not run.
+              healthcheck_status=0
+              healthcheck_output="$("$@" 2>&1)" || healthcheck_status=$?
+              if [[ "$healthcheck_status" != 1 ]] || ! grep -Fq "No healthy ArchiveBox HTTP listener" <<<"$healthcheck_output"; then
+                  echo "The healthcheck did not run as expected (status $healthcheck_status):" >&2
+                  echo "$healthcheck_output" >&2
+                  exit 1
+              fi
               root_owned="$(find /home/archivebox -user root -print)"
               if [[ -n "$root_owned" ]]; then
                   echo "The healthcheck left root-owned files in /home/archivebox:" >&2
