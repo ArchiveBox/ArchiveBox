@@ -2416,14 +2416,25 @@ class Process(ModelWithDeleteAfter, models.Model):
                         still_running.remove(pid)
                         killed_count += 1
 
-            # Phase 3: SIGKILL any stragglers that exceeded timeout
+            # Hook subprocesses can start in separate sessions while the
+            # runner handles SIGTERM. Include them before killing the owner
+            # reparents them and prevents the replacement from finding them.
             if still_running:
-                for pid in still_running:
+                targets = {child.pid: child for child in children if child.pid in still_running}
+                try:
+                    late_children = proc.children(recursive=True)
+                    if proc.is_running():
+                        targets.update((child.pid, child) for child in late_children)
+                except (psutil.NoSuchProcess, psutil.AccessDenied):
+                    pass
+                if proc.pid in still_running:
+                    targets[proc.pid] = proc
+                for target in targets.values():
                     try:
-                        os.kill(pid, signal.SIGKILL)
+                        target.kill()
                         killed_count += 1
                         used_sigkill = True
-                    except (OSError, ProcessLookupError):
+                    except (psutil.NoSuchProcess, psutil.AccessDenied):
                         pass
 
             # Update self status

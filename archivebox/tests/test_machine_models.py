@@ -12,10 +12,13 @@ Tests cover:
 """
 
 import os
+import signal
 import subprocess
 import sys
+import time
 from datetime import datetime, timedelta
 from pathlib import Path
+from textwrap import dedent
 from typing import cast
 
 import pytest
@@ -981,6 +984,73 @@ class TestProcessLifecycle:
 
         proc.refresh_from_db()
         assert proc.status == Process.StatusChoices.RUNNING
+
+    def test_kill_tree_stops_descendants_started_during_shutdown(self, tmp_path):
+        import psutil
+
+        from archivebox.tests.conftest import pid_is_alive
+
+        late_child_file = tmp_path / "late-child"
+        command = [
+            sys.executable,
+            "-c",
+            dedent("""
+                import signal
+                import subprocess
+                import sys
+                from pathlib import Path
+
+                import psutil
+
+                def on_term(signum, frame):
+                    child = subprocess.Popen(["/bin/sleep", "60"], start_new_session=True)
+                    started_at = psutil.Process(child.pid).create_time()
+                    Path(sys.argv[1]).write_text(f"{child.pid} {started_at}")
+
+                signal.signal(signal.SIGTERM, on_term)
+                print("READY", flush=True)
+                while True:
+                    signal.pause()
+            """),
+            str(late_child_file),
+        ]
+        owner = subprocess.Popen(command, stdout=subprocess.PIPE, text=True, start_new_session=True)
+        sibling = subprocess.Popen(["/bin/sleep", "60"], start_new_session=True)
+        try:
+            assert owner.stdout is not None and owner.stdout.readline() == "READY\n"
+            live_owner = psutil.Process(owner.pid)
+            assert live_owner.children() == []
+            process = Process.objects.create(
+                machine=self.machine,
+                pid=owner.pid,
+                cmd=command,
+                process_type=Process.TypeChoices.ORCHESTRATOR,
+                started_at=datetime.fromtimestamp(live_owner.create_time(), tz=timezone.get_current_timezone()),
+                status=Process.StatusChoices.RUNNING,
+            )
+            process.kill_tree(graceful_timeout=1.0)
+            assert owner.wait(timeout=2) == -signal.SIGKILL
+            assert sibling.poll() is None
+            pid = int(late_child_file.read_text().split()[0])
+            deadline = time.monotonic() + 2
+            while pid_is_alive(pid) and time.monotonic() < deadline:
+                time.sleep(0.01)
+            assert not pid_is_alive(pid), f"Late descendant {pid} still running"
+        finally:
+            if owner.poll() is None:
+                owner.kill()
+            owner.wait(timeout=2)
+            try:
+                if late_child_file.is_file():
+                    pid, started_at = late_child_file.read_text().split()
+                    late_child = psutil.Process(int(pid))
+                    if late_child.create_time() == float(started_at):
+                        late_child.kill()
+            except psutil.NoSuchProcess:
+                pass
+            finally:
+                sibling.kill()
+                sibling.wait(timeout=2)
 
     def test_process_poll_detects_exit(self):
         """poll() should detect exited process."""
