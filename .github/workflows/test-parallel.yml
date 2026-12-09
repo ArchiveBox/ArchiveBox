@@ -317,6 +317,11 @@ jobs:
           read -r -a test_paths <<< "$TEST_PATHS"
           needed="$(uv run --no-sync --no-sources python .github/scripts/needs_chrome_vendor_archive.py "$CHROME_VENDOR_VERSION" "${test_paths[@]}")"
           if [[ "$needed" == true ]]; then
+            # The cached Chrome ZIP does not supply the host CJK font index.
+            if ! apt-cache show fonts-wqy-zenhei >/dev/null 2>&1; then
+              sudo -n --preserve-env=APT_CONFIG,http_proxy,https_proxy,no_proxy apt-get -o APT::Update::Error-Mode=any update
+              apt-cache show fonts-wqy-zenhei >/dev/null
+            fi
             bash .github/ci_stage_chrome_vendor_archive.sh check
           fi
 
