@@ -1,5 +1,6 @@
 import asyncio
 import json
+import logging
 import sys
 from datetime import timedelta
 from urllib.parse import urlsplit
@@ -166,7 +167,8 @@ def test_replay_overload_rejects_at_capacity_and_releases_slots(snapshot, ending
     asyncio.run(run())
 
 
-def test_overload_reports_real_activity_and_cached_capacity_without_measurement(snapshot):
+def test_overload_reports_real_activity_and_cached_capacity_without_measurement(snapshot, caplog):
+    caplog.set_level(logging.INFO, logger="uvicorn.error")
     scope = replay_scope(snapshot)
     resources = ResourceAdmission()
     limit = resources.http_limit(1, 0)
@@ -213,6 +215,11 @@ def test_overload_reports_real_activity_and_cached_capacity_without_measurement(
             head = await exchange(app, {**scope, "method": "HEAD"})
             assert head[-1]["body"] == b""
             assert (b"connection", b"close") in head[0]["headers"]
+            rejection_logs = [r.getMessage() for r in caplog.records if r.getMessage().startswith("HTTP request rejected:")]
+            assert len(rejection_logs) == 1
+            assert "limit=4 active=3" in rejection_logs[0]
+            assert "memory_headroom_bytes" in rejection_logs[0]
+            assert "/api/v1/core/snapshots" not in rejection_logs[0]
         finally:
             for client in occupied:
                 await client.send_input({"type": "http.disconnect"})

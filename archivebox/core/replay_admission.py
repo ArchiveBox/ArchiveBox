@@ -135,6 +135,20 @@ class ReplayAdmission:
             },
             "resources": resources,
         }
+        # The access log alone can't tell why this worker rejected a request.
+        # Reuse the response's sample once after a quiet window, not per request.
+        if rejected == 1:
+            logging.getLogger("uvicorn.error").info(
+                "HTTP request rejected: pid=%d limit=%d active=%d save_active=%s "
+                "active_requests=%s request_stages=%s resources=%s",
+                os.getpid(),
+                self.max_active,
+                self.active,
+                self.save_active,
+                families,
+                stages,
+                resources,
+            )
         accept = b",".join(value for name, value in scope.get("headers", ()) if name == b"accept")
         if scope["path"].startswith("/api/") or b"application/json" in accept:
             return json.dumps(data).encode(), b"application/json; charset=utf-8"
