@@ -85,12 +85,16 @@ def test_daphne_access_log_accepts_unix_socket_client(initialized_archive):
             server = subprocess.Popen(
                 [
                     sys.executable,
-                    "-m",
-                    "daphne",
+                    "-c",
+                    # Daphne binds TCP before Unix, so its TCP log cannot signal
+                    # when the Unix socket can accept this request.
+                    "import sys; from functools import partial; "
+                    "from daphne.cli import CommandLineInterface; "
+                    "cli = CommandLineInterface(); "
+                    "cli.server_class = partial(cli.server_class, ready_callable=lambda: print('Daphne ready', flush=True)); "
+                    "cli.run(sys.argv[1:])",
                     "--endpoint",
                     f"unix:{socket_path}",
-                    "--endpoint",
-                    "tcp:port=0:interface=127.0.0.1",
                     "--access-log",
                     str(access_path),
                     "archivebox.core.asgi:application",
@@ -101,7 +105,7 @@ def test_daphne_access_log_accepts_unix_socket_client(initialized_archive):
                 stderr=subprocess.STDOUT,
             )
             try:
-                wait_for_log(log_path, "Listening on TCP address")
+                wait_for_log(log_path, "Daphne ready")
                 response = subprocess.run(
                     [
                         "curl",
