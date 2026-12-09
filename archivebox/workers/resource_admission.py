@@ -142,8 +142,6 @@ class ResourceAdmission:
         return 100 * (used - previous[0]) / (now - previous[1]) / capacity
 
     def http_limit(self, workers: int, active: int) -> int | None:
-        from archivebox.config.django import CONFIG
-
         workers = max(1, workers)
         cpu_capacity = self.cpu_capacity()
         utilizations = {}
@@ -180,12 +178,7 @@ class ResourceAdmission:
         cpu_source = max(utilizations, key=utilizations.get) if utilizations else None
         cpu_percent = utilizations[cpu_source] if cpu_source else None
         self.resource_pressure()
-        headroom = self.memory_headroom(
-            minimum_free=int(getattr(CONFIG, "MEMORY_MIN_FREE", 0)),
-            include_swap=False,
-            respect_high=True,
-            reserve_fraction=0.1,
-        )
+        headroom = self.http_memory_headroom()
         reasons = []
         if cpu_percent is not None and cpu_percent >= 90:
             reasons.append(f"{cpu_source} CPU utilization {cpu_percent:.1f}%")
@@ -259,6 +252,13 @@ class ResourceAdmission:
         previous_limit = self._concurrency
         ceiling = self.concurrency_limit(configured, pressure=False, now=time.monotonic())
         slots = self.slots_for_headroom(ceiling, active, observed_cost, headroom, active_memory=active_memory)
+        first_slot = int(active == 0)
+        if slots > first_slot:
+            # Cache reclaim and swap can let a capture run, but parallel
+            # captures must leave the RAM that HTTP already reserves.
+            parallel_headroom = self.http_memory_headroom(minimum_free=minimum_free)
+            parallel_slots = self.slots_for_headroom(ceiling, active, observed_cost, parallel_headroom, active_memory=active_memory)
+            slots = min(slots, max(first_slot, parallel_slots))
         if ceiling != previous_limit or slots < max(0, configured - active):
             logging.getLogger(__name__).info(
                 "Snapshot admission decision: configured=%s adaptive=%s active=%s slots=%s observed_cost=%s available=%s active_memory=%s pressure=%s",
@@ -297,6 +297,16 @@ class ResourceAdmission:
                 affordable = max(1, affordable)
             slots = min(slots, affordable)
         return slots
+
+    def http_memory_headroom(self, *, minimum_free: int = 0) -> int:
+        from archivebox.config.django import CONFIG
+
+        return self.memory_headroom(
+            minimum_free=max(minimum_free, int(getattr(CONFIG, "MEMORY_MIN_FREE", 0))),
+            include_swap=False,
+            respect_high=True,
+            reserve_fraction=0.1,
+        )
 
     def memory_headroom(
         self,

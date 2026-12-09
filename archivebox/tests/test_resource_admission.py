@@ -452,3 +452,39 @@ def test_snapshot_admission_preserves_the_real_hook_memory_reserve():
     assert admission.additional_snapshot_slots(2, active=0, observed_cost=None, minimum_free=reserve) == 0
     assert admission.additional_snapshot_slots(2, active=1, observed_cost=1, minimum_free=reserve) == 0
     assert "memory headroom" in admission.resource_pressure(required_memory=0, minimum_free=reserve)
+
+
+def test_parallel_capture_leaves_the_same_memory_reserve_as_http(monkeypatch):
+    from archivebox.config.django import CONFIG
+
+    admission = ResourceAdmission()
+    admission._concurrency = 3
+    minimum_web_free = 512 * 1024**2
+    monkeypatch.setattr(CONFIG, "MEMORY_MIN_FREE", minimum_web_free)
+    monkeypatch.setattr(admission, "resource_pressure", lambda: None)
+    samples = []
+    protected = 1_188_000_000
+
+    def headroom(**kwargs):
+        samples.append(kwargs)
+        return protected if kwargs.get("reserve_fraction") else 2_325_680_128
+
+    monkeypatch.setattr(admission, "memory_headroom", headroom)
+    # The production sample had enough unreserved bytes to start a third
+    # capture, but not enough once the same reserve as HTTP is subtracted.
+    observed = 1_233_017_514
+    active_memory = 1_496_676_352
+    assert admission.slots_for_headroom(3, 2, observed, 2_325_680_128, active_memory=active_memory) == 1
+    assert admission.additional_snapshot_slots(3, 2, observed, active_memory=active_memory) == 0
+    assert samples[-1] == {
+        "minimum_free": minimum_web_free,
+        "include_swap": False,
+        "respect_high": True,
+        "reserve_fraction": 0.1,
+    }
+
+    # There is still an idle first slot, and another capture can run when
+    # the measured cost fits without using the web reserve.
+    assert admission.additional_snapshot_slots(3, 0, observed) == 1
+    protected = 2_325_680_128
+    assert admission.additional_snapshot_slots(3, 2, observed, active_memory=active_memory) == 1
