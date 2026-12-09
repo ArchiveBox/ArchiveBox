@@ -375,8 +375,10 @@ EXPOSE 5797
 
 # Check promptly while starting so Compose and deployment observers can see a
 # ready server immediately, then return to the normal low-overhead interval.
+# Docker runs this as root while the entrypoint is still starting. Without
+# --no-cache, uv creates XDG_CACHE_HOME in the archivebox user's home as root.
 HEALTHCHECK --interval=30s --start-period=30s --start-interval=1s --timeout=20s --retries=15 \
-    CMD ["uv", "run", "--no-project", "python", "/app/bin/docker_healthcheck.py"]
+    CMD ["uv", "run", "--no-cache", "--no-project", "python", "/app/bin/docker_healthcheck.py"]
 
 ENTRYPOINT ["dumb-init", "--", "/app/bin/docker_entrypoint.sh"]
 CMD ["archivebox", "server", "--init"]

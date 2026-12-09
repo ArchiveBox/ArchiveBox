@@ -220,7 +220,7 @@ def test_docker_entrypoint_copies_dependencies_into_data_and_validates_read_only
     assert "$CONFIG_DIR" not in collection_dirs
     assert 'ensure_file_owner "$CONFIG_DIR' not in entrypoint
     # Copy the seed before anything else creates paths inside the lib dir.
-    seed_sync = entrypoint.index('docker_lib_seed.py" sync')
+    seed_sync = entrypoint.index("    sync_lib_dir_from_seed || lib_sync_status=$?")
     assert seed_sync < entrypoint.index('ensure_dir "$PLAYWRIGHT_BROWSERS_PATH"')
     assert seed_sync < entrypoint.index('for provider_dir in "$ABXPKG_LIB_DIR"/*; do')
     assert 'run_read_only_root_case "read-only root filesystem copies dependencies into /data"' in docker_validator

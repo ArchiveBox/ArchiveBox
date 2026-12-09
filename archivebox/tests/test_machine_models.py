@@ -1325,7 +1325,7 @@ def test_binary_config_sanitizer_preserves_existing_external_paths(tmp_path):
     assert "OLD_BINARY" not in _sanitize_machine_config(config, lib_dir=active_lib)
 
 
-def test_docker_lib_seed_binary_pins_are_dropped_once_the_collection_has_its_own_lib(initialized_archive, tmp_path):
+def test_docker_lib_seed_binary_pins_are_dropped_once_the_collection_has_its_own_lib(initialized_archive, tmp_path, tmp_path_factory):
     from archivebox.config.configset import read_ini_config
     from archivebox.tests.conftest import run_archivebox_cmd
 
@@ -1347,6 +1347,12 @@ def test_docker_lib_seed_binary_pins_are_dropped_once_the_collection_has_its_own
     lib_env = {"ABXPKG_LIB_DIR": str(initialized_archive / "lib")}
     without_seed = run_archivebox_cmd(["config", "--get", "WGET_BINARY"], cwd=initialized_archive, env=lib_env, default_cli_env=True)
     assert without_seed.returncode == 0, without_seed.stdout + without_seed.stderr
+    assert read_ini_config(config_file)["WGET_BINARY"] == str(seeded_wget)
+
+    # The entrypoint does not copy the seed into a lib dir outside the collection.
+    outside_env = {"ABXPKG_LIB_DIR": str(tmp_path_factory.mktemp("outside-lib")), "ARCHIVEBOX_LIB_SEED_DIR": str(seed_dir)}
+    outside = run_archivebox_cmd(["config", "--get", "WGET_BINARY"], cwd=initialized_archive, env=outside_env, default_cli_env=True)
+    assert outside.returncode == 0, outside.stdout + outside.stderr
     assert read_ini_config(config_file)["WGET_BINARY"] == str(seeded_wget)
 
     seed_env = {**lib_env, "ARCHIVEBOX_LIB_SEED_DIR": str(seed_dir)}

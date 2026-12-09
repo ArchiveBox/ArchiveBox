@@ -45,7 +45,7 @@ def test_sync_copies_the_seed_once_and_relocates_its_paths(tmp_path):
     assert f"virtualStoreDir: {lib_dir}/pnpm/node_modules/.pnpm\n" in modules
     # Only the seed path itself is rewritten, not paths it is a prefix of.
     assert f"other: {seed_dir}-other/x\n" in modules
-    assert str(lib_dir) in (lib_dir / "pnpm" / "node_modules" / ".bin" / "shim").read_text()
+    assert (lib_dir / "pnpm" / "node_modules" / ".bin" / "shim").read_text() == f'exec node "{lib_dir}/pnpm/node_modules/pkg/cli.js"\n'
     assert (lib_dir / "uv" / "binary.bin").read_bytes() == (seed_dir / "uv" / "binary.bin").read_bytes()
     assert os.readlink(lib_dir / "env" / "bin" / "tool") == str(lib_dir / "uv" / "venv" / "bin" / "tool")
     assert os.readlink(lib_dir / "env" / "bin" / "relative") == "../../uv/venv/bin/tool"

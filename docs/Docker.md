@@ -163,13 +163,13 @@ The entrypoint only fills an empty lib dir or one it filled before. If `/data/li
 <a id="read-only-root-filesystem"></a>
 #### Read-only root filesystem
 
-Since nothing is written outside `/data` but temporary files and the `archivebox` user's home, the image can run with a read-only root filesystem (`docker run --read-only`, Kubernetes `readOnlyRootFilesystem: true`). Give it writable `/tmp` and `/home/archivebox`:
+Since nothing is written outside `/data` but temporary files and the `archivebox` user's home, the image can run with a read-only root filesystem (`docker run --read-only`, Kubernetes `readOnlyRootFilesystem: true`). Give it writable `/tmp` and `/home/archivebox`, and start it as the UID/GID that owns the collection: [`PUID`/`PGID`](#docker-puid--pgid) remaps write `/etc/passwd`, which is read-only there. From the folder that holds `./data`:
 
 ```bash
-docker run --read-only --tmpfs /tmp --tmpfs /home/archivebox:uid=911,gid=911 -v "$PWD":/data -p 5797:5797 archivebox/archivebox:dev
+docker run --read-only --user "$(id -u):$(id -g)" --tmpfs /tmp --tmpfs "/home/archivebox:uid=$(id -u),gid=$(id -g)" -v "$PWD/data":/data -p 5797:5797 archivebox/archivebox:dev
 ```
 
-On Kubernetes, mount `emptyDir` volumes at `/tmp` and `/home/archivebox`. [`PUID`/`PGID`](#docker-puid--pgid) remaps write `/etc/passwd`, so with a read-only root start the container as the UID/GID that owns `/data` instead (`--user`, `runAsUser`/`runAsGroup`).
+On Kubernetes, mount `emptyDir` volumes at `/tmp` and `/home/archivebox` and set `runAsUser`/`runAsGroup` to the collection's owner.
 
 <br/>
 

@@ -154,7 +154,9 @@ def _replaced_docker_lib_seed() -> Path | None:
     the entrypoint copies them into ``ABXPKG_LIB_DIR``. Collections from images
     that ran straight from the seed recorded its paths as ``*_BINARY``
     overrides. Those paths still exist, read-only, so they are not stale by
-    existence; they belong to the lib dir the collection no longer uses.
+    existence; they belong to the lib dir the collection no longer uses. The
+    entrypoint only copies into lib dirs inside the collection, so a lib dir
+    elsewhere keeps its pins.
     """
     seed_dir = os.environ.get("ARCHIVEBOX_LIB_SEED_DIR", "").strip()
     lib_dir = os.environ.get("ABXPKG_LIB_DIR", "").strip()
@@ -163,6 +165,8 @@ def _replaced_docker_lib_seed() -> Path | None:
     seed_path = Path(seed_dir)
     lib_path = Path(lib_dir)
     if lib_path == seed_path or seed_path in lib_path.parents:
+        return None
+    if not lib_path.is_relative_to(CONSTANTS.DATA_DIR):
         return None
     return seed_path
 
