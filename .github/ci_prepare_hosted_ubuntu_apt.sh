@@ -95,7 +95,7 @@ else
       printf 'https://%s.ubuntu.com/ubuntu/\n' "$mirror" >"$tmp/$mirror"
       "${root[@]}" install -m 0644 "$tmp/$mirror" "/etc/apt/archivebox-ci-ubuntu-$mirror.mirrors"
     done
-    for release in "$suite" "$suite-updates" "$suite-backports" "$suite-security"; do
+    for release in "$suite" "$suite-updates" "$suite-security"; do
       components=()
       for component in main restricted universe multiverse; do
         [[ "${available[$release/$component]:-}" ]] || components+=("$component")
