@@ -299,7 +299,7 @@ def test_foreground_crawl_finishes_after_transient_memory_pressure(fresh_memory_
         config={"PLUGINS": "parse_txt_urls", "CRAWL_MAX_CONCURRENT_SNAPSHOTS": 1},
         created_by_id=get_or_create_system_user_pk(),
     )
-    first, second = [Snapshot.objects.create(crawl=crawl, url=url) for url in urls]
+    first, second = (Snapshot.objects.create(crawl=crawl, url=url) for url in urls)
     for snapshot, link in zip((first, second), reversed(urls), strict=True):
         source = snapshot.output_dir / "staticfile" / "links.txt"
         source.parent.mkdir(parents=True)
@@ -338,8 +338,9 @@ def test_foreground_crawl_finishes_after_transient_memory_pressure(fresh_memory_
     assert handler.restored
     assert set(
         ArchiveResult.objects.filter(snapshot__crawl=crawl, plugin="parse_txt_urls", status="succeeded").values_list(
-            "snapshot_id", flat=True
-        )
+            "snapshot_id",
+            flat=True,
+        ),
     ) == {
         first.id,
         second.id,
