@@ -771,27 +771,37 @@ class Crawl(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelWith
             except json.JSONDecodeError:
                 yield (raw_line.rstrip(), stripped)
 
-    def count_urls_for_limit(self) -> int:
+    def count_urls_for_limit(self, *, limit: int | None = None) -> int:
         """
-        Count unique URLs already queued or snapshotted for this crawl.
+        Count unique URLs already queued or snapshotted for this crawl, up to limit.
 
         max_urls is a crawl-wide cap on snapshots, so direct URL entries and
         recursively discovered snapshots both have to consume the same budget.
         """
-        # Count IRI/URI spellings of one URL once, as dedupe treats them.
-        urls = {iri_to_uri(url) for url in self.snapshot_set.values_list("url", flat=True)}
+        if limit is not None and limit <= 0:
+            return 0
+        # Limit checks do not need to retain the rest of a large backlog once
+        # the budget is exhausted. Count IRI/URI spellings of one URL once.
+        urls: set[str] = set()
+        chunk_size = min(limit, 500) if limit is not None else 500
+        for url in self.snapshot_set.values_list("url", flat=True).iterator(chunk_size=chunk_size):
+            urls.add(iri_to_uri(url))
+            if limit is not None and len(urls) == limit:
+                return limit
         for _raw_line, raw_url in self._iter_url_lines():
             try:
                 urls.add(iri_to_uri(validate_url(str(raw_url or "").strip())))
             except ValueError:
                 continue
+            if limit is not None and len(urls) == limit:
+                return limit
         return len(urls)
 
     def remaining_url_capacity(self) -> int | None:
         max_urls = int(self._config_value(self.get_current_config(refresh=True), "CRAWL_MAX_URLS", 0) or 0)
         if max_urls <= 0:
             return None
-        return max(max_urls - self.count_urls_for_limit(), 0)
+        return max(max_urls - self.count_urls_for_limit(limit=max_urls), 0)
 
     def has_remaining_url_capacity(self) -> bool:
         remaining = self.remaining_url_capacity()
@@ -931,7 +941,7 @@ class Crawl(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelWith
         max_urls = int(self._config_value(config, "CRAWL_MAX_URLS", 0) or 0)
         if num_snapshots is None:
             num_snapshots = self.snapshot_set.count()
-        if max_urls > 0 and num_snapshots >= max_urls and self.count_urls_for_limit() >= max_urls:
+        if max_urls > 0 and num_snapshots >= max_urls and self.count_urls_for_limit(limit=max_urls) >= max_urls:
             return "crawl_max_urls"
 
         return ""

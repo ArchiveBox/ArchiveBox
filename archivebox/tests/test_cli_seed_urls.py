@@ -90,3 +90,30 @@ def test_crawl_appends_literal_url_records_without_changing_queue_capacity(admin
     assert crawl.count_urls_for_limit() == len(PRESERVED_URLS)
     assert {snapshot.url for snapshot in crawl.create_snapshots_from_urls()} == set(PRESERVED_URLS)
     assert crawl.count_urls_for_limit() == len(PRESERVED_URLS)
+
+
+def test_crawl_url_limit_counts_legacy_equivalents_and_unmaterialized_seeds(admin_user):
+    iri = "https://bücher.de/"
+    uri = "https://xn--bcher-kva.de/"
+    crawl = Crawl.objects.create(
+        urls=json.dumps({"url": iri}),
+        created_by=admin_user,
+        config={"CRAWL_MAX_URLS": 3},
+        status=Crawl.StatusChoices.PAUSED,
+    )
+    # Historical snapshots can have stored both spellings of the same URL.
+    Snapshot.objects.bulk_create(
+        [Snapshot(crawl=crawl, url=url, timestamp=f"1700000000.{index}") for index, url in enumerate((uri, iri, JS_PAGE_URLS[0]), start=1)],
+    )
+
+    assert crawl.count_urls_for_limit() == 2
+    assert crawl.remaining_url_capacity() == 1
+    assert crawl.stop_reason() == "paused"
+
+    crawl.urls += "\n" + PRESERVED_URLS[0]
+    crawl.save(update_fields=["urls"])
+
+    assert crawl.count_urls_for_limit() == 3
+    assert crawl.count_urls_for_limit(limit=1) == 1
+    assert crawl.remaining_url_capacity() == 0
+    assert crawl.stop_reason() == "crawl_max_urls"
