@@ -166,6 +166,16 @@ def test_original_domain_replay_browser_navigation(saved_site, live_server, brow
     from archivebox.machine.models import Machine
     from playwright.sync_api import sync_playwright
 
+    # The saved HTML still contains relative styles/scripts/images. Capture their
+    # actual bytes too, so clicking a saved page never waits on the live HN origin.
+    assets = Path(__file__).parent / "fixtures/original-domain-replay/assets"
+    for record in json.loads((assets / "captures.json").read_text()):
+        body = gzip.decompress((assets / record["file"]).read_bytes())
+        assert hashlib.sha256(body).hexdigest() == record["sha256"]
+        name = Path(urlsplit(record["url"]).path).name
+        for _snapshot, output, _html in saved_site:
+            output.with_name(name).write_bytes(body)
+
     port = urlsplit(live_server.url).port
     machine = Machine.current()
     machine.config = {**machine.config, "BASE_URL": f"http://archivebox.localhost:{port}", "REWRITE_ARCHIVED_LINKS": rewrite_all}
@@ -183,12 +193,26 @@ def test_original_domain_replay_browser_navigation(saved_site, live_server, brow
             ],
         )
         page = browser.new_page()
+        requests = []
+        responses = []
+        page.on("request", lambda request: requests.append(urlsplit(request.url)))
+        page.on("response", lambda response: responses.append((urlsplit(response.url), response.status)))
         response = page.goto(start, wait_until="domcontentloaded")
         assert response.status == 200
         page.get_by_role("link", name="new", exact=True).click()
         page.wait_for_url(origin + "/newest")
         assert "New Links" in page.title()
         page.screenshot(path=str(tmp_path / "original-domain-hn-newest.png"), full_page=True)
+        external = [
+            request.geturl()
+            for request in requests
+            if request.scheme in {"http", "https"} and not request.netloc.endswith(f".archivebox.localhost:{port}")
+        ]
+        assert not external
+        assert any(
+            response.netloc == urlsplit(origin).netloc and response.path.endswith("/news.css") and status == 200
+            for response, status in responses
+        )
         browser.close()
     assert all(output.read_bytes() == body for _snapshot, output, body in saved_site)
 

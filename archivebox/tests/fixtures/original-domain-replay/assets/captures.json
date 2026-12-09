@@ -1,0 +1,27 @@
+[
+  {
+    "url": "https://news.ycombinator.com/hn.js?FmJw8tvF5GVURtPJ592v",
+    "file": "hn.js.gz",
+    "sha256": "bc97efaa63fee03505e94d28f4aef65bf7beb1e3459ff204f4cbea7e99a2af68"
+  },
+  {
+    "url": "https://news.ycombinator.com/news.css?FmJw8tvF5GVURtPJ592v",
+    "file": "news.css.gz",
+    "sha256": "fa01f2b42a4054110da8eb2bee11f5c07388ffc617c6f894af19d965af731755"
+  },
+  {
+    "url": "https://news.ycombinator.com/s.gif",
+    "file": "s.gif.gz",
+    "sha256": "2dfe28cbdb83f01c940de6a88ab86200154fd772d568035ac568664e52068363"
+  },
+  {
+    "url": "https://news.ycombinator.com/triangle.svg",
+    "file": "triangle.svg.gz",
+    "sha256": "3e155f895282e786a1a3c540eba727b4f04865eccbdad5dac17b3c2e184a5bd8"
+  },
+  {
+    "url": "https://news.ycombinator.com/y18.svg",
+    "file": "y18.svg.gz",
+    "sha256": "e1b6622b6ea15f1f48dfda6e720265cd426981d2a7ae1f9d7ddeb8409897c6ff"
+  }
+]
