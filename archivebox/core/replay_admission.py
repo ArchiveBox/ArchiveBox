@@ -139,8 +139,7 @@ class ReplayAdmission:
         # Reuse the response's sample once after a quiet window, not per request.
         if rejected == 1:
             logging.getLogger("uvicorn.error").info(
-                "HTTP request rejected: pid=%d limit=%d active=%d save_active=%s "
-                "active_requests=%s request_stages=%s resources=%s",
+                "HTTP request rejected: pid=%d limit=%d active=%d save_active=%s active_requests=%s request_stages=%s resources=%s",
                 os.getpid(),
                 self.max_active,
                 self.active,
