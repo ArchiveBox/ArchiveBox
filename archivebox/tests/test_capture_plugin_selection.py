@@ -26,7 +26,14 @@ pytestmark = pytest.mark.django_db
 )
 @pytest.mark.parametrize("source", ["cli", "web", "api", "schedule"])
 def test_empty_capture_selection_inherits_configured_defaults(
-    admin_client, admin_user, api_headers, httpserver_ipv4, defaults, enabled, disabled, source
+    admin_client,
+    admin_user,
+    api_headers,
+    httpserver_ipv4,
+    defaults,
+    enabled,
+    disabled,
+    source,
 ):
     machine = Machine.current()
     machine.config = {**machine.config, "PLUGINS": defaults, f"{enabled.upper()}_ENABLED": True, f"{disabled.upper()}_ENABLED": False}
