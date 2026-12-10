@@ -12,6 +12,7 @@ _REQUESTS = {}
 _METHODS = {"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"}
 _VIEW_NAME = re.compile(r"[A-Za-z0-9_.:-]{1,120}")
 _KEY = "archivebox.request_activity"
+REPLAY_PREHEADER_DEADLINE = "archivebox.arm_replay_preheader_deadline"
 _LOCK = threading.Lock()
 _COUNTS = {(family, stage): 0 for family in _FAMILIES for stage in _STAGES}
 
@@ -164,9 +165,14 @@ class _Activity:
 
 
 def mark_request_family(request, family):
-    activity = getattr(request, "scope", {}).get(_KEY)
+    scope = getattr(request, "scope", {})
+    activity = scope.get(_KEY)
     if isinstance(activity, _Activity):
         activity.change(family=family)
+    # The path alone is not enough: a replay host can also serve a login
+    # page, redirect or API. Only the actual replay handler arms the timeout.
+    if family == "snapshot_replay" and (arm := scope.get(REPLAY_PREHEADER_DEADLINE)) is not None:
+        arm()
 
 
 def _family(scope):

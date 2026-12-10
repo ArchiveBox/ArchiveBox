@@ -459,3 +459,105 @@ def test_overload_logs_pending_replay_shape_and_age_before_headers(snapshot, ini
     finally:
         logger.removeHandler(caplog.handler)
         logger.propagate = propagates
+
+
+def test_stalled_replay_deadline_keeps_slots_and_preserves_started_ranges_and_saving(
+    snapshot, initialized_archive, admin_user, recursive_test_site
+):
+    from threading import Event, getprofile, setprofile
+
+    from archivebox.core.asgi import ArchiveBoxASGIHandler
+    from archivebox.core.views import _build_snapshot_replay_response
+
+    token = APIToken.objects.create(created_by=admin_user)
+    api = get_api_base_url()
+    url = recursive_test_site["root_url"]
+    scope = replay_scope(snapshot)
+    range_scope = {**scope, "headers": [*scope["headers"], (b"range", b"bytes=0-3")]}
+    release = Event()
+
+    async def run():
+        app = ReplayAdmission(RequestActivityObserver(ArchiveBoxASGIHandler()), max_active=5)
+        loop = asyncio.get_running_loop()
+        entered = asyncio.Queue()
+        range_input, range_output = asyncio.Queue(), asyncio.Queue()
+        range_body, release_range = asyncio.Event(), asyncio.Event()
+        disconnected_input, disconnected_timeout = asyncio.Queue(), asyncio.Event()
+        initial = {"type": "http.request", "body": b"", "more_body": False}
+
+        def hold_replay(frame, event, _arg):
+            if event == "call" and frame.f_code is _build_snapshot_replay_response.__code__:
+                loop.call_soon_threadsafe(entered.put_nowait, None)
+                assert release.wait(30)
+
+        async def send_range(message):
+            if message["type"] == "http.response.body" and message.get("body"):
+                range_body.set()
+                await release_range.wait()
+            await range_output.put(message)
+
+        async def send_disconnected(message):
+            assert message["type"] == "http.response.start" and message["status"] == 504
+            disconnected_timeout.set()
+            raise BrokenPipeError()
+
+        range_task = asyncio.create_task(app(range_scope, range_input.get, send_range))
+        await range_input.put(initial)
+        previous = getprofile()
+        stalled = []
+        disconnected_task = None
+        try:
+            start = await asyncio.wait_for(range_output.get(), 5)
+            assert start["status"] == 206
+            assert {name.lower(): value for name, value in start["headers"]}[b"content-range"] == b"bytes 0-3/17"
+            await asyncio.wait_for(range_body.wait(), 5)
+
+            setprofile(hold_replay)
+            stalled = [ApplicationCommunicator(app, {**scope, "method": method}) for method in ("GET", "HEAD")]
+            for client in stalled:
+                await client.send_input(initial)
+            disconnected_task = asyncio.create_task(app(scope, disconnected_input.get, send_disconnected))
+            await disconnected_input.put(initial)
+            for _ in range(3):
+                await asyncio.wait_for(entered.get(), 5)
+            responses = await asyncio.wait_for(asyncio.gather(*(client.output_queue.get() for client in stalled)), 18)
+            for start in responses:
+                assert start["status"] == 504
+                assert (b"cache-control", b"no-store") in start["headers"]
+            for client, has_body in zip(stalled, (True, False)):
+                body = await client.receive_output(timeout=1)
+                assert body["type"] == "http.response.body" and bool(body["body"]) == has_body
+            await stalled[1].send_input({"type": "http.disconnect"})
+            await asyncio.wait_for(disconnected_timeout.wait(), 1)
+
+            # The clients were answered but the original views still own
+            # their threads. The already started range also keeps its slot.
+            assert app.active == 4
+            assert all(not client.future.done() for client in stalled)
+            assert not disconnected_task.done() and not range_task.done()
+            assert range_output.empty()
+            assert (await exchange(app, scope))[0]["status"] == 429
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=api) as client:
+                saved = await client.post("/api/v1/cli/add", headers={"Authorization": f"Bearer {token.token}"}, json={"urls": [url]})
+                assert saved.status_code == 200, saved.text
+                receipt = saved.json()
+                assert receipt["success"] and receipt["result"]["queued_urls"] == [url]
+                assert app.active == 4
+        finally:
+            release.set()
+            release_range.set()
+            setprofile(previous)
+            tasks = [range_task, *([disconnected_task] if disconnected_task is not None else [])]
+            await asyncio.wait_for(asyncio.gather(*tasks, *(client.wait(timeout=5) for client in stalled)), 5)
+        assert app.active == 0
+        assert all(client.output_queue.empty() for client in stalled)
+        body = []
+        while not range_output.empty():
+            message = range_output.get_nowait()
+            assert message["type"] == "http.response.body"
+            body.append(message.get("body", b""))
+        assert b"".join(body) == b"real"
+        assert (await exchange(app, scope))[0]["status"] == 200
+
+    asyncio.run(run())
+    assert Crawl.objects.filter(urls=url, created_by=admin_user).exists()

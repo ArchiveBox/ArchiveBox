@@ -12,7 +12,10 @@ from html import escape
 
 from asgiref.sync import sync_to_async
 
+from archivebox.workers.request_activity import REPLAY_PREHEADER_DEADLINE
 
+
+_REPLAY_PREHEADER_TIMEOUT_SECONDS = 15.0
 _SAVE_API_ROUTES = {("POST", "/api/v1/cli/add"), ("GET", "/api/v1/personas/personas")}
 
 
@@ -254,6 +257,66 @@ class ReplayAdmission:
         if qualification is not None and not qualification.cancelled():
             qualification.exception()
 
+    async def _serve_ordinary(self, scope, receive, send):
+        route_root = scope["path"].removeprefix("/").partition("/")[0]
+        if scope["method"] not in {"GET", "HEAD"} or route_root in {"add", "admin", "api"}:
+            return await self.application(scope, receive, send)
+
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + _REPLAY_PREHEADER_TIMEOUT_SECONDS
+        timer = None
+        timeout_response = None
+        headers_started = finished = False
+
+        async def send_timeout():
+            body = b"Archive replay timed out before the response started.\n"
+            headers = [
+                (b"content-type", b"text/plain; charset=utf-8"),
+                (b"content-length", str(len(body)).encode("ascii")),
+                (b"cache-control", b"no-store"),
+            ]
+            if scope.get("http_version", "1.1").startswith("1."):
+                headers.append((b"connection", b"close"))
+            try:
+                await send({"type": "http.response.start", "status": 504, "headers": headers})
+                await send({"type": "http.response.body", "body": b"" if scope["method"] == "HEAD" else body})
+            except OSError:
+                # ASGI may report a closed client connection if it disconnects
+                # just as the storage deadline fires.
+                pass
+
+        def expire():
+            nonlocal timeout_response
+            # Django may still be inside a synchronous filesystem call. Send
+            # the timeout without cancelling or releasing the admission slot.
+            timeout_response = loop.create_task(send_timeout())
+
+        def arm():
+            nonlocal timer
+            if not headers_started and not finished and timer is None:
+                timer = loop.call_at(deadline, expire)
+
+        async def send_before_timeout(message):
+            nonlocal headers_started
+            if timeout_response is not None:
+                return
+            if message["type"] == "http.response.start":
+                headers_started = True
+                if timer is not None:
+                    timer.cancel()
+            await send(message)
+
+        try:
+            return await self.application(
+                {**scope, REPLAY_PREHEADER_DEADLINE: lambda: loop.call_soon_threadsafe(arm)}, receive, send_before_timeout
+            )
+        finally:
+            finished = True
+            if timer is not None:
+                timer.cancel()
+            if timeout_response is not None:
+                await timeout_response
+
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http":
             return await self.application(scope, receive, send)
@@ -268,7 +331,7 @@ class ReplayAdmission:
         if ordinary_limit is None or (self.active - self.save_active < ordinary_limit and self.active < self.max_active):
             self.active += 1
             try:
-                return await self.application(scope, receive, send)
+                return await self._serve_ordinary(scope, receive, send)
             finally:
                 self.active -= 1
 
