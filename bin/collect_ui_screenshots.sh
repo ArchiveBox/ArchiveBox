@@ -127,11 +127,13 @@ PYSTOP
                     UI_SCREENSHOT_GENERATOR="$REPO_DIR/bin/screenshot_gallery_helpers.py" \
                     UI_SCREENSHOT_CHROME_DIAGNOSTICS="$diagnostics_dir/chrome-lifecycle.json" \
                     UI_SCREENSHOT_NAVIGATION_DIAGNOSTICS="$diagnostics_dir/navigation.json" \
+                    UI_SCREENSHOT_RESPONSES_DIAGNOSTICS="$diagnostics_dir/responses-lifecycle.json" \
+                    UI_SCREENSHOT_REFERENCE_SNAPSHOT_ID="${SNAPSHOT_ID:-}" \
                     UI_SCREENSHOT_DATA_DIR="$DATA_DIR" \
                         uv run --no-cache --project "$REPO_DIR" archivebox manage shell --no-imports -c \
-                        'import os, runpy; from pathlib import Path; generator = runpy.run_path(os.environ["UI_SCREENSHOT_GENERATOR"]); generator["write_navigation_diagnostics"](Path(os.environ["UI_SCREENSHOT_DATA_DIR"]), Path(os.environ["UI_SCREENSHOT_NAVIGATION_DIAGNOSTICS"])); generator["write_chrome_lifecycle_diagnostics"](Path(os.environ["UI_SCREENSHOT_CHROME_DIAGNOSTICS"]))'
+                        'import os, runpy; from pathlib import Path; generator = runpy.run_path(os.environ["UI_SCREENSHOT_GENERATOR"]); generator["write_navigation_diagnostics"](Path(os.environ["UI_SCREENSHOT_DATA_DIR"]), Path(os.environ["UI_SCREENSHOT_NAVIGATION_DIAGNOSTICS"])); generator["write_chrome_lifecycle_diagnostics"](Path(os.environ["UI_SCREENSHOT_CHROME_DIAGNOSTICS"])); generator["write_responses_diagnostics"](os.environ["UI_SCREENSHOT_REFERENCE_SNAPSHOT_ID"], Path(os.environ["UI_SCREENSHOT_RESPONSES_DIAGNOSTICS"]))'
                 ) >/dev/null 2>&1; then
-                    echo '[!] Could not retain Chrome lifecycle/navigation diagnostics' >&2
+                    echo '[!] Could not retain screenshot lifecycle diagnostics' >&2
                 fi
             fi
             for diagnostic_log in \

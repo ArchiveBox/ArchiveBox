@@ -1002,6 +1002,73 @@ def write_chrome_lifecycle_diagnostics(output_path: Path) -> None:
         output.write("\n")
 
 
+def write_responses_diagnostics(snapshot_id: str, output_path: Path) -> None:
+    """Retain the selected reference's hook exit and shutdown markers, not raw stderr."""
+    from django.db.models.functions import Right
+
+    from archivebox.core.models import ArchiveResult, Snapshot
+    from archivebox.machine.models import Process
+
+    if not snapshot_id:
+        return
+    snapshot = Snapshot.objects.filter(pk=uuid.UUID(snapshot_id)).first()
+    if snapshot is None:
+        return
+
+    stderr_limit = 65536
+    # A killed hook may not have published a terminal ArchiveResult at all.
+    # Read the Process separately from the results, in this exact output dir.
+    processes = (
+        Process.objects.filter(process_type=Process.TypeChoices.HOOK, worker_type="", pwd=str(snapshot.output_dir / "responses"))
+        .order_by("-started_at")
+        .annotate(stderr_tail=Right("stderr", stderr_limit))
+        .values_list("pk", "exit_code", "started_at", "ended_at", "stderr_tail")[:8]
+    )
+    results = list(
+        snapshot.archiveresult_set.filter(plugin="responses").order_by("-start_ts").values_list("process_id", "status", "output_size")[:8],
+    )
+    data = []
+    for process_id, exit_code, started, ended, stderr in processes:
+        progress = re.findall(r"^([0-9]{1,9}) responses? captured$", stderr, re.M)
+        writes = re.findall(r"^Response writes finished after ([0-9]{1,9})ms$", stderr, re.M)
+        closed = re.findall(r"^Original response capture closed after ([0-9]{1,9})ms$", stderr, re.M)
+        data.append(
+            {
+                "process_id": str(process_id),
+                "exit_code": exit_code,
+                "duration_ms": round((ended - started).total_seconds() * 1000) if ended and started else None,
+                "stderr_tail_full": len(stderr) == stderr_limit,
+                "responses_captured": int(progress[-1]) if progress else None,
+                "shutdown_received": bool(re.search(r"^Received [A-Z]+, finishing response capture\.\.\.$", stderr, re.M)),
+                "response_writes_ms": int(writes[-1]) if writes else None,
+                "original_response_capture_close_ms": int(closed[-1]) if closed else None,
+                "event_flush_failed": "ERROR: Response event flush failed:" in stderr,
+                "response_save_failed": "ERROR: Cannot save response:" in stderr,
+                "alias_save_failed": "ERROR: Cannot save response alias:" in stderr,
+                "original_response_capture_close_failed": "ERROR: Cannot close response capture:" in stderr,
+            },
+        )
+    with output_path.open("w", encoding="utf-8") as output:
+        os.fchmod(output.fileno(), 0o600)
+        json.dump(
+            {
+                "snapshot_id": str(snapshot.pk),
+                "results": [
+                    {
+                        "process_id": str(process_id) if process_id else None,
+                        "status": status if status in ArchiveResult.StatusChoices.values else "unknown",
+                        "output_size": output_size,
+                    }
+                    for process_id, status, output_size in results
+                ],
+                "processes": data,
+            },
+            output,
+            indent=2,
+        )
+        output.write("\n")
+
+
 def write_navigation_diagnostics(data_dir: Path, output_path: Path) -> None:
     """Retain numeric navigation evidence and cooldown headers, never URLs or credentials."""
     archive_dir = (data_dir / "archive").resolve()
