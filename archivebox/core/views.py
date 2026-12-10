@@ -89,6 +89,7 @@ from archivebox.core.routes_util import (
     host_matches,
     is_snapshot_subdomain,
 )
+from archivebox.core.replay_timing import mark_replay_phase, measure_replay_phase
 from archivebox.crawls.models import Crawl
 from archivebox.misc.paginators import AcceleratedPaginator, snapshot_page
 from archivebox.misc.serve_static import (
@@ -474,11 +475,12 @@ class SnapshotView(View):
             patch_cache_control(response, private=True, no_store=True)
             return response
         request.archivebox_cache_policy = "public" if snapshot.permissions == PERMISSIONS_PUBLIC else "private"
-        response = render(
-            template_name="core/snapshot.html",
-            request=request,
-            context=snapshot.get_html_details_context(request=request),
-        )
+        with measure_replay_phase(request, "render"):
+            response = render(
+                template_name="core/snapshot.html",
+                request=request,
+                context=snapshot.get_html_details_context(request=request),
+            )
         return add_memento_headers(request, snapshot, response)
 
     def get(self, request, path):
@@ -731,6 +733,7 @@ class SnapshotPathView(View):
 
         if date and domain and domain == date:
             raise Http404
+        mark_replay_phase(request, "replay_route")
 
         requested_url = url
         if not requested_url and domain and domain.startswith(("http://", "https://")):
@@ -841,6 +844,7 @@ class SnapshotPathView(View):
                 target = f"{target}?{query}"
             return add_memento_headers(request, snapshot, redirect(target))
 
+        mark_replay_phase(request, "replay_entry")
         if request.GET.get("files"):
             target_path = _files_index_target(snapshot, archivefile)
             response = serve_static_with_byterange_support(
@@ -1019,7 +1023,8 @@ def _plugin_full_preview_response(
     # Preview templates can read saved artifacts before the static-file view.
     # Apply the same boundary here so a rendered preview cannot bypass the
     # containment check that protects raw and ranged file responses.
-    _resolve_archive_path(snapshot.output_dir, rel_path)
+    with measure_replay_phase(request, "output_lookup"):
+        _resolve_archive_path(snapshot.output_dir, rel_path)
 
     raw_query = request.GET.copy()
     raw_query.pop("preview", None)
@@ -1030,14 +1035,15 @@ def _plugin_full_preview_response(
 
     from archivebox.core.templatetags.core_tags import render_plugin_full_document
 
-    rendered = render_plugin_full_document(
-        snapshot,
-        rel_path,
-        result,
-        output_url=output_url,
-        snapshot_details_url=build_snapshot_detail_url(snapshot.archive_path_from_db, request=request),
-        context={"request": request},
-    )
+    with measure_replay_phase(request, "render"):
+        rendered = render_plugin_full_document(
+            snapshot,
+            rel_path,
+            result,
+            output_url=output_url,
+            snapshot_details_url=build_snapshot_detail_url(snapshot.archive_path_from_db, request=request),
+            context={"request": request},
+        )
     if request.GET.get("titlebar") == "0":
         from archivebox.core.templatetags.core_tags import CARD_OVERFLOW_STYLE
 
@@ -1422,8 +1428,6 @@ def _serve_snapshot_replay(request: HttpRequest, snapshot: Snapshot, path: str =
     from archivebox.workers.request_activity import mark_request_family
 
     mark_request_family(request, "snapshot_replay")
-    from archivebox.core.replay_timing import mark_replay_phase
-
     mark_replay_phase(request, "replay_entry")
     started, cpu_started = time.perf_counter(), time.thread_time()
     response = _build_snapshot_replay_response(request, snapshot, path)
@@ -1585,6 +1589,8 @@ class SnapshotHostView(View):
     """Serve snapshot directory contents on <snapshot-subdomain>.<listen_host>/<path>."""
 
     def get(self, request, snapshot_id: str, path: str = ""):
+        if path not in {"_auth", "progress.json"}:
+            mark_replay_phase(request, "replay_route")
         request_config = get_request_config(request)
         snapshot = _find_snapshot_by_ref(snapshot_id, request=request)
 
@@ -1609,6 +1615,8 @@ class SnapshotReplayView(View):
     """Serve snapshot directory contents on a one-domain replay path."""
 
     def get(self, request, snapshot_id: str, path: str = ""):
+        if path not in {"_auth", "progress.json"}:
+            mark_replay_phase(request, "replay_route")
         snapshot = _find_snapshot_by_ref(snapshot_id, request=request)
         if not snapshot:
             raise Http404

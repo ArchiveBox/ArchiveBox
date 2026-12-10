@@ -415,6 +415,146 @@ print(json.dumps(ids))
     assert all(span.end_time_unix_nano > span.start_time_unix_nano for span in server_spans)
 
 
+def test_sentry_replay_phases_annotate_the_existing_http_span(initialized_archive, httpserver, recursive_test_site):
+    httpserver.expect_request("/api/1/envelope/", method="POST").respond_with_json({})
+    httpserver.expect_request("/api/1/integration/otlp/v1/traces/", method="POST").respond_with_data(
+        b"",
+        content_type="application/x-protobuf",
+    )
+    run_archivebox_cmd(["install", "sentry"], cwd=initialized_archive, env={"SENTRY_ENABLED": "false"}, timeout=120, check=True)
+    result = run_archivebox_cmd(
+        [
+            "manage",
+            "shell",
+            "-c",
+            """
+import asyncio, json, os, threading, time
+from asgiref.testing import ApplicationCommunicator
+from django.contrib.auth import get_user_model
+from django.http.response import HttpResponseBase
+from opentelemetry.trace import get_current_span
+
+from archivebox.core.asgi import application
+from archivebox.core.models import Snapshot
+from archivebox.core.views import SnapshotReplayView
+from archivebox.crawls.models import Crawl
+from archivebox.misc.serve_static import _open_archive_path, _render_directory_index, _resolve_contained_path
+
+url = os.environ['REPLAY_TEST_CAPTURE_URL']
+user = get_user_model().objects.create_user(username='sentry-replay')
+crawl = Crawl.objects.create(urls=url, created_by=user)
+snapshot = Snapshot.objects.create(url=url, crawl=crawl, config={'PERMISSIONS': 'public'})
+path = snapshot.output_dir / 'files' / 'captured.txt'
+path.parent.mkdir(parents=True, exist_ok=True)
+path.write_text('captured response bytes')
+
+span_ids = {}
+body = {'type': 'http.request', 'body': b'', 'more_body': False}
+scope = {
+    'type': 'http', 'asgi': {'version': '3.0'}, 'http_version': '1.1',
+    'method': 'GET', 'scheme': 'http', 'server': ('127.0.0.1', 80), 'client': ('127.0.0.1', 12345),
+}
+cleanup_recording = []
+
+async def exchange(case):
+    pathname = f'/snapshot/{snapshot.id}/files/' + ('' if case == 'directory' else 'captured.txt')
+    headers = [(b'host', b'localhost')]
+    if case == 'lookup':
+        headers.append((b'range', b'bytes=0-7'))
+    query = b'files=1' if case == 'directory' else b'raw=1'
+    client = ApplicationCommunicator(application, {
+        **scope, 'path': pathname, 'raw_path': pathname.encode(),
+        'query_string': query + b'&diagnostic-marker=do-not-export', 'headers': headers,
+    })
+    delayed = False
+
+    def observe_real_phase(frame, event, arg):
+        nonlocal delayed
+        if event == 'call' and frame.f_code is SnapshotReplayView.get.__code__:
+            span = get_current_span()
+            assert span.is_recording(), case
+            span_ids[case] = f'{span.get_span_context().span_id:016x}'
+        if delayed:
+            return
+        lookup = (case == 'lookup' and event == 'call' and frame.f_code is _resolve_contained_path.__code__
+                  and frame.f_back.f_code is _open_archive_path.__wrapped__.__code__)
+        directory = case == 'directory' and event == 'c_call' and frame.f_code is _render_directory_index.__code__ and arg is os.scandir
+        cleanup = case == 'cleanup' and event == 'call' and frame.f_code is HttpResponseBase.close.__code__
+        if lookup or directory or cleanup:
+            delayed = True
+            if cleanup:
+                span = get_current_span()
+                cleanup_recording.append((f'{span.get_span_context().span_id:016x}', span.is_recording()))
+            time.sleep(1.05)
+
+    previous = threading.getprofile()
+    threading.setprofile(observe_real_phase)
+    elapsed = time.perf_counter()
+    try:
+        await client.send_input(body)
+        headers_message = await client.receive_output(timeout=5)
+        pieces = []
+        while True:
+            frame = await client.receive_output(timeout=5)
+            pieces.append(frame.get('body', b''))
+            if not frame.get('more_body', False):
+                break
+        await client.wait(timeout=5)
+    finally:
+        threading.setprofile(previous)
+    if case != 'fast':
+        assert delayed and time.perf_counter() - elapsed >= 1, case
+    assert headers_message['status'] == (206 if case == 'lookup' else 200), (case, headers_message)
+    payload = b''.join(pieces)
+    assert (b'captured.txt' if case == 'directory' else b'captured') in payload
+
+for case in ('fast', 'lookup', 'directory', 'cleanup'):
+    asyncio.run(exchange(case))
+assert cleanup_recording == [(span_ids['cleanup'], False)], cleanup_recording
+print(json.dumps(span_ids))
+""",
+        ],
+        cwd=initialized_archive,
+        env={
+            "SENTRY_ENABLED": "true",
+            "SENTRY_DSN": httpserver.url_for("/1").replace("http://", "http://public@"),
+            "SENTRY_TRACES_SAMPLE_RATE": "1",
+            "REPLAY_TEST_CAPTURE_URL": recursive_test_site["root_url"],
+        },
+        check=False,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    expected = json.loads(result.stdout.splitlines()[-1])
+    spans = []
+    for request, response in httpserver.log:
+        assert response.status_code == 200
+        if request.path.endswith("/otlp/v1/traces/"):
+            data = gzip.decompress(request.data) if request.headers.get("Content-Encoding") == "gzip" else request.data
+            for resource in ExportTraceServiceRequest.FromString(data).resource_spans:
+                for scope in resource.scope_spans:
+                    for span in scope.spans:
+                        spans.append((scope.scope.name, span))
+    prefix = "archivebox.replay."
+    recorded = {}
+    for case, span_id in expected.items():
+        [server_span] = [span for name, span in spans if span.span_id.hex() == span_id and name == "opentelemetry.instrumentation.asgi"]
+        trace = [(name, span) for name, span in spans if span.trace_id == server_span.trace_id]
+        assert server_span.kind == 2
+        assert sum(name == "opentelemetry.instrumentation.asgi" for name, _ in trace) == 1
+        assert all(name in {"opentelemetry.instrumentation.asgi", "opentelemetry.instrumentation.sqlite3"} for name, _ in trace)
+        attributes = {attr.key.removeprefix(prefix): attr.value for attr in server_span.attributes if attr.key.startswith(prefix)}
+        assert all(attr.WhichOneof("value") == "int_value" for attr in attributes.values())
+        recorded[case] = {phase: attr.int_value for phase, attr in attributes.items()}
+        if server_span.end_time_unix_nano - server_span.start_time_unix_nano < 1_000_000_000:
+            assert not attributes
+    assert all("finished_ms" not in phases for phases in recorded.values())
+    for case, phase in (("lookup", "output_lookup_duration_ms"), ("directory", "directory_scan_duration_ms")):
+        attrs = recorded[case]
+        assert attrs[phase] >= 1000
+        assert attrs["timezone_entry_ms"] <= attrs["replay_route_ms"] <= attrs["replay_entry_ms"] < attrs["headers_ready_ms"]
+        assert attrs["headers_ready_ms"] <= attrs["headers_sent_ms"] <= attrs["body_ready_ms"] <= attrs["final_body_ready_ms"]
+
+
 def test_sentry_sends_logging_and_django_errors(initialized_archive, httpserver, free_tcp_port, recursive_test_site, browser_runtime):
     httpserver.expect_request("/api/1/envelope/", method="POST").respond_with_json({}, headers={"Access-Control-Allow-Origin": "*"})
     httpserver.expect_request("/api/1/integration/otlp/v1/traces/", method="POST").respond_with_data(

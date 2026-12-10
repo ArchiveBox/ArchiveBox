@@ -34,6 +34,7 @@ from markdown import markdown
 
 from archivebox.config.common import get_config
 from archivebox.core.context_processors import get_static_cache_key
+from archivebox.core.replay_timing import measure_replay_phase
 from archivebox.misc.logging_util import printable_filesize
 from abx_plugins.plugins.base.html import Resources
 from abx_plugins.plugins.base.django import RangedFileReader, _is_asgi_request, _stream_ranged_file_async
@@ -199,7 +200,7 @@ def _casefold_archive_path(root: Path, rel_path: str) -> tuple[Path, str]:
 
 
 @contextmanager
-def _open_archive_path(document_root: str | Path, rel_path: str, *, case_sensitive: bool = False):
+def _open_archive_path(document_root: str | Path, rel_path: str, *, case_sensitive: bool = False, request=None):
     """Pin one output and validate its actual target before reading any bytes."""
     root = Path(os.path.abspath(document_root))
     rel_path = posixpath.normpath(rel_path).lstrip("/") if rel_path else ""
@@ -207,40 +208,41 @@ def _open_archive_path(document_root: str | Path, rel_path: str, *, case_sensiti
     if any(part.casefold() == ".persona" for part in Path(rel_path).parts):
         raise Http404("Browser runtime files are not archive outputs")
     with ExitStack() as handles:
-        if hasattr(os, "O_PATH"):
-            try:
-                fd = os.open(fullpath, os.O_PATH | os.O_CLOEXEC)
-            except (FileNotFoundError, NotADirectoryError):
-                if case_sensitive:
-                    raise
-                fullpath, rel_path = _casefold_archive_path(root, rel_path)
-                fd = os.open(fullpath, os.O_PATH | os.O_CLOEXEC)
-            handles.callback(os.close, fd)
-            pinned = Path(f"/proc/self/fd/{fd}")
-            resolved = Path(os.readlink(pinned))
-            if not rel_path:
-                root = resolved
-            elif not resolved.is_relative_to(root):
-                # Resolve a legacy root alias only when the opened inode differs
-                # from its lexical path. Ordinary roots need no separate lookup.
-                root = _resolve_existing_path(root) or root.resolve(strict=True)
-            fullpath = _resolve_contained_path(root, fullpath, resolved=resolved)
-            info = os.fstat(fd)
-        else:
-            root = root.resolve(strict=True)
-            fullpath = Path(safe_join(root, rel_path))
-            try:
-                fullpath = _resolve_contained_path(root, fullpath)
-                info = fullpath.stat()
-            except (FileNotFoundError, NotADirectoryError):
-                if case_sensitive:
-                    raise
-                fullpath, rel_path = _casefold_archive_path(root, rel_path)
-                fullpath = _resolve_contained_path(root, fullpath)
-                info = fullpath.stat()
-            pinned = fullpath
-        if not (stat.S_ISREG(info.st_mode) or stat.S_ISDIR(info.st_mode)):
-            raise Http404("Archive output is not a file or directory")
+        with measure_replay_phase(request, "output_lookup"):
+            if hasattr(os, "O_PATH"):
+                try:
+                    fd = os.open(fullpath, os.O_PATH | os.O_CLOEXEC)
+                except (FileNotFoundError, NotADirectoryError):
+                    if case_sensitive:
+                        raise
+                    fullpath, rel_path = _casefold_archive_path(root, rel_path)
+                    fd = os.open(fullpath, os.O_PATH | os.O_CLOEXEC)
+                handles.callback(os.close, fd)
+                pinned = Path(f"/proc/self/fd/{fd}")
+                resolved = Path(os.readlink(pinned))
+                if not rel_path:
+                    root = resolved
+                elif not resolved.is_relative_to(root):
+                    # Resolve a legacy root alias only when the opened inode differs
+                    # from its lexical path. Ordinary roots need no separate lookup.
+                    root = _resolve_existing_path(root) or root.resolve(strict=True)
+                fullpath = _resolve_contained_path(root, fullpath, resolved=resolved)
+                info = os.fstat(fd)
+            else:
+                root = root.resolve(strict=True)
+                fullpath = Path(safe_join(root, rel_path))
+                try:
+                    fullpath = _resolve_contained_path(root, fullpath)
+                    info = fullpath.stat()
+                except (FileNotFoundError, NotADirectoryError):
+                    if case_sensitive:
+                        raise
+                    fullpath, rel_path = _casefold_archive_path(root, rel_path)
+                    fullpath = _resolve_contained_path(root, fullpath)
+                    info = fullpath.stat()
+                pinned = fullpath
+            if not (stat.S_ISREG(info.st_mode) or stat.S_ISDIR(info.st_mode)):
+                raise Http404("Archive output is not a file or directory")
         # procfs opens this checked inode even if the capture concurrently replaces
         # its filename. Keep the descriptor alive until the response owns a reader.
         yield fullpath, rel_path, root, pinned, info
@@ -540,20 +542,21 @@ def _render_directory_index(
     visible_entries = []
     # Resolve the containing directory once. Re-resolving every ordinary
     # entry repeats all ancestor lstat calls against remote/FUSE storage.
-    if fullpath != document_root:
-        fullpath = _resolve_contained_path(document_root, fullpath)
-    with os.scandir(fullpath) as directory:
-        for entry in directory:
-            if entry.name.startswith("."):
-                continue
-            try:
-                stat_result = entry.stat(follow_symlinks=False)
-                if stat.S_ISLNK(stat_result.st_mode):
-                    resolved = _resolve_contained_path(document_root, Path(entry.path))
-                    stat_result = resolved.stat()
-            except (Http404, OSError):
-                continue
-            visible_entries.append((Path(entry.path), stat_result))
+    with measure_replay_phase(request, "directory_scan"):
+        if fullpath != document_root:
+            fullpath = _resolve_contained_path(document_root, fullpath)
+        with os.scandir(fullpath) as directory:
+            for entry in directory:
+                if entry.name.startswith("."):
+                    continue
+                try:
+                    stat_result = entry.stat(follow_symlinks=False)
+                    if stat.S_ISLNK(stat_result.st_mode):
+                        resolved = _resolve_contained_path(document_root, Path(entry.path))
+                        stat_result = resolved.stat()
+                except (Http404, OSError):
+                    continue
+                visible_entries.append((Path(entry.path), stat_result))
     visible_entries.sort(key=lambda item: (not stat.S_ISDIR(item[1].st_mode), item[0].name.lower()))
     directory_sizes: dict[str, int] = {}
     snapshot = request.__dict__.get("archivebox_snapshot") if request is not None and request.GET.get("files") else None
@@ -648,7 +651,8 @@ def _render_directory_index(
         "authenticated": getattr(getattr(request, "user", None), "is_authenticated", False),
         "STATIC_CACHE_KEY": static_cache_key,
     }
-    return HttpResponse(template.render(context))
+    with measure_replay_phase(request, "render"):
+        return HttpResponse(template.render(context))
 
 
 # Ensure common web types are mapped consistently across platforms.
@@ -1159,30 +1163,37 @@ def serve_static_with_byterange_support(
         if source is None:
             # Delay payload I/O until the representation actually needs bytes:
             # HEAD, 304, and viewer wrappers only need the pinned metadata.
-            source = pinned.open("rb")
+            with measure_replay_phase(request, "source_open"):
+                source = pinned.open("rb")
         source.seek(0)
         return source
 
     try:
-        with _open_archive_path(document_root, path, case_sensitive=bool(request.__dict__.get("archivebox_crawler_raw"))) as (
+        with _open_archive_path(
+            document_root,
+            path,
+            case_sensitive=bool(request.__dict__.get("archivebox_crawler_raw")),
+            request=request,
+        ) as (
             fullpath,
             path,
             root,
             pinned,
             statobj,
         ):
-            response = _serve_static_response(
-                request,
-                path,
-                document_root,
-                show_indexes,
-                is_archive_replay,
-                check_modified_since,
-                fullpath=fullpath,
-                canonical_root=root,
-                statobj=statobj,
-                open_source=open_source,
-            )
+            with measure_replay_phase(request, "prepare_output"):
+                response = _serve_static_response(
+                    request,
+                    path,
+                    document_root,
+                    show_indexes,
+                    is_archive_replay,
+                    check_modified_since,
+                    fullpath=fullpath,
+                    canonical_root=root,
+                    statobj=statobj,
+                    open_source=open_source,
+                )
             return response
     except (FileNotFoundError, NotADirectoryError, PermissionError) as error:
         raise Http404("Archive output is unavailable") from error

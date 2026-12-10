@@ -1,32 +1,100 @@
-"""Opt-in, rate-limited replay phase measurements without request identifiers."""
+"""Replay phase measurements without request identifiers."""
 
 import asyncio
 import json
 import logging
+import sys
 import threading
+from contextlib import contextmanager
 from time import perf_counter
 
 from django.conf import settings
 
 _SCOPE_KEY = "archivebox.replay_timing"
+REPLAY_PREHEADER_TIMEOUT_AT = "archivebox.replay_preheader_timeout_at"
 logger = logging.getLogger(__name__)
 
 
 def mark_replay_phase(request, phase):
-    phases = getattr(request, "scope", {}).get(_SCOPE_KEY)
-    if phases is not None:
-        phases.setdefault(phase, perf_counter())
+    timing = getattr(request, "scope", {}).get(_SCOPE_KEY)
+    if timing is not None:
+        timing[0].setdefault(phase, perf_counter())
+
+
+@contextmanager
+def measure_replay_phase(request, phase):
+    timing = getattr(request, "scope", {}).get(_SCOPE_KEY)
+    if timing is None:
+        yield
+        return
+    durations = timing[1]
+    started = perf_counter()
+    try:
+        yield
+    finally:
+        durations[phase] = durations.get(phase, 0.0) + perf_counter() - started
+
+
+def _active_http_span():
+    # The optional monitoring plugin owns SDK import, sampling, and span
+    # creation. The host only annotates an HTTP span that's already active.
+    if (trace := sys.modules.get("opentelemetry.trace")) is not None:
+        span = trace.get_current_span()
+        if span.is_recording():
+            attributes = getattr(span, "attributes", None) or {}
+            if "http.method" in attributes or "http.request.method" in attributes:
+                return span
+
+
+def _attach_slow_phases(span, phases, durations, observed_at, timeout_at, final_body):
+    if span is None or not span.is_recording() or "replay_route" not in phases:
+        return
+    ingress = phases["ingress"]
+    if observed_at - ingress < 1.0:
+        return
+
+    def milliseconds(seconds):
+        return min(86_400_000, max(0, round(seconds * 1000)))
+
+    attributes = {
+        f"archivebox.replay.{phase}_ms": milliseconds(phases[phase] - ingress)
+        for phase in (
+            "timezone_entry",
+            "replay_route",
+            "replay_entry",
+            "replay_built",
+            "headers_ready",
+            "headers_sent",
+            "body_ready",
+            "body_sent",
+        )
+        if phase in phases
+    }
+    attributes.update(
+        {
+            f"archivebox.replay.{phase}_duration_ms": milliseconds(durations[phase])
+            for phase in ("output_lookup", "source_open", "prepare_output", "directory_scan", "render")
+            if phase in durations
+        },
+    )
+    if timeout_at is not None:
+        attributes["archivebox.replay.preheader_timeout_ms"] = milliseconds(timeout_at - ingress)
+        attributes["archivebox.replay.after_timeout_observed_ms"] = milliseconds(observed_at - timeout_at)
+    elif final_body:
+        attributes["archivebox.replay.final_body_ready_ms"] = milliseconds(observed_at - ingress)
+    span.set_attributes(attributes)
 
 
 class ReplayPhaseObserver:
     """Observe the real ASGI exchange; never consume, buffer or alter messages.
 
-    At most one slow record per minute per worker. The switch is server-side,
-    not a request header, and has no effect on response headers or caching.
+    Attach slow phases only to an existing sampled HTTP span. When local
+    timing is enabled, log at most one slow record per minute per worker.
     Offsets begin at ASGI entry, not socket acceptance. timezone_entry marks
     the existing sync middleware boundary, after Security/Health middleware;
     replay_entry follows URL/host resolution and authorization. Body offsets
-    separate response preparation, ASGI send backpressure, and cleanup.
+    separate response preparation and ASGI send backpressure; only the local
+    observer can measure cleanup after the tracing middleware ends its span.
     """
 
     def __init__(self, application):
@@ -35,14 +103,22 @@ class ReplayPhaseObserver:
         self.report_lock = threading.Lock()
 
     async def __call__(self, scope, receive, send):
-        if not settings.REPLAY_PHASE_TIMING or scope["type"] != "http" or scope.get("method") not in {"GET", "HEAD"}:
+        local = settings.REPLAY_PHASE_TIMING
+        if scope["type"] != "http" or scope.get("method") not in {"GET", "HEAD"}:
+            return await self.application(scope, receive, send)
+        if not local and "opentelemetry.trace" not in sys.modules:
             return await self.application(scope, receive, send)
         host = next((value for name, value in scope.get("headers", ()) if name == b"host"), b"")
-        family = "snapshot" if scope.get("path", "").startswith("/web/") else "replay" if host.startswith(b"snap-") else None
-        if family is None:
+        path = scope.get("path", "")
+        family = "snapshot" if path.startswith("/web/") else "replay" if host.startswith(b"snap-") else None
+        span = _active_http_span() if family is not None or path.startswith("/snapshot/") else None
+        local = local and family is not None
+        if not local and span is None:
             return await self.application(scope, receive, send)
         phases = {"ingress": perf_counter()}
-        scope = {**scope, _SCOPE_KEY: phases}
+        durations = {}
+        scope = {**scope, _SCOPE_KEY: (phases, durations)}
+        timeout = scope.get(REPLAY_PREHEADER_TIMEOUT_AT)
         status = None
         outcome = "complete"
         response_complete = False
@@ -53,6 +129,15 @@ class ReplayPhaseObserver:
         async def observed_send(message):
             nonlocal status, response_complete, last_body_send, longest_body_gap, longest_body_send
             kind = message["type"]
+            final_body = kind == "http.response.body" and not message.get("more_body", False)
+            timeout_at = timeout() if timeout is not None else None
+            if timeout_at is not None:
+                # Admission sent outside this observer and drops Django's late
+                # messages. Don't record them as another client response.
+                if final_body:
+                    _attach_slow_phases(span, phases, durations, perf_counter(), timeout_at, final_body=True)
+                await send(message)
+                return
             first_body = kind == "http.response.body" and bool(message.get("body")) and "body_ready" not in phases
             if kind == "http.response.start":
                 status = message["status"]
@@ -67,13 +152,17 @@ class ReplayPhaseObserver:
                 phases["body_ready"] = ready
             if last_body_send is not None:
                 longest_body_gap = max(longest_body_gap, ready - last_body_send)
+            if final_body:
+                # OTel's ASGI instrumentation ends the span after this send,
+                # before Django completes its final cleanup.
+                _attach_slow_phases(span, phases, durations, ready, None, final_body=True)
             await send(message)
             sent = perf_counter()
             if first_body:
                 phases["body_sent"] = sent
             longest_body_send = max(longest_body_send, sent - ready)
             last_body_send = sent
-            if not message.get("more_body", False):
+            if final_body:
                 response_complete = True
                 phases["response_sent"] = sent
 
@@ -88,9 +177,15 @@ class ReplayPhaseObserver:
         finally:
             finished = perf_counter()
             phases["finished"] = finished
+            timeout_at = timeout() if timeout is not None else None
+            _attach_slow_phases(span, phases, durations, finished, timeout_at, final_body=False)
+            if timeout_at is not None:
+                status = 504
+                phases["preheader_timeout"] = timeout_at
+                outcome = "timed_out"
             if outcome == "complete" and not response_complete:
                 outcome = "incomplete" if "headers_sent" in phases else "no_response"
-            if finished - phases["ingress"] >= 1.0:
+            if local and finished - phases["ingress"] >= 1.0:
                 with self.report_lock:
                     report = finished - self.last_report >= 60.0
                     if report:

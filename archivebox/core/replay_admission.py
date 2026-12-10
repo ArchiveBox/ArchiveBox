@@ -12,6 +12,7 @@ from html import escape
 
 from asgiref.sync import sync_to_async
 
+from archivebox.core.replay_timing import REPLAY_PREHEADER_TIMEOUT_AT
 from archivebox.workers.request_activity import REPLAY_PREHEADER_DEADLINE
 
 
@@ -266,6 +267,7 @@ class ReplayAdmission:
         deadline = loop.time() + _REPLAY_PREHEADER_TIMEOUT_SECONDS
         timer = None
         timeout_response = None
+        timeout_at = None
         headers_started = finished = False
 
         async def send_timeout():
@@ -286,9 +288,10 @@ class ReplayAdmission:
                 pass
 
         def expire():
-            nonlocal timeout_response
+            nonlocal timeout_response, timeout_at
             # Django may still be inside a synchronous filesystem call. Send
             # the timeout without cancelling or releasing the admission slot.
+            timeout_at = time.perf_counter()
             timeout_response = loop.create_task(send_timeout())
 
         def arm():
@@ -308,7 +311,11 @@ class ReplayAdmission:
 
         try:
             return await self.application(
-                {**scope, REPLAY_PREHEADER_DEADLINE: lambda: loop.call_soon_threadsafe(arm)},
+                {
+                    **scope,
+                    REPLAY_PREHEADER_DEADLINE: lambda: loop.call_soon_threadsafe(arm),
+                    REPLAY_PREHEADER_TIMEOUT_AT: lambda: timeout_at,
+                },
                 receive,
                 send_before_timeout,
             )
