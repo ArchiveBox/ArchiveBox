@@ -1802,7 +1802,10 @@ def serve_static(request, path, version=None, **kwargs):
     """
 
     normalized_path = posixpath.normpath(path).lstrip("/")
-    absolute_path = finders.find(normalized_path)
+    from archivebox.core.staticfiles import _VALIDATED_STATIC_SOURCE
+
+    qualified = getattr(request, "scope", {}).get(_VALIDATED_STATIC_SOURCE)
+    absolute_path = qualified[1] if qualified and qualified[0] == normalized_path else finders.find(normalized_path)
     if not absolute_path:
         if path.endswith("/") or path == "":
             raise Http404("Directory indexes are not allowed here.")

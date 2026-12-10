@@ -1,4 +1,5 @@
 import asyncio
+import gzip
 import json
 import logging
 import sys
@@ -101,17 +102,26 @@ def test_cached_public_assets_remain_available_during_slow_replay(snapshot):
             assert head[0]["status"] == 200
             assert not b"".join(message.get("body", b"") for message in head)
             assert app.active == 1
-            # Archive bytes and query/representation variants still follow
-            # their existing handlers; a warm public asset cannot serve them.
+            # Cold compression and crawler policy still go through the
+            # actual Django handlers when ordinary slots are occupied.
+            compressed = {**asset, "headers": [*asset["headers"], (b"accept-encoding", b"gzip")]}
+            response = await exchange(app, compressed)
+            assert response[0]["status"] == 200
+            assert {key.lower(): value for key, value in response[0]["headers"]}[b"content-encoding"] == b"gzip"
+            assert gzip.decompress(b"".join(message.get("body", b"") for message in response)) == original_body
+            bot = {**asset, "headers": [*asset["headers"], (b"user-agent", b"GPTBot/1.0")]}
+            assert (await exchange(app, bot))[0]["status"] == 403
+            assert app.active == 1 and app.active_static == app.waiting_static == 0
+            # Query, range and archive output requests use ordinary
+            # admission, not the installed UI asset lane.
             for changed in (
                 scope,
                 {**asset, "query_string": b"preview=1"},
-                {**asset, "headers": [*asset["headers"], (b"accept-encoding", b"gzip")]},
-                {**asset, "headers": [*asset["headers"], (b"user-agent", b"GPTBot/1.0")]},
+                {**asset, "headers": [*asset["headers"], (b"range", b"bytes=0-10")]},
             ):
                 assert (await exchange(app, changed))[0]["status"] == 429
-            assert sum(bucket[1] for bucket in app.recent) == 8
-            assert sum(bucket[2] for bucket in app.recent) == 4
+            assert sum(bucket[1] for bucket in app.recent) == 9
+            assert sum(bucket[2] for bucket in app.recent) == 3
         finally:
             await occupied.send_input({"type": "http.disconnect"})
             await occupied.wait(timeout=5)

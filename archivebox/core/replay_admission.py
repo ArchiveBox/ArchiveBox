@@ -1,5 +1,6 @@
 """Keep replay bursts from exhausting the shared web worker."""
 
+import asyncio
 import io
 import json
 import logging
@@ -75,6 +76,9 @@ class ReplayAdmission:
 
         self.application = StaticAssetCache(application)
         self.active = 0
+        self.active_static = 0
+        self.waiting_static = 0
+        self.static_slots = asyncio.Semaphore(2)
         self.save_active = False
         self.resource_sample = None
         self.started_at = time.monotonic()
@@ -197,6 +201,57 @@ class ReplayAdmission:
 <p>Please try again shortly.</p><h2>This web worker</h2><table>{table}</table></main></html>"""
         return body.encode(), b"text/html; charset=utf-8"
 
+    def _cold_static_headroom(self):
+        from archivebox.core.staticfiles import MAX_CACHED_ASSET_BYTES
+        from archivebox.workers.resource_admission import IO_FULL_STALL_PERCENT
+
+        return not self.resource_sample or (
+            self.resource_sample["memory_headroom_bytes"] >= 2 * MAX_CACHED_ASSET_BYTES
+            and self.resource_sample["pressure_percent"].get("io", 0) < IO_FULL_STALL_PERCENT
+        )
+
+    async def _claim_cold_static_slot(self, receive):
+        first = await receive()
+        if first["type"] == "http.disconnect":
+            return None
+        if first["type"] != "http.request" or first.get("body", b"") != b"" or first.get("more_body", False) is not False:
+            return None, None
+
+        next_message = asyncio.create_task(receive())
+        permit = asyncio.create_task(self.static_slots.acquire())
+        admitted = False
+        try:
+            finished, _ = await asyncio.wait((permit, next_message), return_when=asyncio.FIRST_COMPLETED)
+            if next_message in finished:
+                return None if next_message.result()["type"] == "http.disconnect" else (None, None)
+            await permit
+            admitted = True
+        finally:
+            if not admitted:
+                if permit.done() and not permit.cancelled() and permit.exception() is None and permit.result() is True:
+                    self.static_slots.release()
+                permit.cancel()
+                next_message.cancel()
+                await asyncio.gather(permit, next_message, return_exceptions=True)
+
+        async def receive_bodyless():
+            nonlocal first
+            if first is not None:
+                message, first = first, None
+                return message
+            # Once the final empty frame has been accepted, a later body frame
+            # is not another request. Do not pass it down into Django's reader.
+            await next_message
+            return {"type": "http.disconnect"}
+
+        return receive_bodyless, next_message
+
+    def _release_cold_static_slot(self, qualification=None):
+        self.active_static -= 1
+        self.static_slots.release()
+        if qualification is not None and not qualification.cancelled():
+            qualification.exception()
+
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http":
             return await self.application(scope, receive, send)
@@ -233,6 +288,40 @@ class ReplayAdmission:
             finally:
                 self.active -= 1
                 self.save_active = False
+
+        # Keep at most one normal HTTP/1 browser fan-out waiting without
+        # letting it consume ordinary request threads or the save slot.
+        if self.waiting_static < 6 and self._cold_static_headroom():
+            if asset := self.application.cold_asset_path(scope):
+                self.waiting_static += 1
+                try:
+                    claim = await self._claim_cold_static_slot(receive)
+                finally:
+                    self.waiting_static -= 1
+                if claim is None:
+                    return
+                asset_receive, pending = claim
+                if asset_receive is not None:
+                    self.active_static += 1
+                    qualification = None
+                    try:
+                        if self._cold_static_headroom():
+                            qualification = asyncio.create_task(self.application.installed_asset_scope(scope, *asset))
+                            asset_scope = await asyncio.shield(qualification)
+                            if not pending.done():
+                                if asset_scope is not None:
+                                    return await self.application(asset_scope, asset_receive, send)
+                            elif pending.result()["type"] == "http.disconnect":
+                                return
+                    finally:
+                        # Cancellation cannot stop a finder that is already
+                        # inside a filesystem call. Keep its slot until it exits.
+                        if qualification is not None and not qualification.done():
+                            qualification.add_done_callback(self._release_cold_static_slot)
+                        else:
+                            self._release_cold_static_slot()
+                        pending.cancel()
+                        await asyncio.gather(pending, return_exceptions=True)
 
         bucket[2] += 1
         body, content_type = self._rejection_body(scope, reason)
