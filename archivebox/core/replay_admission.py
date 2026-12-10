@@ -308,7 +308,9 @@ class ReplayAdmission:
 
         try:
             return await self.application(
-                {**scope, REPLAY_PREHEADER_DEADLINE: lambda: loop.call_soon_threadsafe(arm)}, receive, send_before_timeout
+                {**scope, REPLAY_PREHEADER_DEADLINE: lambda: loop.call_soon_threadsafe(arm)},
+                receive,
+                send_before_timeout,
             )
         finally:
             finished = True

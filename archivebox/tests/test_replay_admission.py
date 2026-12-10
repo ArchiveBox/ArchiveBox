@@ -462,7 +462,10 @@ def test_overload_logs_pending_replay_shape_and_age_before_headers(snapshot, ini
 
 
 def test_stalled_replay_deadline_keeps_slots_and_preserves_started_ranges_and_saving(
-    snapshot, initialized_archive, admin_user, recursive_test_site
+    snapshot,
+    initialized_archive,
+    admin_user,
+    recursive_test_site,
 ):
     from threading import Event, getprofile, setprofile
 
