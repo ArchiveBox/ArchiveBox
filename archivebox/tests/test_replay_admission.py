@@ -216,6 +216,9 @@ def test_overload_reports_real_activity_and_cached_capacity_without_measurement(
             assert data["recent"]["rejected_percent"] == 25
             assert data["resources"]["limit"] == limit
             assert data["resources"]["memory_headroom_bytes"] >= 0
+            assert "host_memory_headroom_bytes" not in data["resources"]
+            assert "cgroup_memory_headroom_bytes" not in data["resources"]
+            assert "_memory_headroom_gaps" not in data["resources"]
             assert data["resources"]["sample_age_seconds"] >= 0
             assert b"private-marker" not in response[-1]["body"]
             html = await exchange(app, {**scope, "headers": [*scope["headers"], (b"accept", b"text/html")]})
@@ -229,6 +232,7 @@ def test_overload_reports_real_activity_and_cached_capacity_without_measurement(
             assert len(rejection_logs) == 1
             assert "limit=4 active=3" in rejection_logs[0]
             assert "memory_headroom_bytes" in rejection_logs[0]
+            assert "host_memory_headroom_bytes" in rejection_logs[0]
             assert "/api/v1/core/snapshots" not in rejection_logs[0]
         finally:
             for client in occupied:

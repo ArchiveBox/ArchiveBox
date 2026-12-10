@@ -85,7 +85,7 @@ def test_http_admission_prefers_valid_leaf_cpu_stalls_over_busy_host(monkeypatch
 
     monkeypatch.setattr(Path, "read_text", deterministic_read)
     monkeypatch.setattr(admission, "cpu_capacity", lambda: 3.5)
-    monkeypatch.setattr(admission, "http_memory_headroom", lambda: 3 * 1024**3)
+    monkeypatch.setattr(admission, "http_memory_headroom", lambda **kwargs: 3 * 1024**3)
     now = 1.0
     monkeypatch.setattr(resources.time, "monotonic", lambda: now)
     cpu = {"host": 100.0, "worker": 2.0, str(leaf): 1.0}
@@ -528,6 +528,55 @@ def test_an_idle_capture_can_remeasure_when_the_previous_peak_no_longer_fits(mon
     assert admission.additional_snapshot_slots(3, active=0, observed_cost=peak) == 0
 
 
+def test_memory_headroom_records_signed_gaps_without_extra_reads(monkeypatch, tmp_path):
+    admission = ResourceAdmission()
+    mib = 1024**2
+    meminfo = Path("/proc/meminfo")
+    parent, leaf = tmp_path, tmp_path / "leaf"
+    readings = {
+        meminfo: "MemTotal: 102400 kB\nMemAvailable: 25600 kB\n",
+        leaf / "memory.max": str(90 * mib),
+        leaf / "memory.high": str(60 * mib),
+        leaf / "memory.current": str(64 * mib),
+        leaf / "memory.stat": f"active_file {6 * mib}\ninactive_file {6 * mib}\nfile_dirty {3 * mib}\nfile_writeback {mib}\n",
+        parent / "memory.max": str(80 * mib),
+        parent / "memory.high": "max",
+        parent / "memory.current": str(78 * mib),
+        parent / "memory.stat": "",
+    }
+    reads = []
+
+    def read(path):
+        reads.append(path)
+        return readings[path]
+
+    monkeypatch.setattr(Path, "read_text", read)
+    monkeypatch.setattr(resources, "cgroup_paths", lambda: [leaf, parent])
+    kwargs = {"minimum_free": 4 * mib, "include_swap": False, "respect_high": True, "reserve_fraction": 0.1}
+    for host_available, expected, gaps in (
+        (25, 0, {"host_memory_headroom_bytes": 15 * mib, "cgroup_memory_headroom_bytes": -6 * mib}),
+        (8, 0, {"host_memory_headroom_bytes": -2 * mib}),
+    ):
+        readings[meminfo] = f"MemTotal: 102400 kB\nMemAvailable: {host_available * 1024} kB\n"
+        reads.clear()
+        assert admission.memory_headroom(**kwargs) == expected
+        original_reads = reads.copy()
+        reads.clear()
+        measured = {}
+        assert admission.memory_headroom(**kwargs, gaps=measured) == expected
+        assert measured == gaps
+        assert reads == original_reads
+        if host_available == 8:
+            assert reads == [meminfo]
+
+    readings[meminfo] = "MemTotal: 102400 kB\nMemAvailable: 25600 kB\n"
+    readings[leaf / "memory.current"] = str(48 * mib)
+    readings[parent / "memory.current"] = str(60 * mib)
+    measured = {}
+    assert admission.memory_headroom(**kwargs, gaps=measured) == 12 * mib
+    assert measured == {"host_memory_headroom_bytes": 15 * mib, "cgroup_memory_headroom_bytes": 12 * mib}
+
+
 def test_snapshot_admission_preserves_the_real_hook_memory_reserve():
     import psutil
 
@@ -568,6 +617,7 @@ def test_parallel_capture_leaves_the_same_memory_reserve_as_http(monkeypatch):
         "include_swap": False,
         "respect_high": True,
         "reserve_fraction": 0.1,
+        "gaps": None,
     }
 
     # There is still an idle first slot, and another capture can run when

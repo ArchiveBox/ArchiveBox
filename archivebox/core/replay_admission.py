@@ -122,8 +122,10 @@ class ReplayAdmission:
         received = sum(bucket[1] for bucket in self.recent)
         rejected = sum(bucket[2] for bucket in self.recent)
         resources = None
+        memory_gaps = {}
         if self.resource_sample is not None:
             resources = dict(self.resource_sample)
+            memory_gaps = resources.pop("_memory_headroom_gaps", {})
             resources["sample_age_seconds"] = round(max(0, now - resources.pop("sampled_at")), 1)
         data = {
             "detail": reason,
@@ -155,7 +157,7 @@ class ReplayAdmission:
                 self.save_active,
                 families,
                 stages,
-                resources,
+                {**resources, **memory_gaps} if resources is not None else None,
                 pending_replays(now),
             )
         accept = b",".join(value for name, value in scope.get("headers", ()) if name == b"accept")

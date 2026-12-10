@@ -179,7 +179,8 @@ class ResourceAdmission:
             except (OSError, ValueError, KeyError, ZeroDivisionError):
                 continue
         self.resource_pressure()
-        headroom = self.http_memory_headroom()
+        memory_gaps: dict[str, int] = {}
+        headroom = self.http_memory_headroom(gaps=memory_gaps)
         reasons = []
         # A busy sibling can consume the entire host without keeping this
         # server off CPU. Prefer measured scheduling contention in the server's
@@ -220,6 +221,7 @@ class ResourceAdmission:
             "cpu_percent": max(utilizations.values(), default=None),
             "cpu_utilization_percent": utilizations,
             "memory_headroom_bytes": headroom,
+            "_memory_headroom_gaps": memory_gaps,
             "pressure": pressure,
             "pressure_percent": dict(self._pressure_percent),
             "limiting_resource": pressure,
@@ -312,7 +314,7 @@ class ResourceAdmission:
             slots = min(slots, affordable)
         return slots
 
-    def http_memory_headroom(self, *, minimum_free: int = 0) -> int:
+    def http_memory_headroom(self, *, minimum_free: int = 0, gaps: dict[str, int] | None = None) -> int:
         from archivebox.config.django import CONFIG
 
         return self.memory_headroom(
@@ -320,6 +322,7 @@ class ResourceAdmission:
             include_swap=False,
             respect_high=True,
             reserve_fraction=0.1,
+            gaps=gaps,
         )
 
     def memory_headroom(
@@ -329,6 +332,7 @@ class ResourceAdmission:
         include_swap: bool = True,
         respect_high: bool = False,
         reserve_fraction: float = 0,
+        gaps: dict[str, int] | None = None,
     ) -> int:
         """Return effective available memory outside the hook guard's reserve."""
         try:
@@ -348,11 +352,15 @@ class ResourceAdmission:
         # Spending that reserve at admission approves work the guard will kill.
         # Swap cannot excuse RAM already below the guard's RAM-only threshold.
         host_reserve = max(minimum_free, int(host_ram_total * reserve_fraction))
-        if host_ram_available <= host_reserve:
+        host_gap = host_ram_available - host_reserve
+        # Keep the signed margin for the existing rejection log: a clamped
+        # zero cannot distinguish which reserve was exhausted or by how much.
+        if gaps is not None:
+            gaps["host_memory_headroom_bytes"] = host_gap
+        if host_gap <= 0:
             return 0
-        host_available = host_ram_available + host_swap_free
 
-        available = host_available - host_reserve
+        available = host_gap + host_swap_free
         for path in cgroup_paths():
             try:
                 configured_max = (path / "memory.max").read_text().strip()
@@ -386,7 +394,11 @@ class ResourceAdmission:
                     swap_current = int((path / "memory.swap.current").read_text())
                     swap_room = host_swap_free if swap_max == "max" else min(host_swap_free, max(0, int(swap_max) - swap_current))
                 reserve = max(minimum_free, int(memory_max * reserve_fraction))
-                available = min(available, max(0, memory_max - current + swap_room - reserve))
+                cgroup_gap = memory_max - current + swap_room - reserve
+                if gaps is not None:
+                    key = "cgroup_memory_headroom_bytes"
+                    gaps[key] = min(gaps.get(key, cgroup_gap), cgroup_gap)
+                available = min(available, max(0, cgroup_gap))
             except (OSError, ValueError, KeyError):
                 continue
         return max(0, available)
