@@ -542,7 +542,7 @@ def test_stalled_replay_deadline_keeps_slots_and_preserves_started_ranges_and_sa
             assert range_output.empty()
             sampled = [r.getMessage() for r in caplog.records if r.getMessage().startswith("Replay preheader timeout")]
             assert len(sampled) == 3
-            assert all("during validate_output_target after" in message for message in sampled)
+            assert all("during validate_output_target after" in message and "at _resolve_contained_path:" in message for message in sampled)
             assert (await exchange(app, scope))[0]["status"] == 429
             async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=api) as client:
                 saved = await client.post("/api/v1/cli/add", headers={"Authorization": f"Bearer {token.token}"}, json={"urls": [url]})

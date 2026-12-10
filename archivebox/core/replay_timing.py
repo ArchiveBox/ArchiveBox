@@ -40,13 +40,24 @@ def measure_replay_phase(request, phase):
 def measure_replay_io(request, operation):
     pending = getattr(request, "scope", {}).get(REPLAY_PREHEADER_OPERATION)
     if pending is not None:
-        pending[0] = (operation, perf_counter())
+        pending[0] = (operation, perf_counter(), threading.get_ident())
     try:
         with measure_replay_phase(request, operation):
             yield
     finally:
         if pending is not None:
             pending[0] = None
+
+
+def replay_io_callsite(thread_id):
+    # Only sample at the existing deadline. Avoid adding a clock or log at
+    # every entry in a directory that may contain thousands of outputs.
+    frame = sys._current_frames().get(thread_id)
+    while frame is not None:
+        if frame.f_globals.get("__name__") == "archivebox.misc.serve_static":
+            return f"{frame.f_code.co_name}:{frame.f_lineno}"
+        frame = frame.f_back
+    return "not-in-storage-handler"
 
 
 def _active_http_span():

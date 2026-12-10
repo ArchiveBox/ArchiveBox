@@ -12,7 +12,7 @@ from html import escape
 
 from asgiref.sync import sync_to_async
 
-from archivebox.core.replay_timing import REPLAY_PREHEADER_OPERATION, REPLAY_PREHEADER_TIMEOUT_AT
+from archivebox.core.replay_timing import REPLAY_PREHEADER_OPERATION, REPLAY_PREHEADER_TIMEOUT_AT, replay_io_callsite
 from archivebox.workers.request_activity import REPLAY_PREHEADER_DEADLINE
 
 
@@ -271,7 +271,7 @@ class ReplayAdmission:
         headers_started = finished = False
         current_operation = [None]
 
-        async def send_timeout(operation, observed_at):
+        async def send_timeout(operation, observed_at, callsite):
             body = b"Archive replay timed out before the response started.\n"
             headers = [
                 (b"content-type", b"text/plain; charset=utf-8"),
@@ -288,11 +288,12 @@ class ReplayAdmission:
                 # just as the storage deadline fires.
                 pass
             if operation is not None:
-                name, started_at = operation
+                name, started_at, _thread_id = operation
                 logging.getLogger("uvicorn.error").info(
-                    "Replay preheader timeout during %s after %.1f ms in operation",
+                    "Replay preheader timeout during %s after %.1f ms in operation at %s",
                     name,
                     (observed_at - started_at) * 1000,
+                    callsite,
                 )
 
         def expire():
@@ -303,7 +304,10 @@ class ReplayAdmission:
             # Capture its phase while the request is still waiting on it.
             operation = current_operation[0]
             timeout_at = time.perf_counter()
-            timeout_response = loop.create_task(send_timeout(operation, timeout_at))
+            callsite = replay_io_callsite(operation[2]) if operation is not None else None
+            if current_operation[0] is not operation:
+                callsite = "operation-finished"
+            timeout_response = loop.create_task(send_timeout(operation, timeout_at, callsite))
 
         def arm():
             nonlocal timer
