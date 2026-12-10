@@ -2,6 +2,7 @@
 
 import re
 import threading
+from time import monotonic
 from weakref import ref
 
 _FAMILIES = ("other", "api", "progress", "admin", "search", "opencode", "export", "static", "snapshot_replay", "original_replay")
@@ -78,12 +79,67 @@ def sampled_requests():
     return result
 
 
+def _replay_shape(attrs, family):
+    view = attrs.get("resolver_match")
+    name = view.view_name if view is not None else ""
+    query = attrs.get("GET")
+    if name in {"snapshot-path-url", "snapshot-path-url-nodate"}:
+        return "url_lookup"
+    if name in {"snapshot-path", "snapshot-path-nodate"}:
+        if not view.kwargs.get("snapshot_id"):
+            return "domain_lookup"
+        if query is None:
+            return "unresolved"
+        if query.get("files"):
+            return "file_list"
+        return "detail" if (view.kwargs.get("path") or "") in {"", "index.html"} else "output_path"
+    if name == "web-add":
+        return "web_add"
+    if name == "snapshot-replay" or (view is None and family == "snapshot_replay" and attrs.get("archivebox_snapshot") is not None):
+        # Snapshot hosts dispatch directly in middleware, outside Django's
+        # resolver. Copy only fixed labels from the route and already-read mode.
+        if query is None:
+            return "unresolved"
+        if query.get("files"):
+            return "file_list"
+        if query.get("raw"):
+            return "raw_output"
+        if query.get("preview") == "thumbnail":
+            return "thumbnail"
+        if query.get("preview"):
+            return "preview"
+        path = (view.kwargs.get("path") if view is not None else attrs.get("path_info", "")) or ""
+        if path in {"", "/", "index.html", "/index.html"}:
+            return "detail"
+        return "html_output" if path[-5:].lower().endswith((".html", ".htm")) else "output"
+    if family in {"snapshot_replay", "original_replay"}:
+        return "unresolved" if family == "snapshot_replay" else "original"
+    return None
+
+
+def pending_replays(now):
+    """Use the existing weak sample, never resolving a view or parsing its query."""
+    with _LOCK:
+        entries = [
+            (weak_request, activity.family, activity.started_at)
+            for activity, weak_request in _REQUESTS.items()
+            if activity.stage == "pending"
+        ]
+    rows = []
+    for weak_request, family, started_at in entries:
+        request = weak_request()
+        if request is not None and (shape := _replay_shape(vars(request), family)) is not None:
+            rows.append({"shape": shape, "elapsed_ms": round(max(0.0, now - started_at) * 1000, 1)})
+    return rows
+
+
 class _Activity:
     """Only fixed labels; never retain a scope, request, task or body."""
 
     def __init__(self, family):
         self.family = family
         self.stage = "pending"
+        self.started_at = monotonic()
         self.active = True
         with _LOCK:
             _COUNTS[self.family, self.stage] += 1

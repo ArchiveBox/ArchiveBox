@@ -382,3 +382,80 @@ def test_browser_save_reserve_preserves_csrf_and_stays_bounded(snapshot, admin_c
 
     asyncio.run(run())
     assert Crawl.objects.filter(urls=url).exists()
+
+
+@pytest.mark.parametrize("shape", ("raw_output", "detail", "domain_lookup"))
+def test_overload_logs_pending_replay_shape_and_age_before_headers(snapshot, initialized_archive, caplog, shape):
+    from threading import Event, getprofile, setprofile
+
+    from archivebox.core.asgi import ArchiveBoxASGIHandler
+    from archivebox.core.routes_util import get_web_base_url
+    from archivebox.core.views import SnapshotPathView, _resolve_archiveresult_relpath
+
+    caplog.set_level(logging.INFO, logger="uvicorn.error")
+    scope = replay_scope(snapshot)
+    blocked = _resolve_archiveresult_relpath
+    if shape in {"detail", "domain_lookup"}:
+        path = "/" + snapshot.url_path
+        if shape == "domain_lookup":
+            path = path.rsplit("/", 1)[0]
+        scope = {
+            **scope,
+            "path": path,
+            "raw_path": path.encode(),
+            "headers": [(b"host", urlsplit(get_web_base_url()).netloc.encode())],
+        }
+        blocked = SnapshotPathView.get
+    releases_view = Event()
+
+    async def run():
+        loop = asyncio.get_running_loop()
+        entered_view = asyncio.Event()
+
+        def hold_replay(frame, event, _arg):
+            if event == "call" and frame.f_code is blocked.__code__:
+                loop.call_soon_threadsafe(entered_view.set)
+                assert releases_view.wait(5)
+
+        profile = getprofile()
+        setprofile(hold_replay)
+        occupied = None
+        try:
+            app = ReplayAdmission(RequestActivityObserver(ArchiveBoxASGIHandler()), max_active=2)
+            occupied = ApplicationCommunicator(app, scope)
+            assert not occupied.future.done()
+            await occupied.send_input({"type": "http.request", "body": b"", "more_body": False})
+            await asyncio.wait_for(entered_view.wait(), 5)
+            assert occupied.output_queue.empty()
+            rejected = await exchange(app, {**scope, "headers": [*scope["headers"], (b"accept", b"application/json")]})
+            assert rejected[0]["status"] == 429
+            assert "pending_replays" not in json.loads(rejected[-1]["body"])
+            records = [record for record in caplog.records if record.getMessage().startswith("HTTP request rejected:")]
+            assert len(records) == 1
+            assert "never-log" not in records[0].getMessage()
+            assert "payload.txt" not in records[0].getMessage()
+            assert str(snapshot.pk) not in records[0].getMessage()
+            assert "pending_replays=" in records[0].getMessage()
+            rows = records[0].args[-1]
+            assert len(rows) == 1
+            assert rows[0]["shape"] == shape
+            assert 0 < rows[0]["elapsed_ms"] <= 5000
+            assert occupied.output_queue.empty()
+        finally:
+            releases_view.set()
+            setprofile(profile)
+            if occupied is not None:
+                await occupied.wait(timeout=5)
+        assert (await occupied.receive_output())["status"] == (302 if shape == "domain_lookup" else 200)
+        if shape == "raw_output":
+            assert (await occupied.receive_output())["body"] == b"real replay bytes"
+
+    logger = logging.getLogger("uvicorn.error")
+    propagates = logger.propagate
+    logger.propagate = False
+    logger.addHandler(caplog.handler)
+    try:
+        asyncio.run(run())
+    finally:
+        logger.removeHandler(caplog.handler)
+        logger.propagate = propagates

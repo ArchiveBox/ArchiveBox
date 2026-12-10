@@ -105,7 +105,7 @@ class ReplayAdmission:
         return self.recent[-1]
 
     def _rejection_body(self, scope, reason):
-        from archivebox.workers.request_activity import request_activity
+        from archivebox.workers.request_activity import pending_replays, request_activity
 
         now = time.monotonic()
         assert self.max_active is not None
@@ -141,9 +141,10 @@ class ReplayAdmission:
         }
         # The access log alone can't tell why this worker rejected a request.
         # Reuse the response's sample once after a quiet window, not per request.
-        if rejected == 1:
-            logging.getLogger("uvicorn.error").info(
-                "HTTP request rejected: pid=%d limit=%d active=%d save_active=%s active_requests=%s request_stages=%s resources=%s",
+        logger = logging.getLogger("uvicorn.error")
+        if rejected == 1 and logger.isEnabledFor(logging.INFO):
+            logger.info(
+                "HTTP request rejected: pid=%d limit=%d active=%d save_active=%s active_requests=%s request_stages=%s resources=%s pending_replays=%s",
                 os.getpid(),
                 self.max_active,
                 self.active,
@@ -151,6 +152,7 @@ class ReplayAdmission:
                 families,
                 stages,
                 resources,
+                pending_replays(now),
             )
         accept = b",".join(value for name, value in scope.get("headers", ()) if name == b"accept")
         if scope["path"].startswith("/api/") or b"application/json" in accept:
