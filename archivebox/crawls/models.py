@@ -459,10 +459,16 @@ class Crawl(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelWith
             tag_names.append(tag_name)
         return tag_names
 
-    def current_tag_names(self) -> list[str]:
-        current_tags_str = type(self).objects.filter(pk=self.pk).values_list("tags_str", flat=True).first() if self.pk else self.tags_str
-        if current_tags_str is not None:
-            self.tags_str = current_tags_str
+    def current_tag_names(self, *, for_update: bool = False) -> list[str]:
+        if self.pk:
+            crawls = type(self).objects.filter(pk=self.pk)
+            if for_update:
+                # PostgreSQL's foreign-key lock does not conflict with a
+                # tags_str update. The defaults must be read in its write order.
+                crawls = crawls.select_for_update(no_key=True)
+            current_tags_str = crawls.values_list("tags_str", flat=True).first()
+            if current_tags_str is not None:
+                self.tags_str = current_tags_str
         return self.parse_tag_names(self.tags_str or "")
 
     def to_json(self) -> dict:

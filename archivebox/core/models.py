@@ -2019,18 +2019,18 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
             # Imported captures use their saved tags (even an empty set), not the
             # source crawl's defaults, which may have changed since capture time.
             tag_names = getattr(self, "_imported_tag_names", None)
-            if tag_names is None:
-                tag_names = self.crawl.current_tag_names()
-            if tag_names:
-                # WHY: CREATE subscriptions must see the row and copied tags
-                # together, so their actions cannot be overwritten by defaults.
+            if tag_names is not None and not tag_names:
+                super().save(*args, **kwargs)
+            else:
+                # Insert before reading the defaults. A concurrent edit must
+                # either supply the defaults or see the snapshot it can update.
+                # CREATE subscribers also see the row and its tags together.
                 with transaction.atomic():
                     super().save(*args, **kwargs)
-                    self.save_tags(tag_names)
-            else:
-                # Empty defaults require only one write; browser metadata sync
-                # must not acquire a transaction for tag work that does not exist.
-                super().save(*args, **kwargs)
+                    if tag_names is None:
+                        tag_names = self.crawl.current_tag_names(for_update=True)
+                    if tag_names:
+                        self.save_tags(tag_names)
             self.__dict__.pop("_imported_tag_names", None)
 
     # =========================================================================
