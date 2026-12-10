@@ -1,9 +1,11 @@
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 
 import pytest
 from django.db import connection
+from django.test import Client
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
@@ -249,10 +251,91 @@ def test_new_snapshot_creation_does_not_open_a_database_transaction(client, api_
 
     assert response.status_code == 200, response.content
     assert Snapshot.objects.filter(url=url, crawl=crawl).count() == 1
-    assert Snapshot.objects.get(url=url, crawl=crawl).tags.filter(name="browser-extension-upload").exists()
+    tag = Snapshot.objects.get(url=url, crawl=crawl).tags.get(name="browser-extension-upload")
+    assert tag.created_by_id == api_admin_user.pk
     if connection.vendor == "sqlite":
         transaction_queries = [query["sql"] for query in queries if query["sql"].strip().upper() in {"BEGIN", "COMMIT"}]
         assert transaction_queries == []
+
+
+@pytest.mark.parametrize("tag_fields", [{}, {"tags": []}])
+def test_new_snapshot_metadata_keeps_crawl_tags_changed_before_insert(client, api_admin_user, api_headers, tag_fields):
+    url = "https://news.ycombinator.com/item?id=8863"
+    crawl = Crawl.objects.create(urls=url, created_by=api_admin_user, tags_str="before-edit")
+    ready_to_insert = threading.Event()
+    edited = threading.Event()
+
+    def pause_before_insert(execute, sql, params, many, context):
+        if sql.startswith('INSERT INTO "core_snapshot"'):
+            ready_to_insert.set()
+            assert edited.wait(timeout=5)
+        return execute(sql, params, many, context)
+
+    def post_snapshot():
+        try:
+            with connection.execute_wrapper(pause_before_insert):
+                return Client().post(
+                    "/api/v1/core/snapshots",
+                    data={"url": url, "crawl_id": str(crawl.pk), **tag_fields},
+                    content_type="application/json",
+                    **api_headers,
+                )
+        finally:
+            connection.close()
+
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        pending = executor.submit(post_snapshot)
+        try:
+            assert ready_to_insert.wait(timeout=5)
+            # The share sheet updates the crawl, then looks for a snapshot.
+            result = client.patch(
+                f"/api/v1/crawls/crawl/{crawl.pk}",
+                data={"tags": ["after-edit"]},
+                content_type="application/json",
+                **api_headers,
+            )
+            assert result.status_code == 200, result.content
+            assert not Snapshot.objects.filter(crawl=crawl).exists()
+        finally:
+            edited.set()
+        result = pending.result(timeout=10)
+
+    assert result.status_code == 200, result.content
+    assert list(Snapshot.objects.get(crawl=crawl).tags.values_list("name", flat=True)) == ["after-edit"]
+
+
+@pytest.mark.parametrize("tag_fields", [{}, {"tags": []}])
+@pytest.mark.parametrize("edited_tags", [[], ["manual-tag"]])
+def test_existing_snapshot_metadata_only_changes_tags_when_supplied(client, api_admin_user, api_headers, tag_fields, edited_tags):
+    url = "https://www.python.org/downloads/"
+    crawl = Crawl.objects.create(urls=url, created_by=api_admin_user, tags_str="crawl-default")
+    snapshot = Snapshot.objects.create(url=url, crawl=crawl)
+    update = client.patch(
+        f"/api/v1/core/snapshot/{snapshot.pk}",
+        data={"tags": edited_tags},
+        content_type="application/json",
+        **api_headers,
+    )
+    assert update.status_code == 200, update.content
+
+    payload = {"url": url, "crawl_id": str(crawl.pk), "title": "Browser title"}
+    result = client.post("/api/v1/core/snapshots", data={**payload, **tag_fields}, content_type="application/json", **api_headers)
+    assert result.status_code == 200, result.content
+    assert result.json()["id"] == str(snapshot.pk)
+    snapshot.refresh_from_db()
+    assert snapshot.title == "Browser title"
+    assert list(snapshot.tags.values_list("name", flat=True)) == edited_tags
+
+    result = client.post(
+        "/api/v1/core/snapshots",
+        data={**payload, "tags": ["browser-tag"]},
+        content_type="application/json",
+        **api_headers,
+    )
+    assert result.status_code == 200, result.content
+    assert result.json()["id"] == str(snapshot.pk)
+    assert Snapshot.objects.filter(crawl=crawl).count() == 1
+    assert list(snapshot.tags.values_list("name", "created_by_id")) == [("browser-tag", api_admin_user.pk)]
 
 
 def test_new_snapshot_creation_does_not_wait_for_active_crawl(client, api_admin_user, api_headers):

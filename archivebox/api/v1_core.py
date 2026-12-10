@@ -1034,8 +1034,6 @@ def create_snapshot(request: HttpRequest, data: SnapshotCreateSchema):
         data.folder_id = folder.pk
     if data.crawl_id:
         crawl = get_crawl_by_ref(data.crawl_id)
-        crawl_tags = normalize_tag_list(crawl.tags_str.split(","))
-        tags = tags or crawl_tags
     else:
         crawl = Crawl.objects.create(
             urls=data.url,
@@ -1068,7 +1066,7 @@ def create_snapshot(request: HttpRequest, data: SnapshotCreateSchema):
             return snapshot
     if snapshot is None:
         try:
-            snapshot = Snapshot.objects.create(
+            snapshot = Snapshot(
                 url=data.url,
                 crawl=crawl,
                 folder_id=data.folder_id,
@@ -1078,6 +1076,10 @@ def create_snapshot(request: HttpRequest, data: SnapshotCreateSchema):
                 status=status or Snapshot.StatusChoices.QUEUED,
                 retry_at=timezone.now(),
             )
+            # Explicit browser metadata owns its tags. Otherwise Snapshot.save
+            # reads the live crawl defaults in write order; never apply an older
+            # copy of those defaults as if the browser had supplied them.
+            snapshot.save(force_insert=True, inherit_crawl_tags=not (data.crawl_id and tags))
         except IntegrityError:
             snapshot = Snapshot.objects.filter(url=data.url, crawl=crawl).first()
             if snapshot is None:

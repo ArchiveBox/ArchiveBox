@@ -1983,7 +1983,7 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
         if self.is_archivebox_internal_url(self.url, config=config):
             raise ValidationError({"url": "ArchiveBox cannot archive its own admin, web, api, or snapshot URLs."})
 
-    def save(self, *args, **kwargs):
+    def save(self, *args, inherit_crawl_tags: bool = True, **kwargs):
         from archivebox.api.webhook_membership import track_membership
 
         with track_membership([self.pk]):
@@ -2019,7 +2019,7 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
             # Imported captures use their saved tags (even an empty set), not the
             # source crawl's defaults, which may have changed since capture time.
             tag_names = getattr(self, "_imported_tag_names", None)
-            if tag_names is not None and not tag_names:
+            if (tag_names is not None and not tag_names) or (tag_names is None and not inherit_crawl_tags):
                 super().save(*args, **kwargs)
             else:
                 # Insert before reading the defaults. A concurrent edit must
