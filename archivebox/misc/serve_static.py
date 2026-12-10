@@ -200,7 +200,14 @@ def _casefold_archive_path(root: Path, rel_path: str) -> tuple[Path, str]:
 
 
 @contextmanager
-def _open_archive_path(document_root: str | Path, rel_path: str, *, case_sensitive: bool = False, request=None):
+def _open_archive_path(
+    document_root: str | Path,
+    rel_path: str,
+    *,
+    case_sensitive: bool = False,
+    request=None,
+    measure_output_lookup: bool = True,
+):
     """Pin one output and validate its actual target before reading any bytes."""
     root = Path(os.path.abspath(document_root))
     rel_path = posixpath.normpath(rel_path).lstrip("/") if rel_path else ""
@@ -208,7 +215,7 @@ def _open_archive_path(document_root: str | Path, rel_path: str, *, case_sensiti
     if any(part.casefold() == ".persona" for part in Path(rel_path).parts):
         raise Http404("Browser runtime files are not archive outputs")
     with ExitStack() as handles:
-        with measure_replay_phase(request, "output_lookup"):
+        with measure_replay_phase(request if measure_output_lookup else None, "output_lookup"):
             if hasattr(os, "O_PATH"):
                 try:
                     with measure_replay_io(request, "output_path_open"):
@@ -259,10 +266,23 @@ def _open_archive_path(document_root: str | Path, rel_path: str, *, case_sensiti
         yield fullpath, rel_path, root, pinned, info
 
 
-def _resolve_archive_path(document_root: str | Path, rel_path: str, *, case_sensitive: bool = False) -> tuple[Path, str, Path, bool]:
+def _resolve_archive_path(
+    document_root: str | Path,
+    rel_path: str,
+    *,
+    case_sensitive: bool = False,
+    request=None,
+) -> tuple[Path, str, Path, bool]:
     """Return the contained output, URL path, canonical root, and availability."""
     try:
-        with _open_archive_path(document_root, rel_path, case_sensitive=case_sensitive) as (path, relative, root, _pinned, _info):
+        # The preview already times the root choice and containment together.
+        with _open_archive_path(
+            document_root,
+            rel_path,
+            case_sensitive=case_sensitive,
+            request=request,
+            measure_output_lookup=False,
+        ) as (path, relative, root, _pinned, _info):
             return path, relative, root, True
     except (FileNotFoundError, NotADirectoryError, PermissionError):
         root = Path(os.path.abspath(document_root))

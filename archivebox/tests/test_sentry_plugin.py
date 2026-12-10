@@ -435,8 +435,9 @@ from django.http.response import HttpResponseBase
 from opentelemetry.trace import get_current_span
 
 from archivebox.core.asgi import application
-from archivebox.core.models import Snapshot
-from archivebox.core.views import SnapshotReplayView
+from archivebox.core.models import ArchiveResult, Snapshot
+from archivebox.core.replay_timing import REPLAY_PREHEADER_OPERATION, replay_io_callsite
+from archivebox.core.views import SnapshotReplayView, _plugin_full_preview_response
 from archivebox.crawls.models import Crawl
 from archivebox.misc.serve_static import _open_archive_path, _render_directory_index, _resolve_contained_path
 
@@ -447,6 +448,18 @@ snapshot = Snapshot.objects.create(url=url, crawl=crawl, config={'PERMISSIONS': 
 path = snapshot.output_dir / 'files' / 'captured.txt'
 path.parent.mkdir(parents=True, exist_ok=True)
 path.write_text('captured response bytes')
+preview = Snapshot.objects.create(url=url + '?preview-fixture', crawl=crawl, fs_version='0.9.0', config={'PERMISSIONS': 'public'})
+legacy_root = preview.storage_path_candidates()[1]
+preview_path = legacy_root / 'papersdl' / 'captured.pdf'
+preview_path.parent.mkdir(parents=True)
+preview_path.write_bytes(b'%PDF-1.4\\n%%EOF\\n')
+assert preview.output_dir == legacy_root, preview.storage_path_candidates()
+ArchiveResult.objects.create(
+    snapshot=preview, plugin='papersdl', hook_name='on_Snapshot__50_papersdl.py',
+    status=ArchiveResult.StatusChoices.SUCCEEDED, output_str='captured.pdf',
+    output_files={'captured.pdf': {'size': preview_path.stat().st_size, 'mimetype': 'application/pdf'}},
+)
+
 
 span_ids = {}
 body = {'type': 'http.request', 'body': b'', 'more_body': False}
@@ -457,11 +470,15 @@ scope = {
 cleanup_recording = []
 
 async def exchange(case):
-    pathname = f'/snapshot/{snapshot.id}/files/' + ('' if case == 'directory' else 'captured.txt')
+    is_preview = case.startswith('preview_')
+    pathname = (
+        f'/snapshot/{preview.id}/papersdl/captured.pdf'
+        if is_preview else f'/snapshot/{snapshot.id}/files/' + ('' if case == 'directory' else 'captured.txt')
+    )
     headers = [(b'host', b'localhost')]
     if case == 'lookup':
         headers.append((b'range', b'bytes=0-7'))
-    query = b'files=1' if case == 'directory' else b'raw=1'
+    query = b'preview=1' if is_preview else (b'files=1' if case == 'directory' else b'raw=1')
     client = ApplicationCommunicator(application, {
         **scope, 'path': pathname, 'raw_path': pathname.encode(),
         'query_string': query + b'&diagnostic-marker=do-not-export', 'headers': headers,
@@ -476,11 +493,19 @@ async def exchange(case):
             span_ids[case] = f'{span.get_span_context().span_id:016x}'
         if delayed:
             return
-        lookup = (case == 'lookup' and event == 'call' and frame.f_code is _resolve_contained_path.__code__
+        lookup = (case in {'lookup', 'preview_open'} and event == 'call' and frame.f_code is _resolve_contained_path.__code__
                   and frame.f_back.f_code is _open_archive_path.__wrapped__.__code__)
+        preview_root = (case == 'preview_root' and event == 'call' and frame.f_code is Snapshot.output_dir.fget.__code__
+                        and frame.f_back.f_code is _plugin_full_preview_response.__code__)
         directory = case == 'directory' and event == 'c_call' and frame.f_code is _render_directory_index.__code__ and arg is os.scandir
         cleanup = case == 'cleanup' and event == 'call' and frame.f_code is HttpResponseBase.close.__code__
-        if lookup or directory or cleanup:
+        if preview_root or (case == 'preview_open' and lookup):
+            request = frame.f_back.f_locals['request']
+            operation, _, thread_id = request.scope[REPLAY_PREHEADER_OPERATION][0]
+            assert operation == ('output_root_lookup' if preview_root else 'validate_output_target')
+            callsite = '_plugin_full_preview_response:' if preview_root else '_resolve_contained_path:'
+            assert replay_io_callsite(thread_id).startswith(callsite)
+        if lookup or preview_root or directory or cleanup:
             delayed = True
             if cleanup:
                 span = get_current_span()
@@ -502,14 +527,24 @@ async def exchange(case):
         await client.wait(timeout=5)
     finally:
         threading.setprofile(previous)
-    if case != 'fast':
+    if case in {'lookup', 'directory', 'cleanup', 'preview_root', 'preview_open'}:
         assert delayed and time.perf_counter() - elapsed >= 1, case
-    assert headers_message['status'] == (206 if case == 'lookup' else 200), (case, headers_message)
+    status = 206 if case == 'lookup' else 404 if case == 'preview_blocked' else 200
+    assert headers_message['status'] == status, (case, headers_message)
     payload = b''.join(pieces)
-    assert (b'captured.txt' if case == 'directory' else b'captured') in payload
+    if case == 'preview_blocked':
+        assert b'captured response bytes' not in payload
+    elif is_preview:
+        assert b'Archived scientific paper' in payload
+    else:
+        assert (b'captured.txt' if case == 'directory' else b'captured') in payload
 
-for case in ('fast', 'lookup', 'directory', 'cleanup'):
+for case in ('fast', 'lookup', 'directory', 'cleanup', 'preview_root', 'preview_open'):
     asyncio.run(exchange(case))
+preview_path.unlink()
+asyncio.run(exchange('preview_missing'))
+preview_path.symlink_to(path)
+asyncio.run(exchange('preview_blocked'))
 assert cleanup_recording == [(span_ids['cleanup'], False)], cleanup_recording
 print(json.dumps(span_ids))
 """,
@@ -548,6 +583,15 @@ print(json.dumps(span_ids))
         if server_span.end_time_unix_nano - server_span.start_time_unix_nano < 1_000_000_000:
             assert not attributes
     assert all("finished_ms" not in phases for phases in recorded.values())
+    root = recorded["preview_root"]
+    contained = recorded["preview_open"]
+    assert root["output_root_lookup_duration_ms"] >= 1000
+    assert contained["validate_output_target_duration_ms"] >= 1000
+    for attrs in (root, contained):
+        assert "output_inode_stat_duration_ms" in attrs
+        measured = attrs["output_root_lookup_duration_ms"] + attrs["validate_output_target_duration_ms"]
+        assert measured - 2 <= attrs["output_lookup_duration_ms"]
+        assert attrs["output_lookup_duration_ms"] <= attrs["headers_ready_ms"] - attrs["replay_entry_ms"] + 2
     for case, phase in (("lookup", "output_lookup_duration_ms"), ("directory", "directory_scan_duration_ms")):
         attrs = recorded[case]
         assert attrs[phase] >= 1000

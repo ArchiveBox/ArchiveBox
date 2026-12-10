@@ -89,7 +89,7 @@ from archivebox.core.routes_util import (
     host_matches,
     is_snapshot_subdomain,
 )
-from archivebox.core.replay_timing import mark_replay_phase, measure_replay_phase
+from archivebox.core.replay_timing import mark_replay_phase, measure_replay_io, measure_replay_phase
 from archivebox.crawls.models import Crawl
 from archivebox.misc.paginators import AcceleratedPaginator, snapshot_page
 from archivebox.misc.serve_static import (
@@ -1024,7 +1024,9 @@ def _plugin_full_preview_response(
     # Apply the same boundary here so a rendered preview cannot bypass the
     # containment check that protects raw and ranged file responses.
     with measure_replay_phase(request, "output_lookup"):
-        _resolve_archive_path(snapshot.output_dir, rel_path)
+        with measure_replay_io(request, "output_root_lookup"):
+            document_root = snapshot.output_dir
+        _resolve_archive_path(document_root, rel_path, request=request)
 
     raw_query = request.GET.copy()
     raw_query.pop("preview", None)

@@ -54,7 +54,10 @@ def replay_io_callsite(thread_id):
     # every entry in a directory that may contain thousands of outputs.
     frame = sys._current_frames().get(thread_id)
     while frame is not None:
-        if frame.f_globals.get("__name__") == "archivebox.misc.serve_static":
+        module = frame.f_globals.get("__name__")
+        if module == "archivebox.misc.serve_static" or (
+            module == "archivebox.core.views" and frame.f_code.co_name == "_plugin_full_preview_response"
+        ):
             return f"{frame.f_code.co_name}:{frame.f_lineno}"
         frame = frame.f_back
     return "not-in-storage-handler"
@@ -100,6 +103,7 @@ def _attach_slow_phases(span, phases, durations, observed_at, timeout_at, final_
             f"archivebox.replay.{phase}_duration_ms": milliseconds(durations[phase])
             for phase in (
                 "output_lookup",
+                "output_root_lookup",
                 "output_path_open",
                 "casefold_lookup",
                 "output_inode_stat",
