@@ -353,11 +353,11 @@ RUN --network=none node_files="$(find /opt /usr /venv /home /root -type f -name 
     && test "$(readlink -f "$ABXPKG_LIB_DIR/env/bin/node")" = /opt/node/bin/node
 
 # Everything above installs into /opt/archivebox/lib. At runtime it is only the
-# seed: the entrypoint copies it into the collection's own lib dir under
-# DATA_DIR/lib (on first start and whenever these dependencies change), so the
-# root filesystem can be read-only and later installs persist with the
-# collection. Record the seed's identity and let a remapped PUID read it. The
-# build collection's link to the seed goes too.
+# seed: the collection's own lib dir under DATA_DIR/lib links to it (see
+# bin/docker_lib_seed.py), so the root filesystem can be read-only and later
+# installs persist with the collection. A remapped PUID reads the seed through
+# those links, so every UID may read it. The build collection's link to the
+# seed goes.
 RUN --network=none /venv/bin/python3 "$CODE_DIR/bin/docker_lib_seed.py" prepare "$ABXPKG_LIB_DIR" \
     && rm -f "$DATA_DIR/lib"
 ENV ARCHIVEBOX_LIB_SEED_DIR=/opt/archivebox/lib \

@@ -261,29 +261,23 @@ assert_writable_dir "$DATA_DIR/archive"
 assert_writable_dir "$PERSONAS_DIR/Default/chrome_profile"
 
 # The image installs every dependency into ARCHIVEBOX_LIB_SEED_DIR, which is
-# read-only under docker run --read-only. The collection keeps its own copy in
-# its lib dir: copy it on first start and whenever the image's dependencies
-# change. A lib dir outside the collection is left to whoever set it.
-sync_lib_dir_from_seed() {
-    run_as_archivebox /venv/bin/python3 "${BASH_SOURCE[0]%/*}/docker_lib_seed.py" sync "$ARCHIVEBOX_LIB_SEED_DIR" "$ABXPKG_LIB_DIR"
-}
+# read-only under docker run --read-only. The collection's lib dir links to it
+# instead of holding a copy (bin/docker_lib_seed.py). The links are refreshed
+# on every start, which is how a new image's dependencies reach the collection.
+# A lib dir outside the collection is left to whoever set it.
+lib_seed_sync=(/venv/bin/python3 "${BASH_SOURCE[0]%/*}/docker_lib_seed.py" sync "$ARCHIVEBOX_LIB_SEED_DIR" "$ABXPKG_LIB_DIR")
 if [[ -n "${ARCHIVEBOX_LIB_SEED_DIR:-}" && "$ABXPKG_LIB_DIR" == "$DATA_DIR"/* ]]; then
     lib_sync_status=0
-    sync_lib_dir_from_seed || lib_sync_status=$?
-    # 75: the old copy is not writable by this user, e.g. it was made under a
-    # previous PUID. Root removes it and the copy is made again as this user.
+    run_as_archivebox "${lib_seed_sync[@]}" || lib_sync_status=$?
+    # 75: parts of the lib dir belong to another user, e.g. a previous PUID.
+    # Root hands the directories and links it made to the current one.
     if (( lib_sync_status == 75 && EUID == 0 )); then
-        echo "[*] Removing the previous copy of the dependencies in $ABXPKG_LIB_DIR..." > /dev/stderr
-        # A mount point survives as an empty directory.
-        rm -rf -- "$ABXPKG_LIB_DIR" 2>/dev/null || true
-        ensure_dir "${ABXPKG_LIB_DIR%/*}"
-        ensure_dir "$ABXPKG_LIB_DIR"
         lib_sync_status=0
-        sync_lib_dir_from_seed || lib_sync_status=$?
+        "${lib_seed_sync[@]}" --owner "$TARGET_UID:$TARGET_GID" || lib_sync_status=$?
     fi
     if (( lib_sync_status == 75 )); then
-        echo -e "\n[X] Error: uid=$TARGET_UID cannot replace the copy of the image's dependencies in $ABXPKG_LIB_DIR." > /dev/stderr
-        echo -e "    Start the container as root once so it can replace it, or remove that directory and start again." > /dev/stderr
+        echo -e "\n[X] Error: uid=$TARGET_UID cannot update the links to the image's dependencies in $ABXPKG_LIB_DIR." > /dev/stderr
+        echo -e "    Start the container as root once so it can hand that directory to uid=$TARGET_UID, or remove it and start again." > /dev/stderr
         exit 3
     fi
     # The helper has printed why it stopped.

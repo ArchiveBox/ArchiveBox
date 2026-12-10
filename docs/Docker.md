@@ -156,9 +156,9 @@ Use port **5797** for new deployments. The Docker container also listens on the 
 <a id="dependencies-in-data"></a>
 #### Dependencies in `/data/lib`
 
-The image ships every plugin dependency preinstalled, and each collection keeps its own copy of them in [`ABXPKG_LIB_DIR`](https://github.com/ArchiveBox/ArchiveBox/wiki/Configuration#abxpkg_lib_dir), `/data/lib/<arch>-linux-docker` (for example `/data/lib/x86_64-linux-docker`). The entrypoint copies them there on first start and again whenever a new image ships different dependencies, which takes about 10 seconds on a local SSD and uses about 1.7 GB per collection and architecture. Dependencies installed later with `archivebox install` are kept with the collection until the next image with different dependencies replaces the copy. Collections from older images, which linked `/data/lib` to `/opt/archivebox/lib`, are moved to their own copy on the first start.
+The image ships every plugin dependency preinstalled in `/opt/archivebox/lib`. Each collection's [`ABXPKG_LIB_DIR`](https://github.com/ArchiveBox/ArchiveBox/wiki/Configuration#abxpkg_lib_dir), `/data/lib/<arch>-linux-docker` (for example `/data/lib/x86_64-linux-docker`), links to them instead of holding a copy: the entrypoint creates the directories abxpkg writes its caches and new packages into, and symlinks everything else to the image, which takes under 1 MB. It refreshes the links on every start, so a new image's dependencies are used from its first start. Dependencies installed later with `archivebox install` stay in the collection's lib dir and take precedence over the image's. A dependency the image ships only changes with a new image, since updating it in place would write through a link into the image. Collections from older images, which linked `/data/lib` to `/opt/archivebox/lib`, get their own lib dir on the first start.
 
-The entrypoint only fills an empty lib dir or one it filled before. If `/data/lib/<arch>-linux-docker` already holds other files it stops with an error instead; move them away, or point `ABXPKG_LIB_DIR` at another directory. A lib dir outside `/data` is left as configured.
+A lib dir outside `/data` is left as configured.
 
 <a id="read-only-root-filesystem"></a>
 #### Read-only root filesystem

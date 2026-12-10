@@ -1,8 +1,10 @@
-import json
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
+
+import pytest
 
 SEED_SCRIPT = Path(__file__).parents[2] / "bin" / "docker_lib_seed.py"
 
@@ -12,128 +14,115 @@ def run_seed_script(*args: Path | str) -> subprocess.CompletedProcess[str]:
 
 
 def make_seed(seed_dir: Path) -> None:
-    """A lib dir shaped like the image's: absolute paths in text, links and abxpkg caches."""
-    (seed_dir / "uv" / "venv" / "bin").mkdir(parents=True)
-    (seed_dir / "env" / "bin").mkdir(parents=True)
-    (seed_dir / "pnpm" / "node_modules" / ".bin").mkdir(parents=True)
-    tool = seed_dir / "uv" / "venv" / "bin" / "tool"
-    tool.write_text(f"#!{seed_dir}/uv/venv/bin/python3\nimport sys\n")
+    """A lib dir shaped like the image's: per-package roots, extensions, browsers, links and abxpkg caches."""
+    tool = seed_dir / "uv" / "packages" / "tool" / "venv" / "bin" / "tool"
+    tool.parent.mkdir(parents=True)
+    tool.write_text("#!/bin/sh\necho tool ran\n")
     tool.chmod(0o755)
-    (seed_dir / "pnpm" / ".modules.yaml").write_text(f"virtualStoreDir: {seed_dir}/pnpm/node_modules/.pnpm\nother: {seed_dir}-other/x\n")
-    (seed_dir / "pnpm" / "node_modules" / ".bin" / "shim").write_text(f'exec node "{seed_dir}/pnpm/node_modules/pkg/cli.js"\n')
-    (seed_dir / "uv" / "binary.bin").write_bytes(b"\x7fELF\0" + str(seed_dir).encode())
+    (seed_dir / "uv" / "packages" / "old" / "venv").mkdir(parents=True)
+    (seed_dir / "uv" / "derived.env").write_text("ABXPKG_DERIVED_CACHE='{}'\n")
+    (seed_dir / "uv" / "packages" / "tool" / "derived.env").write_text("ABXPKG_DERIVED_CACHE='{}'\n")
+    (seed_dir / "env" / "bin").mkdir(parents=True)
     (seed_dir / "env" / "bin" / "tool").symlink_to(tool)
-    (seed_dir / "env" / "bin" / "relative").symlink_to("../../uv/venv/bin/tool")
-    (seed_dir / "env" / "derived.env").write_text(f"ABXPKG_DERIVED_CACHE='{{\"{seed_dir}/env/bin/tool\": {{}}}}'\n")
+    extension = seed_dir / "chromewebstore" / "extensions" / "abc__ext"
+    extension.mkdir(parents=True)
+    (extension / "manifest.json").write_text("{}\n")
+    (seed_dir / "chromewebstore" / "extensions" / "ext.extension.json").write_text("{}\n")
+    browser = seed_dir / "puppeteer" / "cache" / "chrome" / "linux-1"
+    browser.mkdir(parents=True)
+    (browser / "chrome").write_text("binary\n")
+    (seed_dir / "puppeteer" / "bin").mkdir()
+    (seed_dir / "puppeteer" / "bin" / "chromium").symlink_to("../cache/chrome/linux-1/chrome")
     (seed_dir / "cache" / "uv").mkdir(parents=True)
+    (seed_dir / "cache" / "uv" / "wheel").write_text("build cache\n")
 
 
-def test_sync_copies_the_seed_once_and_relocates_its_paths(tmp_path):
+def test_sync_links_package_files_into_writable_directories(tmp_path):
     seed_dir = tmp_path / "seed"
     make_seed(seed_dir)
     lib_dir = tmp_path / "data" / "lib" / "machine"
 
-    prepared = run_seed_script("prepare", seed_dir)
-    assert prepared.returncode == 0, prepared.stderr
-    copied = run_seed_script("sync", seed_dir, lib_dir)
-    assert copied.returncode == 0, copied.stderr
-    assert "Copied dependencies" in copied.stderr
+    synced = run_seed_script("sync", seed_dir, lib_dir)
 
-    assert (lib_dir / "uv" / "venv" / "bin" / "tool").read_text().startswith(f"#!{lib_dir}/uv/venv/bin/python3\n")
-    assert os.access(lib_dir / "uv" / "venv" / "bin" / "tool", os.X_OK)
-    modules = (lib_dir / "pnpm" / ".modules.yaml").read_text()
-    assert f"virtualStoreDir: {lib_dir}/pnpm/node_modules/.pnpm\n" in modules
-    # Only the seed path itself is rewritten, not paths it is a prefix of.
-    assert f"other: {seed_dir}-other/x\n" in modules
-    assert (lib_dir / "pnpm" / "node_modules" / ".bin" / "shim").read_text() == f'exec node "{lib_dir}/pnpm/node_modules/pkg/cli.js"\n'
-    assert (lib_dir / "uv" / "binary.bin").read_bytes() == (seed_dir / "uv" / "binary.bin").read_bytes()
-    assert os.readlink(lib_dir / "env" / "bin" / "tool") == str(lib_dir / "uv" / "venv" / "bin" / "tool")
-    assert os.readlink(lib_dir / "env" / "bin" / "relative") == "../../uv/venv/bin/tool"
-    assert not (lib_dir / "env" / "derived.env").exists()
-    seed_info = json.loads((seed_dir / ".archivebox-lib-seed.json").read_text())
-    assert json.loads((lib_dir / ".archivebox-lib-seed.json").read_text()) == seed_info
-
-    # abxpkg rebuilds its caches and dependencies installed later stay put.
-    (lib_dir / "env" / "derived.env").write_text("rebuilt\n")
-    (lib_dir / "uv" / "installed-later").write_text("kept\n")
-    unchanged = run_seed_script("sync", seed_dir, lib_dir)
-    assert unchanged.returncode == 0, unchanged.stderr
-    assert unchanged.stderr == ""
-    assert (lib_dir / "env" / "derived.env").read_text() == "rebuilt\n"
-    assert (lib_dir / "uv" / "installed-later").read_text() == "kept\n"
-
-
-def test_seed_identity_ignores_timestamps_and_caches_but_not_contents(tmp_path):
-    seed_dir = tmp_path / "seed"
-    make_seed(seed_dir)
-    assert run_seed_script("prepare", seed_dir).returncode == 0
-    first_id = json.loads((seed_dir / ".archivebox-lib-seed.json").read_text())["id"]
-
-    os.utime(seed_dir / "pnpm" / ".modules.yaml", (0, 0))
-    (seed_dir / "env" / "derived.env").write_text("another build's cache\n")
-    (seed_dir / "cache" / "uv" / "entry").write_text("another build's cache\n")
-    assert run_seed_script("prepare", seed_dir).returncode == 0
-    assert json.loads((seed_dir / ".archivebox-lib-seed.json").read_text())["id"] == first_id
-
-    (seed_dir / "uv" / "venv" / "bin" / "new-tool").write_text("#!/bin/sh\n")
-    assert run_seed_script("prepare", seed_dir).returncode == 0
-    assert json.loads((seed_dir / ".archivebox-lib-seed.json").read_text())["id"] != first_id
+    assert synced.returncode == 0, synced.stderr
+    # abxpkg writes caches and installs new packages into these.
+    for directory in (
+        "uv",
+        "uv/packages",
+        "uv/packages/tool",
+        "env/bin",
+        "chromewebstore/extensions",
+        "chromewebstore/extensions/abc__ext",
+        "puppeteer/bin",
+        "puppeteer/cache/chrome",
+        "cache",
+    ):
+        path = lib_dir / directory
+        assert path.is_dir() and not path.is_symlink(), directory
+    # Package files stay in the seed.
+    for linked in (
+        "uv/packages/tool/venv",
+        "env/bin/tool",
+        "chromewebstore/extensions/abc__ext/manifest.json",
+        "chromewebstore/extensions/ext.extension.json",
+        "puppeteer/cache/chrome/linux-1",
+        "puppeteer/bin/chromium",
+    ):
+        assert os.readlink(lib_dir / linked) == str(seed_dir / linked), linked
+    tool_run = subprocess.run([lib_dir / "uv" / "packages" / "tool" / "venv" / "bin" / "tool"], capture_output=True, text=True)
+    assert tool_run.stdout == "tool ran\n"
+    assert (lib_dir / "puppeteer" / "bin" / "chromium").read_text() == "binary\n"
+    # abxpkg rebuilds its caches; package manager caches are the collection's own.
+    assert not list(lib_dir.rglob("derived.env"))
+    assert list((lib_dir / "cache").iterdir()) == []
 
 
-def test_sync_replaces_a_copy_of_another_seed(tmp_path):
+def test_sync_follows_a_new_seed_and_keeps_what_was_installed_at_runtime(tmp_path):
     seed_dir = tmp_path / "seed"
     make_seed(seed_dir)
     lib_dir = tmp_path / "data" / "lib" / "machine"
-    assert run_seed_script("prepare", seed_dir).returncode == 0
     assert run_seed_script("sync", seed_dir, lib_dir).returncode == 0
-    (lib_dir / "uv" / "installed-later").write_text("from the previous image\n")
-    # Some package managers install read-only trees; their owner still replaces them.
-    (lib_dir / "uv" / "read-only").mkdir()
-    (lib_dir / "uv" / "read-only" / "file").write_text("x\n")
-    (lib_dir / "uv" / "read-only").chmod(0o555)
+    # abxpkg writes its cache into every package dir it loads.
+    (lib_dir / "uv" / "packages" / "tool" / "derived.env").write_text("rebuilt\n")
+    (lib_dir / "uv" / "packages" / "old" / "derived.env").write_text("rebuilt\n")
+    runtime_package = lib_dir / "uv" / "packages" / "runtime"
+    (runtime_package / "venv").mkdir(parents=True)
+    # A runtime install of a package the next image also ships keeps precedence.
+    (seed_dir / "uv" / "packages" / "runtime" / "venv").mkdir(parents=True)
+    (seed_dir / "uv" / "packages" / "runtime" / "lockfile").write_text("seed\n")
 
-    (seed_dir / "uv" / "venv" / "bin" / "new-tool").write_text("#!/bin/sh\n")
-    assert run_seed_script("prepare", seed_dir).returncode == 0
-    recopied = run_seed_script("sync", seed_dir, lib_dir)
+    # The next image drops one package and ships another.
+    shutil.rmtree(seed_dir / "uv" / "packages" / "old")
+    (seed_dir / "uv" / "packages" / "new" / "venv").mkdir(parents=True)
+    shutil.rmtree(seed_dir / "uv" / "packages" / "tool" / "venv")
+    synced = run_seed_script("sync", seed_dir, lib_dir)
 
-    assert recopied.returncode == 0, recopied.stderr
-    assert (lib_dir / "uv" / "venv" / "bin" / "new-tool").is_file()
-    assert not (lib_dir / "uv" / "installed-later").exists()
-    assert not (lib_dir / "uv" / "read-only").exists()
-
-
-def test_sync_refuses_a_lib_dir_it_did_not_create(tmp_path):
-    seed_dir = tmp_path / "seed"
-    make_seed(seed_dir)
-    lib_dir = tmp_path / "data" / "lib" / "machine"
-    lib_dir.mkdir(parents=True)
-    (lib_dir / "user-file").write_text("mine\n")
-    assert run_seed_script("prepare", seed_dir).returncode == 0
-
-    refused = run_seed_script("sync", seed_dir, lib_dir)
-
-    assert refused.returncode == 1
-    assert "already contains files that were not copied from the image" in refused.stderr
-    assert sorted(path.name for path in lib_dir.iterdir()) == ["user-file"]
-    assert (lib_dir / "user-file").read_text() == "mine\n"
+    assert synced.returncode == 0, synced.stderr
+    assert synced.stderr == ""
+    assert not (lib_dir / "uv" / "packages" / "old").exists()
+    assert os.readlink(lib_dir / "uv" / "packages" / "new" / "venv") == str(seed_dir / "uv" / "packages" / "new" / "venv")
+    assert not (lib_dir / "uv" / "packages" / "tool" / "venv").is_symlink()
+    assert (lib_dir / "uv" / "packages" / "tool" / "derived.env").read_text() == "rebuilt\n"
+    assert sorted(path.name for path in runtime_package.iterdir()) == ["venv"]
+    assert not (runtime_package / "venv").is_symlink()
 
 
 def test_sync_replaces_links_to_the_seed_or_nowhere_and_keeps_other_links(tmp_path):
     seed_dir = tmp_path / "seed"
     make_seed(seed_dir)
-    assert run_seed_script("prepare", seed_dir).returncode == 0
+    seed_entries = sorted(path.name for path in seed_dir.iterdir())
 
     # Older images linked DATA_DIR/lib to the seed itself.
     old_image_data = tmp_path / "old-image-data"
     old_image_data.mkdir()
     (old_image_data / "lib").symlink_to(seed_dir)
     old_image_lib = old_image_data / "lib" / "machine"
-    assert run_seed_script("sync", seed_dir, old_image_lib).returncode == 0
+    synced = run_seed_script("sync", seed_dir, old_image_lib)
+    assert synced.returncode == 0, synced.stderr
+    assert "Replacing the link" in synced.stderr
     assert not (old_image_data / "lib").is_symlink()
-    assert (old_image_lib / ".archivebox-lib-seed.json").is_file()
-    assert sorted(path.name for path in seed_dir.iterdir()) == sorted(
-        [".archivebox-lib-seed.json", "cache", "env", "pnpm", "uv"],
-    )
+    assert (old_image_lib / "uv" / "packages" / "tool" / "venv").is_symlink()
+    assert sorted(path.name for path in seed_dir.iterdir()) == seed_entries
 
     # `archivebox install` outside Docker links it to a host path.
     host_data = tmp_path / "host-data"
@@ -151,4 +140,86 @@ def test_sync_replaces_links_to_the_seed_or_nowhere_and_keeps_other_links(tmp_pa
     (linked_data / "lib").symlink_to(elsewhere)
     assert run_seed_script("sync", seed_dir, linked_data / "lib" / "machine").returncode == 0
     assert (linked_data / "lib").is_symlink()
-    assert (elsewhere / "machine" / ".archivebox-lib-seed.json").is_file()
+    assert (elsewhere / "machine" / "uv" / "packages" / "tool" / "venv").is_symlink()
+
+
+def test_sync_leaves_a_lib_dir_inside_the_seed_alone(tmp_path):
+    seed_dir = tmp_path / "seed"
+    make_seed(seed_dir)
+    seed_entries = sorted(str(path.relative_to(seed_dir)) for path in seed_dir.rglob("*"))
+
+    synced = run_seed_script("sync", seed_dir, seed_dir)
+
+    assert synced.returncode == 0, synced.stderr
+    assert sorted(str(path.relative_to(seed_dir)) for path in seed_dir.rglob("*")) == seed_entries
+
+
+def test_prepare_lets_every_uid_read_the_seed_and_changes_only_what_it_must(tmp_path):
+    seed_dir = tmp_path / "seed"
+    make_seed(seed_dir)
+    private_file = seed_dir / "puppeteer" / "cache" / "chrome" / "linux-1" / "chrome"
+    private_file.chmod(0o600)
+    private_dir = seed_dir / "chromewebstore" / "extensions" / "abc__ext"
+    private_dir.chmod(0o700)
+    owner_executable = seed_dir / "chromewebstore" / "extensions" / "ext.extension.json"
+    owner_executable.chmod(0o744)
+    tool = seed_dir / "uv" / "packages" / "tool" / "venv" / "bin" / "tool"
+    # chmod updates ctime even when the mode stays the same.
+    untouched = {path: path.lstat().st_ctime_ns for path in (tool, owner_executable)}
+
+    prepared = run_seed_script("prepare", seed_dir)
+
+    assert prepared.returncode == 0, prepared.stderr
+    assert "Made 2 entries" in prepared.stderr
+    assert private_file.stat().st_mode & 0o777 == 0o644
+    assert private_dir.stat().st_mode & 0o777 == 0o755
+    assert owner_executable.stat().st_mode & 0o777 == 0o744
+    assert tool.stat().st_mode & 0o777 == 0o755
+    assert (seed_dir / "env" / "bin" / "tool").is_symlink()
+    assert {path: path.lstat().st_ctime_ns for path in untouched} == untouched
+
+
+def test_concurrent_syncs_on_one_collection_all_succeed(tmp_path):
+    seed_dir = tmp_path / "seed"
+    make_seed(seed_dir)
+    for index in range(40):
+        (seed_dir / "uv" / "packages" / f"package-{index}" / "venv").mkdir(parents=True)
+    lib_dir = tmp_path / "data" / "lib" / "machine"
+
+    def sync_four_at_once() -> list[subprocess.CompletedProcess[str]]:
+        command = [sys.executable, str(SEED_SCRIPT), "sync", str(seed_dir), str(lib_dir)]
+        processes = [subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) for _ in range(4)]
+        results = []
+        for process in processes:
+            stdout, stderr = process.communicate(timeout=60)
+            results.append(subprocess.CompletedProcess(command, process.returncode, stdout, stderr))
+        return results
+
+    # Containers starting together on a new collection, then after an image update dropped half the packages.
+    first_starts = sync_four_at_once()
+    for index in range(0, 40, 2):
+        shutil.rmtree(seed_dir / "uv" / "packages" / f"package-{index}")
+    later_starts = sync_four_at_once()
+
+    for result in [*first_starts, *later_starts]:
+        assert result.returncode == 0, result.stderr
+    packages = sorted(path.name for path in (lib_dir / "uv" / "packages").iterdir())
+    assert packages == sorted(path.name for path in (seed_dir / "uv" / "packages").iterdir())
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root can write any directory")
+def test_sync_stops_for_root_when_a_directory_belongs_to_another_user(tmp_path):
+    seed_dir = tmp_path / "seed"
+    make_seed(seed_dir)
+    lib_dir = tmp_path / "data" / "lib" / "machine"
+    assert run_seed_script("sync", seed_dir, lib_dir).returncode == 0
+    # A directory made under a previous PUID, with nothing left for sync to create or remove.
+    foreign_dir = lib_dir / "puppeteer" / "bin"
+    foreign_dir.chmod(0o555)
+    try:
+        synced = run_seed_script("sync", seed_dir, lib_dir)
+    finally:
+        foreign_dir.chmod(0o755)
+
+    assert synced.returncode == 75
+    assert str(foreign_dir) in synced.stderr

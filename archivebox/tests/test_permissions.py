@@ -211,7 +211,7 @@ def test_docker_entrypoint_keeps_root_pgid_and_validates_it_in_real_docker():
     assert '"PUID=1201 PGID=0" "-" pass 1201 0' in docker_validator
 
 
-def test_docker_entrypoint_copies_dependencies_into_data_and_validates_read_only_root():
+def test_docker_entrypoint_links_dependencies_into_data_and_validates_read_only_root():
     entrypoint = (Path(__file__).parents[2] / "bin" / "docker_entrypoint.sh").read_text(encoding="utf-8")
     docker_validator = (Path(__file__).parents[2] / "bin" / "validate_docker_uid_gid.sh").read_text(encoding="utf-8")
     collection_dirs = entrypoint.partition("collection_dirs=(")[2].partition("\n)")[0]
@@ -219,12 +219,12 @@ def test_docker_entrypoint_copies_dependencies_into_data_and_validates_read_only
     # The image's own files, CONFIG_DIR and the dependency seed, stay read-only.
     assert "$CONFIG_DIR" not in collection_dirs
     assert 'ensure_file_owner "$CONFIG_DIR' not in entrypoint
-    # Copy the seed before anything else creates paths inside the lib dir.
-    seed_sync = entrypoint.index("    sync_lib_dir_from_seed || lib_sync_status=$?")
+    # Link the seed before anything else creates paths inside the lib dir.
+    seed_sync = entrypoint.index('    run_as_archivebox "${lib_seed_sync[@]}" || lib_sync_status=$?')
     assert seed_sync < entrypoint.index('ensure_dir "$PLAYWRIGHT_BROWSERS_PATH"')
     assert seed_sync < entrypoint.index('for provider_dir in "$ABXPKG_LIB_DIR"/*; do')
-    assert 'run_read_only_root_case "read-only root filesystem copies dependencies into /data"' in docker_validator
-    assert 'run_data_lib_case "PUID remap replaces a stale dependency copy as the new user"' in docker_validator
+    assert 'run_read_only_root_case "read-only root filesystem links dependencies into /data"' in docker_validator
+    assert 'run_data_lib_case "PUID remap hands the lib dir to the new user"' in docker_validator
 
 
 def test_root_handoff_never_selects_filesystem_root():
