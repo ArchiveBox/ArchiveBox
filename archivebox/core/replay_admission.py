@@ -12,7 +12,7 @@ from html import escape
 
 from asgiref.sync import sync_to_async
 
-from archivebox.core.replay_timing import REPLAY_PREHEADER_TIMEOUT_AT
+from archivebox.core.replay_timing import REPLAY_PREHEADER_OPERATION, REPLAY_PREHEADER_TIMEOUT_AT
 from archivebox.workers.request_activity import REPLAY_PREHEADER_DEADLINE
 
 
@@ -269,8 +269,9 @@ class ReplayAdmission:
         timeout_response = None
         timeout_at = None
         headers_started = finished = False
+        current_operation = [None]
 
-        async def send_timeout():
+        async def send_timeout(operation, observed_at):
             body = b"Archive replay timed out before the response started.\n"
             headers = [
                 (b"content-type", b"text/plain; charset=utf-8"),
@@ -286,13 +287,23 @@ class ReplayAdmission:
                 # ASGI may report a closed client connection if it disconnects
                 # just as the storage deadline fires.
                 pass
+            if operation is not None:
+                name, started_at = operation
+                logging.getLogger("uvicorn.error").info(
+                    "Replay preheader timeout during %s after %.1f ms in operation",
+                    name,
+                    (observed_at - started_at) * 1000,
+                )
 
         def expire():
             nonlocal timeout_response, timeout_at
             # Django may still be inside a synchronous filesystem call. Send
             # the timeout without cancelling or releasing the admission slot.
+            # The filesystem call can outlast the timeout by a wide margin.
+            # Capture its phase while the request is still waiting on it.
+            operation = current_operation[0]
             timeout_at = time.perf_counter()
-            timeout_response = loop.create_task(send_timeout())
+            timeout_response = loop.create_task(send_timeout(operation, timeout_at))
 
         def arm():
             nonlocal timer
@@ -315,6 +326,7 @@ class ReplayAdmission:
                     **scope,
                     REPLAY_PREHEADER_DEADLINE: lambda: loop.call_soon_threadsafe(arm),
                     REPLAY_PREHEADER_TIMEOUT_AT: lambda: timeout_at,
+                    REPLAY_PREHEADER_OPERATION: current_operation,
                 },
                 receive,
                 send_before_timeout,

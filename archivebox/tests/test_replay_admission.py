@@ -466,11 +466,12 @@ def test_stalled_replay_deadline_keeps_slots_and_preserves_started_ranges_and_sa
     initialized_archive,
     admin_user,
     recursive_test_site,
+    caplog,
 ):
     from threading import Event, getprofile, setprofile
 
     from archivebox.core.asgi import ArchiveBoxASGIHandler
-    from archivebox.core.views import _build_snapshot_replay_response
+    from archivebox.misc.serve_static import _resolve_contained_path
 
     token = APIToken.objects.create(created_by=admin_user)
     api = get_api_base_url()
@@ -489,7 +490,7 @@ def test_stalled_replay_deadline_keeps_slots_and_preserves_started_ranges_and_sa
         initial = {"type": "http.request", "body": b"", "more_body": False}
 
         def hold_replay(frame, event, _arg):
-            if event == "call" and frame.f_code is _build_snapshot_replay_response.__code__:
+            if event == "call" and frame.f_code is _resolve_contained_path.__code__:
                 loop.call_soon_threadsafe(entered.put_nowait, None)
                 assert release.wait(30)
 
@@ -539,6 +540,9 @@ def test_stalled_replay_deadline_keeps_slots_and_preserves_started_ranges_and_sa
             assert all(not client.future.done() for client in stalled)
             assert not disconnected_task.done() and not range_task.done()
             assert range_output.empty()
+            sampled = [r.getMessage() for r in caplog.records if r.getMessage().startswith("Replay preheader timeout")]
+            assert len(sampled) == 3
+            assert all("during validate_output_target after" in message for message in sampled)
             assert (await exchange(app, scope))[0]["status"] == 429
             async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=api) as client:
                 saved = await client.post("/api/v1/cli/add", headers={"Authorization": f"Bearer {token.token}"}, json={"urls": [url]})
@@ -562,5 +566,14 @@ def test_stalled_replay_deadline_keeps_slots_and_preserves_started_ranges_and_sa
         assert b"".join(body) == b"real"
         assert (await exchange(app, scope))[0]["status"] == 200
 
-    asyncio.run(run())
+    logger = logging.getLogger("uvicorn.error")
+    propagates = logger.propagate
+    logger.propagate = False
+    logger.addHandler(caplog.handler)
+    try:
+        with caplog.at_level(logging.INFO, logger=logger.name):
+            asyncio.run(run())
+    finally:
+        logger.removeHandler(caplog.handler)
+        logger.propagate = propagates
     assert Crawl.objects.filter(urls=url, created_by=admin_user).exists()

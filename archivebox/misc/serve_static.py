@@ -34,7 +34,7 @@ from markdown import markdown
 
 from archivebox.config.common import get_config
 from archivebox.core.context_processors import get_static_cache_key
-from archivebox.core.replay_timing import measure_replay_phase
+from archivebox.core.replay_timing import measure_replay_io, measure_replay_phase
 from archivebox.misc.logging_util import printable_filesize
 from abx_plugins.plugins.base.html import Resources
 from abx_plugins.plugins.base.django import RangedFileReader, _is_asgi_request, _stream_ranged_file_async
@@ -211,35 +211,46 @@ def _open_archive_path(document_root: str | Path, rel_path: str, *, case_sensiti
         with measure_replay_phase(request, "output_lookup"):
             if hasattr(os, "O_PATH"):
                 try:
-                    fd = os.open(fullpath, os.O_PATH | os.O_CLOEXEC)
+                    with measure_replay_io(request, "output_path_open"):
+                        fd = os.open(fullpath, os.O_PATH | os.O_CLOEXEC)
                 except (FileNotFoundError, NotADirectoryError):
                     if case_sensitive:
                         raise
-                    fullpath, rel_path = _casefold_archive_path(root, rel_path)
-                    fd = os.open(fullpath, os.O_PATH | os.O_CLOEXEC)
+                    with measure_replay_io(request, "casefold_lookup"):
+                        fullpath, rel_path = _casefold_archive_path(root, rel_path)
+                    with measure_replay_io(request, "output_path_open"):
+                        fd = os.open(fullpath, os.O_PATH | os.O_CLOEXEC)
                 handles.callback(os.close, fd)
                 pinned = Path(f"/proc/self/fd/{fd}")
-                resolved = Path(os.readlink(pinned))
-                if not rel_path:
-                    root = resolved
-                elif not resolved.is_relative_to(root):
-                    # Resolve a legacy root alias only when the opened inode differs
-                    # from its lexical path. Ordinary roots need no separate lookup.
-                    root = _resolve_existing_path(root) or root.resolve(strict=True)
-                fullpath = _resolve_contained_path(root, fullpath, resolved=resolved)
-                info = os.fstat(fd)
+                with measure_replay_io(request, "validate_output_target"):
+                    resolved = Path(os.readlink(pinned))
+                    if not rel_path:
+                        root = resolved
+                    elif not resolved.is_relative_to(root):
+                        # Resolve a legacy root alias only when the opened inode differs
+                        # from its lexical path. Ordinary roots need no separate lookup.
+                        root = _resolve_existing_path(root) or root.resolve(strict=True)
+                    fullpath = _resolve_contained_path(root, fullpath, resolved=resolved)
+                with measure_replay_io(request, "output_inode_stat"):
+                    info = os.fstat(fd)
             else:
-                root = root.resolve(strict=True)
-                fullpath = Path(safe_join(root, rel_path))
+                with measure_replay_io(request, "validate_output_target"):
+                    root = root.resolve(strict=True)
+                    fullpath = Path(safe_join(root, rel_path))
                 try:
-                    fullpath = _resolve_contained_path(root, fullpath)
-                    info = fullpath.stat()
+                    with measure_replay_io(request, "validate_output_target"):
+                        fullpath = _resolve_contained_path(root, fullpath)
+                    with measure_replay_io(request, "output_inode_stat"):
+                        info = fullpath.stat()
                 except (FileNotFoundError, NotADirectoryError):
                     if case_sensitive:
                         raise
-                    fullpath, rel_path = _casefold_archive_path(root, rel_path)
-                    fullpath = _resolve_contained_path(root, fullpath)
-                    info = fullpath.stat()
+                    with measure_replay_io(request, "casefold_lookup"):
+                        fullpath, rel_path = _casefold_archive_path(root, rel_path)
+                    with measure_replay_io(request, "validate_output_target"):
+                        fullpath = _resolve_contained_path(root, fullpath)
+                    with measure_replay_io(request, "output_inode_stat"):
+                        info = fullpath.stat()
                 pinned = fullpath
             if not (stat.S_ISREG(info.st_mode) or stat.S_ISDIR(info.st_mode)):
                 raise Http404("Archive output is not a file or directory")
@@ -542,7 +553,7 @@ def _render_directory_index(
     visible_entries = []
     # Resolve the containing directory once. Re-resolving every ordinary
     # entry repeats all ancestor lstat calls against remote/FUSE storage.
-    with measure_replay_phase(request, "directory_scan"):
+    with measure_replay_io(request, "directory_scan"):
         if fullpath != document_root:
             fullpath = _resolve_contained_path(document_root, fullpath)
         with os.scandir(fullpath) as directory:
@@ -1163,7 +1174,7 @@ def serve_static_with_byterange_support(
         if source is None:
             # Delay payload I/O until the representation actually needs bytes:
             # HEAD, 304, and viewer wrappers only need the pinned metadata.
-            with measure_replay_phase(request, "source_open"):
+            with measure_replay_io(request, "source_open"):
                 source = pinned.open("rb")
         source.seek(0)
         return source

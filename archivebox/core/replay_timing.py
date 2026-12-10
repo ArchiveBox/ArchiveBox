@@ -11,6 +11,7 @@ from time import perf_counter
 from django.conf import settings
 
 _SCOPE_KEY = "archivebox.replay_timing"
+REPLAY_PREHEADER_OPERATION = "archivebox.replay_preheader_operation"
 REPLAY_PREHEADER_TIMEOUT_AT = "archivebox.replay_preheader_timeout_at"
 logger = logging.getLogger(__name__)
 
@@ -33,6 +34,19 @@ def measure_replay_phase(request, phase):
         yield
     finally:
         durations[phase] = durations.get(phase, 0.0) + perf_counter() - started
+
+
+@contextmanager
+def measure_replay_io(request, operation):
+    pending = getattr(request, "scope", {}).get(REPLAY_PREHEADER_OPERATION)
+    if pending is not None:
+        pending[0] = (operation, perf_counter())
+    try:
+        with measure_replay_phase(request, operation):
+            yield
+    finally:
+        if pending is not None:
+            pending[0] = None
 
 
 def _active_http_span():
@@ -73,7 +87,17 @@ def _attach_slow_phases(span, phases, durations, observed_at, timeout_at, final_
     attributes.update(
         {
             f"archivebox.replay.{phase}_duration_ms": milliseconds(durations[phase])
-            for phase in ("output_lookup", "source_open", "prepare_output", "directory_scan", "render")
+            for phase in (
+                "output_lookup",
+                "output_path_open",
+                "casefold_lookup",
+                "output_inode_stat",
+                "validate_output_target",
+                "source_open",
+                "prepare_output",
+                "directory_scan",
+                "render",
+            )
             if phase in durations
         },
     )
