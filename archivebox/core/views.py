@@ -2347,9 +2347,7 @@ class AddView(UserPassesTestMixin, FormView):
         permissions = str(form.cleaned_data.get("permissions") or "public").strip().lower()
         can_override_crawl_config = self._can_override_crawl_config()
         selected_plugins = form.cleaned_data.get("plugins", [])
-        plugins = ""
-        if can_override_crawl_config and (selected_plugins or form.data.get("capture_plugins") == "explicit"):
-            plugins = format_plugin_selection(selected_plugins)
+        plugins = format_plugin_selection(selected_plugins) if can_override_crawl_config else ""
         schedule = form.cleaned_data.get("schedule", "").strip() if can_override_crawl_config else ""
         persona = form.cleaned_data.get("persona")
         start_paused = form.cleaned_data.get("start_paused", False) if can_override_crawl_config else False

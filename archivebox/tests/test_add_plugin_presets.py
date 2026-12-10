@@ -20,6 +20,8 @@ def test_add_preset_updates_plugin_settings_and_saves_once(live_server, browser_
     port = urlsplit(live_server.url).port
     machine = Machine.current()
     machine.config = {**machine.config, "BASE_URL": f"http://archivebox.localhost:{port}"}
+    if preset == "clear-all":
+        machine.config.update(ARCHIVEWEBPAGE_ENABLED=True, RESPONSES_ENABLED=False)
     machine.save(update_fields=["config"])
     origin = f"http://admin.archivebox.localhost:{port}"
 
@@ -115,7 +117,8 @@ def test_add_preset_updates_plugin_settings_and_saves_once(live_server, browser_
         assert parse_plugin_selection(effective) == parse_plugin_selection(stored)
         if preset == "clear-all":
             assert stored == effective == ""
-            assert {"wget", "title"} <= active
+            assert {"wget", "title", "archivewebpage"} <= active
+            assert "responses" not in active
         elif preset == "text-only":
             assert set(parse_plugin_selection(stored) or []) == plugins
             assert {"dom", "title", "hashes"} <= active

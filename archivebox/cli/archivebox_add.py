@@ -386,7 +386,7 @@ def add(
     "--plugins",
     "-p",
     default="",
-    help="Comma-separated capture plugins (e.g. title,screenshot), blank to inherit, or [] for none.",
+    help="Comma-separated capture plugins (e.g. title,screenshot). An empty selection uses configured defaults.",
 )
 @click.option("--extract", default="", help="Comma-separated plugins or output types to extract e.g. title,pdf,text/html,image,...")
 @click.option("--persona", default="Default", help="Authentication profile to use when archiving")

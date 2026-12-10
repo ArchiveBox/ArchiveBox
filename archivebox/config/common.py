@@ -289,13 +289,13 @@ def build_crawl_config_snapshot(
     """Build the frozen crawl config stored on Crawl.config at creation time."""
     from .schema import PLUGIN_CONFIG_SCHEMAS, ArchiveBoxBaseConfig
 
-    explicit_overrides = set(overrides or {})
+    crawl_overrides = normalize_runtime_config(overrides, exclude_keys=host_config_keys())
+    if parse_plugin_selection(crawl_overrides.get("PLUGINS")) is None:
+        # An empty selection must not shadow a nonempty Machine or Persona default.
+        crawl_overrides.pop("PLUGINS", None)
+    explicit_overrides = set(crawl_overrides)
     plugin_owned_keys = set(_plugin_config_properties(PLUGIN_CONFIG_SCHEMAS)) - set(ArchiveBoxBaseConfig.model_fields)
-    effective = get_config(
-        persona=persona,
-        base_config=base_config,
-        overrides=normalize_runtime_config(overrides, exclude_keys=host_config_keys()),
-    )
+    effective = get_config(persona=persona, base_config=base_config, overrides=crawl_overrides)
     frozen = effective.for_crawl_frozen()
     # Persona-owned plugin values stay live unless the crawl explicitly overrides them.
     if persona is not None:

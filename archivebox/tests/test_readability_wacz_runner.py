@@ -63,7 +63,7 @@ def test_archivewebpage_capture_supplies_readability_without_other_html_producer
     assert result.returncode == 0, f"{result.stdout}\n{result.stderr}"
 
     result = run_archivebox_cmd(
-        ["add", "--depth=0", "--max-urls=1", url],
+        ["add", "--depth=0", "--max-urls=1", "--plugins=[]", url],
         cwd=initialized_archive,
         env=env,
         timeout=120,
@@ -76,7 +76,7 @@ def test_archivewebpage_capture_supplies_readability_without_other_html_producer
         snapshot = Snapshot.objects.get(url=url)
         assert snapshot.status == Snapshot.StatusChoices.SEALED
         results = snapshot.archiveresult_set
-        assert not results.filter(plugin="dom").exists()
+        assert not results.filter(plugin__in=("dom", "responses")).exists()
         recording = results.get(hook_name="on_Snapshot__65_archivewebpage_stop")
         assert recording.status == ArchiveResult.StatusChoices.SUCCEEDED, recording.output_str
         readability = results.get(hook_name="on_Snapshot__66_readability")

@@ -633,7 +633,7 @@ def test_load_run_state_uses_real_lib_dir_for_machine_binary_config(tmp_path, he
 
 @pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize("snapshot_id_format", ["queued", "compact", "dashed", "uuid"])
-def test_crawl_runner_empty_plugin_selection_emits_lifecycle_and_seals_crawl(tmp_path, snapshot_id_format):
+def test_crawl_runner_without_capture_hooks_emits_lifecycle_and_seals_crawl(tmp_path, snapshot_id_format):
     from abx_dl.events import CrawlCleanupEvent, CrawlCompletedEvent, CrawlEvent, CrawlSetupEvent, CrawlStartEvent, MachineEvent
     from abx_dl.events import SnapshotCompletedEvent, SnapshotEvent
     from archivebox.base_models.models import get_or_create_system_user_pk
@@ -645,7 +645,6 @@ def test_crawl_runner_empty_plugin_selection_emits_lifecycle_and_seals_crawl(tmp
         urls="https://example.com",
         config={
             "ABXPKG_LIB_DIR": str(tmp_path / "lib"),
-            "PLUGINS": "[]",
             "CHROME_BINARY": "",
         },
         created_by_id=get_or_create_system_user_pk(),
@@ -657,7 +656,7 @@ def test_crawl_runner_empty_plugin_selection_emits_lifecycle_and_seals_crawl(tmp
         snapshot = Snapshot.objects.create(crawl=crawl, url=crawl.urls)
         uuid = UUID(int=snapshot.id.int)
         snapshot_ids = [{"compact": uuid.hex, "dashed": str(uuid), "uuid": uuid}[snapshot_id_format]]
-    runner = CrawlRunner(crawl, snapshot_ids=snapshot_ids)
+    runner = CrawlRunner(crawl, snapshot_ids=snapshot_ids, selected_plugins=[])
 
     seen_events = {
         CrawlEvent: [],

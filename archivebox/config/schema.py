@@ -654,7 +654,7 @@ class ArchiveBoxBaseConfig(
         else:
             selected_plugins = set()
         search_backend = self.SEARCH_BACKEND_ENGINE.strip().lower()
-        if search_backend and plugin_names != []:
+        if search_backend:
             selected_plugins.add(f"search_backend_{search_backend}")
         if respect_current_enabled:
             selected_plugins.difference_update(disabled_plugins)

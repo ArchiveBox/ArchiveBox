@@ -2,11 +2,9 @@
 
 import json
 
-NO_CAPTURE_PLUGINS = "[]"
-
 
 def parse_plugin_selection(value: object) -> list[str] | None:
-    """None inherits defaults, [] explicitly selects no capture plugins."""
+    """An empty selection inherits the configured capture plugins."""
     if value is None:
         return None
     if isinstance(value, str):
@@ -23,8 +21,9 @@ def parse_plugin_selection(value: object) -> list[str] | None:
                 value = parsed
     if not isinstance(value, (list, tuple, set)):
         value = [value]
-    return list(dict.fromkeys(str(plugin).strip().lower() for plugin in value if str(plugin).strip()))
+    names = list(dict.fromkeys(str(plugin).strip().lower() for plugin in value if str(plugin).strip()))
+    return names or None
 
 
 def format_plugin_selection(names: list[str]) -> str:
-    return ",".join(names) if names else NO_CAPTURE_PLUGINS
+    return ",".join(names)
