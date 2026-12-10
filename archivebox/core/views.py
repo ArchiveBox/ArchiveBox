@@ -33,6 +33,7 @@ from django.utils.html import format_html, format_html_join
 from django.utils.http import url_has_allowed_host_and_scheme
 from django.utils.http import content_disposition_header
 from django.utils.cache import get_conditional_response, patch_cache_control, patch_vary_headers
+from django.utils.functional import SimpleLazyObject
 from django.utils.safestring import mark_safe
 from django.utils import timezone
 from django.views import View
@@ -1849,7 +1850,8 @@ class PublicIndexView(ListView):
             "search_mode": search_mode,
             "search_mode_options": get_search_mode_options(config=runtime_config),
             "public_search_stream_pending": public_search_pending,
-            "folder_tree": self.folder_tree,
+            # Tag/Domain sidebars and retained fragments do not need folder visibility checks.
+            "folder_tree": self.folder_tree if settings.CUSTOM_TEMPLATES_ENABLED else SimpleLazyObject(lambda: self.folder_tree),
             "selected_folder": self.selected_folder,
             "folder_breadcrumbs": self.folder_breadcrumbs,
             "folder_readonly": True,
@@ -1894,12 +1896,12 @@ class PublicIndexView(ListView):
             context["search_retained"] = self.retained_rows
             snapshots = snapshots[self.retained_rows :]
         if not context.get("search_retained"):
-            context.update(sidebar_context(self.request, public=True, folder_tree=self.folder_tree))
+            context.update(sidebar_context(self.request, public=True, folder_tree=context["folder_tree"]))
         if not self.search_fragment:
             context["search_placeholder"] = sidebar_search_placeholder(
                 self.request,
                 entries=context.get("sidebar_entries", ()),
-                folder_tree=self.folder_tree,
+                folder_tree=context["folder_tree"],
                 public=True,
             )
         tag_names_by_snapshot: dict[str, list[str]] = {str(snapshot.id): [] for snapshot in snapshots}
