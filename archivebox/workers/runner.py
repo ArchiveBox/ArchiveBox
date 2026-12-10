@@ -928,17 +928,18 @@ class CrawlRunner:
             snapshot_ids = [str(snapshot_id) for snapshot_id in self.initial_snapshot_ids]
         else:
             # Within-crawl FIFO breadth-first; policy above _first_due_id.
-            pending_snapshots = list(
+            pending_snapshot_ids = (
                 self.crawl.snapshot_set.filter(
                     Q(status__in=Snapshot.RUNNABLE_STATES)
                     | Q(status=Snapshot.StatusChoices.SEALED, config__RETRY_PLUGINS__0__isnull=False),
                 )
                 .filter(retry_at__lte=timezone.now())
-                .order_by("depth", "created_at", "pk"),
+                .order_by("depth", "created_at", "pk")
+                .values_list("id", flat=True)
+                .iterator()
             )
-            if pending_snapshots:
-                snapshot_ids = [str(snapshot.id) for snapshot in pending_snapshots]
-            else:
+            snapshot_ids = [str(snapshot_id) for snapshot_id in pending_snapshot_ids]
+            if not snapshot_ids:
                 if self.crawl.snapshot_set.exclude(status__in=[Snapshot.StatusChoices.SEALED, Snapshot.StatusChoices.PAUSED]).exists():
                     return []
                 created = self.create_initial_snapshots()
