@@ -972,9 +972,19 @@ def _rewrite_original_domain_links(request, html_text: str, rel_path: str) -> tu
     return rewrite_navigation_links("".join(chunks), snapshot.url, links, asset_base=asset_base)
 
 
+class _PassiveThumbnailResources(Resources):
+    def handle_starttag(self, tag, attrs):
+        # A passive thumbnail needs only script fetches, not the asset spans
+        # collected by the ordinary replay parser.
+        if tag in {"script", "link"}:
+            super().handle_starttag(tag, attrs)
+
+    handle_startendtag = handle_starttag
+
+
 def _passive_html_thumbnail(html_text: str) -> str:
     """Omit unusable script fetches from a scriptless card, not full replay."""
-    resources = Resources(html_text, passive=True)
+    resources = _PassiveThumbnailResources(html_text, passive=True)
     resources.feed(html_text)
     chunks = []
     previous = 0
