@@ -533,6 +533,38 @@ def url_prefix_upper_bound(prefix):
     return prefix[:-1] + chr(ord(prefix[-1]) + 1) if prefix else prefix
 
 
+def json_substring_guard(column, params, needles, *, match_case):
+    # A string/boolean match needs these letters in the serialized JSON too,
+    # unless an ASCII letter was escaped. Four letters exclude SQLite's numeric
+    # renderings (including Inf). For case-insensitive matches, avoid I/K/S:
+    # Python also folds dotted/dotless I, Kelvin sign and long S to those letters.
+    # Other Unicode text cannot produce this anchor and need not trigger parsing.
+    letters = "abcdefghijklmnopqrstuvwxyz" if match_case else "abcdefghjlmnopqrtuvwxyz"
+    anchors = []
+    unicode_case = False
+    for needle in needles:
+        anchor = max(re.findall(f"[{letters}{letters.upper()}]{{4,}}", needle), key=len, default="")
+        if not anchor:
+            # Keep the existing broad prefilter for words without a safe run
+            # (e.g. coding). Such runs may also come from Unicode case folding.
+            anchor = max(re.findall(r"[A-Za-z]{4,}", needle), key=len, default="")
+            unicode_case |= bool(anchor)
+        anchors.append(anchor)
+    if not anchors or not all(anchors):
+        return None
+    clauses = [f"typeof({column}) != 'text'"]
+    values = [*params]
+    for anchor in dict.fromkeys(anchors):
+        clauses.append(f"{column} LIKE %s")
+        values.extend((*params, f"%{anchor}%"))
+    clauses.append(f"{column} GLOB %s")
+    values.extend((*params, r"*\u*" if unicode_case else r"*\u00[4-7][0-9A-Fa-f]*"))
+    if unicode_case:
+        clauses.append(f"length({column}) != length(CAST({column} AS BLOB))")
+        values.extend((*params, *params))
+    return f"({' OR '.join(clauses)})", tuple(values)
+
+
 class ConfigContains(Func):
     """Django can address a known JSON path; here we need every scalar value."""
 
@@ -562,28 +594,10 @@ class ConfigContains(Func):
             sql = f"""SELECT 1 FROM json_tree({column}) j WHERE j.type NOT IN ('null','array','object')
                       AND (CASE j.type WHEN 'true' THEN 'true' WHEN 'false' THEN 'false'
                                 ELSE CAST(j.atom AS TEXT) END) REGEXP ('{prefix}' || {value})"""
-            # Four consecutive ASCII letters can only come from a string or
-            # boolean (SQLite renders non-finite numbers as at most "Inf").
-            # If that text is absent from ASCII JSON, only a Unicode escape
-            # could decode to it. Always check the scalar itself for positives:
-            # matching an object key or text spanning values is insufficient.
-            anchor = re.search(r"[A-Za-z]{4,}", self.needle)
-            if anchor:
-                guard = (
-                    f"(typeof({column}) != 'text' OR instr(lower({column}), %s) OR instr({column}, %s) "
-                    f"OR length({column}) != length(CAST({column} AS BLOB)))"
-                )
-                return f"({guard} AND EXISTS ({sql}))", (
-                    *lhs_params,
-                    *lhs_params,
-                    anchor.group().lower(),
-                    *lhs_params,
-                    r"\u",
-                    *lhs_params,
-                    *lhs_params,
-                    *lhs_params,
-                    *rhs_params,
-                )
+            if guard := json_substring_guard(column, lhs_params, (self.needle,), match_case=self.match_case):
+                # The serialized text is only a necessary condition. Keys and
+                # text spanning scalar boundaries must never prove a value hit.
+                return f"({guard[0]} AND EXISTS ({sql}))", (*guard[1], *lhs_params, *rhs_params)
         return f"EXISTS ({sql})", (*lhs_params, *rhs_params)
 
 
@@ -594,6 +608,11 @@ class OutputPathExists(Func):
     # Enumerating JSON keys has the same scheduling cost as enumerating values.
     sql_cost = (1, 0, 0)
 
+    def __init__(self, field, predicate, *, needles=(), match_case=False):
+        self.needles = needles
+        self.match_case = match_case
+        super().__init__(field, predicate)
+
     def as_sql(self, compiler, connection, **extra_context):
         column, params = compiler.compile(self.source_expressions[0])
         predicate, values = compiler.compile(self.source_expressions[1])
@@ -603,12 +622,16 @@ class OutputPathExists(Func):
         else:
             keys = f"json_each({column}) AS j"
             predicate = f"typeof(j.key) = 'text' AND ({predicate})"
+            if guard := json_substring_guard(column, params, self.needles, match_case=self.match_case):
+                return f"({guard[0]} AND EXISTS (SELECT 1 FROM {keys} WHERE {predicate}))", (*guard[1], *params, *values)
         return f"EXISTS (SELECT 1 FROM {keys} WHERE {predicate})", (*params, *values)
 
 
 def recorded_path_contains(value):
     key = RawSQL("j.key", (), output_field=TextField())
-    results = ArchiveResult.objects.filter(snapshot_id=OuterRef("pk")).filter(OutputPathExists("output_files", substring(key, value)))
+    results = ArchiveResult.objects.filter(snapshot_id=OuterRef("pk")).filter(
+        OutputPathExists("output_files", substring(key, value), needles=(value,), match_case=has_uppercase(value)),
+    )
     return Q(Exists(results))
 
 
@@ -774,7 +797,7 @@ def sql_leaf(term, db, *, rules=None, stack=(), public=False):
             possible = reduce(or_, (Q(IContains(path, part)) for part in extensions))
             unicode_path = Q(GreaterThan(Length(Cast(path, BinaryField())), Length(path)))
             keys = (possible | unicode_path) & keys
-        return Q(Exists(results.filter(OutputPathExists("output_files", keys))))
+        return Q(Exists(results.filter(OutputPathExists("output_files", keys, needles=extensions, match_case=match_case))))
     if f == "meta":
         fields = (
             "url",

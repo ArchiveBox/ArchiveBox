@@ -175,6 +175,90 @@ def test_meta_search_matches_json_values_and_shared_crawls(crawl):
         assert not matches("Study")
 
 
+def test_absent_json_substrings_do_not_visit_unrelated_entries(crawl):
+    from django.db import connection
+    from archivebox.search.language import ConfigContains, recorded_path_contains
+
+    snap = Snapshot.objects.create(crawl=crawl, url="https://sqlite.org/json1.html")
+    result = ArchiveResult.objects.create(snapshot=snap, plugin="wget")
+    steps = []
+    for width in (32, 1024):
+        # Non-ASCII metadata is common in manifests. Its escaped representation
+        # must not force a traversal when it cannot produce the searched text.
+        entries = {f"assets/figure-{i}.svg": {"caption": "café"} for i in range(width)}
+        Snapshot.objects.filter(pk=snap.pk).update(config=entries)
+        ArchiveResult.objects.filter(pk=result.pk).update(output_files=entries)
+        counts = []
+        for predicate in (ConfigContains("config", "quaternions"), recorded_path_contains("quaternions")):
+            count = 0
+
+            def progress():
+                nonlocal count
+                count += 1
+                return 0
+
+            if connection.vendor == "sqlite":
+                connection.connection.set_progress_handler(progress, 1)
+            try:
+                assert not list(Snapshot.objects.filter(pk=snap.pk).filter(predicate).values_list("pk", flat=True))
+            finally:
+                if connection.vendor == "sqlite":
+                    connection.connection.set_progress_handler(None, 0)
+            counts.append(count)
+        steps.append(counts)
+    # A 32-fold larger irrelevant object should not enumerate 32 times as many
+    # entries. Relative VM work avoids machine-speed and SQLite-version limits.
+    if connection.vendor == "sqlite":
+        assert all(large < small * 2 for small, large in zip(*steps, strict=True)), steps
+
+
+def test_json_substring_prefilters_preserve_escapes_and_value_boundaries(crawl):
+    from django.db import connection
+    from archivebox.search.language import ConfigContains, recorded_path_contains
+
+    examples = [
+        '{"quaternions.html": "quaternions"}',
+        r'{"qu\u0061ternions.html": "qu\u0061ternions"}',
+        r'{"qu\u0041ternions.html": "qu\u0041ternions"}',
+        '{"quaternionſ.html": "quaternionſ"}',
+        '{"quaternİons.html": "quaternİons"}',
+        '{"quaternıons.html": "quaternıons"}',
+        '{"Keyboard.html": "Keyboard"}',
+        '{"ſtudy.html": "ſtudy"}',
+        '{"other.html": "quaternions"}',
+        '{"quaternions.html": "other"}',
+        json.dumps({"quaternions"[:5]: "quaternions"[5:]}),
+    ]
+    rows = []
+    for index, raw in enumerate(examples):
+        snap = Snapshot.objects.create(crawl=crawl, url=f"https://sqlite.org/json1.html?case={index}")
+        result = ArchiveResult.objects.create(snapshot=snap, plugin="wget")
+        # Preserve both literal Unicode and valid ASCII escapes in the stored
+        # JSON. Re-serializing through JSONField would erase that distinction.
+        with connection.cursor() as cursor:
+            cursor.execute("UPDATE core_snapshot SET config = %s WHERE id = %s", [raw, snap.pk.hex])
+            cursor.execute("UPDATE core_archiveresult SET output_files = %s WHERE id = %s", [raw, result.pk.hex])
+        rows.append(snap)
+    scope = Snapshot.objects.filter(pk__in=[row.pk for row in rows])
+    import re
+    from django.db.models import Value
+    from django.db.models.lookups import IRegex, Regex
+    from archivebox.search.language import has_uppercase
+
+    for needle in ("quaternions", "quAternions", "quaternions.html", "html", "keyboard", "study"):
+        lookup = Regex if has_uppercase(needle) else IRegex
+        expected = [set(), set()]
+        for row, raw in zip(rows, examples, strict=True):
+            decoded = json.loads(raw)
+            # Compare decoded text with the backend's original regex semantics;
+            # PostgreSQL's locale and Python need not fold Unicode identically.
+            for matches, texts in zip(expected, (decoded.values(), decoded.keys()), strict=True):
+                if any(scope.filter(lookup(Value(text), Value(re.escape(needle)))).exists() for text in texts):
+                    matches.add(row.pk)
+        assert set(scope.filter(ConfigContains("config", needle)).values_list("pk", flat=True)) == expected[0]
+        assert set(scope.filter(recorded_path_contains(needle)).values_list("pk", flat=True)) == expected[1]
+
+
 def test_metadata_waves_preserve_boolean_membership_and_explicit_sort(crawl):
     from archivebox.search.interpreter import sql_snapshot_search
 
