@@ -76,11 +76,16 @@ body.model-snapshot.change-list .snapshot-library:not(:has(> .snapshot-library-r
     box-shadow: inset 0 -1px var(--hairline-color, #e4e7ec);
   }
 }
+/* The filter pane arrives after the footer in the HTML and can push it down.
+   Paint pagination only once the expanded pane is in the layout. */
+body.model-snapshot.change-list:not(.filters-collapsed) .snapshot-library:not(:has(> .snapshot-library-ready)) #changelist-form > .changelist-footer {
+  visibility: hidden;
+}
 @media (max-width: 767px) {
-  /* The filter pane arrives after the table in the HTML, but sits above it
-     in the mobile grid. Do not paint results or the footer in the wrong row. */
+  /* The filter pane sits above the table in the mobile grid. Keep the results
+     from painting there before the pane has arrived. */
   body.model-snapshot.change-list:not(.filters-collapsed) .snapshot-library:not(:has(> .snapshot-library-ready)) {
-    #changelist-form > :is(.results, .changelist-footer), #result_list tr::after { visibility: hidden; }
+    #changelist-form > .results, #result_list tr::after { visibility: hidden; }
   }
 }
 /* Fill the scroll area below short result lists with the pagination surface. */
