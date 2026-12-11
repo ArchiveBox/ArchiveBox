@@ -70,6 +70,7 @@ def test_search_waits_for_final_table(live_server, admin_user, crawl, browser_ru
         # The status is a row of the same grid as the toolbar/counts. Its
         # divider must reach the results edge at every responsive breakpoint.
         status = page.locator(".archivebox-search-stream-status")
+        expect(status).to_have_text("Loading results…")
         progress = status.bounding_box()
         results = page.locator("#result_list").bounding_box()
         assert progress["x"] == pytest.approx(results["x"], abs=1)
@@ -77,6 +78,7 @@ def test_search_waits_for_final_table(live_server, admin_user, crawl, browser_ru
         assert progress["y"] + progress["height"] <= results["y"] + 1
         expect(page.locator("#result_list input.action-select")).to_have_count(1)
         expect(page.locator("#changelist-search")).not_to_have_attribute("aria-busy", "true")
+        expect(status).to_be_hidden()
         assert page.locator(".snapshot-library > #content-main").evaluate("e => getComputedStyle(e).backgroundColor") == page.locator(
             ".snapshot-pagination",
         ).evaluate("e => getComputedStyle(e).backgroundColor")
@@ -93,12 +95,16 @@ def test_search_waits_for_final_table(live_server, admin_user, crawl, browser_ru
             expect(page.locator("#folder-sidebar .library-export-toggle")).to_have_count(1)
             expect(page.locator("#folder-sidebar .library-import-toggle")).to_have_count(1)
 
-        for suffix in ("", "grid/"):
-            page.goto(f"{admin_url}/admin/core/snapshot/{suffix}")
-            expect(page.locator("#changelist-form input.action-select")).to_have_count(41)
+        for path, count in (("", 41), ("grid/", 41), ("?q=meta:python", 40), ("grid/?q=meta:python", 40)):
+            page.goto(f"{admin_url}/admin/core/snapshot/{path}")
+            expect(page.locator("#changelist-form input.action-select")).to_have_count(count)
             footer = page.locator(".changelist-footer")
             assert footer.bounding_box()["y"] > 1000
-            footer.scroll_into_view_if_needed()
+            # Playwright can scroll clipped ancestors programmatically. Wheel over
+            # a visible result to check that a person can actually reach the footer.
+            first = page.locator("#result_list tbody tr, .cards > .card").first
+            first.hover()
+            page.mouse.wheel(0, footer.bounding_box()["y"])
             expect(footer).to_be_in_viewport()
             assert (
                 page.locator("#changelist-form > .results, #changelist-form > .cards").evaluate("e => e.getBoundingClientRect().bottom")

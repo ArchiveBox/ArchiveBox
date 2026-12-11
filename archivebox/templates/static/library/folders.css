@@ -92,7 +92,9 @@ body.model-snapshot.change-list #content:has(> .snapshot-library) { display: fle
 body.model-snapshot.change-list #content:has(> .snapshot-library) > .clear { display: none; }
 body.model-snapshot.change-list .snapshot-library { flex: 1; }
 body.model-snapshot.change-list .snapshot-library > #content-main { display: flex; flex-direction: column; }
-body.model-snapshot.change-list .snapshot-library #changelist { flex: 1; align-items: stretch; }
+/* The main pane scrolls. Give its changelist the full height of the rows
+   so the changelist's overflow rule cannot clip them inside the viewport. */
+body.model-snapshot.change-list .snapshot-library #changelist { flex: 1 0 auto; align-items: stretch; }
 body.model-snapshot.change-list .snapshot-library #changelist .changelist-form-container { display: flex; flex-direction: column; }
 body.model-snapshot.change-list .snapshot-library #changelist .changelist-form-container > div {
   flex: 1;
@@ -373,7 +375,8 @@ body.model-snapshot.change-list .snapshot-library #changelist #changelist-form>.
     grid-template-rows: auto minmax(min-content, 1fr);
     align-content: stretch;
   }
-  body.model-snapshot.change-list #container:has(.snapshot-library) {
+  /* Tablets stack the sidebar above the list and scroll the whole page. */
+  body.model-snapshot.change-list #container:has(> #content > .snapshot-library) {
     height: auto;
     overflow: visible;
   }

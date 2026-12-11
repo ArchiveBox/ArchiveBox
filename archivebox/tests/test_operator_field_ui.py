@@ -476,7 +476,7 @@ def test_progress_stays_visible_until_late_file_hit(archivebox_daemon_server, br
         expect(bar).to_have_attribute("value", "13")
         status = page.locator(".archivebox-search-stream-status:visible")
         expect(status).to_contain_text("sqlite · 13/14 checked")
-        expect(status).to_contain_text(re.compile(r"\d+s/∞ · idle \d+/30s"))
+        expect(status).to_contain_text(re.compile(r"\d+s · idle \d+/30s"))
         expect(rows.filter(has_text="Late content")).to_be_visible(timeout=30000)
         expect(page.locator(".archivebox-search-stream-status:visible")).to_have_count(0)
         expect(rows).to_have_count(2)

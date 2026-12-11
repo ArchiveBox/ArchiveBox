@@ -61,6 +61,8 @@ function searchProgress(pageSize) {
     clock.className = 'search-phase-time';
     // Announce phase changes, without reading the ticking clock every second.
     clock.setAttribute('aria-live', 'off');
+    const details = document.createElement('span');
+    details.append(icon, label, numbers, clock);
     const phases = {
         planning: ['Plan', 'search'], sql: ['SQL', 'database'], python: ['Python', 'type'],
         links: ['FS · links', 'link'], files: ['FS · files', 'file'],
@@ -70,15 +72,16 @@ function searchProgress(pageSize) {
     function tick() {
         const delta = performance.now() - received;
         const seconds = Math.floor(((state?.ms || 0) + delta) / 1000);
-        let text = state ? seconds + 's/' + (state.limit == null ? '∞' : Math.round(state.limit) + 's') : seconds + 's';
+        let text = seconds + 's';
+        if (state?.limit != null) text += '/' + Math.round(state.limit) + 's';
         if (state?.idle != null) text += ' · idle ' + Math.floor((state.idle + delta) / 1000) + '/' + state.stall + 's';
         if (text !== clock.textContent) clock.textContent = text;
     }
     return {
         show(status) {
-            if (bar.parentNode !== status) status.replaceChildren(bar, icon, label, numbers, clock);
+            if (bar.parentNode !== status) status.replaceChildren(bar, details);
             status.hidden = false;
-            if (!timer) { tick(); timer = setInterval(tick, 1000); }
+            if (!timer && clock.parentNode) { tick(); timer = setInterval(tick, 1000); }
         },
         stop() { clearInterval(timer); timer = null; },
         count(value) {
@@ -95,7 +98,7 @@ function searchProgress(pageSize) {
             numbers.data = state.checked || state.total != null
                 ? ' · ' + state.checked.toLocaleString() + (state.total == null ? '' : '/' + state.total.toLocaleString()) + ' checked'
                 : '';
-            clock.title = state.limit == null ? 'Phase elapsed · no search-imposed deadline' : 'Phase elapsed / timeout';
+            clock.title = state.limit == null ? 'Phase elapsed' : 'Phase elapsed / timeout';
             if (state.idle != null) clock.title += ' · idle since last worker output / stall timeout';
             if (!verifying && (state.checked || state.total != null || ['links', 'files'].includes(state.phase))) {
                 verifying = true;
@@ -113,7 +116,14 @@ function searchProgress(pageSize) {
             tick();
             return true;
         },
-        finishing() { bar.value = bar.max; },
+        finishing() {
+            // The stream has ended, but the final result rows may still be in flight.
+            this.stop();
+            bar.value = bar.max;
+            bar.removeAttribute('aria-valuetext');
+            bar.setAttribute('aria-label', 'Search complete');
+            details.textContent = ' Loading results…';
+        },
     };
 }
 // Consume the first real row with the same renderer as a later HTTP fragment.
