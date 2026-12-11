@@ -8,7 +8,13 @@ from pathlib import Path
 
 from abx_plugins import get_plugins_dir
 
-SHARED_CHROME_HELPERS = {"browser_runtime", "resolve_abxpkg_chrome_env", "ci_browser_dependency_cache"}
+SHARED_CHROME_HELPERS = {
+    "_install_real_chrome_for_test",
+    "browser_runtime",
+    "ci_browser_dependency_cache",
+    "hermetic_chrome_lib_dir",
+    "resolve_abxpkg_chrome_env",
+}
 
 
 def literal_strings(node):
@@ -55,7 +61,25 @@ def requires_chrome(plugin, seen=None):
     return any(requires_chrome(dependency, seen) for dependency in plugin_config(plugin).get("required_plugins", ()))
 
 
-def needs_browser(path):
+def plugin_test_source(node):
+    if not isinstance(node, ast.ImportFrom) or node.level or not node.module:
+        return None
+    base, *parts = node.module.split(".")
+    if base != "abx_plugins" or len(parts) < 4 or parts[0] != "plugins" or parts[2] != "archivebox":
+        return None
+    if not all(part.isidentifier() for part in parts):
+        return None
+    plugin_root = get_plugins_dir().resolve()
+    path = (plugin_root.joinpath(*parts[1:]).with_suffix(".py")).resolve()
+    return path if path.is_relative_to(plugin_root) and path.is_file() else None
+
+
+def needs_browser(path, seen=None):
+    path = path.resolve()
+    seen = set() if seen is None else seen
+    if path in seen:
+        return False
+    seen.add(path)
     for node in ast.walk(ast.parse(path.read_text(), filename=str(path))):
         if (
             (isinstance(node, ast.Name) and node.id in SHARED_CHROME_HELPERS)
@@ -63,6 +87,11 @@ def needs_browser(path):
             or (isinstance(node, ast.Attribute) and node.attr in SHARED_CHROME_HELPERS)
             or (isinstance(node, ast.Call) and any(requires_chrome(plugin) for plugin in cli_plugins(node)))
         ):
+            return True
+        # Host-integration files can re-export plugin-owned cases instead of
+        # declaring their fixtures in the ArchiveBox entry point.
+        imported = plugin_test_source(node)
+        if imported is not None and needs_browser(imported, seen):
             return True
     return False
 
