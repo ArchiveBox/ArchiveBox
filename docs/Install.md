@@ -110,7 +110,7 @@ See our [Dependencies](https://github.com/ArchiveBox/ArchiveBox#dependencies) do
 
 ### 1. Install `uv` or the ArchiveBox OS package
 
-ArchiveBox itself is the only tool you need to bootstrap manually. After that, `archivebox install` resolves every runtime dependency through `abxpkg`, preferring compatible host binaries and installing managed ones only when needed.
+ArchiveBox itself is the only tool you need to bootstrap manually. After that, `archivebox install` resolves every runtime dependency through `abxpkg`, preferring compatible host binaries and installing managed ones only when needed. Use uv 0.13 or newer for the dev channel commands on this page.
 
 <img src="https://imgur.zervice.io/Ue9BI7n.png" width="30px" align="right"/>
 
@@ -129,7 +129,7 @@ Or use Homebrew to install `uv`, then install ArchiveBox with `uv`:
 
 ```bash
 brew install uv
-uv tool install --python 3.13 --prerelease explicit --upgrade 'archivebox>=0.9.0rc0,<0.10'
+uv tool install --python 3.13 --prerelease explicit --prerelease-package archivebox=allow --upgrade 'archivebox>=0.9.0rc0,<0.10'
 ```
 
 <img src="https://assets.ubuntu.com/v1/c5cb0f8e-picto-ubuntu.svg" width="30px" align="right"/>
@@ -161,7 +161,7 @@ Alternatively, install with `uv`:
 ```bash
 curl -LsSf https://astral.sh/uv/install.sh | sh
 source "$HOME/.local/bin/env"
-uv tool install --python 3.13 --prerelease explicit --upgrade 'archivebox>=0.9.0rc0,<0.10'
+uv tool install --python 3.13 --prerelease explicit --prerelease-package archivebox=allow --upgrade 'archivebox>=0.9.0rc0,<0.10'
 ```
 
 Or install with [Homebrew on Linux](https://docs.brew.sh/Homebrew-on-Linux). Run Homebrew as your normal non-root user; Homebrew does not support `sudo brew` or root installs.
@@ -180,7 +180,7 @@ If you are not using the apt or Homebrew packages above, install ArchiveBox with
 
 ```bash
 # get the dev version of ArchiveBox
-uv tool install --python 3.13 --prerelease explicit --upgrade 'archivebox>=0.9.0rc0,<0.10'
+uv tool install --python 3.13 --prerelease explicit --prerelease-package archivebox=allow --upgrade 'archivebox>=0.9.0rc0,<0.10'
 
 # if the optional ldap extra must compile locally on Debian/Ubuntu, install its headers and retry
 # sudo apt install build-essential libldap2-dev libsasl2-dev
@@ -270,7 +270,7 @@ cd ~/archivebox
 tar -czf "archivebox-data-$(date +%s).tar.gz" data/
 
 # get the dev version of ArchiveBox
-uv tool install --python 3.13 --prerelease explicit --upgrade 'archivebox>=0.9.0rc0,<0.10'
+uv tool install --python 3.13 --prerelease explicit --prerelease-package archivebox=allow --upgrade 'archivebox>=0.9.0rc0,<0.10'
 # or: sudo apt update && sudo apt install --only-upgrade archivebox
 # or: brew update && brew upgrade archivebox
 
