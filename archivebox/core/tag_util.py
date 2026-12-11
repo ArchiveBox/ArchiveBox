@@ -177,12 +177,8 @@ def get_tag_by_ref(tag_ref: str | int) -> Tag:
 
 
 def get_or_create_tag(name: str, created_by: User | None = None) -> tuple[Tag, bool]:
-    normalized_name = normalize_tag_name(name)
-    if not normalized_name:
-        raise ValueError("Tag name is required")
-
     defaults = {"created_by": created_by} if created_by is not None else None
-    return Tag.get_or_create_by_name(normalized_name, defaults=defaults)
+    return Tag.get_or_create_by_name(name, defaults=defaults)
 
 
 def rename_tag(tag: Tag, name: str) -> Tag:
