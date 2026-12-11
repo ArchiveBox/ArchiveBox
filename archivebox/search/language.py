@@ -348,38 +348,44 @@ def sql_bounds(node, sql, text=None, *, db=None, max_cost=None):
         connector = Q.OR if disjunction else Q.AND
         args = node.args
         grouped = []
-        if db and node.op == "or":
-            # Parentheses do not change an OR's membership. Collect its positive
-            # alternatives before emitting subqueries, without distributing any AND.
+        if db:
+            # Boolean simplification can turn NOT(OR) into an AND of negated
+            # leaves. Both forms can share a single posting set.
+            negated_members = node.op == "and"
+
             def alternatives(children):
                 for child in children:
-                    if isinstance(child, Expr) and child.op == "or":
+                    if isinstance(child, Expr) and child.op == node.op:
                         yield from alternatives(child.args)
                     else:
                         yield child
 
             args = list(alternatives(args))
+            members = {
+                arg: arg.args[0] if negated_members else arg
+                for arg in args
+                if not negated_members or (isinstance(arg, Expr) and arg.op == "not")
+            }
             for field in ("domain", "tags"):
-                terms = [
-                    arg
-                    for arg in args
-                    if isinstance(arg, Term)
-                    and arg.field == field
-                    and arg in sql
+                terms = {
+                    arg: term
+                    for arg, term in members.items()
+                    if isinstance(term, Term)
+                    and term.field == field
+                    and term in sql
                     # Several comma-separated tags require ALL of their
                     # assignments. They cannot join a single tag-name union.
-                    and (field != "tags" or len(arg.items or arg.value.split(",")) == 1)
-                ]
+                    and (field != "tags" or len(term.items or term.value.split(",")) == 1)
+                }
                 if len(terms) < 2:
                     continue
                 if field == "domain":
-                    predicate = domain_substring(",".join(term.value for term in terms), db)
+                    predicate = domain_substring(",".join(term.value for term in terms.values()), db)
                 else:
-                    names = reduce(or_, (substring("name", (term.items or (term.value,))[0]) for term in terms))
+                    names = reduce(or_, (substring("name", (term.items or (term.value,))[0]) for term in terms.values()))
                     predicate = snapshots_with_matching_tags(names)
-                grouped.append(~predicate if negated else predicate)
-                consumed = set(terms)
-                args = [arg for arg in args if arg not in consumed]
+                grouped.append(~predicate if negated != negated_members else predicate)
+                args = [arg for arg in args if arg not in terms]
 
         bounds = [visit(arg, negated) for arg in args]
         bounds.extend(sql_predicate_bounds(predicate, max_cost) for predicate in grouped)
