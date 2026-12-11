@@ -101,6 +101,33 @@ class CrawlCreateSchema(Schema):
     config: dict = {}
 
 
+class DomainCrawlCreateSchema(Schema):
+    url: str
+
+
+@router.post("/domains", response=CrawlSchema, url_name="create_domain_crawl")
+def create_domain_crawl(request: HttpRequest, data: DomainCrawlCreateSchema):
+    """Queue the same one-time domain crawl as the Domains form, using its defaults."""
+    from archivebox.domains.forms import DomainCrawlForm
+
+    defaults = DomainCrawlForm()
+    form_data = {
+        name: defaults.get_initial_for_field(field, name)
+        for name, field in defaults.fields.items()
+        if name != "url_filters" and defaults.get_initial_for_field(field, name) is not None
+    }
+    filters = defaults.get_initial_for_field(defaults.fields["url_filters"], "url_filters")
+    form_data.update({
+        f"url_filters_{name}": "on" if value is True else "" if value is False else value
+        for name, value in filters.items()
+    })
+    form_data["url"] = data.url
+    form = DomainCrawlForm(form_data)
+    if not form.is_valid():
+        raise HttpError(400, "; ".join(f"{field}: {', '.join(errors)}" for field, errors in form.errors.items()))
+    return form.save(request.user)
+
+
 class CrawlDeleteResponseSchema(Schema):
     success: bool
     crawl_id: str
