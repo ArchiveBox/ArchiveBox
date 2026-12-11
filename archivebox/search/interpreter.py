@@ -835,7 +835,7 @@ class SnapshotSearch:
                 metadata_sql = {term: predicate for term, predicate in self.sql.items() if not sql_predicate_cost(predicate)[0]}
                 metadata_certain, _ = sql_bounds(self.tree, metadata_sql, self.indexed_evidence | self.metadata_evidence)
                 if isinstance(metadata_certain, Q):
-                    for pk in self.ranked_metadata(text, metadata_certain, quick):
+                    for pk in self.ranked_metadata(text, metadata_certain, quick, metadata_sql):
                         confirmed.add(pk.hex)
                         yield pk
             elif isinstance(quick, Q):
@@ -979,7 +979,7 @@ class SnapshotSearch:
                     if len(seen) == limit:
                         return
 
-    def ranked_metadata(self, terms, certain, quick):
+    def ranked_metadata(self, terms, certain, quick, sql):
         # These are disjoint lazy queries, without a database-wide score sort.
         # The first host/prefix seek can return a row while the later tiers have
         # yet to run. SQL membership and the original permission scope apply to
@@ -1006,7 +1006,9 @@ class SnapshotSearch:
         # its tag, crawl and trigram posting sets on every pass.
         if len(terms) > 1:
             columns = {t: substring("url", t.value) | substring("title", t.value) for t in terms}
-            cheap, _ = sql_bounds(self.tree, self.sql, columns)
+            # Keep the same cost restriction as the full metadata wave: an
+            # OR branch must not reintroduce JSON scanning into this probe.
+            cheap, _ = sql_bounds(self.tree, sql, columns)
             if isinstance(cheap, Q):
                 early = []
                 rows = remaining.filter(tiers[0]).filter(cheap).values_list("pk", flat=True)[:PAGE_SIZE]

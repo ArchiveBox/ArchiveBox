@@ -336,6 +336,14 @@ def test_index_results_precede_filename_scan_without_losing_mixed_boolean_matche
             # Mixed filename/index proofs still qualify through the same AND.
             assert hits.index(indexed.pk) < hits.index(filename.pk)
 
+    # A hostname hint does not prove the other word. Even the bounded first
+    # metadata probe must defer a JSON-only OR branch until index hits arrive.
+    filename.url = "https://orbit.example/file"
+    filename.save(update_fields=["url"])
+    hits = list(SnapshotSearch(scope, "(orbit rocket) OR filetype:pdf", config=config, streaming=True).stream())
+    assert set(hits) == {snap.pk for snap in rows[:5]} and len(hits) == 5
+    assert hits.index(indexed.pk) < hits.index(filename.pk)
+
 
 @pytest.mark.django_db(transaction=True)
 def test_stream_resumes_metadata_windows_after_a_full_first_page(crawl):
