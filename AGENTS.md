@@ -6,6 +6,7 @@ ArchiveBox is the full self-hosted web archiving app. Keep this repo on the `dev
 
 - Use `uv` and `uv run` for Python commands. Do not use system `python`, direct `.venv/bin/python`, or `pip` commands.
 - Prefer existing repo patterns, helper APIs, fixtures, scripts, and command surfaces.
+- Never push a database migration, schema change, or persistent index directly to `dev`. The user must review it first. General performance or feature requests do not authorize one. Prepare it for review and wait for explicit approval before merging or publishing it.
 - Keep edits focused and minimal. Do not add wrappers, shims, aliases, or extra abstraction layers unless the current code path requires them.
 - Do not weaken assertions, skip tests, xfail tests, or accept flaky behavior.
 - No mocks, monkeypatches, fakes, simulated handlers, fake binaries, fake hooks, fake buses, or direct shortcuts around user-facing flows.
