@@ -318,6 +318,9 @@ def test_index_results_precede_filename_scan_without_losing_mixed_boolean_matche
         ("orbit rocket", rows[:5]),
         ("rocket AND orbit", rows[:5]),
         ("orbit OR rocket", rows[:5]),
+        ("orbit OR filetype:pdf", rows[:5]),
+        ("filetype:pdf AND rocket", [filename, path_index]),
+        ("rocket AND ~filetype:pdf", [title, indexed, title_index]),
         ("orbit AND (rocket OR title:unmatched)", rows[:5]),
         ("(orbit AND rocket) OR url:/5", rows),
         ("rocket AND ~orbit", []),
@@ -328,7 +331,7 @@ def test_index_results_precede_filename_scan_without_losing_mixed_boolean_matche
         assert list(SnapshotSearch(scope.order_by("pk"), query, config=config, streaming=True).stream()) == sorted(
             snap.pk for snap in expected
         )
-        if query == "orbit rocket":
+        if query in ("orbit rocket", "orbit OR filetype:pdf"):
             # Filename-only discoveries must not hold up native index hits.
             # Mixed filename/index proofs still qualify through the same AND.
             assert hits.index(indexed.pk) < hits.index(filename.pk)

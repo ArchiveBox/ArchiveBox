@@ -38,6 +38,7 @@ from archivebox.search.language import (
     simplify,
     sql_bounds,
     sql_leaf,
+    sql_predicate_cost,
     substring,
     tags_predicate,
     text_metadata,
@@ -824,7 +825,12 @@ class SnapshotSearch:
                 # must not hold URL/title/notes or ready index hits behind that
                 # scan. These bounds prove the original Boolean expression
                 # using ordinary metadata alone; unknown leaves remain unknown.
-                metadata_certain, _ = sql_bounds(self.tree, self.sql, self.metadata_evidence)
+                # An expensive explicit OR branch (filetype or config, for
+                # example) must not smuggle its JSON scan into this first
+                # wave. The existing lower-bound planner can leave it unknown
+                # until index candidates or the exhaustive pass prove it.
+                metadata_sql = {term: predicate for term, predicate in self.sql.items() if not sql_predicate_cost(predicate)[0]}
+                metadata_certain, _ = sql_bounds(self.tree, metadata_sql, self.indexed_evidence | self.metadata_evidence)
                 if isinstance(metadata_certain, Q):
                     for pk in self.ranked_metadata(text, metadata_certain, quick):
                         confirmed.add(pk)
@@ -847,7 +853,8 @@ class SnapshotSearch:
                 if isinstance(metadata_certain, Q):
                     remaining = remaining.exclude(metadata_certain)
                 rows = remaining.filter(certain).values_list("pk", flat=True).iterator(chunk_size=1)
-                for pk in self.sql_rows(rows, activity="filenames"):
+                activity = "filenames" if len(metadata_sql) == len(self.sql) else "sql"
+                for pk in self.sql_rows(rows, activity=activity):
                     if not self.active():
                         return
                     if pk not in confirmed:
