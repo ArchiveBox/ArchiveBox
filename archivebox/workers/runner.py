@@ -34,7 +34,12 @@ if TYPE_CHECKING:
     from abx_dl.cli import LiveBusUI
     from abx_dl.events import CrawlAbortEvent, CrawlStartEvent, SnapshotCleanupEvent, SnapshotEvent
 
-from archivebox.workers.resource_admission import RESOURCE_RECHECK_SECONDS, resource_admission, snapshot_memory_requirement
+from archivebox.workers.resource_admission import (
+    ProcessTreeMemorySample,
+    RESOURCE_RECHECK_SECONDS,
+    resource_admission,
+    snapshot_memory_requirement,
+)
 
 from archivebox.config.common import (
     RUNTIME_REPORTING_CONFIG_KEYS,
@@ -241,6 +246,7 @@ class CrawlRunner:
         self._warmup_snapshot_id: str | None = None
         self._memory_baseline: int | None = None
         self._memory_peak_cost = 0
+        self._memory_peak_sample: tuple[ProcessTreeMemorySample, int, int, int | None] | None = None
         self._observed_snapshot_cost: int | None = None
         self._resource_deferred = False
         self._initial_snapshot_admitted = False
@@ -606,6 +612,7 @@ class CrawlRunner:
         if not any(not task.done() for task in self.snapshot_tasks.values()):
             self._memory_baseline = resource_admission.process_tree_memory()
             self._memory_peak_cost = 0
+            self._memory_peak_sample = None
             if self._observed_snapshot_cost is None:
                 self._warmup_snapshot_id = snapshot_id
         else:
@@ -704,21 +711,22 @@ class CrawlRunner:
         # Keep that work off the event loop so hooks and heartbeats can progress.
         baseline = self._memory_baseline
         snapshot_ids = set(self.snapshot_tasks)
-        used = await asyncio.to_thread(resource_admission.process_tree_memory)
+        sample = await asyncio.to_thread(resource_admission.sample_process_tree_memory)
         # Completion can replace the batch while the sample runs. Its memory
         # must never be attributed to a different set of captures.
         if self._memory_baseline != baseline or set(self.snapshot_tasks) != snapshot_ids:
             return None
-        if used is not None:
+        if sample is not None:
             # Keep sampling overlapping captures: their average is a lower
             # bound on the largest capture's cost, not a reason to stop learning.
             # Count tracked tasks until their completion is consumed so finishing
             # a task does not attribute its resident bytes to its siblings.
-            growth = max(0, used - baseline)
-            self._memory_peak_cost = max(
-                self._memory_peak_cost,
-                growth // max(1, len(self.snapshot_tasks)),
-            )
+            growth = max(0, sample.total_bytes - baseline)
+            tracked = len(snapshot_ids)
+            peak = growth // max(1, tracked)
+            if peak > self._memory_peak_cost:
+                self._memory_peak_cost = peak
+                self._memory_peak_sample = sample, tracked, growth, self._observed_snapshot_cost
             if self._observed_snapshot_cost is not None:
                 self._observed_snapshot_cost = max(self._observed_snapshot_cost, self._memory_peak_cost)
             return growth
@@ -732,15 +740,37 @@ class CrawlRunner:
         if self._memory_baseline is not None and self._memory_baseline > 0:
             # A short child between 2s samples or shared Chrome heap shrinkage can hide growth; reserve the measured whole-tree baseline.
             observed_cost = self._memory_peak_cost or self._memory_baseline
-            resource_admission.observed_snapshot_cost = max(
-                observed_cost,
-                int((resource_admission.observed_snapshot_cost or 0) * 0.9),
-            )
+            prior_cost = resource_admission.observed_snapshot_cost
+            resource_admission.observed_snapshot_cost = max(observed_cost, int((prior_cost or 0) * 0.9))
             self._observed_snapshot_cost = resource_admission.observed_snapshot_cost
+
+            # Admission can retain a peak long after the winning process tree
+            # has changed. Log that sample once, not a later view of the tree.
+            sample = tracked = growth = sample_prior_cost = None
+            if self._observed_snapshot_cost > observed_cost:
+                source = "prior_decay"
+            elif self._memory_peak_sample is None:
+                source = "baseline_fallback"
+            else:
+                source = "sampled_peak"
+                sample, tracked, growth, sample_prior_cost = self._memory_peak_sample
             logging.getLogger(__name__).info(
-                "Snapshot admission: concurrency limit=%s, observed memory cost=%s bytes",
+                "Snapshot admission: concurrency limit=%s, observed memory cost=%s bytes"
+                " cost_source=%s previous_cost_bytes=%s baseline_bytes=%s"
+                " sample_finished_unix_ns=%s sample_tracked_count=%s sample_growth_bytes=%s sample_previous_cost_bytes=%s"
+                " sample_pss_bytes=%s sample_swap_bytes=%s sample_rss_fallback_bytes=%s",
                 self.max_concurrent_snapshots,
                 self._observed_snapshot_cost,
+                source,
+                prior_cost,
+                self._memory_baseline,
+                sample.finished_unix_ns if sample is not None else None,
+                tracked,
+                growth,
+                sample_prior_cost,
+                sample.pss_bytes if sample is not None else None,
+                sample.swap_bytes if sample is not None else None,
+                sample.rss_fallback_bytes if sample is not None else None,
             )
         self._warmup_snapshot_id = None
 

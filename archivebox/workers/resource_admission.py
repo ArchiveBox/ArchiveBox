@@ -8,6 +8,7 @@ import stat
 import sys
 import time
 from pathlib import Path
+from typing import NamedTuple
 
 import psutil
 
@@ -91,6 +92,17 @@ def host_swap_free_bytes(meminfo_swap_free: int) -> int:
         return 0
     disk_free = disk_backed_swap_free_bytes(swaps, zram_swap_identifiers())
     return min(max(0, meminfo_swap_free), disk_free)
+
+
+class ProcessTreeMemorySample(NamedTuple):
+    finished_unix_ns: int
+    pss_bytes: int
+    swap_bytes: int
+    rss_fallback_bytes: int
+
+    @property
+    def total_bytes(self) -> int:
+        return self.pss_bytes + self.swap_bytes + self.rss_fallback_bytes
 
 
 class ResourceAdmission:
@@ -404,6 +416,10 @@ class ResourceAdmission:
         return max(0, available)
 
     def process_tree_memory(self) -> int | None:
+        sample = self.sample_process_tree_memory()
+        return sample.total_bytes if sample is not None else None
+
+    def sample_process_tree_memory(self) -> ProcessTreeMemorySample | None:
         """Measure RAM and swap attributable to this runner and its children."""
         # Learn only this runner's process tree. Sibling web/importer processes
         # consume shared headroom, but their growth is not a capture's cost.
@@ -412,7 +428,7 @@ class ResourceAdmission:
             processes = [process, *process.children(recursive=True)]
         except (psutil.Error, OSError):
             return None
-        used_bytes = 0
+        pss_bytes = swap_bytes = rss_fallback_bytes = 0
         for child in processes:
             try:
                 if sys.platform.startswith("linux"):
@@ -421,16 +437,17 @@ class ResourceAdmission:
                         # Chrome's processes share substantial resident
                         # memory. RSS charges those pages once per process
                         # and can falsely serialize captures on an idle host.
-                        used_bytes += memory.pss + memory.swap
+                        pss_bytes += memory.pss
+                        swap_bytes += memory.swap
                         continue
                     except psutil.AccessDenied:
                         # Restricted /proc access still gets conservative
                         # accounting through the available RSS measurement.
                         pass
-                used_bytes += child.memory_info().rss
+                rss_fallback_bytes += child.memory_info().rss
             except (psutil.Error, OSError):
                 continue
-        return used_bytes
+        return ProcessTreeMemorySample(time.time_ns(), pss_bytes, swap_bytes, rss_fallback_bytes)
 
     def observe_stalls(self, source: str, total: int, avg10: float, sampled_at: float, threshold: float) -> bool:
         previous = self._stalls.get(source)

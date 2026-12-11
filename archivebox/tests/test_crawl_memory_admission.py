@@ -3,6 +3,7 @@
 import asyncio
 import json
 import subprocess
+import time
 
 import pytest
 
@@ -27,7 +28,7 @@ def fresh_memory_history():
 
 @pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize("heavy_overlap", [False, True])
-def test_parallel_capture_growth_is_not_reused_as_one_snapshot_cost(tmp_path, heavy_overlap, fresh_memory_history):
+def test_parallel_capture_growth_is_not_reused_as_one_snapshot_cost(tmp_path, heavy_overlap, fresh_memory_history, caplog):
     crawl = Crawl.objects.create(
         urls="\n".join(f"https://example.com/admission/{index}" for index in range(3)),
         config={"PLUGINS": "parse_txt_urls", "CRAWL_MAX_CONCURRENT_SNAPSHOTS": 2},
@@ -123,8 +124,11 @@ def test_parallel_capture_growth_is_not_reused_as_one_snapshot_cost(tmp_path, he
     runner = CrawlRunner(heavy_crawl, selected_plugins=["parse_txt_urls"], show_progress=False)
     runner.bus.on(SnapshotEvent, observe)
     runner.bus.on(SnapshotCompletedEvent, release)
+    capture_started_ns = time.time_ns()
+    caplog.clear()
     try:
-        asyncio.run(runner.run())
+        with caplog.at_level("INFO", logger="archivebox.workers.runner"):
+            asyncio.run(runner.run())
     finally:
         for child in children.values():
             assert child.stdin is not None
@@ -148,6 +152,16 @@ def test_parallel_capture_growth_is_not_reused_as_one_snapshot_cost(tmp_path, he
     assert runner._observed_snapshot_cost > isolated_cost + size, measurements
     assert Snapshot.objects.filter(crawl=heavy_crawl, status="sealed").count() == 1
     assert ArchiveResult.objects.filter(snapshot__crawl=heavy_crawl, plugin="parse_txt_urls", status="succeeded").count() == 1
+    records = [message for message in caplog.messages if message.startswith("Snapshot admission:")]
+    assert len(records) == 1
+    fields = dict(item.split("=", 1) for item in records[0].split() if "=" in item)
+    assert fields["cost_source"] == "sampled_peak"
+    assert int(fields["previous_cost_bytes"]) == learned_before_heavy
+    assert capture_started_ns <= int(fields["sample_finished_unix_ns"]) <= time.time_ns()
+    assert fields["sample_tracked_count"] == "1"
+    total_bytes = sum(int(fields[f"sample_{field}_bytes"]) for field in ("pss", "swap", "rss_fallback"))
+    growth = total_bytes - int(fields["baseline_bytes"])
+    assert growth == int(fields["sample_growth_bytes"]) == runner._observed_snapshot_cost
 
     # A subsequent automatic crawl reuses the real allocation measurement.
     learned = resource_admission.observed_snapshot_cost
@@ -170,7 +184,7 @@ def test_parallel_capture_growth_is_not_reused_as_one_snapshot_cost(tmp_path, he
 
 
 @pytest.mark.django_db(transaction=True)
-def test_zero_net_growth_warmup_uses_measured_process_tree_baseline(crawl):
+def test_zero_net_growth_warmup_uses_measured_process_tree_baseline(crawl, caplog):
     from archivebox.workers.resource_admission import resource_admission
 
     snapshot = Snapshot.objects.create(crawl=crawl, url="https://example.com/measured-warmup")
@@ -208,7 +222,12 @@ def test_zero_net_growth_warmup_uses_measured_process_tree_baseline(crawl):
         runner._observed_snapshot_cost = None
         runner.max_concurrent_snapshots = 3
         resource_admission.observed_snapshot_cost = None
-        runner._finish_warmup_snapshot(str(snapshot.id))
+        with caplog.at_level("INFO", logger="archivebox.workers.runner"):
+            runner._finish_warmup_snapshot(str(snapshot.id))
+        records = [message for message in caplog.messages if message.startswith("Snapshot admission:")]
+        assert len(records) == 1
+        assert f"cost_source=baseline_fallback previous_cost_bytes=None baseline_bytes={baseline}" in records[0]
+        assert "sample_finished_unix_ns=None" in records[0]
         assert runner._observed_snapshot_cost == baseline
         assert resource_admission.observed_snapshot_cost == baseline
         assert resource_admission.slots_for_headroom(3, active=0, observed_cost=baseline, available=baseline) == 1
