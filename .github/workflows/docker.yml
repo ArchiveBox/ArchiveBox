@@ -476,6 +476,38 @@ jobs:
               uv run --no-project python -c "from abx_plugins.plugins.opencode.image import verify_archivebox_install; verify_archivebox_install()"
             '
 
+      - name: Verify the healthcheck leaves the archivebox home to its user
+        shell: bash
+        env:
+          IMAGE: ${{ inputs.push_digests && format('{0}@{1}', env.DOCKERHUB_IMAGE, steps.docker_build.outputs.digest) || matrix.local_tag }}
+        run: |
+          set -Eeuo pipefail
+          # Docker runs the healthcheck as root from the first second, before the
+          # entrypoint has set up the archivebox user's caches. Anything it
+          # creates there stays root-owned and breaks later installs.
+          mapfile -t healthcheck < <("$DOCKER_BINARY" image inspect --format '{{json .Config.Healthcheck.Test}}' "$IMAGE" | "$JQ_BINARY" -r '.[1:][]')
+          test "${#healthcheck[@]}" -gt 0
+          # shellcheck disable=SC2016
+          "$DOCKER_BINARY" run --rm --platform '${{ matrix.platform }}' --no-healthcheck --entrypoint bash \
+            "$IMAGE" -c '
+              umask 022
+              # No server runs here, so the healthcheck must fail the way it
+              # does when no listener answers, not because it could not run.
+              healthcheck_status=0
+              healthcheck_output="$("$@" 2>&1)" || healthcheck_status=$?
+              if [[ "$healthcheck_status" != 1 ]] || ! grep -Fq "No healthy ArchiveBox HTTP listener" <<<"$healthcheck_output"; then
+                  echo "The healthcheck did not run as expected (status $healthcheck_status):" >&2
+                  echo "$healthcheck_output" >&2
+                  exit 1
+              fi
+              root_owned="$(find /home/archivebox -user root -print)"
+              if [[ -n "$root_owned" ]]; then
+                  echo "The healthcheck left root-owned files in /home/archivebox:" >&2
+                  echo "$root_owned" >&2
+                  exit 1
+              fi
+            ' bash "${healthcheck[@]}"
+
       - name: Validate exact built image version and commit
         if: inputs.full_tests
         shell: bash

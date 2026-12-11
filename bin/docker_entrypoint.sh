@@ -25,13 +25,15 @@ ulimit -c 0 >/dev/null 2>&1 || true
 
 # Load global invariants (set by Dockerfile during image build time, not intended to be customized by users at runtime)
 export DATA_DIR="${DATA_DIR:-/data}"
+# CONFIG_DIR is read-only image configuration; nothing writes to it at runtime.
 export CONFIG_DIR="${CONFIG_DIR:-/opt/archivebox}"
 export TMP_DIR="${TMP_DIR:-/tmp/archivebox}"
-export ABXPKG_LIB_DIR="${ABXPKG_LIB_DIR:-/opt/archivebox/lib}"
+# The collection's lib dir for this platform (archivebox.config.paths.get_machine_type).
+export ABXPKG_LIB_DIR="${ABXPKG_LIB_DIR:-$DATA_DIR/lib/$(uname -m)-linux-docker}"
 export ARCHIVEBOX_USER="${ARCHIVEBOX_USER:-archivebox}"
 export PERSONAS_DIR="${PERSONAS_DIR:-$DATA_DIR/personas}"
 export PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-$ABXPKG_LIB_DIR/playwright/cache}"
-export XDG_CACHE_HOME="${XDG_CACHE_HOME:-$ABXPKG_LIB_DIR/cache}"
+export XDG_CACHE_HOME="${XDG_CACHE_HOME:-/home/$ARCHIVEBOX_USER/.cache}"
 export ABXBUS_CACHE_DIR="${ABXBUS_CACHE_DIR:-$XDG_CACHE_HOME/abxbus}"
 export UV_CACHE_DIR="${UV_CACHE_DIR:-$XDG_CACHE_HOME/uv}"
 
@@ -78,14 +80,21 @@ if (( EUID == 0 )); then
     # Root is only used for startup permission repair. ArchiveBox/Chrome run as
     # the existing collection owner, or as the image default user for root-owned
     # /data, so application code never needs to know about Docker uid mapping.
-    groupmod -o -g "$TARGET_GID" "$ARCHIVEBOX_USER" > /dev/null 2>&1 || {
-        echo -e "\n[X] Error: Failed to set $ARCHIVEBOX_USER group to gid=$TARGET_GID." > /dev/stderr
-        exit 3
-    }
-    usermod -o -u "$TARGET_UID" -g "$TARGET_GID" "$ARCHIVEBOX_USER" > /dev/null 2>&1 || {
-        echo -e "\n[X] Error: Failed to set $ARCHIVEBOX_USER user to uid=$TARGET_UID gid=$TARGET_GID." > /dev/stderr
-        exit 3
-    }
+    # Skip unchanged ids: /etc may be read-only (docker run --read-only).
+    if [[ "$(getent group "$ARCHIVEBOX_USER" | cut -d: -f3)" != "$TARGET_GID" ]]; then
+        groupmod -o -g "$TARGET_GID" "$ARCHIVEBOX_USER" > /dev/null 2>&1 || {
+            echo -e "\n[X] Error: Failed to set $ARCHIVEBOX_USER group to gid=$TARGET_GID." > /dev/stderr
+            [[ -w /etc/group ]] || echo "    /etc is read-only: start the container with --user $TARGET_UID:$TARGET_GID instead of PUID/PGID." > /dev/stderr
+            exit 3
+        }
+    fi
+    if [[ "$(id -u "$ARCHIVEBOX_USER"):$(id -g "$ARCHIVEBOX_USER")" != "$TARGET_UID:$TARGET_GID" ]]; then
+        usermod -o -u "$TARGET_UID" -g "$TARGET_GID" "$ARCHIVEBOX_USER" > /dev/null 2>&1 || {
+            echo -e "\n[X] Error: Failed to set $ARCHIVEBOX_USER user to uid=$TARGET_UID gid=$TARGET_GID." > /dev/stderr
+            [[ -w /etc/passwd ]] || echo "    /etc is read-only: start the container with --user $TARGET_UID:$TARGET_GID instead of PUID/PGID." > /dev/stderr
+            exit 3
+        }
+    fi
 
     export TARGET_UID="$(id -u "$ARCHIVEBOX_USER")"
     export TARGET_GID="$(id -g "$ARCHIVEBOX_USER")"
@@ -224,7 +233,7 @@ permission_error() {
 # receive repeated chown attempts. Never recursively walk /data/archive here.
 # Collection temp paths are separate from the configured runtime TMP_DIR.
 collection_dirs=(
-    "$DATA_DIR" "$CONFIG_DIR" "$DATA_DIR/logs" "$DATA_DIR/tmp"
+    "$DATA_DIR" "$DATA_DIR/logs" "$DATA_DIR/tmp"
     "$DATA_DIR/sources" "$DATA_DIR/archive" "$DATA_DIR/archive/users"
     "$PERSONAS_DIR" "$PERSONAS_DIR/Default" "$PERSONAS_DIR/Default/chrome_profile"
 )
@@ -239,8 +248,6 @@ fi
 ensure_file_owner "$DATA_DIR/index.sqlite3"
 ensure_file_owner "$DATA_DIR/ArchiveBox.conf"
 ensure_file_owner "$DATA_DIR/logs/errors.log"
-ensure_file_owner "$CONFIG_DIR/config.env"
-ensure_file_owner "$CONFIG_DIR/derived.env"
 
 assert_writable_dir() {
     local path="$1"
@@ -252,6 +259,30 @@ assert_writable_dir() {
 assert_writable_dir "$DATA_DIR/logs"
 assert_writable_dir "$DATA_DIR/archive"
 assert_writable_dir "$PERSONAS_DIR/Default/chrome_profile"
+
+# The image installs every dependency into ARCHIVEBOX_LIB_SEED_DIR, which is
+# read-only under docker run --read-only. The collection's lib dir links to it
+# instead of holding a copy (bin/docker_lib_seed.py). The links are refreshed
+# on every start, which is how a new image's dependencies reach the collection.
+# A lib dir outside the collection is left to whoever set it.
+lib_seed_sync=(/venv/bin/python3 "${BASH_SOURCE[0]%/*}/docker_lib_seed.py" sync "$ARCHIVEBOX_LIB_SEED_DIR" "$ABXPKG_LIB_DIR")
+if [[ -n "${ARCHIVEBOX_LIB_SEED_DIR:-}" && "$ABXPKG_LIB_DIR" == "$DATA_DIR"/* ]]; then
+    lib_sync_status=0
+    run_as_archivebox "${lib_seed_sync[@]}" || lib_sync_status=$?
+    # 75: parts of the lib dir belong to another user, e.g. a previous PUID.
+    # Root hands the directories and links it made to the current one.
+    if (( lib_sync_status == 75 && EUID == 0 )); then
+        lib_sync_status=0
+        "${lib_seed_sync[@]}" --owner "$TARGET_UID:$TARGET_GID" || lib_sync_status=$?
+    fi
+    if (( lib_sync_status == 75 )); then
+        echo -e "\n[X] Error: uid=$TARGET_UID cannot update the links to the image's dependencies in $ABXPKG_LIB_DIR." > /dev/stderr
+        echo -e "    Start the container as root once so it can hand that directory to uid=$TARGET_UID, or remove it and start again." > /dev/stderr
+        exit 3
+    fi
+    # The helper has printed why it stopped.
+    (( lib_sync_status == 0 )) || exit 3
+fi
 
 # Preserve an explicit DISPLAY (including an empty value to disable X11).
 # Only probe the implicit noVNC default: a missing probe or unavailable server

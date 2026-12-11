@@ -153,6 +153,24 @@ Then open [`http://web.archivebox.localhost:5797`](http://web.archivebox.localho
 
 Use port **5797** for new deployments. The Docker container also listens on the old port **8000** so existing port mappings remain compatible.
 
+<a id="dependencies-in-data"></a>
+#### Dependencies in `/data/lib`
+
+The image ships every plugin dependency preinstalled in `/opt/archivebox/lib`. Each collection's [`ABXPKG_LIB_DIR`](https://github.com/ArchiveBox/ArchiveBox/wiki/Configuration#abxpkg_lib_dir), `/data/lib/<arch>-linux-docker` (for example `/data/lib/x86_64-linux-docker`), links to them instead of holding a copy: the entrypoint creates the directories abxpkg writes its caches and new packages into, and symlinks everything else to the image, which takes under 1 MB. It refreshes the links on every start, so a new image's dependencies are used from its first start. Dependencies installed later with `archivebox install` stay in the collection's lib dir and take precedence over the image's. A dependency the image ships only changes with a new image, since updating it in place would write through a link into the image. Collections from older images, which linked `/data/lib` to `/opt/archivebox/lib`, get their own lib dir on the first start.
+
+A lib dir outside `/data` is left as configured.
+
+<a id="read-only-root-filesystem"></a>
+#### Read-only root filesystem
+
+Since nothing is written outside `/data` but temporary files and the `archivebox` user's home, the image can run with a read-only root filesystem (`docker run --read-only`, Kubernetes `readOnlyRootFilesystem: true`). Give it writable `/tmp` and `/home/archivebox`, and start it as the UID/GID that owns the collection: [`PUID`/`PGID`](#docker-puid--pgid) remaps write `/etc/passwd`, which is read-only there. From the folder that holds `./data`:
+
+```bash
+docker run --read-only --user "$(id -u):$(id -g)" --tmpfs /tmp --tmpfs "/home/archivebox:uid=$(id -u),gid=$(id -g)" -v "$PWD/data":/data -p 5797:5797 archivebox/archivebox:dev
+```
+
+On Kubernetes, mount `emptyDir` volumes at `/tmp` and `/home/archivebox` and set `runAsUser`/`runAsGroup` to the collection's owner.
+
 <br/>
 
 ### Configuration

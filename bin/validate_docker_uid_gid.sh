@@ -37,6 +37,8 @@ while [[ $# -gt 0 ]]; do
             ;;
     esac
 done
+# The entrypoint runs the helper next to it, so the two are tested together.
+LIB_SEED_PATH="${LIB_SEED_PATH:-${ENTRYPOINT_PATH%/*}/docker_lib_seed.py}"
 
 ABXPKG_LIB_DIR="${ABXPKG_LIB_DIR:-${LIB_DIR:-$HOME/.config/archivebox/lib}}"
 ABXPKG_SPEC="$(UV_LOCK_PATH="$REPO_DIR/uv.lock" uv run --no-cache --no-project python -c 'import os, tomllib; package = next(item for item in tomllib.load(open(os.environ["UV_LOCK_PATH"], "rb"))["package"] if item["name"] == "abxpkg"); wheel = package["wheels"][0]; print("abxpkg @ {}#{}".format(wheel["url"], wheel["hash"].replace(":", "=")))')"
@@ -63,6 +65,7 @@ if [[ -n "$REMOTE_HOST" && "$LOCAL_ONLY" != "1" ]]; then
     "$SSH_BINARY" "$REMOTE_HOST" "mkdir -p '$remote_dir'"
     "$SSH_BINARY" "$REMOTE_HOST" "cat > '$remote_dir/$script_name'" < "$0"
     "$SSH_BINARY" "$REMOTE_HOST" "cat > '$remote_dir/$entrypoint_name'" < "$ENTRYPOINT_PATH"
+    "$SSH_BINARY" "$REMOTE_HOST" "cat > '$remote_dir/docker_lib_seed.py'" < "$LIB_SEED_PATH"
     "$SSH_BINARY" "$REMOTE_HOST" "cat > '$remote_dir/docker-compose.yml'" < "$COMPOSE_PATH"
     "$SSH_BINARY" "$REMOTE_HOST" "cd '$remote_dir' && IMAGE='$IMAGE' ENTRYPOINT_PATH='$remote_dir/$entrypoint_name' COMPOSE_PATH='$remote_dir/docker-compose.yml' bash './$script_name' --local-only --entrypoint '$remote_dir/$entrypoint_name' --workdir '$remote_dir/work'"
     exit $?
@@ -79,6 +82,10 @@ docker_base=("$DOCKER_BINARY" run --rm)
 if [[ -n "$DOCKER_PLATFORM" ]]; then
     docker_base+=(--platform "$DOCKER_PLATFORM")
 fi
+entrypoint_mounts=(
+    -v "$ENTRYPOINT_PATH:/app/bin/docker_entrypoint.sh:ro"
+    -v "$LIB_SEED_PATH:/app/bin/docker_lib_seed.py:ro"
+)
 
 mkdir -p "$VALIDATION_ROOT"
 
@@ -100,6 +107,7 @@ docker_setup() {
     mkdir -p "$case_dir"
     "${docker_base[@]}" \
         -v "$case_dir:/case" \
+        "${entrypoint_mounts[@]}" \
         --entrypoint /bin/bash \
         "$IMAGE" \
         -lc "set -Eeuo pipefail
@@ -132,9 +140,9 @@ if grep -E "(/[[:alnum:]_.-]+/)?pip install|npm install|uv pip install" /tmp/arc
     exit 1
 fi
 archivebox version 2>&1 | tee /tmp/archivebox-version.log
-grep -Eq "/opt/archivebox/lib/(uv/venv/bin|env/bin)/trafilatura" /tmp/archivebox-version.log
-grep -Eq "/opt/archivebox/lib/(pnpm/packages/defuddle/node_modules/.bin|env/bin)/defuddle" /tmp/archivebox-version.log
-grep -Eq "/opt/archivebox/lib/env/bin/sonic" /tmp/archivebox-version.log
+grep -Eq "$ABXPKG_LIB_DIR/(uv/venv/bin|env/bin)/trafilatura" /tmp/archivebox-version.log
+grep -Eq "$ABXPKG_LIB_DIR/(pnpm/packages/defuddle/node_modules/.bin|env/bin)/defuddle" /tmp/archivebox-version.log
+grep -Eq "$ABXPKG_LIB_DIR/env/bin/sonic" /tmp/archivebox-version.log
 archivebox add --depth=0 https://example.com/ 2>&1 | tee /tmp/archivebox-add.log
 archivebox update --index-only 2>&1 | tee /tmp/archivebox-update.log
 snapshot_dir="$(find /data/archive/users/system/snapshots -mindepth 3 -maxdepth 3 -type d | head -n 1)"
@@ -166,6 +174,68 @@ if grep -R "Permission denied\\|Operation not permitted" /tmp/archivebox-add.log
 fi
 find "$snapshot_dir" -maxdepth 2 -type f | sort | sed "s#^#ABX_OUTPUT #"
 echo ABX_OK'
+# shellcheck disable=SC2016
+read_only_root_cmd='set -Eeuo pipefail
+printf "ABX_UID=%s\nABX_GID=%s\n" "$(id -u)" "$(id -g)"
+test "$ABXPKG_LIB_DIR" = "/data/lib/$(uname -m)-linux-docker"
+test ! -L /data/lib
+test "$(stat -c %u:%g "$ABXPKG_LIB_DIR")" = "$(id -u):$(id -g)"
+archivebox init
+archivebox version 2>&1 | tee /tmp/archivebox-version.log
+grep -Eq "ABXPKG_LIB_DIR +[0-9]+ files +valid" /tmp/archivebox-version.log
+archivebox add --depth=0 --plugins=wget,trafilatura,singlefile https://example.com/ 2>&1 | tee /tmp/archivebox-add.log
+snapshot_dir="$(find /data/archive/users/system/snapshots -mindepth 3 -maxdepth 3 -type d | head -n 1)"
+test -n "$snapshot_dir"
+grep -q "Example Domain" "$snapshot_dir/wget/example.com/index.html"
+grep -q "Example Domain" "$snapshot_dir/trafilatura/content.txt"
+grep -q "Example Domain" "$snapshot_dir/singlefile/singlefile.html"
+if grep -R "Read-only file system" /tmp/archivebox-add.log /data/logs 2>/dev/null; then
+    echo "ABX_READ_ONLY_WRITE_IN_FLOW"
+    exit 1
+fi
+# The lib dir links to the dependencies in the image instead of holding a copy.
+test -d "$ABXPKG_LIB_DIR/uv/packages" && test ! -L "$ABXPKG_LIB_DIR/uv/packages"
+if [[ -z "$(find "$ABXPKG_LIB_DIR/uv/packages" -mindepth 2 -maxdepth 2 -name venv -lname "$ARCHIVEBOX_LIB_SEED_DIR/uv/packages/*")" ]]; then
+    echo "ABX_LIB_DIR_HAS_NO_LINKS_INTO_THE_IMAGE"
+    exit 1
+fi
+lib_kib="$(du -sk "$ABXPKG_LIB_DIR" | cut -f1)"
+if (( lib_kib > 65536 )); then
+    echo "ABX_LIB_DIR_HOLDS_A_COPY ${lib_kib} KiB"
+    exit 1
+fi
+echo ABX_OK'
+# shellcheck disable=SC2016
+lib_links_cmd='set -Eeuo pipefail
+printf "ABX_UID=%s\nABX_GID=%s\n" "$(id -u)" "$(id -g)"
+stat -c "ABX_LIB_STAT %u:%g" "$ABXPKG_LIB_DIR"
+test -n "$(find "$ABXPKG_LIB_DIR/uv/packages" -mindepth 2 -maxdepth 2 -name venv -lname "$ARCHIVEBOX_LIB_SEED_DIR/uv/packages/*")"
+# abxpkg writes caches and new packages into every directory except a runtime install.
+foreign_dirs="$(find "$ABXPKG_LIB_DIR" -path "*/installed-at-runtime" -prune -o -type d ! -user "$(id -u)" -print)"
+if [[ -n "$foreign_dirs" ]]; then
+    printf "ABX_LIB_DIR_NOT_OWNED %s\n" "$foreign_dirs"
+    exit 1
+fi
+'
+# shellcheck disable=SC2016
+data_lib_cmd="$lib_links_cmd"'test "$(cat "$ABXPKG_LIB_DIR/uv/packages/installed-at-runtime/marker")" = kept
+test ! -e "$ABXPKG_LIB_DIR/uv/packages/dropped-by-image"
+echo ABX_OK'
+lib_owned_cmd="$lib_links_cmd"'echo ABX_OK'
+# A lib dir from an earlier start under the default 911 user: a package
+# installed at runtime, and links to one the image no longer ships.
+# shellcheck disable=SC2016
+earlier_data_lib_setup='lib="/case/data/lib/$(uname -m)-linux-docker"
+mkdir -p "$lib/uv/packages/installed-at-runtime" "$lib/uv/packages/dropped-by-image"
+printf kept > "$lib/uv/packages/installed-at-runtime/marker"
+ln -s /opt/archivebox/lib/uv/packages/dropped-by-image/venv "$lib/uv/packages/dropped-by-image/venv"
+chown -hR 911:911 /case/data'
+# A complete lib dir from a start under the default 911 user, so that the next
+# start has nothing to create or remove in it.
+# shellcheck disable=SC2016
+complete_data_lib_setup='lib="/case/data/lib/$(uname -m)-linux-docker"
+/venv/bin/python3 /app/bin/docker_lib_seed.py sync /opt/archivebox/lib "$lib"
+chown -hR 911:911 /case/data'
 
 run_case() {
     local name="$1"
@@ -206,7 +276,7 @@ run_case() {
     fi
 
     run_args+=(
-        -v "$ENTRYPOINT_PATH:/app/bin/docker_entrypoint.sh:ro"
+        "${entrypoint_mounts[@]}"
         -v "$case_dir/data:/data"
         -v "$case_dir/lib:/libdir"
         -v "$case_dir/browsers:/browsers"
@@ -319,7 +389,7 @@ run_readonly_case() {
         done
     fi
     run_args+=(
-        -v "$ENTRYPOINT_PATH:/app/bin/docker_entrypoint.sh:ro"
+        "${entrypoint_mounts[@]}"
         -v "$case_dir/data:/data:ro"
         -v "$case_dir/lib:/libdir:ro"
         -v "$case_dir/browsers:/browsers:ro"
@@ -378,7 +448,7 @@ run_full_flow_case() {
         done
     fi
     run_args+=(
-        -v "$ENTRYPOINT_PATH:/app/bin/docker_entrypoint.sh:ro"
+        "${entrypoint_mounts[@]}"
         -v "$case_dir/data:/data"
         --entrypoint /app/bin/docker_entrypoint.sh
         "$IMAGE"
@@ -409,6 +479,117 @@ run_full_flow_case() {
     else
         failed=$((failed + 1))
         log "FAIL $name (status=$status expected=full-flow success log=$log_file)"
+        sed -n '1,220p' "$log_file"
+    fi
+}
+
+# Runs with the image's default lib dir, inside /data, instead of /libdir.
+run_data_lib_case() {
+    local name="$1"
+    local setup_script="$2"
+    local env_string="$3"
+    local expected_uid="$4"
+    local expected_gid="$5"
+    local case_cmd="$6"
+
+    total=$((total + 1))
+    local slug case_dir log_file status ok
+    slug="$(safe_name "$name")"
+    case_dir="$VALIDATION_ROOT/$slug"
+    log_file="$case_dir/output.log"
+    docker_setup "$case_dir" "$setup_script"
+
+    local run_args=("${docker_base[@]}" -e DATA_DIR=/data)
+    if [[ -n "$env_string" && "$env_string" != "-" ]]; then
+        local env_parts=()
+        read -r -a env_parts <<< "$env_string"
+        local env_pair
+        for env_pair in "${env_parts[@]}"; do
+            run_args+=(-e "$env_pair")
+        done
+    fi
+    run_args+=(
+        "${entrypoint_mounts[@]}"
+        -v "$case_dir/data:/data"
+        --entrypoint /app/bin/docker_entrypoint.sh
+        "$IMAGE"
+        bash -c "$case_cmd"
+    )
+
+    set +e
+    "${run_args[@]}" >"$log_file" 2>&1
+    status=$?
+    set -e
+
+    ok=1
+    [[ "$status" == "0" ]] || ok=0
+    grep -q "^ABX_UID=$expected_uid$" "$log_file" || ok=0
+    grep -q "^ABX_GID=$expected_gid$" "$log_file" || ok=0
+    grep -q "^ABX_LIB_STAT $expected_uid:$expected_gid$" "$log_file" || ok=0
+    grep -q '^ABX_OK$' "$log_file" || ok=0
+
+    if [[ "$ok" == "1" ]]; then
+        passed=$((passed + 1))
+        log "PASS $name"
+    else
+        failed=$((failed + 1))
+        log "FAIL $name (status=$status expected=data lib success log=$log_file)"
+        sed -n '1,160p' "$log_file"
+    fi
+}
+
+run_read_only_root_case() {
+    local name="$1"
+    local setup_script="$2"
+    local user_spec="$3"
+    local expected_uid="$4"
+    local expected_gid="$5"
+
+    total=$((total + 1))
+    local slug case_dir log_file status ok
+    slug="$(safe_name "$name")"
+    case_dir="$VALIDATION_ROOT/$slug"
+    log_file="$case_dir/output.log"
+    docker_setup "$case_dir" "$setup_script"
+
+    # Docker gives a tmpfs over an existing image dir that dir's mode, but root
+    # ownership, so a non-root start needs the home tmpfs owned by its user.
+    local run_args=(
+        "${docker_base[@]}"
+        --read-only
+        --tmpfs /tmp
+        --tmpfs "/home/archivebox:uid=$expected_uid,gid=$expected_gid"
+    )
+    if [[ "$user_spec" != "-" ]]; then
+        run_args+=(--user "$user_spec")
+    fi
+    run_args+=(
+        -e DATA_DIR=/data
+        "${entrypoint_mounts[@]}"
+        -v "$case_dir/data:/data"
+        --entrypoint /app/bin/docker_entrypoint.sh
+        "$IMAGE"
+        bash -c "$read_only_root_cmd"
+    )
+
+    set +e
+    "${run_args[@]}" >"$log_file" 2>&1
+    status=$?
+    set -e
+
+    ok=1
+    [[ "$status" == "0" ]] || ok=0
+    grep -q "^ABX_UID=$expected_uid$" "$log_file" || ok=0
+    grep -q "^ABX_GID=$expected_gid$" "$log_file" || ok=0
+    grep -q '^ABX_OK$' "$log_file" || ok=0
+    grep -q 'total urls snapshotted: 1' "$log_file" || ok=0
+
+    if [[ "$ok" == "1" ]]; then
+        passed=$((passed + 1))
+        log "PASS $name"
+    else
+        failed=$((failed + 1))
+        log "FAIL $name (status=$status expected=read-only root success log=$log_file)"
         sed -n '1,220p' "$log_file"
     fi
 }
@@ -460,7 +641,7 @@ run_nfs_root_squash_case() {
     "${docker_base[@]}" \
         -e "PUID=$uid" \
         -e "PGID=$gid" \
-        -v "$ENTRYPOINT_PATH:/app/bin/docker_entrypoint.sh:ro" \
+        "${entrypoint_mounts[@]}" \
         -v "$case_dir/data:/data" \
         --entrypoint /app/bin/docker_entrypoint.sh \
         "$IMAGE" \
@@ -678,6 +859,28 @@ run_case "1001-owned data auto-detected" \
 run_case "root-owned ArchiveBox.conf only is repaired" \
     "chown 911:911 /case/data && chmod 755 /case/data && touch /case/data/ArchiveBox.conf /case/data/index.sqlite3 && chown 0:0 /case/data/ArchiveBox.conf /case/data/index.sqlite3" \
     "-" "-" pass 911 911 "$default_cmd" config-files-repaired
+
+run_data_lib_case "lib dir from an earlier start keeps runtime installs and follows the image" \
+    "$earlier_data_lib_setup" \
+    "-" 911 911 "$data_lib_cmd"
+
+run_data_lib_case "PUID remap hands the lib dir to the new user" \
+    "$complete_data_lib_setup" \
+    "PUID=1201 PGID=1202" 1201 1202 "$lib_owned_cmd"
+
+run_read_only_root_case "read-only root filesystem links dependencies into /data" \
+    "chown 911:911 /case/data" \
+    "911:911" 911 911
+
+run_read_only_root_case "read-only root filesystem started as root keeps the default user" \
+    "chown 0:0 /case/data" \
+    "-" 911 911
+
+# A collection from an image that ran straight from its dependency seed.
+# shellcheck disable=SC2016
+run_read_only_root_case "read-only root filesystem replaces an old collection's link to the image's dependencies" \
+    'ln -s ../opt/archivebox/lib /case/data/lib && printf "[PLUGINS]\nWGET_BINARY = /opt/archivebox/lib/env/bin/wget\n" > /case/data/ArchiveBox.conf && chown -h 911:911 /case/data /case/data/lib /case/data/ArchiveBox.conf' \
+    "-" 911 911
 
 run_compose_personas_case
 run_compose_fresh_up_case
