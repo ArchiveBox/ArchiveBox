@@ -382,6 +382,7 @@ See <a href="#cli-usage">below</a> for usage examples using the CLI, Web UI, or 
 </a> (USD $1-5+/mo)</li>
 <li><a href="https://aws.amazon.com/marketplace/pp/Linnovate-Open-Source-Innovation-Support-For-Archi/B08RVW6MJ2"><img src="https://img.shields.io/badge/Unmanaged_VPS-AWS-%23ee8135.svg?style=flat" height="22px"/></a> (USD $60-200+/mo)</li>
 <li><a href="https://azuremarketplace.microsoft.com/en-us/marketplace/apps/meanio.archivebox?ocid=gtmrewards_whatsnewblog_archivebox_vol118"><img src="https://img.shields.io/badge/Unmanaged_VPS-Azure-%237cb300.svg?style=flat" height="22px"/></a> (USD $60-200+/mo)</li>
+<li><a href="https://weeny.cloud/deploy/archivebox"><img src="https://img.shields.io/badge/Unmanaged_VPS-Weeny.Cloud-%23161616.svg?style=flat" alt="Unmanaged VPS: Weeny Cloud" height="22px"/></a> (USD $8/mo, <a href="https://weeny.cloud/pricing">pricing</a>)</li>
 <br/>
 <sub><i>Referral links marked 🎗 provide $5-10 of free credit for new users and help pay for our <a href="https://demo.archivebox.io">demo server</a> hosting costs.</i></sub>
 </ul>
