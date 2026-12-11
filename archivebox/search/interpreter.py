@@ -425,7 +425,14 @@ class SnapshotSearch:
 
     @cached_property
     def complete_sql_predicate(self):
-        return sql_bounds(self.tree, self.sql, db=self.scope.db)[1]
+        complete = sql_bounds(self.tree, self.sql, db=self.scope.db)[1]
+        if sql_predicate_cost(complete)[0]:
+            _, possible = sql_bounds(self.tree, self.sql, db=self.scope.db, max_cost=(0, math.inf, math.inf))
+            if isinstance(possible, Q) and possible != complete:
+                # A cheap upper bound rejects impossible rows before any JSON
+                # work, including beneath NOT where no cheap positive exists.
+                return possible & complete
+        return complete
 
     def sql_queryset(self, *, ranked=False):
         # An unordered metadata search can publish URL and title matches
@@ -925,12 +932,20 @@ class SnapshotSearch:
                 # example) must not smuggle its JSON scan into this first
                 # wave. The existing lower-bound planner can leave it unknown
                 # until index candidates or the exhaustive pass prove it.
-                metadata_certain, _ = sql_bounds(
+                metadata_certain, metadata_possible = sql_bounds(
                     self.tree,
                     self.sql,
                     self.indexed_evidence | self.evidence,
                     max_cost=(0, math.inf, math.inf),
                 )
+                candidate_scope = self.scope
+                necessary = self.complete_sql_predicate
+                if isinstance(necessary, Q) and sql_predicate_cost(necessary)[0]:
+                    # Resolve required SQL membership before independent JSON
+                    # evidence scans. The semijoin lets the database build that
+                    # candidate set once instead of interleaving two broad JSON
+                    # predicates for every snapshot, especially under NOT.
+                    candidate_scope = candidate_scope.filter(pk__in=self.witnesses(necessary))
                 if isinstance(metadata_certain, Q):
                     head = self.scope.order_by().values("pk")[:PAGE_SIZE]
                     candidates = self.scope.filter(pk__in=head).order_by()
@@ -942,7 +957,9 @@ class SnapshotSearch:
                 # uncommitted rows. Otherwise SQL scans and index reads are
                 # independent producers, with the same scope and proof bounds.
                 if self.streaming and not connections[self.scope.db].in_atomic_block:
-                    remaining = self.scope.order_by()
+                    remaining = candidate_scope.order_by()
+                    if isinstance(metadata_possible, Q):
+                        remaining = remaining.filter(metadata_possible)
                     if isinstance(metadata_certain, Q):
                         rows = remaining.filter(metadata_certain).values_list("pk", flat=True)
                         sql_readers.append((stack.enter_context(prefetch_sql(rows, self.stop_event, sql_ready)), "sql"))
@@ -1020,7 +1037,9 @@ class SnapshotSearch:
                 # consuming the index. Candidate index pages still check paths
                 # where needed to prove an AND, so neither order loses matches.
                 if not parallel_sql:
-                    remaining = self.scope.order_by()
+                    remaining = candidate_scope.order_by()
+                    if isinstance(metadata_possible, Q):
+                        remaining = remaining.filter(metadata_possible)
                     if isinstance(metadata_certain, Q):
                         remaining = remaining.exclude(metadata_certain)
                     rows = remaining.filter(certain).values_list("pk", flat=True).iterator(chunk_size=1)
@@ -1265,7 +1284,7 @@ class SnapshotSearch:
                         start_word()
                 for word, ids in ready:
                     for batch in batched((pk for pk in ids if pk not in confirmed), PAGE_SIZE):
-                        yield from self.confirm_postings(batch, word, qs)
+                        yield from self.confirm_postings(batch, word)
                 yield None
 
         return matches()
@@ -1329,7 +1348,7 @@ class SnapshotSearch:
                 )
                 visited.update(ids)
                 if confirmed_word:
-                    yield from self.confirm_postings(ids, word, qs)
+                    yield from self.confirm_postings(ids, word)
                 else:
                     by_id = {row.pk.hex: row for row in self.sql_rows(qs.select_related(None).only("pk").filter(pk__in=ids))}
                     self.hinted_ids.update(dict.fromkeys(by_id[pk].pk for pk in ids if pk in by_id))
@@ -1345,7 +1364,7 @@ class SnapshotSearch:
             if close := getattr(postings, "close", None):
                 close()
 
-    def confirm_postings(self, ids, word, qs):
+    def confirm_postings(self, ids, word):
         # A confirmed posting makes its word true in the whole expression.
         # Simplifying first avoids touching tags, output JSON, or the disk to
         # prove branches that can no longer affect this candidate's membership.
@@ -1353,21 +1372,23 @@ class SnapshotSearch:
         for pk in ids:
             known = tuple(term for term, hits in self.word_hits.items() if term != word and pk in hits)
             groups[known].append(pk)
-        matches = {}
+        plans = []
         for known, group in groups.items():
             expr = simplify(self.tree, dict.fromkeys((*known, word), True))
-            certain, possible = (
-                (expr, expr)
-                if isinstance(expr, bool)
-                else sql_bounds(
-                    expr,
-                    self.sql,
-                    self.evidence,
-                    max_cost=(0, math.inf, math.inf),
-                )
-            )
-            if possible is False:
-                continue
+            if isinstance(expr, bool):
+                certain, possible = expr, expr
+            else:
+                # Once only SQL operands remain, another index page cannot
+                # resolve them. Verify this bounded candidate set now instead
+                # of waiting for a broad posting list to finish. Otherwise keep
+                # expensive proofs deferred while independent index facts arrive.
+                cost = None if all(term in self.sql for term in leaves(expr)) else (0, math.inf, math.inf)
+                certain, possible = sql_bounds(expr, self.sql, self.evidence, max_cost=cost)
+            if possible is not False:
+                cost = max(sql_predicate_cost(certain), sql_predicate_cost(possible))
+                plans.append((cost, group, certain, possible))
+        for _, group, certain, possible in sorted(plans, key=lambda plan: plan[0]):
+            matches = {}
             # Use the permission scope, not the full possible predicate: the
             # latter can reintroduce expensive conditions deferred by the cost
             # bounds above. Unresolved scoped rows are retained in hinted_ids.
@@ -1391,7 +1412,7 @@ class SnapshotSearch:
                 self.word_hits[word].add(pk.hex)
                 if hit:
                     matches[pk.hex] = pk
-        yield from (matches[pk] for pk in ids if pk in matches)
+            yield from (matches[pk] for pk in group if pk in matches)
 
     def page(self, page, flags, *, index_only=False, offset=None):
         pending, rows = {}, {}

@@ -753,7 +753,7 @@ def sql_leaf(term, db, *, rules=None, stack=(), public=False):
         base = reduce(
             or_,
             (substring(Cast(field, TextField()), v) for field in (*fields, "pk")),
-        ) | Q(pk__in=matching_tag_assignments(v).values("snapshot_id"))
+        ) | snapshots_with_matching_tags(substring("name", v))
         if public:
             return base
         from archivebox.crawls.models import Crawl
@@ -763,5 +763,14 @@ def sql_leaf(term, db, *, rules=None, stack=(), public=False):
         # crawl ID while walking snapshots in the requested display order.
         crawl_fields = ("notes", "label", "created_by__username")
         crawl_matches = reduce(or_, (substring(Cast(field, TextField()), v) for field in crawl_fields)) | Q(ConfigContains("config", v))
-        return base | Q(ConfigContains("config", v)) | Q(crawl_id__in=Crawl.objects.filter(crawl_matches).order_by().values("pk"))
+        crawls = Crawl.objects.filter(crawl_matches).order_by()
+        # Whole scans share one crawl posting set. Point candidates already
+        # have keys, so probe only their crawl instead of rebuilding that set.
+        crawl_match = Q(
+            _CandidateRowPredicate(
+                Q(crawl_id__in=crawls.values("pk")),
+                Q(Exists(crawls.filter(pk=OuterRef("crawl_id")))),
+            ),
+        )
+        return base | Q(ConfigContains("config", v)) | crawl_match
     return None
