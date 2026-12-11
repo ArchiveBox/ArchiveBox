@@ -877,6 +877,21 @@ class SnapshotSearch:
                 if head:
                     matches = matches.exclude(pk__in=head)
                 remaining = qs.exclude(pk__in=head) if head else qs
+                if self.streaming and not connections[qs.db].in_atomic_block and getattr(self.tree, "op", None) == "and":
+                    # Independent expensive conjuncts need not wait behind one
+                    # another's scans. In particular, an empty operand proves
+                    # the entire AND false and can cancel its unfinished peers.
+                    parts = [sql_bounds(child, self.sql, db=qs.db)[1] for child in self.tree.args]
+                    expensive = [part for part in parts if isinstance(part, Q) and sql_predicate_cost(part)[:2] > (0, 0)]
+                    if len(expensive) > 1 and any(sql_predicate_cost(part)[0] for part in expensive):
+                        # Each related-row operand runs once in its own reader.
+                        # Copying it into every reader's shared upper bound
+                        # would repeat the very work this intersection avoids.
+                        _, possible = sql_bounds(self.tree, self.sql, db=qs.db, max_cost=(0, 0, math.inf))
+                        if isinstance(possible, Q):
+                            remaining = remaining.filter(possible)
+                        yield from self.intersect_sql(remaining, expensive, stack)
+                        return
                 if sql_predicate_cost(self.complete_sql_predicate)[0]:
                     cheap, _ = sql_bounds(self.tree, self.sql, db=qs.db, max_cost=(0, math.inf, math.inf))
                     if isinstance(cheap, Q):
@@ -886,19 +901,6 @@ class SnapshotSearch:
                                 return
                             yield pk
                         matches = matches.exclude(cheap)
-                        remaining = remaining.exclude(cheap)
-                if self.streaming and not connections[qs.db].in_atomic_block and getattr(self.tree, "op", None) == "and":
-                    # Independent expensive conjuncts need not wait behind one
-                    # another's scans. In particular, an empty operand proves
-                    # the entire AND false and can cancel its unfinished peers.
-                    parts = [sql_bounds(child, self.sql, db=qs.db)[1] for child in self.tree.args]
-                    expensive = [part for part in parts if isinstance(part, Q) and sql_predicate_cost(part)[0]]
-                    if len(expensive) > 1:
-                        _, possible = sql_bounds(self.tree, self.sql, db=qs.db, max_cost=(0, math.inf, math.inf))
-                        if isinstance(possible, Q):
-                            remaining = remaining.filter(possible)
-                        yield from self.intersect_sql(remaining, expensive, stack)
-                        return
             # On a sparse predicate, fetching a batch delays its first match
             # until SQLite finds the last one (or exhausts the collection).
             if not self.active():

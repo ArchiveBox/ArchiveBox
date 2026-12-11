@@ -533,7 +533,7 @@ def test_independent_sql_conjuncts_preserve_membership_and_order(crawl):
     both = Snapshot.objects.create(crawl=crawl, url="https://research.example/both", config={"nested": ["orbit"]})
     file_only = Snapshot.objects.create(crawl=crawl, url="https://research.example/file-only")
     for snapshot in (both, file_only):
-        ArchiveResult.objects.create(snapshot=snapshot, plugin="wget", output_files={"paper.pdf": {"size": 1}})
+        ArchiveResult.objects.create(snapshot=snapshot, plugin="wget", status="succeeded", output_files={"paper.pdf": {"size": 1}})
     scope = Snapshot.objects.filter(pk__in=[configured.pk, both.pk, file_only.pk])
     for query, expected in (
         ("meta:orbit AND filetype:pdf", {both.pk}),
@@ -541,6 +541,8 @@ def test_independent_sql_conjuncts_preserve_membership_and_order(crawl):
         ("~meta:orbit AND filetype:pdf", {file_only.pk}),
         ("meta:absentlexeme AND filetype:pdf", set()),
         ("meta:orbit AND (filetype:pdf OR filetype:epub)", {both.pk}),
+        ("meta:orbit AND plugins:wget", {both.pk}),
+        ("~meta:orbit AND plugins:wget", {file_only.pk}),
     ):
         search = SnapshotSearch(scope.order_by(), query, streaming=True)
         result = list(search.stream())
