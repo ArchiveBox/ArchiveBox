@@ -12,7 +12,13 @@ from html import escape
 
 from asgiref.sync import sync_to_async
 
-from archivebox.core.replay_timing import REPLAY_PREHEADER_OPERATION, REPLAY_PREHEADER_TIMEOUT_AT, replay_io_callsite
+from archivebox.core.replay_timing import (
+    REPLAY_PREHEADER_OPERATION,
+    REPLAY_PREHEADER_TIMEOUT_AT,
+    active_replay_http_span,
+    record_replay_preheader_timeout,
+    replay_io_callsite,
+)
 from archivebox.workers.request_activity import REPLAY_PREHEADER_DEADLINE
 
 
@@ -269,9 +275,10 @@ class ReplayAdmission:
             return await self.application(scope, receive, send)
 
         loop = asyncio.get_running_loop()
-        deadline = loop.time() + _REPLAY_PREHEADER_TIMEOUT_SECONDS
+        admitted_at = loop.time()
+        deadline = admitted_at + _REPLAY_PREHEADER_TIMEOUT_SECONDS
         timer = storage_timer = None
-        timeout_response = None
+        timeout_response = timeout_span = None
         timeout_at = None
         headers_started = finished = False
         current_operation = [None]
@@ -312,6 +319,7 @@ class ReplayAdmission:
             if current_operation[0] is not operation:
                 callsite = "operation-finished"
             timeout_response = loop.create_task(send_timeout(operation, timeout_at, callsite))
+            record_replay_preheader_timeout(timeout_span, operation, timeout_at, loop.time() - admitted_at)
 
         def report_storage_wait():
             nonlocal storage_timer
@@ -341,9 +349,10 @@ class ReplayAdmission:
             if loop.time() + _SLOW_STORAGE_WAIT_SECONDS < deadline:
                 storage_timer = loop.call_later(_SLOW_STORAGE_WAIT_SECONDS, report_storage_wait)
 
-        def arm():
-            nonlocal timer, storage_timer
+        def arm(span):
+            nonlocal timer, storage_timer, timeout_span
             if not headers_started and not finished and timer is None:
+                timeout_span = span
                 timer = loop.call_at(deadline, expire)
                 if logging.getLogger("uvicorn.error").isEnabledFor(logging.INFO):
                     storage_timer = loop.call_later(_SLOW_STORAGE_WAIT_SECONDS, report_storage_wait)
@@ -364,7 +373,8 @@ class ReplayAdmission:
             return await self.application(
                 {
                     **scope,
-                    REPLAY_PREHEADER_DEADLINE: lambda: loop.call_soon_threadsafe(arm),
+                    # The resolved replay is inside the HTTP span, unlike admission.
+                    REPLAY_PREHEADER_DEADLINE: lambda: loop.call_soon_threadsafe(arm, active_replay_http_span()),
                     REPLAY_PREHEADER_TIMEOUT_AT: lambda: timeout_at,
                     REPLAY_PREHEADER_OPERATION: current_operation,
                 },

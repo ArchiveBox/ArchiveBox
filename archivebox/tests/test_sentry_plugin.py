@@ -468,6 +468,7 @@ scope = {
     'method': 'GET', 'scheme': 'http', 'server': ('127.0.0.1', 80), 'client': ('127.0.0.1', 12345),
 }
 cleanup_recording = []
+timeout_cases = {'preview_root_timeout', 'preview_open_timeout'}
 
 async def exchange(case):
     is_preview = case.startswith('preview_')
@@ -484,6 +485,8 @@ async def exchange(case):
         'query_string': query + b'&diagnostic-marker=do-not-export', 'headers': headers,
     })
     delayed = False
+    timed_out = case in timeout_cases
+    release = threading.Event()
 
     def observe_real_phase(frame, event, arg):
         nonlocal delayed
@@ -495,8 +498,14 @@ async def exchange(case):
             return
         lookup = (case in {'lookup', 'preview_open'} and event == 'call' and frame.f_code is _resolve_contained_path.__code__
                   and frame.f_back.f_code is _open_archive_path.__wrapped__.__code__)
-        preview_root = (case == 'preview_root' and event == 'call' and frame.f_code is Snapshot.output_dir.fget.__code__
+        preview_root = (case in {'preview_root', 'preview_root_timeout'} and event == 'call'
+                        and frame.f_code is Snapshot.output_dir.fget.__code__
                         and frame.f_back.f_code is _plugin_full_preview_response.__code__)
+        output_path_open = (case == 'preview_open_timeout' and event == 'c_call' and arg is os.open
+                            and frame.f_code is _open_archive_path.__wrapped__.__code__)
+        validate_path = (case == 'preview_open_timeout' and not hasattr(os, 'O_PATH') and event == 'call'
+                         and frame.f_code is _resolve_contained_path.__code__
+                         and frame.f_back.f_code is _open_archive_path.__wrapped__.__code__)
         directory = case == 'directory' and event == 'c_call' and frame.f_code is _render_directory_index.__code__ and arg is os.scandir
         cleanup = case == 'cleanup' and event == 'call' and frame.f_code is HttpResponseBase.close.__code__
         if preview_root or (case == 'preview_open' and lookup):
@@ -506,8 +515,13 @@ async def exchange(case):
             callsite = '_plugin_full_preview_response:' if preview_root else '_resolve_contained_path:'
             assert replay_io_callsite(operation.thread_id).startswith(callsite)
             assert operation.native_thread_id == threading.get_native_id()
-        if lookup or preview_root or directory or cleanup:
+        if lookup or preview_root or output_path_open or validate_path or directory or cleanup:
             delayed = True
+            if timed_out:
+                # The real deadline must fire while the operation still owns
+                # the thread, not after the app has built its response.
+                assert release.wait(25), case
+                return
             if cleanup:
                 span = get_current_span()
                 cleanup_recording.append((f'{span.get_span_context().span_id:016x}', span.is_recording()))
@@ -518,29 +532,33 @@ async def exchange(case):
     elapsed = time.perf_counter()
     try:
         await client.send_input(body)
-        headers_message = await client.receive_output(timeout=5)
+        headers_message = await client.receive_output(timeout=22 if timed_out else 5)
         pieces = []
         while True:
             frame = await client.receive_output(timeout=5)
             pieces.append(frame.get('body', b''))
             if not frame.get('more_body', False):
                 break
+        release.set()
         await client.wait(timeout=5)
     finally:
+        release.set()
         threading.setprofile(previous)
     if case in {'lookup', 'directory', 'cleanup', 'preview_root', 'preview_open'}:
         assert delayed and time.perf_counter() - elapsed >= 1, case
-    status = 206 if case == 'lookup' else 404 if case == 'preview_blocked' else 200
+    status = 504 if timed_out else 206 if case == 'lookup' else 404 if case == 'preview_blocked' else 200
     assert headers_message['status'] == status, (case, headers_message)
     payload = b''.join(pieces)
-    if case == 'preview_blocked':
+    if timed_out:
+        assert delayed and payload == b'Archive replay timed out before the response started.\\n', case
+    elif case == 'preview_blocked':
         assert b'captured response bytes' not in payload
     elif is_preview:
         assert b'Archived scientific paper' in payload
     else:
         assert (b'captured.txt' if case == 'directory' else b'captured') in payload
 
-for case in ('fast', 'lookup', 'directory', 'cleanup', 'preview_root', 'preview_open'):
+for case in ('fast', 'lookup', 'directory', 'cleanup', 'preview_root', 'preview_open', *sorted(timeout_cases)):
     asyncio.run(exchange(case))
 preview_path.unlink()
 asyncio.run(exchange('preview_missing'))
@@ -557,6 +575,7 @@ print(json.dumps(span_ids))
             "SENTRY_TRACES_SAMPLE_RATE": "1",
             "REPLAY_TEST_CAPTURE_URL": recursive_test_site["root_url"],
         },
+        timeout=80,
         check=False,
     )
     assert result.returncode == 0, result.stdout + result.stderr
@@ -579,11 +598,26 @@ print(json.dumps(span_ids))
         assert sum(name == "opentelemetry.instrumentation.asgi" for name, _ in trace) == 1
         assert all(name in {"opentelemetry.instrumentation.asgi", "opentelemetry.instrumentation.sqlite3"} for name, _ in trace)
         attributes = {attr.key.removeprefix(prefix): attr.value for attr in server_span.attributes if attr.key.startswith(prefix)}
-        assert all(attr.WhichOneof("value") == "int_value" for attr in attributes.values())
-        recorded[case] = {phase: attr.int_value for phase, attr in attributes.items()}
+        assert all(
+            attr.WhichOneof("value") == ("string_value" if phase == "preheader_operation" else "int_value")
+            for phase, attr in attributes.items()
+        )
+        recorded[case] = {phase: getattr(attr, attr.WhichOneof("value")) for phase, attr in attributes.items()}
         if server_span.end_time_unix_nano - server_span.start_time_unix_nano < 1_000_000_000:
             assert not attributes
     assert all("finished_ms" not in phases for phases in recorded.values())
+    timeout_operations = {
+        "preview_root_timeout": "output_root_lookup",
+        "preview_open_timeout": "output_path_open" if hasattr(os, "O_PATH") else "validate_output_target",
+    }
+    for case, phases in recorded.items():
+        if case not in timeout_operations:
+            assert "preheader_response_status_code" not in phases
+            continue
+        assert phases["preheader_response_status_code"] == 504
+        assert phases["preheader_operation"] == timeout_operations[case]
+        assert 0 < phases["preheader_operation_elapsed_ms"] <= phases["preheader_admission_elapsed_ms"]
+
     root = recorded["preview_root"]
     contained = recorded["preview_open"]
     assert root["output_root_lookup_duration_ms"] >= 1000

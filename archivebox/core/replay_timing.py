@@ -85,7 +85,7 @@ def replay_io_callsite(thread_id):
     return "not-in-storage-handler"
 
 
-def _active_http_span():
+def active_replay_http_span():
     # The optional monitoring plugin owns SDK import, sampling, and span
     # creation. The host only annotates an HTTP span that's already active.
     if (trace := sys.modules.get("opentelemetry.trace")) is not None:
@@ -96,6 +96,25 @@ def _active_http_span():
                 return span
 
 
+def _milliseconds(seconds):
+    return min(86_400_000, max(0, round(seconds * 1000)))
+
+
+def record_replay_preheader_timeout(span, operation, observed_at, admission_elapsed):
+    if span is None or not span.is_recording():
+        return
+    # Admission sends its response outside the tracing middleware. The inner
+    # application's HTTP status and completed phases need not describe that 504.
+    attributes = {
+        "archivebox.replay.preheader_response_status_code": 504,
+        "archivebox.replay.preheader_admission_elapsed_ms": _milliseconds(admission_elapsed),
+    }
+    if operation is not None:
+        attributes["archivebox.replay.preheader_operation"] = operation.phase
+        attributes["archivebox.replay.preheader_operation_elapsed_ms"] = _milliseconds(observed_at - operation.started_at)
+    span.set_attributes(attributes)
+
+
 def _attach_slow_phases(span, phases, durations, observed_at, timeout_at, final_body):
     if span is None or not span.is_recording() or "replay_route" not in phases:
         return
@@ -103,11 +122,8 @@ def _attach_slow_phases(span, phases, durations, observed_at, timeout_at, final_
     if observed_at - ingress < 1.0:
         return
 
-    def milliseconds(seconds):
-        return min(86_400_000, max(0, round(seconds * 1000)))
-
     attributes = {
-        f"archivebox.replay.{phase}_ms": milliseconds(phases[phase] - ingress)
+        f"archivebox.replay.{phase}_ms": _milliseconds(phases[phase] - ingress)
         for phase in (
             "timezone_entry",
             "replay_route",
@@ -122,7 +138,7 @@ def _attach_slow_phases(span, phases, durations, observed_at, timeout_at, final_
     }
     attributes.update(
         {
-            f"archivebox.replay.{phase}_duration_ms": milliseconds(durations[phase])
+            f"archivebox.replay.{phase}_duration_ms": _milliseconds(durations[phase])
             for phase in (
                 "output_lookup",
                 "output_root_lookup",
@@ -139,10 +155,10 @@ def _attach_slow_phases(span, phases, durations, observed_at, timeout_at, final_
         },
     )
     if timeout_at is not None:
-        attributes["archivebox.replay.preheader_timeout_ms"] = milliseconds(timeout_at - ingress)
-        attributes["archivebox.replay.after_timeout_observed_ms"] = milliseconds(observed_at - timeout_at)
+        attributes["archivebox.replay.preheader_timeout_ms"] = _milliseconds(timeout_at - ingress)
+        attributes["archivebox.replay.after_timeout_observed_ms"] = _milliseconds(observed_at - timeout_at)
     elif final_body:
-        attributes["archivebox.replay.final_body_ready_ms"] = milliseconds(observed_at - ingress)
+        attributes["archivebox.replay.final_body_ready_ms"] = _milliseconds(observed_at - ingress)
     span.set_attributes(attributes)
 
 
@@ -172,7 +188,7 @@ class ReplayPhaseObserver:
         host = next((value for name, value in scope.get("headers", ()) if name == b"host"), b"")
         path = scope.get("path", "")
         family = "snapshot" if path.startswith("/web/") else "replay" if host.startswith(b"snap-") else None
-        span = _active_http_span() if family is not None or path.startswith("/snapshot/") else None
+        span = active_replay_http_span() if family is not None or path.startswith("/snapshot/") else None
         local = local and family is not None
         if not local and span is None:
             return await self.application(scope, receive, send)
