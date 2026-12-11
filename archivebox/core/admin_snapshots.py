@@ -398,7 +398,10 @@ class SnapshotChangeList(SearchResultsChangeList):
         # again just to read the displayed rows.
         rank_scope = getattr(request, "_archivebox_search_rank_scope", self.queryset)
         page_ids = page_ids[:1] if preview else page_ids
-        rows = {obj.pk: obj for obj in rank_scope.filter(pk__in=page_ids[:size]).order_by()}
+        hydration = rank_scope.filter(pk__in=page_ids[:size]).order_by()
+        # Membership must still be checked, but the PKs are already bounded.
+        hydration.query._archivebox_candidate_row = True
+        rows = {obj.pk: obj for obj in hydration}
         self.result_list = [rows[pk] for pk in page_ids[:size] if pk in rows]
         # Rank is a presentation attribute only on displayed rows. Keep the
         # database expression as an ordering alias, not a repeated SELECT.
