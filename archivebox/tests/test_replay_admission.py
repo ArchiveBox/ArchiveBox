@@ -465,6 +465,46 @@ def test_overload_logs_pending_replay_shape_and_age_before_headers(snapshot, ini
         logger.propagate = propagates
 
 
+def test_replay_callsite_distinguishes_live_legacy_snapshot_root_probes(snapshot, tmp_path):
+    from pathlib import Path
+    from threading import get_ident
+
+    from archivebox.core.models import Snapshot
+    from archivebox.core.replay_timing import replay_io_callsite
+
+    snapshot.fs_version = "0.9.0"
+    *_, legacy = snapshot.storage_path_candidates()
+    legacy.parent.mkdir(parents=True, exist_ok=True)
+    target = tmp_path / "legacy-replay-target"
+    target.mkdir()
+    legacy.symlink_to(target, target_is_directory=True)
+
+    methods = {getattr(Path, name).__code__: name for name in ("exists", "is_symlink", "resolve")}
+    observed = []
+
+    def observe(frame, event, _arg):
+        if event == "call" and frame.f_code in methods and frame.f_back.f_code is Snapshot.output_dir.fget.__code__:
+            observed.append((methods[frame.f_code], frame.f_back.f_lineno, replay_io_callsite(get_ident())))
+
+    profile = sys.getprofile()
+    sys.setprofile(observe)
+    try:
+        assert snapshot.output_dir == target.resolve()
+        symlink_probes, observed = observed, []
+        legacy.unlink()
+        legacy.mkdir()
+        assert snapshot.output_dir == legacy
+    finally:
+        sys.setprofile(profile)
+
+    assert {name for name, _, _ in symlink_probes} == {"exists", "is_symlink", "resolve"}
+    assert {name for name, _, _ in observed} == {"exists", "is_symlink"}
+    assert {line for name, line, _ in observed if name == "exists"} > {line for name, line, _ in symlink_probes if name == "exists"}
+    for name, line, callsite in symlink_probes + observed:
+        assert callsite == f"output_dir:{line}:{name}"
+    assert replay_io_callsite(get_ident()) == "not-in-storage-handler"
+
+
 def test_stalled_replay_deadline_keeps_slots_and_preserves_started_ranges_and_saving(
     snapshot,
     initialized_archive,

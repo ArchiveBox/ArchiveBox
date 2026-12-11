@@ -77,11 +77,22 @@ def replay_io_callsite(thread_id):
     frame = sys._current_frames().get(thread_id)
     while frame is not None:
         module = frame.f_globals.get("__name__")
+        caller = frame.f_back
+        # A legacy root lookup can wait in several Path probes. Only name the
+        # direct probe so deeper work and other models keep the existing fallback.
+        if (
+            module in {"pathlib", "pathlib._abc", "pathlib._local"}
+            and frame.f_code.co_name in {"exists", "is_symlink", "resolve"}
+            and caller is not None
+            and caller.f_globals.get("__name__") == "archivebox.core.models"
+            and caller.f_code.co_qualname == "Snapshot.output_dir"
+        ):
+            return f"output_dir:{caller.f_lineno}:{frame.f_code.co_name}"
         if module == "archivebox.misc.serve_static" or (
             module == "archivebox.core.views" and frame.f_code.co_name == "_plugin_full_preview_response"
         ):
             return f"{frame.f_code.co_name}:{frame.f_lineno}"
-        frame = frame.f_back
+        frame = caller
     return "not-in-storage-handler"
 
 
