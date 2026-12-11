@@ -22,7 +22,9 @@ class SearchProgress:
     def reading(self, iterable, name, provider="", *, timeout=None, per_read=False, idle_since=None):
         # A generator can spend most of its lifetime suspended while Django or
         # Python checks a row. Attribute only the wait for its next output to it.
-        iterator = iter(iterable)
+        # QuerySet.__iter__ itself performs the SELECT for bounded pages.
+        with self.phase(name, provider, timeout=timeout, idle_since=idle_since):
+            iterator = iter(iterable)
         activity = (name, provider, time.monotonic(), timeout, idle_since)
         try:
             while True:

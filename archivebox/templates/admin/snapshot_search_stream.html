@@ -107,11 +107,14 @@
       var resultVersion = 0;
       var pendingRender = null;
       var renderInFlight = false;
+      var token;
       var renderPromise = Promise.resolve();
       var renderedVersion = -1;
       var lastRender = 0;
       var failed = false;
       var renderedRows = null;
+      var pageFilled = false;
+      var finished = false;
       var previousSize = 0;
       // Django Actions closes over this array for shift-click and select-all.
       // Keep that binding valid when the stream adds or removes checkboxes.
@@ -144,6 +147,26 @@
         return url;
       }
 
+      function updateCount() {
+        // A SQL page token covers the page and its lookahead only. Its row
+        // count cannot replace the collection total supplied by the paginator.
+        if (token || finished || !renderedRows?.isConnected) return;
+        const main = document.getElementById("content-main");
+        const summary = main.querySelector(".action-summary");
+        const text = resultVersion.toLocaleString() + "+";
+        const footer = main.querySelector("[data-pagination-count]");
+        if (footer && footer.textContent !== text) footer.textContent = text;
+        if (!summary || (summary.dataset.displayCount === String(resultVersion) && summary.dataset.countExact === "false" &&
+            summary.dataset.countCached === "false")) return;
+        summary.dataset.resultCount = summary.dataset.fullResultCount = summary.dataset.displayCount = String(resultVersion);
+        summary.dataset.countExact = summary.dataset.countCached = "false";
+        const total = summary.querySelector(".action-total-select");
+        if (total) total.textContent = text;
+        const options = summary.querySelector(".snapshot-across-options");
+        if (options) options.hidden = resultVersion <= Number(summary.dataset.pageCount);
+        main.querySelector("#changelist-form")?.dispatchEvent(new Event("change", {bubbles: true}));
+      }
+
       function renderNow(firstResponse) {
         clearTimeout(pendingRender);
         pendingRender = null;
@@ -159,6 +182,7 @@
           .then(async function(response) {
             if (!response.ok) throw new Error("Could not load snapshot results");
             // Fetch the remaining rows even if the producer is already done.
+            pageFilled = response.headers.has("X-ArchiveBox-Search-Page-Filled");
             if (response.headers.has("X-ArchiveBox-Search-More-Rows")) renderedVersion = -1;
             return {html: await response.text(), retained: Number(response.headers.get("X-ArchiveBox-Search-Retained")), cursor: response.headers.get("X-ArchiveBox-Search-Rows")};
           })
@@ -181,10 +205,10 @@
                   row.classList.add(row.matches('tr') ? 'selected' : 'selected-card');
                 }
               }
-              if (added.length || boxes.length !== previousSize) {
+              if (added.length || renderedRows.children.length !== previousSize) {
                 window.archiveboxInitLibraryRows?.(added);
               }
-              previousSize = boxes.length;
+              previousSize = renderedRows.children.length;
               const summary = currentMain.querySelector('.action-summary');
               const nextSummary = nextMain.querySelector('.action-summary');
               if (summary && nextSummary) {
@@ -236,6 +260,7 @@
             } else {
               throw new Error("Missing snapshot results");
             }
+            updateCount();
             renderHeaders["X-ArchiveBox-Search-Rows"] = renderedRows && cursor || "start";
           })
           .catch(failSearch)
@@ -247,6 +272,11 @@
       }
 
       function renderSoon(force) {
+        if (finished || pageFilled) return;
+        // A later hit can move onto an explicitly sorted page. Coalesce
+        // those replacements by page while counts continue on every wave.
+        if (listUrl.searchParams.has("o") && previousSize >= {{ cl.list_per_page }} &&
+            resultVersion - renderedVersion < {{ cl.list_per_page }}) return;
         if (force) return renderNow();
         if (!pendingRender) {
           pendingRender = setTimeout(renderNow, Math.max(0, 300 - (Date.now() - lastRender)));
@@ -260,7 +290,7 @@
         .then(async function(response) {
           const generation = response.headers.get("X-ArchiveBox-Search-Generation");
           if (generation) renderHeaders["X-ArchiveBox-Search-Generation"] = generation;
-          var token = response.headers.get("X-ArchiveBox-Search-Page");
+          token = response.headers.get("X-ArchiveBox-Search-Page");
           if (token) renderHeaders["X-ArchiveBox-Search-Page"] = token;
           if (response.status === 204) return renderNow();
           if (response.status === 400) throw new Error(await response.text());
@@ -288,7 +318,10 @@
                 count = parseInt(count.trim(), 10);
                 resultVersion = Number.isFinite(count) ? count : resultVersion + 1;
               });
-              if (lines.length) controller.progress.count(resultVersion);
+              if (lines.length) {
+                controller.progress.count(resultVersion);
+                updateCount();
+              }
               if (lines.length && resultVersion > requestedStart && !result.done) {
                 // Throttle partial updates, but install a confirmed full page
                 // as soon as it is available, including during slower scans.
@@ -300,12 +333,12 @@
               // SQL waves contain the ordered page plus its lookahead. An
               // unchanged final count already has the correct pagination.
               controller.progress.finishing();
+              finished = true;
+              clearTimeout(pendingRender);
+              await renderPromise;
               if (!token) renderedVersion = -1;
-              // Keep the progress state until the final table is actually installed.
-              // The stream can finish while an earlier wave is still rendering.
-              return renderNow().then(function() {
-                if (renderedVersion !== resultVersion) return renderNow();
-              });
+              await renderNow();
+              if (renderedVersion !== resultVersion) await renderNow();
             });
           }
           return read();
