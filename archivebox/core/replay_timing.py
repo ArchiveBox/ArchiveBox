@@ -103,6 +103,8 @@ def _milliseconds(seconds):
 def record_replay_preheader_timeout(span, operation, observed_at, admission_elapsed):
     if span is None or not span.is_recording():
         return
+    from opentelemetry.trace import StatusCode
+
     # Admission sends its response outside the tracing middleware. The inner
     # application's HTTP status and completed phases need not describe that 504.
     attributes = {
@@ -113,6 +115,7 @@ def record_replay_preheader_timeout(span, operation, observed_at, admission_elap
         attributes["archivebox.replay.preheader_operation"] = operation.phase
         attributes["archivebox.replay.preheader_operation_elapsed_ms"] = _milliseconds(observed_at - operation.started_at)
     span.set_attributes(attributes)
+    span.set_status(StatusCode.ERROR)
 
 
 def _attach_slow_phases(span, phases, durations, observed_at, timeout_at, final_body):

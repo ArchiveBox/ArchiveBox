@@ -17,6 +17,7 @@ import pytest
 import requests
 from playwright.sync_api import expect, sync_playwright
 from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import ExportTraceServiceRequest
+from opentelemetry.proto.trace.v1.trace_pb2 import Status
 
 from archivebox.tests.conftest import (
     run_archivebox_cmd,
@@ -595,6 +596,8 @@ print(json.dumps(span_ids))
         [server_span] = [span for name, span in spans if span.span_id.hex() == span_id and name == "opentelemetry.instrumentation.asgi"]
         trace = [(name, span) for name, span in spans if span.trace_id == server_span.trace_id]
         assert server_span.kind == 2
+        expected_status = Status.STATUS_CODE_ERROR if case.endswith("_timeout") else Status.STATUS_CODE_UNSET
+        assert server_span.status.code == expected_status, (case, server_span.status)
         assert sum(name == "opentelemetry.instrumentation.asgi" for name, _ in trace) == 1
         assert all(name in {"opentelemetry.instrumentation.asgi", "opentelemetry.instrumentation.sqlite3"} for name, _ in trace)
         attributes = {attr.key.removeprefix(prefix): attr.value for attr in server_span.attributes if attr.key.startswith(prefix)}
