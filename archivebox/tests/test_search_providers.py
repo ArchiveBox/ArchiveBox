@@ -299,6 +299,41 @@ def test_sqlite_native_rank_explicit_sort_and_quoted_colons(crawl):
     ]
 
 
+def test_index_results_precede_filename_scan_without_losing_mixed_boolean_matches(crawl):
+    rows = [Snapshot.objects.create(crawl=crawl, url=f"https://research.example/{i}") for i in range(6)]
+    title, indexed, filename, title_index, path_index, absent = rows
+    title.title = "orbit rocket"
+    title.save(update_fields=["title"])
+    title_index.title = "orbit"
+    title_index.save(update_fields=["title"])
+    for snap, path in ((filename, "orbit-rocket.pdf"), (path_index, "orbit.pdf")):
+        ArchiveResult.objects.create(snapshot=snap, plugin="wget", status="succeeded", output_files={path: {"size": 1}})
+    for snap in rows:
+        body = "orbit rocket" if snap == indexed else "rocket" if snap in (title_index, path_index) else "unrelated text"
+        output(snap, "readability/article.txt", body)
+        run_hook(snap, "search_backend_sqlite", "--snapshot-id", str(snap.pk), SEARCH_BACKEND_SQLITE_ENABLED="true")
+    scope = Snapshot.objects.filter(pk__in=[snap.pk for snap in rows]).order_by()
+    config = get_config(overrides={"SEARCH_BACKEND_ENGINE": "sqlite"})
+    for query, expected in (
+        ("orbit rocket", rows[:5]),
+        ("rocket AND orbit", rows[:5]),
+        ("orbit OR rocket", rows[:5]),
+        ("orbit AND (rocket OR title:unmatched)", rows[:5]),
+        ("(orbit AND rocket) OR url:/5", rows),
+        ("rocket AND ~orbit", []),
+        ("~orbit AND ~rocket", [absent]),
+    ):
+        hits = list(SnapshotSearch(scope, query, config=config, streaming=True).stream())
+        assert len(hits) == len(set(hits)) and set(hits) == {snap.pk for snap in expected}
+        assert list(SnapshotSearch(scope.order_by("pk"), query, config=config, streaming=True).stream()) == sorted(
+            snap.pk for snap in expected
+        )
+        if query == "orbit rocket":
+            # Filename-only discoveries must not hold up native index hits.
+            # Mixed filename/index proofs still qualify through the same AND.
+            assert hits.index(indexed.pk) < hits.index(filename.pk)
+
+
 @pytest.mark.django_db(transaction=True)
 def test_stream_resumes_metadata_windows_after_a_full_first_page(crawl):
     # The first window has no matches. The next one exceeds a page; SQL

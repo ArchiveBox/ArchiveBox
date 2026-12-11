@@ -579,13 +579,25 @@ def tags_predicate(term, *, exact=False):
 def text_metadata(term, *, public):
     # These are positive witnesses for ordinary or quoted text. An absent
     # metadata match still leaves the configured index free to confirm the row.
-    fields = ["title", "url", "timestamp", "crawl__created_by__username"]
+    from archivebox.crawls.models import Crawl
+
+    fields = ["title", "url", "timestamp"]
+    crawl_fields = ["created_by__username"]
     if not public:
-        fields.extend(("notes", "crawl__notes", "crawl__label"))
-    # A candidate page already has snapshot IDs. Probe their assignments
-    # instead of materializing every matching assignment in the collection.
-    tags = matching_tag_assignments(term.value).filter(snapshot_id=OuterRef("pk"))
-    return reduce(or_, (substring(f, term.value) for f in fields)) | Q(Exists(tags)) | recorded_path_contains(term.value)
+        fields.append("notes")
+        crawl_fields.extend(("notes", "label"))
+    # A shared crawl and its owner need one substring comparison per crawl,
+    # not a join and repeated comparisons for every snapshot. Known candidates
+    # use the same point-lookup alternative as tag and domain predicates.
+    crawls = Crawl.objects.filter(reduce(or_, (substring(f, term.value) for f in crawl_fields))).order_by()
+    crawl_match = Q(
+        _CandidateRowPredicate(
+            Q(crawl_id__in=crawls.values("pk")),
+            Q(Exists(crawls.filter(pk=OuterRef("crawl_id")))),
+        )
+    )
+    tags = snapshots_with_matching_tags(substring("name", term.value))
+    return reduce(or_, (substring(f, term.value) for f in fields)) | crawl_match | tags
 
 
 def sql_leaf(term, db, *, rules=None, stack=(), public=False):

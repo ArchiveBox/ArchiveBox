@@ -34,6 +34,7 @@ from archivebox.search.language import (
     literal_pattern,
     parse,
     plugin_operators,
+    recorded_path_contains,
     simplify,
     sql_bounds,
     sql_leaf,
@@ -163,7 +164,8 @@ class SnapshotSearch:
 
             rules = RuleQuery()
         self.sql = {t: q for t in self.terms if (q := sql_leaf(t, scope.db, rules=rules, stack=stack, public=public)) is not None}
-        self.evidence = {t: text_metadata(t, public=public) for t in self.terms if t.field in {"word", "literal"}}
+        self.metadata_evidence = {t: text_metadata(t, public=public) for t in self.terms if t.field in {"word", "literal"}}
+        self.evidence = {t: predicate | recorded_path_contains(t.value) for t, predicate in self.metadata_evidence.items()}
         self.url_hints = {}
         self.indexed_evidence = {}
         for term in self.terms:
@@ -236,10 +238,10 @@ class SnapshotSearch:
     def phase(self, name, provider="", **timing):
         return self.progress.phase(name, provider, **timing) if self.progress else nullcontext()
 
-    def sql_rows(self, rows):
+    def sql_rows(self, rows, *, activity="sql"):
         # On SQLite most of a sparse scan runs in fetchmany(), after execute()
         # returns. Attribute the wait for each next row, including the last one.
-        return self.progress.reading(rows, "sql") if self.progress else rows
+        return self.progress.reading(rows, activity) if self.progress else rows
 
     @cached_property
     def env(self):
@@ -818,9 +820,15 @@ class SnapshotSearch:
             # occupy the first page before a stronger URL or title proof arrives.
             postings = self.indexed_hits(stack, qs, flags, words)
             if text and isinstance(certain, Q):
-                for pk in self.ranked_metadata(text, certain, quick):
-                    confirmed.add(pk)
-                    yield pk
+                # Filename JSON can require reading every archive result. It
+                # must not hold URL/title/notes or ready index hits behind that
+                # scan. These bounds prove the original Boolean expression
+                # using ordinary metadata alone; unknown leaves remain unknown.
+                metadata_certain, _ = sql_bounds(self.tree, self.sql, self.metadata_evidence)
+                if isinstance(metadata_certain, Q):
+                    for pk in self.ranked_metadata(text, metadata_certain, quick):
+                        confirmed.add(pk)
+                        yield pk
             elif isinstance(quick, Q):
                 for pk in self.sql_rows(self.indexed_witnesses(quick)):
                     confirmed.add(pk)
@@ -832,6 +840,19 @@ class SnapshotSearch:
                     confirmed.add(pk)
                     yield pk
             if text and isinstance(certain, Q):
+                # Finish filename-only and mixed metadata/path proofs after
+                # consuming the index. Candidate index pages still check paths
+                # where needed to prove an AND, so neither order loses matches.
+                remaining = self.scope.order_by()
+                if isinstance(metadata_certain, Q):
+                    remaining = remaining.exclude(metadata_certain)
+                rows = remaining.filter(certain).values_list("pk", flat=True).iterator(chunk_size=1)
+                for pk in self.sql_rows(rows, activity="filenames"):
+                    if not self.active():
+                        return
+                    if pk not in confirmed:
+                        confirmed.add(pk)
+                        yield pk
                 qs = qs.exclude(certain)
             reverse_lookup = isinstance(self.tree, Term) and self.tree.field == "linkedfrom"
             if isinstance(certain, Q) and not text:

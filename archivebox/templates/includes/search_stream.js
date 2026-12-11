@@ -64,7 +64,7 @@ function searchProgress(pageSize) {
     const details = document.createElement('span');
     details.append(icon, label, numbers, clock);
     const phases = {
-        planning: ['Planning query', 'search'], sql: ['SQL', 'database'], matching: ['Matching snapshots', 'search'],
+        planning: ['Planning query', 'search'], sql: ['SQL', 'database'], filenames: ['SQL · filenames', 'database'], matching: ['Matching snapshots', 'search'],
         links: ['FS · links', 'link'], files: ['FS · files', 'file'],
         provider: ['Index', 'database'], queue: ['Worker queue', 'puzzle'],
     };
