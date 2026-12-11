@@ -594,7 +594,7 @@ def text_metadata(term, *, public):
         _CandidateRowPredicate(
             Q(crawl_id__in=crawls.values("pk")),
             Q(Exists(crawls.filter(pk=OuterRef("crawl_id")))),
-        )
+        ),
     )
     tags = snapshots_with_matching_tags(substring("name", term.value))
     return reduce(or_, (substring(f, term.value) for f in fields)) | crawl_match | tags

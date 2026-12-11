@@ -808,6 +808,9 @@ class SnapshotSearch:
             # against every snapshot (e.g. enumerating output filenames) is slow.
             # Check the original expression and scope, then continue the normal
             # plan for everything the index did not confirm.
+            # Provider IDs use compact strings. Share the same set with both
+            # index readers so metadata/index overlap does not repeat SQL,
+            # filename checks or candidate subprocesses for an emitted row.
             confirmed = set()
             words = tuple(dict.fromkeys(t for t in positive_terms(self.tree) if t.field == "word" and not has_uppercase(t.value)))
             quick, narrow = self.indexed_bounds
@@ -819,7 +822,7 @@ class SnapshotSearch:
             text = tuple(dict.fromkeys(t for t in positive_terms(self.tree) if t.field in {"word", "literal"}))
             # Publish field tiers in order. A fast full-text provider must not
             # occupy the first page before a stronger URL or title proof arrives.
-            postings = self.indexed_hits(stack, qs, flags, words)
+            postings = self.indexed_hits(stack, qs, flags, words, confirmed)
             if text and isinstance(certain, Q):
                 # Filename JSON can require reading every archive result. It
                 # must not hold URL/title/notes or ready index hits behind that
@@ -833,17 +836,17 @@ class SnapshotSearch:
                 metadata_certain, _ = sql_bounds(self.tree, metadata_sql, self.indexed_evidence | self.metadata_evidence)
                 if isinstance(metadata_certain, Q):
                     for pk in self.ranked_metadata(text, metadata_certain, quick):
-                        confirmed.add(pk)
+                        confirmed.add(pk.hex)
                         yield pk
             elif isinstance(quick, Q):
                 for pk in self.sql_rows(self.indexed_witnesses(quick)):
-                    confirmed.add(pk)
+                    confirmed.add(pk.hex)
                     yield pk
             indexed = set()
             for pk in postings:
-                if pk not in confirmed:
+                if pk.hex not in confirmed:
                     indexed.add(pk)
-                    confirmed.add(pk)
+                    confirmed.add(pk.hex)
                     yield pk
             if text and isinstance(certain, Q):
                 # Finish filename-only and mixed metadata/path proofs after
@@ -857,8 +860,8 @@ class SnapshotSearch:
                 for pk in self.sql_rows(rows, activity=activity):
                     if not self.active():
                         return
-                    if pk not in confirmed:
-                        confirmed.add(pk)
+                    if pk.hex not in confirmed:
+                        confirmed.add(pk.hex)
                         yield pk
                 qs = qs.exclude(certain)
             reverse_lookup = isinstance(self.tree, Term) and self.tree.field == "linkedfrom"
@@ -868,9 +871,9 @@ class SnapshotSearch:
                 for pk in self.sql_rows(self.witnesses(certain).iterator(chunk_size=1)):
                     if not self.active():
                         return
-                    if pk not in confirmed:
+                    if pk.hex not in confirmed:
                         if reverse_lookup:
-                            confirmed.add(pk)
+                            confirmed.add(pk.hex)
                         yield pk
                 if reverse_lookup:
                     # Parsed destinations are exact saved URLs. Probe the URL
@@ -879,7 +882,7 @@ class SnapshotSearch:
                     for targets in self.target_batches(self.tree, report_sources=True):
                         for batch in batched(targets, 256):
                             for pk in self.sql_rows(self.scope.filter(url__in=batch).order_by().values_list("pk", flat=True)):
-                                if pk not in confirmed:
+                                if pk.hex not in confirmed:
                                     yield pk
                     self.partial |= not self.reverse[self.tree][1]
                     return
@@ -896,7 +899,7 @@ class SnapshotSearch:
             if exclude_ids:
                 qs = qs.exclude(pk__in=exclude_ids)
             # Revisit scoped postings whose remaining operands still need verification.
-            if remaining := [pk for pk in self.hinted_ids if pk not in confirmed]:
+            if remaining := [pk for pk in self.hinted_ids if pk.hex not in confirmed]:
                 for batch in batched(remaining, PAGE_SIZE):
                     rows = {snap.pk: snap for snap in self.sql_rows(qs.filter(pk__in=batch).order_by())}
                     yield from self.page([rows[pk] for pk in batch if pk in rows], flags)
@@ -1032,7 +1035,7 @@ class SnapshotSearch:
                     return
                 yield pk
 
-    def indexed_hits(self, stack, qs, flags, words):
+    def indexed_hits(self, stack, qs, flags, words, confirmed):
         from archivebox.search.views import normalize_search_result_id
 
         if (
@@ -1052,7 +1055,7 @@ class SnapshotSearch:
         ):
             # Non-enumerable and negative branches still require candidate
             # verification. Retain their bounded native or command hints.
-            return chain.from_iterable(self.word_postings(qs, flags, word, 500 // len(words)) for word in words)
+            return chain.from_iterable(self.word_postings(qs, flags, word, 500 // len(words), confirmed) for word in words)
 
         remaining = iter(words)
         pending = {}
@@ -1103,7 +1106,7 @@ class SnapshotSearch:
                         logger.warning("Search postings unavailable", exc_info=True)
                     else:
                         if page is not None:
-                            ids = dict.fromkeys(pk for item in page if (pk := normalize_search_result_id(item)))
+                            ids = dict.fromkeys(pk for item in page if (pk := normalize_search_result_id(item)) and pk not in confirmed)
                             for batch in batched(ids, PAGE_SIZE):
                                 yield from self.confirm_postings(batch, word, qs)
                             continue
@@ -1115,7 +1118,7 @@ class SnapshotSearch:
 
         return matches()
 
-    def word_postings(self, qs, flags, word, limit):
+    def word_postings(self, qs, flags, word, limit, confirmed):
         from abx_dl.execution import iter_plugin_command
         from archivebox.search.views import normalize_search_result_id
 
@@ -1169,7 +1172,9 @@ class SnapshotSearch:
             if first:
                 batches = chain((first,), batches)
             for batch in batches:
-                ids = dict.fromkeys(pk for item in batch if (pk := normalize_search_result_id(item)) and pk not in visited)
+                ids = dict.fromkeys(
+                    pk for item in batch if (pk := normalize_search_result_id(item)) and pk not in visited and pk not in confirmed
+                )
                 visited.update(ids)
                 if confirmed_word:
                     yield from self.confirm_postings(ids, word, qs)
