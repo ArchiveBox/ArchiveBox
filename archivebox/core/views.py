@@ -1299,7 +1299,7 @@ def _build_snapshot_replay_response(request: HttpRequest, snapshot: Snapshot, pa
         # Host authorization has already selected this snapshot. A declared
         # crawler output needs only its saved file, never manifests or fallbacks.
         request.archivebox_output_revision = ""
-        for root in snapshot.storage_path_candidates():
+        for root in dict.fromkeys(snapshot.storage_path_candidates()):
             try:
                 response = serve_static_with_byterange_support(request, rel_path, document_root=root, is_archive_replay=True)
             except Http404:
@@ -1395,7 +1395,10 @@ def _build_snapshot_replay_response(request: HttpRequest, snapshot: Snapshot, pa
     # The requested output establishes which legacy layout is present. Probing
     # directory existence first doubles remote lookups and can still race with
     # migration or deletion before the file is opened.
-    for snapshot_root in snapshot.storage_path_candidates():
+    # Pre-0.9 snapshots already use the timestamp directory as their primary
+    # path. Retrying that identical candidate would repeat remote case folding.
+    roots = dict.fromkeys(snapshot.storage_path_candidates())
+    for snapshot_root in roots:
         for candidate_path in (rel_path, *fallback_relpaths):
             try:
                 file_started = time.perf_counter()
@@ -1417,7 +1420,7 @@ def _build_snapshot_replay_response(request: HttpRequest, snapshot: Snapshot, pa
             except Http404:
                 continue
 
-    for snapshot_root in snapshot.storage_path_candidates():
+    for snapshot_root in roots:
         for replay_root in get_plugin_replay_roots(snapshot_root, snapshot.url, check_exists=False):
             response = _serve_replay_path(request, snapshot_root, replay_root, rel_path, show_indexes)
             if response is not None:

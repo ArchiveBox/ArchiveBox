@@ -51,6 +51,51 @@ def test_replay_opens_legacy_output_without_existence_preflights(snapshot, hyphe
 
 
 @pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("fs_version", ["0.7.0", "0.8.0", "0.8.5"])
+def test_replay_searches_the_same_timestamp_directory_only_once(snapshot, fs_version):
+    import os
+    import sys
+    from urllib.parse import urlsplit
+
+    from django.test import Client
+
+    from archivebox.core.routes_util import build_snapshot_url
+
+    snapshot.fs_version = fs_version
+    snapshot.permissions = "public"
+    snapshot.save(update_fields=["fs_version", "permissions"])
+    root = snapshot.get_storage_path_for_version(fs_version)
+    directory = root / "Assets"
+    directory.mkdir(parents=True, exist_ok=True)
+    (directory / "Saved.bin").write_bytes(b"recorded replay")
+    missing = urlsplit(build_snapshot_url(str(snapshot.id), "Assets/absent.bin"))
+    scans = []
+
+    def observe(code, offset, callee, arg0):
+        if callee is os.scandir and arg0 == directory:
+            scans.append(arg0)
+
+    tool_id = next(tool for tool in range(6) if sys.monitoring.get_tool(tool) is None)
+    sys.monitoring.use_tool_id(tool_id, "replay-timestamp-misses")
+    sys.monitoring.register_callback(tool_id, sys.monitoring.events.CALL, observe)
+    sys.monitoring.set_events(tool_id, sys.monitoring.events.CALL)
+    try:
+        client = Client()
+        assert client.get(missing.path + "?raw=1", HTTP_HOST=missing.netloc).status_code == 404
+        assert scans == [directory]
+        for path in ("Assets/Saved.bin", "assets/saved.bin"):
+            url = urlsplit(build_snapshot_url(str(snapshot.id), path))
+            response = client.get(url.path + "?raw=1", HTTP_HOST=url.netloc, HTTP_RANGE="bytes=0-7")
+            assert response.status_code == 206
+            assert b"".join(response.streaming_content) == b"recorded"
+            response.close()
+    finally:
+        sys.monitoring.set_events(tool_id, 0)
+        sys.monitoring.register_callback(tool_id, sys.monitoring.events.CALL, None)
+        sys.monitoring.free_tool_id(tool_id)
+
+
+@pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize("component", ["file", "directory"])
 def test_replay_rechecks_replaced_filesystem_components(snapshot, live_server, tmp_path, component):
     import shutil
