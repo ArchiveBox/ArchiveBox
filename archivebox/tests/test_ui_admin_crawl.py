@@ -797,6 +797,51 @@ def test_crawl_admin_prioritizes_running_before_pagination(admin_client, admin_u
     assert [row.pk for row in filtered.context["cl"].result_list] == [seeded[2].pk]
 
 
+def test_crawl_admin_stop_reasons_do_not_query_per_row(admin_client, admin_user):
+    from datetime import timedelta
+
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+    from django.utils import timezone
+
+    url = reverse("admin:crawls_crawl_changelist")
+
+    def create_sealed_crawl(label, **config):
+        crawl = Crawl.objects.create(
+            urls=f"https://example.com/{label}",
+            label=f"stop-reason {label}",
+            status=Crawl.StatusChoices.SEALED,
+            created_by=admin_user,
+            config=config,
+        )
+        Snapshot.objects.create(url=f"https://example.com/{label}", crawl=crawl, status=Snapshot.StatusChoices.SEALED)
+        return crawl
+
+    def get_changelist():
+        with CaptureQueriesContext(connection) as queries:
+            response = admin_client.get(url, {"q": "stop-reason"}, HTTP_HOST=ADMIN_TEST_HOST)
+        assert response.status_code == 200
+        return response, len(queries)
+
+    timed_out = create_sealed_crawl("timeout", CRAWL_TIMEOUT=1)
+    Snapshot.objects.filter(crawl=timed_out).update(created_at=timezone.now() - timedelta(seconds=2))
+    too_big = create_sealed_crawl("size", CRAWL_MAX_SIZE=16)
+    Snapshot.objects.filter(crawl=too_big).update(output_size=32)
+    get_changelist()
+    _response, num_queries = get_changelist()
+
+    for i in range(10):
+        create_sealed_crawl(f"done-{i}")
+    response, num_queries_more_rows = get_changelist()
+
+    # Limits are checked against the Snapshot stats loaded once for the page.
+    assert num_queries_more_rows == num_queries
+    content = response.content.decode()
+    assert "crawl-status-reason--crawl_timeout" in content
+    assert "crawl-status-reason--crawl_max_size" in content
+    assert content.count("crawl-status-reason--done") == 10
+
+
 def test_crawl_job_display_names_preserve_admin_routes(admin_client):
     from django.apps import apps
 
