@@ -774,6 +774,8 @@ class CrawlAdmin(ConfigEditorMixin, BaseModelAdmin):
             row = counts.get(str(crawl.pk), {})
             crawl.num_snapshots_cached = row.get("total", 0)
             crawl.num_archived_snapshots_cached = row.get("status", 0)
+            crawl.first_snapshot_at_cached = row.get("first_created_at")
+            crawl.snapshots_output_size_cached = row.get("output_size", 0)
 
     def get_queryset(self, request):
         return super().get_queryset(request).prefetch_related("created_by", "persona", "schedule__template")
@@ -997,14 +999,20 @@ class CrawlAdmin(ConfigEditorMixin, BaseModelAdmin):
             output_dir=output_dir,
             num_snapshots=obj.num_snapshots_cached,
             num_sealed_snapshots=obj.num_archived_snapshots_cached,
+            first_snapshot_at=obj.first_snapshot_at_cached,
+            total_output_size=obj.snapshots_output_size_cached,
         )
         self.stop_reason_cache[obj.pk] = reason
         return reason
 
     def limit_config_for_crawl(self, obj, output_dir):
-        from archivebox.config.common import get_config
+        from archivebox.config.common import get_config, get_request_config
 
-        return get_config(crawl=obj).for_crawl_runtime(
+        # Crawls share this request's Machine row; resolving each listed
+        # crawl's limits must not re-fetch the same config for every row.
+        get_request_config(self.request)
+        machine = getattr(self.request, "_archivebox_config_machine", None)
+        return get_config(crawl=obj, machine=machine).for_crawl_runtime(
             crawl=obj,
             persona=obj.resolve_persona(),
             crawl_output_dir=output_dir,

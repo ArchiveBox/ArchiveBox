@@ -5,7 +5,7 @@ from collections.abc import Iterable, Iterator, Mapping
 import uuid
 import json
 import re
-from datetime import timedelta
+from datetime import datetime, timedelta
 from archivebox.uuid_compat import CompactUUIDField, compact_uuid, uuid7
 from pathlib import Path
 from urllib.parse import urlparse
@@ -917,6 +917,8 @@ class Crawl(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelWith
         config: Mapping[str, Any] | Any | None = None,
         output_dir: Path | None = None,
         num_snapshots: int | None = None,
+        first_snapshot_at: datetime | None = None,
+        total_output_size: int | None = None,
     ) -> str:
         from abx_dl.limits import parse_filesize_to_bytes
 
@@ -935,13 +937,16 @@ class Crawl(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelWith
             # that existing fact avoids another timestamp to keep in sync and
             # survives cancellation, which deliberately removes unfinished
             # ArchiveResult rows while preserving the Snapshot for retry.
-            first_snapshot_time = self.snapshot_set.aggregate(first=models.Min("created_at"))["first"]
-            if first_snapshot_time and (timezone.now() - first_snapshot_time).total_seconds() >= timeout:
+            # List views pass the values they already loaded for every row.
+            if first_snapshot_at is None and num_snapshots != 0:
+                first_snapshot_at = self.snapshot_set.aggregate(first=models.Min("created_at"))["first"]
+            if first_snapshot_at and (timezone.now() - first_snapshot_at).total_seconds() >= timeout:
                 return "crawl_timeout"
         max_size = parse_filesize_to_bytes(self._config_value(config, "CRAWL_MAX_SIZE", 0) or 0)
         if max_size:
-            total_size = self.snapshot_set.aggregate(total=models.Sum("output_size"))["total"] or 0
-            if total_size >= max_size:
+            if total_output_size is None:
+                total_output_size = self.snapshot_set.aggregate(total=models.Sum("output_size"))["total"] or 0
+            if total_output_size >= max_size:
                 return "crawl_max_size"
 
         max_urls = int(self._config_value(config, "CRAWL_MAX_URLS", 0) or 0)
@@ -980,8 +985,16 @@ class Crawl(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelWith
         output_dir: Path | None = None,
         num_snapshots: int | None = None,
         num_sealed_snapshots: int | None = None,
+        first_snapshot_at: datetime | None = None,
+        total_output_size: int | None = None,
     ) -> str:
-        return self.limit_stop_reason(config=config, output_dir=output_dir, num_snapshots=num_snapshots) or self.lifecycle_stop_reason(
+        return self.limit_stop_reason(
+            config=config,
+            output_dir=output_dir,
+            num_snapshots=num_snapshots,
+            first_snapshot_at=first_snapshot_at,
+            total_output_size=total_output_size,
+        ) or self.lifecycle_stop_reason(
             num_snapshots=num_snapshots,
             num_sealed_snapshots=num_sealed_snapshots,
         )

@@ -1605,8 +1605,9 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
         )
 
     @classmethod
-    def crawl_total_and_status_counts(cls, crawl_ids: Iterable[Any], *, status: str) -> dict[str, dict[str, int]]:
-        """Return total and status-filtered Snapshot counts keyed by Crawl ID."""
+    def crawl_total_and_status_counts(cls, crawl_ids: Iterable[Any], *, status: str) -> dict[str, dict[str, Any]]:
+        """Return Snapshot counts keyed by Crawl ID, with the first creation time
+        and total output size that Crawl.limit_stop_reason() checks."""
         crawl_ids = list(crawl_ids)
         if not crawl_ids:
             return {}
@@ -1614,12 +1615,16 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
             str(row["crawl_id"]): {
                 "total": row["total"],
                 "status": row["status_count"],
+                "first_created_at": row["first_created_at"],
+                "output_size": row["output_size"] or 0,
             }
             for row in cls.objects.filter(crawl_id__in=crawl_ids)
             .values("crawl_id")
             .annotate(
                 total=models.Count("pk"),
                 status_count=models.Count("pk", filter=Q(status=status)),
+                first_created_at=models.Min("created_at"),
+                output_size=models.Sum("output_size"),
             )
         }
 
