@@ -597,7 +597,9 @@ class ConfigContains(Func):
             if guard := json_substring_guard(column, lhs_params, (self.needle,), match_case=self.match_case):
                 # The serialized text is only a necessary condition. Keys and
                 # text spanning scalar boundaries must never prove a value hit.
-                return f"({guard[0]} AND EXISTS ({sql}))", (*guard[1], *lhs_params, *rhs_params)
+                # Django compares this boolean expression to TRUE. Older
+                # SQLite eagerly evaluates scalar AND, so require a lazy branch.
+                return f"(CASE WHEN {guard[0]} THEN EXISTS ({sql}) ELSE 0 END)", (*guard[1], *lhs_params, *rhs_params)
         return f"EXISTS ({sql})", (*lhs_params, *rhs_params)
 
 
@@ -623,7 +625,11 @@ class OutputPathExists(Func):
             keys = f"json_each({column}) AS j"
             predicate = f"typeof(j.key) = 'text' AND ({predicate})"
             if guard := json_substring_guard(column, params, self.needles, match_case=self.match_case):
-                return f"({guard[0]} AND EXISTS (SELECT 1 FROM {keys} WHERE {predicate}))", (*guard[1], *params, *values)
+                return f"(CASE WHEN {guard[0]} THEN EXISTS (SELECT 1 FROM {keys} WHERE {predicate}) ELSE 0 END)", (
+                    *guard[1],
+                    *params,
+                    *values,
+                )
         return f"EXISTS (SELECT 1 FROM {keys} WHERE {predicate})", (*params, *values)
 
 
