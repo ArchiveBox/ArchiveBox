@@ -114,6 +114,60 @@ def test_basic_success_case_request(client, tmp_path, api_admin_user, api_header
     assert response.status_code == 200, response.content
 
 
+def test_create_domain_crawl_matches_domains_form_defaults(client, api_headers, admin_client, api_admin_user):
+    from archivebox.tests.conftest import ADMIN_TEST_HOST
+
+    url = "https://news.ycombinator.com/"
+    page_crawl = Crawl.objects.create(urls=url + "item?id=1", max_depth=0, created_by=api_admin_user)
+    response = client.post(
+        "/api/v1/crawls/domains",
+        data=json.dumps({"url": url}),
+        content_type="application/json",
+        **api_headers,
+    )
+    assert response.status_code == 200, response.content
+    domain_crawl = Crawl.objects.get(pk=response.json()["id"])
+    assert domain_crawl.pk != page_crawl.pk
+    assert domain_crawl.urls.splitlines() == [url, url + "sitemap.xml"]
+    assert domain_crawl.max_depth == 3
+    assert domain_crawl.config["CRAWL_MAX_URLS"] == 100
+    assert domain_crawl.config["CRAWL_MAX_CONCURRENT_SNAPSHOTS"] == 2
+    assert domain_crawl.config["CRAWL_TIMEOUT"] == 3600
+    assert domain_crawl.config["ONLY_NEW"] is True
+    assert domain_crawl.permissions == "private"
+    assert "site-clone" in domain_crawl.tags_str
+    assert domain_crawl.url_passes_filters(url + "item?id=1")
+    assert not domain_crawl.url_passes_filters("https://example.org/")
+    page_crawl.refresh_from_db()
+    assert page_crawl.max_depth == 0
+    assert page_crawl.urls == url + "item?id=1"
+
+    form_response = admin_client.post(
+        "/admin/domains/",
+        {"url": url, "max_depth": "3", "max_urls": "100", "concurrency": "2",
+         "timeout_minutes": "60", "permissions": "private",
+         "url_filters_same_domain_only": "on", "url_filters_only_new": "on"},
+        HTTP_HOST=ADMIN_TEST_HOST,
+    )
+    assert form_response.status_code == 302
+    form_crawl = Crawl.objects.exclude(pk__in=[domain_crawl.pk, page_crawl.pk]).get()
+    assert form_crawl.urls == domain_crawl.urls
+    assert form_crawl.max_depth == domain_crawl.max_depth
+    for key in ("URL_ALLOWLIST", "URL_DENYLIST", "CRAWL_MAX_URLS", "CRAWL_MAX_CONCURRENT_SNAPSHOTS", "CRAWL_TIMEOUT", "ONLY_NEW", "PERMISSIONS"):
+        assert form_crawl.config[key] == domain_crawl.config[key]
+
+
+def test_create_domain_crawl_requires_authentication(client, api_headers):
+    response = client.post(
+        "/api/v1/crawls/domains",
+        data=json.dumps({"url": "https://news.ycombinator.com/"}),
+        content_type="application/json",
+        HTTP_HOST=api_headers["HTTP_HOST"],
+    )
+    assert response.status_code in (401, 403)
+    assert not Crawl.objects.exists()
+
+
 def test_create_crawl_rejects_multiline_url_item(client, api_headers):
     response = client.post(
         "/api/v1/crawls/crawls",
