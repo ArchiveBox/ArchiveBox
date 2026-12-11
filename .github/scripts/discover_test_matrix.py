@@ -18,7 +18,8 @@ def main() -> None:
     # dependencies and hosted-only requirements keep independent jobs. Known
     # medium files share the same 180-second budget: a 60-second file need not
     # pay a fresh runner queue, checkout, dependency install and worker startup.
-    durations = json.loads((root / ".github/test-durations.json").read_text())["seconds"]
+    timings = json.loads((root / ".github/test-durations.json").read_text())
+    durations = timings["seconds"]
     environments = {
         path: line.removeprefix("# ci-environment: ").strip()
         for path in archivebox_tests
@@ -81,7 +82,7 @@ def main() -> None:
                 if paths == ["archivebox/tests/test_auth_ldap.py"]
                 else "",
                 "count": len(paths),
-                "ugnas": False,
+                "local": False,
                 "environment": "",
                 "max_workers": min((max_workers[root / path] for path in paths if root / path in max_workers), default=0),
             },
@@ -95,35 +96,35 @@ def main() -> None:
                 "paths_arg": test_path,
                 "extra": "",
                 "count": 1,
-                "ugnas": False,
+                "local": False,
                 "environment": environment,
                 "max_workers": max_workers.get(path, 0),
             },
         )
 
-    # Ordinary Linux tests can use either pool. Only genuine hosted-only
-    # requirements need a file header; filenames never enter runner policy.
-    # Keep a bounded NAS share so hosted capacity continues working in parallel.
-    # This is queued work, not a worker count: several waves keep the capped
-    # runners occupied while hosted jobs run in parallel.
-    # The configured share is for the full four-worker NAS pool. Scale it
-    # down with outages so extra capacity doesn't become the critical path.
-    full_nas_pool = 4
-    online_nas_runners = int(os.environ.get("UGNAS_CI_ONLINE_RUNNERS", str(full_nas_pool)))
-    configured_nas_jobs = int(os.environ.get("UGNAS_CI_MAX_JOBS", "3"))
-    nas_job_limit = max(0, configured_nas_jobs) * max(0, min(online_nas_runners, full_nas_pool)) // full_nas_pool
-    # Keep long jobs early in the hosted queue. Giving the longest jobs to the
-    # CPU-capped NAS instead created a tail after hosted work had finished; use
-    # its extra slots for measured short work. An unknown duration is only a
-    # queue-ordering estimate, not evidence that a job is cheap on the NAS.
+    # Keep longer jobs early in the hosted queue. Unknown durations aren't
+    # evidence that an ordinary test will fit in the available local time.
     matrix.sort(key=lambda item: sum(durations.get(path, 60) for path in item["paths"]), reverse=True)
-    eligible = [
-        item
-        for item in reversed(matrix)
-        if not item["environment"] and all(path in durations and root / path not in hosted for path in item["paths"])
+    measured = [
+        (sum(durations[path] for path in item["paths"]), item)
+        for item in matrix
+        if not item["environment"] and all(path in durations for path in item["paths"])
     ]
-    for item in eligible[:nas_job_limit]:
-        item["ugnas"] = True
+    eligible = [(seconds, item) for seconds, item in reversed(measured) if all(root / path not in hosted for path in item["paths"])]
+    online = int(os.environ.get("LOCAL_CI_ONLINE_RUNNERS", "0"))
+    if online > 0 and eligible:
+        # Allow for GitHub to start local jobs in any order. Once all slots
+        # are filled, the last one to finish can start at most after the
+        # other jobs' work divided over the online slots.
+        hosted_seconds = measured[0][0]
+        overhead = timings["local_job_overhead_seconds"]
+        local_work = 0
+        for selected, (seconds, item) in enumerate(eligible):
+            cost = overhead + seconds
+            if cost * online + (local_work if selected >= online else 0) > hosted_seconds * online:
+                break
+            item["local"] = True
+            local_work += cost
 
     discovered_paths = [path for entry in matrix for path in entry["paths"]]
     if len(discovered_paths) != len(set(discovered_paths)):
@@ -133,7 +134,7 @@ def main() -> None:
 
     print(
         f"Discovered {len(discovered_paths)} test files exactly once across {len(matrix)} jobs; "
-        f"{sum(item['ugnas'] for item in matrix)} selected for ugNAS, subject to the availability check",
+        f"{sum(item['local'] for item in matrix)} selected for the local runner pool",
     )
     print(json.dumps(matrix, separators=(",", ":")))
 

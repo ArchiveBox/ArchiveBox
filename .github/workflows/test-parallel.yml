@@ -29,7 +29,7 @@ env:
 jobs:
   discover-tests:
     name: Discover every test
-    # Selection must run on GitHub so an offline NAS cannot block the fallback.
+    # Discovery stays hosted so an offline local pool cannot block routing.
     runs-on: ubuntu-26.04
     outputs:
       tests: ${{ steps.discover.outputs.tests }}
@@ -122,8 +122,7 @@ jobs:
         id: discover
         env:
           TEST_FILE: ${{ inputs.test_file }}
-          UGNAS_CI_MAX_JOBS: ${{ vars.UGNAS_CI_MAX_JOBS || 3 }}
-          UGNAS_CI_ONLINE_RUNNERS: ${{ steps.runner.outputs.online-runners || '0' }}
+          LOCAL_CI_ONLINE_RUNNERS: ${{ steps.runner.outputs.online-runners || '0' }}
         run: |
           set -Eeuo pipefail
           mapfile -t output < <("$PYTHON_BINARY" .github/scripts/discover_test_matrix.py)
@@ -194,7 +193,7 @@ jobs:
     # Ordinary Linux tests are eligible; # ci-runner: hosted declares exceptions.
     # The hosted discovery job falls back when workers are offline or the
     # availability API fails. UGNAS_CI_ENABLED=false disables the pool entirely.
-    runs-on: ${{ fromJSON(matrix.test.ugnas && needs.discover-tests.outputs.runner || '["ubuntu-26.04"]') }}
+    runs-on: ${{ fromJSON(matrix.test.local && needs.discover-tests.outputs.runner || '["ubuntu-26.04"]') }}
     env:
       CHROME_HEADLESS: "true"
       REPAIR_HOSTED_UBUNTU_APT: >-

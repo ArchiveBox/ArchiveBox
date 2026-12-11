@@ -373,7 +373,7 @@ def test_ci_batches_preserve_inventory_runner_ownership_and_single_file_runs(tmp
     result = subprocess.run(
         ["uv", "run", "--no-cache", "--no-project", "python", str(REPO_ROOT / ".github/scripts/discover_test_matrix.py")],
         cwd=tmp_path,
-        env={**os.environ, "TEST_FILE": requested, "UGNAS_CI_MAX_JOBS": "3"},
+        env={**os.environ, "TEST_FILE": requested, "LOCAL_CI_ONLINE_RUNNERS": "4"},
         capture_output=True,
         text=True,
         check=True,
@@ -385,42 +385,57 @@ def test_ci_batches_preserve_inventory_runner_ownership_and_single_file_runs(tmp
     assert len(paths) == len(set(paths))
     assert len(matrix) < len(paths)
     assert all(1 <= len(item["paths"]) <= 8 for item in matrix)
-    assert sum(item["ugnas"] for item in matrix) == 3
-    assert not any(path in hosted_paths for item in matrix if item["ugnas"] for path in item["paths"])
+    assert any(item["local"] for item in matrix)
+    assert not any(path in hosted_paths for item in matrix if item["local"] for path in item["paths"])
     ldap = next(item for item in matrix if item["extra"] == "ldap")
     assert ldap["paths"] == ["archivebox/tests/test_auth_ldap.py"]
     if requested:
         assert len([item for item in matrix if item["paths"] == [requested]]) == 1
 
 
-def test_ci_nas_share_scales_with_online_capacity_without_changing_test_coverage(tmp_path):
+def test_ci_local_work_scales_with_online_capacity_without_changing_test_coverage(tmp_path):
     script = REPO_ROOT / ".github/scripts/discover_test_matrix.py"
 
     def discover(online):
         result = subprocess.run(
             ["uv", "run", "--no-cache", "--no-project", "python", str(script)],
             cwd=tmp_path,
-            env={**os.environ, "TEST_FILE": "", "UGNAS_CI_MAX_JOBS": "10", "UGNAS_CI_ONLINE_RUNNERS": str(online)},
+            env={**os.environ, "TEST_FILE": "", "LOCAL_CI_ONLINE_RUNNERS": str(online)},
             capture_output=True,
             text=True,
             check=True,
         )
         return json.loads(result.stdout.splitlines()[1])
 
-    healthy = discover(4)
+    healthy = discover(0)
 
     def route(matrix):
-        return [job["name"] for job in matrix if job["ugnas"]]
+        return [job["name"] for job in matrix if job["local"]]
 
     def job_shape(matrix):
-        return [{key: value for key, value in job.items() if key != "ugnas"} for job in matrix]
+        return [{key: value for key, value in job.items() if key != "local"} for job in matrix]
 
-    nominal_route = route(healthy)
-    assert len(nominal_route) == 10
-    for online, expected in [(0, 0), (1, 2), (2, 5), (3, 7), (4, 10), (6, 10)]:
+    assert route(healthy) == []
+    timings = json.loads((REPO_ROOT / ".github/test-durations.json").read_text())
+    durations = timings["seconds"]
+    last_count = 0
+    for online in (1, 2, 4, 6, 8, 16):
         matrix = discover(online)
         assert job_shape(matrix) == job_shape(healthy)
-        assert route(matrix) == (nominal_route[-expected:] if expected else [])
+        local = [job for job in matrix if job["local"]]
+        assert len(local) > last_count
+        last_count = len(local)
+        assert all(not job["environment"] and all(path in durations for path in job["paths"]) for job in local)
+        costs = [sum(durations[path] for path in job["paths"]) + timings["local_job_overhead_seconds"] for job in local]
+        hosted_seconds = max(
+            sum(durations[path] for path in job["paths"])
+            for job in matrix
+            if not job["environment"] and not job["local"] and all(path in durations for path in job["paths"])
+        )
+        worst_finish_seconds = max(costs)
+        if len(costs) > online:
+            worst_finish_seconds += (sum(costs) - max(costs)) / online
+        assert worst_finish_seconds <= hosted_seconds
 
 
 def test_ci_discovery_handles_added_renamed_and_deleted_files_without_timing_edits(tmp_path):
@@ -437,7 +452,7 @@ def test_ci_discovery_handles_added_renamed_and_deleted_files_without_timing_edi
         result = subprocess.run(
             ["uv", "run", "--no-cache", "--no-project", "python", str(script)],
             cwd=tmp_path,
-            env={**os.environ, "TEST_FILE": "", "UGNAS_CI_MAX_JOBS": "3"},
+            env={**os.environ, "TEST_FILE": "", "LOCAL_CI_ONLINE_RUNNERS": "4"},
             capture_output=True,
             text=True,
             check=True,
@@ -458,11 +473,11 @@ def test_ci_discovery_handles_added_renamed_and_deleted_files_without_timing_edi
 
     source = REPO_ROOT / "archivebox/tests/test_util.py"
     (tests / "test_runner.py").write_text("# ci-runner: hosted\n" + source.read_text())
-    assert next(item for item in discover() if "archivebox/tests/test_runner.py" in item["paths"])["ugnas"] is False
+    assert next(item for item in discover() if "archivebox/tests/test_runner.py" in item["paths"])["local"] is False
     (tests / "test_runner.py").rename(tests / "test_runner_renamed.py")
-    assert next(item for item in discover() if "archivebox/tests/test_runner_renamed.py" in item["paths"])["ugnas"] is False
+    assert next(item for item in discover() if "archivebox/tests/test_runner_renamed.py" in item["paths"])["local"] is False
     (tests / "test_runner_renamed.py").unlink()
-    assert not any(item["ugnas"] for item in discover())
+    assert not any(item["local"] for item in discover())
 
     (tests / "test_core_config.py").write_text("# ci-workers: 1\n" + source.read_text())
     limited = next(item for item in discover() if "archivebox/tests/test_core_config.py" in item["paths"])
@@ -545,7 +560,7 @@ def test_ci_applies_declared_worker_limit_without_changing_runtime_paths(tmp_pat
 def test_ci_measured_batches_keep_budget_and_specialized_files_independent():
     result = subprocess.run(
         ["uv", "run", "--no-cache", "--no-project", "python", str(REPO_ROOT / ".github/scripts/discover_test_matrix.py")],
-        env={**os.environ, "TEST_FILE": "", "UGNAS_CI_MAX_JOBS": "3"},
+        env={**os.environ, "TEST_FILE": "", "LOCAL_CI_ONLINE_RUNNERS": "4"},
         capture_output=True,
         text=True,
         check=True,
