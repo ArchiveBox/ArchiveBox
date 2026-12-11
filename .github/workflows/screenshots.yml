@@ -34,10 +34,10 @@ permissions:
   actions: read
 
 concurrency:
-  # New pushes supersede older automatic captures. Explicit repair runs retain
-  # their own group and share the protected provider persona serially below.
+  # The native base capture takes longer than typical gaps between pushes.
+  # Let it publish while newer pushes replace only the pending capture.
   group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name == 'workflow_dispatch' && format('manual-{0}-{1}', inputs.plugin_revision != '' && 'plugin-capture' || 'default', github.run_id) || github.event_name == 'schedule' && 'scheduled' || 'default' }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name != 'push' }}
 
 jobs:
   changes:
