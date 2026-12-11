@@ -17,6 +17,8 @@ from archivebox.workers.request_activity import REPLAY_PREHEADER_DEADLINE
 
 
 _REPLAY_PREHEADER_TIMEOUT_SECONDS = 15.0
+_SLOW_STORAGE_WAIT_SECONDS = 1.0
+_STORAGE_WAIT_LOG_INTERVAL_SECONDS = 10.0
 _SAVE_API_ROUTES = {("POST", "/api/v1/cli/add"), ("GET", "/api/v1/personas/personas")}
 
 
@@ -85,6 +87,7 @@ class ReplayAdmission:
         self.static_slots = asyncio.Semaphore(2)
         self.save_active = False
         self.resource_sample = None
+        self.last_storage_wait_log = float("-inf")
         self.started_at = time.monotonic()
         # One bucket per second bounds accounting at 60 entries even during
         # overload. Count arrivals (including cached assets) and gate rejections,
@@ -267,7 +270,7 @@ class ReplayAdmission:
 
         loop = asyncio.get_running_loop()
         deadline = loop.time() + _REPLAY_PREHEADER_TIMEOUT_SECONDS
-        timer = None
+        timer = storage_timer = None
         timeout_response = None
         timeout_at = None
         headers_started = finished = False
@@ -290,11 +293,10 @@ class ReplayAdmission:
                 # just as the storage deadline fires.
                 pass
             if operation is not None:
-                name, started_at, _thread_id = operation
                 logging.getLogger("uvicorn.error").info(
                     "Replay preheader timeout during %s after %.1f ms in operation at %s",
-                    name,
-                    (observed_at - started_at) * 1000,
+                    operation.phase,
+                    (observed_at - operation.started_at) * 1000,
                     callsite,
                 )
 
@@ -306,15 +308,45 @@ class ReplayAdmission:
             # Capture its phase while the request is still waiting on it.
             operation = current_operation[0]
             timeout_at = time.perf_counter()
-            callsite = replay_io_callsite(operation[2]) if operation is not None else None
+            callsite = replay_io_callsite(operation.thread_id) if operation is not None else None
             if current_operation[0] is not operation:
                 callsite = "operation-finished"
             timeout_response = loop.create_task(send_timeout(operation, timeout_at, callsite))
 
+        def report_storage_wait():
+            nonlocal storage_timer
+            storage_timer = None
+            if headers_started or finished or timeout_at is not None:
+                return
+            operation = current_operation[0]
+            now = time.perf_counter()
+            if operation is not None and now - operation.started_at >= _SLOW_STORAGE_WAIT_SECONDS:
+                if now - self.last_storage_wait_log >= _STORAGE_WAIT_LOG_INTERVAL_SECONDS:
+                    callsite = replay_io_callsite(operation.thread_id)
+                    if current_operation[0] is operation:
+                        # Sample before the deadline so the kernel wait can be
+                        # matched while it still exists, not after a 504 leaves.
+                        operation.reported = True
+                        self.last_storage_wait_log = now
+                        logging.getLogger("uvicorn.error").info(
+                            "Replay storage wait pending: wait=%s pid=%d tid=%d phase=%s elapsed_ms=%.1f at %s",
+                            operation.wait_id,
+                            os.getpid(),
+                            operation.native_thread_id,
+                            operation.phase,
+                            (now - operation.started_at) * 1000,
+                            callsite,
+                        )
+                        return
+            if loop.time() + _SLOW_STORAGE_WAIT_SECONDS < deadline:
+                storage_timer = loop.call_later(_SLOW_STORAGE_WAIT_SECONDS, report_storage_wait)
+
         def arm():
-            nonlocal timer
+            nonlocal timer, storage_timer
             if not headers_started and not finished and timer is None:
                 timer = loop.call_at(deadline, expire)
+                if logging.getLogger("uvicorn.error").isEnabledFor(logging.INFO):
+                    storage_timer = loop.call_later(_SLOW_STORAGE_WAIT_SECONDS, report_storage_wait)
 
         async def send_before_timeout(message):
             nonlocal headers_started
@@ -324,6 +356,8 @@ class ReplayAdmission:
                 headers_started = True
                 if timer is not None:
                     timer.cancel()
+                if storage_timer is not None:
+                    storage_timer.cancel()
             await send(message)
 
         try:
@@ -341,6 +375,8 @@ class ReplayAdmission:
             finished = True
             if timer is not None:
                 timer.cancel()
+            if storage_timer is not None:
+                storage_timer.cancel()
             if timeout_response is not None:
                 await timeout_response
 

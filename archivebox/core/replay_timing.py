@@ -6,6 +6,7 @@ import logging
 import sys
 import threading
 from contextlib import contextmanager
+from dataclasses import dataclass
 from time import perf_counter
 
 from django.conf import settings
@@ -36,22 +37,43 @@ def measure_replay_phase(request, phase):
         durations[phase] = durations.get(phase, 0.0) + perf_counter() - started
 
 
+@dataclass(slots=True)
+class ReplayIOOperation:
+    phase: str
+    started_at: float
+    thread_id: int
+    native_thread_id: int
+    reported: bool = False
+
+    @property
+    def wait_id(self):
+        return f"{self.native_thread_id}:{round(self.started_at * 1_000_000)}"
+
+
 @contextmanager
 def measure_replay_io(request, operation):
     pending = getattr(request, "scope", {}).get(REPLAY_PREHEADER_OPERATION)
     if pending is not None:
-        pending[0] = (operation, perf_counter(), threading.get_ident())
+        active = ReplayIOOperation(operation, perf_counter(), threading.get_ident(), threading.get_native_id())
+        previous, pending[0] = pending[0], active
     try:
         with measure_replay_phase(request, operation):
             yield
     finally:
         if pending is not None:
-            pending[0] = None
+            pending[0] = previous
+            if active.reported:
+                logging.getLogger("uvicorn.error").info(
+                    "Replay storage wait returned: wait=%s phase=%s elapsed_ms=%.1f",
+                    active.wait_id,
+                    active.phase,
+                    (perf_counter() - active.started_at) * 1000,
+                )
 
 
 def replay_io_callsite(thread_id):
-    # Only sample at the existing deadline. Avoid adding a clock or log at
-    # every entry in a directory that may contain thousands of outputs.
+    # Only sample slow calls. Avoid logging every entry in a directory
+    # that may contain thousands of outputs.
     frame = sys._current_frames().get(thread_id)
     while frame is not None:
         module = frame.f_globals.get("__name__")

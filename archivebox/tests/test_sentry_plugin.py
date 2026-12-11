@@ -501,10 +501,11 @@ async def exchange(case):
         cleanup = case == 'cleanup' and event == 'call' and frame.f_code is HttpResponseBase.close.__code__
         if preview_root or (case == 'preview_open' and lookup):
             request = frame.f_back.f_locals['request']
-            operation, _, thread_id = request.scope[REPLAY_PREHEADER_OPERATION][0]
-            assert operation == ('output_root_lookup' if preview_root else 'validate_output_target')
+            operation = request.scope[REPLAY_PREHEADER_OPERATION][0]
+            assert operation.phase == ('output_root_lookup' if preview_root else 'validate_output_target')
             callsite = '_plugin_full_preview_response:' if preview_root else '_resolve_contained_path:'
-            assert replay_io_callsite(thread_id).startswith(callsite)
+            assert replay_io_callsite(operation.thread_id).startswith(callsite)
+            assert operation.native_thread_id == threading.get_native_id()
         if lookup or preview_root or directory or cleanup:
             delayed = True
             if cleanup:

@@ -528,6 +528,10 @@ def test_stalled_replay_deadline_keeps_slots_and_preserves_started_ranges_and_sa
             await disconnected_input.put(initial)
             for _ in range(3):
                 await asyncio.wait_for(entered.get(), 5)
+            async with asyncio.timeout(5):
+                while not any(record.getMessage().startswith("Replay storage wait pending:") for record in caplog.records):
+                    await asyncio.sleep(0.01)
+            assert all(client.output_queue.empty() for client in stalled)
             responses = await asyncio.wait_for(asyncio.gather(*(client.output_queue.get() for client in stalled)), 18)
             for start in responses:
                 assert start["status"] == 504
@@ -562,6 +566,16 @@ def test_stalled_replay_deadline_keeps_slots_and_preserves_started_ranges_and_sa
             await asyncio.wait_for(asyncio.gather(*tasks, *(client.wait(timeout=5) for client in stalled)), 5)
         assert app.active == 0
         assert all(client.output_queue.empty() for client in stalled)
+        waiting = {record.args[0]: record for record in caplog.records if record.getMessage().startswith("Replay storage wait pending:")}
+        returned = {record.args[0]: record for record in caplog.records if record.getMessage().startswith("Replay storage wait returned:")}
+        assert 1 <= len(waiting) <= 2
+        assert waiting.keys() == returned.keys()
+        assert all(record.args[2] > 0 and "at _resolve_contained_path:" in record.getMessage() for record in waiting.values())
+        assert all(returned[key].args[-1] >= record.args[-2] >= 1000 for key, record in waiting.items())
+        assert all(
+            "never-log" not in record.getMessage() and "payload.txt" not in record.getMessage()
+            for record in [*waiting.values(), *returned.values()]
+        )
         body = []
         while not range_output.empty():
             message = range_output.get_nowait()
