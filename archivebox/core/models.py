@@ -517,14 +517,26 @@ class Tag(ModelWithUUID):
     name = models.CharField(unique=True, blank=False, max_length=100)
 
     @classmethod
+    def normalize_name(cls, name: str) -> str:
+        """Normalize a tag name to the exact canonical form persisted by Tag.save()."""
+        if name is None or name == "":
+            return ""
+        return htmldecode(sanitize_html_text(name)).strip()
+
+    @classmethod
     def get_or_create_by_name(cls, name: str, *, defaults: Mapping[str, Any] | None = None) -> tuple["Tag", bool]:
-        tag = cls.objects.filter(name__iexact=name).first()
+        stored_name = cls.normalize_name(name)
+        if not stored_name:
+            raise ValueError("Tag name is required")
+        tag = cls.objects.filter(name__iexact=stored_name).first()
         if tag:
             return tag, False
         try:
+            # Preserve incoming spelling for Tag.save() so single-pass
+            # sanitization/decoding matches stored_name without double-stripping.
             return cls.objects.create(name=name, **(defaults or {})), True
         except IntegrityError:
-            tag = cls.objects.filter(name__iexact=name).first()
+            tag = cls.objects.filter(name__iexact=stored_name).first()
             if tag is None:
                 raise
             return tag, False
@@ -542,7 +554,7 @@ class Tag(ModelWithUUID):
     def save(self, *args, **kwargs):
         update_fields = kwargs.get("update_fields")
         if update_fields is None or "name" in update_fields:
-            self.name = htmldecode(sanitize_html_text(self.name)).strip()
+            self.name = self.normalize_name(self.name)
         super().save(*args, **kwargs)
 
     @property
