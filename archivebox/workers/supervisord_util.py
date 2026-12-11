@@ -1454,7 +1454,7 @@ def tail_multiple_worker_logs(log_files: list[str], follow=True, proc=None, keep
             # Seek to end - only show NEW logs from now on, not old logs
             f.seek(0, 2)  # Go to end
 
-            file_handles.append((log_path, f))
+            file_handles.append((log_path, f, os.fstat(f.fileno())))
             logger.info(f"    [tailing {log_path.name}]")
         except OSError as e:
             logger.warning("Could not open %s: %s", log_path, e, exc_info=True)
@@ -1484,14 +1484,35 @@ def tail_multiple_worker_logs(log_files: list[str], follow=True, proc=None, keep
 
             had_output = False
             # Read ALL available lines from all files (not just one per iteration)
-            for log_path, f in file_handles:
+            for index, (log_path, f, file_stat) in enumerate(file_handles):
                 while True:
                     # A noisy worker may never reach EOF; shutdown must not
                     # depend on returning to the outer poll loop.
                     raise_if_shutdown_requested()
                     line = f.readline()
                     if not line:
-                        break  # No more lines available in this file
+                        try:
+                            if os.path.samestat(file_stat, log_path.stat()):
+                                break
+                            replacement = log_path.open()
+                        except FileNotFoundError:
+                            # Supervisor can rename before creating the replacement.
+                            break
+
+                        with ExitStack() as opening:
+                            opening.callback(replacement.close)
+                            replacement_stat = os.fstat(replacement.fileno())
+                            if os.path.samestat(file_stat, replacement_stat):
+                                break
+
+                            # Keep lines written to the old inode after the first EOF.
+                            line = f.readline()
+                            if not line:
+                                file_handles[index] = (log_path, replacement, replacement_stat)
+                                opening.pop_all()
+                                f.close()
+                                f, file_stat = replacement, replacement_stat
+                                continue
                     had_output = True
                     # Strip ANSI codes if present (supervisord does this but just in case)
                     line_clean = re.sub(r"\x1b\[[0-9;]*m", "", line.rstrip())
@@ -1507,7 +1528,7 @@ def tail_multiple_worker_logs(log_files: list[str], follow=True, proc=None, keep
         return "interrupted"  # Let the caller handle the cleanup message
     finally:
         # Close all file handles
-        for _, f in file_handles:
+        for _, f, _ in file_handles:
             try:
                 f.close()
             except OSError as err:

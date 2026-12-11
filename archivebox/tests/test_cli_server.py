@@ -60,6 +60,36 @@ def _resolve_sonic_env(data_dir: Path) -> dict[str, str]:
     return resolved
 
 
+def test_worker_log_tail_follows_renamed_log_after_gap(tmp_path, capsys):
+    from archivebox.workers.supervisord_util import tail_multiple_worker_logs
+
+    log_path = tmp_path / "worker_uvicorn.log"
+    rotated = log_path.with_suffix(".log.1")
+    log_path.write_text("history-not-tailed\n")
+    poll = 0
+
+    def keep_running():
+        nonlocal poll
+        poll += 1
+        if poll == 1:
+            # The follower has already opened the original file at EOF.
+            with log_path.open("a") as writer:
+                writer.write("old-before-rename\n")
+                writer.flush()
+                log_path.rename(rotated)
+                writer.write("old-after-rename\n")
+            return True
+        if poll == 2:
+            assert not log_path.exists()
+            assert capsys.readouterr().err.splitlines() == ["old-before-rename", "old-after-rename"]
+            log_path.write_text("replacement-first\nreplacement-second\n")
+            return True
+        return False
+
+    assert tail_multiple_worker_logs([str(log_path)], keep_running=keep_running) == "transferred"
+    assert capsys.readouterr().err.splitlines() == ["replacement-first", "replacement-second"]
+
+
 def test_server_auth_secret_and_cookie_settings_are_restart_stable(tmp_path):
     """Admin sessions must survive `archivebox server` restarts for a collection."""
     from archivebox.config.collection import write_config_file
