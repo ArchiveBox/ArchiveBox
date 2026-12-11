@@ -299,6 +299,7 @@ def test_sqlite_native_rank_explicit_sort_and_quoted_colons(crawl):
     ]
 
 
+@pytest.mark.django_db(transaction=True)
 def test_index_results_precede_filename_scan_without_losing_mixed_boolean_matches(crawl):
     rows = [Snapshot.objects.create(crawl=crawl, url=f"https://research.example/{i}") for i in range(6)]
     title, indexed, filename, title_index, path_index, absent = rows
@@ -375,6 +376,64 @@ def test_stream_resumes_metadata_windows_after_a_full_first_page(crawl):
 
 
 @pytest.mark.django_db(transaction=True)
+def test_index_hits_do_not_wait_for_late_metadata_matches(crawl):
+    # Fill an ordinary SQL page with unrelated rows, then put both kinds of
+    # match beyond it. A ready index hit must not wait for a catalog scan.
+    Snapshot.objects.bulk_create(
+        [Snapshot(crawl=crawl, url=f"https://research.example/paper/{i}", timestamp=str(1803000000 + i)) for i in range(64)],
+    )
+    indexed = Snapshot.objects.create(crawl=crawl, url="https://research.example/indexed")
+    metadata = Snapshot.objects.create(crawl=crawl, url="https://research.example/metadata", title="orbit rocket")
+    output(indexed, "readability/article.txt", "orbit rocket")
+    run_hook(indexed, "search_backend_sqlite", "--snapshot-id", str(indexed.pk), SEARCH_BACKEND_SQLITE_ENABLED="true")
+    config = get_config(overrides={"SEARCH_BACKEND_ENGINE": "sqlite"})
+    scope = Snapshot.objects.filter(crawl=crawl).order_by()
+    assert list(SnapshotSearch(scope, "orbit rocket", config=config, streaming=True).stream()) == [indexed.pk, metadata.pk]
+    assert list(SnapshotSearch(scope.order_by("title"), "orbit rocket", config=config, streaming=True).stream()) == [
+        indexed.pk,
+        metadata.pk,
+    ]
+
+
+def test_cost_bounds_preserve_sql_operator_boolean_proofs(crawl):
+    import math
+
+    from archivebox.search.language import sql_bounds, sql_predicate_cost
+
+    title = Snapshot.objects.create(crawl=crawl, url="https://research.example/title", title="orbit")
+    configured = Snapshot.objects.create(crawl=crawl, url="https://research.example/config", config={"description": "orbit"})
+    filename = Snapshot.objects.create(crawl=crawl, url="https://research.example/file")
+    ArchiveResult.objects.create(snapshot=filename, plugin="wget", output_files={"orbit.pdf": {"size": 1}})
+    scope = Snapshot.objects.filter(pk__in=[title.pk, configured.pk, filename.pk]).order_by()
+
+    def matches(predicate):
+        if isinstance(predicate, bool):
+            return set(scope.values_list("pk", flat=True)) if predicate else set()
+        return set(scope.filter(predicate).values_list("pk", flat=True))
+
+    for expression in (
+        "meta:orbit",
+        "~meta:orbit",
+        "meta:orbit OR filetype:pdf",
+        "meta:orbit AND ~filetype:pdf",
+        "~(meta:orbit OR filetype:pdf)",
+        "~(meta:orbit AND filetype:pdf)",
+        "title:orbit OR filetype:pdf",
+        "title:orbit AND ~filetype:pdf",
+    ):
+        search = SnapshotSearch(scope, expression)
+        lower, upper = sql_bounds(search.tree, search.sql, search.evidence, max_cost=(0, math.inf, math.inf))
+        complete = set(search.stream())
+        assert matches(lower) <= complete <= matches(upper)
+        assert sql_predicate_cost(lower)[0] == sql_predicate_cost(upper)[0] == 0
+        if expression == "meta:orbit":
+            # The operator's title proof survives even though the same operator
+            # also searches config JSON. No operator-specific scheduling rule.
+            assert matches(lower) == {title.pk}
+            assert complete == {title.pk, configured.pk}
+
+
+@pytest.mark.django_db(transaction=True)
 def test_index_only_sonic_hit_and_unknown_negative(crawl, tmp_path):
     import shlex
     import time
@@ -403,12 +462,24 @@ def test_index_only_sonic_hit_and_unknown_negative(crawl, tmp_path):
 
             hit = Snapshot.objects.create(crawl=crawl, url="https://papers.example/indexed")
             missing = Snapshot.objects.create(crawl=crawl, url="https://papers.example/missing")
-            output(hit, "article/content.txt", "interstellar magnetosphere")
+            output(hit, "article/content.txt", "interstellar magnetosphere plasma")
             run_hook(hit, "search_backend_sonic", "--snapshot-id", str(hit.pk), **settings)
             # Only Sonic can find this word once the extraction is unavailable.
             (hit.output_dir / "article/content.txt").rename(tmp_path / "indexed-source.txt")
             config = get_config(overrides=settings)
             scope = Snapshot.objects.filter(pk__in=[hit.pk, missing.pk])
+            from django.db import connection
+            from django.test.utils import CaptureQueriesContext
+
+            stream = SnapshotSearch(scope, "interstellar AND magnetosphere", config=config, streaming=True).stream()
+            try:
+                with CaptureQueriesContext(connection) as queries:
+                    assert next(stream) == hit.pk
+                # Both native postings prove the AND. The first hit must not
+                # wait for a filename query to rediscover either word.
+                assert not any('"output_files"' in query["sql"] for query in queries)
+            finally:
+                stream.close()
             assert list(SnapshotSearch(scope, "domain:papers.example interstellar", config=config).stream()) == [hit.pk]
             negative = SnapshotSearch(scope, "domain:papers.example ~interstellar", config=config)
             assert list(negative.stream()) == []
@@ -421,6 +492,8 @@ def test_index_only_sonic_hit_and_unknown_negative(crawl, tmp_path):
             missing.save(update_fields=["title"])
             for expr, expected_ids in (
                 ("interstellar AND magnetosphere", {hit.pk}),
+                ("interstellar AND magnetosphere AND plasma", {hit.pk}),
+                ("plasma AND (magnetosphere OR title:unmatched) AND interstellar", {hit.pk}),
                 ("interstellar OR magnetosphere", {hit.pk, missing.pk}),
                 ("interstellar AND ~title:magnetosphere", {hit.pk}),
             ):
@@ -467,6 +540,9 @@ def test_index_only_sonic_hit_and_unknown_negative(crawl, tmp_path):
 
             # Stop the real index process mid-test. A slow index must not
             # prevent an independent SQL proof from filling the viewport.
+            Snapshot.objects.bulk_create(
+                [Snapshot(crawl=crawl, url=f"https://unrelated.example/{i}", timestamp=str(1801000000 + i)) for i in range(64)],
+            )
             fast = Snapshot.objects.bulk_create(
                 [
                     Snapshot(crawl=crawl, url=f"https://fast.example/{i}", title="screenful", timestamp=str(1800000000 + i))

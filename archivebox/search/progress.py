@@ -11,9 +11,9 @@ class SearchProgress:
         self.total = None
 
     @contextmanager
-    def phase(self, name, provider="", *, timeout=None, idle_since=None):
+    def phase(self, name, provider="", *, timeout=None, idle_since=None, started=None):
         previous = self.activity
-        self.activity = (name, provider, time.monotonic(), timeout, idle_since)
+        self.activity = (name, provider, time.monotonic() if started is None else started, timeout, idle_since)
         try:
             yield
         finally:

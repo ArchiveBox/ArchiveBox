@@ -271,12 +271,39 @@ def sql_predicate_cost(predicate):
     return json_iterations, subqueries, expressions
 
 
-def sql_bounds(node, sql, text=None, *, db=None):
+def sql_predicate_bounds(predicate, max_cost):
+    """Keep cheap proofs of a SQL operator without evaluating its expensive branches."""
+    if max_cost is None or sql_predicate_cost(predicate) <= max_cost:
+        return predicate, predicate
+    if not isinstance(predicate, Q) or predicate.connector not in {Q.AND, Q.OR}:
+        return False, True
+    bounds = [sql_predicate_bounds(child, max_cost) for child in predicate.children]
+
+    def combine(parts):
+        decisive = predicate.connector == Q.OR
+        if any(part is decisive for part in parts):
+            return decisive
+        known = [part for part in parts if not isinstance(part, bool)]
+        return Q(*known, _connector=predicate.connector) if known else not decisive
+
+    lower, upper = (combine(parts) for parts in zip(*bounds)) if bounds else (True, True)
+    # Unknown expensive work remains unknown under NOT. Negating only its
+    # cheap candidate set would exclude valid results instead of delaying them.
+    if predicate.negated:
+        return tuple(not part if isinstance(part, bool) else ~part for part in (upper, lower))
+    return lower, upper
+
+
+def sql_bounds(node, sql, text=None, *, db=None, max_cost=None):
     """Bound membership before file/index I/O. NOT reverses possible and certain."""
 
     def visit(node, negated=False):
         if isinstance(node, Term):
-            bounds = (sql[node], sql[node]) if node in sql else ((text or {}).get(node, False), True)
+            if node in sql:
+                bounds = sql_predicate_bounds(sql[node], max_cost)
+            else:
+                proof = (text or {}).get(node, False)
+                bounds = (sql_predicate_bounds(proof, max_cost)[0], True)
             return tuple(not q if isinstance(q, bool) else ~q for q in reversed(bounds)) if negated else bounds
         if node.op == "not":
             return visit(node.args[0], not negated)
@@ -321,7 +348,7 @@ def sql_bounds(node, sql, text=None, *, db=None):
                 args = [arg for arg in args if arg not in consumed]
 
         bounds = [visit(arg, negated) for arg in args]
-        bounds.extend((predicate, predicate) for predicate in grouped)
+        bounds.extend(sql_predicate_bounds(predicate, max_cost) for predicate in grouped)
 
         def combine(column):
             if any(part is disjunction for part in column):
