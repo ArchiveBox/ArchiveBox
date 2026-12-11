@@ -439,6 +439,8 @@ def migration_lock(stdout: TextIO | None = None):
 # from ``git log --diff-filter=D --name-only`` over each app's migrations/ tree.
 HISTORICAL_GHOST_MIGRATIONS: frozenset[tuple[str, str]] = frozenset(
     {
+        ("core", "0069_archiveresultpath"),
+        ("core", "0070_backfill_archiveresultpath"),
         # core: 0023→0075 sequence plus every transient dev rename
         ("core", "0002_auto_20190417_0739"),
         ("core", "0006_auto_20200915_2006"),

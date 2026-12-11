@@ -7,7 +7,6 @@ import sqlite3
 import threading
 import time
 from collections.abc import Mapping
-from functools import cached_property
 from json.decoder import scanstring
 import re
 
@@ -209,17 +208,7 @@ class DatabaseWrapper(DjangoSQLiteDatabaseWrapper):
     _idle_pool_key: tuple | None = None
     _connection_file_identity: tuple[int, int] | None = None
 
-    @cached_property
-    def has_path_trigrams(self):
-        # Collections created with a minimal SQLite build retain ordinary
-        # filename searches when opened by an FTS5-capable build later.
-        with self.cursor() as cursor:
-            cursor.execute("SELECT type FROM sqlite_master WHERE name = 'core_archiveresultpath_fts'")
-            row = cursor.fetchone()
-            return bool(row and row[0] == "table")
-
     def get_new_connection(self, conn_params):
-        self.__dict__.pop("has_path_trigrams", None)
         self._idle_pool_key = None
         self._connection_file_identity = None
         if not self.is_in_memory_db():

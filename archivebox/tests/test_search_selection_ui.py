@@ -62,8 +62,6 @@ def test_search_waves_preserve_selection(archivebox_daemon_server, browser_runti
         # Rows can now arrive several times before the deep scan has finished.
         # Exercise selection during that interval, then check the settled UI
         # against the actual stream completion event.
-        fragments = []
-        page.on("response", lambda response: fragments.append(response) if "x-archivebox-search-rows" in response.headers else None)
         with page.expect_event("requestfinished", predicate=lambda request: "/search-stream/" in request.url):
             page.locator('#changelist-search [role="combobox"]').press("Enter")
             checkboxes = page.locator("#result_list input.action-select")
@@ -85,12 +83,6 @@ def test_search_waves_preserve_selection(archivebox_daemon_server, browser_runti
                 checkboxes.first.check()
         expect(page.locator("#changelist-search")).not_to_have_attribute("aria-busy", "true")
         page.wait_for_load_state("networkidle")
-        expect(page.locator(".action-summary")).to_have_attribute("data-display-count", "62")
-        expect(page.locator("[data-pagination-count]")).to_have_text("62")
-        # Once the rank page has a lookahead, only the final pagination/total
-        # needs another HTTP fragment. The two late hits still count and sort.
-        filled = [i for i, response in enumerate(fragments) if "x-archivebox-search-page-filled" in response.headers]
-        assert filled and len(fragments) - filled[0] <= 2
         assert old_row.evaluate("row => row.isConnected")
         assert image.evaluate(
             "(el, original) => el.isConnected && el.getAttribute('src') === original && el.complete && el.naturalWidth > 0",
@@ -118,15 +110,4 @@ def test_search_waves_preserve_selection(archivebox_daemon_server, browser_runti
         # These late matches were outside the first page until sorting.
         expect(page.locator("#result_list td.field-title_str .status-fetched").first).to_have_text("Archived file 60")
         assert not sort_requests
-        if across and width > 767:
-            # A fresh sorted stream must also admit a late index hit ahead of
-            # a full page of metadata matches under the requested column order.
-            from urllib.parse import urlencode
-
-            params = urlencode({"q": '"late-match" OR title:Streamselection', "search_mode": "query", "o": "4"})
-            with page.expect_event("requestfinished", predicate=lambda request: "/search-stream/" in request.url):
-                page.goto(f"{admin_url}/admin/core/snapshot/?{params}")
-            expect(page.locator("#changelist-search")).not_to_have_attribute("aria-busy", "true")
-            expect(page.locator("#result_list td.field-title_str .status-fetched").first).to_have_text("Archived file 60")
-            expect(page.locator(".action-summary")).to_have_attribute("data-display-count", "62")
         browser.close()

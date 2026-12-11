@@ -6163,13 +6163,3 @@ class ArchiveResult(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithNotes):
     def output_dir(self) -> Path:
         """Get the output directory for this plugin's results."""
         return Path(self.snapshot.output_dir) / self.plugin
-
-
-class ArchiveResultPath(models.Model):
-    """Recorded output filenames, maintained by the database when output_files changes."""
-
-    # Search needs the path and its snapshot without loading the result's large
-    # JSON values. The triggers also cover bulk updates and cascade deletes.
-    archive_result = models.OneToOneField(ArchiveResult, on_delete=models.DO_NOTHING, related_name="+")
-    snapshot = models.ForeignKey(Snapshot, on_delete=models.DO_NOTHING, related_name="+")
-    paths = models.TextField()

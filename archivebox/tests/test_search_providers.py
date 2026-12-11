@@ -266,38 +266,6 @@ def test_search_matches_recorded_output_path_without_opening_remote_storage(craw
         assert not list(SnapshotSearch(scope, query, config=config).stream())
 
 
-def test_recorded_path_search_tracks_manifest_updates(crawl):
-    from archivebox.search.language import recorded_path_contains
-
-    first = Snapshot.objects.create(crawl=crawl, url="https://sqlite.org/fts5.html")
-    second = Snapshot.objects.create(crawl=crawl, url="https://www.postgresql.org/docs/current/pgtrgm.html")
-    result = ArchiveResult.objects.create(
-        snapshot=first,
-        plugin="wget",
-        output_files={"notes/Codİng.txt": {"description": "not-a-filename"}, "another.html": {}},
-    )
-    scope = Snapshot.objects.filter(pk__in=[first.pk, second.pk])
-
-    def matches(word):
-        return list(scope.filter(recorded_path_contains(word, scope.db)).values_list("pk", flat=True))
-
-    assert matches("Codİng") == [first.pk]
-    assert not matches("not-a-filename")
-    assert not matches("txt\nanother")
-    from django.db import connections
-
-    if connections[scope.db].vendor == "sqlite":
-        assert matches("coding") == [first.pk]
-    ArchiveResult.objects.filter(pk=result.pk).update(snapshot=second, output_files={"docs/coding.html": {}})
-    assert matches("coding") == [second.pk]
-    ArchiveResult.objects.filter(pk=result.pk).update(output_files={})
-    assert matches("coding") == []
-    ArchiveResult.objects.filter(pk=result.pk).update(output_files={"code\nreview.html": {}})
-    assert matches("code\nreview") == [second.pk]
-    result.delete()
-    assert not matches("review")
-
-
 def test_sqlite_native_rank_explicit_sort_and_quoted_colons(crawl):
     weak = Snapshot.objects.create(id=UUID(int=1), crawl=crawl, url="https://papers.example/a", title="A")
     strong = Snapshot.objects.create(id=UUID(int=2), crawl=crawl, url="https://papers.example/b", title="B")

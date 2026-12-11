@@ -6,18 +6,17 @@ import re
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from functools import lru_cache, reduce
-from itertools import product
 from operator import and_, or_
 
 from django.db import connections
 from django.db.models import BinaryField, BooleanField, Case, Exists, Func, OuterRef, Q, QuerySet, TextField, Value, When
 from django.db.models.expressions import RawSQL
-from django.db.models.functions import Cast, Coalesce, Length, StrIndex
-from django.db.models.lookups import GreaterThan, IContains, IRegex, Regex
+from django.db.models.functions import Cast, Coalesce, Length, Lower, StrIndex
+from django.db.models.lookups import Exact, GreaterThan, IContains, IRegex, Regex
 from django.db.models.sql import Query
 from django.db.models.sql.where import WhereNode
 
-from archivebox.core.models import ArchiveResult, ArchiveResultPath, Snapshot, SnapshotQuerySet
+from archivebox.core.models import ArchiveResult, Snapshot, SnapshotQuerySet
 from archivebox.core.tag_util import tag_assignments_matching
 
 logger = logging.getLogger(__name__)
@@ -252,9 +251,7 @@ def sql_predicate_cost(predicate):
         if isinstance(expr, _CandidateRowPredicate):
             # Its two forms are alternatives; the full scan pays only for the first.
             expr = expr.source_expressions[0]
-        # An unindexed substring of every recorded manifest has a similar
-        # scan cost. Prefer a sibling whose filename predicate can seek trigrams.
-        if isinstance(expr, (ConfigContains, OutputPathExists)) or (isinstance(expr, Exists) and expr.query.model is ArchiveResultPath):
+        if isinstance(expr, (ConfigContains, OutputPathExists)):
             json_iterations += 1
         if isinstance(expr, QuerySet):
             expr = expr.query
@@ -374,21 +371,15 @@ class InsensitiveLiteral(Func):
 
     def as_sqlite(self, compiler, connection, **extra_context):
         text, needle = self.get_source_expressions()
-        value = needle.value
-        if not value.isascii() or "\x00" in value:
+        if not needle.value.isascii():
             return self.as_sql(compiler, connection)
-        # SQLite GLOB understands Unicode character classes in C. Spell out
-        # the four extra ASCII-letter equivalents used by re.IGNORECASE so an
-        # ordinary miss never copies the haystack or calls Python for Unicode.
-        classes = {"i": "[iIİı]", "k": "[kKK]", "s": "[sSſ]", "*": "[*]", "?": "[?]", "[": "[[]"}
-        pattern = "*" + "".join(classes.get(c, f"[{c}{c.upper()}]" if c.isalpha() else c) for c in value.lower()) + "*"
-        native = Func(Value(pattern), text, function="GLOB", output_field=BooleanField())
+        # SQLite's built-in lower() handles ASCII in C. Only non-ASCII
+        # haystacks can need Django's Python Unicode regex after a miss.
         return compiler.compile(
             Case(
-                When(native, then=True),
-                # SQLite GLOB stops at a NUL. Imported metadata can contain one.
-                When(GreaterThan(StrIndex(text, Value("\x00")), Value(0)), then=IRegex(text, Value(re.escape(value)))),
-                default=False,
+                When(GreaterThan(StrIndex(Lower(text), Value(needle.value.lower())), Value(0)), then=True),
+                When(Exact(Length(text), Length(Cast(text, BinaryField()))), then=False),
+                default=IRegex(text, Value(re.escape(needle.value))),
             ),
         )
 
@@ -543,50 +534,10 @@ class OutputPathExists(Func):
         return f"EXISTS (SELECT 1 FROM {keys} WHERE {predicate})", (*params, *values)
 
 
-def path_trigrams(value):
-    # FTS5 detail=none stores documents per trigram. MATCH reads those
-    # postings directly; LIKE would fetch each document to recheck its text.
-    # SQLite and Python fold a few ASCII letters differently. Include every
-    # spelling in the candidate set and let the usual predicate decide.
-    variants = {} if has_uppercase(value) else {"i": "iİı", "k": "kK", "s": "sſ"}
-    grams = list(
-        dict.fromkeys(value[i : i + 3] for i in range(len(value) - 2) if value[i : i + 3].isascii() and "\x00" not in value[i : i + 3]),
-    )
-    if not grams:
-        return ""
-    # Include every trigram of short words. Space the probes for long URLs
-    # and phrases to bound the FTS expression independently of their length.
-    phrases = []
-    for gram in grams if len(grams) <= 8 else [grams[i * (len(grams) - 1) // 7] for i in range(8)]:
-        alternatives = product(*(variants.get(c, c) for c in gram))
-        quoted = ['"' + "".join(chars).replace('"', '""') + '"' for chars in alternatives]
-        phrases.append("(" + " OR ".join(quoted) + ")")
-    return " AND ".join(phrases)
-
-
-def recorded_path_contains(value, db):
-    paths = ArchiveResultPath.objects.all()
-    match = substring("paths", value)
-    if "\n" in value:
-        key = RawSQL("j.key", (), output_field=TextField())
-        match = Q(OutputPathExists("archive_result__output_files", substring(key, value)))
-    point = Q(Exists(paths.filter(snapshot_id=OuterRef("pk")).filter(match)))
-
-    if connections[db].vendor == "sqlite":
-        if not (grams := path_trigrams(value)) or not getattr(connections[db], "has_path_trigrams", False):
-            return point
-        candidates = RawSQL("SELECT rowid FROM core_archiveresultpath_fts(%s)", (grams,))
-        indexed = paths.filter(pk__in=candidates).filter(match)
-    elif len(value) >= 3:
-        # Apply the regex directly to the non-null indexed column so PostgreSQL
-        # can use gin_trgm_ops. The exact key check handles embedded newlines.
-        lookup = "paths__regex" if has_uppercase(value) else "paths__iregex"
-        indexed = paths.filter(**{lookup: re.escape(value)})
-        if "\n" in value:
-            indexed = indexed.filter(match)
-    else:
-        return point
-    return Q(_CandidateRowPredicate(Q(pk__in=indexed.values("snapshot_id")), point))
+def recorded_path_contains(value):
+    key = RawSQL("j.key", (), output_field=TextField())
+    results = ArchiveResult.objects.filter(snapshot_id=OuterRef("pk")).filter(OutputPathExists("output_files", substring(key, value)))
+    return Q(Exists(results))
 
 
 def matching_tag_assignments(value, *, match_case=None):
@@ -625,23 +576,16 @@ def tags_predicate(term, *, exact=False):
     return reduce(and_, (snapshots_with_matching_tags(predicate) for predicate in predicates))
 
 
-def text_metadata(term, *, public, db):
+def text_metadata(term, *, public):
     # These are positive witnesses for ordinary or quoted text. An absent
     # metadata match still leaves the configured index free to confirm the row.
-    from archivebox.crawls.models import Crawl
-
-    fields = ["title", "url", "timestamp"]
-    crawl_fields = ["created_by__username"]
+    fields = ["title", "url", "timestamp", "crawl__created_by__username"]
     if not public:
-        fields.append("notes")
-        crawl_fields.extend(("notes", "label"))
-    # Check shared metadata once per crawl or tag. Joining both dimensions
-    # into the outer snapshot scan repeats substring checks and can force a
-    # crawl-index walk even when an independently sufficient URL matches.
-    crawls = Crawl.objects.filter(reduce(or_, (substring(f, term.value) for f in crawl_fields))).order_by()
-    crawl_match = _CandidateRowPredicate(Q(crawl_id__in=crawls.values("pk")), Q(Exists(crawls.filter(pk=OuterRef("crawl_id")))))
-    tags = snapshots_with_matching_tags(substring("name", term.value))
-    return reduce(or_, (substring(f, term.value) for f in fields)) | Q(crawl_match) | tags | recorded_path_contains(term.value, db)
+        fields.extend(("notes", "crawl__notes", "crawl__label"))
+    # A candidate page already has snapshot IDs. Probe their assignments
+    # instead of materializing every matching assignment in the collection.
+    tags = matching_tag_assignments(term.value).filter(snapshot_id=OuterRef("pk"))
+    return reduce(or_, (substring(f, term.value) for f in fields)) | Q(Exists(tags)) | recorded_path_contains(term.value)
 
 
 def sql_leaf(term, db, *, rules=None, stack=(), public=False):
@@ -741,9 +685,7 @@ def sql_leaf(term, db, *, rules=None, stack=(), public=False):
             possible = reduce(or_, (Q(IContains(path, part)) for part in extensions))
             unicode_path = Q(GreaterThan(Length(Cast(path, BinaryField())), Length(path)))
             keys = (possible | unicode_path) & keys
-        paths = ArchiveResultPath.objects.filter(snapshot_id=OuterRef("pk"))
-        fragments = (substring("paths", part, match_case=match_case) for part in extensions)
-        return Q(Exists(paths.filter(reduce(or_, fragments)).filter(OutputPathExists("archive_result__output_files", keys))))
+        return Q(Exists(results.filter(OutputPathExists("output_files", keys))))
     if f == "meta":
         fields = (
             "url",

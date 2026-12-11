@@ -436,12 +436,12 @@ def snapshot_search_stream_response(
         request, list_url = page_request
         page_token = uuid4().hex
         cache_key = sql_page_key(request, list_url, page_token)
-    elif search is not None or page_request:
-        # Membership is shared across column sorts. The changelist orders the
-        # entire confirmed queryset, including hits found after the first page.
-        base_queryset = base_queryset.order_by()
-        if search is not None:
-            search.scope = base_queryset
+    elif page_request:
+        # Mixed queries use provider rank unless the user chose a column.
+        if "o" not in QueryDict(urlsplit(page_request[1]).query):
+            base_queryset = base_queryset.order_by()
+            if search is not None:
+                search.scope = base_queryset
 
     generation = uuid4().hex
 
@@ -529,7 +529,7 @@ def snapshot_search_stream_response(
         def run_search():
             with ExitStack() as stack:
                 if progress:
-                    stack.enter_context(progress.phase("matching"))
+                    stack.enter_context(progress.phase("sql" if page_query is not None else "python"))
                     stack.enter_context(connections[base_queryset.db].execute_wrapper(progress.sql))
                 produce()
 
@@ -568,8 +568,6 @@ def snapshot_search_stream_response(
                         stop_event=stop_event,
                         progress=progress,
                     )
-                if progress and (page_query is not None or search_mode in {"url", "meta"}):
-                    iterator = progress.reading(iterator, "sql")
                 for snapshot_id in iterator:
                     if stop_event.is_set():
                         break

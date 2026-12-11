@@ -11,6 +11,6 @@
   </div>
   <p class="snapshot-pagination-summary">
     {% if cl.display_num_pages %}Page {{ cl.page_num }} of {% if cl.result_count_cached %}≈{% endif %}{{ cl.display_num_pages|intcomma }} · {% endif %}
-    <span data-pagination-count>{% if cl.result_count_cached %}≈{% endif %}{{ cl.display_result_count|intcomma }}{% if not cl.result_count_exact and not cl.result_count_cached %}+{% endif %}</span> {{ cl.opts.verbose_name_plural|lower }}
+    {% if cl.result_count_cached %}≈{% endif %}{{ cl.display_result_count|intcomma }}{% if not cl.result_count_exact and not cl.result_count_cached %}+{% endif %} {{ cl.opts.verbose_name_plural|lower }}
   </p>
 </nav>

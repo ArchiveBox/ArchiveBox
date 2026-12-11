@@ -64,7 +64,7 @@ function searchProgress(pageSize) {
     const details = document.createElement('span');
     details.append(icon, label, numbers, clock);
     const phases = {
-        planning: ['Planning query', 'search'], sql: ['SQL', 'database'], matching: ['Matching snapshots', 'search'],
+        planning: ['Plan', 'search'], sql: ['SQL', 'database'], python: ['Python', 'type'],
         links: ['FS · links', 'link'], files: ['FS · files', 'file'],
         provider: ['Index', 'database'], queue: ['Worker queue', 'puzzle'],
     };
@@ -91,11 +91,10 @@ function searchProgress(pageSize) {
             if (!line.startsWith('work ')) return false;
             state = JSON.parse(line.slice(5));
             received = performance.now();
-            const [name, symbol] = phases[state.phase] || phases.matching;
+            const [name, symbol] = phases[state.phase] || phases.python;
             const sprite = document.querySelector('.abx-search-field')?.dataset.icons;
             if (sprite) use.setAttribute('href', sprite + '#' + symbol);
-            const providerName = {sonic: 'Sonic', sqlite: 'SQLite'}[state.provider] || state.provider;
-            label.data = providerName ? name + ' · ' + providerName : name;
+            label.data = state.provider || name;
             numbers.data = state.checked || state.total != null
                 ? ' · ' + state.checked.toLocaleString() + (state.total == null ? '' : '/' + state.total.toLocaleString()) + ' checked'
                 : '';
