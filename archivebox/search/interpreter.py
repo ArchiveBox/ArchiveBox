@@ -9,7 +9,9 @@ import sys
 import time
 import threading
 from collections import Counter, defaultdict
-from contextlib import nullcontext
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack, contextmanager, nullcontext
+from contextvars import copy_context
 from functools import cached_property
 from itertools import batched, chain, islice
 from pathlib import Path
@@ -52,10 +54,34 @@ SONIC_FALLBACK_CANDIDATES = 32
 # Only external work competes for these slots. A missing or slow mounted drive
 # must not block ordinary metadata searches or multiply disk load per browser.
 EXTERNAL_SLOTS = threading.BoundedSemaphore(2)
+INDEX_READERS = ThreadPoolExecutor(max_workers=2, thread_name_prefix="search-index")
 STALL_SECONDS = 30.0
 BUILTIN_TERMS = OPERATORS.keys() | {"word", "literal"}
 OPERATOR_SCOPE_LIMIT = 65536
 OPERATOR_RESULT_LIMIT = 256
+
+
+@contextmanager
+def prefetch_pages(pages):
+    # Keep at most one native page ahead. A paused SQL cursor or disconnected
+    # browser never leaves a producer blocked on a full queue.
+    iterator = iter(pages)
+    future = INDEX_READERS.submit(copy_context().run, next, iterator, None)
+
+    def read():
+        nonlocal future
+        while (page := future.result()) is not None:
+            future = INDEX_READERS.submit(copy_context().run, next, iterator, None)
+            yield page
+
+    try:
+        yield read()
+    finally:
+        future.cancel()
+        # Socket reads have a provider timeout. Do not stall a cancelled
+        # request waiting for it, or close a generator while next() is running.
+        if close := getattr(iterator, "close", None):
+            future.add_done_callback(lambda _: close())
 
 
 def indexed_predicate(model, predicate):
@@ -209,6 +235,11 @@ class SnapshotSearch:
 
     def phase(self, name, provider="", **timing):
         return self.progress.phase(name, provider, **timing) if self.progress else nullcontext()
+
+    def sql_rows(self, rows):
+        # On SQLite most of a sparse scan runs in fetchmany(), after execute()
+        # returns. Attribute the wait for each next row, including the last one.
+        return self.progress.reading(rows, "sql") if self.progress else rows
 
     @cached_property
     def env(self):
@@ -503,7 +534,7 @@ class SnapshotSearch:
             qs = qs.exclude(pk__in=[snap.pk for snap in first])
         cursor = None
         while self.active():
-            page = list((qs.filter(pk__gt=cursor) if cursor else qs)[:PAGE_SIZE])
+            page = list(self.sql_rows((qs.filter(pk__gt=cursor) if cursor else qs)[:PAGE_SIZE]))
             if not page:
                 return
             yield from page
@@ -647,7 +678,7 @@ class SnapshotSearch:
             return
         scope = self.scope if filters is True else self.scope.filter(sql_bounds(filters, self.sql)[1])
         self.deadline = time.monotonic() + MAX_SECONDS
-        with self.phase("planning"):
+        with self.phase("sql"):
             ids = list(scope.order_by().values_list("pk", flat=True).distinct()[: OPERATOR_SCOPE_LIMIT + 1])
         if len(ids) > OPERATOR_SCOPE_LIMIT:
             raise ValueError(f"Narrow the search to {OPERATOR_SCOPE_LIMIT} snapshots or fewer to use this operator")
@@ -686,6 +717,11 @@ class SnapshotSearch:
             yield from sorted(current_hits.order_by(), key=lambda pk: (-results[pk.hex], pk))
 
     def stream(self):
+        # Closing a partially consumed stream also releases its prefetched index pages.
+        with ExitStack() as stack:
+            yield from self._stream(stack)
+
+    def _stream(self, stack):
         if self.operator_terms:
             yield from self.operator_hits()
             return
@@ -709,7 +745,7 @@ class SnapshotSearch:
                     # Bound the IDs retained for exclusion. Each tier proves
                     # membership by itself; later pages keep every other match.
                     rows = self.index_probe_scope.filter(predicate).order_by(order, "pk").values_list("pk", flat=True)[:PAGE_SIZE]
-                    for pk in rows.iterator(chunk_size=1):
+                    for pk in self.sql_rows(rows.iterator(chunk_size=1)):
                         if not self.active():
                             return
                         if pk not in early:
@@ -723,7 +759,7 @@ class SnapshotSearch:
                 # Keep subsequent queries disjoint, but publish the first index
                 # hit immediately even if the rest of the bounded probe is slow.
                 head = set()
-                for pk in self.indexed_witnesses(self.indexed_bounds[0]):
+                for pk in self.sql_rows(self.indexed_witnesses(self.indexed_bounds[0])):
                     head.add(pk)
                     yield pk
                 matches = matches.exclude(pk__in=head).order_by()
@@ -731,7 +767,7 @@ class SnapshotSearch:
             # until SQLite finds the last one (or exhausts the collection).
             if not self.active():
                 return
-            for pk in matches.values_list("pk", flat=True).iterator(chunk_size=1 if self.streaming else PAGE_SIZE):
+            for pk in self.sql_rows(matches.values_list("pk", flat=True).iterator(chunk_size=1 if self.streaming else PAGE_SIZE)):
                 if not self.active():
                     return
                 yield pk
@@ -780,22 +816,28 @@ class SnapshotSearch:
             text = tuple(dict.fromkeys(t for t in positive_terms(self.tree) if t.field in {"word", "literal"}))
             # Publish field tiers in order. A fast full-text provider must not
             # occupy the first page before a stronger URL or title proof arrives.
+            postings = self.indexed_hits(stack, qs, flags, words)
             if text and isinstance(certain, Q):
-                yield from self.ranked_metadata(text, certain, quick)
-                qs = qs.exclude(certain)
+                for pk in self.ranked_metadata(text, certain, quick):
+                    confirmed.add(pk)
+                    yield pk
             elif isinstance(quick, Q):
-                for pk in self.indexed_witnesses(quick):
+                for pk in self.sql_rows(self.indexed_witnesses(quick)):
                     confirmed.add(pk)
                     yield pk
-            for pk in self.indexed_hits(qs, flags, words):
+            indexed = set()
+            for pk in postings:
                 if pk not in confirmed:
+                    indexed.add(pk)
                     confirmed.add(pk)
                     yield pk
+            if text and isinstance(certain, Q):
+                qs = qs.exclude(certain)
             reverse_lookup = isinstance(self.tree, Term) and self.tree.field == "linkedfrom"
             if isinstance(certain, Q) and not text:
                 # Each SQL witness is sufficient on its own. Do not repeat
                 # expensive "possible" predicates, such as inspecting JSON keys.
-                for pk in self.witnesses(certain).iterator(chunk_size=1):
+                for pk in self.sql_rows(self.witnesses(certain).iterator(chunk_size=1)):
                     if not self.active():
                         return
                     if pk not in confirmed:
@@ -808,7 +850,7 @@ class SnapshotSearch:
                     # every file batch. target_batches already deduplicates URLs.
                     for targets in self.target_batches(self.tree, report_sources=True):
                         for batch in batched(targets, 256):
-                            for pk in self.scope.filter(url__in=batch).order_by().values_list("pk", flat=True):
+                            for pk in self.sql_rows(self.scope.filter(url__in=batch).order_by().values_list("pk", flat=True)):
                                 if pk not in confirmed:
                                     yield pk
                     self.partial |= not self.reverse[self.tree][1]
@@ -822,12 +864,13 @@ class SnapshotSearch:
                 # Exhaustion does not certify that every snapshot was indexed.
                 self.partial = True
                 return
-            if confirmed:
-                qs = qs.exclude(pk__in=confirmed)
+            exclude_ids = indexed if text and isinstance(certain, Q) else confirmed
+            if exclude_ids:
+                qs = qs.exclude(pk__in=exclude_ids)
             # Revisit scoped postings whose remaining operands still need verification.
             if remaining := [pk for pk in self.hinted_ids if pk not in confirmed]:
                 for batch in batched(remaining, PAGE_SIZE):
-                    rows = {snap.pk: snap for snap in qs.filter(pk__in=batch).order_by()}
+                    rows = {snap.pk: snap for snap in self.sql_rows(qs.filter(pk__in=batch).order_by())}
                     yield from self.page([rows[pk] for pk in batch if pk in rows], flags)
                 qs = qs.exclude(pk__in=remaining)
         if ordered:
@@ -840,9 +883,9 @@ class SnapshotSearch:
             # Close the DB cursor before spawning a plugin or reading archive
             # storage. Keyset pagination is cheap when rank has no explicit sort.
             if ordered:
-                page = list(qs[offset : offset + PAGE_SIZE])
+                page = list(self.sql_rows(qs[offset : offset + PAGE_SIZE]))
             else:
-                page = list((qs.filter(pk__gt=cursor) if cursor else qs)[:PAGE_SIZE])
+                page = list(self.sql_rows((qs.filter(pk__gt=cursor) if cursor else qs)[:PAGE_SIZE]))
             if not page:
                 break
             # Unordered SQL proofs have already streamed. If file verification
@@ -923,79 +966,151 @@ class SnapshotSearch:
         tiers.extend(Q(*(substring(field, t.value) for t in terms), _connector=Q.OR) for field in ("url", "title"))
         if isinstance(quick, Q):
             first = []
-            for pk in self.indexed_witnesses(quick & tiers[0] & certain):
+            for pk in self.sql_rows(self.indexed_witnesses(quick & tiers[0] & certain)):
                 first.append(pk)
                 yield pk
             remaining = remaining.exclude(pk__in=first)
-        for tier in tiers:
-            for pk in remaining.filter(tier).filter(certain).values_list("pk", flat=True).iterator(chunk_size=1):
+        # Publish cheap highest-tier proofs immediately, then evaluate full
+        # membership once. Reopening the same predicate for each rank rebuilds
+        # its tag, crawl and trigram posting sets on every pass.
+        if len(terms) > 1:
+            columns = {t: substring("url", t.value) | substring("title", t.value) for t in terms}
+            cheap, _ = sql_bounds(self.tree, self.sql, columns)
+            if isinstance(cheap, Q):
+                early = []
+                rows = remaining.filter(tiers[0]).filter(cheap).values_list("pk", flat=True)[:PAGE_SIZE]
+                for pk in self.sql_rows(rows.iterator(chunk_size=1)):
+                    if not self.active():
+                        return
+                    early.append(pk)
+                    yield pk
+                remaining = remaining.exclude(pk__in=early)
+
+        rank = Case(*(When(tier, then=Value(i)) for i, tier in enumerate(tiers)), default=Value(len(tiers)))
+        later = [[] for _ in tiers]
+        # SQL evaluates the rank only for matches. Keep their IDs by tier so
+        # host matches stream immediately without a catalog-wide ORDER BY.
+        rows = remaining.filter(certain).values_list("pk", rank)
+        for pk, priority in self.sql_rows(rows.iterator(chunk_size=1)):
+            if not self.active():
+                return
+            if priority:
+                later[priority - 1].append(pk)
+            else:
+                yield pk
+        for group in later:
+            for pk in group:
                 if not self.active():
                     return
                 yield pk
-            remaining = remaining.exclude(tier)
-        # Expensive metadata (tags and output paths) is checked last. Keyset
-        # windows let sparse queries respond to client cancellation between reads.
-        cursor = None
-        scope_ids = self.scope.order_by("pk").values_list("pk", flat=True)
-        while self.active():
-            ids = list((scope_ids.filter(pk__gt=cursor) if cursor else scope_ids)[: PAGE_SIZE * 4])
-            if not ids:
-                return
-            yield from list(remaining.filter(pk__in=ids).filter(certain).values_list("pk", flat=True))
-            cursor = ids[-1]
 
-    def indexed_hits(self, qs, flags, words):
-        if not words or not self.backend or self.backend.config.search_scan:
-            return
-        # Spread a bounded set of early postings across Boolean alternatives;
-        # a rare or empty first operand must not starve the next OR branch.
-        # Full enumeration replaces the tail of the plan only when every
-        # non-SQL operand is a positive index word. Negation and other
-        # providers still need verification, so retain bounded hints there.
-        exhaustive = (
-            self.streaming
+    def indexed_hits(self, stack, qs, flags, words):
+        from archivebox.search.views import normalize_search_result_id
+
+        if (
+            not words
+            or not self.backend
+            or self.backend.config.search_scan
+            or not get_plugin_catalog().command(self.backend.name, "search")
+        ):
+            return ()
+        app = get_plugin_app(self.backend.name)
+        pages = getattr(app, "search_word_pages", None)
+        if not (
+            pages
+            and self.streaming
             and set(self.terms).difference(self.sql) == set(words)
             and not any(term in words for term in positive_terms(self.tree, negated=True))
-        )
-        for word in words:
-            if not self.active():
-                return
-            yield from self.word_postings(qs, flags, word, 500 // len(words), exhaustive=exhaustive)
+        ):
+            # Non-enumerable and negative branches still require candidate
+            # verification. Retain their bounded native or command hints.
+            return chain.from_iterable(self.word_postings(qs, flags, word, 500 // len(words)) for word in words)
 
-    def word_postings(self, qs, flags, word, limit, *, exhaustive):
+        remaining = iter(words)
+        pending = {}
+        handshake = []
+
+        def observed_handshake(connected):
+            # The index worker only records its socket wait. Unrelated SQL
+            # between prefetch and consumption must not use the fallback budget.
+            handshake.append((connected, time.monotonic() - self.sonic_started))
+
+        def start_word():
+            word = next(remaining, None)
+            if word is None:
+                return
+            native = pages
+            options = {"environ": self.env, "timeout": MAX_SECONDS}
+            if (
+                self.sonic_started is None
+                and self.sonic_fallback
+                and (observed := getattr(app, "search_word_pages_with_availability", None))
+            ):
+                self.sonic_started = time.monotonic()
+                native = observed
+                options["observe"] = observed_handshake
+            pending[word] = stack.enter_context(prefetch_pages(native(word.value, **options)))
+
+        # Submit the first reads *before* ranked metadata starts. Alternate
+        # complete pages so an overlapping AND or an independent OR can be
+        # proved without waiting for a broad term's entire posting list.
+        start_word()
+        start_word()
+
+        def matches():
+            while pending and self.active() and self.sonic_handshake is not False:
+                for word, iterator in tuple(pending.items()):
+                    if not self.active():
+                        return
+                    try:
+                        with self.phase("provider", self.backend.name, timeout=MAX_SECONDS):
+                            try:
+                                page = next(iterator, None)
+                            finally:
+                                if handshake:
+                                    connected, elapsed = handshake.pop()
+                                    self.sonic_started = time.monotonic() - elapsed
+                                    self.observe_sonic(connected)
+                    except (ImportError, OSError, ValueError, TypeError, KeyError, SubprocessError, RuntimeError):
+                        logger.warning("Search postings unavailable", exc_info=True)
+                    else:
+                        if page is not None:
+                            ids = dict.fromkeys(pk for item in page if (pk := normalize_search_result_id(item)))
+                            for batch in batched(ids, PAGE_SIZE):
+                                yield from self.confirm_postings(batch, word, qs)
+                            continue
+                        if self.sonic_handshake is not False:
+                            self.exhausted_words.add(word)
+                    del pending[word]
+                    if self.sonic_handshake is not False:
+                        start_word()
+
+        return matches()
+
+    def word_postings(self, qs, flags, word, limit):
         from abx_dl.execution import iter_plugin_command
         from archivebox.search.views import normalize_search_result_id
 
         command = get_plugin_catalog().command(self.backend.name, "search")
-        if not command:
+        if not command or not self.active():
             return
         timeout = MAX_SECONDS if self.streaming else max(0.01, self.deadline - time.monotonic())
         # Some providers can answer a word in one cheap call inside the web
         # worker. Its positives need no second subprocess to verify the same
         # term. Legacy search commands supply hints for candidate verification.
         app = get_plugin_app(self.backend.name)
-        pages = getattr(app, "search_word_pages", None) if exhaustive else None
         lookup = getattr(app, "search_word_hits", None)
         options = {"environ": self.env, "timeout": timeout}
         if self.sonic_handshake is False:
             return
         # Observe the existing first lookup, never a separate probe or a
         # substitute for complete pages. A subsequent error is not downtime.
-        typed_name = "search_word_pages_with_availability" if pages else "search_word_hits_with_availability"
-        if self.sonic_started is None and self.sonic_fallback and (observed := getattr(app, typed_name, None)):
+        if self.sonic_started is None and self.sonic_fallback and (observed := getattr(app, "search_word_hits_with_availability", None)):
             self.sonic_started = time.monotonic()
             options["observe"] = self.observe_sonic
-            if pages:
-                pages = observed
-            else:
-                lookup = observed
+            lookup = observed
         postings = None
-        if pages:
-            page_iterator = pages(word.value, **options)
-            if self.progress:
-                page_iterator = self.progress.reading(page_iterator, "provider", self.backend.name, timeout=timeout, per_read=True)
-            postings = chain.from_iterable(page_iterator)
-        elif lookup:
+        if lookup:
             try:
                 with self.phase("provider", self.backend.name, timeout=timeout):
                     postings = lookup(word.value, **options)
@@ -1013,11 +1128,11 @@ class SnapshotSearch:
                 timeout=timeout,
                 stop_event=self.stop_event,
             )
-        if self.progress and not pages:
+        if self.progress:
             postings = self.progress.reading(postings, "provider", self.backend.name, timeout=timeout)
         visited = set()
         try:
-            bounded = iter(postings) if pages else islice(postings, limit)
+            bounded = islice(postings, limit)
             # Start verifying a handful before decoding all the output-file
             # metadata for a full index page. Command-only providers retain
             # larger batches to amortize their candidate subprocess startup.
@@ -1031,14 +1146,11 @@ class SnapshotSearch:
                 if confirmed_word:
                     yield from self.confirm_postings(ids, word, qs)
                 else:
-                    by_id = {row.pk.hex: row for row in qs.select_related(None).only("pk").filter(pk__in=ids)}
+                    by_id = {row.pk.hex: row for row in self.sql_rows(qs.select_related(None).only("pk").filter(pk__in=ids))}
                     self.hinted_ids.update(dict.fromkeys(by_id[pk].pk for pk in ids if pk in by_id))
                     yield from self.page([by_id[pk] for pk in ids if pk in by_id], flags, index_only=True)
                 if not self.active():
                     break
-            else:
-                if pages and self.sonic_handshake is not False:
-                    self.exhausted_words.add(word)
         except (ImportError, OSError, ValueError, TypeError, KeyError, SubprocessError, RuntimeError) as err:
             stderr = getattr(err, "stderr", "") or ""
             if isinstance(stderr, bytes):
@@ -1063,6 +1175,9 @@ class SnapshotSearch:
             if possible is False:
                 continue
             rows = qs.filter(pk__in=group).order_by()
+            # A provider page already supplies point keys. Checking its own
+            # manifests/tags avoids rebuilding whole-index posting sets per page.
+            rows.query._archivebox_candidate_row = True
             if isinstance(possible, Q):
                 rows = rows.filter(possible)
             # The scope and any remaining SQL-only condition are checked in
@@ -1074,7 +1189,7 @@ class SnapshotSearch:
                 proven = Case(When(certain, then=Value(True)), default=Value(False))
             else:
                 proven = Value(certain)
-            for pk, hit in rows.values_list("pk", proven):
+            for pk, hit in self.sql_rows(rows.values_list("pk", proven)):
                 self.hinted_ids[pk] = None
                 self.word_hits[word].add(pk.hex)
                 if hit:

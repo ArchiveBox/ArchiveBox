@@ -372,7 +372,19 @@ class SnapshotChangeList(SearchResultsChangeList):
         observed = start + len(page_ids)
         self.result_count_exact = not self.preview_has_more and len(page_ids) <= size
         count = observed
-        if indexed_count is not None:
+        search_ranks = getattr(request, "_archivebox_search_ranks", None)
+        if search_ranks is not None:
+            if pending:
+                # The producer already counted each confirmed ID. Launching a
+                # COUNT worker for every growing IN list repeats the search.
+                count = len(search_ranks)
+                self.result_count_exact = False
+            elif not self.result_count_exact:
+                # On completion, cached IDs can have moved out of scope since
+                # discovery. Count live membership before building page links.
+                count = self.queryset.order_by().values("pk").count()
+                self.result_count_exact = True
+        elif indexed_count is not None:
             count = indexed_count
             self.result_count_exact = True
         # Other queries retain the lookahead lower bound for next/previous links.
@@ -390,7 +402,6 @@ class SnapshotChangeList(SearchResultsChangeList):
         self.result_list = [rows[pk] for pk in page_ids[:size] if pk in rows]
         # Rank is a presentation attribute only on displayed rows. Keep the
         # database expression as an ordering alias, not a repeated SELECT.
-        search_ranks = getattr(request, "_archivebox_search_ranks", None)
         if search_ranks is not None:
             for obj in self.result_list:
                 obj.search_rank = search_ranks[obj.pk.hex]
@@ -408,7 +419,7 @@ class SnapshotChangeList(SearchResultsChangeList):
                 summary = {"count": collection["snapshots"]}
             else:
                 estimate = approximate_row_counts(connections[self.queryset.db]).get(Snapshot._meta.db_table)
-        if summary is None and not self.result_count_exact:
+        if summary is None and not self.result_count_exact and search_ranks is None:
             # Reuse an earlier exact sample ahead of a planner estimate.
             # Filtered and unanalyzed lists still refresh in the background.
             summary = snapshot_list_count(self.queryset, refresh=estimate is None)
@@ -824,6 +835,11 @@ class SnapshotAdmin(SearchResultsAdminMixin, ConfigEditorMixin, BaseModelAdmin):
                 if cl and getattr(cl, "preview_has_more", False):
                     response["X-ArchiveBox-Search-More-Rows"] = "1"
                 if cl and hasattr(cl, "row_cursor"):
+                    # Rank appends to this page. Explicit column sorts can move
+                    # a later hit above an existing row, even on a full page.
+                    if cl.next_page_url and not cl.preview_has_more and not cl.show_all and "o" not in request.GET:
+                        if str(cl.page_num) == request.GET.get("p", "1"):
+                            response["X-ArchiveBox-Search-Page-Filled"] = "1"
                     response["X-ArchiveBox-Search-Rows"] = cl.row_cursor
                     if cl.retained_rows:
                         # Actions and pagination use the entire page. Only the
