@@ -644,18 +644,21 @@ def test_independent_sql_conjuncts_preserve_membership_and_order(crawl):
 
 @pytest.mark.django_db(transaction=True)
 def test_sql_boolean_stream_continues_beyond_input_and_result_windows(crawl):
-    ids, expected = [], set()
-    for index in range(193):
+    ids, expected, pdfs = [], set(), set()
+    for index in range(769):
         word = "orbit" if index % 3 else "plasma"
         extension = "pdf" if index % 5 else "epub"
         plugin = "wget" if index % 2 else "curl"
         snapshot = Snapshot.objects.create(crawl=crawl, url=f"https://research.example/papers/{index}", config={"nested": [word]})
         ArchiveResult.objects.create(snapshot=snapshot, plugin=plugin, status="succeeded", output_files={f"paper.{extension}": {"size": 1}})
         ids.append(snapshot.pk)
+        if extension == "pdf":
+            pdfs.add(snapshot.pk)
         if (word == "orbit" and extension == "pdf") or (word == "plasma" and plugin == "wget"):
             expected.add(snapshot.pk)
-    # More than one output window prevents a small completed source from
-    # masking EOF/continuation races. OR overlap must still emit each ID once.
+    # Cross several concurrent input windows and output pages: completion of
+    # a later range must not lose earlier results or prove unfinished negatives.
+    # OR overlap must still emit each ID once, including on the last short page.
     assert len(expected) > 64
     scope = Snapshot.objects.filter(pk__in=ids).order_by()
     query = "(meta:orbit AND filetype:pdf) OR (meta:plasma AND plugins:wget)"
@@ -666,6 +669,22 @@ def test_sql_boolean_stream_continues_beyond_input_and_result_windows(crawl):
     assert list(SnapshotSearch(scope.order_by("url"), query, streaming=True).stream()) == list(
         scope.filter(pk__in=expected).order_by("url").values_list("pk", flat=True),
     )
+    # A single expensive operand must use the same scheduler, and membership
+    # outside the caller's permitted scope must never leak through its windows.
+    permitted = scope.exclude(pk__in=ids[::7])
+    for query, matches in (("filetype:pdf", pdfs), ("~filetype:pdf", set(ids) - pdfs)):
+        result = list(SnapshotSearch(permitted, query, streaming=True).stream())
+        wanted = matches - set(ids[::7])
+        assert len(result) == len(wanted) and set(result) == wanted
+    from archivebox.core.models import Tag
+
+    # A posting set larger than a page must retain exact membership when the
+    # operator switches from a shared IN query to bounded relation probes.
+    tag = Tag.objects.create(name="orbit")
+    tag.snapshot_set.add(*ids[::2])
+    wanted = (set(ids) - set(ids[::3]) | set(ids[::2])) & pdfs
+    result = list(SnapshotSearch(scope, "meta:orbit AND filetype:pdf", streaming=True).stream())
+    assert len(result) == len(wanted) and set(result) == wanted
 
 
 @pytest.mark.django_db(transaction=True)
@@ -811,6 +830,8 @@ def test_index_only_sonic_hit_and_unknown_negative(crawl, tmp_path):
                 "interstellar OR title:screenful",
                 "domain:fast.example AND (screenful OR interstellar)",
                 "(domain:fast.example AND ~title:missing) OR (interstellar AND deep:tail)",
+                "domain:fast.example OR (interstellar AND filetype:pdf)",
+                "screenful OR (interstellar AND filetype:epub)",
             ):
                 cancelled = threading.Event()
 

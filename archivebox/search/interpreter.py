@@ -63,7 +63,9 @@ SONIC_FALLBACK_CANDIDATES = 32
 # must not block ordinary metadata searches or multiply disk load per browser.
 EXTERNAL_SLOTS = threading.BoundedSemaphore(2)
 INDEX_READERS = ThreadPoolExecutor(max_workers=2, thread_name_prefix="search-index")
-SQL_READERS = ThreadPoolExecutor(max_workers=2, thread_name_prefix="search-sql")
+# Share the ceiling across searches: sparse database reads can overlap I/O,
+# without creating a new pool (and its connection caches) per query/operator.
+SQL_READERS = ThreadPoolExecutor(max_workers=8, thread_name_prefix="search-sql")
 STALL_SECONDS = 30.0
 BUILTIN_TERMS = OPERATORS.keys() | {"word", "literal"}
 OPERATOR_SCOPE_LIMIT = 65536
@@ -105,27 +107,64 @@ def prefetch_pages(pages, ready):
 
 
 @contextmanager
-def prefetch_sql(rows, stop_event, ready, *, scope=None):
+def prefetch_sql(rows, stop_event, ready, *, scope=None, concurrency=None):
     """Read SQL on its owning thread with bounded buffering and cancellation."""
     stopped = threading.Event()
     pages = Queue(maxsize=2 * PAGE_SIZE)
-    drivers = []
+    drivers = {}
     cursor = None
-    window = PAGE_SIZE
+    workers = 1
+    if scope is not None and sql_predicate_cost(rows.query)[0]:
+        from django.conf import settings
+        from archivebox.workers.resource_admission import resource_admission
+
+        headroom = resource_admission.memory_headroom(
+            minimum_free=settings.CONFIG.MEMORY_MIN_FREE,
+            include_swap=False,
+            respect_high=True,
+        )
+        # Two readers per effective CPU overlap disk waits. Reserve twice the
+        # SQLite connection cache per reader for query state and result buffers.
+        workers = max(1, min(SQL_READERS._max_workers, math.ceil(resource_admission.cpu_capacity()) * 2, headroom // (256 << 20)))
+    minimum_window = PAGE_SIZE * (4 if workers > 1 else 1)
+    window = minimum_window
+    parallelism = 1
     finished = threading.Event()
-    terminal = []
+    pending = set()
+    errors = []
+    state_lock = threading.RLock()
+    input_lock = threading.Lock()
     context = copy_context()
     prepared = False
+    exhausted = False
+    input_counts = {}
 
     def materialize(expression):
         # IN subqueries normally run once per SQL statement. Windowing must not
         # repeat a shared relation scan for every window. Keep only genuinely
         # small, independent results; large sets and correlated queries retain
         # their database plan instead of growing Python memory or bind lists.
+        if isinstance(expression, _CandidateRowPredicate):
+            indexed, point = expression.get_source_expressions()
+            indexed = materialize(indexed)
+            # Windows already bound snapshot candidates. Reuse a small shared
+            # posting set, or use the operator's equivalent indexed point probe;
+            # never rebuild a large global posting set for every input window.
+            return materialize(point) if sql_predicate_cost(indexed)[1] else indexed
         if isinstance(expression, In) and isinstance(expression.rhs, Query) and not expression.rhs.get_external_cols():
             query = expression.rhs
             fields = (*query.values_select, *query.annotation_select)
             if len(fields) == 1:
+                if sql_predicate_cost(query)[0]:
+                    # LIMIT on matching output does not bound a sparse scan.
+                    # Only prepare expensive shared sets from a bounded input
+                    # relation; larger ones use their equivalent point probe.
+                    # Counting a bounded primary-key projection reads no JSON.
+                    if query.model not in input_counts:
+                        inputs = query.model._base_manager.using(rows.db).order_by().values("pk")[: PAGE_SIZE * PAGE_SIZE + 1]
+                        input_counts[query.model] = inputs.count()
+                    if input_counts[query.model] > PAGE_SIZE * PAGE_SIZE:
+                        return expression
                 probe = QuerySet(model=query.model, query=query.clone(), using=rows.db).values_list(*fields, flat=True)
                 values = list(probe[: PAGE_SIZE + 1])
                 if len(values) <= PAGE_SIZE:
@@ -146,14 +185,18 @@ def prefetch_sql(rows, stop_event, ready, *, scope=None):
         return stopped.is_set() or (stop_event is not None and stop_event.is_set())
 
     def produce():
-        nonlocal cursor, window, rows, prepared
+        nonlocal cursor, window, rows, scope, prepared, exhausted, parallelism
         connection = connections[rows.db]
         read_only = None
+        driver = None
+        buffered = False
         try:
             if cancelled():
                 return
             connection.ensure_connection()
-            drivers.append((connection.connection, connection.Database.Error))
+            driver = connection.connection
+            with state_lock:
+                drivers[id(driver)] = (driver, connection.Database.Error)
             if connection.vendor == "sqlite":
                 # This connection is private to a read-only search producer.
                 # Cancellation also interrupts a sparse scan between matches.
@@ -164,27 +207,40 @@ def prefetch_sql(rows, stop_event, ready, *, scope=None):
             # they arrive; the consumer assembles only what is already ready.
             current = rows
             if scope is not None:
-                if not prepared:
-                    rows = rows.all()
-                    rows.query.where = materialize(rows.query.where)
-                    prepared = True
+                # Reserve disjoint input ranges before doing expensive work.
+                # Completing a later range first must neither skip an earlier
+                # range nor turn its unfinished membership into a negative.
+                with input_lock:
+                    if exhausted or cancelled():
+                        return True
+                    if not prepared:
+                        rows = rows.all()
+                        rows.query.where = materialize(rows.query.where)
+                        scope = scope.all()
+                        scope.query.where = materialize(scope.query.where)
+                        if sql_predicate_cost(scope.query)[0]:
+                            # Input discovery is only a necessary restriction.
+                            # Keep small prepared sets, but never repeat an
+                            # unbounded JSON scan to locate every input range.
+                            # The exact rows query retains permissions/filters.
+                            scope = rows.model._base_manager.using(rows.db).all()
+                        prepared = True
                     current = rows
-                # One-time relation setup is not per-row work. Including it
-                # would shrink subsequent windows to a handful of IDs and
-                # spend most of the search rebuilding equivalent SQL.
+                    candidates = scope.order_by("pk")
+                    if cursor is not None:
+                        candidates = candidates.filter(pk__gt=cursor)
+                        current = current.filter(pk__gt=cursor)
+                    size = window
+                    ids = list(candidates.values_list("pk", flat=True)[:size])
+                    exhausted = len(ids) < size
+                    if not ids:
+                        return True
+                    cursor = ids[-1]
+                    current = current.filter(pk__lte=cursor)
+                # Relation preparation and waiting for an input range are not
+                # per-row work, so exclude them from adaptive slice timing.
                 started = time.monotonic()
-                # Page the input, not the matching output: a rare predicate
-                # otherwise holds a reader for an entire collection scan and
-                # starves operands queued behind it. Each continuation returns
-                # to the shared executor so every operator gets useful work.
-                candidates = scope.order_by("pk")
-                if cursor is not None:
-                    candidates = candidates.filter(pk__gt=cursor)
-                    current = current.filter(pk__gt=cursor)
-                ids = list(candidates.values_list("pk", flat=True)[:window])
-                if not ids:
-                    return True
-                current = current.filter(pk__lte=ids[-1])
+                cpu_started = time.thread_time()
             iterator = current.iterator(chunk_size=1)
             try:
                 for row in iterator:
@@ -194,20 +250,25 @@ def prefetch_sql(rows, stop_event, ready, *, scope=None):
                             ready.set()
                             break
                         except Full:
-                            pass
+                            buffered = True
                     if cancelled():
                         return
             finally:
                 iterator.close()
             if scope is not None:
-                cursor = ids[-1]
-                if len(ids) < window:
-                    return True
                 # Adapt by measured work, not field names. Cheap predicates
                 # cover larger windows; costly JSON keeps short slices. Bound
-                # both growth and materialization while aiming for 100ms slices.
+                # growth and setup overhead while aiming for 100ms slices.
                 elapsed = max(time.monotonic() - started, 0.001)
-                window = max(PAGE_SIZE, min(PAGE_SIZE * PAGE_SIZE, window * 4, int(window * 0.1 / elapsed)))
+                with input_lock:
+                    window = max(minimum_window, min(PAGE_SIZE * PAGE_SIZE, size * 4, int(size * 0.1 / elapsed)))
+                # Start every operand with one reader. Extra readers help a
+                # disk-bound scan, but make Python-backed SQL predicates fight
+                # over the GIL and delay selective operands. Grow only after
+                # observing substantial waits in actual work for this source.
+                if elapsed >= 0.05 and time.thread_time() - cpu_started < elapsed / 2 and not buffered:
+                    with state_lock:
+                        parallelism = min(workers, parallelism + 1)
                 return False
             return True
         except DatabaseError:
@@ -216,7 +277,8 @@ def prefetch_sql(rows, stop_event, ready, *, scope=None):
             if not cancelled():
                 raise
         finally:
-            drivers.clear()
+            with state_lock:
+                drivers.pop(id(driver), None)
             if read_only is not None and connection.connection is not None:
                 # ArchiveBox pools physical SQLite connections across threads.
                 # Return the original state so a later request neither inherits
@@ -226,21 +288,35 @@ def prefetch_sql(rows, stop_event, ready, *, scope=None):
             connection.close()
 
     def completed(done):
-        nonlocal future
-        if not cancelled() and not done.cancelled() and done.exception() is None and done.result() is False:
-            future = SQL_READERS.submit(context.run, produce)
-            future.add_done_callback(completed)
-        else:
-            terminal.append(done)
-            finished.set()
+        with state_lock:
+            pending.remove(done)
+            if not done.cancelled():
+                if error := done.exception():
+                    errors.append(error)
+                    stopped.set()
+                elif not cancelled() and done.result() is False:
+                    # Return each continuation to the shared queue so other
+                    # searches/operators can run between bounded input slices.
+                    limit = min(parallelism, concurrency() if concurrency else workers)
+                    while len(pending) < limit:
+                        future = SQL_READERS.submit(context.copy().run, produce)
+                        pending.add(future)
+                        future.add_done_callback(completed)
+            if not pending:
+                finished.set()
         ready.set()
 
-    future = SQL_READERS.submit(context.run, produce)
-    future.add_done_callback(completed)
+    with state_lock:
+        pending.add(SQL_READERS.submit(context.copy().run, produce))
+        for future in tuple(pending):
+            future.add_done_callback(completed)
 
     def read():
-        if cancelled():
-            return None
+        with state_lock:
+            if errors:
+                raise errors[0]
+            if cancelled():
+                return None
         batch = []
         while len(batch) < PAGE_SIZE:
             try:
@@ -250,9 +326,10 @@ def prefetch_sql(rows, stop_event, ready, *, scope=None):
         if batch:
             return batch
         if finished.is_set():
-            terminal[0].result()
             # Completion can race the empty read above. Check once more after
             # joining the producer so its last row is never mistaken for EOF.
+            if errors:
+                raise errors[0]
             try:
                 return [pages.get_nowait()]
             except Empty:
@@ -263,11 +340,13 @@ def prefetch_sql(rows, stop_event, ready, *, scope=None):
         yield read
     finally:
         stopped.set()
-        future.cancel()
+        with state_lock:
+            futures, active = tuple(pending), tuple(drivers.values())
+        for future in futures:
+            future.cancel()
         # psycopg supports cancelling a running query from another thread.
         # SQLite uses the progress handler above on its owning connection.
-        if active := next(iter(drivers), None):
-            driver, error_type = active
+        for driver, error_type in active:
             if cancel := getattr(driver, "cancel", None):
                 try:
                     cancel()
@@ -959,7 +1038,7 @@ class SnapshotSearch:
                 remaining = qs.exclude(pk__in=head) if head else qs
                 if self.streaming and not connections[qs.db].in_atomic_block:
                     costs = [sql_predicate_cost(part) for part in self.sql.values()]
-                    if sum(cost[:2] > (0, 0) for cost in costs) > 1 and any(cost[0] for cost in costs):
+                    if any(cost[0] for cost in costs):
                         # Necessary cheap restrictions apply to every source.
                         # Each remaining operator owns its reader; nested OR
                         # and AND share the same bounded scheduling and proofs.
@@ -1052,11 +1131,16 @@ class SnapshotSearch:
                 candidate_scope = self.scope
                 necessary = self.complete_sql_predicate
                 if isinstance(necessary, Q) and sql_predicate_cost(necessary)[0]:
-                    # Resolve required SQL membership before independent JSON
-                    # evidence scans. The semijoin lets the database build that
-                    # candidate set once instead of interleaving two broad JSON
-                    # predicates for every snapshot, especially under NOT.
-                    candidate_scope = candidate_scope.filter(pk__in=self.witnesses(necessary))
+                    # Offer required membership as an input restriction. The
+                    # reader can prepare a small shared set once, but must not
+                    # repeat a broad JSON query merely to discover each range.
+                    witnesses = self.witnesses(necessary)
+                    candidate_scope = candidate_scope.filter(
+                        _CandidateRowPredicate(
+                            Q(pk__in=witnesses),
+                            Q(Exists(witnesses.filter(pk=OuterRef("pk")))),
+                        ),
+                    )
                 if isinstance(metadata_certain, Q):
                     head = self.scope.order_by().values("pk")[:PAGE_SIZE]
                     candidates = self.scope.filter(pk__in=head).order_by()
@@ -1068,16 +1152,29 @@ class SnapshotSearch:
                 # uncommitted rows. Otherwise SQL scans and index reads are
                 # independent producers, with the same scope and proof bounds.
                 if self.streaming and not connections[self.scope.db].in_atomic_block:
-                    remaining = candidate_scope.order_by()
+                    remaining = self.scope.order_by()
                     if isinstance(metadata_possible, Q):
                         remaining = remaining.filter(metadata_possible)
+                        candidate_scope = candidate_scope.filter(metadata_possible)
+                    # Input discovery needs only necessary restrictions. The
+                    # exact row query below rejects already-proved metadata;
+                    # repeating that rejection while locating windows doubles
+                    # every metadata comparison across a sparse collection.
+                    window_scope = candidate_scope
                     if isinstance(metadata_certain, Q):
-                        rows = remaining.filter(metadata_certain).values_list("pk", flat=True)
-                        sql_readers.append((stack.enter_context(prefetch_sql(rows, self.stop_event, sql_ready)), "sql"))
+                        # A sufficient cheap proof already satisfies the whole
+                        # expression. Requiring the expensive upper bound again
+                        # would serialize ready matches behind redundant JSON.
+                        rows = self.scope.filter(metadata_certain).order_by().values_list("pk", flat=True)
+                        activity = "json" if sql_predicate_cost(rows.query)[0] else "sql"
+                        sql_readers.append((stack.enter_context(prefetch_sql(rows, self.stop_event, sql_ready)), activity))
                         remaining = remaining.exclude(metadata_certain)
                     rows = remaining.filter(certain).values_list("pk", flat=True)
                     activity = "json" if sql_predicate_cost(rows.query)[0] else "sql"
-                    sql_readers.append((stack.enter_context(prefetch_sql(rows, self.stop_event, sql_ready)), activity))
+                    # Page a cheap input scope while retaining every original
+                    # restriction in rows. Repeating an expensive semijoin to
+                    # locate each input window would multiply its full scan.
+                    sql_readers.append((stack.enter_context(prefetch_sql(rows, self.stop_event, sql_ready, scope=window_scope)), activity))
             elif isinstance(quick, Q):
                 for pk in self.sql_rows(self.indexed_witnesses(quick)):
                     confirmed.add(pk.hex)
@@ -1306,13 +1403,22 @@ class SnapshotSearch:
             return Q(*unknown, _connector=Q.OR if decisive else Q.AND) if unknown else not decisive
 
         readers = {}
+
+        def concurrency():
+            # Independent operands already overlap their work. Let a selective
+            # one finish and narrow the Boolean expression before giving broad
+            # scans extra readers; the last operand can then use the free slots.
+            return 1 if len(readers) > 1 else SQL_READERS._max_workers
+
         for node in sorted(predicates, key=costs.get):
             rows = scope.filter(predicates[node]).order_by().values_list("pk", flat=True)
-            # A cursor can run uninterrupted when every operand has a worker.
-            # Slice only when sources outnumber shared workers; otherwise
-            # window setup would add work without preventing starvation.
-            window_scope = scope if len(predicates) > SQL_READERS._max_workers else None
-            readers[node] = readers_stack.enter_context(prefetch_sql(rows, self.stop_event, ready, scope=window_scope))
+            # Costly predicates share input windows across readers, including
+            # when they are the only operand left. Cheap scans keep one cursor
+            # unless slicing is necessary to let queued operands make progress.
+            window_scope = scope if costs[node][0] or len(predicates) > SQL_READERS._max_workers else None
+            readers[node] = readers_stack.enter_context(
+                prefetch_sql(rows, self.stop_event, ready, scope=window_scope, concurrency=concurrency),
+            )
         emitted = set()
         while readers and self.active():
             ready.clear()
