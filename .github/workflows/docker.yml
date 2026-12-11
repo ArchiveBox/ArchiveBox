@@ -709,11 +709,11 @@ jobs:
         shell: bash
         run: |
           set -Eeuo pipefail
-          LOCAL_IMAGE_ID="$("$DOCKER_BINARY" image inspect '${{ matrix.local_tag }}' --format '{{.Id}}')"
+          "$DOCKER_BINARY" image inspect '${{ matrix.local_tag }}' --format '{{json .}}' > "$RUNNER_TEMP/archivebox-image-inspect.json"
           "$UV_BINARY" run --no-cache --no-project python - \
             '${{ runner.temp }}/archivebox-image.tar' \
             '${{ steps.docker_build_pr.outputs.digest }}' \
-            "$LOCAL_IMAGE_ID" \
+            "$RUNNER_TEMP/archivebox-image-inspect.json" \
             "$((1100 * 1024 * 1024))" <<'PY'
           from hashlib import sha256
           import json
@@ -721,13 +721,20 @@ jobs:
           import sys
           import tarfile
 
-          archive_path, pushed_digest, local_image_id, limit_text = sys.argv[1:]
+          archive_path, build_digest, local_inspect_path, limit_text = sys.argv[1:]
           limit = int(limit_text)
           metadata = json.loads(os.environ["BUILD_METADATA"])
-          if metadata["containerimage.digest"] != pushed_digest:
-              raise SystemExit("Build push transaction digest does not match the action output")
-          if not pushed_digest.startswith("sha256:") or len(pushed_digest) != 71:
-              raise SystemExit(f"Invalid pushed digest: {pushed_digest}")
+          if metadata["containerimage.digest"] != build_digest:
+              raise SystemExit("Build export digest does not match the action output")
+          if not build_digest.startswith("sha256:") or len(build_digest) != 71:
+              raise SystemExit(f"Invalid build digest: {build_digest}")
+
+          with open(local_inspect_path) as inspect:
+              local_image = json.load(inspect)
+          # The local loader can expose the config ID, the OCI manifest ID,
+          # or the config annotation on a converted Docker manifest.
+          annotations = (local_image.get("Descriptor") or {}).get("annotations") or {}
+          local_config_digest = annotations.get("config.digest") or local_image["Id"]
 
           with tarfile.open(archive_path) as archive:
               def read_blob(descriptor):
@@ -760,18 +767,18 @@ jobs:
                   elif "image.manifest" in media_type:
                       config_type = document["config"]["mediaType"]
                       if "image.config" in config_type or "container.image" in config_type:
-                          manifests.append(document)
+                          manifests.append((descriptor["digest"], document))
 
               for root in index["manifests"]:
                   collect(root)
               if len(manifests) != 1:
                   raise SystemExit(f"Expected one runnable image manifest, found {len(manifests)}")
 
-              manifest = manifests[0]
+              manifest_digest, manifest = manifests[0]
+              if manifest_digest != build_digest:
+                  raise SystemExit("OCI manifest digest does not match the build export")
               config_digest = manifest["config"]["digest"]
-              if metadata["containerimage.config.digest"] != config_digest:
-                  raise SystemExit("OCI config digest does not match the pushed build result")
-              if local_image_id != config_digest:
+              if local_config_digest != config_digest and local_image["Id"] != manifest_digest:
                   raise SystemExit("Locally tested image does not match the OCI build result")
               descriptors = [manifest["config"], *manifest["layers"]]
               for descriptor in descriptors:
@@ -779,11 +786,11 @@ jobs:
               total = sum(descriptor["size"] for descriptor in descriptors)
 
           print(
-              f"{pushed_digest} compressed_size={total // 1024 // 1024} MiB "
+              f"{build_digest} compressed_size={total // 1024 // 1024} MiB "
               f"limit={limit // 1024 // 1024} MiB",
           )
           if total > limit:
-              raise SystemExit(f"{pushed_digest} is over the compressed size limit")
+              raise SystemExit(f"{build_digest} is over the compressed size limit")
           PY
 
       - name: Export digest
