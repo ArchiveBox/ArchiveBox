@@ -543,6 +543,11 @@ def test_independent_sql_conjuncts_preserve_membership_and_order(crawl):
         ("meta:orbit AND (filetype:pdf OR filetype:epub)", {both.pk}),
         ("meta:orbit AND plugins:wget", {both.pk}),
         ("~meta:orbit AND plugins:wget", {file_only.pk}),
+        ("meta:orbit AND filetype:pdf AND plugins:wget", {both.pk}),
+        ("(meta:orbit AND filetype:pdf) OR (~meta:orbit AND plugins:wget)", {both.pk, file_only.pk}),
+        ("(meta:orbit OR meta:absentlexeme) AND ~(filetype:epub OR plugins:pdf)", {configured.pk, both.pk}),
+        ("~(meta:orbit OR meta:absentlexeme) AND filetype:pdf", {file_only.pk}),
+        ("(meta:orbit AND filetype:epub) OR (meta:absentlexeme AND plugins:wget)", set()),
     ):
         search = SnapshotSearch(scope.order_by(), query, streaming=True)
         result = list(search.stream())
@@ -551,6 +556,32 @@ def test_independent_sql_conjuncts_preserve_membership_and_order(crawl):
         assert list(SnapshotSearch(scope.order_by("url"), query, streaming=True).stream()) == list(
             scope.filter(pk__in=expected).order_by("url").values_list("pk", flat=True),
         )
+
+
+@pytest.mark.django_db(transaction=True)
+def test_sql_boolean_stream_continues_beyond_input_and_result_windows(crawl):
+    ids, expected = [], set()
+    for index in range(193):
+        word = "orbit" if index % 3 else "plasma"
+        extension = "pdf" if index % 5 else "epub"
+        plugin = "wget" if index % 2 else "curl"
+        snapshot = Snapshot.objects.create(crawl=crawl, url=f"https://research.example/papers/{index}", config={"nested": [word]})
+        ArchiveResult.objects.create(snapshot=snapshot, plugin=plugin, status="succeeded", output_files={f"paper.{extension}": {"size": 1}})
+        ids.append(snapshot.pk)
+        if (word == "orbit" and extension == "pdf") or (word == "plasma" and plugin == "wget"):
+            expected.add(snapshot.pk)
+    # More than one output window prevents a small completed source from
+    # masking EOF/continuation races. OR overlap must still emit each ID once.
+    assert len(expected) > 64
+    scope = Snapshot.objects.filter(pk__in=ids).order_by()
+    query = "(meta:orbit AND filetype:pdf) OR (meta:plasma AND plugins:wget)"
+    search = SnapshotSearch(scope, query, streaming=True)
+    result = list(search.stream())
+    assert len(result) == len(expected) and set(result) == expected
+    assert not search.partial
+    assert list(SnapshotSearch(scope.order_by("url"), query, streaming=True).stream()) == list(
+        scope.filter(pk__in=expected).order_by("url").values_list("pk", flat=True),
+    )
 
 
 @pytest.mark.django_db(transaction=True)

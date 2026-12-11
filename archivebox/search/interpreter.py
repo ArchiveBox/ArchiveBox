@@ -21,6 +21,9 @@ from subprocess import SubprocessError
 from django.db import DatabaseError, connections
 from django.core.exceptions import FieldDoesNotExist, ValidationError
 from django.db.models import Case, Exists, OuterRef, Q, QuerySet, Value, When
+from django.db.models.lookups import In
+from django.db.models.sql import Query
+from django.db.models.sql.where import WhereNode
 
 from archivebox.config.common import get_config
 from archivebox.config.constants import CONSTANTS
@@ -28,6 +31,7 @@ from archivebox.plugins.discovery import get_plugin_app, get_plugin_catalog
 from archivebox.search.backends import get_backend, normalize_search_backend_name, search_backend_command_env
 from archivebox.search.language import (
     OPERATORS,
+    Expr,
     Term,
     _CandidateRowPredicate,
     has_uppercase,
@@ -101,16 +105,48 @@ def prefetch_pages(pages, ready):
 
 
 @contextmanager
-def prefetch_sql(rows, stop_event, ready):
+def prefetch_sql(rows, stop_event, ready, *, scope=None):
     """Read SQL on its owning thread with bounded buffering and cancellation."""
     stopped = threading.Event()
     pages = Queue(maxsize=2 * PAGE_SIZE)
     drivers = []
+    cursor = None
+    window = PAGE_SIZE
+    finished = threading.Event()
+    terminal = []
+    context = copy_context()
+    prepared = False
+
+    def materialize(expression):
+        # IN subqueries normally run once per SQL statement. Windowing must not
+        # repeat a shared relation scan for every window. Keep only genuinely
+        # small, independent results; large sets and correlated queries retain
+        # their database plan instead of growing Python memory or bind lists.
+        if isinstance(expression, In) and isinstance(expression.rhs, Query) and not expression.rhs.get_external_cols():
+            query = expression.rhs
+            fields = (*query.values_select, *query.annotation_select)
+            if len(fields) == 1:
+                probe = QuerySet(model=query.model, query=query.clone(), using=rows.db).values_list(*fields, flat=True)
+                values = list(probe[: PAGE_SIZE + 1])
+                if len(values) <= PAGE_SIZE:
+                    result = expression.copy()
+                    result.rhs = values
+                    return result
+        if isinstance(expression, WhereNode):
+            result = expression.clone()
+            result.children = [materialize(child) for child in expression.children]
+            return result
+        if not isinstance(expression, Query) and hasattr(expression, "get_source_expressions"):
+            result = expression.copy()
+            result.set_source_expressions([materialize(child) for child in expression.get_source_expressions()])
+            return result
+        return expression
 
     def cancelled():
         return stopped.is_set() or (stop_event is not None and stop_event.is_set())
 
     def produce():
+        nonlocal cursor, window, rows, prepared
         connection = connections[rows.db]
         read_only = None
         try:
@@ -126,7 +162,30 @@ def prefetch_sql(rows, stop_event, ready):
                 connection.connection.set_progress_handler(lambda: int(cancelled()), 5000)
             # A sparse scan can take seconds to fill a batch. Buffer rows as
             # they arrive; the consumer assembles only what is already ready.
-            iterator = rows.iterator(chunk_size=1)
+            current = rows
+            if scope is not None:
+                if not prepared:
+                    rows = rows.all()
+                    rows.query.where = materialize(rows.query.where)
+                    prepared = True
+                    current = rows
+                # One-time relation setup is not per-row work. Including it
+                # would shrink subsequent windows to a handful of IDs and
+                # spend most of the search rebuilding equivalent SQL.
+                started = time.monotonic()
+                # Page the input, not the matching output: a rare predicate
+                # otherwise holds a reader for an entire collection scan and
+                # starves operands queued behind it. Each continuation returns
+                # to the shared executor so every operator gets useful work.
+                candidates = scope.order_by("pk")
+                if cursor is not None:
+                    candidates = candidates.filter(pk__gt=cursor)
+                    current = current.filter(pk__gt=cursor)
+                ids = list(candidates.values_list("pk", flat=True)[:window])
+                if not ids:
+                    return True
+                current = current.filter(pk__lte=ids[-1])
+            iterator = current.iterator(chunk_size=1)
             try:
                 for row in iterator:
                     while not cancelled():
@@ -140,6 +199,17 @@ def prefetch_sql(rows, stop_event, ready):
                         return
             finally:
                 iterator.close()
+            if scope is not None:
+                cursor = ids[-1]
+                if len(ids) < window:
+                    return True
+                # Adapt by measured work, not field names. Cheap predicates
+                # cover larger windows; costly JSON keeps short slices. Bound
+                # both growth and materialization while aiming for 100ms slices.
+                elapsed = max(time.monotonic() - started, 0.001)
+                window = max(PAGE_SIZE, min(PAGE_SIZE * PAGE_SIZE, window * 4, int(window * 0.1 / elapsed)))
+                return False
+            return True
         except DatabaseError:
             # Disconnecting intentionally interrupts SQL. Preserve real query
             # errors while active without reporting cancellation as a failure.
@@ -155,8 +225,18 @@ def prefetch_sql(rows, stop_event, ready):
                 connection.connection.execute(f"PRAGMA query_only={read_only}")
             connection.close()
 
-    future = SQL_READERS.submit(copy_context().run, produce)
-    future.add_done_callback(lambda _: ready.set())
+    def completed(done):
+        nonlocal future
+        if not cancelled() and not done.cancelled() and done.exception() is None and done.result() is False:
+            future = SQL_READERS.submit(context.run, produce)
+            future.add_done_callback(completed)
+        else:
+            terminal.append(done)
+            finished.set()
+        ready.set()
+
+    future = SQL_READERS.submit(context.run, produce)
+    future.add_done_callback(completed)
 
     def read():
         if cancelled():
@@ -169,8 +249,8 @@ def prefetch_sql(rows, stop_event, ready):
                 break
         if batch:
             return batch
-        if future.done():
-            future.result()
+        if finished.is_set():
+            terminal[0].result()
             # Completion can race the empty read above. Check once more after
             # joining the producer so its last row is never mistaken for EOF.
             try:
@@ -877,20 +957,16 @@ class SnapshotSearch:
                 if head:
                     matches = matches.exclude(pk__in=head)
                 remaining = qs.exclude(pk__in=head) if head else qs
-                if self.streaming and not connections[qs.db].in_atomic_block and getattr(self.tree, "op", None) == "and":
-                    # Independent expensive conjuncts need not wait behind one
-                    # another's scans. In particular, an empty operand proves
-                    # the entire AND false and can cancel its unfinished peers.
-                    parts = [sql_bounds(child, self.sql, db=qs.db)[1] for child in self.tree.args]
-                    expensive = [part for part in parts if isinstance(part, Q) and sql_predicate_cost(part)[:2] > (0, 0)]
-                    if len(expensive) > 1 and any(sql_predicate_cost(part)[0] for part in expensive):
-                        # Each related-row operand runs once in its own reader.
-                        # Copying it into every reader's shared upper bound
-                        # would repeat the very work this intersection avoids.
+                if self.streaming and not connections[qs.db].in_atomic_block:
+                    costs = [sql_predicate_cost(part) for part in self.sql.values()]
+                    if sum(cost[:2] > (0, 0) for cost in costs) > 1 and any(cost[0] for cost in costs):
+                        # Necessary cheap restrictions apply to every source.
+                        # Each remaining operator owns its reader; nested OR
+                        # and AND share the same bounded scheduling and proofs.
                         _, possible = sql_bounds(self.tree, self.sql, db=qs.db, max_cost=(0, 0, math.inf))
                         if isinstance(possible, Q):
                             remaining = remaining.filter(possible)
-                        yield from self.intersect_sql(remaining, expensive, stack)
+                        yield from self.stream_sql(remaining, stack)
                         return
                 if sql_predicate_cost(self.complete_sql_predicate)[0]:
                     cheap, _ = sql_bounds(self.tree, self.sql, db=qs.db, max_cost=(0, math.inf, math.inf))
@@ -1171,52 +1247,109 @@ class SnapshotSearch:
             cursor = page[-1].pk
             offset += PAGE_SIZE
 
-    def intersect_sql(self, scope, predicates, stack):
-        """Publish complete AND proofs while independent SQL operands stream."""
+    def stream_sql(self, scope, stack):
+        """Compose exact SQL membership as independent Boolean operands arrive."""
         ready = threading.Event()
         started = time.monotonic()
         readers_stack = stack.enter_context(ExitStack())
-        readers = {}
-        predicates = sorted(predicates, key=sql_predicate_cost)
-        seen = [set() for _ in predicates]
+        predicates = {}
+
+        def collect(node):
+            predicate = sql_bounds(node, self.sql, db=scope.db)[1]
+            # Keep cheap SQL groups together. Expensive groups expose their
+            # operands without distributing AND over OR or duplicating work.
+            fields = {term.field for term in leaves(node)}
+            if getattr(node, "op", None) in {"and", "or"} and len(fields) > 1 and sql_predicate_cost(predicate)[:2] > (0, 0):
+                # The same operator can share its relation scans and SQL
+                # short-circuiting across values. Splitting every value into a
+                # reader repeats those scans, especially for negated groups.
+                groups, children = defaultdict(list), []
+                for child in node.args:
+                    fields = {term.field for term in leaves(child)}
+                    if len(fields) == 1:
+                        groups[next(iter(fields))].append(child)
+                    else:
+                        children.append(collect(child))
+                for parts in groups.values():
+                    children.append(collect(parts[0] if len(parts) == 1 else Expr(node.op, tuple(parts))))
+                return Expr(node.op, tuple(children))
+            predicates[node] = predicate
+            return node
+
+        tree = collect(self.tree)
+        costs = {node: sql_predicate_cost(predicate) for node, predicate in predicates.items()}
+        seen = {node: set() for node in predicates}
         complete = set()
-        for index, predicate in enumerate(predicates):
-            rows = scope.filter(predicate).order_by().values_list("pk", flat=True)
-            readers[index] = readers_stack.enter_context(prefetch_sql(rows, self.stop_event, ready))
+
+        def bounds(node, candidates=None):
+            if node in predicates:
+                if candidates is None:
+                    # None means the unfinished source can still match any ID.
+                    return seen[node] if node in complete else None
+                return candidates & seen[node]
+            parts = [bounds(child, candidates) for child in node.args]
+            if node.op == "or":
+                return None if any(part is None for part in parts) else set.union(*parts)
+            known = [part for part in parts if part is not None]
+            return set.intersection(*known) if known else None
+
+        def residual(node, pk):
+            if node in predicates:
+                if pk in seen[node]:
+                    return True
+                return False if node in complete else predicates[node]
+            decisive = node.op == "or"
+            parts = [residual(child, pk) for child in node.args]
+            if any(part is decisive for part in parts):
+                return decisive
+            unknown = [part for part in parts if not isinstance(part, bool)]
+            return Q(*unknown, _connector=Q.OR if decisive else Q.AND) if unknown else not decisive
+
+        readers = {}
+        for node in sorted(predicates, key=costs.get):
+            rows = scope.filter(predicates[node]).order_by().values_list("pk", flat=True)
+            # A cursor can run uninterrupted when every operand has a worker.
+            # Slice only when sources outnumber shared workers; otherwise
+            # window setup would add work without preventing starvation.
+            window_scope = scope if len(predicates) > SQL_READERS._max_workers else None
+            readers[node] = readers_stack.enter_context(prefetch_sql(rows, self.stop_event, ready, scope=window_scope))
         emitted = set()
         while readers and self.active():
             ready.clear()
             progressed = False
-            for index, reader in tuple(readers.items()):
+            for node, reader in tuple(readers.items()):
                 page = reader()
                 if page is None:
-                    del readers[index]
-                    complete.add(index)
-                    # Only a completed operand can reject unseen IDs. A slow
-                    # or empty queue is still unknown, never a negative proof.
-                    candidates = set.intersection(*(seen[i] for i in complete))
-                    if not candidates:
-                        return
-                    if len(candidates) <= PAGE_SIZE:
-                        # A completed selective operand bounds every remaining
-                        # match. Stop catalog scans and pipeline these known IDs
-                        # through point checks of only the unresolved operands.
+                    del readers[node]
+                    complete.add(node)
+                    candidates = bounds(tree)
+                    if candidates is not None and len(candidates) <= PAGE_SIZE:
+                        # Completed selective operands bound the whole Boolean
+                        # expression, including unions of sparse AND branches.
+                        # Cancel broad scans and group the remaining point checks
+                        # by unresolved proof; completed work is never repeated.
                         readers_stack.close()
-                        rows = scope.filter(pk__in=candidates).exclude(pk__in=emitted)
-                        rows = rows.filter(*(part for i, part in enumerate(predicates) if i not in complete))
-                        rows.query._archivebox_candidate_row = True
-                        yield from self.sql_rows(rows.order_by().values_list("pk", flat=True).iterator(chunk_size=1))
+                        groups = defaultdict(list)
+                        for pk in candidates - emitted:
+                            predicate = residual(tree, pk)
+                            if predicate is not False:
+                                groups[Q() if predicate is True else predicate].append(pk)
+                        for predicate, ids in groups.items():
+                            rows = scope.filter(pk__in=ids).filter(predicate)
+                            rows.query._archivebox_candidate_row = True
+                            activity = "json" if sql_predicate_cost(predicate)[0] else "sql"
+                            yield from self.sql_rows(rows.order_by().values_list("pk", flat=True).iterator(chunk_size=1), activity=activity)
                         return
                     progressed = True
                     continue
                 progressed |= bool(page)
-                seen[index].update(page)
-                for pk in page:
-                    if pk not in emitted and all(pk in matches for matches in seen):
-                        emitted.add(pk)
-                        yield pk
+                seen[node].update(page)
+                matches = bounds(tree, set(page)) - emitted
+                emitted.update(matches)
+                yield from matches
             if not progressed:
-                with self.phase("json", started=started):
+                activity = "json" if any(costs[node][0] for node in readers) else "sql"
+                with self.phase(activity, started=started):
                     ready.wait(0.1)
 
     def witnesses(self, predicate, *, indexed=False):
