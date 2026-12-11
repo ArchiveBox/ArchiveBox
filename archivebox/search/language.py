@@ -214,6 +214,8 @@ def parse(source):
 
 
 def leaves(node):
+    if isinstance(node, bool):
+        return
     if isinstance(node, Term):
         yield node
     else:
@@ -229,8 +231,30 @@ def simplify(node, values):
         return node
     args = [simplify(arg, values) for arg in node.args]
     if node.op == "not":
-        return not args[0] if isinstance(args[0], bool) else Expr("not", tuple(args))
+        child = args[0]
+        if isinstance(child, bool):
+            return not child
+        if isinstance(child, Expr):
+            if child.op == "not":
+                return child.args[0]
+            # Push NOT through groups without distributing AND over OR. This
+            # exposes contradictory operands while keeping tree size linear.
+            return simplify(Expr("or" if child.op == "and" else "and", tuple(Expr("not", (arg,)) for arg in child.args)), {})
+        return Expr("not", (child,))
     decisive = node.op == "or"
+    args = [part for arg in args for part in (arg.args if isinstance(arg, Expr) and arg.op == node.op else (arg,))]
+    # A sibling must be true in AND (false in OR) for another branch to matter.
+    # Substitute only these logical requirements, never an index omission.
+    facts = {}
+    for arg in args:
+        term = arg if isinstance(arg, Term) else arg.args[0] if isinstance(arg, Expr) and arg.op == "not" else None
+        if isinstance(term, Term):
+            value = not decisive if isinstance(arg, Term) else decisive
+            if term in facts and facts[term] != value:
+                return decisive
+            facts[term] = value
+    if facts:
+        args = [simplify(arg, facts) if isinstance(arg, Expr) and arg.op != "not" else arg for arg in args]
     if decisive in args:
         return decisive
     remaining = tuple(dict.fromkeys(a for a in args if not isinstance(a, bool)))
@@ -305,6 +329,9 @@ def sql_bounds(node, sql, text=None, *, db=None, max_cost=None):
     """Bound membership before file/index I/O. NOT reverses possible and certain."""
 
     def visit(node, negated=False):
+        if isinstance(node, bool):
+            value = node != negated
+            return value, value
         if isinstance(node, Term):
             if node in sql:
                 bounds = sql_predicate_bounds(sql[node], max_cost)
@@ -779,15 +806,21 @@ def sql_leaf(term, db, *, rules=None, stack=(), public=False):
         # Match its scalar config values and owner once, then test membership by
         # crawl ID while walking snapshots in the requested display order.
         crawl_fields = ("notes", "label", "created_by__username")
-        crawl_matches = reduce(or_, (substring(Cast(field, TextField()), v) for field in crawl_fields)) | Q(ConfigContains("config", v))
-        crawls = Crawl.objects.filter(crawl_matches).order_by()
-        # Whole scans share one crawl posting set. Point candidates already
-        # have keys, so probe only their crawl instead of rebuilding that set.
-        crawl_match = Q(
-            _CandidateRowPredicate(
-                Q(crawl_id__in=crawls.values("pk")),
-                Q(Exists(crawls.filter(pk=OuterRef("crawl_id")))),
-            ),
+        crawl_matches = (
+            reduce(or_, (substring(Cast(field, TextField()), v) for field in crawl_fields)),
+            Q(ConfigContains("config", v)),
         )
-        return base | Q(ConfigContains("config", v)) | crawl_match
+        result = base | Q(ConfigContains("config", v))
+        for predicate in crawl_matches:
+            # Keep independent OR proofs visible to the common cost planner.
+            # Hiding a scalar check and JSON traversal inside one IN subquery
+            # makes the whole relation expensive, including cheap NOT rejection.
+            crawls = Crawl.objects.filter(predicate).order_by()
+            result |= Q(
+                _CandidateRowPredicate(
+                    Q(crawl_id__in=crawls.values("pk")),
+                    Q(Exists(crawls.filter(pk=OuterRef("crawl_id")))),
+                ),
+            )
+        return result
     return None

@@ -104,7 +104,7 @@ def prefetch_pages(pages, ready):
 def prefetch_sql(rows, stop_event, ready):
     """Read SQL on its owning thread with bounded buffering and cancellation."""
     stopped = threading.Event()
-    pages = Queue(maxsize=2)
+    pages = Queue(maxsize=2 * PAGE_SIZE)
     drivers = []
 
     def cancelled():
@@ -124,12 +124,14 @@ def prefetch_sql(rows, stop_event, ready):
                 read_only = connection.connection.execute("PRAGMA query_only").fetchone()[0]
                 connection.connection.execute("PRAGMA query_only=ON")
                 connection.connection.set_progress_handler(lambda: int(cancelled()), 5000)
-            iterator = rows.iterator(chunk_size=PAGE_SIZE)
+            # A sparse scan can take seconds to fill a batch. Buffer rows as
+            # they arrive; the consumer assembles only what is already ready.
+            iterator = rows.iterator(chunk_size=1)
             try:
-                for page in batched(iterator, PAGE_SIZE):
+                for row in iterator:
                     while not cancelled():
                         try:
-                            pages.put(page, timeout=0.1)
+                            pages.put(row, timeout=0.1)
                             ready.set()
                             break
                         except Full:
@@ -159,13 +161,23 @@ def prefetch_sql(rows, stop_event, ready):
     def read():
         if cancelled():
             return None
-        try:
-            return pages.get_nowait()
-        except Empty:
-            if future.done():
-                future.result()
+        batch = []
+        while len(batch) < PAGE_SIZE:
+            try:
+                batch.append(pages.get_nowait())
+            except Empty:
+                break
+        if batch:
+            return batch
+        if future.done():
+            future.result()
+            # Completion can race the empty read above. Check once more after
+            # joining the producer so its last row is never mistaken for EOF.
+            try:
+                return [pages.get_nowait()]
+            except Empty:
                 return None
-            return ()
+        return ()
 
     try:
         yield read
@@ -216,6 +228,8 @@ def indexed_predicate(model, predicate):
 
 
 def positive_terms(node, negated=False):
+    if isinstance(node, bool):
+        return
     if isinstance(node, Term):
         if not negated:
             yield node
@@ -335,6 +349,13 @@ class SnapshotSearch:
         self.sonic_started = None
         self.fallback_candidates = SONIC_FALLBACK_CANDIDATES
         self.deadline = math.inf
+        # Validate all supplied operators before eliminating dead branches.
+        # Contradictions and tautologies need no provider coverage or scans.
+        self.tree = simplify(self.tree, {})
+        self.terms = tuple(dict.fromkeys(leaves(self.tree)))
+        for predicates in (self.sql, self.evidence, self.indexed_evidence, self.url_hints):
+            for term in predicates.keys() - set(self.terms):
+                del predicates[term]
 
     def phase(self, name, provider="", **timing):
         return self.progress.phase(name, provider, **timing) if self.progress else nullcontext()
@@ -435,6 +456,8 @@ class SnapshotSearch:
         return complete
 
     def sql_queryset(self, *, ranked=False):
+        if isinstance(self.tree, bool):
+            return self.scope if self.tree else self.scope.none()
         # An unordered metadata search can publish URL and title matches
         # before inspecting every config value. A column sort must page the
         # entire predicate, including negation and Boolean combinations.
@@ -853,6 +876,7 @@ class SnapshotSearch:
                             yield pk
                 if head:
                     matches = matches.exclude(pk__in=head)
+                remaining = qs.exclude(pk__in=head) if head else qs
                 if sql_predicate_cost(self.complete_sql_predicate)[0]:
                     cheap, _ = sql_bounds(self.tree, self.sql, db=qs.db, max_cost=(0, math.inf, math.inf))
                     if isinstance(cheap, Q):
@@ -862,6 +886,19 @@ class SnapshotSearch:
                                 return
                             yield pk
                         matches = matches.exclude(cheap)
+                        remaining = remaining.exclude(cheap)
+                if self.streaming and not connections[qs.db].in_atomic_block and getattr(self.tree, "op", None) == "and":
+                    # Independent expensive conjuncts need not wait behind one
+                    # another's scans. In particular, an empty operand proves
+                    # the entire AND false and can cancel its unfinished peers.
+                    parts = [sql_bounds(child, self.sql, db=qs.db)[1] for child in self.tree.args]
+                    expensive = [part for part in parts if isinstance(part, Q) and sql_predicate_cost(part)[0]]
+                    if len(expensive) > 1:
+                        _, possible = sql_bounds(self.tree, self.sql, db=qs.db, max_cost=(0, math.inf, math.inf))
+                        if isinstance(possible, Q):
+                            remaining = remaining.filter(possible)
+                        yield from self.intersect_sql(remaining, expensive, stack)
+                        return
             # On a sparse predicate, fetching a batch delays its first match
             # until SQLite finds the last one (or exhausts the collection).
             if not self.active():
@@ -996,10 +1033,17 @@ class SnapshotSearch:
             # verification, before the exhaustive catalog passes below.
             if remaining := [pk for pk in self.hinted_ids if pk.hex not in confirmed]:
                 for batch in batched(remaining, PAGE_SIZE):
-                    candidates = qs.filter(pk__in=batch).order_by()
-                    candidates.query._archivebox_candidate_row = True
-                    rows = {snap.pk: snap for snap in self.sql_rows(candidates)}
-                    for pk in self.page([rows[pk] for pk in batch if pk in rows], flags):
+                    if words and set(words) == self.exhausted_words:
+                        # Reuse accumulated facts to check only unresolved SQL
+                        # proofs. Annotating the original tree would rescan JSON
+                        # for operands already established by native postings.
+                        hits = self.confirm_postings([pk.hex for pk in batch])
+                    else:
+                        candidates = qs.filter(pk__in=batch).order_by()
+                        candidates.query._archivebox_candidate_row = True
+                        rows = {snap.pk: snap for snap in self.sql_rows(candidates)}
+                        hits = self.page([rows[pk] for pk in batch if pk in rows], flags)
+                    for pk in hits:
                         if pk.hex not in confirmed:
                             indexed.add(pk)
                             confirmed.add(pk.hex)
@@ -1124,6 +1168,54 @@ class SnapshotSearch:
                 self.link_cache.clear()
             cursor = page[-1].pk
             offset += PAGE_SIZE
+
+    def intersect_sql(self, scope, predicates, stack):
+        """Publish complete AND proofs while independent SQL operands stream."""
+        ready = threading.Event()
+        started = time.monotonic()
+        readers_stack = stack.enter_context(ExitStack())
+        readers = {}
+        predicates = sorted(predicates, key=sql_predicate_cost)
+        seen = [set() for _ in predicates]
+        complete = set()
+        for index, predicate in enumerate(predicates):
+            rows = scope.filter(predicate).order_by().values_list("pk", flat=True)
+            readers[index] = readers_stack.enter_context(prefetch_sql(rows, self.stop_event, ready))
+        emitted = set()
+        while readers and self.active():
+            ready.clear()
+            progressed = False
+            for index, reader in tuple(readers.items()):
+                page = reader()
+                if page is None:
+                    del readers[index]
+                    complete.add(index)
+                    # Only a completed operand can reject unseen IDs. A slow
+                    # or empty queue is still unknown, never a negative proof.
+                    candidates = set.intersection(*(seen[i] for i in complete))
+                    if not candidates:
+                        return
+                    if len(candidates) <= PAGE_SIZE:
+                        # A completed selective operand bounds every remaining
+                        # match. Stop catalog scans and pipeline these known IDs
+                        # through point checks of only the unresolved operands.
+                        readers_stack.close()
+                        rows = scope.filter(pk__in=candidates).exclude(pk__in=emitted)
+                        rows = rows.filter(*(part for i, part in enumerate(predicates) if i not in complete))
+                        rows.query._archivebox_candidate_row = True
+                        yield from self.sql_rows(rows.order_by().values_list("pk", flat=True).iterator(chunk_size=1))
+                        return
+                    progressed = True
+                    continue
+                progressed |= bool(page)
+                seen[index].update(page)
+                for pk in page:
+                    if pk not in emitted and all(pk in matches for matches in seen):
+                        emitted.add(pk)
+                        yield pk
+            if not progressed:
+                with self.phase("json", started=started):
+                    ready.wait(0.1)
 
     def witnesses(self, predicate, *, indexed=False):
         # No sort is requested in this lane. Let the DB walk its chosen index
@@ -1360,7 +1452,7 @@ class SnapshotSearch:
             if close := getattr(postings, "close", None):
                 close()
 
-    def confirm_postings(self, ids, word):
+    def confirm_postings(self, ids, word=None):
         # A confirmed posting makes its word true in the whole expression.
         # Simplifying first avoids touching tags, output JSON, or the disk to
         # prove branches that can no longer affect this candidate's membership.
@@ -1370,7 +1462,7 @@ class SnapshotSearch:
             groups[known].append(pk)
         plans = []
         for known, group in groups.items():
-            expr = simplify(self.tree, dict.fromkeys((*known, word), True))
+            expr = simplify(self.tree, dict.fromkeys((*known, word) if word is not None else known, True))
             if isinstance(expr, bool):
                 certain, possible = expr, expr
             else:
@@ -1378,7 +1470,7 @@ class SnapshotSearch:
                 # resolve them. Verify this bounded candidate set now instead
                 # of waiting for a broad posting list to finish. Otherwise keep
                 # expensive proofs deferred while independent index facts arrive.
-                cost = None if all(term in self.sql for term in leaves(expr)) else (0, math.inf, math.inf)
+                cost = None if all(term in self.sql or term in self.exhausted_words for term in leaves(expr)) else (0, math.inf, math.inf)
                 certain, possible = sql_bounds(expr, self.sql, self.evidence, max_cost=cost)
             if possible is not False:
                 cost = max(sql_predicate_cost(certain), sql_predicate_cost(possible))
@@ -1405,7 +1497,8 @@ class SnapshotSearch:
                 proven = Value(certain)
             for pk, hit in self.sql_rows(rows.values_list("pk", proven)):
                 self.hinted_ids[pk] = None
-                self.word_hits[word].add(pk.hex)
+                if word is not None:
+                    self.word_hits[word].add(pk.hex)
                 if hit:
                     matches[pk.hex] = pk
             yield from (matches[pk] for pk in group if pk in matches)
@@ -1438,7 +1531,10 @@ class SnapshotSearch:
         # different rows. Only ask about predicates that could affect each row.
         groups = defaultdict(dict)
         for pk, expr in pending.items():
-            required = tuple(dict.fromkeys(t for t in leaves(expr) if t.field in {"word", "literal"}))
+            # An exhausted native stream already supplied every available
+            # positive for this operand. Re-running its candidate command
+            # cannot add evidence; absence still remains unknown, never false.
+            required = tuple(dict.fromkeys(t for t in leaves(expr) if t.field in {"word", "literal"} and t not in self.exhausted_words))
             if required:
                 groups[required][pk] = rows[pk]
         ranked = []

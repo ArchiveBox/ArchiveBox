@@ -464,6 +464,93 @@ def test_json_expression_costs_compose_across_fields(crawl):
     assert upper is True
 
 
+def test_boolean_contradictions_finish_without_index_coverage(crawl):
+    snapshot = Snapshot.objects.create(crawl=crawl, url="https://research.example/boolean", title="Unindexed snapshot")
+    scope = Snapshot.objects.filter(pk=snapshot.pk)
+    for query in ("orbit AND ~orbit", "orbit AND ~(orbit OR rocket)", "(orbit OR rocket) AND ~(rocket OR orbit)"):
+        search = SnapshotSearch(scope, query, streaming=True)
+        assert list(search.stream()) == []
+        # A contradiction is exhaustively false even when this snapshot has
+        # never been indexed. Missing coverage must not trigger more I/O.
+        assert search.partial is False
+        assert not search.exhausted_words
+    for query in ("orbit OR ~orbit", "~(orbit AND ~orbit)"):
+        search = SnapshotSearch(scope, query, streaming=True)
+        assert list(search.stream()) == [snapshot.pk]
+        assert search.partial is False
+    absorbed = SnapshotSearch(scope, "title:Unindexed OR (title:Unindexed AND absentlexeme)", streaming=True)
+    assert absorbed.sql_queryset() is not None
+    assert list(absorbed.stream()) == [snapshot.pk]
+    assert not absorbed.partial
+
+
+def test_boolean_reduction_preserves_nested_sql_membership(crawl):
+    from itertools import product
+
+    states = {}
+    for index, bits in enumerate(product((False, True), repeat=3)):
+        row = Snapshot.objects.create(
+            crawl=crawl,
+            url=f"https://research.example/boolean/{index}",
+            title=" ".join(word for word, present in zip(("orbit", "rocket", "plasma"), bits) if present),
+        )
+        states[row.pk] = bits
+    scope = Snapshot.objects.filter(pk__in=states).order_by()
+    for query, expected in (
+        ("title:orbit AND (~title:orbit OR title:rocket)", lambda a, b, c: a and b),
+        ("title:orbit OR (~title:orbit AND title:rocket)", lambda a, b, c: a or b),
+        ("~(title:orbit AND title:rocket) AND title:plasma", lambda a, b, c: not (a and b) and c),
+        ("~(~title:orbit OR (title:rocket AND ~title:plasma))", lambda a, b, c: a and not (b and not c)),
+        ("(title:orbit OR title:rocket) AND ~(title:rocket OR title:orbit)", lambda a, b, c: False),
+    ):
+        assert set(SnapshotSearch(scope, query, streaming=True).stream()) == {pk for pk, bits in states.items() if expected(*bits)}
+
+
+def test_related_metadata_proofs_remain_visible_to_cost_bounds(crawl):
+    from django.db.models import Q
+
+    from archivebox.search.language import sql_bounds
+
+    crawl.label = "orbit"
+    crawl.save(update_fields=["label"])
+    snapshot = Snapshot.objects.create(crawl=crawl, url="https://research.example/related-metadata")
+    scope = Snapshot.objects.filter(pk=snapshot.pk)
+    search = SnapshotSearch(scope, "meta:orbit", streaming=True)
+    lower, _ = sql_bounds(search.tree, search.sql, max_cost=(0, float("inf"), float("inf")))
+    assert isinstance(lower, Q)
+    assert list(scope.filter(lower)) == [snapshot]
+    negative = SnapshotSearch(scope, "filetype:epub AND ~meta:orbit", streaming=True)
+    _, upper = sql_bounds(negative.tree, negative.sql, max_cost=(0, float("inf"), float("inf")))
+    assert isinstance(upper, Q)
+    # The related scalar value is sufficient to reject this row, without
+    # touching either its config JSON or its archive-result JSON.
+    assert not scope.filter(upper).exists()
+
+
+@pytest.mark.django_db(transaction=True)
+def test_independent_sql_conjuncts_preserve_membership_and_order(crawl):
+    configured = Snapshot.objects.create(crawl=crawl, url="https://research.example/config", config={"nested": ["orbit"]})
+    both = Snapshot.objects.create(crawl=crawl, url="https://research.example/both", config={"nested": ["orbit"]})
+    file_only = Snapshot.objects.create(crawl=crawl, url="https://research.example/file-only")
+    for snapshot in (both, file_only):
+        ArchiveResult.objects.create(snapshot=snapshot, plugin="wget", output_files={"paper.pdf": {"size": 1}})
+    scope = Snapshot.objects.filter(pk__in=[configured.pk, both.pk, file_only.pk])
+    for query, expected in (
+        ("meta:orbit AND filetype:pdf", {both.pk}),
+        ("filetype:pdf AND meta:orbit", {both.pk}),
+        ("~meta:orbit AND filetype:pdf", {file_only.pk}),
+        ("meta:absentlexeme AND filetype:pdf", set()),
+        ("meta:orbit AND (filetype:pdf OR filetype:epub)", {both.pk}),
+    ):
+        search = SnapshotSearch(scope.order_by(), query, streaming=True)
+        result = list(search.stream())
+        assert len(result) == len(expected) and set(result) == expected
+        assert not search.partial
+        assert list(SnapshotSearch(scope.order_by("url"), query, streaming=True).stream()) == list(
+            scope.filter(pk__in=expected).order_by("url").values_list("pk", flat=True),
+        )
+
+
 @pytest.mark.django_db(transaction=True)
 def test_index_only_sonic_hit_and_unknown_negative(crawl, tmp_path):
     import shlex
@@ -532,6 +619,27 @@ def test_index_only_sonic_hit_and_unknown_negative(crawl, tmp_path):
                 assert len(observed) == len(expected_ids) and set(observed) == expected_ids
             missing.title = ""
             missing.save(update_fields=["title"])
+
+            import sys
+
+            commands = []
+            observing = True
+
+            def observe_command(event, args):
+                if observing and event == "subprocess.Popen":
+                    commands.append(args[1])
+
+            sys.addaudithook(observe_command)
+            try:
+                sparse = SnapshotSearch(scope.order_by(), "interstellar AND absentlexeme", config=config, streaming=True)
+                assert list(sparse.stream()) == []
+                assert sparse.partial
+            finally:
+                observing = False
+            # Complete native pages already supplied all available positives.
+            # Unknown membership stays unknown without launching another copy
+            # of the same index query for every unresolved candidate batch.
+            assert not commands
 
             # A slow disk branch is never required to publish a Boolean result
             # already established by an index or metadata, even when it comes first.
