@@ -229,9 +229,15 @@ def test_add_title_hook_env_gets_canonical_runtime_config_without_archivebox_sel
         while result.poll() is None and time.monotonic() < deadline:
             for child in parent.children(recursive=True):
                 try:
-                    command = child.cmdline()
-                    if any("on_Snapshot__" in arg for arg in command):
-                        live_hook_envs[child.pid] = child.environ()
+                    hook = next((arg for arg in child.cmdline() if Path(arg).name.startswith("on_Snapshot__")), None)
+                    if hook is None:
+                        continue
+                    hook_env = child.environ()
+                    # An exiting hook can yield EOF between the procfs reads.
+                    # An empty environment on a still-running hook must still fail.
+                    if not hook_env and hook not in child.cmdline():
+                        continue
+                    live_hook_envs[(child, hook, tuple(hook_env.items()))] = hook_env
                 except (psutil.NoSuchProcess, psutil.AccessDenied):
                     continue
             time.sleep(0.01)
