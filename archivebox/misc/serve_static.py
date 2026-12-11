@@ -556,6 +556,7 @@ def _render_directory_index(
     fullpath: Path,
     document_root: Path,
     *,
+    pinned_directory: Path | None = None,
     static_previews: dict | None = None,
 ) -> HttpResponse:
     try:
@@ -571,23 +572,24 @@ def _render_directory_index(
     entries = []
     file_list = []
     visible_entries = []
-    # Resolve the containing directory once. Re-resolving every ordinary
-    # entry repeats all ancestor lstat calls against remote/FUSE storage.
+    # Walk the already validated inode when available. Reopening the archive
+    # pathname here would repeat metadata lookups across remote ancestors.
     with measure_replay_io(request, "directory_scan"):
-        if fullpath != document_root:
+        if pinned_directory is None and fullpath != document_root:
             fullpath = _resolve_contained_path(document_root, fullpath)
-        with os.scandir(fullpath) as directory:
+        with os.scandir(pinned_directory or fullpath) as directory:
             for entry in directory:
                 if entry.name.startswith("."):
                     continue
+                entry_path = fullpath / entry.name
                 try:
                     stat_result = entry.stat(follow_symlinks=False)
                     if stat.S_ISLNK(stat_result.st_mode):
-                        resolved = _resolve_contained_path(document_root, Path(entry.path))
+                        resolved = _resolve_contained_path(document_root, entry_path)
                         stat_result = resolved.stat()
                 except (Http404, OSError):
                     continue
-                visible_entries.append((Path(entry.path), stat_result))
+                visible_entries.append((entry_path, stat_result))
     visible_entries.sort(key=lambda item: (not stat.S_ISDIR(item[1].st_mode), item[0].name.lower()))
     directory_sizes: dict[str, int] = {}
     snapshot = request.__dict__.get("archivebox_snapshot") if request is not None and request.GET.get("files") else None
@@ -1222,6 +1224,7 @@ def serve_static_with_byterange_support(
                     check_modified_since,
                     fullpath=fullpath,
                     canonical_root=root,
+                    pinned=pinned,
                     statobj=statobj,
                     open_source=open_source,
                 )
@@ -1250,6 +1253,7 @@ def _serve_static_response(
     *,
     fullpath,
     canonical_root,
+    pinned,
     statobj,
     open_source,
 ):
@@ -1276,7 +1280,13 @@ def _serve_static_response(
             response.headers["Cache-Control"] = f"{cache_policy}, max-age=60, stale-while-revalidate=300"
             return response
         if show_indexes:
-            response = _render_directory_index(request, path, fullpath, canonical_root)
+            response = _render_directory_index(
+                request,
+                path,
+                fullpath,
+                canonical_root,
+                pinned_directory=pinned if pinned != fullpath and fullpath.is_relative_to(canonical_root) else None,
+            )
             response.headers["Cache-Control"] = f"{cache_policy}, max-age=60, stale-while-revalidate=300"
             response.headers["Last-Modified"] = http_date(statobj.st_mtime)
             return _apply_archive_replay_headers(

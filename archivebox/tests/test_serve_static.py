@@ -1057,40 +1057,55 @@ def test_directory_previews_only_small_supported_files(tmp_path: Path):
     assert 'data-url="database.sqlite3?raw=1"' not in html
 
 
-def test_directory_index_reads_each_entry_metadata_once(tmp_path):
+@pytest.mark.parametrize("relative", ["", "assets/nested"])
+def test_directory_index_reads_each_entry_metadata_once(tmp_path, relative):
     import os
     import sys
     from collections import Counter
 
-    paths = [tmp_path / f"file-{index}.txt" for index in range(10)]
+    from archivebox.misc.serve_static import _render_directory_index
+
+    root = tmp_path.resolve()
+    listing = root / relative
+    listing.mkdir(parents=True, exist_ok=True)
+    paths = [listing / f"file-{index}.txt" for index in range(10)]
     for path in paths:
         path.write_text(path.name)
-    folder = tmp_path / "nested"
+    folder = listing / "nested"
     folder.mkdir()
     paths.append(folder)
     metadata_reads = Counter()
+    scans = []
+    opened_paths = []
+    fd_directory = Path("/proc/self/fd")
+    native_resolution = hasattr(os, "O_PATH") and fd_directory.is_dir()
 
     def observe_stat(code, offset, callee, arg0):
+        if code is _render_directory_index.__code__ and callee is os.scandir:
+            scan_path = Path(arg0)
+            via_fd = scan_path.parent == fd_directory
+            scans.append((Path(os.readlink(scan_path)) if via_fd else scan_path, via_fd))
+        if callee is os.open and arg0 == listing:
+            opened_paths.append(arg0)
         if callee in (os.stat, os.lstat):
             path = Path(arg0) if isinstance(arg0, (str, bytes, os.PathLike)) else None
-        elif callee is os.DirEntry.stat:
-            path = Path(arg0.path)
+        elif code is _render_directory_index.__code__ and callee is os.DirEntry.stat:
+            path = listing / arg0.name
         else:
             return
         if path in paths:
             metadata_reads[path] += 1
 
-    # Observe native metadata work, including realpath's lstat calls and
-    # scandir metadata. Counting only Path.stat misses repeated FUSE lookups.
+    # Observe real scandir and metadata calls instead of timing a warm disk.
     tool_id = next(tool for tool in range(6) if sys.monitoring.get_tool(tool) is None)
     sys.monitoring.use_tool_id(tool_id, "directory-metadata-reads")
     sys.monitoring.register_callback(tool_id, sys.monitoring.events.CALL, observe_stat)
     sys.monitoring.set_events(tool_id, sys.monitoring.events.CALL)
     try:
         response = serve_static_with_byterange_support(
-            RequestFactory().get("/?files=1"),
-            "",
-            document_root=tmp_path,
+            RequestFactory().get(f"/{relative + '/' if relative else ''}?files=1"),
+            relative,
+            document_root=root,
             show_indexes=True,
         )
     finally:
@@ -1101,6 +1116,8 @@ def test_directory_index_reads_each_entry_metadata_once(tmp_path):
     for path in paths:
         target = f"{path.name}/?files=1" if path == folder else path.name
         assert f'href="{target}"'.encode() in response.content
+    assert scans == [(listing, native_resolution)], scans
+    assert opened_paths == ([listing] if native_resolution else []), opened_paths
     assert metadata_reads == dict.fromkeys(paths, 1), metadata_reads
 
 
