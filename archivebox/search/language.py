@@ -248,21 +248,28 @@ def sql_predicate_cost(predicate):
     def count(expr):
         nonlocal json_iterations, subqueries, expressions
         expressions += 1
-        if isinstance(expr, _CandidateRowPredicate):
-            # Its two forms are alternatives; the full scan pays only for the first.
-            expr = expr.source_expressions[0]
-        if isinstance(expr, (ConfigContains, OutputPathExists)):
-            json_iterations += 1
+        # Expressions own the cost of operations hidden inside their SQL.
+        # Composing an operator must not require teaching the scheduler its
+        # class name, field name, or JSON key/value matching semantics.
+        iteration_cost, query_cost, expression_cost = getattr(expr, "sql_cost", (0, 0, 0))
+        json_iterations += iteration_cost
+        subqueries += query_cost
+        expressions += expression_cost
         if isinstance(expr, QuerySet):
             expr = expr.query
         if isinstance(expr, Query):
             subqueries += 1
             count(expr.where)
+            for child in (*expr.select, *expr.annotation_select.values()):
+                count(child)
         elif isinstance(expr, (Q, WhereNode)):
             for child in expr.children:
                 count(child)
         elif isinstance(expr, tuple) and len(expr) == 2 and isinstance(expr[0], str):
             count(expr[1])
+        elif hasattr(expr, "get_cost_expressions"):
+            for child in expr.get_cost_expressions():
+                count(child)
         elif hasattr(expr, "get_source_expressions"):
             for child in expr.get_source_expressions():
                 count(child)
@@ -498,6 +505,9 @@ class ConfigContains(Func):
 
     output_field = BooleanField()
     arity = 2
+    # Recursive scalar traversal cannot use an ordinary fixed-path lookup.
+    # Costs are (JSON iterations, related queries, additional expression work).
+    sql_cost = (1, 0, 0)
 
     def __init__(self, field, needle):
         self.needle = needle
@@ -548,6 +558,8 @@ class OutputPathExists(Func):
     """Apply a text predicate to recorded paths, which are JSON keys, never metadata values."""
 
     output_field = BooleanField()
+    # Enumerating JSON keys has the same scheduling cost as enumerating values.
+    sql_cost = (1, 0, 0)
 
     def as_sql(self, compiler, connection, **extra_context):
         column, params = compiler.compile(self.source_expressions[0])
@@ -576,6 +588,11 @@ class _CandidateRowPredicate(Func):
 
     output_field = BooleanField()
     arity = 2
+
+    def get_cost_expressions(self):
+        # The two forms are alternatives, not cumulative work. Global scan
+        # planning costs the indexed form; bounded verification uses the other.
+        return self.source_expressions[:1]
 
     def as_sql(self, compiler, connection, **extra_context):
         indexed, point = self.source_expressions

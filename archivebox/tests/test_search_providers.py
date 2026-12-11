@@ -433,6 +433,37 @@ def test_cost_bounds_preserve_sql_operator_boolean_proofs(crawl):
             assert complete == {title.pk, configured.pk}
 
 
+def test_json_expression_costs_compose_across_fields(crawl):
+    from django.db.models import Exists, OuterRef, Q, TextField
+    from django.db.models.expressions import RawSQL
+
+    from archivebox.search.language import ConfigContains, OutputPathExists, sql_predicate_bounds, sql_predicate_cost, substring
+
+    snapshot = Snapshot.objects.create(crawl=crawl, url="https://research.example/json", config={"nested": {"description": "orbit"}})
+    ArchiveResult.objects.create(snapshot=snapshot, plugin="wget", output_files={"orbit.pdf": {"description": "rocket"}})
+    scope = Snapshot.objects.filter(pk=snapshot.pk)
+    scalar = ConfigContains("config", "orbit")
+    values = ConfigContains("output_files", "rocket")
+    keys = OutputPathExists("output_files", substring(RawSQL("j.key", (), output_field=TextField()), "orbit"))
+    # JSON traversal belongs to expressions, regardless of the owning field or
+    # whether the operator searches keys, scalar values, or related rows.
+    for expression in (scalar, values, keys):
+        assert sql_predicate_cost(expression)[0] == expression.sql_cost[0] > 0
+    for expression in (values, keys):
+        related = Q(Exists(ArchiveResult.objects.filter(snapshot_id=OuterRef("pk")).filter(expression)))
+        predicate = Q(scalar) & related
+        assert sql_predicate_cost(predicate)[0] == scalar.sql_cost[0] + expression.sql_cost[0]
+        assert list(scope.filter(predicate)) == [snapshot]
+        lower, upper = sql_predicate_bounds(predicate, (0, float("inf"), float("inf")))
+        assert lower is False and upper is True
+    # A fixed JSON path does not enumerate the document and stays available
+    # in the cheap proof even when combined with a recursive JSON predicate.
+    direct = Q(config__nested__description="orbit")
+    lower, upper = sql_predicate_bounds(direct | Q(scalar), (0, float("inf"), float("inf")))
+    assert list(scope.filter(lower)) == [snapshot]
+    assert upper is True
+
+
 @pytest.mark.django_db(transaction=True)
 def test_index_only_sonic_hit_and_unknown_negative(crawl, tmp_path):
     import shlex

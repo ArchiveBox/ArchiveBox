@@ -901,12 +901,12 @@ class SnapshotSearch:
         if not ordered:
             # Postings are a small, ranked starting set. A selective term can
             # have dozens of indexed hits while evaluating a broad SQL operand
-            # against every snapshot (e.g. enumerating output filenames) is slow.
+            # against every snapshot (e.g. traversing JSON) is slow.
             # Check the original expression and scope, then continue the normal
             # plan for everything the index did not confirm.
             # Provider IDs use compact strings. Share the same set with both
             # index readers so metadata/index overlap does not repeat SQL,
-            # filename checks or candidate subprocesses for an emitted row.
+            # JSON checks or candidate subprocesses for an emitted row.
             confirmed = set()
             words = tuple(dict.fromkeys(t for t in positive_terms(self.tree) if t.field == "word" and not has_uppercase(t.value)))
             quick, narrow = self.indexed_bounds
@@ -924,14 +924,10 @@ class SnapshotSearch:
             postings = self.indexed_hits(stack, qs, flags, words, confirmed, sql_ready)
             sql_readers = []
             if text and isinstance(certain, Q):
-                # Filename JSON can require reading every archive result. It
-                # must not hold URL/title/notes or ready index hits behind that
-                # scan. These bounds prove the original Boolean expression
-                # using ordinary metadata alone; unknown leaves remain unknown.
-                # An expensive explicit OR branch (filetype or config, for
-                # example) must not smuggle its JSON scan into this first
-                # wave. The existing lower-bound planner can leave it unknown
-                # until index candidates or the exhaustive pass prove it.
+                # Any JSON traversal can hold cheap SQL or ready index matches
+                # behind a full scan. Cost bounds keep the affordable proofs
+                # of each operator, including inside OR and NOT, and leave
+                # expensive unknowns for candidate checks or independent scans.
                 metadata_certain, metadata_possible = sql_bounds(
                     self.tree,
                     self.sql,
@@ -965,7 +961,7 @@ class SnapshotSearch:
                         sql_readers.append((stack.enter_context(prefetch_sql(rows, self.stop_event, sql_ready)), "sql"))
                         remaining = remaining.exclude(metadata_certain)
                     rows = remaining.filter(certain).values_list("pk", flat=True)
-                    activity = "sql" if any(sql_predicate_cost(predicate)[0] for predicate in self.sql.values()) else "filenames"
+                    activity = "json" if sql_predicate_cost(rows.query)[0] else "sql"
                     sql_readers.append((stack.enter_context(prefetch_sql(rows, self.stop_event, sql_ready)), activity))
             elif isinstance(quick, Q):
                 for pk in self.sql_rows(self.indexed_witnesses(quick)):
@@ -1033,18 +1029,18 @@ class SnapshotSearch:
                         if pk.hex not in confirmed:
                             confirmed.add(pk.hex)
                             yield pk
-                # Finish filename-only and mixed metadata/path proofs after
-                # consuming the index. Candidate index pages still check paths
-                # where needed to prove an AND, so neither order loses matches.
+                # Complete deferred SQL proofs as well as cheap proofs. Index
+                # candidates also check expensive predicates when required by
+                # an AND, so changing discovery order does not lose matches.
                 if not parallel_sql:
                     remaining = candidate_scope.order_by()
                     if isinstance(metadata_possible, Q):
                         remaining = remaining.filter(metadata_possible)
                     if isinstance(metadata_certain, Q):
                         remaining = remaining.exclude(metadata_certain)
-                    rows = remaining.filter(certain).values_list("pk", flat=True).iterator(chunk_size=1)
-                    activity = "sql" if any(sql_predicate_cost(predicate)[0] for predicate in self.sql.values()) else "filenames"
-                    for pk in self.sql_rows(rows, activity=activity):
+                    rows = remaining.filter(certain).values_list("pk", flat=True)
+                    activity = "json" if sql_predicate_cost(rows.query)[0] else "sql"
+                    for pk in self.sql_rows(rows.iterator(chunk_size=1), activity=activity):
                         if not self.active():
                             return
                         if pk.hex not in confirmed:
@@ -1272,7 +1268,7 @@ class SnapshotSearch:
                             ids = dict.fromkeys(pk for item in page if (pk := normalize_search_result_id(item)) and pk not in confirmed)
                             # Combine both ready posting pages before checking
                             # candidates. An AND already proved by the index
-                            # must not read filenames to rediscover its sibling.
+                            # must not traverse JSON to rediscover its sibling.
                             self.word_hits[word].update(ids)
                             ready.append((word, ids))
                             continue
