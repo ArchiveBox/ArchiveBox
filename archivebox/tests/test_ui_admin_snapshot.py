@@ -2042,7 +2042,7 @@ def configured_snapshot_admin(live_server):
 def test_snapshot_rows_on_mobile_tablet_and_desktop(configured_snapshot_admin, browser_runtime, admin_user, crawl):
     from datetime import timedelta
     from django.utils import timezone
-    from playwright.sync_api import sync_playwright
+    from playwright.sync_api import expect, sync_playwright
     from archivebox.core.models import Snapshot, Tag
 
     today = Snapshot.objects.create(
@@ -2109,7 +2109,8 @@ def test_snapshot_rows_on_mobile_tablet_and_desktop(configured_snapshot_admin, b
             )
             today_row = page.locator("#result_list tbody tr").filter(has_text="Pokémon Legends: Z-A")
             older_row = page.locator("#result_list tbody tr").filter(has_text="Older snapshot")
-            assert today_row.evaluate("row => row.draggable") == (width > 767)
+            # Chromium delivers the media query change after the viewport resize command returns.
+            expect(today_row).to_have_attribute("draggable", "true" if width > 767 else "false")
             if width <= 767:
                 page.locator(".snapshot-mobile-mode").click()
                 page.locator('#library-mode-menu [data-sidebar-mode-link="folders"]').click()
