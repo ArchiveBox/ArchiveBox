@@ -15,6 +15,7 @@ from archivebox.base_models.models import get_or_create_system_user_pk
 from archivebox.core.models import ArchiveResult, Snapshot
 from archivebox.crawls.models import Crawl
 from archivebox.machine.models import Process
+from archivebox.services.process_service import ProcessService
 from archivebox.workers.runner import CrawlRunner
 from archivebox.tests.conftest import resolve_abxpkg_binary_env
 from archivebox.tests.test_archive_result_service import _cleanup_machine_process_rows
@@ -54,15 +55,30 @@ def test_failed_result_consumer_seals_with_failure_after_cleanup(hermetic_lib_di
 
     async def run():
         writer = await asyncio.to_thread(sqlite3.connect, db_path, check_same_thread=False)
+
+        async def lock_writer_before_hook_output(event: ProcessStartedEvent):
+            if event.plugin_name != "hashes" or event.hook_name != hook.name:
+                return
+            # The hook's stdout reader starts after this event completes.
+            # Wait for the real process/result rows before taking the writer
+            # lock, without racing the reader or assuming serial handlers.
+            (persistence,) = (
+                result
+                for result in event.event_results.values()
+                if getattr(result.handler.handler, "__func__", None) is ProcessService.on_ProcessStartedEvent__save_to_db
+            )
+            await persistence
+            assert await Process.objects.filter(pid=event.pid, status=Process.StatusChoices.RUNNING).aexists()
+            await asyncio.to_thread(writer.execute, "BEGIN IMMEDIATE")
+
+        runner.bus.on(ProcessStartedEvent, lock_writer_before_hook_output)
         task = asyncio.create_task(runner.run())
         try:
             started = await runner.bus.find(ProcessStartedEvent, plugin_name="hashes", hook_name=hook.name, past=True, future=60)
             assert started is not None
             await started.wait()
             await started.event_results_list()
-            # Block the real result write only after the running row is durable.
-            # Neither the bus deadline nor SQLite's bounded lock policy changes.
-            await asyncio.to_thread(writer.execute, "BEGIN IMMEDIATE")
+            assert writer.in_transaction
             try:
                 result_event = await runner.bus.find(ArchiveResultEvent, child_of=started, past=True, future=60)
                 assert result_event is not None
