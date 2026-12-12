@@ -104,9 +104,17 @@ def read_links(root, snapshot, byte_limit, file_limit, streaming=False):
 
 if __name__ == "__main__":
     request = json.load(sys.stdin)
-    if "snapshots" in request:
-        for snapshot in request["snapshots"]:
+    byte_limit = request.get("byte_limit")
+    file_limit = request.get("file_limit")
+    streaming = byte_limit is None
+    for snapshot in request["snapshots"]:
+        if streaming:
             result = read_links(request["root"], snapshot, 0, 0, streaming=True)
             print(json.dumps({"complete": result["complete"]}), flush=True)
-    else:
-        json.dump(read_links(**request), sys.stdout)
+        elif byte_limit and file_limit:
+            result = read_links(request["root"], snapshot, byte_limit, file_limit)
+            byte_limit -= result["usage"]["bytes"]
+            file_limit -= result["usage"]["files"]
+            print(json.dumps(result), flush=True)
+        else:
+            print(json.dumps({"links": [], "complete": False, "usage": {}}), flush=True)

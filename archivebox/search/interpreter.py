@@ -723,32 +723,37 @@ class SnapshotSearch:
         finally:
             EXTERNAL_SLOTS.release()
 
+    @staticmethod
+    def outlink_paths(snapshot, root):
+        folders = snapshot.storage_path_candidates()
+        if any(not folder.is_relative_to(root) or ".." in folder.parts for folder in folders):
+            return None
+        return [str(folder.relative_to(root)) for folder in folders]
+
     def link_rows(self, snapshots):
-        # A connected search can traverse many small plugin outputs. Amortize
-        # interpreter startup across a DB page, publishing each source as read.
+        # Amortize interpreter startup across a DB page. Each completed source
+        # can yield results without waiting on later storage reads.
+        from abx_dl.models import PluginCommand
+
         root = CONSTANTS.ARCHIVE_DIR
+        reader = Path(__file__).with_name("outlinks.py")
+        command = PluginCommand(name="outlinks", plugin_name="archivebox", path=Path(sys.executable), args=["-I", str(reader)])
         for batch in batched(snapshots, PAGE_SIZE):
+            if not self.streaming:
+                yield from self.preview_link_rows(batch, root, command)
+                continue
             paths, pending = [], []
             for snapshot in batch:
                 if not self.active():
                     return
-                folders = snapshot.storage_path_candidates()
-                if any(not folder.is_relative_to(root) or ".." in folder.parts for folder in folders):
+                path = self.outlink_paths(snapshot, root)
+                if path is None:
                     yield snapshot, set(), False
                     continue
-                path = [str(folder.relative_to(root)) for folder in folders]
-                if self.streaming:
-                    paths.append(path)
-                    pending.append(snapshot)
-                else:
-                    urls, done = self.preview_links(snapshot, path)
-                    yield snapshot, urls, done
+                paths.append(path)
+                pending.append(snapshot)
             if not pending:
                 continue
-            from abx_dl.models import PluginCommand
-
-            reader = Path(__file__).with_name("outlinks.py")
-            command = PluginCommand(name="outlinks", plugin_name="archivebox", path=Path(sys.executable), args=["-I", str(reader)])
             records = self.command_records(command, {"root": str(root), "snapshots": paths}, activity="links")
             try:
                 self.archive_batch = (0, len(pending))
@@ -768,32 +773,41 @@ class SnapshotSearch:
             finally:
                 records.close()
 
-    def preview_links(self, snapshot, path):
-        if snapshot.pk in self.link_cache:
-            return self.link_cache[snapshot.pk]
-        if not self.disk_budget_available():
-            return set(), False
-        payload = {
-            "root": str(CONSTANTS.ARCHIVE_DIR),
-            "snapshot": path,
-            "byte_limit": DISK_LIMITS["bytes"] - self.usage["bytes"],
-            "file_limit": DISK_LIMITS["files"] - self.usage["files"],
-        }
-        try:
-            worker = subprocess.run(
-                [sys.executable, "-I", str(Path(__file__).with_name("outlinks.py"))],
-                input=json.dumps(payload),
-                text=True,
-                capture_output=True,
-                check=True,
-                timeout=max(0.01, self.deadline - time.monotonic()),
+    def preview_link_rows(self, snapshots, root, command):
+        paths = {snapshot.pk: self.outlink_paths(snapshot, root) for snapshot in snapshots if snapshot.pk not in self.link_cache}
+        valid = [path for path in paths.values() if path is not None]
+        records = None
+        if valid and self.active() and self.disk_budget_available():
+            records = self.command_records(
+                command,
+                {
+                    "root": str(root),
+                    "snapshots": valid,
+                    "byte_limit": DISK_LIMITS["bytes"] - self.usage["bytes"],
+                    "file_limit": DISK_LIMITS["files"] - self.usage["files"],
+                },
+                activity="links",
             )
-            result = json.loads(worker.stdout)
-            self.usage.update(result["usage"])
-            self.link_cache[snapshot.pk] = set(result["links"]), result["complete"]
-        except (SubprocessError, ValueError, OSError):
-            self.link_cache[snapshot.pk] = set(), False
-        return self.link_cache[snapshot.pk]
+        try:
+            for snapshot in snapshots:
+                if not self.active():
+                    return
+                if snapshot.pk not in self.link_cache:
+                    result = None
+                    if records is not None and paths[snapshot.pk] is not None:
+                        try:
+                            result = next(records, None)
+                        except (SubprocessError, ValueError, OSError):
+                            pass
+                    if result is None:
+                        self.link_cache[snapshot.pk] = set(), False
+                    else:
+                        self.usage.update(result["usage"])
+                        self.link_cache[snapshot.pk] = set(result["links"]), result["complete"]
+                yield snapshot, *self.link_cache[snapshot.pk]
+        finally:
+            if records is not None:
+                records.close()
 
     @staticmethod
     def recorded_links(term, endpoints):

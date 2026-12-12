@@ -908,10 +908,31 @@ def test_saved_link_progress_spans_pages_without_counting_the_scope(crawl):
 
 
 def test_link_lookup_has_no_snapshot_quota(crawl):
-    sources = [Snapshot.objects.create(id=UUID(int=i + 1), crawl=crawl, url=f"https://many.example/{i}") for i in range(16)]
+    sources = Snapshot.objects.bulk_create(
+        Snapshot(id=UUID(int=i + 1), crawl=crawl, timestamp=str(1803000000 + i), url=f"https://many.example/{i}") for i in range(160)
+    )
     target = Snapshot.objects.create(crawl=crawl, url="https://destination.example/story")
     output(sources[-1], "parse_html_urls/urls.jsonl", json.dumps({"url": target.url}) + "\n")
-    assert list(SnapshotSearch(Snapshot.objects.filter(crawl=crawl), "linkedfrom:many.example").stream()) == [target.pk]
+    search = SnapshotSearch(Snapshot.objects.filter(crawl=crawl), "linkedfrom:many.example")
+    assert list(search.stream()) == [target.pk]
+    assert search.usage["files"] == 1
+
+
+def test_bounded_link_reader_shares_one_file_budget_across_sources(crawl):
+    from archivebox.search.interpreter import DISK_LIMITS
+
+    first = Snapshot.objects.create(crawl=crawl, id=UUID(int=1), url="https://sources.example/first")
+    later = Snapshot.objects.create(crawl=crawl, id=UUID(int=2), url="https://sources.example/later")
+    known = Snapshot.objects.create(crawl=crawl, url="https://destinations.example/known")
+    beyond_budget = Snapshot.objects.create(crawl=crawl, url="https://destinations.example/later")
+    for i in range(DISK_LIMITS["files"]):
+        output(first, f"parser-{i}/urls.jsonl", json.dumps({"url": known.url}) + "\n")
+    output(later, "parser/urls.jsonl", json.dumps({"url": beyond_budget.url}) + "\n")
+
+    search = SnapshotSearch(Snapshot.objects.filter(crawl=crawl), "linkedfrom:sources.example")
+    assert list(search.stream()) == [known.pk]
+    assert search.partial
+    assert search.usage["files"] == DISK_LIMITS["files"]
 
 
 def test_relevance_orders_domain_url_title_metadata_then_index(crawl):
