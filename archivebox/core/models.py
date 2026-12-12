@@ -5095,7 +5095,7 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
             "url": self.url,
             "archive_path": self.archive_path_from_db,
             "title": htmldecode(
-                self.resolved_title or (self.base_url if has_outputs or snapshot_status == "sealed" else "Not yet archived...")
+                self.resolved_title or (self.base_url if has_outputs or snapshot_status == "sealed" else "Not yet archived..."),
             ),
             "extension": self.extension or "html",
             "tags": self.tags_str() or "untagged",
