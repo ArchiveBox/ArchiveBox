@@ -692,33 +692,37 @@ class SnapshotQuerySet(PagedQuerySet):
 
     def bulk_create(self, objs, *args, **kwargs):
         from archivebox.api.webhook_membership import track_membership
+        from archivebox.core.permissions import PERMISSIONS_PUBLIC, PERMISSIONS_VALUES
+        from archivebox.misc.db import truncate_overlong_charfields
 
         objs = list(objs)
         with track_membership(lambda: [obj.pk for obj in objs]):
-            missing_crawl_ids = set()
-            from archivebox.core.permissions import PERMISSIONS_VALUES
-
-            for obj in objs:
-                if isinstance(obj, self.model):
-                    config = dict(obj.config or {})
-                    permission = str(config.get("PERMISSIONS") or "").strip().lower()
-                    if permission not in PERMISSIONS_VALUES and obj.crawl_id:
-                        crawl = getattr(obj, "crawl", None)
-                        if not getattr(crawl, "permissions", None):
-                            missing_crawl_ids.add(str(obj.crawl_id))
-
+            # Inherit from the stored crawl, not a possibly stale related object.
+            # Read each shared permission once without loading whole crawl rows.
+            crawl_ids = {
+                compact_uuid(obj.crawl_id)
+                for obj in objs
+                if isinstance(obj, self.model)
+                and obj.crawl_id
+                and str((obj.config or {}).get("PERMISSIONS") or "").strip().lower() not in PERMISSIONS_VALUES
+            }
             crawl_permissions_by_id = {}
-            if missing_crawl_ids:
-                crawl_permissions_by_id = {
-                    str(crawl_id): permissions
-                    for crawl_id, permissions in Crawl.objects.filter(pk__in=missing_crawl_ids).values_list("pk", "permissions")
-                }
-
-            from archivebox.misc.db import truncate_overlong_charfields
+            if crawl_ids:
+                self._for_write = True
+                db = self.db
+                batch_size = connections[db].features.max_query_params or len(crawl_ids)
+                for batch in batched(crawl_ids, batch_size):
+                    crawl_permissions_by_id.update(
+                        (crawl_id, permissions or PERMISSIONS_PUBLIC)
+                        for crawl_id, permissions in Crawl.objects.using(db)
+                        .filter(pk__in=batch)
+                        .order_by()
+                        .values_list("pk", "permissions")
+                    )
 
             for obj in objs:
                 if isinstance(obj, self.model):
-                    obj.ensure_permissions_config(crawl_permissions=crawl_permissions_by_id.get(str(obj.crawl_id)))
+                    obj.ensure_permissions_config(crawl_permissions=crawl_permissions_by_id.get(compact_uuid(obj.crawl_id)))
                     # bulk_create bypasses pre_save, so clamp CharFields here too
                     # (e.g. page titles) to stay within postgres VARCHAR limits.
                     truncate_overlong_charfields(obj)

@@ -121,3 +121,61 @@ def test_prepared_payload_reloads_persisted_permissions():
         assert prepared["permissions"] == "private"
     finally:
         asyncio.run(runner.bus.destroy(clear=False))
+
+
+@pytest.mark.django_db
+def test_bulk_snapshot_creation_fetches_stored_permissions_once(admin_user):
+    from uuid import UUID
+
+    from django.db import connection
+
+    from archivebox.core.models import Snapshot
+    from archivebox.crawls.models import Crawl
+
+    private = Crawl.objects.create(created_by=admin_user, urls="https://www.rfc-editor.org/", config={"PERMISSIONS": "public"})
+    Crawl.objects.filter(pk=private.pk).update(config={"PERMISSIONS": "private"})
+    unlisted = Crawl.objects.create(created_by=admin_user, urls=private.urls, config={"PERMISSIONS": "unlisted"})
+    unlisted.config = {"PERMISSIONS": "private"}
+    default = Crawl.objects.create(created_by=admin_user, urls=private.urls)
+    Crawl.objects.filter(pk=default.pk).update(config={})
+    snapshots = [
+        Snapshot(crawl=private, url="https://www.rfc-editor.org/rfc/rfc9110.html", timestamp="1920000000"),
+        Snapshot(
+            crawl_id=str(UUID(str(private.pk))),
+            url="https://www.rfc-editor.org/rfc/rfc9293.html",
+            timestamp="1920000001",
+            config={"PERMISSIONS": "unknown"},
+        ),
+        Snapshot(crawl_id=unlisted.pk, url=unlisted.urls, timestamp="1920000002"),
+        Snapshot(
+            crawl=private,
+            url="https://www.rfc-editor.org/rfc/rfc9113.html",
+            timestamp="1920000003",
+            config={"PERMISSIONS": " PUBLIC "},
+        ),
+        Snapshot(crawl_id=default.pk, url="https://www.rfc-editor.org/rfc/rfc8446.html", timestamp="1920000004"),
+        Snapshot(crawl=unlisted, url="https://www.rfc-editor.org/rfc/rfc9111.html", timestamp="1920000005"),
+    ]
+
+    crawl_reads = 0
+
+    def observe_crawl_reads(execute, sql, params, many, context):
+        nonlocal crawl_reads
+        if sql.lstrip().startswith("SELECT") and 'FROM "crawls_crawl"' in sql:
+            crawl_reads += 1
+        return execute(sql, params, many, context)
+
+    with connection.execute_wrapper(observe_crawl_reads):
+        Snapshot.objects.bulk_create(snapshots)
+
+    assert list(
+        Snapshot.objects.filter(pk__in=[snapshot.pk for snapshot in snapshots]).order_by("timestamp").values_list("permissions", flat=True),
+    ) == [
+        "private",
+        "private",
+        "unlisted",
+        "public",
+        "public",
+        "unlisted",
+    ]
+    assert crawl_reads == 1
