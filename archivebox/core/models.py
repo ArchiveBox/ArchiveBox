@@ -5017,16 +5017,15 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
         archive_dates = [result.start_ts for result in archive_results if result.start_ts]
         output_size = sum(int(output.get("size") or 0) for output in ordered_outputs)
         has_outputs = bool(ordered_outputs)
-        is_archived = has_outputs or self.status == self.StatusChoices.SEALED
         snapshot_status = str(self.status or "").lower()
         status_label_by_state = {
             "queued": ("queued", "info"),
             "started": ("running", "warning"),
             "paused": ("paused", "default"),
-            "sealed": ("archived", "success"),
+            "sealed": ("sealed", "default"),
         }
         if has_outputs:
-            status_label, status_color = ("archived", "success") if is_archived else ("partial", "warning")
+            status_label, status_color = "archived", "success"
         else:
             status_label, status_color = status_label_by_state.get(snapshot_status, ("not yet archived", "danger"))
 
@@ -5095,7 +5094,9 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
             "progress_auto_expand": snapshot_status in {"queued", "started", "paused"},
             "url": self.url,
             "archive_path": self.archive_path_from_db,
-            "title": htmldecode(self.resolved_title or (self.base_url if is_archived else "Not yet archived...")),
+            "title": htmldecode(
+                self.resolved_title or (self.base_url if has_outputs or snapshot_status == "sealed" else "Not yet archived...")
+            ),
             "extension": self.extension or "html",
             "tags": self.tags_str() or "untagged",
             "size": printable_filesize(output_size) if output_size else "—",
@@ -5103,6 +5104,7 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
             "status_color": status_color,
             "snapshot_state": snapshot_status,
             "has_outputs": has_outputs,
+            "has_capture_record": bool(self.downloaded_at or archive_results or self.output_size),
             "snapshot_permissions": snapshot_permissions,
             "snapshot_permissions_icon": render_permission_icon(snapshot_permissions),
             "bookmarked_date": self.bookmarked_date,

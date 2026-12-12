@@ -1593,7 +1593,12 @@ class SnapshotAdmin(SearchResultsAdminMixin, ConfigEditorMixin, BaseModelAdmin):
             "backoff": ("#f59e0b", "#fef3c7"),  # amber
             "skipped": ("#6b7280", "#f3f4f6"),  # gray
         }
-        fg_color, bg_color = status_colors.get(obj.status, ("#6b7280", "#f3f4f6"))
+        color_status = obj.status
+        # A crawl limit can seal a bookmark before any extractor runs. Keep
+        # the lifecycle label, but do not give an empty seal the success color.
+        if obj.status == obj.StatusChoices.SEALED and not stats["succeeded"] and not stats["output_size"]:
+            color_status = "failed" if stats["failed"] else "skipped"
+        fg_color, bg_color = status_colors.get(color_status, ("#6b7280", "#f3f4f6"))
 
         # For started snapshots, show progress bar
         if obj.status == "started" and stats["total"] > 0:

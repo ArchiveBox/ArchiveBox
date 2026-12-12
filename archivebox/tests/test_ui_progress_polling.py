@@ -321,7 +321,7 @@ def test_empty_snapshot_loads_finished_results_from_scoped_poll(snapshot, live_s
                 .get_by_role("heading", name="ArchiveBox consolelog preview fixture"),
             ).to_be_visible()
         else:
-            expect(page.get_by_role("heading", name="No archive outputs yet")).to_be_visible()
+            expect(page.get_by_role("heading", name="No archive outputs", exact=True)).to_be_visible()
             expect(page.locator("#main-frame")).to_have_count(0)
         expect(page.locator("#progress-monitor")).to_have_count(0)
         # A terminal empty capture must not reload repeatedly.

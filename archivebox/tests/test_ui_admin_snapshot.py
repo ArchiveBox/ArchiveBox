@@ -735,6 +735,35 @@ class TestSnapshotProgressStats:
         stats = snapshot.get_progress_stats()
         assert stats["is_sealed"] is True
 
+    @pytest.mark.parametrize(
+        "result_status,output_size,background",
+        [
+            (None, 0, "#f3f4f6"),
+            ("noresults", 0, "#f3f4f6"),
+            ("failed", 0, "#fee2e2"),
+            ("succeeded", 42, "#d1fae5"),
+            (None, 42, "#d1fae5"),
+        ],
+    )
+    def test_sealed_status_does_not_imply_saved_outputs(self, snapshot, django_assert_num_queries, result_status, output_size, background):
+        from archivebox.core.admin_site import archivebox_admin
+        from archivebox.core.admin_snapshots import SnapshotAdmin
+        from archivebox.core.list_results_util import ListResult
+        from archivebox.core.models import Snapshot
+        from django.urls import resolve
+
+        snapshot.status = Snapshot.StatusChoices.SEALED
+        snapshot.output_size = output_size
+        # The changelist already projects these facts in one query for the page.
+        snapshot._admin_output_results = [ListResult("", str(snapshot.pk), "wget", result_status, output_size, "")] if result_status else []
+        admin = SnapshotAdmin(Snapshot, archivebox_admin)
+        admin.request = RequestFactory().get("/admin/core/snapshot/")
+        admin.request.resolver_match = resolve("/admin/core/snapshot/")
+        with django_assert_num_queries(0):
+            rendered = str(admin.status_with_progress(snapshot))
+        assert f"background: {background}" in rendered
+        assert ">SEALED</span>" in rendered
+
     def test_archive_size_uses_materialized_output_size(self, snapshot, real_hash_projection):
         """archive_size should trust the materialized DB size without touching disk."""
         _process, result = real_hash_projection

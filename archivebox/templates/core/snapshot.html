@@ -1195,6 +1195,16 @@
                         <div class="snapshot-empty-icon">🕓</div>
                         <h2>Queued for archiving</h2>
                         <p>This snapshot is waiting in the queue. Results will appear automatically once a worker picks it up.</p>
+                    {% elif snapshot_state == 'sealed' %}
+                        <div class="snapshot-empty-icon">📭</div>
+                        <h2>No archive outputs</h2>
+                        {% if num_failures %}
+                        <p>One or more extractors failed. There is no archived content to display.</p>
+                        {% elif not has_capture_record %}
+                        <p>No capture was recorded for this snapshot.</p>
+                        {% else %}
+                        <p>This snapshot has no archived content to display.</p>
+                        {% endif %}
                     {% else %}
                         <div class="snapshot-empty-icon">📭</div>
                         <h2>No archive outputs yet</h2>
