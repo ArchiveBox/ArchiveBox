@@ -33,6 +33,7 @@ if TYPE_CHECKING:
     from abxbus.event_bus import EventBus
     from abx_dl.cli import LiveBusUI
     from abx_dl.events import CrawlAbortEvent, CrawlStartEvent, SnapshotCleanupEvent, SnapshotEvent
+    from archivebox.machine.models import Process
 
 from archivebox.workers.resource_admission import (
     ProcessTreeMemorySample,
@@ -2501,6 +2502,7 @@ def _run_due_crawl_status(
     interactive_interrupts: bool,
     newest_first: bool = False,
     wait_for_resources: bool = True,
+    foreground_runner_command: Process | None = None,
 ) -> bool:
     from archivebox.crawls.models import Crawl
 
@@ -2516,6 +2518,14 @@ def _run_due_crawl_status(
     due_crawl = Crawl.objects.filter(id=due_crawl_id).first()
     if due_crawl is None:
         return True
+    if foreground_runner_command is not None:
+        from archivebox.core.takeover_util import command_owns_foreground_runner
+
+        # A foreground add registers before publishing its runnable crawl.
+        # Check after selection, or an idle daemon can pick up that new crawl
+        # before the newer command's one-shot worker enters the runner gate.
+        if not command_owns_foreground_runner(foreground_runner_command, data_dir=CONSTANTS.DATA_DIR):
+            return False
     return run_due_crawl(
         due_crawl,
         lock_seconds=lock_seconds,
@@ -2595,6 +2605,7 @@ def run_pending_crawls(
     maintenance_only: bool = False,
     interactive_interrupts: bool = False,
     skip_sealed_snapshot_maintenance: bool = False,
+    foreground_runner_command: Process | None = None,
 ) -> int:
     from archivebox.config.common import get_config
     from archivebox.crawls.models import Crawl, CrawlSchedule
@@ -2731,6 +2742,7 @@ def run_pending_crawls(
                     interactive_interrupts=interactive_interrupts,
                     wait_for_resources=not daemon,
                     newest_first=True,
+                    foreground_runner_command=foreground_runner_command,
                 ):
                     continue
 

@@ -257,6 +257,7 @@ def run_runner(
     Machine.current()
     current = Process.current()
     root_command = current.root
+    foreground_runner_command = None
     if daemon and root_command.process_type in (
         Process.TypeChoices.SERVER,
         Process.TypeChoices.ADD,
@@ -267,6 +268,7 @@ def run_runner(
         # leadership without taking down Daphne. Waiting here keeps the worker
         # on the normal runner path while preventing a server restart loop from
         # immediately stealing the single-runner gate back from the newer CLI.
+        foreground_runner_command = root_command
         standby_until_foreground_runner_needed(root_command, data_dir=CONSTANTS.DATA_DIR)
     if not enter_single_runner_gate(current, data_dir=CONSTANTS.DATA_DIR):
         current.mark_exited()
@@ -315,6 +317,7 @@ def run_runner(
                         crawl_id=crawl_id,
                         maintenance_only=maintenance_only,
                         interactive_interrupts=interactive_interrupts,
+                        foreground_runner_command=foreground_runner_command,
                     )
                     break
                 except Exception as e:
