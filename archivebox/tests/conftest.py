@@ -586,18 +586,6 @@ def hermetic_lib_dir(tmp_path):
 
 
 @pytest.fixture
-def hermetic_chrome_lib_dir(hermetic_lib_dir):
-    # Reuse CI's verified download without sharing Puppeteer's installed
-    # browser, process state, or binary projection between tests.
-    if archive_path := os.environ.get("CHROME_VENDOR_ARCHIVE"):
-        archive = Path(archive_path)
-        cache = hermetic_lib_dir / "puppeteer" / "cache" / "chrome"
-        cache.mkdir(parents=True)
-        shutil.copyfile(archive, cache / archive.name)
-    return hermetic_lib_dir
-
-
-@pytest.fixture
 def cached_abxpkg_lib_dir():
     """Reuse one real abxpkg installation cache for the current pytest session."""
     lib_dir = Path(os.environ["ABXPKG_LIB_DIR"]) if os.environ.get("ABXPKG_LIB_DIR") else SESSION_DATA_DIR / "lib"
@@ -2264,19 +2252,7 @@ def create_test_snapshot_json(url: str | None = None, **kwargs) -> dict[str, Any
 
 
 @pytest.fixture
-def ci_browser_dependency_cache():
-    """Stage the hosted font archive without replacing native CLI installation."""
-    # Stage only the signed archive on hosted Noble before native installation.
-    # Transitive browser fixtures need not be listed individually in the matrix.
-    if os.environ.get("ABX_CI_STAGE_NOBLE_FONT") == "true":
-        subprocess.run(
-            ["bash", str(REPO_ROOT / ".github/ci_stage_noble_font.sh"), "--lazy"],
-            check=True,
-        )
-
-
-@pytest.fixture
-def browser_runtime(cached_abxpkg_lib_dir, ci_browser_dependency_cache):
+def browser_runtime(cached_abxpkg_lib_dir):
     from abx_plugins import get_plugins_dir
     from abx_plugins.plugins.base.utils import get_config
 
