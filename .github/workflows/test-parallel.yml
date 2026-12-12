@@ -374,6 +374,9 @@ jobs:
           if [[ -n "$TEST_EXTRA" ]]; then
             dependency_sources+=(--deps-from="$GITHUB_WORKSPACE/.github/configs/ci-linux-build.json:required_binaries")
           fi
+          if [[ "$TEST_EXTRA" = ldap ]]; then
+            dependency_sources+=(--deps-from="$GITHUB_WORKSPACE/archivebox/ldap/build-dependencies.json:required_binaries")
+          fi
           if [[ "$TEST_PATHS" == *test_postgres_backend* ]]; then
             dependency_sources+=(--deps-from="$GITHUB_WORKSPACE/.github/configs/ci-linux-build.json:postgres_binaries")
           fi
