@@ -396,7 +396,17 @@ def pytest_sessionstart(session):
         os.chdir(runtime_cwd)
 
 
-def pytest_configure():
+def pytest_configure(config):
+    if (
+        not hasattr(config, "workerinput")
+        and not config.getoption("collectonly")
+        and config.getoption("dist", default="no") != "no"
+        and config.getoption("tx", default=())
+    ):
+        # Only the workers collect tests in a distributed session. Loading the
+        # collection in the scheduler keeps a second unused Django registry alive.
+        return
+
     import django
     from django.apps import apps
 
