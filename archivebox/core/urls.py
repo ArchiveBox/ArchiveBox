@@ -13,6 +13,7 @@ from archivebox.core.admin_site import archivebox_admin
 from archivebox.api.webhook_views import legacy_model_redirect
 from archivebox.core.sidebar import sidebar_view
 from archivebox.core.staticfiles import admin_js_catalog, plugin_icon
+from archivebox.core.health import HealthCheckView
 from archivebox.core.views import (
     HomepageView,
     SnapshotView,
@@ -23,7 +24,6 @@ from archivebox.core.views import (
     PublicIndexView,
     AddView,
     WebAddView,
-    HealthCheckView,
 )
 from archivebox.progressmonitor.views import live_progress_view
 from archivebox.search.fields import field_page, suggestions

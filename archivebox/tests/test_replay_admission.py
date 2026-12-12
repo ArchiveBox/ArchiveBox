@@ -270,10 +270,6 @@ def test_replay_overload_rejects_at_capacity_and_releases_slots(snapshot, ending
             assert overloaded[0]["status"] == 429
             assert (b"cache-control", b"no-store") in overloaded[0]["headers"]
             assert b"HTTP request limit reached" in overloaded[-1]["body"]
-        health_scope = {**scope, "path": "/health/", "raw_path": b"/health/", "query_string": b""}
-        health = await exchange(app, health_scope)
-        assert health[0]["status"] == 429
-
         if ending == "cancel":
             occupied.future.cancel()
         elif ending == "disconnect":
@@ -286,6 +282,7 @@ def test_replay_overload_rejects_at_capacity_and_releases_slots(snapshot, ending
         assert restored[0]["status"] == 200
         assert b"".join(message.get("body", b"") for message in restored) == b"real replay bytes"
         assert app.active == 0
+        health_scope = {**scope, "path": "/health/", "raw_path": b"/health/", "query_string": b""}
         assert (await exchange(app, health_scope))[0]["status"] == 200
 
     asyncio.run(run())

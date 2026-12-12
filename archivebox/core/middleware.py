@@ -34,9 +34,10 @@ from archivebox.core.routes_util import (
     is_public_host,
     split_host_port,
 )
+from archivebox.core.health import HealthCheckView
 from archivebox.core.replay_timing import mark_replay_phase
 from archivebox.core.settings_stream import stream_ui_response
-from archivebox.core.views import REPLAY_COOKIE_PREFIX, HealthCheckView, OriginalDomainHostView, SnapshotHostView
+from archivebox.core.views import REPLAY_COOKIE_PREFIX, OriginalDomainHostView, SnapshotHostView
 from archivebox.misc.serve_static import FAVICON_CACHE_CONTROL
 from archivebox.plugins.forms import PluginConfigFormMixin
 

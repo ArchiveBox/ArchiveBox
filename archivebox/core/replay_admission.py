@@ -13,6 +13,7 @@ from html import escape
 
 from asgiref.sync import sync_to_async
 
+from archivebox.core.health import is_liveness_request
 from archivebox.core.replay_timing import (
     REPLAY_PREHEADER_OPERATION,
     REPLAY_PREHEADER_TIMEOUT_AT,
@@ -460,6 +461,10 @@ class ReplayAdmission:
         if scope["type"] != "http":
             return await self.application(scope, receive, send)
         bucket = self._request_bucket()
+        # Liveness is answered without opening a request body or consulting
+        # collection state, so an active replay must not make the probe fail.
+        if is_liveness_request(scope):
+            return await self.application(scope, receive, send)
         # A completed, bounded public asset needs no request thread or storage
         # work. Slow archive reads must not prevent the UI loading its CSS/JS.
         if await self.application.send_cached(scope, send):

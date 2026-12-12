@@ -2589,23 +2589,6 @@ class WebAddView(AddView):
         return redirect(build_snapshot_detail_url(snapshot.archive_path_from_db, request=request))
 
 
-class HealthCheckView(View):
-    """
-    A Django view that renders plain text "OK" for service discovery tools
-    """
-
-    def get(self, request):
-        """
-        Handle a GET request
-        """
-        response = HttpResponse("OK", content_type="text/plain", status=200)
-        response["Access-Control-Allow-Origin"] = "*"
-        response["Access-Control-Expose-Headers"] = "X-ArchiveBox-Health"
-        response["X-ArchiveBox-Health"] = "OK"
-        response["Cache-Control"] = "no-store"
-        return response
-
-
 @render_with_table_view
 def live_config_list_view(request: HttpRequest, **kwargs) -> TableContext:
     CONFIGS = get_all_configs()

@@ -13,7 +13,7 @@ from archivebox.config.common import get_config
 from archivebox.core.middleware import AdminCookieIsolationMiddleware
 from archivebox.core.setup_wizard import get_base_url_mismatch_context, get_setup_wizard_context
 from archivebox.core.templatetags.core_tags import system_warnings_banner
-from archivebox.core.views import HealthCheckView
+from archivebox.core.health import HealthCheckView
 
 STATIC_DIR = Path(__file__).parents[1] / "templates" / "static"
 KEY_VALUE_JS = (STATIC_DIR / "key-value-editor.js").read_text()

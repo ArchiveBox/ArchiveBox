@@ -7,10 +7,15 @@ For more information on this file, see
 https://docs.djangoproject.com/en/stable/howto/deployment/asgi/
 """
 
-from django.core.handlers.asgi import ASGIHandler
+from io import BytesIO
+
+from django.core.handlers.asgi import ASGIHandler, ASGIRequest
+from django.core.handlers.exception import convert_exception_to_response
+from django.middleware.security import SecurityMiddleware
 from django.conf import settings
 
 from archivebox.config.django import setup_django
+from archivebox.core.health import HealthCheckView, is_liveness_request
 from archivebox.core.replay_admission import DEFER_BUFFERED_RESPONSE, MAX_DEFERRED_RESPONSE_BYTES, ReplayAdmission
 from archivebox.core.replay_timing import ReplayPhaseObserver
 from archivebox.workers.request_activity import RequestActivityObserver, bind_request_activity
@@ -59,11 +64,21 @@ class ArchiveBoxASGIHandler(ASGIHandler):
         return request, error
 
 
-django_application = ReplayPhaseObserver(ArchiveBoxASGIHandler())
+django_handler = ArchiveBoxASGIHandler()
+django_application = ReplayPhaseObserver(django_handler)
+liveness_response = convert_exception_to_response(SecurityMiddleware(HealthCheckView.as_view()))
 
 
 @RequestActivityObserver
 async def application(scope, receive, send):
+    if is_liveness_request(scope):
+        # Keep transport tracing and the existing security response headers,
+        # without waking the collection's request-start and cleanup signals.
+        with BytesIO() as body:
+            response = liveness_response(ASGIRequest(scope, body))
+            if scope["method"] == "HEAD":
+                response.content = b""
+            return await django_handler.send_response(response, send)
     if scope["type"] == "websocket":
         from django.urls import Resolver404, resolve
         from archivebox.plugins.discovery import get_plugin_apps
