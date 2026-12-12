@@ -412,7 +412,7 @@ jobs:
           if [[ -n "$TEST_EXTRA" ]]; then
             extra_args=(--extra "$TEST_EXTRA")
           fi
-          uv sync --locked --dev "${extra_args[@]}"
+          uv sync --locked --no-default-groups --group test "${extra_args[@]}"
       - name: Check whether this batch needs its pinned Chrome ZIP
         if: runner.environment == 'github-hosted' && runner.os == 'Linux' && runner.arch == 'X64'
         id: chrome-vendor-needed

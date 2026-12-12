@@ -21,7 +21,7 @@ def test_runner_measures_active_growth_without_crediting_idle_memory(crawl):
     assert baseline is not None
     runner._memory_baseline = baseline
     child = subprocess.Popen(
-        ["uv", "run", "python", "-c", "import sys; data = bytearray(64 * 1024 * 1024); print(len(data), flush=True); sys.stdin.read()"],
+        [sys.executable, "-c", "import sys; data = bytearray(64 * 1024 * 1024); print(len(data), flush=True); sys.stdin.read()"],
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         text=True,
