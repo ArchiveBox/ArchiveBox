@@ -1705,8 +1705,8 @@ def make_latest_schedule_due(cwd: Path) -> None:
         )
 
 
-def get_snapshot_file_text(cwd: Path, url: str) -> str:
-    script = textwrap.dedent(
+def _snapshot_capture_reader(url: str) -> str:
+    return textwrap.dedent(
         f"""
         import os
         from pathlib import Path
@@ -1717,83 +1717,96 @@ def get_snapshot_file_text(cwd: Path, url: str) -> str:
 
         from archivebox.core.models import Snapshot
 
-        snapshot = Snapshot.objects.filter(url={url!r}).order_by('-created_at').first()
-        assert snapshot is not None, 'missing snapshot'
-        assert snapshot.status == 'sealed', snapshot.status
+        def query_snapshot():
+            snapshot = Snapshot.objects.filter(url={url!r}).order_by('-created_at').first()
+            assert snapshot is not None, 'missing snapshot'
+            return snapshot
 
-        snapshot_dir = Path(snapshot.output_dir)
-        candidates = []
-        preferred_patterns = (
-            'wget/**/index.html',
-            'wget/**/*.html',
-            'trafilatura/content.html',
-            'trafilatura/content.txt',
-            'defuddle/content.html',
-            'defuddle/content.txt',
-        )
-        for pattern in preferred_patterns:
-            for candidate in snapshot_dir.glob(pattern):
-                if candidate.is_file():
+        def read_capture(snapshot):
+            assert snapshot.status == 'sealed', snapshot.status
+
+            snapshot_dir = Path(snapshot.output_dir)
+            candidates = []
+            preferred_patterns = (
+                'wget/**/index.html',
+                'wget/**/*.html',
+                'trafilatura/content.html',
+                'trafilatura/content.txt',
+                'defuddle/content.html',
+                'defuddle/content.txt',
+            )
+            for pattern in preferred_patterns:
+                for candidate in snapshot_dir.glob(pattern):
+                    if candidate.is_file():
+                        candidates.append(candidate)
+
+            if not candidates:
+                for candidate in snapshot_dir.rglob('*'):
+                    if not candidate.is_file():
+                        continue
+                    rel = candidate.relative_to(snapshot_dir)
+                    if rel.parts and rel.parts[0] == 'responses':
+                        continue
+                    if len(rel.parts) == 1 and rel.name == 'index.html':
+                        continue
+                    if candidate.suffix not in ('.html', '.htm', '.txt'):
+                        continue
+                    if candidate.name in ('stdout.log', 'stderr.log'):
+                        continue
                     candidates.append(candidate)
 
-        if not candidates:
-            for candidate in snapshot_dir.rglob('*'):
-                if not candidate.is_file():
-                    continue
-                rel = candidate.relative_to(snapshot_dir)
-                if rel.parts and rel.parts[0] == 'responses':
-                    continue
-                if len(rel.parts) == 1 and rel.name == 'index.html':
-                    continue
-                if candidate.suffix not in ('.html', '.htm', '.txt'):
-                    continue
-                if candidate.name in ('stdout.log', 'stderr.log'):
-                    continue
-                candidates.append(candidate)
-
-        assert candidates, f'no captured html/txt files found in {{snapshot_dir}}'
-        print(candidates[0].read_text(errors='ignore'))
+            assert candidates, f'no captured html/txt files found in {{snapshot_dir}}'
+            return candidates[0].read_text(errors='ignore')
         """,
     )
+
+
+def get_snapshot_file_text(cwd: Path, url: str) -> str:
+    script = _snapshot_capture_reader(url) + "\nprint(read_capture(query_snapshot()))"
     stdout, stderr, code = run_python_cwd(script, cwd=cwd, timeout=60)
     assert code == 0, stderr
     return stdout
 
 
 def wait_for_snapshot_capture(cwd: Path, url: str, timeout: int = 180) -> str:
-    script = textwrap.dedent(
+    # Reuse the collection-scoped reader while waiting so the observer doesn't
+    # repeatedly cold-start Django alongside the worker it needs to finish.
+    deadline = time.monotonic() + timeout
+    script = _snapshot_capture_reader(url) + textwrap.dedent(
         f"""
-        from pathlib import Path
+        import time
+        from django.db import connection
 
-        from archivebox.core.models import Snapshot
-        snapshot = Snapshot.objects.filter(url={url!r}).order_by('-created_at').first()
-        assert snapshot is not None
-        index_path = snapshot.output_dir / 'index.jsonl'
-        assert Path(index_path).exists()
-        print(index_path)
+        # Each poll must see later commits by the capture worker.
+        assert connection.get_autocommit()
+        with connection.cursor() as cursor:
+            if connection.vendor == 'sqlite':
+                cursor.execute('PRAGMA query_only = ON')
+            elif connection.vendor == 'postgresql':
+                cursor.execute('SET default_transaction_read_only = on')
+
+        while True:
+            try:
+                snapshot = query_snapshot()
+                assert snapshot.status == 'sealed', snapshot.status
+                index_path = snapshot.output_dir / 'index.jsonl'
+                try:
+                    with index_path.open(encoding='utf-8', errors='replace') as index:
+                        assert any(chunk.strip('\\n') for chunk in iter(lambda: index.read(4096), '')), 'empty snapshot index'
+                except FileNotFoundError:
+                    raise AssertionError('missing snapshot index') from None
+                print(read_capture(snapshot))
+                break
+            except AssertionError:
+                remaining = {deadline!r} - time.monotonic()
+                if remaining <= 0:
+                    raise
+                time.sleep(min(0.25, remaining))
         """,
     )
-    deadline = time.monotonic() + timeout
-    last_error = ""
-    while True:
-        result = run_archivebox_cmd(["manage", "shell", "-c", script], cwd=cwd, timeout=30)
-        if result.returncode == 0:
-            index_path = Path(result.stdout.strip().splitlines()[-1])
-            break
-        last_error = result.stderr or result.stdout
-        remaining = deadline - time.monotonic()
-        assert remaining > 0, last_error
-        time.sleep(min(0.25, remaining))
-
-    _wait_for_log_match(index_path, ".", fixed=False, count=1, timeout=timeout)
-    while True:
-        try:
-            return get_snapshot_file_text(cwd, url)
-        except AssertionError as err:
-            last_error = str(err)
-            remaining = deadline - time.monotonic()
-            assert remaining > 0, last_error
-            time.sleep(min(0.25, remaining))
+    stdout, stderr, code = run_python_cwd(script, cwd=cwd, timeout=timeout)
+    assert code == 0, stderr
+    return stdout
 
 
 def get_counts(cwd: Path, scheduled_url: str, one_shot_url: str) -> tuple[int, int, int]:
