@@ -8,6 +8,8 @@ exactly like Django's thread-local connection handler does under ASGI.
 
 import os
 import sqlite3
+import subprocess
+import sys
 import threading
 from concurrent.futures import ThreadPoolExecutor
 
@@ -74,6 +76,60 @@ def test_closed_connection_is_reused_by_next_request_thread(db_path):
     assert pragma_rows == [(1,)]
     _fourth, pragma_rows = _request(db_path, "PRAGMA synchronous")
     assert pragma_rows == [(1,)]
+
+
+def test_uvicorn_uses_sqlites_default_cache_without_changing_cli_or_explicit_connections(initialized_archive):
+    from archivebox.tests.conftest import cli_env
+
+    probe = """
+import sqlite3
+import sys
+
+if sys.argv[1] == "web":
+    from archivebox.workers.http_server import WorkerApplication
+
+    WorkerApplication.load()
+else:
+    from archivebox.config.django import setup_django
+
+    setup_django()
+
+from django.db import connection
+from archivebox.core.sqlite_backend.base import DatabaseWrapper
+
+with connection.cursor() as cursor:
+    cursor.execute("PRAGMA cache_size")
+    actual, = cursor.fetchone()
+    cursor.execute("PRAGMA foreign_keys")
+    assert cursor.fetchone() == (1,)
+
+with sqlite3.connect(":memory:") as stock:
+    expected, = stock.execute("PRAGMA cache_size").fetchone()
+if sys.argv[1] == "cli":
+    expected = -131072
+assert actual == expected, (sys.argv[1], actual, expected)
+
+options = {**connection.settings_dict["OPTIONS"]}
+options["init_command"] += "PRAGMA cache_size = -8192;"
+explicit = DatabaseWrapper({**connection.settings_dict, "OPTIONS": options}, alias="sqlite-explicit-test")
+try:
+    with explicit.cursor() as cursor:
+        cursor.execute("PRAGMA cache_size")
+        assert cursor.fetchone() == (-8192,)
+finally:
+    explicit.close()
+"""
+    for mode in ("cli", "web"):
+        result = subprocess.run(
+            [sys.executable, "-c", probe, mode],
+            cwd=initialized_archive,
+            env=cli_env(disable_extractors=True),
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        assert result.returncode == 0, f"{mode}: {result.stdout}\n{result.stderr}"
 
 
 @pytest.mark.parametrize("minimum_free", [0, 2**60])

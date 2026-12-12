@@ -17,6 +17,7 @@ import archivebox
 from archivebox.config.django import CONFIG
 from archivebox.config.constants import CONSTANTS
 from archivebox.core.routes_util import get_admin_base_url, get_api_base_url, get_base_url, normalize_base_url
+from archivebox.core.sqlite_backend import sqlite_page_cache_init_command
 from archivebox.plugins.discovery import get_plugin_apps
 
 # DATABASE_ENGINE config selects the backend (sqlite by default); the
@@ -303,9 +304,7 @@ SQLITE_CONNECTION_OPTIONS = {
             "PRAGMA temp_store = MEMORY;"
             f"PRAGMA mmap_size = {SQLITE_MMAP_SIZE};"
             "PRAGMA journal_size_limit = 67108864;"
-            # Switching folders, tags and domains reuses both index and result
-            # pages. SQLite grows this per-connection cache on demand, in KiB.
-            "PRAGMA cache_size = -131072;"
+            f"{sqlite_page_cache_init_command()}"
         ),
     },
 }

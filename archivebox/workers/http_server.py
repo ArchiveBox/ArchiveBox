@@ -35,6 +35,11 @@ class WorkerApplication:
 
     @staticmethod
     def load():
+        # Select the worker's SQLite defaults before Django opens a connection.
+        from archivebox.core.sqlite_backend import use_sqlite_default_page_cache
+
+        use_sqlite_default_page_cache()
+
         # Django startup reads the collection database. Do that outside the
         # event loop, independently in each worker rather than in the manager.
         from archivebox.core.asgi import application
