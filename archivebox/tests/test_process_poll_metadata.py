@@ -2,8 +2,9 @@
 
 import subprocess
 import sys
-from datetime import timedelta
+from datetime import datetime, timedelta
 
+import psutil
 import pytest
 from django.utils import timezone
 from django.db import connection
@@ -54,3 +55,53 @@ def test_poll_preserves_deleted_relation_and_concurrent_metadata(tmp_path, relat
     assert process.delete_at is not None
     connection.check_constraints()
     assert Process.cleanup_stale_running(machine=machine) == 0
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("lookup", ["create_time", "cmdline"])
+def test_wait_handles_child_reaped_during_identity_lookup(tmp_path, lookup):
+    command = [sys.executable, "-c", "import sys; sys.stdin.buffer.read(); print('finished')"]
+    with (tmp_path / "stdout.log").open("w") as stdout, subprocess.Popen(command, stdin=subprocess.PIPE, stdout=stdout) as child:
+        assert child.stdin is not None
+        observed = psutil.Process(child.pid)
+        process = Process.objects.create(
+            machine=Machine.current(),
+            process_type="binary",
+            status="running",
+            pid=child.pid,
+            cmd=command,
+            started_at=datetime.fromtimestamp(observed.create_time(), tz=timezone.get_current_timezone()),
+            pwd=str(tmp_path),
+        )
+        assert process.is_running
+        reaped = False
+
+        identity_lookup = getattr(psutil.Process, lookup).__code__
+
+        def reap_during_lookup(frame, event, arg):
+            nonlocal reaped
+            if (
+                event == "call"
+                and frame.f_code is identity_lookup
+                and frame.f_back.f_code is Process.proc.fget.__code__
+                and frame.f_locals["self"].pid == child.pid
+                and not reaped
+            ):
+                # Reap after psutil identifies the PID so the subsequent
+                # real lookup sees that the child is already gone.
+                child.stdin.close()
+                assert child.wait(timeout=5) == 0
+                reaped = True
+
+        assert sys.getprofile() is None
+        try:
+            sys.setprofile(reap_during_lookup)
+            assert process.wait(timeout=5) == 0
+        finally:
+            sys.setprofile(None)
+
+        assert reaped
+        process.refresh_from_db()
+        assert process.status == "exited"
+        assert process.ended_at is not None
+        assert process.stdout == "finished\n"

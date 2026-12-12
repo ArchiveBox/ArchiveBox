@@ -1762,7 +1762,10 @@ class Process(ModelWithDeleteAfter, models.Model):
 
         # Validate start time matches to prevent PID reuse confusion
         if self.started_at:
-            os_start_time = os_proc.create_time()
+            try:
+                os_start_time = os_proc.create_time()
+            except psutil.NoSuchProcess:
+                return None
             db_start_time = self.started_at.timestamp()
 
             if abs(os_start_time - db_start_time) > START_TIME_TOLERANCE:
@@ -1782,6 +1785,10 @@ class Process(ModelWithDeleteAfter, models.Model):
                             return None  # Different command, PID reused
             except (psutil.AccessDenied, psutil.ZombieProcess):
                 pass  # Can't check cmdline, trust start time match
+            except psutil.NoSuchProcess:
+                # A concurrent waiter can reap the child after the start-time
+                # match. Only a still-present process can be a candidate here.
+                return None
 
         return os_proc
 
