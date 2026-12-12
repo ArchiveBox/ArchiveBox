@@ -27,6 +27,7 @@ def test_config_widget_overrides_in_browser(initialized_archive, browser_runtime
     env = cli_env(
         BASE_URL=f"http://archivebox.localhost:{port}",
         BIND_ADDR=f"127.0.0.1:{port}",
+        WEB_CONCURRENCY="1",
         DJANGO_SUPERUSER_USERNAME="widget-review",
         DJANGO_SUPERUSER_PASSWORD="local-widget-test-password",
         DJANGO_SUPERUSER_EMAIL="widgets@example.com",
