@@ -116,7 +116,7 @@ def test_scheduled_deletion_preserves_unsafe_row_and_continues_next_page(admin_u
 
 @pytest.mark.parametrize("recreate_root", [False, True])
 def test_scheduled_deletion_verifies_root_after_real_rmdir_race(admin_user, recreate_root):
-    import inspect
+    import os
     import shutil
     import sys
 
@@ -128,31 +128,33 @@ def test_scheduled_deletion_verifies_root_after_real_rmdir_race(admin_user, recr
     path = snapshot.output_dir
     path.mkdir(parents=True)
     removed = False
+    rmdir_failed = False
     recreated = False
-    source = inspect.getsourcelines(shutil._rmtree_safe_fd)
-    rmdir_line = source[1] + next(i for i, line in enumerate(source[0]) if "os.rmdir(name, dir_fd=dirfd)" in line)
 
     def coordinate_real_filesystem_race(frame, event, arg):
-        nonlocal removed, recreated
-        if frame.f_code is shutil._rmtree_safe_fd.__code__ and event == "line" and frame.f_lineno == rmdir_line and not removed:
-            # Remove the real, now-empty root after rmtree opened it. The
-            # following real os.rmdir raises ENOENT, as on the remote mount.
+        nonlocal removed, rmdir_failed, recreated
+        if arg is not os.rmdir or frame.f_globals is not vars(shutil):
+            return
+        if event == "c_call" and not removed:
+            # The root is empty, so this is rmtree's only rmdir. Observe
+            # the actual syscall boundary instead of a private shutil line.
             path.rmdir()
             removed = True
-        if frame.f_code is shutil.rmtree.__code__ and event == "exception" and removed and recreate_root and not recreated:
-            path.mkdir()
-            (path / "new.txt").write_text("must remain queued")
-            recreated = True
-        return coordinate_real_filesystem_race
+        elif event == "c_exception" and removed:
+            rmdir_failed = True
+            if recreate_root:
+                path.mkdir()
+                (path / "new.txt").write_text("must remain queued")
+                recreated = True
 
-    assert sys.gettrace() is None
+    assert sys.getprofile() is None
     try:
-        sys.settrace(coordinate_real_filesystem_race)
+        sys.setprofile(coordinate_real_filesystem_race)
         Snapshot.delete_requested(batch_size=1)
     finally:
-        sys.settrace(None)
+        sys.setprofile(None)
 
-    assert removed
+    assert removed and rmdir_failed
     assert Snapshot.objects.filter(pk=snapshot.pk, status="deleting").exists() is recreate_root
     if recreate_root:
         assert recreated
