@@ -1248,15 +1248,18 @@ def test_process_cleanup_releases_reads_before_process_checks(cleanup, tmp_path)
     from archivebox.tests.test_orm_helpers import use_archivebox_db
 
     init_archive(tmp_path)
-    with use_archivebox_db(tmp_path):
+    # The shared pytest worker can predate the hook timeout by the time this
+    # test runs. These rows model hooks that are still inside their deadline.
+    child, started_at = _spawn_blocked_process(sys.executable)
+    with child, use_archivebox_db(tmp_path):
         machine = Machine.current()
         processes = [
             Process(
                 machine=machine,
                 process_type=Process.TypeChoices.HOOK,
                 status=Process.StatusChoices.RUNNING,
-                pid=os.getpid(),
-                started_at=_current_process_started_at(),
+                pid=child.pid,
+                started_at=started_at,
             )
             for _ in range(105)
         ]
@@ -1291,6 +1294,9 @@ def test_process_cleanup_releases_reads_before_process_checks(cleanup, tmp_path)
         assert len(checks) >= len(processes)
         assert blocked == []
         assert Process.objects.filter(pk__in=[p.pk for p in processes], status=Process.StatusChoices.RUNNING).count() == len(processes)
+        assert child.poll() is None
+        child.communicate(input="\n", timeout=5)
+        assert child.returncode == 0
 
 
 def test_binary_config_sanitizer_preserves_existing_external_paths(tmp_path):
