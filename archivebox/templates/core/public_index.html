@@ -856,10 +856,7 @@
                 setSearchLoading(controller)
                 let failed = false
                 let resultVersion = 0
-                let renderedCount = -1
-                let firstPageFilled = false
                 let exportsUpdated = false
-                const renderHeaders = {'X-Requested-With': 'XMLHttpRequest', 'X-ArchiveBox-Search-Rows': 'start'}
 
                 function buildListUrl() {
                     const url = new URL(window.location.href)
@@ -878,10 +875,7 @@
                     if (next && current && !next.isEqualNode(current)) current.replaceChildren(...next.childNodes)
                 }
 
-                async function renderNow(preview = false, firstResponse = null) {
-                    const url = buildListUrl()
-                    const headers = {...renderHeaders, 'X-ArchiveBox-Search-Fragment': preview ? 'preview' : 'rows'}
-                    const response = firstResponse || await fetch(url, {headers, signal: controller.signal})
+                async function renderResults(response) {
                     if (!response.ok) throw new Error('Could not load snapshot results')
                     const html = await response.text()
                     const doc = searchFragment(html)
@@ -895,18 +889,8 @@
                     }
                     replaceRegionFromDocument(doc, '#table-bookmarks thead th:nth-child(3)')
                     syncSearchRows(document.querySelector('#table-bookmarks tbody'), doc.querySelector('#table-bookmarks tbody'), Number(response.headers.get('X-ArchiveBox-Search-Retained')))
-                    renderHeaders['X-ArchiveBox-Search-Rows'] = response.headers.get('X-ArchiveBox-Search-Rows') || 'start'
                     replaceRegionFromDocument(doc, '.public-pagination')
-                    // The server may already have rendered a later count than
-                    // the stream chunk that triggered this fetch. A full,
-                    // append-only first page can keep its rows until completion.
-                    renderedCount = Math.max(resultVersion, Number(response.headers.get('X-ArchiveBox-Search-Count')) || 0)
-                    firstPageFilled = response.headers.has('X-ArchiveBox-Search-Page-Filled')
                     setSearchLoading(controller)
-                    // More rows may already be confirmed while the next disk
-                    // match takes minutes. Fill the page without waiting for
-                    // another progress event; keep the preview on screen meanwhile.
-                    if (preview && response.headers.has('X-ArchiveBox-Search-More-Rows')) await renderNow()
                 }
 
                 const listUrl = buildListUrl()
@@ -914,11 +898,10 @@
                 clearStaleSearchResults(mode)
                 window.archiveboxFetchSearch(listUrl, controller)
                     .then(async function(response) {
-                        const generation = response.headers.get("X-ArchiveBox-Search-Generation");
-                        if (generation) renderHeaders["X-ArchiveBox-Search-Generation"] = generation;
-                        const token = response.headers.get('X-ArchiveBox-Search-Page')
-                        if (token) renderHeaders['X-ArchiveBox-Search-Page'] = token
-                        if (response.status === 204) return renderNow()
+                        if (response.status === 204) {
+                            const headers = {'X-Requested-With': 'XMLHttpRequest', 'X-ArchiveBox-Search-Fragment': 'rows'}
+                            return renderResults(await fetch(listUrl, {headers, signal: controller.signal}))
+                        }
                         if (!response.ok) throw new Error(response.status === 400 ? await response.text() : 'Search could not finish.')
                         const reader = response.body.getReader()
                         const decoder = new TextDecoder()
@@ -928,32 +911,18 @@
                             buffer += decoder.decode(result.value || new Uint8Array(), {stream: !result.done})
                             const lines = buffer.split('\n')
                             buffer = lines.pop()
-                            let shouldRender = false
-                            for (let count of lines) {
-                                if (!count.trim() || controller.progress.work(count.trim())) continue
-                                const first = firstSearchFragment(count)
-                                if (first) {
-                                    resultVersion = first.count
-                                    await renderNow(true, first.response)
+                            for (const line of lines) {
+                                if (!line.trim() || controller.progress.work(line.trim())) continue
+                                const fragment = searchResultFragment(line)
+                                if (fragment) {
+                                    resultVersion = fragment.count
+                                    await renderResults(fragment.response)
                                     continue
                                 }
-                                count = parseInt(count.trim(), 10)
-                                if (Number.isFinite(count)) {
-                                    resultVersion = count
-                                    if (count > 0) shouldRender = true
-                                } else {
-                                    resultVersion += 1
-                                    shouldRender = true
-                                }
+                                resultVersion = parseInt(line.trim(), 10)
                             }
                             controller.progress.count(resultVersion)
                             if (result.done) controller.progress.finishing()
-                            const needsRows = shouldRender && !firstPageFilled && resultVersion > renderedCount
-                            // A final mixed-search refresh settles the count and navigation,
-                            // including a later page that began with provisional results.
-                            if (needsRows || (result.done && (!token || renderedCount < resultVersion))) {
-                                await renderNow(renderedCount < 0 && shouldRender && !result.done)
-                            }
                             if (!result.done) return read()
                         }
                         return read()

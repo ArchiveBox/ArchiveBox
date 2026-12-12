@@ -397,7 +397,8 @@ def snapshot_search_stream_response(
     cache_key,
     thread_name,
     public=False,
-    page_request=None,
+    list_request=None,
+    ordered_page=False,
     report_work=False,
     allow_sonic_fallback=False,
 ):
@@ -425,18 +426,18 @@ def snapshot_search_stream_response(
         except (ValueError, ValidationError) as err:
             return HttpResponseBadRequest(str(err), content_type="text/plain")
         page_query = search.sql_queryset(
-            ranked=not base_queryset.query.order_by if not page_request else "o" not in QueryDict(urlsplit(page_request[1]).query),
+            ranked=not base_queryset.query.order_by if not ordered_page else "o" not in QueryDict(urlsplit(list_request[1]).query),
         )
-    elif search_mode == "url" and page_request:
+    elif search_mode == "url" and ordered_page:
         page_query = base_queryset.filter(url_search_q(query.strip()))
 
     if page_query is not None:
-        if not page_request:
+        if not ordered_page:
             return HttpResponse(status=204)
-        request, list_url = page_request
+        request, list_url = list_request
         page_token = uuid4().hex
         cache_key = sql_page_key(request, list_url, page_token)
-    elif search is not None or page_request:
+    elif search is not None or ordered_page:
         # Membership is shared across column sorts. The changelist orders the
         # entire confirmed queryset, including hits found after the first page.
         base_queryset = base_queryset.order_by()
@@ -445,13 +446,17 @@ def snapshot_search_stream_response(
 
     generation = uuid4().hex
 
-    def first_fragment():
-        # Serve the normal list renderer over the existing stream. This skips
-        # one browser round trip and preserves the same controls, links and
-        # permission checks as a separately fetched fragment.
+    stream_fragments = bool(list_request and list_request[0].headers.get("X-ArchiveBox-Search-Fragments") == "1")
+    preview_only = bool(ordered_page and list_request[0].headers.get("X-ArchiveBox-Search-First-Row") == "1")
+    requested_sort = bool(list_request and "o" in QueryDict(urlsplit(list_request[1]).query))
+    page_size = config.SNAPSHOTS_PER_PAGE
+
+    def render_fragment(phase, cursor):
+        # Use the normal list renderer for these same authorized results.
+        # A second HTTP request would compete with this stream's own slot.
         from django.urls import resolve, reverse
 
-        request, list_url = page_request
+        request, list_url = list_request
         target = urlsplit(list_url)
         allowed = (reverse("public-index"),) if public else (reverse("admin:core_snapshot_changelist"), reverse("admin:grid"))
         if target.path not in allowed:
@@ -465,13 +470,23 @@ def snapshot_search_stream_response(
             "PATH_INFO": target.path,
             "HTTP_X_REQUESTED_WITH": "XMLHttpRequest",
             "HTTP_X_ARCHIVEBOX_SEARCH_GENERATION": generation,
-            "HTTP_X_ARCHIVEBOX_SEARCH_FRAGMENT": "preview",
-            "HTTP_X_ARCHIVEBOX_SEARCH_ROWS": "start",
+            "HTTP_X_ARCHIVEBOX_SEARCH_FRAGMENT": phase,
+            "HTTP_X_ARCHIVEBOX_SEARCH_ROWS": cursor,
             "HTTP_X_ARCHIVEBOX_SEARCH_PAGE": page_token or "",
         }
         fragment.__dict__.pop("headers", None)
         fragment.resolver_match = resolve(target.path)
         try:
+            if not public and stream_fragments:
+                from django.contrib.auth.middleware import AuthenticationMiddleware
+                from django.contrib.sessions.middleware import SessionMiddleware
+
+                # A later fragment must see the same current session and
+                # permissions as publishing it via a new list request.
+                fragment.__dict__.pop("_cached_user", None)
+                fragment.__dict__.pop("_acached_user", None)
+                SessionMiddleware(lambda request: None).process_request(fragment)
+                AuthenticationMiddleware(lambda request: None).process_request(fragment)
             response = fragment.resolver_match.func(fragment)
             if response.status_code != 200 or not hasattr(response, "render"):
                 return None
@@ -495,10 +510,13 @@ def snapshot_search_stream_response(
         cache = caches["search_results"]
         state_key = f"{cache_key}:{generation}"
         last_cached_at = time.monotonic()
+        cached_generation = None
 
         def cache_results(done):
-            nonlocal last_cached_at
-            cache.set(state_key, {"ids": ids, "done": done, "partial": bool(search and search.partial)}, SEARCH_RESULT_CACHE_TTL)
+            nonlocal last_cached_at, cached_generation
+            partial = bool(search and search.partial)
+            cache.set(state_key, {"ids": ids, "done": done, "partial": partial}, SEARCH_RESULT_CACHE_TTL)
+            cached_generation = len(ids), done, partial
             last_cached_at = time.monotonic()
 
         await asyncio.to_thread(cache_results, False)
@@ -591,6 +609,9 @@ def snapshot_search_stream_response(
                 close_old_connections()
                 emit(None)
 
+        fragment_count = fragment_at = 0
+        cursor = "start"
+        page_filled = False
         try:
             # Preserve the streaming request's context through SQL and filesystem
             # search, so its work stays attached to the requesting user and trace.
@@ -612,14 +633,46 @@ def snapshot_search_stream_response(
                 now = time.monotonic()
                 if now - last_cached_at >= SEARCH_RESULT_CACHE_TTL / 2:
                     await asyncio.to_thread(cache_results, False)
-                if done or (len(ids) != last_sent and (not last_sent or now - last_sent_at >= stream_max_delay)):
-                    await asyncio.to_thread(cache_results, done)
+                fragment_due = False
+                if stream_fragments:
+                    added = len(ids) - fragment_count
+                    needs_preview = not fragment_count and bool(ids) and not done
+                    page_ready = bool(ids) and fragment_count < page_size + 1 <= len(ids)
+                    revised_sort_page = not requested_sort or fragment_count < page_size or added >= page_size
+                    needs_rows = not page_filled and bool(added) and revised_sort_page and (page_ready or now - fragment_at >= 0.3)
+                    needs_final = done and (not page_token or not fragment_count or bool(added))
+                    fragment_due = needs_preview or needs_rows or needs_final
+                if fragment_due or done or (len(ids) != last_sent and (not last_sent or now - last_sent_at >= stream_max_delay)):
+                    if cached_generation != (len(ids), done, bool(search and search.partial)):
+                        await asyncio.to_thread(cache_results, done)
+                    first_count = not last_sent and bool(ids)
+                    count_line = None
                     if len(ids) != last_sent:
-                        if not last_sent and page_request and page_request[0].headers.get("X-ArchiveBox-Search-First-Row") == "1":
-                            if fragment := await asyncio.to_thread(first_fragment):
-                                yield "first " + json.dumps({"count": len(ids), **fragment}) + "\n"
                         last_sent, last_sent_at = len(ids), now
-                        yield f"{last_sent}{stream_padding}\n"
+                        count_line = f"{last_sent}{stream_padding}\n"
+                    if stream_fragments and count_line is not None:
+                        yield count_line
+                    if fragment_due:
+                        preview = needs_preview
+                        if fragment := await asyncio.to_thread(render_fragment, "preview" if preview else "rows", cursor):
+                            cursor = fragment["headers"].get("X-ArchiveBox-Search-Rows", "start")
+                            page_filled = "X-ArchiveBox-Search-Page-Filled" in fragment["headers"]
+                            fragment_count, fragment_at = len(ids), time.monotonic()
+                            kind = "first" if preview else "rows"
+                            yield (
+                                kind
+                                + " "
+                                + json.dumps({"count": len(ids), "done": done, **fragment}, ensure_ascii=False, separators=(",", ":"))
+                                + "\n"
+                            )
+                        else:
+                            yield "error Could not load snapshot results\n"
+                            return
+                    elif preview_only and not stream_fragments and first_count:
+                        if fragment := await asyncio.to_thread(render_fragment, "preview", "start"):
+                            yield "first " + json.dumps({"count": len(ids), **fragment}) + "\n"
+                    if not stream_fragments and count_line is not None:
+                        yield count_line
                 # File workers already know their current batch. Opt in on this
                 # stream so older clients still receive only numeric match counts.
                 if report_work == "1" and search and not done and now - work_sent_at >= 0.5:
@@ -712,7 +765,8 @@ def admin_snapshot_search_stream_view(model_admin, request):
         cache_key=get_admin_search_cache_key(request, search_url),
         thread_name="admin-snapshot-search-stream",
         allow_sonic_fallback=request.user.is_authenticated and request.user.is_staff,
-        page_request=(request, search_url) if ordered else None,
+        list_request=(request, search_url),
+        ordered_page=ordered,
         report_work=request.headers.get("X-ArchiveBox-Search-Progress"),
     )
 
@@ -741,6 +795,7 @@ def public_snapshot_search_stream_view(request):
         cache_key=get_public_search_cache_key(request, search_url),
         thread_name="public-snapshot-search-stream",
         public=True,
-        page_request=(request, search_url) if ordered else None,
+        list_request=(request, search_url),
+        ordered_page=ordered,
         report_work=request.headers.get("X-ArchiveBox-Search-Progress"),
     )

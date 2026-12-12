@@ -105,27 +105,19 @@
       var searchMessage = !requestedStart || !document.querySelector("#result_list tbody tr[data-snapshot-id], .cards > .card")
         ? setChangelistSearchingState(controller) : null;
       var resultVersion = 0;
-      var pendingRender = null;
-      var renderInFlight = false;
       var token;
-      var renderPromise = Promise.resolve();
-      var renderedVersion = -1;
-      var lastRender = 0;
       var failed = false;
       var renderedRows = null;
-      var pageFilled = false;
       var finished = false;
       var previousSize = 0;
       // Django Actions closes over this array for shift-click and select-all.
       // Keep that binding valid when the stream adds or removes checkboxes.
       var actionCheckboxes = [];
-      var renderHeaders = {"X-Requested-With": "XMLHttpRequest", "X-ArchiveBox-Search-Rows": "start"};
 
       function failSearch(error) {
         if (activeSearch !== controller || controller.signal.aborted || error.name === "AbortError") return;
         failed = true;
         controller.abort();
-        clearTimeout(pendingRender);
         clearSearchLoading(controller);
         if (searchMessage?.isConnected) {
           searchMessage.removeAttribute("data-search-pending");
@@ -167,26 +159,10 @@
         main.querySelector("#changelist-form")?.dispatchEvent(new Event("change", {bubbles: true}));
       }
 
-      function renderNow(firstResponse) {
-        clearTimeout(pendingRender);
-        pendingRender = null;
-        if (controller.signal.aborted || (renderedVersion === resultVersion && !renderInFlight)) return Promise.resolve();
-        if (renderInFlight) return renderPromise;
-        var url = buildListUrl();
-        renderInFlight = true;
-        renderedVersion = resultVersion;
-        lastRender = Date.now();
-        const headers = {...renderHeaders};
-        if (!renderedRows) headers["X-ArchiveBox-Search-Fragment"] = "preview";
-        renderPromise = (firstResponse ? Promise.resolve(firstResponse) : fetch(url, {headers: headers, signal: controller.signal}))
-          .then(async function(response) {
-            if (!response.ok) throw new Error("Could not load snapshot results");
-            // Fetch the remaining rows even if the producer is already done.
-            pageFilled = response.headers.has("X-ArchiveBox-Search-Page-Filled");
-            if (response.headers.has("X-ArchiveBox-Search-More-Rows")) renderedVersion = -1;
-            return {html: await response.text(), retained: Number(response.headers.get("X-ArchiveBox-Search-Retained")), cursor: response.headers.get("X-ArchiveBox-Search-Rows")};
-          })
-          .then(function({html, retained, cursor}) {
+      function renderResults(response) {
+        if (!response.ok) throw new Error("Could not load snapshot results");
+        const retained = Number(response.headers.get("X-ArchiveBox-Search-Retained"));
+        return response.text().then(function(html) {
             if (controller.signal.aborted) return;
             var doc = searchFragment(html);
             var nextMain = doc.getElementById("content-main");
@@ -234,7 +210,7 @@
               // refresh is in flight. New matches inherit an all-results selection.
               var selectedIds = new Set(Array.from(currentMain.querySelectorAll('input.action-select:checked'), function(input) { return input.value; }));
               var selectAcross = currentMain.querySelector('input.select-across')?.value === '1';
-              window.archiveboxRefreshLibraryExportLinks?.(doc, url.searchParams);
+              window.archiveboxRefreshLibraryExportLinks?.(doc, listUrl.searchParams);
               currentMain.replaceWith(nextMain);
               renderedRows = nextRows;
               previousSize = nextRows?.children.length || 0;
@@ -256,31 +232,12 @@
               if (selectAcross) nextMain.querySelector('.actions .question a')?.click();
               nextMain.querySelector('#changelist-form')?.dispatchEvent(new Event('change', {bubbles: true}));
               setSearchLoading(controller);
-              history.replaceState(null, "", url);
+              history.replaceState(null, "", listUrl);
             } else {
               throw new Error("Missing snapshot results");
             }
             updateCount();
-            renderHeaders["X-ArchiveBox-Search-Rows"] = renderedRows && cursor || "start";
-          })
-          .catch(failSearch)
-          .finally(function() {
-            renderInFlight = false;
-            if (!controller.signal.aborted && renderedVersion !== resultVersion) renderSoon();
-          });
-        return renderPromise;
-      }
-
-      function renderSoon(force) {
-        if (finished || pageFilled) return;
-        // A later hit can move onto an explicitly sorted page. Coalesce
-        // those replacements by page while counts continue on every wave.
-        if (listUrl.searchParams.has("o") && previousSize >= {{ cl.list_per_page }} &&
-            resultVersion - renderedVersion < {{ cl.list_per_page }}) return;
-        if (force) return renderNow();
-        if (!pendingRender) {
-          pendingRender = setTimeout(renderNow, Math.max(0, 300 - (Date.now() - lastRender)));
-        }
+        });
       }
 
       // Layout navigation must use the submitted query even while the old
@@ -288,11 +245,12 @@
       history.replaceState(null, "", listUrl);
       window.archiveboxFetchSearch(listUrl, controller)
         .then(async function(response) {
-          const generation = response.headers.get("X-ArchiveBox-Search-Generation");
-          if (generation) renderHeaders["X-ArchiveBox-Search-Generation"] = generation;
           token = response.headers.get("X-ArchiveBox-Search-Page");
-          if (token) renderHeaders["X-ArchiveBox-Search-Page"] = token;
-          if (response.status === 204) return renderNow();
+          if (response.status === 204) {
+            finished = true;
+            const headers = {"X-Requested-With": "XMLHttpRequest", "X-ArchiveBox-Search-Fragment": "rows"};
+            return renderResults(await fetch(listUrl, {headers, signal: controller.signal}));
+          }
           if (response.status === 400) throw new Error(await response.text());
           if (!response.ok || !response.body || !(response.headers.get("Content-Type") || "").startsWith("text/plain")) {
             throw new Error("Unexpected snapshot search stream response");
@@ -305,40 +263,21 @@
               buffer += decoder.decode(result.value || new Uint8Array(), {stream: !result.done});
               var lines = buffer.split("\n");
               buffer = lines.pop();
-              lines = lines.map(line => line.trim()).filter(line => line && !controller.progress.work(line));
               for (const line of lines) {
-                const first = firstSearchFragment(line);
-                if (first) {
-                  resultVersion = first.count;
-                  await renderNow(first.response);
+                if (!line.trim() || controller.progress.work(line.trim())) continue;
+                const fragment = searchResultFragment(line);
+                if (fragment) {
+                  resultVersion = fragment.count;
+                  finished = fragment.done;
+                  await renderResults(fragment.response);
+                  continue;
                 }
+                resultVersion = parseInt(line.trim(), 10);
               }
-              lines = lines.filter(line => !line.startsWith('first '));
-              lines.forEach(function(count) {
-                count = parseInt(count.trim(), 10);
-                resultVersion = Number.isFinite(count) ? count : resultVersion + 1;
-              });
-              if (lines.length) {
-                controller.progress.count(resultVersion);
-                updateCount();
-              }
-              if (lines.length && resultVersion > requestedStart && !result.done) {
-                // Throttle partial updates, but install a confirmed full page
-                // as soon as it is available, including during slower scans.
-                renderSoon(previousSize < {{ cl.list_per_page }} && resultVersion >= requestedStart + {{ cl.list_per_page }});
-              }
+              controller.progress.count(resultVersion);
+              updateCount();
               if (!result.done) return read();
-              // A resumed later page needs settled pagination, even if the last
-              // count matches a provisional first-page render.
-              // SQL waves contain the ordered page plus its lookahead. An
-              // unchanged final count already has the correct pagination.
               controller.progress.finishing();
-              finished = true;
-              clearTimeout(pendingRender);
-              await renderPromise;
-              if (!token) renderedVersion = -1;
-              await renderNow();
-              if (renderedVersion !== resultVersion) await renderNow();
             });
           }
           return read();

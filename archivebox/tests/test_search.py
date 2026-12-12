@@ -1,3 +1,4 @@
+import json
 import os
 import re
 import shutil
@@ -1295,7 +1296,12 @@ class TestSearchBackendsE2E:
                     stream_started = time.monotonic()
                     stream_response = requester.get(
                         f"http://127.0.0.1:{archivebox_port}{stream_path}",
-                        headers={"Host": host},
+                        headers={
+                            "Host": host,
+                            "X-ArchiveBox-Search-Fragments": "1",
+                            "X-ArchiveBox-Search-Page": "first",
+                            "X-ArchiveBox-Search-Progress": "2",
+                        },
                         params={**params, "search_url": search_url},
                         stream=True,
                         timeout=(5, 30),
@@ -1306,52 +1312,38 @@ class TestSearchBackendsE2E:
                     counts = []
                     count_events = []
                     first_positive_elapsed = None
-                    first_partial_page_checked = False
-                    later_partial_page_checked = False
+                    fragments = []
+                    streamed_urls = set()
                     for line in stream_response.iter_lines(decode_unicode=True):
-                        if not line:
+                        if not line or line.startswith("work "):
                             continue
                         now = time.monotonic()
+                        if line.startswith(("first ", "rows ")):
+                            fragment = json.loads(line.split(" ", 1)[1])
+                            assert "No snapshots found." not in fragment["html"]
+                            emitted_urls = {expected_url for expected_url in expected_urls if expected_url in fragment["html"]}
+                            if not fragments:
+                                assert emitted_urls and fragment["count"] == 1 and not fragment["done"]
+                                assert now - stream_started < 1.0, (surface_name, search_mode, now - stream_started)
+                            streamed_urls.update(emitted_urls)
+                            fragments.append(fragment)
+                            continue
                         count = int(line.strip())
                         counts.append(count)
                         count_events.append((count, now - stream_started))
                         if count > 0 and first_positive_elapsed is None:
                             first_positive_elapsed = now - stream_started
 
-                        if count > 0 and not first_partial_page_checked:
-                            first_partial_page_checked = True
-                            partial_page_started = time.monotonic()
-                            partial_page = requester.get(
-                                f"http://127.0.0.1:{archivebox_port}{list_path}",
-                                headers={"Host": host},
-                                params=params,
-                                timeout=10,
-                            )
-                            partial_page_elapsed = time.monotonic() - partial_page_started
-                            assert partial_page.status_code == 200
-                            assert "No snapshots found." not in partial_page.text
-                            assert "127.0.0.1" in partial_page.text
-                            assert partial_page_elapsed < 1.0, (surface_name, search_mode, count, partial_page_elapsed)
-
-                        if count >= partial_count and not later_partial_page_checked:
-                            later_partial_page_checked = True
-                            partial_page = requester.get(
-                                f"http://127.0.0.1:{archivebox_port}{list_path}",
-                                headers={"Host": host},
-                                params=params,
-                                timeout=10,
-                            )
-                            assert partial_page.status_code == 200
-                            assert "No snapshots found." not in partial_page.text
-                            assert "127.0.0.1" in partial_page.text
-
                     total_elapsed = time.monotonic() - stream_started
                     assert counts[0] == 0, (surface_name, search_mode, counts[:10])
                     assert counts[1] == 1, (surface_name, search_mode, counts[:10])
                     assert counts[-1] == expected_count, (surface_name, search_mode, counts[-10:])
                     assert counts == sorted(counts), (surface_name, search_mode, counts[:20])
-                    assert first_partial_page_checked
-                    assert later_partial_page_checked
+                    assert fragments and any(fragment["count"] >= partial_count for fragment in fragments)
+                    assert fragments[-1]["count"] == expected_count and fragments[-1]["done"]
+                    # Later fragments can retain the already-rendered prefix
+                    # and carry only pagination; validate the combined rows.
+                    assert streamed_urls == set(expected_urls), (surface_name, search_mode, streamed_urls)
                     positive_events = [(count, elapsed) for count, elapsed in count_events if count > 0]
                     # Fast backends can stream the only positive match in one event; when
                     # there are multiple positive events, still verify progress stays live.
@@ -1387,6 +1379,21 @@ class TestSearchBackendsE2E:
                     assert cleared_page.status_code == 200
                     assert "No snapshots found." not in cleared_page.text
                     assert "127.0.0.1" in cleared_page.text
+
+                # Clients that only consume counts still receive the first
+                # batch and the final count without opting into HTML fragments.
+                params = {"q": "search-matrix", "search_mode": "meta"}
+                params["search_url"] = f"{list_path}?{urlencode(params)}"
+                with requester.get(
+                    f"http://127.0.0.1:{archivebox_port}{stream_path}",
+                    headers={"Host": host},
+                    params=params,
+                    stream=True,
+                    timeout=(5, 30),
+                ) as numeric_stream:
+                    assert numeric_stream.status_code == 200
+                    counts = [int(line) for line in numeric_stream.iter_lines(decode_unicode=True) if line.strip()]
+                assert counts[:2] == [0, 1] and counts == sorted(counts) and counts[-1] == len(urls), counts
 
                 for query, expected_url, absent_urls in (
                     (url_only_needle, url_only_url, (title_only_url, tag_only_url)),

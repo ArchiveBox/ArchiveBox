@@ -127,9 +127,10 @@ function searchProgress(pageSize) {
         },
     };
 }
-// Consume the first real row with the same renderer as a later HTTP fragment.
-function firstSearchFragment(line) {
-    if (!line.startsWith('first ')) return null;
-    const {html, headers, count} = JSON.parse(line.slice(6));
-    return {response: new Response(html, {headers}), count};
+function searchResultFragment(line) {
+    if (line.startsWith('error ')) throw new Error(line.slice(6));
+    const separator = line.indexOf(' ');
+    if (separator === -1 || !['first', 'rows'].includes(line.slice(0, separator))) return null;
+    const {html, headers, count, done} = JSON.parse(line.slice(separator + 1));
+    return {response: new Response(html, {headers}), count, done};
 }

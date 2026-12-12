@@ -1,5 +1,6 @@
 """Real streamed search refreshes preserve the user's bulk selection."""
 
+import json
 import re
 import shutil
 from uuid import UUID
@@ -62,9 +63,7 @@ def test_search_waves_preserve_selection(archivebox_daemon_server, browser_runti
         # Rows can now arrive several times before the deep scan has finished.
         # Exercise selection during that interval, then check the settled UI
         # against the actual stream completion event.
-        fragments = []
-        page.on("response", lambda response: fragments.append(response) if "x-archivebox-search-rows" in response.headers else None)
-        with page.expect_event("requestfinished", predicate=lambda request: "/search-stream/" in request.url):
+        with page.expect_event("requestfinished", predicate=lambda request: "/search-stream/" in request.url) as search:
             page.locator('#changelist-search [role="combobox"]').press("Enter")
             checkboxes = page.locator("#result_list input.action-select")
             expect(checkboxes).to_have_count(50)
@@ -87,10 +86,16 @@ def test_search_waves_preserve_selection(archivebox_daemon_server, browser_runti
         page.wait_for_load_state("networkidle")
         expect(page.locator(".action-summary")).to_have_attribute("data-display-count", "62")
         expect(page.locator("[data-pagination-count]")).to_have_text("62")
-        # Once the rank page has a lookahead, only the final pagination/total
-        # needs another HTTP fragment. The two late hits still count and sort.
-        filled = [i for i, response in enumerate(fragments) if "x-archivebox-search-page-filled" in response.headers]
+        # Once the rank page has a lookahead, only its final pagination and
+        # total need another fragment. The two late hits still count and sort.
+        search_response = search.value.response()
+        assert search_response is not None and search_response.ok
+        fragments = [
+            json.loads(line.split(" ", 1)[1]) for line in search_response.text().splitlines() if line.startswith(("first ", "rows "))
+        ]
+        filled = [i for i, fragment in enumerate(fragments) if "X-ArchiveBox-Search-Page-Filled" in fragment["headers"]]
         assert filled and len(fragments) - filled[0] <= 2
+        assert fragments[-1]["done"] and fragments[-1]["count"] == 62
         assert old_row.evaluate("row => row.isConnected")
         assert image.evaluate(
             "(el, original) => el.isConnected && el.getAttribute('src') === original && el.complete && el.naturalWidth > 0",
