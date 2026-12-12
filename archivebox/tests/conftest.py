@@ -1262,10 +1262,6 @@ def start_archivebox_server(
         if proc.poll() is not None:
             output = log_path.read_text(encoding="utf-8", errors="replace") if log_path else ""
             raise AssertionError(f"ArchiveBox server exited before opening port {port}:\n{output}")
-        output = log_path.read_text(encoding="utf-8", errors="replace") if log_path else ""
-        if not re.search(r"Worker worker_uvicorn: started RUNNING \(pid \d+,", output):
-            time.sleep(0.1)
-            continue
         # The foreground log follows worker output from EOF and can miss a
         # fast startup. Read only the new native worker log for this listener.
         try:
