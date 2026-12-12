@@ -2160,6 +2160,37 @@ class AddView(UserPassesTestMixin, FormView):
             return self.preview_workbook(request, workbook)
 
         text = request.POST.get("url", "")
+        if "url" not in request.POST and (source := request.FILES.get("url")):
+            from io import TextIOWrapper
+
+            from django.core.exceptions import RequestDataTooBig
+
+            # Django counts multipart text fields, but not files. Apply the same
+            # budget to the normalized text, including the existing form fields.
+            limit = settings.DATA_UPLOAD_MAX_MEMORY_SIZE - len("url") - 2
+            chunk_size = 64 * 1024
+            for name, values in request.POST.lists():
+                for value in values:
+                    limit -= len(name) + 2
+                    for offset in range(0, len(value), chunk_size):
+                        limit -= len(value[offset : offset + chunk_size].encode())
+            # UTF-8 decoding can only shrink the input by removing its BOM.
+            if len(request.FILES.getlist("url")) != 1:
+                return JsonResponse({}, status=400)
+            if source.size > limit + 3:
+                raise RequestDataTooBig("Bookmark preview exceeded DATA_UPLOAD_MAX_MEMORY_SIZE.")
+
+            # Match the textarea and multipart text's UTF-8 and newline handling.
+            parts = []
+            with TextIOWrapper(source.file, encoding="utf-8-sig", errors="replace", newline=None) as stream:
+                while chunk := stream.read(chunk_size):
+                    chunk = chunk.replace("\n", "\r\n")
+                    limit -= len(chunk.encode())
+                    if limit < 0:
+                        raise RequestDataTooBig("Bookmark preview exceeded DATA_UPLOAD_MAX_MEMORY_SIZE.")
+                    parts.append(chunk)
+            text = "".join(parts)
+
         input_format = bookmark_input_format(text)
         entries = (
             (entry for record in iter_json_records(text) if isinstance(record, dict) and (entry := json_object_to_entry(record)))

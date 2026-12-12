@@ -296,3 +296,62 @@ def test_upload_browser_and_native_parser(initialized_archive, browser_runtime, 
                 assert snapshot.bookmarked_at.date().isoformat() == case["date"]
                 assert case["tags"].issubset(set(snapshot.tags.values_list("name", flat=True)))
         assert Crawl.objects.get(urls="https://example.com/dropped-text").snapshot_set.get().url == "https://example.com/dropped-text"
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("filename", "contents"),
+    [
+        (
+            "bookmarks.csv",
+            b'\xef\xbb\xbftype,schema_version,url,title\r\nSnapshot,1,https://www.rfc-editor.org/rfc/rfc9110.html,"quotes ""and""\ra newline \xff"\r',
+        ),
+        ("bookmarks.jsonl", b'\xef\xbb\xbf{"url":"https://www.rfc-editor.org/rfc/rfc9110.html","title":"UTF-8 \xff"}\r'),
+    ],
+)
+def test_upload_file_preview_matches_existing_text(admin_user, settings, tmp_path, filename, contents):
+    from django.test import Client
+
+    from archivebox.tests.conftest import ADMIN_TEST_HOST
+
+    client = Client(enforce_csrf_checks=True, HTTP_HOST=ADMIN_TEST_HOST)
+    client.force_login(admin_user)
+    assert client.get("/add/").status_code == 200
+    csrf = client.cookies[settings.CSRF_COOKIE_NAME].value
+    source = tmp_path / filename
+    source.write_bytes(contents)
+    text = contents.decode("utf-8-sig", errors="replace").replace("\r\n", "\n").replace("\r", "\n").replace("\n", "\r\n")
+    fields = {"preview": "1", "csrfmiddlewaretoken": csrf}
+    expected = client.post("/add/", {**fields, "url": text})
+    with source.open("rb") as stream:
+        actual = client.post("/add/", {**fields, "url": stream})
+    assert actual.status_code == expected.status_code == 200
+    assert (
+        actual.json()
+        == expected.json()
+        == {
+            "format": "csv" if filename.endswith(".csv") else "json",
+            "urls": ["https://www.rfc-editor.org/rfc/rfc9110.html"],
+        }
+    )
+    with source.open("rb") as stream:
+        assert client.post("/add/", {"preview": "1", "url": stream}).status_code == 403
+    with source.open("rb") as stream:
+        assert client.post("/add/", {**fields, "url": ["", stream]}).json() == {"format": None, "urls": []}
+    with source.open("rb") as stream, source.open("rb") as other:
+        assert client.post("/add/", {**fields, "url": [stream, other]}).status_code == 400
+
+    # Both versions of the same body must cross Django's configured threshold together.
+    post_cost = sum(len(key) + 2 + len(value.encode()) for key, value in {**fields, "url": text}.items())
+    for budget, status in ((post_cost, 200), (post_cost - 1, 400)):
+        settings.DATA_UPLOAD_MAX_MEMORY_SIZE = budget
+        assert client.post("/add/", {**fields, "url": text}).status_code == status
+        with source.open("rb") as stream:
+            assert client.post("/add/", {**fields, "url": stream}).status_code == status
+
+    settings.DATA_UPLOAD_MAX_MEMORY_SIZE = 256
+    for contents in (b"\xff" * 100, b"x" * 512):
+        source.write_bytes(contents)
+        with source.open("rb") as stream:
+            assert client.post("/add/", {**fields, "url": stream}).status_code == 400
+    assert not Crawl.objects.exists()

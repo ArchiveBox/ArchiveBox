@@ -846,6 +846,7 @@
 
     let previewRequest;
     let previewInput;
+    let originalPreviewFile;
     let previewResult;
     let previewQueued = false;
     function queueURLPreview() {
@@ -860,17 +861,21 @@
         // Preview work must stay bounded even for multi-megabyte
         // exports. The textarea is submitted unchanged to the CLI.
         const text = urlTextarea.value;
+        const inputChanged = previewInput !== text;
+        const file = inputChanged && originalPreviewFile?.text === text ? originalPreviewFile.file : null;
+        originalPreviewFile = null;
         // A complete URL on the first line cannot be the JSON opener or a CSV header.
         const firstURLLine = /^[\ufeff \t\r\n]*https?:\/\/[^\s,"]+[ \t]*(?:\r?\n|$)/i.exec(text.slice(0, 8192));
         const plainURL = firstURLLine && (text.length <= 8192 || firstURLLine[0].endsWith('\n'));
         let parsed = null;
         if (text && !plainURL) {
-            if (previewInput !== text) {
+            if (inputChanged) {
                 previewRequest?.abort();
                 previewRequest = new AbortController();
                 previewInput = text;
                 const body = new FormData();
-                body.set('url', text);
+                if (file) body.set('url', file, 'input.txt');
+                else body.set('url', text);
                 body.set('preview', '1');
                 body.set('csrfmiddlewaretoken', document.querySelector('[name=csrfmiddlewaretoken]').value);
                 previewResult = fetch(location.pathname, {method: 'POST', body, signal: previewRequest.signal})
@@ -951,7 +956,8 @@
             for (const file of files) {
                 try {
                     let text;
-                    if (/\.xlsx$/i.test(file.name)) {
+                    const isWorkbook = /\.xlsx$/i.test(file.name);
+                    if (isWorkbook) {
                         // A workbook stores labeled hyperlinks separately from its cell text.
                         const body = new FormData();
                         body.set('preview', '1');
@@ -976,7 +982,12 @@
                     if (!text) continue;
                     // Keep the full form value without laying out a large export before preview.
                     if (file.size >= bulkUploadSize) deferURLList(true);
-                    urlTextarea.value += (urlTextarea.value && !urlTextarea.value.endsWith('\n') ? '\n' : '') + text;
+                    const previousText = urlTextarea.value;
+                    urlTextarea.value = previousText + (previousText && !previousText.endsWith('\n') ? '\n' : '') + text;
+                    // The unchanged file is already a Blob. Multipart text would encode the whole export again on the renderer thread.
+                    originalPreviewFile = !previousText && !isWorkbook && files.length === 1 && file.size >= bulkUploadSize
+                        ? {file, text: urlTextarea.value}
+                        : null;
                     urlTextarea.dispatchEvent(new Event('input', { bubbles: true }));
                     urlTextarea.dispatchEvent(new Event('change', { bubbles: true }));
                 } catch (error) {
