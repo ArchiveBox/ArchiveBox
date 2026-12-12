@@ -241,6 +241,8 @@ class CrawlRunner:
         self.selected_plugins = selected_plugins
         self.initial_snapshot_ids = snapshot_ids
         self.snapshot_tasks: dict[str, asyncio.Task[None]] = {}
+        self._snapshot_events: dict[str, SnapshotEvent] = {}
+        self._deleting_snapshot_ids: set[str] = set()
         self.snapshot_semaphore = asyncio.Semaphore(1)
         self.max_concurrent_snapshots = 1
         self._warmup_snapshot_id: str | None = None
@@ -428,6 +430,28 @@ class CrawlRunner:
         crawl = await Crawl.objects.only("status").aget(id=self.crawl.id)
         return crawl.is_paused
 
+    async def stop_requested_snapshots(self) -> None:
+        from archivebox.core.models import Snapshot
+
+        active_ids = [
+            snapshot_id
+            for snapshot_id, task in self.snapshot_tasks.items()
+            if not task.done() and snapshot_id not in self._deleting_snapshot_ids
+        ]
+        if not active_ids:
+            return
+        # The durable delete intent changes the lease but cancelling the task
+        # waiting for SnapshotEvent does not stop the hook processes it owns.
+        deleted = Snapshot.objects.filter(pk__in=active_ids, status=Snapshot.DELETING_STATE).values_list("pk", flat=True)
+        async for snapshot_pk in deleted:
+            snapshot_id = str(compact_uuid(snapshot_pk))
+            task = self.snapshot_tasks.get(snapshot_id)
+            if task is None or task.done() or snapshot_id in self._deleting_snapshot_ids:
+                continue
+            self._deleting_snapshot_ids.add(snapshot_id)
+            if (snapshot_event := self._snapshot_events.get(snapshot_id)) is not None:
+                self.process_service.force_stop_snapshot(snapshot_event)
+
     async def watch_for_cancelled_crawl(self, parent_event: BaseEvent, *, poll_interval: float = 1.0) -> None:
         from abx_dl.events import CrawlAbortEvent
 
@@ -439,6 +463,7 @@ class CrawlRunner:
             if self._signal_abort_requested:
                 return
             if not await self.crawl_is_cancelled():
+                await self.stop_requested_snapshots()
                 continue
             # The database watcher runs outside an event handler, where the
             # parent has no current bus. Preserve its lineage on our own bus.
@@ -624,6 +649,15 @@ class CrawlRunner:
         self._initial_snapshot_admitted = False
         self.snapshot_tasks[snapshot_id] = task
 
+        def forget_snapshot_control(owner: asyncio.Task[None]) -> None:
+            # A queued attempt can finish without ever registering SnapshotEvent.
+            # A delayed callback must not clear control for a replacement task.
+            if self.snapshot_tasks.get(snapshot_id) in (None, owner):
+                self._snapshot_events.pop(snapshot_id, None)
+                self._deleting_snapshot_ids.discard(snapshot_id)
+
+        task.add_done_callback(forget_snapshot_control)
+
     async def stop_snapshot_tasks(self) -> None:
         if not self.snapshot_tasks:
             return
@@ -798,6 +832,9 @@ class CrawlRunner:
         for snapshot_id in active_snapshot_ids:
             renewed = await self.snapshot_service.renew_lease(snapshot_id, lease_until)
             if renewed is False:
+                await self.stop_requested_snapshots()
+                if snapshot_id in self._deleting_snapshot_ids:
+                    continue
                 task = self.snapshot_tasks.get(snapshot_id)
                 if task is not None and not task.done():
                     task.cancel()
@@ -1443,6 +1480,7 @@ class CrawlRunner:
         from abx_dl.config import GlobalConfig, RuntimeConfig
         from abx_dl.services.snapshot_service import SnapshotService as HookSnapshotService
         from abxbus.event_bus import get_current_event
+        from archivebox.core.models import Snapshot
 
         async with self.snapshot_semaphore:
             parent_event = crawl_start_event or get_current_event()
@@ -1450,6 +1488,8 @@ class CrawlRunner:
                 raise RuntimeError("Snapshot events must be emitted from a CrawlStartEvent handler")
             crawl_start_event = parent_event
             snapshot = await self.load_snapshot_payload(snapshot_id, prepare=False)
+            if snapshot["status"] == Snapshot.DELETING_STATE:
+                return
             try:
                 await sync_to_async(snapshot["_snapshot"].validate_url_for_archiving, thread_sensitive=True)()
             except ValidationError as err:
@@ -1508,8 +1548,11 @@ class CrawlRunner:
                 derived_config_event.event_parent_id = crawl_start_event.event_id
                 await self.bus.emit(derived_config_event).now()
 
+            async def snapshot_abort_requested() -> bool:
+                return snapshot_id in self._deleting_snapshot_ids or await self.hook_abort_requested()
+
             async def prepare_snapshot(event: SnapshotEvent) -> None:
-                if event.snapshot_id != snapshot_id:
+                if event.snapshot_id != snapshot_id or snapshot_id in self._deleting_snapshot_ids:
                     return
                 # Preparation is part of the attempt, not a preflight outside
                 # its failure boundary. abx-dl sees this consumer's exception
@@ -1548,11 +1591,11 @@ class CrawlRunner:
                 config=RuntimeConfig(user=GlobalConfig(**config), derived=derived_config),
                 snapshot_phase_timeout=snapshot_phase_timeout,
                 snapshot_cleanup_phase_timeout=snapshot_phase_timeout,
-                abort_requested=self.hook_abort_requested,
+                abort_requested=snapshot_abort_requested,
             )
 
             async def project_cleanup(event: SnapshotCleanupEvent) -> None:
-                if event.snapshot_id == snapshot_id:
+                if event.snapshot_id == snapshot_id and snapshot_id not in self._deleting_snapshot_ids:
                     await self.snapshot_service.on_SnapshotCleanupEvent(event)
 
             # This serial phase listener must follow the generic cleanup owner:
@@ -1563,6 +1606,8 @@ class CrawlRunner:
             snapshot_event = None
             projected = False
             try:
+                if snapshot_id in self._deleting_snapshot_ids:
+                    return
                 snapshot_event = SnapshotEvent(
                     url=snapshot["url"],
                     snapshot_id=snapshot["id"],
@@ -1573,6 +1618,7 @@ class CrawlRunner:
                     event_handler_slow_timeout=slow_warning_timeout(snapshot_phase_timeout),
                 )
                 snapshot_event.event_parent_id = crawl_start_event.event_id
+                self._snapshot_events[snapshot_id] = snapshot_event
                 emitted_snapshot_event = self.bus.emit(snapshot_event)
                 await emitted_snapshot_event.now(timeout=snapshot_phase_timeout)
                 await emitted_snapshot_event.wait(timeout=snapshot_phase_timeout)

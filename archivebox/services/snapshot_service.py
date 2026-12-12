@@ -16,7 +16,7 @@ def _load_discovery_context(snapshot_id: str):
     from archivebox.core.models import Snapshot
 
     snapshot = Snapshot.objects.select_related("crawl", "crawl__created_by", "crawl__persona").filter(id=snapshot_id).first()
-    if snapshot is None:
+    if snapshot is None or snapshot.status == Snapshot.DELETING_STATE:
         return None
     crawl = snapshot.crawl
     if crawl.status not in crawl.RUNNABLE_STATES or crawl.is_paused or snapshot.depth >= crawl.max_depth:
