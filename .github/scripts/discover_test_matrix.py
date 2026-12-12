@@ -18,8 +18,7 @@ def main() -> None:
     # dependencies and hosted-only requirements keep independent jobs. Known
     # medium files share the same 180-second budget: a 60-second file need not
     # pay a fresh runner queue, checkout, dependency install and worker startup.
-    timings = json.loads((root / ".github/test-durations.json").read_text())
-    durations = timings["seconds"]
+    durations = json.loads((root / ".github/test-durations.json").read_text())["seconds"]
     environments = {
         path: line.removeprefix("# ci-environment: ").strip()
         for path in archivebox_tests
@@ -69,6 +68,9 @@ def main() -> None:
             measured_batches.append(([test_path], duration))
     batches.extend(sorted(paths) for paths, _ in measured_batches)
 
+    # Discovery supplies a pool only for trusted Linux CI. Busy listeners can
+    # take queued work; historical timings should not divert it to hosted runners.
+    local_available = int(os.environ.get("LOCAL_CI_ONLINE_RUNNERS", "0")) > 0
     matrix: list[dict[str, object]] = []
     for paths in batches:
         matrix.append(
@@ -82,7 +84,7 @@ def main() -> None:
                 if paths == ["archivebox/tests/test_auth_ldap.py"]
                 else "",
                 "count": len(paths),
-                "local": False,
+                "local": local_available and all(root / path not in hosted for path in paths),
                 "environment": "",
                 "max_workers": min((max_workers[root / path] for path in paths if root / path in max_workers), default=0),
             },
@@ -102,29 +104,8 @@ def main() -> None:
             },
         )
 
-    # Keep longer jobs early in the hosted queue. Unknown durations aren't
-    # evidence that an ordinary test will fit in the available local time.
+    # Keep longer jobs early in the queue so they need not wait behind short ones.
     matrix.sort(key=lambda item: sum(durations.get(path, 60) for path in item["paths"]), reverse=True)
-    measured = [
-        (sum(durations[path] for path in item["paths"]), item)
-        for item in matrix
-        if not item["environment"] and all(path in durations for path in item["paths"])
-    ]
-    eligible = [(seconds, item) for seconds, item in reversed(measured) if all(root / path not in hosted for path in item["paths"])]
-    online = int(os.environ.get("LOCAL_CI_ONLINE_RUNNERS", "0"))
-    if online > 0 and eligible:
-        # Allow for GitHub to start local jobs in any order. Once all slots
-        # are filled, the last one to finish can start at most after the
-        # other jobs' work divided over the online slots.
-        hosted_seconds = measured[0][0]
-        overhead = timings["local_job_overhead_seconds"]
-        local_work = 0
-        for selected, (seconds, item) in enumerate(eligible):
-            cost = overhead + seconds
-            if cost * online + (local_work if selected >= online else 0) > hosted_seconds * online:
-                break
-            item["local"] = True
-            local_work += cost
 
     discovered_paths = [path for entry in matrix for path in entry["paths"]]
     if len(discovered_paths) != len(set(discovered_paths)):
