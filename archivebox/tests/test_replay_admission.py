@@ -53,6 +53,107 @@ def test_idle_http_requests_are_not_evidence_of_cpu_overload(snapshot):
     asyncio.run(run())
 
 
+def test_buffered_redirect_releases_its_slot_before_the_client_can_follow_it(snapshot, initialized_archive):
+    from threading import Event
+
+    from django.core.signals import request_finished
+    from django.test import override_settings
+
+    from archivebox.core.asgi import ArchiveBoxASGIHandler
+
+    scope = {
+        **replay_scope(snapshot),
+        "scheme": "http",
+        "path": "/",
+        "raw_path": b"/",
+        "query_string": b"",
+        "headers": [(b"host", b"archivebox.localhost")],
+    }
+
+    async def run():
+        app = ReplayAdmission(ArchiveBoxASGIHandler(), max_active=2)
+        loop = asyncio.get_running_loop()
+        entered_cleanup = asyncio.Event()
+        finish_cleanup = Event()
+
+        def wait_during_cleanup(**_kwargs):
+            loop.call_soon_threadsafe(entered_cleanup.set)
+            assert finish_cleanup.wait(5)
+
+        request_finished.connect(wait_during_cleanup, sender=ArchiveBoxASGIHandler)
+        client = ApplicationCommunicator(app, scope)
+        try:
+            await client.send_input({"type": "http.request", "body": b"", "more_body": False})
+            await asyncio.wait_for(entered_cleanup.wait(), 5)
+            assert client.output_queue.empty()
+            assert app.active == 1
+            assert (await exchange(app, scope))[0]["status"] == 429
+        finally:
+            finish_cleanup.set()
+            request_finished.disconnect(wait_during_cleanup, sender=ArchiveBoxASGIHandler)
+            await client.wait(timeout=5)
+
+        redirect = await client.receive_output()
+        assert redirect["status"] == 302
+        assert (await client.receive_output())["body"] == b""
+        assert app.active == 0
+        assert (await exchange(app, scope))[0]["status"] == 302
+
+        incoming = asyncio.Queue()
+        await incoming.put({"type": "http.request", "body": b"", "more_body": False})
+
+        async def disconnected(message):
+            assert message["status"] == 302 and app.active == 0
+            raise BrokenPipeError
+
+        with pytest.raises(BrokenPipeError):
+            await app(scope, incoming.get, disconnected)
+        assert app.active == 0
+        assert (await exchange(app, scope))[0]["status"] == 302
+
+    with override_settings(BASE_URL="http://archivebox.localhost", PUBLIC_INDEX=True):
+        asyncio.run(run())
+
+
+def test_deferred_replay_headers_still_time_out_during_cleanup(snapshot, initialized_archive, monkeypatch):
+    from threading import Event
+
+    from django.core.signals import request_finished
+
+    from archivebox.core.asgi import ArchiveBoxASGIHandler
+
+    monkeypatch.setattr("archivebox.core.replay_admission._REPLAY_PREHEADER_TIMEOUT_SECONDS", 1.0)
+    scope = replay_scope(snapshot)
+    path = scope["path"].removesuffix("payload.txt") + "index.html"
+    scope.update(path=path, raw_path=path.encode(), query_string=b"")
+
+    async def run():
+        app = ReplayAdmission(RequestActivityObserver(ArchiveBoxASGIHandler()), max_active=2)
+        loop = asyncio.get_running_loop()
+        entered_cleanup = asyncio.Event()
+        finish_cleanup = Event()
+
+        def wait_during_cleanup(**_kwargs):
+            loop.call_soon_threadsafe(entered_cleanup.set)
+            assert finish_cleanup.wait(5)
+
+        request_finished.connect(wait_during_cleanup, sender=ArchiveBoxASGIHandler)
+        client = ApplicationCommunicator(app, scope)
+        try:
+            await client.send_input({"type": "http.request", "body": b"", "more_body": False})
+            await asyncio.wait_for(entered_cleanup.wait(), 5)
+            assert (await client.receive_output(timeout=3))["status"] == 504
+            assert (await client.receive_output())["type"] == "http.response.body"
+            assert app.active == 1
+        finally:
+            finish_cleanup.set()
+            request_finished.disconnect(wait_during_cleanup, sender=ArchiveBoxASGIHandler)
+            await client.wait(timeout=5)
+        assert app.active == 0 and client.output_queue.empty()
+
+    asyncio.run(run())
+
+
 def test_replay_uses_every_unreserved_request_slot(snapshot):
     scope = replay_scope(snapshot)
 

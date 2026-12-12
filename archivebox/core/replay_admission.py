@@ -25,6 +25,8 @@ from archivebox.workers.request_activity import REPLAY_PREHEADER_DEADLINE
 _REPLAY_PREHEADER_TIMEOUT_SECONDS = 15.0
 _SLOW_STORAGE_WAIT_SECONDS = 1.0
 _STORAGE_WAIT_LOG_INTERVAL_SECONDS = 10.0
+DEFER_BUFFERED_RESPONSE = "archivebox.defer_buffered_response"
+MAX_DEFERRED_RESPONSE_BYTES = 64 * 1024
 _SAVE_API_ROUTES = {("POST", "/api/v1/cli/add"), ("GET", "/api/v1/personas/personas")}
 
 
@@ -72,6 +74,48 @@ def _has_save_authorization(scope, api):
     finally:
         # This isolated, bounded probe runs outside Django's request lifecycle.
         connections.close_all()
+
+
+class _BufferedResponse:
+    def __init__(self):
+        self._pending = []
+        self._enabled = self._discarded = False
+
+    def defer(self):
+        self._enabled = True
+
+    def discard(self):
+        self._pending.clear()
+        self._discarded = True
+
+    def wrap(self, send):
+        async def capture(message):
+            if self._discarded:
+                return
+            if self._enabled:
+                kind = message["type"]
+                if not self._pending and kind == "http.response.start" and not message.get("trailers"):
+                    self._pending.append(message)
+                    return
+                if (
+                    len(self._pending) == 1
+                    and kind == "http.response.body"
+                    and not message.get("more_body")
+                    and len(message.get("body", b"")) <= MAX_DEFERRED_RESPONSE_BYTES
+                ):
+                    self._pending.append(message)
+                    return
+                # A wrapper can turn a buffered Django response into a stream.
+                self._enabled = False
+                await self.flush(send)
+            await send(message)
+
+        return capture
+
+    async def flush(self, send):
+        pending, self._pending = self._pending, []
+        for message in pending:
+            await send(message)
 
 
 class ReplayAdmission:
@@ -269,10 +313,12 @@ class ReplayAdmission:
         if qualification is not None and not qualification.cancelled():
             qualification.exception()
 
-    async def _serve_ordinary(self, scope, receive, send):
+    async def _serve_ordinary(self, scope, receive, send, buffered=None):
+        if buffered is not None:
+            scope = {**scope, DEFER_BUFFERED_RESPONSE: buffered.defer}
         route_root = scope["path"].removeprefix("/").partition("/")[0]
         if scope["method"] not in {"GET", "HEAD"} or route_root in {"add", "admin", "api"}:
-            return await self.application(scope, receive, send)
+            return await self.application(scope, receive, buffered.wrap(send) if buffered is not None else send)
 
         loop = asyncio.get_running_loop()
         admitted_at = loop.time()
@@ -318,6 +364,8 @@ class ReplayAdmission:
             callsite = replay_io_callsite(operation.thread_id) if operation is not None else None
             if current_operation[0] is not operation:
                 callsite = "operation-finished"
+            if buffered is not None:
+                buffered.discard()
             timeout_response = loop.create_task(send_timeout(operation, timeout_at, callsite))
             record_replay_preheader_timeout(timeout_span, operation, timeout_at, loop.time() - admitted_at)
 
@@ -379,7 +427,7 @@ class ReplayAdmission:
                     REPLAY_PREHEADER_OPERATION: current_operation,
                 },
                 receive,
-                send_before_timeout,
+                buffered.wrap(send_before_timeout) if buffered is not None else send_before_timeout,
             )
         finally:
             finished = True
@@ -402,11 +450,18 @@ class ReplayAdmission:
         # At the one-slot floor both classes still need to make progress.
         ordinary_limit = max(1, self.max_active - 1) if self.max_active is not None else None
         if ordinary_limit is None or (self.active - self.save_active < ordinary_limit and self.active < self.max_active):
+            # A client can follow a completed redirect before Django closes
+            # its response. Keep both streaming lifetimes and the one-slot
+            # limit intact: publish only small, ready responses after cleanup.
+            buffered = _BufferedResponse() if ordinary_limit == 1 else None
             self.active += 1
             try:
-                return await self._serve_ordinary(scope, receive, send)
+                result = await self._serve_ordinary(scope, receive, send, buffered)
             finally:
                 self.active -= 1
+            if buffered is not None:
+                await buffered.flush(send)
+            return result
 
         route = (scope["method"], scope["path"])
         assert self.max_active is not None

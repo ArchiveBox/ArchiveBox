@@ -11,7 +11,7 @@ from django.core.handlers.asgi import ASGIHandler
 from django.conf import settings
 
 from archivebox.config.django import setup_django
-from archivebox.core.replay_admission import ReplayAdmission
+from archivebox.core.replay_admission import DEFER_BUFFERED_RESPONSE, MAX_DEFERRED_RESPONSE_BYTES, ReplayAdmission
 from archivebox.core.replay_timing import ReplayPhaseObserver
 from archivebox.workers.request_activity import RequestActivityObserver, bind_request_activity
 from archivebox.plugins.discovery import wrap_plugin_asgi
@@ -37,6 +37,13 @@ class ArchiveBoxASGIHandler(ASGIHandler):
         finally:
             if close is not None:
                 await close()
+
+    async def run_get_response(self, request):
+        response = await super().run_get_response(request)
+        defer = request.scope.get(DEFER_BUFFERED_RESPONSE)
+        if defer is not None and not response.streaming and len(response.content) <= min(self.chunk_size, MAX_DEFERRED_RESPONSE_BYTES):
+            defer()
+        return response
 
     def create_request(self, scope, body_file):
         # ASGI already spools the complete body. Django's multipart parser
