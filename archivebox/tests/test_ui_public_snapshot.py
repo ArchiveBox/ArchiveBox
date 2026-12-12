@@ -18,6 +18,7 @@ from archivebox.tests.conftest import (
     init_archive,
     run_archivebox_cmd,
     start_archivebox_server,
+    stop_archivebox_process,
     stop_server,
     get_http_response,
     localhost_session,
@@ -146,20 +147,24 @@ def test_replay_security_upgrade_revokes_existing_sessions_once(tmp_path):
     create_admin_and_token(tmp_path)
     port = get_free_port()
     env = cli_env(port=port, server=True, SERVER_SECURITY_MODE="safe-subdomains-fullreplay")
+    # These requests need a real web stack, not a daemon that can outlive
+    # the pytest worker and keep competing with the following tests.
+    server = start_archivebox_server(tmp_path, env=env, port=port, log_name="replay-before-upgrade.log")
     try:
-        start_archivebox_server(tmp_path, env=env, port=port)
         session, _ = _login_admin_over_full_server(port)
         before = session.get(f"http://admin.archivebox.localhost:{port}/admin/", timeout=10, allow_redirects=False)
         assert before.status_code == 200
-        stop_server(tmp_path)
+    finally:
+        stop_archivebox_process(server)
 
-        # Reverse only this no-op rollback so the upgrade can be exercised with
-        # a real session minted by a real login before the revocation migration.
-        for target in ("0058_snapshot_deleting_status", "0059_revoke_exposed_replay_sessions"):
-            migrated = run_archivebox_cmd(["manage", "migrate", "core", target, "--noinput"], cwd=tmp_path, env=env)
-            assert migrated.returncode == 0, migrated.stderr
+    # Reverse only this no-op rollback so the upgrade can be exercised with
+    # a real session minted by a real login before the revocation migration.
+    for target in ("0058_snapshot_deleting_status", "0059_revoke_exposed_replay_sessions"):
+        migrated = run_archivebox_cmd(["manage", "migrate", "core", target, "--noinput"], cwd=tmp_path, env=env)
+        assert migrated.returncode == 0, migrated.stderr
 
-        start_archivebox_server(tmp_path, env=env, port=port)
+    server = start_archivebox_server(tmp_path, env=env, port=port, log_name="replay-after-upgrade.log")
+    try:
         revoked = session.get(f"http://admin.archivebox.localhost:{port}/admin/", timeout=10, allow_redirects=False)
         assert revoked.status_code == 302
         assert "/admin/login/" in revoked.headers["Location"]
@@ -169,7 +174,7 @@ def test_replay_security_upgrade_revokes_existing_sessions_once(tmp_path):
         retained = fresh_session.get(f"http://admin.archivebox.localhost:{port}/admin/", timeout=10, allow_redirects=False)
         assert retained.status_code == 200
     finally:
-        stop_server(tmp_path)
+        stop_archivebox_process(server)
 
 
 def _create_admin_user_with_cli(data_dir) -> None:
@@ -1001,8 +1006,8 @@ class TestPublicIndex:
             PUBLIC_INDEX="True",
         )
 
+        server = start_archivebox_server(tmp_path, env=env, port=port, log_name="private-bookmark-replay.log")
         try:
-            start_archivebox_server(tmp_path, env=env, port=port)
             session, csrf_token = _login_admin_over_full_server(port)
             snapshot = _create_private_snapshot_over_full_server(
                 tmp_path,
@@ -1113,7 +1118,7 @@ class TestPublicIndex:
             assert reloaded.status_code == 200
             assert recursive_test_site["root_url"] in reloaded.text
         finally:
-            stop_server(tmp_path)
+            stop_archivebox_process(server)
 
     @pytest.mark.parametrize(
         "revocation",
@@ -1138,8 +1143,8 @@ class TestPublicIndex:
             PUBLIC_INDEX="True",
         )
 
+        server = start_archivebox_server(tmp_path, env=env, port=port, log_name="private-replay-revocation.log")
         try:
-            start_archivebox_server(tmp_path, env=env, port=port)
             session, csrf_token = _login_admin_over_full_server(port)
             snapshot = _create_private_snapshot_over_full_server(
                 tmp_path,
@@ -1198,7 +1203,7 @@ class TestPublicIndex:
                 assert "/admin/login/" in logged_out.url
                 assert logged_out.url != snap_url
         finally:
-            stop_server(tmp_path)
+            stop_archivebox_process(server)
 
     @override_settings(PUBLIC_INDEX=True)
     def test_public_index_redirects_logged_in_users_to_admin_snapshot_list(self, client, admin_user):
