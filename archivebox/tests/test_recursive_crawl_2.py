@@ -16,8 +16,8 @@ from archivebox.tests.test_orm_helpers import use_archivebox_db
 pytestmark = pytest.mark.django_db(transaction=True)
 
 
-def assert_serialized_pressure_recovery(stderr, crawl_id, starts):
-    """Require a distinct measured recovery for each serial start."""
+def assert_explained_serial_admission(stderr, crawl_id, starts):
+    """Require a measured reason for launching serially with two captures due."""
     pressure_reason = r"(?:(?:cpu|memory|io) stalls|cpu quota throttling)"
     pressure_times = [
         datetime.fromisoformat(stamp).replace(tzinfo=timezone.utc)
@@ -33,32 +33,40 @@ def assert_serialized_pressure_recovery(stderr, crawl_id, starts):
         )
     ]
     decisions = [
-        (datetime.fromisoformat(stamp).replace(tzinfo=timezone.utc), int(adaptive), int(active), int(slots), int(cost), int(available))
-        for stamp, adaptive, active, slots, cost, available in re.findall(
+        (
+            datetime.fromisoformat(stamp).replace(tzinfo=timezone.utc),
+            int(adaptive),
+            int(active),
+            int(slots),
+            int(cost),
+            int(available),
+            parallel,
+        )
+        for stamp, adaptive, active, slots, cost, available, parallel in re.findall(
             r"\[([^]\n]+)\] INFO archivebox.workers.resource_admission Snapshot admission decision: "
-            r"configured=3 adaptive=(\d+) active=(\d+) slots=(\d+) observed_cost=(\d+) available=(\d+)(?: active_memory=(?:None|\d+))? pressure=none$",
+            r"configured=3 adaptive=(\d+) active=(\d+) slots=(\d+) observed_cost=(\d+) available=(\d+) "
+            r"active_memory=(?:None|\d+) parallel_available=(None|\d+) pressure=none$",
             stderr,
             re.M,
         )
     ]
-    assert starts and pressure_times and decisions, stderr
+    assert starts and decisions, stderr
     used_decisions = set()
     for index, started in enumerate(sorted(starts)):
         matching = [decision for decision in decisions if decision[0] <= started]
         assert matching, (started, stderr)
-        decision, adaptive, active, slots, cost, available = matching[-1]
+        decision, adaptive, active, slots, cost, available, parallel = matching[-1]
         assert active == 0 and 1 <= slots <= adaptive <= 3 and cost > 0 and available >= slots * cost, (started, stderr)
         assert decision not in used_decisions, (started, stderr)
         used_decisions.add(decision)
-        # The direct runner batches at most the remaining snapshot IDs. More
-        # than one slot fails to explain serialization while two are pending,
-        # but cannot launch a parallel capture when only the final ID remains.
-        remaining = len(starts) - index
-        assert remaining == 1 or (adaptive, slots) == (1, 1), (started, stderr)
-        assert any(pressure <= decision and 0 <= (started - pressure).total_seconds() < 10 for pressure in pressure_times), (
-            started,
-            stderr,
+        # The direct runner cannot start two captures if only one remains.
+        if len(starts) - index == 1:
+            continue
+        after_pressure = adaptive == 1 and any(
+            pressure <= decision and 0 <= (started - pressure).total_seconds() < 10 for pressure in pressure_times
         )
+        memory_available = min(available, int(parallel)) if parallel != "None" else available
+        assert slots == 1 and (after_pressure or memory_available < 2 * cost), (started, stderr)
 
 
 @pytest.mark.timeout(600)
@@ -127,8 +135,9 @@ def test_direct_url_crawl_measures_first_snapshot_before_parallel_admission(
         for right_id, right_start, right_end in later_intervals[index + 1 :]
     )
     if not overlapping:
-        # Shared CI can legitimately recover at one slot while these tiny
-        # captures finish. Unexplained serialization must still fail. The full
+        # A shared host can have memory for one capture without having enough
+        # for two after reserving RAM for HTTP. Unexplained serialization must
+        # still fail. The full
         # depth-two crawl separately requires actual cross-snapshot overlap.
         starts = [min(start for sid, start, _end in later_intervals if sid == snapshot.id) for snapshot in snapshots[1:]]
-        assert_serialized_pressure_recovery(result.stderr, str(crawl.id), starts)
+        assert_explained_serial_admission(result.stderr, str(crawl.id), starts)

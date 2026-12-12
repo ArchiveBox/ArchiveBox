@@ -281,6 +281,7 @@ class ResourceAdmission:
         ceiling = self.concurrency_limit(configured, pressure=False, now=time.monotonic())
         slots = self.slots_for_headroom(ceiling, active, observed_cost, headroom, active_memory=active_memory)
         first_slot = int(active == 0)
+        parallel_headroom = None
         if slots > first_slot:
             # Cache reclaim and swap can let a capture run, but parallel
             # captures must leave the RAM that HTTP already reserves.
@@ -289,7 +290,7 @@ class ResourceAdmission:
             slots = min(slots, max(first_slot, parallel_slots))
         if ceiling != previous_limit or slots < max(0, configured - active):
             logging.getLogger(__name__).info(
-                "Snapshot admission decision: configured=%s adaptive=%s active=%s slots=%s observed_cost=%s available=%s active_memory=%s pressure=%s",
+                "Snapshot admission decision: configured=%s adaptive=%s active=%s slots=%s observed_cost=%s available=%s active_memory=%s parallel_available=%s pressure=%s",
                 configured,
                 ceiling,
                 active,
@@ -297,6 +298,7 @@ class ResourceAdmission:
                 observed_cost,
                 headroom,
                 active_memory,
+                parallel_headroom,
                 pressure or "none",
             )
         return slots
