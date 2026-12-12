@@ -128,6 +128,73 @@ def test_buffered_redirect_releases_its_slot_before_the_client_can_follow_it(sna
         asyncio.run(run())
 
 
+def test_fixed_public_page_sends_last_chunk_after_releasing_its_slot(snapshot, initialized_archive):
+    from threading import Event
+
+    from django.core.signals import request_finished
+    from django.test import override_settings
+
+    from archivebox.core.asgi import ArchiveBoxASGIHandler
+    from archivebox.core.replay_admission import MAX_DEFERRED_RESPONSE_BYTES
+
+    snapshot.url = "https://archivebox.io/screenshots/"
+    snapshot.title = "ArchiveBox Screenshots"
+    snapshot.status = snapshot.StatusChoices.SEALED
+    snapshot.config = {**snapshot.config, "PERMISSIONS": "public"}
+    snapshot.save()
+    path = "/public/"
+    scope = {
+        **replay_scope(snapshot),
+        "path": path,
+        "raw_path": path.encode(),
+        "query_string": b"",
+        "headers": [(b"host", b"archivebox.localhost")],
+    }
+
+    async def run():
+        app = ReplayAdmission(RequestActivityObserver(ArchiveBoxASGIHandler()), max_active=2)
+        loop = asyncio.get_running_loop()
+        cleanup = asyncio.Event()
+        finish_cleanup = Event()
+
+        def hold_cleanup(**_kwargs):
+            loop.call_soon_threadsafe(cleanup.set)
+            assert finish_cleanup.wait(5)
+
+        request_finished.connect(hold_cleanup, sender=ArchiveBoxASGIHandler)
+        client = ApplicationCommunicator(app, scope)
+        try:
+            await client.send_input({"type": "http.request", "body": b"", "more_body": False})
+            await asyncio.wait_for(cleanup.wait(), 5)
+            headers = await client.receive_output()
+            assert headers["status"] == 200
+            length = int(dict(headers["headers"]).get(b"content-length", 0))
+            first = await client.receive_output()
+            assert first["more_body"]
+            parts = [first["body"]]
+            while not client.output_queue.empty():
+                chunk = client.output_queue.get_nowait()
+                assert chunk["more_body"], "The server completed the page before releasing its slot."
+                parts.append(chunk["body"])
+            assert app.active == 1
+        finally:
+            finish_cleanup.set()
+            request_finished.disconnect(hold_cleanup, sender=ArchiveBoxASGIHandler)
+            await client.wait(timeout=5)
+
+        final = await client.receive_output()
+        assert not final.get("more_body")
+        assert 0 < len(final["body"]) <= MAX_DEFERRED_RESPONSE_BYTES
+        page = b"".join([*parts, final["body"]])
+        assert not length or len(page) == length
+        assert snapshot.url.encode() in page
+        assert not app.active
+        assert (await exchange(app, scope))[0]["status"] == 200
+
+    with override_settings(BASE_URL="http://archivebox.localhost", PUBLIC_INDEX=True):
+        asyncio.run(run())
+
+
 def test_search_results_stream_stays_open_until_its_slot_is_released(snapshot, initialized_archive):
     from threading import Event
     from urllib.parse import urlencode

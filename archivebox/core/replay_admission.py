@@ -100,12 +100,16 @@ class _BufferedResponse:
             if self._enabled:
                 kind = message["type"]
                 if self._stream_end:
-                    # Let callers read every result while the search runs, but
-                    # do not tell them the response is finished while it can
-                    # still block their follow-up request in the sole slot.
+                    # Let callers read earlier chunks without waiting on cleanup,
+                    # but don't advertise completion while a follow-up would still
+                    # hit our occupied slot.
                     if kind == "http.response.start" and message.get("trailers"):
                         self._enabled = False
-                    elif kind == "http.response.body" and not message.get("more_body") and not message.get("body"):
+                    elif (
+                        kind == "http.response.body"
+                        and not message.get("more_body")
+                        and len(message.get("body", b"")) <= MAX_DEFERRED_RESPONSE_BYTES
+                    ):
                         self._pending.append(message)
                         self._context = copy_context()
                         return
