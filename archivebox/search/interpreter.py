@@ -1036,26 +1036,34 @@ class SnapshotSearch:
                 if head:
                     matches = matches.exclude(pk__in=head)
                 remaining = qs.exclude(pk__in=head) if head else qs
-                if self.streaming and not connections[qs.db].in_atomic_block:
-                    costs = [sql_predicate_cost(part) for part in self.sql.values()]
-                    if any(cost[0] for cost in costs):
-                        # Necessary cheap restrictions apply to every source.
-                        # Each remaining operator owns its reader; nested OR
-                        # and AND share the same bounded scheduling and proofs.
-                        _, possible = sql_bounds(self.tree, self.sql, db=qs.db, max_cost=(0, 0, math.inf))
-                        if isinstance(possible, Q):
-                            remaining = remaining.filter(possible)
-                        yield from self.stream_sql(remaining, stack)
-                        return
-                if sql_predicate_cost(self.complete_sql_predicate)[0]:
-                    cheap, _ = sql_bounds(self.tree, self.sql, db=qs.db, max_cost=(0, math.inf, math.inf))
+                stream_operands = (
+                    self.streaming
+                    and not connections[qs.db].in_atomic_block
+                    and any(sql_predicate_cost(part)[0] for part in self.sql.values())
+                )
+                # A standalone meta search already ranks scalar hits before
+                # inherited or per-snapshot JSON hits. Keep that first page
+                # priority when the remaining JSON work uses parallel readers.
+                standalone_meta = isinstance(self.tree, Term) and self.tree.field == "meta"
+                if (not stream_operands or standalone_meta) and sql_predicate_cost(self.complete_sql_predicate)[0]:
+                    cheap, _ = sql_bounds(self.tree, self.sql, max_cost=(0, math.inf, math.inf))
                     if isinstance(cheap, Q):
-                        rows = qs.filter(cheap).exclude(pk__in=head).order_by().values_list("pk", flat=True)
+                        rows = remaining.filter(cheap).order_by().values_list("pk", flat=True)
                         for pk in self.sql_rows(rows.iterator(chunk_size=1)):
                             if not self.active():
                                 return
                             yield pk
                         matches = matches.exclude(cheap)
+                        remaining = remaining.exclude(cheap)
+                if stream_operands:
+                    # Necessary cheap restrictions apply to every source.
+                    # Each remaining operator owns its reader; nested OR
+                    # and AND share the same bounded scheduling and proofs.
+                    _, possible = sql_bounds(self.tree, self.sql, db=qs.db, max_cost=(0, 0, math.inf))
+                    if isinstance(possible, Q):
+                        remaining = remaining.filter(possible)
+                    yield from self.stream_sql(remaining, stack)
+                    return
             # On a sparse predicate, fetching a batch delays its first match
             # until SQLite finds the last one (or exhausts the collection).
             if not self.active():
