@@ -252,10 +252,12 @@ def test_real_http_overload_rejects_without_queueing_and_recovers(initialized_ar
                             assert "Active requests:" in response.text
                             assert "Blocked requests (last 60s):" in response.text
 
-                for priority_url in (admin_url, f"http://127.0.0.1:{port}/health/"):
-                    fill_worker()
-                    blocked = client.get(priority_url, headers={"Host": admin_host}, timeout=2)
-                    assert blocked.status_code == 429
+                fill_worker()
+                blocked = client.get(admin_url, headers={"Host": admin_host}, timeout=2)
+                assert blocked.status_code == 429
+                # Liveness must distinguish a live process from saturated replay slots.
+                health = client.get(f"http://127.0.0.1:{port}/health/", headers={"Host": admin_host}, timeout=2)
+                assert health.status_code == 200
 
                 fill_worker()
                 rejected = client.post(
