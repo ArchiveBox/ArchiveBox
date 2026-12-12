@@ -1,3 +1,4 @@
+import './wisp.js';
 import { spawn } from 'node:child_process';
 import { BlockList } from 'node:net';
 import { WebSocket, WebSocketServer } from 'ws';

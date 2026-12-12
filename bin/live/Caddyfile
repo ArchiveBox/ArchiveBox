@@ -14,6 +14,12 @@
 	}
 	header /runtime/sw.js Service-Worker-Allowed /
 
+	header /runtime/android/* Access-Control-Allow-Origin "*"
+	header /runtime/android/* Access-Control-Expose-Headers "Content-Length, Content-Range, Accept-Ranges"
+
+	handle /runtime/wisp/ {
+		reverse_proxy 127.0.0.1:8128
+	}
 	handle /runtime/ethernet {
 		reverse_proxy 127.0.0.1:{$ARCHIVEBOX_ETHERNET_PORT:8127}
 	}

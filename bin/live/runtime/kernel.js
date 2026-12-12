@@ -9,7 +9,7 @@ let completed = 0;
 const steps = 5;
 async function attachAndroid() {
   if (!ready || !androidPort || !android) return;
-  const { connectAndroid } = await import('./relay.js?v=3');
+  const { connectAndroid } = await import('./relay.js?v=4');
   await connectAndroid(vm, androidPort);
   postMessage({androidReady:true});
 }

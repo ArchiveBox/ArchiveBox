@@ -9,7 +9,7 @@ RUN cat /usr/bin/caddy > /usr/local/bin/caddy && chmod 755 /usr/local/bin/caddy 
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev
-COPY ethernet.js ./
+COPY ethernet.js wisp.js wisp-address.mjs WasmDroid-LICENSE ./
 COPY Caddyfile /etc/caddy/Caddyfile
 COPY runtime /srv/runtime
 ENV HOME=/tmp
