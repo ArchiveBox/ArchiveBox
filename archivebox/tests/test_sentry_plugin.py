@@ -9,6 +9,7 @@ import subprocess
 import sys
 import time
 from io import BytesIO
+from pathlib import Path
 from datetime import datetime, timezone
 from uuid import UUID
 from importlib.metadata import version
@@ -302,17 +303,29 @@ def test_sentry_asgi_transport_cancellation(initialized_archive, httpserver):
             "shell",
             "-c",
             """
-import asyncio, gc, json, logging
+import asyncio, gc, json, logging, os
+from pathlib import Path
 from asgiref.testing import ApplicationCommunicator
 from archivebox.core.asgi import application
+from archivebox.core.models import Snapshot
+from archivebox.crawls.models import Crawl
 from archivebox.workers.request_activity import request_activity
 from opentelemetry.trace import get_current_span
 
-# Liveness intentionally skips Django's request body handling.
+url = 'https://news.ycombinator.com/'
+snapshot = Snapshot.objects.create(url=url, crawl=Crawl.objects.create(urls=url), config={'PERMISSIONS': 'public'})
+source = Path(os.environ['SENTRY_REPLAY_FIXTURE']).read_bytes()
+output = snapshot.output_dir / 'chrome' / 'navigation.json'
+output.parent.mkdir(parents=True)
+output.write_bytes(source)
+path = f'/snapshot/{snapshot.id}/chrome/navigation.json'
+
+# A real replay stream passes through Django's body handling without the
+# small-response buffer that may publish a response after request cleanup.
 scope = {
     'type': 'http', 'asgi': {'version': '3.0'}, 'http_version': '1.1',
-    'method': 'GET', 'scheme': 'http', 'path': '/robots.txt', 'raw_path': b'/robots.txt',
-    'query_string': b'', 'headers': [(b'host', b'localhost')],
+    'method': 'GET', 'scheme': 'http', 'path': path, 'raw_path': path.encode(),
+    'query_string': b'raw=1', 'headers': [(b'host', b'localhost')],
     'server': ('127.0.0.1', 80), 'client': ('127.0.0.1', 12345),
 }
 records = []
@@ -357,6 +370,7 @@ async def run():
             await asyncio.wait_for(entered.wait(), 5)
             assert spans[-1].is_recording()
             assert messages[0]['status'] == 200
+            assert sum(request_activity().values()) == 1
         finally:
             if cancel:
                 task.cancel()
@@ -373,7 +387,7 @@ async def run():
         assert sum(request_activity().values()) == 0
         assert get_current_span().get_span_context() == caller_context
         if not cancel:
-            assert b'User-agent: *\\n' in b''.join(m.get('body', b'') for m in messages)
+            assert b''.join(m.get('body', b'') for m in messages) == source
     gc.collect()
     assert not records, [(r.getMessage(), str(r.exc_info)) for r in records]
     return [format(span.get_span_context().span_id, '016x') for span in spans]
@@ -387,6 +401,7 @@ print(json.dumps(ids))
             "SENTRY_ENABLED": "true",
             "SENTRY_DSN": httpserver.url_for("/1").replace("http://", "http://public@"),
             "SENTRY_TRACES_SAMPLE_RATE": "1",
+            "SENTRY_REPLAY_FIXTURE": str(Path(__file__).parent / "fixtures/tlsnotary/hacker-news/navigation.json"),
         },
         check=False,
     )
