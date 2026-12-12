@@ -768,12 +768,10 @@ class CrawlAdmin(ConfigEditorMixin, BaseModelAdmin):
         crawl_ids = [crawl.pk for crawl in crawl_list]
         if not crawl_ids:
             return
-        # The sealed count feeds the stop reason even when not shown as a column.
         counts = Snapshot.crawl_total_and_status_counts(crawl_ids, status=Snapshot.StatusChoices.SEALED)
         for crawl in crawl_list:
             row = counts.get(str(crawl.pk), {})
             crawl.num_snapshots_cached = row.get("total", 0)
-            crawl.num_archived_snapshots_cached = row.get("status", 0)
             crawl.first_snapshot_at_cached = row.get("first_created_at")
             crawl.snapshots_output_size_cached = row.get("output_size", 0)
 
@@ -992,16 +990,21 @@ class CrawlAdmin(ConfigEditorMixin, BaseModelAdmin):
         if obj.pk in self.stop_reason_cache:
             return self.stop_reason_cache[obj.pk]
 
-        output_dir = obj.output_dir
-        config = self.limit_config_for_crawl(obj, output_dir)
-        reason = obj.stop_reason(
-            config=config,
-            output_dir=output_dir,
-            num_snapshots=obj.num_snapshots_cached,
-            num_sealed_snapshots=obj.num_archived_snapshots_cached,
-            first_snapshot_at=obj.first_snapshot_at_cached,
-            total_output_size=obj.snapshots_output_size_cached,
-        )
+        if obj.is_paused:
+            reason = "paused"
+        elif obj.status == Crawl.StatusChoices.SEALED:
+            # Sealing also ends queued work that hit a cap. Neither elapsed
+            # time since the crawl nor every child being sealed records why.
+            reason = "sealed" if obj.num_snapshots_cached else "no_viable_urls"
+        else:
+            output_dir = obj.output_dir
+            reason = obj.limit_stop_reason(
+                config=self.limit_config_for_crawl(obj, output_dir),
+                output_dir=output_dir,
+                num_snapshots=obj.num_snapshots_cached,
+                first_snapshot_at=obj.first_snapshot_at_cached,
+                total_output_size=obj.snapshots_output_size_cached,
+            )
         self.stop_reason_cache[obj.pk] = reason
         return reason
 
@@ -1022,7 +1025,7 @@ class CrawlAdmin(ConfigEditorMixin, BaseModelAdmin):
     def status_with_stop_reason(self, obj):
         status = "PAUSED" if obj.is_paused else str(obj.status or "").upper()
         reason = self.stop_reason_for_crawl(obj) if obj.is_paused or obj.status == Crawl.StatusChoices.SEALED else ""
-        if reason:
+        if reason and reason != "sealed":
             reason_label = reason.removeprefix("crawl_").replace("_", " ")
             return format_html(
                 '<span class="crawl-status-group"><span class="crawl-status crawl-status--{}">{}</span><span class="crawl-status-reason crawl-status-reason--{}">{}</span></span>',

@@ -787,14 +787,84 @@ def test_crawl_admin_prioritizes_running_before_pagination(admin_client, admin_u
         + sorted((row.pk for row in older), reverse=True)
     )
     assert actual == expected[:50]
+    # Snapshot totals on this page must not issue a separate query per Crawl.
     count_queries = [query["sql"] for query in queries if 'FROM "core_snapshot"' in query["sql"] and "GROUP BY" in query["sql"]]
     assert len(count_queries) == 1
-    assert "FILTER" in count_queries[0]  # Sealed count still drives the stop reason.
 
     second = admin_client.get(url, {"q": "priority-test", "p": 2}, HTTP_HOST=ADMIN_TEST_HOST)
     assert [row.pk for row in second.context["cl"].result_list] == expected[50:]
     filtered = admin_client.get(url, {"q": "priority-test", "status__exact": Crawl.StatusChoices.QUEUED}, HTTP_HOST=ADMIN_TEST_HOST)
     assert [row.pk for row in filtered.context["cl"].result_list] == [seeded[2].pk]
+
+
+@pytest.mark.parametrize(
+    ("crawl_status", "snapshot_statuses", "reason", "can_resume"),
+    [
+        ("sealed", ("sealed",), "sealed", True),
+        ("sealed", ("sealed", "queued"), "sealed", True),
+        ("sealed", (), "no_viable_urls", True),
+        ("paused", ("paused",), "paused", True),
+        ("started", ("started",), "crawl_timeout", False),
+    ],
+    ids=["sealed", "partial-seal", "empty", "paused", "active-cap"],
+)
+def test_crawl_admin_stop_reason_uses_current_limits_only_for_active_states(
+    admin_client,
+    admin_user,
+    crawl_status,
+    snapshot_statuses,
+    reason,
+    can_resume,
+):
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    origin = "https://news.ycombinator.com"
+    snapshot_at = timezone.now() - timedelta(days=2)
+    urls = [f"{origin}/{page}" for page in ("news", "newest")]
+    crawl = Crawl.objects.create(
+        urls="\n".join(urls),
+        config={"CRAWL_TIMEOUT": 86400},
+        status=crawl_status,
+        retry_at=None if crawl_status == Crawl.StatusChoices.SEALED else timezone.now(),
+        created_by=admin_user,
+    )
+    for url, status in zip(urls, snapshot_statuses, strict=False):
+        Snapshot.objects.create(
+            crawl=crawl,
+            url=url,
+            status=status,
+            created_at=snapshot_at,
+            retry_at=None if status == Snapshot.StatusChoices.SEALED else timezone.now(),
+        )
+
+    def get_change_page(expected_reason, expected_resume):
+        response = admin_client.get(crawl.admin_change_url, HTTP_HOST=ADMIN_TEST_HOST)
+        assert response.status_code == 200
+        assert response.context["crawl_stop_reason"] == expected_reason
+        body = response.content.decode()
+        assert re.search(rf"Stop reason:\s*<strong>{expected_reason}</strong>", body)
+        assert ('name="action" value="resume_selected_crawls"' in body) == expected_resume
+        assert crawl.snapshot_set.count() == len(snapshot_statuses)
+        assert crawl.snapshot_set.filter(status=Snapshot.StatusChoices.SEALED).count() == snapshot_statuses.count("sealed")
+
+    if snapshot_statuses:
+        assert crawl.limit_stop_reason() == "crawl_timeout"
+    get_change_page(reason, can_resume)
+
+    if crawl_status == Crawl.StatusChoices.SEALED and snapshot_statuses == ("sealed",):
+        response = admin_client.post(
+            reverse("admin:crawls_crawl_changelist"),
+            {"action": "resume_selected_crawls", "_selected_action": str(crawl.pk), "index": "0"},
+            HTTP_HOST=ADMIN_TEST_HOST,
+        )
+        assert response.status_code == 302
+        crawl.refresh_from_db()
+        assert crawl.status == Crawl.StatusChoices.QUEUED
+        assert crawl.retry_at is not None
+        assert crawl.limit_stop_reason() == "crawl_timeout"
+        get_change_page("crawl_timeout", False)
 
 
 def test_crawl_admin_stop_reasons_do_not_query_per_row(admin_client, admin_user):
@@ -834,12 +904,15 @@ def test_crawl_admin_stop_reasons_do_not_query_per_row(admin_client, admin_user)
         create_sealed_crawl(f"done-{i}")
     response, num_queries_more_rows = get_changelist()
 
-    # Limits are checked against the Snapshot stats loaded once for the page.
+    # Rendering status and counts for another ten sealed crawls must not
+    # fetch additional limits or Snapshot stats per row.
     assert num_queries_more_rows == num_queries
     content = response.content.decode()
-    assert "crawl-status-reason--crawl_timeout" in content
-    assert "crawl-status-reason--crawl_max_size" in content
-    assert content.count("crawl-status-reason--done") == 10
+    assert content.count('class="crawl-status crawl-status--sealed"') == 12
+    assert content.count("Resume crawl. Stop reason: sealed") == 12
+    assert "crawl-status-reason--crawl_timeout" not in content
+    assert "crawl-status-reason--crawl_max_size" not in content
+    assert "crawl-status-reason--done" not in content
 
 
 def test_crawl_job_display_names_preserve_admin_routes(admin_client):
