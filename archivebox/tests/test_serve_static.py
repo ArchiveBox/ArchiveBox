@@ -4,6 +4,7 @@ import pytest
 from django.test import RequestFactory
 
 from archivebox.misc.serve_static import serve_static_with_byterange_support
+from archivebox.tests.conftest import localhost_session
 
 
 @pytest.mark.django_db
@@ -273,9 +274,11 @@ def test_dynamic_resource_alias_renders_in_full_replay(snapshot, live_server, br
                 for frame in page.frames
                 if frame.locator("#content").count() and frame.locator("#content").inner_text().startswith("Captured chapter")
             )
-            resource = page.request.get(f"{urlsplit(content_frame.url).scheme}://{urlsplit(content_frame.url).netloc}/assets/chunk.js")
-            assert resource.status == 200
-            assert resource.body() == captured.read_bytes()
+            resource_url = f"{urlsplit(content_frame.url).scheme}://{urlsplit(content_frame.url).netloc}/assets/chunk.js"
+            with localhost_session() as http:
+                resource = http.get(resource_url, timeout=10)
+                assert resource.status_code == 200
+                assert resource.content == captured.read_bytes()
             (tmp_path / "dynamic-resource-timing.json").write_text(
                 json.dumps(
                     content_frame.evaluate("""() => {

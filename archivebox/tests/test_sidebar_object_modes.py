@@ -14,6 +14,7 @@ from archivebox.importers.catalog import get_importer_providers, get_importers
 from archivebox.importers.models import ImporterRun, ImporterSource
 from archivebox.machine.models import Machine
 from archivebox.personas.models import Persona
+from archivebox.tests.conftest import browser_loopback_get
 from archivebox.tests.test_snapshot_exports import exported_body_ids
 
 
@@ -135,9 +136,9 @@ def test_snapshot_object_sidebar_modes_in_browser(live_server, admin_user, brows
             csv_path = menu.get_by_role("menuitem", name="CSV", exact=True).get_attribute("href")
             csv_query = parse_qs(urlsplit(csv_path).query)
             assert csv_query[parameter] == [str(pk)] and csv_query["q"] == [search]
-            exported = page.request.get(urljoin(page.url, csv_path))
+            exported = browser_loopback_get(page, urljoin(page.url, csv_path))
             assert exported.ok
-            assert exported_body_ids(exported.body(), "csv") == {str(snapshot.pk) for snapshot in expected_snapshots}
+            assert exported_body_ids(exported.content, "csv") == {str(snapshot.pk) for snapshot in expected_snapshots}
             page.keyboard.press("Escape")
 
         def check_snapshot_deletion(pk, parameter, expected):

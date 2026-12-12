@@ -16,7 +16,7 @@ from archivebox.core.models import ArchiveResult
 from archivebox.core.context_processors import get_static_cache_key
 from archivebox.core.views import SnapshotView
 from archivebox.config.common import ServerConfig
-from archivebox.tests.conftest import ADMIN_TEST_HOST
+from archivebox.tests.conftest import ADMIN_TEST_HOST, localhost_session
 
 pytestmark = pytest.mark.django_db
 FIXTURE = Path(__file__).parent / "fixtures" / "consolelog_preview.html"
@@ -1799,10 +1799,11 @@ def test_refreshed_output_replaces_warm_replay_without_disabling_cache(snapshot,
                 assert urlsplit(refreshed_src).fragment == "section"
             document = urlsplit(frame.locator("html").evaluate("() => location.href"))
             raw_url = document._replace(query="&".join(filter(None, (document.query, "raw=1"))), fragment="").geturl()
-            raw = page.request.get(raw_url)
-            assert raw.status == 200
-            assert "immutable" in raw.headers["cache-control"]
-            assert raw.body() == output.read_bytes()
+            with localhost_session() as http:
+                raw = http.get(raw_url, timeout=10)
+                assert raw.status_code == 200
+                assert "immutable" in raw.headers["cache-control"]
+                assert raw.content == output.read_bytes()
         finally:
             browser.close()
 
@@ -1945,14 +1946,15 @@ def test_refreshed_metadata_card_replaces_warm_saved_output(snapshot, live_serve
             card.locator("xpath=ancestor::button").click()
             full = page.frame_locator("#main-frame")
             expect(full.locator("body")).to_contain_text("RefreshedCapture")
-            for link in ("#download", "#raw"):
-                href = full.locator(link).get_attribute("href")
-                response = page.request.get(href)
-                assert response.status == 200
-                assert b"RefreshedCapture" in response.body()
-                if link == "#download":
-                    assert response.body() == saved_bytes("RefreshedCapture")
-                assert "_abx_rev=" in href
+            with localhost_session() as http:
+                for link in ("#download", "#raw"):
+                    href = full.locator(link).evaluate("node => node.href")
+                    response = http.get(href, timeout=10)
+                    assert response.status_code == 200
+                    assert b"RefreshedCapture" in response.content
+                    if link == "#download":
+                        assert response.content == saved_bytes("RefreshedCapture")
+                    assert "_abx_rev=" in href
 
         finally:
             browser.close()

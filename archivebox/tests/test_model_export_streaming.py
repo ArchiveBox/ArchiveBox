@@ -9,7 +9,7 @@ from django.urls import reverse
 from archivebox.core.models import Folder
 from archivebox.importers.models import ImporterRun, ImporterSource
 from archivebox.misc.jsonl import write_record_table
-from archivebox.tests.conftest import ADMIN_TEST_HOST
+from archivebox.tests.conftest import ADMIN_TEST_HOST, browser_loopback_get
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -94,7 +94,7 @@ def test_admin_model_export_links_work_without_javascript(live_server, admin_use
                 assert download.value.failure() is None
                 body = Path(download.value.path()).read_bytes()
                 assert expected in body
-                direct = page.request.get(origin + direct_url)
-                assert direct.status == 200
-                assert direct.body() == body
+                direct = browser_loopback_get(page, origin + direct_url)
+                assert direct.status_code == 200
+                assert direct.content == body
         browser.close()

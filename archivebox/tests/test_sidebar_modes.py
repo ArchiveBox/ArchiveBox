@@ -7,7 +7,7 @@ from archivebox.core.models import ArchiveResult, Folder, Snapshot, Tag
 from archivebox.crawls.models import Crawl
 from archivebox.machine.models import Machine
 from archivebox.personas.models import Persona
-from archivebox.tests.conftest import ADMIN_TEST_HOST, API_TEST_HOST, WEB_TEST_HOST
+from archivebox.tests.conftest import ADMIN_TEST_HOST, API_TEST_HOST, WEB_TEST_HOST, browser_loopback_get
 
 
 @pytest.fixture
@@ -340,8 +340,8 @@ def test_sidebar_modes_in_browser(live_server, admin_user, browser_runtime, tmp_
         page.get_by_role("link", name="Newest Snapshot", exact=True).click()
         expect(page).to_have_url(f"{origin}/admin/domains/?o=newest")
         expect(page.locator("#domains-table[data-url] #result_list")).to_be_visible()
-        domains_response = page.request.get(f"{page.url}&table=1")
-        assert domains_response.ok and "/favicon/missing.ico" in domains_response.text()
+        domains_response = browser_loopback_get(page, f"{page.url}&table=1")
+        assert domains_response.ok and "/favicon/missing.ico" in domains_response.text
         expect(page.get_by_role("columnheader", name="Actions", exact=True)).to_have_count(0)
         for label in ("Total Size", "Newest Snapshot", "Oldest Snapshot"):
             expect(page.get_by_role("columnheader", name=label, exact=True)).to_be_visible()

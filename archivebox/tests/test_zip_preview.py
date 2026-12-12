@@ -6,6 +6,8 @@ from urllib.parse import urlsplit
 import pytest
 from playwright.sync_api import expect, sync_playwright
 
+from archivebox.tests.conftest import localhost_session
+
 
 @pytest.mark.django_db(transaction=True)
 def test_zip64_browser_seeks_saved_output_from_any_plugin(snapshot, live_server, browser_runtime):
@@ -133,9 +135,10 @@ def test_directory_filter_and_row_downloads(snapshot, live_server, browser_runti
         with zipfile.ZipFile(downloaded.value.path()) as archive:
             assert archive.namelist() == ["nested/child.txt"]
             assert archive.read("nested/child.txt") == b"folder member"
-        direct = page.request.get(f"http://{host}:{port}/dropbox/files/nested/?files=1&download=zip")
-        assert direct.status == 200
-        assert direct.body() == Path(downloaded.value.path()).read_bytes()
+        with localhost_session() as http:
+            direct = http.get(f"http://{host}:{port}/dropbox/files/nested/?files=1&download=zip", timeout=10)
+            assert direct.status_code == 200
+            assert direct.content == Path(downloaded.value.path()).read_bytes()
         expect(page.locator('a[href*="download=zip"]')).to_have_count(0)
         assert not list(root.rglob("*.zip"))
         (root / "nested" / "file10.txt").write_text("ten")

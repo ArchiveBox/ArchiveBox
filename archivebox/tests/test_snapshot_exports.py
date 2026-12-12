@@ -15,7 +15,7 @@ from django.test import Client
 
 from archivebox.core.models import ArchiveResult, Folder, Snapshot
 from archivebox.crawls.models import Crawl
-from archivebox.tests.conftest import ADMIN_TEST_HOST, API_TEST_HOST, run_archivebox_cmd
+from archivebox.tests.conftest import ADMIN_TEST_HOST, API_TEST_HOST, browser_loopback_get, run_archivebox_cmd
 from archivebox.tests.test_orm_helpers import use_archivebox_db
 from archivebox.tests.export_helpers import export_action_urls
 
@@ -240,15 +240,15 @@ def test_streamed_search_updates_live_export_links(live_server, admin_user, brow
             ordinary = page.locator('.folder-actions a[data-export-format="jsonl"]').first
             parsed = parse_qs(ordinary.get_attribute("data-export-query"))
             assert parsed["folder"] == [str(child.pk)]
-            direct_url = menu_link.get_attribute("href")
+            direct_url = menu_link.evaluate("node => node.href")
             with page.expect_download() as download:
                 menu_link.press("Enter")
             assert download.value.failure() is None
             content = Path(download.value.path()).read_bytes()
             assert [json.loads(line)["title"] for line in content.splitlines()] == [term]
-            direct = page.request.get(direct_url)
-            assert direct.status == 200
-            assert direct.body() == content
+            direct = browser_loopback_get(page, direct_url)
+            assert direct.status_code == 200
+            assert direct.content == content
             page.keyboard.press("Escape")
         browser.close()
 
@@ -342,9 +342,9 @@ def test_sidebar_exports_follow_live_search_filters_and_order(live_server, admin
                 assert params["search_mode"] == ["query"]
                 assert params["sort"] == ["title,-created_at,-id"]
                 assert "o" not in params and "api_key" not in params
-                response = page.request.get(link.evaluate("node => node.href"))
-                assert response.status == 200
-                assert [json.loads(line)["title"] for line in response.text().splitlines()] == expected
+                response = browser_loopback_get(page, link.evaluate("node => node.href"))
+                assert response.status_code == 200
+                assert [json.loads(line)["title"] for line in response.content.splitlines()] == expected
             page.keyboard.press("Escape")
         browser.close()
 

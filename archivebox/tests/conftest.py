@@ -1548,6 +1548,20 @@ def localhost_session() -> requests.Session:
     return session
 
 
+def browser_loopback_get(page, url: str):
+    # Keep the session scoped to this named test origin without Node's system DNS.
+    with localhost_session() as http:
+        for cookie in page.context.cookies(url):
+            http.cookies.set(
+                cookie["name"],
+                cookie["value"],
+                domain=cookie["domain"],
+                path=cookie["path"],
+                secure=cookie["secure"],
+            )
+        return http.get(url, timeout=10)
+
+
 def wait_for_live_api(port: int, *, path: str = "/api/v1/docs"):
     return get_http_response(port, host=f"api.archivebox.localhost:{port}", path=path)
 

@@ -7,6 +7,7 @@ import pytest
 
 from archivebox.core.models import ArchiveResult
 from archivebox.core.routes_util import get_snapshot_host
+from archivebox.tests.conftest import localhost_session
 
 
 @pytest.mark.django_db(transaction=True)
@@ -249,8 +250,9 @@ def test_opendataloader_full_preview_preserves_requested_format(snapshot, live_s
         page.goto(base + "content.txt?preview=1", wait_until="networkidle")
         expect(page.locator("#document")).to_have_value("content.txt")
         expect(page.locator("#article")).to_contain_text("**asterisks**")
-        raw = page.request.get(base + "content.md?raw=1")
-        assert raw.status == 200
-        assert raw.body() == markdown.encode()
+        with localhost_session() as http:
+            raw = http.get(base + "content.md?raw=1", timeout=10)
+            assert raw.status_code == 200
+            assert raw.content == markdown.encode()
         browser.close()
     assert before == {path.name: hashlib.sha256(path.read_bytes()).hexdigest() for path in root.iterdir() if path.is_file()}
