@@ -9,6 +9,7 @@ import subprocess
 import sys
 import time
 from io import BytesIO
+from contextlib import contextmanager
 from pathlib import Path
 from datetime import datetime, timezone
 from uuid import UUID
@@ -21,11 +22,28 @@ from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import ExportTrace
 from opentelemetry.proto.trace.v1.trace_pb2 import Status
 
 from archivebox.tests.conftest import (
+    _stop_archivebox_supervisord,
     run_archivebox_cmd,
     create_admin_and_token,
     start_archivebox_server,
     stop_archivebox_process,
 )
+
+
+@contextmanager
+def _sentry_daemon_server(data_dir: Path, port: int, env: dict[str, str]):
+    try:
+        start_archivebox_server(data_dir, port=port, env=env)
+        yield
+    finally:
+        # The launcher can fail after creating a separate collection owner.
+        failure = sys.exception()
+        try:
+            _stop_archivebox_supervisord(data_dir, env)
+        except Exception as cleanup_error:
+            if failure is None:
+                raise
+            failure.add_note(f"Could not stop the Sentry test daemon: {cleanup_error}")
 
 
 def test_standalone_bus_ignores_sentry_configuration():
@@ -125,14 +143,12 @@ def test_sentry_disabled_never_imports_sdk(initialized_archive, dsn, free_tcp_po
         check=True,
     )
     assert "SENTRY_DISABLED_OK" in result.stdout
-    server = start_archivebox_server(initialized_archive, port=free_tcp_port, env={"SENTRY_ENABLED": "false", "SENTRY_DSN": dsn})
-    try:
+    server_env = {"SENTRY_ENABLED": "false", "SENTRY_DSN": dsn}
+    with _sentry_daemon_server(initialized_archive, free_tcp_port, server_env):
         response = requests.get(f"http://127.0.0.1:{free_tcp_port}/admin/login/", headers={"Host": "localhost"}, timeout=10)
         assert response.status_code == 200
         assert "sentry-config" not in response.text
         assert "sentry-cdn.com" not in response.text
-    finally:
-        stop_archivebox_process(server)
 
 
 @pytest.mark.parametrize("send_pii", [True, False])
@@ -688,8 +704,8 @@ def test_sentry_sends_logging_and_django_errors(initialized_archive, httpserver,
         check=True,
     )
     installed_release = f"archivebox@{version('archivebox')}"
-    server = start_archivebox_server(initialized_archive, port=free_tcp_port, env={"DEBUG": "False", "WEB_CONCURRENCY": "2"})
-    try:
+    server_env = {"DEBUG": "False", "WEB_CONCURRENCY": "2"}
+    with _sentry_daemon_server(initialized_archive, free_tcp_port, server_env):
         response = requests.get(f"http://127.0.0.1:{free_tcp_port}/admin/login/", headers={"Host": "localhost"}, timeout=10)
         assert response.status_code == 200
         assert "bundle.tracing.logs.metrics.min.js" in response.text
@@ -735,8 +751,6 @@ def test_sentry_sends_logging_and_django_errors(initialized_archive, httpserver,
         )
         (initialized_archive / "sentry-failed-capture.log").write_text(failed_capture.stdout + failed_capture.stderr)
         run_archivebox_cmd(["config", "--set", "WGET_ARGS_EXTRA=[]"], cwd=initialized_archive, check=True)
-    finally:
-        stop_archivebox_process(server)
     # A plugin-owned head template must not take down the host's login page.
     head_template = initialized_archive / "custom_templates" / "sentry" / "head.html"
     head_template.parent.mkdir(parents=True, exist_ok=True)
