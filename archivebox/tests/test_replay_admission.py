@@ -533,6 +533,64 @@ def test_replay_slot_stays_taken_until_the_real_file_stream_closes(snapshot):
     asyncio.run(run())
 
 
+@pytest.mark.parametrize("bounded", (True, False))
+def test_real_range_delivery_respects_the_response_completion_bound(snapshot, initialized_archive, bounded):
+    from threading import Event
+
+    from django.core.signals import request_finished
+
+    from archivebox.core.asgi import ArchiveBoxASGIHandler
+    from archivebox.core.replay_admission import MAX_DEFERRED_RESPONSE_BYTES
+
+    snapshot.url = "https://archivebox.io/screenshots/"
+    snapshot.save(update_fields=["url"])
+    scope = replay_scope(snapshot)
+    size = 8 if bounded else MAX_DEFERRED_RESPONSE_BYTES + 1
+    data = b"real replay bytes" * (size // 17 + 2)
+    (snapshot.output_dir / "payload.txt").write_bytes(data)
+    scope["headers"].append((b"range", f"bytes=0-{size - 1}".encode()))
+
+    async def run():
+        app = ReplayAdmission(RequestActivityObserver(ArchiveBoxASGIHandler()), max_active=2)
+        loop = asyncio.get_running_loop()
+        cleanup = asyncio.Event()
+        finish_cleanup = Event()
+
+        def hold_cleanup(**_kwargs):
+            loop.call_soon_threadsafe(cleanup.set)
+            assert finish_cleanup.wait(5)
+
+        request_finished.connect(hold_cleanup, sender=ArchiveBoxASGIHandler)
+        client = ApplicationCommunicator(app, scope)
+        try:
+            await client.send_input({"type": "http.request", "body": b"", "more_body": False})
+            headers = await client.receive_output()
+            assert headers["status"] == 206
+            assert {name.lower(): val for name, val in headers["headers"]}[b"content-length"] == str(size).encode()
+            await asyncio.wait_for(cleanup.wait(), 5)
+            assert app.active == 1
+            messages = []
+            while not client.output_queue.empty():
+                messages.append(client.output_queue.get_nowait())
+            if bounded:
+                assert not messages, "Sending all declared range bytes lets the client follow up before cleanup."
+            else:
+                assert b"".join(message.get("body", b"") for message in messages) == data[:size]
+        finally:
+            finish_cleanup.set()
+            request_finished.disconnect(hold_cleanup, sender=ArchiveBoxASGIHandler)
+            await client.wait(timeout=5)
+
+        assert app.active == 0
+        while not client.output_queue.empty():
+            messages.append(client.output_queue.get_nowait())
+        assert b"".join(message.get("body", b"") for message in messages) == data[:size]
+        assert not messages[-1].get("body") and not messages[-1].get("more_body")
+        assert (await exchange(app, scope))[0]["status"] == 206
+
+    asyncio.run(run())
+
+
 def test_authenticated_save_and_persona_lookup_are_admitted_during_replay_pressure(snapshot, admin_user, recursive_test_site):
     token = APIToken.objects.create(created_by=admin_user)
     wrong_token = APIToken.objects.create(created_by=admin_user, expires=timezone.now() - timedelta(seconds=1))

@@ -83,10 +83,12 @@ class _BufferedResponse:
         self._pending = []
         self._context = None
         self._enabled = self._discarded = self._stream_end = False
+        self._range_bytes = 0
 
-    def defer(self, *, stream_end=False):
+    def defer(self, *, stream_end=False, range_bytes=0):
         self._enabled = True
         self._stream_end = stream_end
+        self._range_bytes = range_bytes
 
     def discard(self):
         self._pending.clear()
@@ -103,16 +105,31 @@ class _BufferedResponse:
                     # Let callers read earlier chunks without waiting on cleanup,
                     # but don't advertise completion while a follow-up would still
                     # hit our occupied slot.
-                    if kind == "http.response.start" and message.get("trailers"):
-                        self._enabled = False
-                    elif (
-                        kind == "http.response.body"
-                        and not message.get("more_body")
-                        and len(message.get("body", b"")) <= MAX_DEFERRED_RESPONSE_BYTES
-                    ):
-                        self._pending.append(message)
-                        self._context = copy_context()
-                        return
+                    if kind == "http.response.start":
+                        if message.get("trailers"):
+                            self._enabled = False
+                        elif self._range_bytes:
+                            length = next((value for name, value in message["headers"] if name.lower() == b"content-length"), None)
+                            if message["status"] != 206 or length != str(self._range_bytes).encode("ascii"):
+                                self._range_bytes = 0
+                    elif kind == "http.response.body":
+                        size = len(message.get("body", b""))
+                        final = not message.get("more_body")
+                        if self._range_bytes > 0:
+                            self._range_bytes -= size
+                            # Clients can finish a fixed-length Range at its last
+                            # byte without waiting for Django's empty ASGI frame.
+                            if not final and size and self._range_bytes == 0:
+                                self._pending.append(message)
+                                self._context = copy_context()
+                                return
+                        if self._pending and (size or not final):
+                            self._enabled = False
+                            await self.flush(send)
+                        elif final and size <= MAX_DEFERRED_RESPONSE_BYTES:
+                            self._pending.append(message)
+                            self._context = copy_context()
+                            return
                     await send(message)
                     return
                 if not self._pending and kind == "http.response.start" and not message.get("trailers"):

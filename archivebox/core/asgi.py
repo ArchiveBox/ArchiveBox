@@ -47,9 +47,17 @@ class ArchiveBoxASGIHandler(ASGIHandler):
         response = await super().run_get_response(request)
         defer = request.scope.get(DEFER_BUFFERED_RESPONSE)
         if defer is not None:
-            if response.streaming and getattr(response, "_archivebox_defer_stream_end", False):
-                defer(stream_end=True)
-            elif not response.streaming:
+            if response.streaming:
+                if getattr(response, "_archivebox_defer_stream_end", False):
+                    defer(stream_end=True)
+                elif response.status_code == 206 and response.has_header("Content-Range"):
+                    try:
+                        size = int(response.get("Content-Length", "0"))
+                    except ValueError:
+                        size = 0
+                    if 0 < size <= MAX_DEFERRED_RESPONSE_BYTES:
+                        defer(stream_end=True, range_bytes=size)
+            else:
                 defer(stream_end=len(response.content) > min(self.chunk_size, MAX_DEFERRED_RESPONSE_BYTES))
         return response
 
