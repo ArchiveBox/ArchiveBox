@@ -7,47 +7,59 @@
 
     const selector = 'template[data-admin-preview]';
     const pending = new Set();
-    const loading = new Set();
+    const ready = new Set();
+    const loading = new Map();
     const maxLoading = 6;
     let scheduled = false;
 
     function load(template) {
-        const image = template.content.firstElementChild;
+        // A pending image does not need to invalidate the laid-out table.
+        const image = document.importNode(template.content.firstElementChild, true);
         const fallbacks = image.dataset.fallbacks?.split('\n') || [];
-        loading.add(image);
+        loading.set(template, image);
 
         image.addEventListener('load', () => {
-            const initial = image.parentElement?.querySelector('.snapshot-thumbnail-initial');
-            if (initial) initial.hidden = true;
-            image.hidden = false;
-            loading.delete(image);
-            schedule();
+            if (loading.get(template) !== image) return;
+            if (template.isConnected) {
+                const initial = template.parentElement?.querySelector('.snapshot-thumbnail-initial');
+                if (initial) initial.hidden = true;
+                image.hidden = false;
+                template.replaceWith(image);
+            }
+            loading.delete(template);
+            fillSlots();
         }, {once: true});
         image.addEventListener('error', () => {
+            if (loading.get(template) !== image) return;
             const next = fallbacks.shift();
             if (next) {
                 image.src = next;
                 return;
             }
-            image.remove();
-            loading.delete(image);
-            schedule();
+            template.remove();
+            loading.delete(template);
+            fillSlots();
         });
-        template.replaceWith(template.content);
+    }
+
+    function fillSlots() {
+        for (const template of ready) {
+            if (loading.size >= maxLoading) break;
+            ready.delete(template);
+            if (template.isConnected) load(template);
+        }
     }
 
     function schedule() {
-        if (scheduled || !pending.size || loading.size >= maxLoading) return;
+        if (scheduled || !pending.size) return;
         scheduled = true;
-        // Give the table a paint before starting replay requests. Limit the
-        // number in flight so 50 offscreen images can't crowd out other work.
+        // Only new rows need a paint. Leaving a slot empty for two more frames
+        // after every image load slows down screenshots below the fold.
         requestAnimationFrame(() => requestAnimationFrame(() => {
             scheduled = false;
-            for (const template of pending) {
-                if (loading.size >= maxLoading) break;
-                pending.delete(template);
-                if (template.isConnected) load(template);
-            }
+            for (const template of pending) ready.add(template);
+            pending.clear();
+            fillSlots();
         }));
     }
 
@@ -63,12 +75,19 @@
     // firing load or error. Free its slot for the replacement rows.
     new MutationObserver(records => {
         records.forEach(record => {
-            record.removedNodes.forEach(node => visitTemplates(node, template => pending.delete(template)));
+            record.removedNodes.forEach(node => visitTemplates(node, template => {
+                pending.delete(template);
+                ready.delete(template);
+            }));
             record.addedNodes.forEach(node => visitTemplates(node, template => pending.add(template)));
         });
-        for (const image of loading) {
-            if (!image.isConnected) loading.delete(image);
+        for (const [template, image] of loading) {
+            if (!template.isConnected) {
+                loading.delete(template);
+                image.removeAttribute('src');
+            }
         }
+        fillSlots();
         schedule();
     }).observe(document.body, {childList: true, subtree: true});
 })();
