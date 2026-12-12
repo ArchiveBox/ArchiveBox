@@ -746,7 +746,6 @@
                 </tbody>
             </table>
         </div>
-        {% if not search_fragment %}{% plugin_icon_sprite %}{% endif %}
         {% if not search_retained %}{% include "core/snapshot_export_links.html" with export_urls=snapshot_export_urls export_caption=True export_class="snapshot-list-exports" %}{% endif %}
         <div class="public-pagination" role="navigation" aria-label="Snapshot pages">
             Showing {{ page_obj.start_index }}-{{ page_obj.end_index }}{% if public_snapshot_count != None %} of {{ public_snapshot_count }} total{% endif %}
