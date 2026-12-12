@@ -51,16 +51,17 @@ def assert_explained_serial_admission(stderr, crawl_id, starts):
         )
     ]
     assert starts and decisions, stderr
-    used_decisions = set()
-    for index, started in enumerate(sorted(starts)):
-        matching = [decision for decision in decisions if decision[0] <= started]
-        assert matching, (started, stderr)
-        decision, adaptive, active, slots, cost, available, parallel = matching[-1]
+    # The CLI log only has whole seconds. Start with the final capture so a
+    # decision for the next batch in the same second cannot be reused by an
+    # earlier capture. Preserve distinct records even when stamps coincide.
+    remaining_decisions = reversed(decisions)
+    for captures_remaining, started in enumerate(sorted(starts, reverse=True), start=1):
+        matching = next((decision for decision in remaining_decisions if decision[0] <= started), None)
+        assert matching is not None, (started, stderr)
+        decision, adaptive, active, slots, cost, available, parallel = matching
         assert active == 0 and 1 <= slots <= adaptive <= 3 and cost > 0 and available >= slots * cost, (started, stderr)
-        assert decision not in used_decisions, (started, stderr)
-        used_decisions.add(decision)
         # The direct runner cannot start two captures if only one remains.
-        if len(starts) - index == 1:
+        if captures_remaining == 1:
             continue
         after_pressure = adaptive == 1 and any(
             pressure <= decision and 0 <= (started - pressure).total_seconds() < 10 for pressure in pressure_times
