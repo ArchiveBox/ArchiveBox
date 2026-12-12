@@ -591,6 +591,66 @@ def test_real_range_delivery_respects_the_response_completion_bound(snapshot, in
     asyncio.run(run())
 
 
+@pytest.mark.parametrize("blocks", (0, 2))
+def test_full_file_replay_sends_last_chunk_after_releasing_its_slot(snapshot, initialized_archive, blocks):
+    from threading import Event
+
+    from django.core.signals import request_finished
+
+    from archivebox.core.asgi import ArchiveBoxASGIHandler
+    from archivebox.core.replay_admission import MAX_DEFERRED_RESPONSE_BYTES
+
+    scope = replay_scope(snapshot)
+    prefix_bytes = blocks * MAX_DEFERRED_RESPONSE_BYTES
+    pattern = b"saved replay bytes"
+    size = prefix_bytes + len(pattern)
+    data = (pattern * (size // len(pattern) + 1))[:size]
+    (snapshot.output_dir / "payload.txt").write_bytes(data)
+
+    async def run():
+        app = ReplayAdmission(RequestActivityObserver(ArchiveBoxASGIHandler()), max_active=2)
+        loop = asyncio.get_running_loop()
+        cleanup = asyncio.Event()
+        finish_cleanup = Event()
+
+        def hold_cleanup(**_kwargs):
+            loop.call_soon_threadsafe(cleanup.set)
+            assert finish_cleanup.wait(5)
+
+        request_finished.connect(hold_cleanup, sender=ArchiveBoxASGIHandler)
+        client = ApplicationCommunicator(app, scope)
+        try:
+            await client.send_input({"type": "http.request", "body": b"", "more_body": False})
+            headers = await client.receive_output()
+            assert headers["status"] == 200
+            assert {name.lower(): value for name, value in headers["headers"]}[b"content-length"] == str(len(data)).encode()
+            await asyncio.wait_for(cleanup.wait(), 5)
+            assert app.active == 1
+            observed = []
+            while not client.output_queue.empty():
+                observed.append(client.output_queue.get_nowait())
+            assert b"".join(message.get("body", b"") for message in observed) == data[:prefix_bytes]
+            assert all(message.get("more_body") for message in observed)
+            assert (await exchange(app, scope))[0]["status"] == 429
+            request_finished.disconnect(hold_cleanup, sender=ArchiveBoxASGIHandler)
+            finish_cleanup.set()
+            last_chunk = await client.receive_output()
+            assert last_chunk.get("body") == data[prefix_bytes:]
+            assert app.active == 0
+
+            # A client needs no empty ASGI frame to follow Content-Length's last byte.
+            following = await exchange(app, scope)
+            assert following[0]["status"] == 200
+            assert b"".join(message.get("body", b"") for message in following[1:]) == data
+            assert not (await client.receive_output()).get("more_body")
+        finally:
+            request_finished.disconnect(hold_cleanup, sender=ArchiveBoxASGIHandler)
+            finish_cleanup.set()
+            await client.wait(timeout=5)
+
+    asyncio.run(run())
+
+
 def test_authenticated_save_and_persona_lookup_are_admitted_during_replay_pressure(snapshot, admin_user, recursive_test_site):
     token = APIToken.objects.create(created_by=admin_user)
     wrong_token = APIToken.objects.create(created_by=admin_user, expires=timezone.now() - timedelta(seconds=1))

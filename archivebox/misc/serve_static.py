@@ -1827,6 +1827,9 @@ def _serve_static_response(
                 response["Content-Range"] = f"bytes {start}-{stop - 1}/{size}"
                 response["Content-Length"] = stop - start
                 response.status_code = 206
+        if is_archive_replay and ranged_file is not None and response.is_async and response.status_code == 200:
+            # Only this reader owns a regular full-file body bounded by Content-Length.
+            response._archivebox_replay_file_stream = True
     if encoding:
         response.headers["Content-Encoding"] = encoding
     if enrich_document:

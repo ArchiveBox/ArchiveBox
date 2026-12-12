@@ -50,13 +50,16 @@ class ArchiveBoxASGIHandler(ASGIHandler):
             if response.streaming:
                 if getattr(response, "_archivebox_defer_stream_end", False):
                     defer(stream_end=True)
-                elif response.status_code == 206 and response.has_header("Content-Range"):
-                    try:
-                        size = int(response.get("Content-Length", "0"))
-                    except ValueError:
-                        size = 0
-                    if 0 < size <= MAX_DEFERRED_RESPONSE_BYTES:
-                        defer(stream_end=True, range_bytes=size)
+                else:
+                    status = response.status_code
+                    full_file = status == 200 and getattr(response, "_archivebox_replay_file_stream", False)
+                    if full_file or (status == 206 and response.has_header("Content-Range")):
+                        try:
+                            size = int(response.get("Content-Length", "0"))
+                        except ValueError:
+                            size = 0
+                        if size > 0 and (full_file or size <= MAX_DEFERRED_RESPONSE_BYTES):
+                            defer(stream_end=True, content_length=size, status=status)
             else:
                 defer(stream_end=len(response.content) > min(self.chunk_size, MAX_DEFERRED_RESPONSE_BYTES))
         return response

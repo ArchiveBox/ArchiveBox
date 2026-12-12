@@ -83,12 +83,14 @@ class _BufferedResponse:
         self._pending = []
         self._context = None
         self._enabled = self._discarded = self._stream_end = False
-        self._range_bytes = 0
+        self._remaining_body_bytes = 0
+        self._status = None
 
-    def defer(self, *, stream_end=False, range_bytes=0):
+    def defer(self, *, stream_end=False, content_length=0, status=None):
         self._enabled = True
         self._stream_end = stream_end
-        self._range_bytes = range_bytes
+        self._remaining_body_bytes = content_length
+        self._status = status
 
     def discard(self):
         self._pending.clear()
@@ -108,18 +110,18 @@ class _BufferedResponse:
                     if kind == "http.response.start":
                         if message.get("trailers"):
                             self._enabled = False
-                        elif self._range_bytes:
+                        elif self._remaining_body_bytes:
                             length = next((value for name, value in message["headers"] if name.lower() == b"content-length"), None)
-                            if message["status"] != 206 or length != str(self._range_bytes).encode("ascii"):
-                                self._range_bytes = 0
+                            if message["status"] != self._status or length != str(self._remaining_body_bytes).encode("ascii"):
+                                self._remaining_body_bytes = 0
                     elif kind == "http.response.body":
                         size = len(message.get("body", b""))
                         final = not message.get("more_body")
-                        if self._range_bytes > 0:
-                            self._range_bytes -= size
-                            # Clients can finish a fixed-length Range at its last
-                            # byte without waiting for Django's empty ASGI frame.
-                            if not final and size and self._range_bytes == 0:
+                        if self._remaining_body_bytes > 0:
+                            self._remaining_body_bytes -= size
+                            # Clients can finish at Content-Length's last byte,
+                            # without waiting for Django's empty ASGI frame.
+                            if not final and 0 < size <= MAX_DEFERRED_RESPONSE_BYTES and self._remaining_body_bytes == 0:
                                 self._pending.append(message)
                                 self._context = copy_context()
                                 return
