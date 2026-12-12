@@ -233,7 +233,13 @@ def add(
     else:
         # Foreground mode: run full crawl runner until all work is done
         print("[green]\\[*] Starting crawl runner to process crawl...[/green]")
-        from archivebox.core.takeover_util import command_owns_foreground_runner, standby_until_foreground_runner_needed
+        from django.db import DatabaseError
+
+        from archivebox.core.takeover_util import (
+            command_owns_foreground_runner,
+            foreground_runner_owner,
+            standby_until_foreground_runner_needed,
+        )
         from archivebox.workers.supervisord_util import get_existing_supervisord_process, run_runner_worker, stop_own_supervisord_process
 
         assert command is not None
@@ -246,6 +252,14 @@ def add(
         def crawl_is_complete() -> bool:
             crawl.refresh_from_db(fields=["status"])
             return crawl.status not in crawl.RUNNABLE_STATES
+
+        def takeover_in_progress() -> bool:
+            try:
+                owner = foreground_runner_owner(data_dir=CONSTANTS.DATA_DIR)
+            except DatabaseError:
+                # Keep the original disconnect traceback unless the new owner is known.
+                return False
+            return owner is not None and owner.id != command.id
 
         try:
             try:
@@ -269,6 +283,7 @@ def add(
                             name=f"worker_runner_add_{os.getpid()}",
                             interactive_interrupts=interactive_interrupts,
                             config=get_config(crawl=crawl),
+                            takeover_in_progress=takeover_in_progress,
                         )
                         crawl.refresh_from_db(fields=["status", "retry_at"])
                         if exit_code == 0 and crawl.status == crawl.StatusChoices.SEALED:

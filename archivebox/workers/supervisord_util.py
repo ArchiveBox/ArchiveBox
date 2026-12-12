@@ -13,6 +13,7 @@ import subprocess
 import sys
 import threading
 import time
+from collections.abc import Callable
 from contextlib import ExitStack
 from functools import cache
 from pathlib import Path
@@ -1119,6 +1120,7 @@ def run_runner_worker(
     interactive_interrupts: bool = False,
     keep_running=None,
     config=None,
+    takeover_in_progress: Callable[[], bool] | None = None,
 ) -> int:
     from archivebox.config.common import get_config
 
@@ -1295,7 +1297,7 @@ def run_runner_worker(
                     continue
                 sys.stderr.write(line)
                 sys.stderr.flush()
-            proc = get_worker(supervisor, name)
+            proc = get_worker(supervisor, name, takeover_in_progress=takeover_in_progress)
             if proc is None:
                 return 1
             if proc["statename"] in final_states:
@@ -1320,19 +1322,21 @@ def run_runner_worker(
         log_handle.close()
 
 
-def get_worker(supervisor, daemon_name):
+def get_worker(supervisor, daemon_name, *, takeover_in_progress: Callable[[], bool] | None = None):
     try:
         return supervisor.getProcessInfo(daemon_name)
     except Fault as err:
         # BAD_NAME is expected when checking a worker before it has been created.
         if err.faultCode != 10:
             _warn_background_cleanup(f"Could not query supervisord worker {daemon_name}", err)
-    except BrokenPipeError as err:
-        # The retiring supervisord can close this socket during foreground takeover.
-        # Keep the warning without printing a traceback for the expected disconnect.
-        logger.warning("Could not query supervisord worker %s: %s", daemon_name, err)
     except _SUPERVISORD_ERRORS as err:
-        _warn_background_cleanup(f"Could not query supervisord worker {daemon_name}", err)
+        # A reset is expected only if a different foreground command now owns the runner.
+        if isinstance(err, BrokenPipeError) or (
+            isinstance(err, ConnectionResetError) and takeover_in_progress is not None and takeover_in_progress()
+        ):
+            logger.warning("Could not query supervisord worker %s: %s", daemon_name, err)
+        else:
+            _warn_background_cleanup(f"Could not query supervisord worker {daemon_name}", err)
     return None
 
 
