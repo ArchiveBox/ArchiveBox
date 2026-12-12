@@ -83,6 +83,7 @@ def test_archivebox_exports_roundtrip_through_add(initialized_archive, browser_r
 
 @pytest.mark.django_db(transaction=True)
 def test_large_csv_upload_preserves_full_input(live_server, admin_user, browser_runtime, settings, tmp_path):
+    from hashlib import sha256
     from urllib.parse import urlsplit
 
     from playwright.sync_api import expect, sync_playwright
@@ -108,6 +109,9 @@ def test_large_csv_upload_preserves_full_input(live_server, admin_user, browser_
         write_snapshot_metadata(Snapshot.objects.filter(crawl=crawl), "csv", output)
     assert source.stat().st_size >= 12_000_000
     text = source.read_text()
+    expected_bytes = text.encode()
+    expected_preview = [len(expected_bytes), sha256(expected_bytes).hexdigest()]
+    del expected_bytes
     admin_url = base.replace("//archivebox", "//admin.archivebox")
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(executable_path=str(browser_runtime["chrome_binary"]), args=browser_runtime["chrome_args"])
@@ -162,7 +166,13 @@ def test_large_csv_upload_preserves_full_input(live_server, admin_user, browser_
             elapsed = elapsed_ms / 1000
             print(f"CSV upload: {source.stat().st_size:,} bytes, {elapsed:.2f}s to preview")
             assert elapsed < 5, f"Large CSV preview took {elapsed:.2f}s"
-            assert page.locator("#id_url").input_value() == text
+            # Verify the entire preview without sending the CSV back across the browser driver.
+            preview = page.locator("#id_url").evaluate("""async input => {
+                const bytes = new TextEncoder().encode(input.value);
+                const digest = await crypto.subtle.digest("SHA-256", bytes);
+                return [bytes.length, Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("")];
+            }""")
+            assert preview == expected_preview
             assert page.locator(".detected-url-item").count() <= 100
             page.locator("#submit").click()
             page.wait_for_url("**/admin/crawls/crawl/*/change/")
