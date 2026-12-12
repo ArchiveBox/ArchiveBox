@@ -1017,3 +1017,61 @@ def test_stalled_replay_deadline_keeps_slots_and_preserves_started_ranges_and_sa
         logger.removeHandler(caplog.handler)
         logger.propagate = propagates
     assert Crawl.objects.filter(urls=url, created_by=admin_user).exists()
+
+
+def test_replay_slow_sample_groups_real_lexical_paths_without_logging_them(snapshot):
+    from pathlib import Path
+    from threading import get_ident
+
+    from django.test import override_settings
+
+    from archivebox.core.models import Snapshot
+    from archivebox.core.replay_timing import replay_io_sample
+    from archivebox.misc.serve_static import _open_archive_path
+
+    snapshot.fs_version = "0.9.0"
+    current = snapshot.storage_path_candidates()[0]
+    peers = [current / "private-capture-name" / filename for filename in ("first.log", "second.log")]
+    peers.append(current / "different-capture-name" / "third.log")
+    for path in peers:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("genuine local replay file")
+    candidate = Path.exists.__code__
+    samples = []
+
+    def collect(frame, event, _arg):
+        if event == "call" and frame.f_code is candidate and frame.f_back.f_code is Snapshot.output_dir.fget.__code__:
+            samples.append(replay_io_sample(get_ident(), include_parent_groups=True))
+        elif event == "return" and frame.f_code is _open_archive_path.__wrapped__.__code__ and _arg is not None:
+            samples.append(replay_io_sample(get_ident(), include_parent_groups=True))
+
+    def run():
+        previous = sys.getprofile()
+        sys.setprofile(collect)
+        try:
+            assert snapshot.output_dir == current
+            for path in peers:
+                with _open_archive_path(current, path.relative_to(current).as_posix()) as opened:
+                    assert opened[4].st_size == len("genuine local replay file")
+        finally:
+            sys.setprofile(previous)
+
+    with override_settings(REPLAY_PHASE_TIMING=False):
+        run()
+    assert len(samples) == 4 and all(not parents for _, parents in samples)
+    samples.clear()
+
+    with override_settings(REPLAY_PHASE_TIMING=True):
+        run()
+    assert len(samples) == 4, samples
+    (root_site, root), (first_site, first), (_, second), (_, third) = samples
+    assert root_site.startswith("output_dir:") and root_site.endswith(":exists")
+    assert first_site.startswith("_open_archive_path:")
+    assert root and first and second and third
+    assert first == second and first[:-1] == third[:-1] and first[-1] != third[-1]
+    assert first[: len(root)] == root
+    assert all(
+        len(digest) == 16 and all(ch in "0123456789abcdef" for ch in digest)
+        for digest in (group.split(":", 1)[-1] for group in [*root, *first, *third])
+    )
+    assert not any(value in str(samples) for value in (str(current), str(snapshot.pk), "private-capture-name", "first.log"))

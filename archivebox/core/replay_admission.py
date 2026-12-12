@@ -20,6 +20,7 @@ from archivebox.core.replay_timing import (
     active_replay_http_span,
     record_replay_preheader_timeout,
     replay_io_callsite,
+    replay_io_sample,
 )
 from archivebox.workers.request_activity import REPLAY_PREHEADER_DEADLINE
 
@@ -433,12 +434,17 @@ class ReplayAdmission:
             now = time.perf_counter()
             if operation is not None and now - operation.started_at >= _SLOW_STORAGE_WAIT_SECONDS:
                 if now - self.last_storage_wait_log >= _STORAGE_WAIT_LOG_INTERVAL_SECONDS:
-                    callsite = replay_io_callsite(operation.thread_id)
+                    callsite, groups = replay_io_sample(
+                        operation.thread_id,
+                        include_parent_groups=operation.phase in ("output_path_open", "output_root_lookup"),
+                    )
                     if current_operation[0] is operation:
                         # Sample before the deadline so the kernel wait can be
                         # matched while it still exists, not after a 504 leaves.
                         operation.reported = True
                         self.last_storage_wait_log = now
+                        if groups:
+                            callsite += f" parents={','.join(groups)}"
                         logging.getLogger("uvicorn.error").info(
                             "Replay storage wait pending: wait=%s pid=%d tid=%d phase=%s elapsed_ms=%.1f at %s",
                             operation.wait_id,

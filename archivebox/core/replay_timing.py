@@ -3,13 +3,16 @@
 import asyncio
 import json
 import logging
+import os
 import sys
 import threading
 from contextlib import contextmanager
 from dataclasses import dataclass
+from pathlib import PurePath
 from time import perf_counter
 
 from django.conf import settings
+from django.utils.crypto import salted_hmac
 
 _SCOPE_KEY = "archivebox.replay_timing"
 REPLAY_PREHEADER_OPERATION = "archivebox.replay_preheader_operation"
@@ -71,7 +74,35 @@ def measure_replay_io(request, operation):
                 )
 
 
+def _storage_parent_groups(path):
+    from archivebox.config.constants import CONSTANTS
+
+    # A cold LOOKUP can wait on any parent, even if the leaf differs. Keep the
+    # comparison lexical: resolving an alias could block on the same mount.
+    if not isinstance(path, PurePath):
+        return ()
+    root = CONSTANTS.ARCHIVE_DIR
+    try:
+        parents = path.relative_to(root).parts[:-1]
+    except ValueError:
+        return ()
+    if not parents or ".." in parents:
+        return ()
+    depths = list(range(1, min(len(parents), 8) + 1))
+    if len(parents) > 8:
+        depths.append(len(parents))
+    return tuple(
+        f"{depth}:{salted_hmac('archivebox.replay-storage-parent', os.fsencode(root.joinpath(*parents[:depth])), algorithm='sha256').hexdigest()[:16]}"
+        for depth in depths
+    )
+
+
 def replay_io_callsite(thread_id):
+    return replay_io_sample(thread_id)[0]
+
+
+def replay_io_sample(thread_id, *, include_parent_groups=False):
+    include_parent_groups = include_parent_groups and settings.REPLAY_PHASE_TIMING
     # Only sample slow calls. Avoid logging every entry in a directory
     # that may contain thousands of outputs.
     frame = sys._current_frames().get(thread_id)
@@ -87,13 +118,15 @@ def replay_io_callsite(thread_id):
             and caller.f_globals.get("__name__") == "archivebox.core.models"
             and caller.f_code.co_qualname == "Snapshot.output_dir"
         ):
-            return f"output_dir:{caller.f_lineno}:{frame.f_code.co_name}"
+            path = frame.f_locals.get("self") if include_parent_groups and frame.f_code.co_name != "resolve" else None
+            return f"output_dir:{caller.f_lineno}:{frame.f_code.co_name}", _storage_parent_groups(path) if path is not None else ()
         if module == "archivebox.misc.serve_static" or (
             module == "archivebox.core.views" and frame.f_code.co_name == "_plugin_full_preview_response"
         ):
-            return f"{frame.f_code.co_name}:{frame.f_lineno}"
+            path = frame.f_locals.get("fullpath") if include_parent_groups and frame.f_code.co_name == "_open_archive_path" else None
+            return f"{frame.f_code.co_name}:{frame.f_lineno}", _storage_parent_groups(path) if path is not None else ()
         frame = caller
-    return "not-in-storage-handler"
+    return "not-in-storage-handler", ()
 
 
 def active_replay_http_span():
