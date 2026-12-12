@@ -18,6 +18,7 @@ def test_recovery_logs_real_plugin_failure_with_traceback(initialized_archive, c
 import json
 import logging
 import os
+import signal
 import subprocess
 import tempfile
 import time
@@ -52,9 +53,21 @@ try:
     result = recover_orchestrator_state(include_plugins=True)
 finally:
     logger.removeHandler(handler)
-    if browser.poll() is None:
-        browser.terminate()
-    browser.wait(timeout=10)
+    # Chrome can still write to its private profile after the browser leader exits.
+    deadline = time.monotonic() + 10
+    try:
+        os.killpg(browser.pid, signal.SIGTERM)
+    except ProcessLookupError:
+        pass
+    browser.wait(timeout=max(0, deadline - time.monotonic()))
+    while True:
+        try:
+            os.killpg(browser.pid, 0)
+        except ProcessLookupError:
+            break
+        remaining = deadline - time.monotonic()
+        assert remaining > 0, "Chrome's private process group still owns the profile"
+        time.sleep(min(0.05, remaining))
     profile_dir.cleanup()
 assert result['plugin_processes_orphaned'] == 0, result
 assert len(records) == 1, [(record.name, record.getMessage()) for record in records]
