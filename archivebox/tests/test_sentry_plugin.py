@@ -308,9 +308,10 @@ from archivebox.core.asgi import application
 from archivebox.workers.request_activity import request_activity
 from opentelemetry.trace import get_current_span
 
+# Liveness intentionally skips Django's request body handling.
 scope = {
     'type': 'http', 'asgi': {'version': '3.0'}, 'http_version': '1.1',
-    'method': 'GET', 'scheme': 'http', 'path': '/health/', 'raw_path': b'/health/',
+    'method': 'GET', 'scheme': 'http', 'path': '/robots.txt', 'raw_path': b'/robots.txt',
     'query_string': b'', 'headers': [(b'host', b'localhost')],
     'server': ('127.0.0.1', 80), 'client': ('127.0.0.1', 12345),
 }
@@ -372,7 +373,7 @@ async def run():
         assert sum(request_activity().values()) == 0
         assert get_current_span().get_span_context() == caller_context
         if not cancel:
-            assert b'OK' in b''.join(m.get('body', b'') for m in messages)
+            assert b'User-agent: *\\n' in b''.join(m.get('body', b'') for m in messages)
     gc.collect()
     assert not records, [(r.getMessage(), str(r.exc_info)) for r in records]
     return [format(span.get_span_context().span_id, '016x') for span in spans]
