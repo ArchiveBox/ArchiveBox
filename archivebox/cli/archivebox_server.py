@@ -7,6 +7,7 @@ import os
 import socket
 import subprocess
 import time
+from http.client import HTTPConnection, HTTPException
 from ipaddress import IPv4Address, IPv6Address
 from collections.abc import Iterable
 
@@ -336,15 +337,23 @@ def server(
                 start_new_session=True,
             )
         deadline = time.monotonic() + 30
-        while time.monotonic() < deadline:
+        probe_host = {"0.0.0.0": "127.0.0.1", "::": "::1"}.get(host.strip("[]"), host.strip("[]"))
+        while (remaining := deadline - time.monotonic()) > 0:
             if proc.poll() is not None:
                 print(f"[red][X] ArchiveBox daemon server exited early with code {proc.returncode}. See {log_path}[/red]")
                 sys.exit(proc.returncode or 1)
+            # Uvicorn binds before any worker has finished ASGI startup.
+            connection = HTTPConnection(probe_host, int(port), timeout=min(0.25, remaining))
             try:
-                with socket.create_connection((host.strip("[]"), int(port)), timeout=0.25):
+                connection.request("HEAD", "/health/")
+                response = connection.getresponse()
+                if response.status == 200 and response.getheader("X-ArchiveBox-Health") == "OK":
                     break
-            except OSError:
-                time.sleep(0.1)
+            except (OSError, HTTPException):
+                pass
+            finally:
+                connection.close()
+            time.sleep(0.1)
         else:
             print(f"[red][X] ArchiveBox daemon server pid={proc.pid} did not become ready. See {log_path}[/red]")
             proc.terminate()
