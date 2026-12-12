@@ -377,7 +377,6 @@
       menu.hidden = suggestions.length === 0;
       if (dialogMenu) menu.togglePopover(!menu.hidden);
       editor.setAttribute('aria-expanded',String(!menu.hidden));
-      root.querySelector('.menu-label').textContent = lookup[token.key] ? lookup[token.key].description : 'Narrow your search';
       options.innerHTML = suggestions.map((s,i) => `<button type="button" class="suggestion cursor-interaction" role="option" id="${hidden.id}-option-${i}" data-index="${i}" aria-selected="${i===selected}">${icon(s.icon)}<span class="suggestion-name">${esc(s.label)}</span><span class="suggestion-detail">${esc(s.detail)}</span></button>`).join('');
       fitMenu();
       if (reset) options.scrollTop = 0;

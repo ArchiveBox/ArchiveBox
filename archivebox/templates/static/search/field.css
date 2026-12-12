@@ -19,7 +19,8 @@
     .abx-search-field .abx-query-control:focus-within { border-color: var(--abx-accent); box-shadow: 0 0 0 2px color-mix(in srgb,var(--abx-accent) 12%,transparent); }
     .abx-search-field .abx-query-icon { display: grid; place-items: center; padding: 0 10px; border-right: 1px solid var(--abx-line); background: var(--abx-soft); color: var(--abx-muted); border-radius: 3px 0 0 3px; }
     .abx-search-field svg { width: 15px; height: 15px; vertical-align: -2px; }
-    .abx-search-field .query { flex: 1; min-width: 0; padding: 7px 10px; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.8; max-height: min(13rem, 32dvh); overflow-y: auto; outline-offset: 2px; }
+    /* Keep a single query compact while allowing wrapped expressions to grow. */
+    .abx-search-field .query { flex: 1; min-width: 0; padding: 4px 10px; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.5; align-content: center; max-height: min(13rem, 32dvh); overflow-y: auto; outline-offset: 2px; }
     /* The surrounding control owns the visible focus ring, as in admin.css. */
     .abx-search-field .query:focus { outline: none; }
     .abx-search-field .query:empty::before { content: attr(data-placeholder); color: var(--abx-muted); pointer-events: none; }
@@ -43,7 +44,6 @@
     .abx-search-field .abx-query-clear { align-self: center; display: grid; place-items: center; border: 0; border-radius: 3px; background: transparent; color: var(--abx-muted); width: 30px; height: 30px; margin-right: 3px; }
     .abx-search-field .abx-query-clear:hover { background: var(--abx-soft); }
     .abx-search-field .suggestions { margin-top: 5px; border: 1px solid var(--abx-line); border-radius: 5px; background: var(--abx-bg); box-shadow: 0 5px 14px light-dark(#17243b14,#00000030); overflow: hidden; }
-    .abx-search-field .menu-label { padding: 7px 11px 4px; color: var(--abx-muted); font-size: 12px; }
     .abx-search-field .suggestion { display: flex; align-items: center; gap: 10px; width: 100%; padding: 7px 11px; min-height: 34px; border: 0; text-align: left; background: transparent; }
     .abx-search-field .suggestion[aria-selected="true"], .abx-search-field .suggestion:hover { background: var(--abx-chip); }
     .abx-search-field .suggestion > svg { flex: 0 0 15px; color: var(--abx-muted); }
@@ -65,9 +65,9 @@
     }
     .abx-search-field .touch-tip { display: none; }
     @media (pointer: coarse) {
-      .abx-search-field .query { font-size: 16px; min-height: 44px; }
+      .abx-search-field .query { font-size: 16px; min-height: 36px; }
       .abx-search-field .suggestion { min-height: 44px; }
-      .abx-search-field .abx-query-clear { width: 44px; height: 44px; flex-shrink: 0; }
+      .abx-search-field .abx-query-clear { width: 44px; height: 36px; flex-shrink: 0; }
       .abx-search-field .key-tip { display: none; }
       .abx-search-field .touch-tip { display: inline; }
     }
@@ -89,8 +89,8 @@ dialog .abx-search-field .suggestions[popover][data-above] { top: auto; bottom: 
 
 .abx-search-standalone { margin: 0; padding: 1rem; color-scheme: light; background: Canvas; font: 1rem system-ui, sans-serif; }
 .abx-search-standalone form { display: flex; align-items: flex-start; gap: .5rem; max-width: 54rem; margin: 0 auto; }
-.abx-search-standalone .query { min-height: 44px; }
-.abx-search-standalone button[type=submit] { min-height: 44px; padding-inline: 1rem; border: 1px solid #9a3051; border-radius: 4px; color: white; background: #a62d54; font: inherit; cursor: pointer; }
+.abx-search-standalone .query { min-height: 36px; }
+.abx-search-standalone button[type=submit] { min-height: 38px; padding-inline: 1rem; border: 1px solid #9a3051; border-radius: 4px; color: white; background: #a62d54; font: inherit; cursor: pointer; }
 @media (max-width: 600px), (pointer: coarse) {
   .abx-search-standalone button[type=submit],
   .public-snapshot-toolbar input[type=submit] { display: none; }
