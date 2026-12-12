@@ -67,14 +67,11 @@ jq -e --arg version "$artifact" --argjson imageSize "$size" \
 if [[ -f "$guest/setup.sh" ]]; then
 	install -m 644 "$guest/setup.sh" "$stage/setup.sh"
 fi
-if [[ -f "$guest/kernel.js" ]]; then
-	# Earlier bundles contain only the guest setup. A bundled worker needs its matching HTTP helper.
-	install -m 644 "$guest/http.js" "$guest/kernel.js" "$stage/"
-fi
-if [[ -f "$guest/relay.js" ]]; then
-	# Publish the Android transport with its worker so image updates cannot
-	# leave a new worker importing an older relay protocol.
-	install -m 644 "$guest/relay.js" "$stage/"
+if [[ -f "$guest/kernel.js" && -f "$guest/relay.js" ]]; then
+	# Older bundles predate the MessagePort transport. Keep the installed
+	# worker and relay together when such a bundle updates the guest disk;
+	# otherwise its old worker would restore the removed Vetro connection.
+	install -m 644 "$guest/"{http.js,kernel.js,relay.js} "$stage/"
 fi
 
 # The download may have overlapped another promotion. Never activate an old digest.
