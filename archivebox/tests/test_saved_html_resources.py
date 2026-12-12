@@ -15,6 +15,7 @@ from django.test import RequestFactory
 from playwright.sync_api import expect, sync_playwright
 
 from archivebox.misc.serve_static import serve_static_with_byterange_support
+from archivebox.tests.conftest import localhost_session
 
 FIXTURE = Path(__file__).parent / "fixtures/crontab-resources"
 NEWLINE_METADATA = gzip.decompress((Path(__file__).parent / "fixtures/saved-html-newlines/metadata.html.gz").read_bytes())
@@ -329,7 +330,7 @@ def test_captured_lazy_image_renders_without_javascript(snapshot, live_server, b
     assert result.update_output_metadata_from_filesystem(full_scan=True)
     host = get_snapshot_host(str(snapshot.id)).split(":")[0]
     origin = f"http://{host}:{port}"
-    with sync_playwright() as p:
+    with sync_playwright() as p, localhost_session() as http:
         browser = p.chromium.launch(
             executable_path=str(browser_runtime["chrome_binary"]),
             args=[*browser_runtime["chrome_args"], f"--host-resolver-rules=MAP {host} 127.0.0.1"],
@@ -344,8 +345,8 @@ def test_captured_lazy_image_renders_without_javascript(snapshot, live_server, b
             assert picture.evaluate("i => i.naturalWidth") == 230
             assert picture.evaluate("i => i.naturalHeight") == 230
             expect(content.locator("#header")).to_have_css("background-image", f'url("{origin}/responses/pic.jpg")')
-            assert page.request.get(origin + "/responses/pic.jpg?raw=1").body() == (LAZY_FIXTURE / "pic.jpg").read_bytes()
-            assert page.request.get(origin + "/" + path + "?raw=1").body() == source
+            assert http.get(origin + "/responses/pic.jpg?raw=1", timeout=30).content == (LAZY_FIXTURE / "pic.jpg").read_bytes()
+            assert http.get(origin + "/" + path + "?raw=1", timeout=30).content == source
             assert output.read_bytes() == source
             page.screenshot(path=str(tmp_path / ("lazy-card.png" if card else "lazy-full.png")))
             print(f"LAZY_IMAGE_SCREENSHOT={tmp_path}")
@@ -468,7 +469,7 @@ def test_recorded_crontab_styles_and_script_render_on_snapshot_origin(
         path = f"/_card/{result.id}"
     host = get_snapshot_host(str(snapshot.id)).split(":")[0]
     origin = f"http://{host}:{port}"
-    with sync_playwright() as playwright:
+    with sync_playwright() as playwright, localhost_session() as http:
         browser = playwright.chromium.launch(
             executable_path=str(browser_runtime["chrome_binary"]),
             args=[*browser_runtime["chrome_args"], f"--host-resolver-rules=MAP {host} 127.0.0.1"],
@@ -497,9 +498,9 @@ def test_recorded_crontab_styles_and_script_render_on_snapshot_origin(
                 # A self-closing script in foreign content must not consume
                 # the following SVG markup when its unusable src is omitted.
                 expect(content.locator("svg > #thumbnail-svg-marker")).to_be_visible()
-                assert page.request.get(origin + "/dom/output.html?raw=1").body() == output.read_bytes()
-                head = page.request.head(page.locator("iframe").get_attribute("src"))
-                assert head.status == 200
+                assert http.get(origin + "/dom/output.html?raw=1", timeout=30).content == output.read_bytes()
+                head = http.head(page.locator("iframe").get_attribute("src"), timeout=30, allow_redirects=True)
+                assert head.status_code == 200
                 assert "content-length" not in head.headers
                 assert "accept-ranges" not in head.headers
                 assert "etag" not in head.headers

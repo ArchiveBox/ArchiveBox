@@ -17,8 +17,11 @@ def test_saved_html_viewport_sizing_cannot_feed_back_into_frame_height(snapshot,
     machine = Machine.current()
     machine.config = {**machine.config, "BASE_URL": f"http://archivebox.localhost:{port}"}
     machine.save(update_fields=["config"])
+    # The active capture panel can resize the preview independently of the saved page.
     snapshot.permissions = "public"
-    snapshot.save(update_fields=["permissions"])
+    snapshot.status = snapshot.StatusChoices.SEALED
+    snapshot.retry_at = None
+    snapshot.save(update_fields=["permissions", "status", "retry_at"])
     output = Path(snapshot.output_dir) / "singlefile/content.html"
     output.parent.mkdir(parents=True)
     output.write_text(f"""<!doctype html><html><head><style>

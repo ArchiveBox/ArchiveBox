@@ -61,7 +61,9 @@ def test_provider_config_settings_in_browser(initialized_archive, browser_runtim
                     expect(logo).to_be_visible()
                     if src := logo.get_attribute("src"):
                         logo.evaluate("image => image.decode()")
-                        artwork = page.request.get(base + src)
+                        with page.expect_response(base + src) as fetched:
+                            page.evaluate("url => fetch(url)", src)
+                        artwork = fetched.value
                         assert artwork.ok and "immutable" in artwork.headers["cache-control"]
                         assert any(
                             shape.tag.rsplit("}", 1)[-1] in {"path", "circle", "rect", "polygon", "ellipse", "polyline"}

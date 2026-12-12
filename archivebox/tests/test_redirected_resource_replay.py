@@ -10,6 +10,8 @@ from urllib.parse import urlsplit
 import pytest
 from playwright.sync_api import sync_playwright
 
+from .conftest import localhost_session
+
 
 @pytest.mark.django_db(transaction=True)
 def test_redirected_image_replays_in_article_card_and_full_view(snapshot, live_server, browser_runtime, tmp_path):
@@ -42,7 +44,7 @@ def test_redirected_image_replays_in_article_card_and_full_view(snapshot, live_s
         output_files={"content.html": {"size": output.stat().st_size, "mimetype": "text/html"}},
         output_size=output.stat().st_size,
     )
-    with sync_playwright() as playwright:
+    with sync_playwright() as playwright, localhost_session() as session:
         browser = playwright.chromium.launch(
             executable_path=str(browser_runtime["chrome_binary"]),
             args=[*browser_runtime["chrome_args"], "--host-resolver-rules=MAP *.archivebox.localhost 127.0.0.1"],
@@ -57,9 +59,9 @@ def test_redirected_image_replays_in_article_card_and_full_view(snapshot, live_s
         image.wait_for()
         assert image.evaluate("async img => {try {await img.decode(); return img.naturalWidth > 0;} catch {return false;}}")
         image_url = image.evaluate("img => img.src")
-        response = page.request.get(image_url)
-        assert response.status == 200
-        assert hashlib.sha256(response.body()).hexdigest() == record["responseSha256"]
+        response = session.get(image_url)
+        assert response.status_code == 200
+        assert hashlib.sha256(response.content).hexdigest() == record["responseSha256"]
         assert urlsplit(image_url).hostname.endswith(".archivebox.localhost")
         # Cards load the same saved article in their own frame. Redirect lookup
         # must work there too, without fetching the original site or changing bytes.
@@ -86,7 +88,7 @@ def test_redirected_image_replays_in_article_card_and_full_view(snapshot, live_s
         shutil.copyfile(fixture / "image.png", outside)
         for change in ({"status": 404}, {"method": "POST"}, {"requestMethod": "POST"}, {"path": "../outside.png"}):
             (snapshot.output_dir / "responses/index.jsonl").write_text(json.dumps({**record, **change}) + "\n")
-            served = page.request.get(content_frame.url)
-            assert served.status == 200
-            assert 'src="/baidu/Unlimited-OCR/raw/main/assets/baidu.png"' in served.text()
+            served = session.get(content_frame.url)
+            assert served.status_code == 200
+            assert 'src="/baidu/Unlimited-OCR/raw/main/assets/baidu.png"' in served.text
         browser.close()

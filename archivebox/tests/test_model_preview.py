@@ -12,6 +12,8 @@ from urllib.parse import urlsplit
 import pytest
 from playwright.sync_api import expect, sync_playwright
 
+from .conftest import localhost_session
+
 
 @pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize("extension", ["glb", "gltf"])
@@ -85,10 +87,11 @@ def test_model_directory_preview_orbit_download_and_saved_sidecars(snapshot, liv
         with page.expect_download() as downloaded:
             page.get_by_role("link", name=f"Download Box.{extension}", exact=True).click()
         assert Path(downloaded.value.path()).read_bytes() == original
-        raw = page.request.get(base + f"Box.{extension}?raw=1")
-        assert raw.status == 200 and raw.body() == original
-        ranged = page.request.get(base + f"Box.{extension}?preview=1&raw=1", headers={"Range": "bytes=0-83"})
-        assert ranged.status == 206 and ranged.body() == original[:84]
+        with localhost_session() as session:
+            raw = session.get(base + f"Box.{extension}?raw=1")
+            assert raw.status_code == 200 and raw.content == original
+            ranged = session.get(base + f"Box.{extension}?preview=1&raw=1", headers={"Range": "bytes=0-83"})
+            assert ranged.status_code == 206 and ranged.content == original[:84]
         cached_range = page.evaluate("""async () => {
             const response = await fetch(location.href, {headers: {Range: 'bytes=0-83'}});
             return {status: response.status, bytes: Array.from(new Uint8Array(await response.arrayBuffer()))};
