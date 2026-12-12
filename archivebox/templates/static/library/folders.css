@@ -355,6 +355,12 @@ body.model-snapshot.change-list .snapshot-library #changelist #changelist-form>.
   .folder-sidebar>*{flex-shrink:0}
   .folder-sidebar>.folder-tree{flex-shrink:1;min-height:0}
 }
+@media (min-width: 1025px) {
+  /* Expanded filters arrive after the toolbar and can add a scrollbar to the main pane. */
+  body.model-snapshot.change-list:not(.filters-collapsed) .snapshot-library > #content-main {
+    scrollbar-gutter: stable;
+  }
+}
 @media(min-width:768px) and (max-width:1100px){.snapshot-library{grid-template-columns:228px minmax(0,1fr)}}
 @media(max-width:767px){
   .snapshot-library{grid-template-columns:minmax(0,1fr)}.folder-sidebar{border-right:0;border-bottom:1px solid var(--hairline-color,#e4e7ec)}
