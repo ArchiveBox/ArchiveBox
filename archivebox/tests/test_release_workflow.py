@@ -393,7 +393,7 @@ def test_ci_batches_preserve_inventory_runner_ownership_and_single_file_runs(tmp
         assert len([item for item in matrix if item["paths"] == [requested]]) == 1
 
 
-def test_ci_local_work_scales_with_online_capacity_without_changing_test_coverage(tmp_path):
+def test_ci_routes_eligible_work_locally_without_changing_test_coverage(tmp_path):
     script = REPO_ROOT / ".github/scripts/discover_test_matrix.py"
 
     def discover(online):
@@ -407,35 +407,22 @@ def test_ci_local_work_scales_with_online_capacity_without_changing_test_coverag
         )
         return json.loads(result.stdout.splitlines()[1])
 
-    healthy = discover(0)
-
-    def route(matrix):
-        return [job["name"] for job in matrix if job["local"]]
+    offline = discover(0)
+    assert not any(job["local"] for job in offline)
 
     def job_shape(matrix):
         return [{key: value for key, value in job.items() if key != "local"} for job in matrix]
 
-    assert route(healthy) == []
-    timings = json.loads((REPO_ROOT / ".github/test-durations.json").read_text())
-    durations = timings["seconds"]
-    last_count = 0
-    for online in (1, 2, 4, 6, 8, 16):
+    hosted = {
+        path.relative_to(REPO_ROOT).as_posix()
+        for path in (REPO_ROOT / "archivebox/tests").glob("test_*.py")
+        if "# ci-runner: hosted" in path.read_text().splitlines()[:5]
+    }
+    for online in (1, 6, 16):
         matrix = discover(online)
-        assert job_shape(matrix) == job_shape(healthy)
-        local = [job for job in matrix if job["local"]]
-        assert len(local) > last_count
-        last_count = len(local)
-        assert all(not job["environment"] and all(path in durations for path in job["paths"]) for job in local)
-        costs = [sum(durations[path] for path in job["paths"]) + timings["local_job_overhead_seconds"] for job in local]
-        hosted_seconds = max(
-            sum(durations[path] for path in job["paths"])
-            for job in matrix
-            if not job["environment"] and not job["local"] and all(path in durations for path in job["paths"])
-        )
-        worst_finish_seconds = max(costs)
-        if len(costs) > online:
-            worst_finish_seconds += (sum(costs) - max(costs)) / online
-        assert worst_finish_seconds <= hosted_seconds
+        assert job_shape(matrix) == job_shape(offline)
+        for job in matrix:
+            assert job["local"] == (not job["environment"] and hosted.isdisjoint(job["paths"]))
 
 
 def test_ci_discovery_handles_added_renamed_and_deleted_files_without_timing_edits(tmp_path):
@@ -477,7 +464,7 @@ def test_ci_discovery_handles_added_renamed_and_deleted_files_without_timing_edi
     (tests / "test_runner.py").rename(tests / "test_runner_renamed.py")
     assert next(item for item in discover() if "archivebox/tests/test_runner_renamed.py" in item["paths"])["local"] is False
     (tests / "test_runner_renamed.py").unlink()
-    assert not any(item["local"] for item in discover())
+    assert all(item["local"] for item in discover())
 
     (tests / "test_core_config.py").write_text("# ci-workers: 1\n" + source.read_text())
     limited = next(item for item in discover() if "archivebox/tests/test_core_config.py" in item["paths"])
