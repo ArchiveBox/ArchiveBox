@@ -702,6 +702,7 @@ def snapshot_search_stream_response(
             stop_event.set()
 
     response = StreamingHttpResponse(snapshot_ids(), content_type="text/plain")
+    response._archivebox_defer_stream_end = True
     response["X-ArchiveBox-Search-Generation"] = generation
     if page_token:
         response["X-ArchiveBox-Search-Page"] = page_token

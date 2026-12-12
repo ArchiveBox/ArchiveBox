@@ -46,8 +46,11 @@ class ArchiveBoxASGIHandler(ASGIHandler):
     async def run_get_response(self, request):
         response = await super().run_get_response(request)
         defer = request.scope.get(DEFER_BUFFERED_RESPONSE)
-        if defer is not None and not response.streaming and len(response.content) <= min(self.chunk_size, MAX_DEFERRED_RESPONSE_BYTES):
-            defer()
+        if defer is not None:
+            if response.streaming and getattr(response, "_archivebox_defer_stream_end", False):
+                defer(stream_end=True)
+            elif not response.streaming and len(response.content) <= min(self.chunk_size, MAX_DEFERRED_RESPONSE_BYTES):
+                defer()
         return response
 
     def create_request(self, scope, body_file):

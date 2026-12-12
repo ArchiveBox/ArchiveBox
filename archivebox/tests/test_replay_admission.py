@@ -128,6 +128,92 @@ def test_buffered_redirect_releases_its_slot_before_the_client_can_follow_it(sna
         asyncio.run(run())
 
 
+def test_search_results_stream_stays_open_until_its_slot_is_released(snapshot, initialized_archive):
+    from threading import Event
+    from urllib.parse import urlencode
+
+    from django.core.signals import request_finished
+    from django.test import override_settings
+
+    from archivebox.core.asgi import ArchiveBoxASGIHandler
+
+    snapshot.url = "https://docs.python.org/3/library/contextlib.html"
+    snapshot.title = "Contextlib library"
+    snapshot.status = snapshot.StatusChoices.SEALED
+    snapshot.config = {**snapshot.config, "PERMISSIONS": "public"}
+    snapshot.save()
+    list_path = "/public/"
+    stream_path = f"{list_path}search-stream/"
+    params = {"q": "contextlib", "search_mode": "meta"}
+    list_query = urlencode(params)
+    scope = {
+        "type": "http",
+        "asgi": {"version": "3.0"},
+        "http_version": "1.1",
+        "method": "GET",
+        "scheme": "http",
+        "path": list_path,
+        "raw_path": list_path.encode(),
+        "query_string": list_query.encode(),
+        "headers": [(b"host", b"archivebox.localhost")],
+        "server": ("127.0.0.1", 80),
+        "client": ("127.0.0.1", 12345),
+    }
+    search = {
+        **scope,
+        "path": stream_path,
+        "raw_path": stream_path.encode(),
+        "query_string": urlencode({**params, "search_url": f"{list_path}?{list_query}"}).encode(),
+        "headers": [
+            *scope["headers"],
+            (b"x-archivebox-search-fragments", b"1"),
+            (b"x-archivebox-search-page", b"first"),
+        ],
+    }
+
+    async def run():
+        app = ReplayAdmission(RequestActivityObserver(ArchiveBoxASGIHandler()), max_active=2)
+        loop = asyncio.get_running_loop()
+        entered_cleanup = asyncio.Event()
+        finish_cleanup = Event()
+
+        def wait_during_cleanup(**_kwargs):
+            loop.call_soon_threadsafe(entered_cleanup.set)
+            assert finish_cleanup.wait(5)
+
+        request_finished.connect(wait_during_cleanup, sender=ArchiveBoxASGIHandler)
+        client = ApplicationCommunicator(app, search)
+        try:
+            await client.send_input({"type": "http.request", "body": b"", "more_body": False})
+            assert (await client.receive_output())["status"] == 200
+            await asyncio.wait_for(entered_cleanup.wait(), 5)
+            parts = []
+            while not client.output_queue.empty():
+                message = client.output_queue.get_nowait()
+                assert message["type"] == "http.response.body" and message.get("more_body") is True
+                parts.append(message["body"])
+            lines = b"".join(parts).splitlines()
+            assert [int(line.strip()) for line in lines if line.strip().isdigit()] == [0, 1]
+            rows = [json.loads(line.split(b" ", 1)[1]) for line in lines if line.startswith((b"first ", b"rows "))]
+            assert [row["done"] for row in rows] == [False, True]
+            assert snapshot.url in "".join(row["html"] for row in rows)
+            assert app.active == 1
+            assert (await exchange(app, scope))[0]["status"] == 429
+        finally:
+            finish_cleanup.set()
+            request_finished.disconnect(wait_during_cleanup, sender=ArchiveBoxASGIHandler)
+            await client.wait(timeout=5)
+
+        assert await client.receive_output() == {"type": "http.response.body"}
+        assert app.active == 0
+        rendered = await exchange(app, scope)
+        assert rendered[0]["status"] == 200
+        assert snapshot.url.encode() in b"".join(message.get("body", b"") for message in rendered)
+
+    with override_settings(BASE_URL="http://archivebox.localhost", PUBLIC_INDEX=True):
+        asyncio.run(run())
+
+
 def test_deferred_replay_headers_still_time_out_during_cleanup(snapshot, initialized_archive, monkeypatch):
     from threading import Event
 

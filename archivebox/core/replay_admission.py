@@ -82,10 +82,11 @@ class _BufferedResponse:
     def __init__(self):
         self._pending = []
         self._context = None
-        self._enabled = self._discarded = False
+        self._enabled = self._discarded = self._stream_end = False
 
-    def defer(self):
+    def defer(self, *, stream_end=False):
         self._enabled = True
+        self._stream_end = stream_end
 
     def discard(self):
         self._pending.clear()
@@ -98,6 +99,18 @@ class _BufferedResponse:
                 return
             if self._enabled:
                 kind = message["type"]
+                if self._stream_end:
+                    # Let callers read every result while the search runs, but
+                    # do not tell them the response is finished while it can
+                    # still block their follow-up request in the sole slot.
+                    if kind == "http.response.start" and message.get("trailers"):
+                        self._enabled = False
+                    elif kind == "http.response.body" and not message.get("more_body") and not message.get("body"):
+                        self._pending.append(message)
+                        self._context = copy_context()
+                        return
+                    await send(message)
+                    return
                 if not self._pending and kind == "http.response.start" and not message.get("trailers"):
                     self._pending.append(message)
                     # The transport logs the response when it is sent, after
@@ -475,7 +488,8 @@ class ReplayAdmission:
         if ordinary_limit is None or (self.active - self.save_active < ordinary_limit and self.active < self.max_active):
             # A client can follow a completed redirect before Django closes
             # its response. Keep both streaming lifetimes and the one-slot
-            # limit intact: publish only small, ready responses after cleanup.
+            # limit intact: publish only small, ready responses or an opted-in
+            # stream terminator after cleanup.
             buffered = _BufferedResponse() if ordinary_limit == 1 else None
             self.active += 1
             try:
