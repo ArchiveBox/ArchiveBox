@@ -71,6 +71,11 @@ if [[ -f "$guest/kernel.js" ]]; then
 	# Earlier bundles contain only the guest setup. A bundled worker needs its matching HTTP helper.
 	install -m 644 "$guest/http.js" "$guest/kernel.js" "$stage/"
 fi
+if [[ -f "$guest/relay.js" ]]; then
+	# Publish the Android transport with its worker so image updates cannot
+	# leave a new worker importing an older relay protocol.
+	install -m 644 "$guest/relay.js" "$stage/"
+fi
 
 # The download may have overlapped another promotion. Never activate an old digest.
 [[ "$(dev_digest)" == "$digest" ]] || exit 0
@@ -88,6 +93,9 @@ if [[ -f "$stage/setup.sh" ]]; then
 fi
 if [[ -f "$stage/kernel.js" ]]; then
 	mv -f "$stage/http.js" "$runtime/http.js"
+	if [[ -f "$stage/relay.js" ]]; then
+		mv -f "$stage/relay.js" "$runtime/relay.js"
+	fi
 	mv -f "$stage/kernel.js" "$runtime/kernel.js"
 fi
 mv -f "$stage/startup-ranges.json" "$runtime/startup-ranges.json"

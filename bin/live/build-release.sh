@@ -33,4 +33,4 @@ npm ci --prefix "$directory"
 "$directory/node_modules/.bin/playwright" install --with-deps chromium
 node "$directory/profile-startup.mjs" "$origin/runtime/" "$image"
 # Ship the tested worker with the disk so the updater also selects its Unkernel SDK.
-install -m 644 "$directory/runtime/"{kernel.js,http.js,setup.sh} "$image/"
+install -m 644 "$directory/runtime/"{kernel.js,http.js,relay.js,setup.sh} "$image/"
