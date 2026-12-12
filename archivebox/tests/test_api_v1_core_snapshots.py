@@ -187,7 +187,7 @@ def test_snapshots_api_polls_status_and_modified_range_without_scanning_history(
 
 
 def test_existing_snapshot_metadata_sync_does_not_wait_for_active_crawl(client, api_admin_user, api_headers):
-    url = "https://example.com/browser-extension-upload"
+    url = "https://www.python.org/downloads/"
     crawl = Crawl.objects.create(
         urls=url,
         created_by=api_admin_user,
@@ -200,35 +200,40 @@ def test_existing_snapshot_metadata_sync_does_not_wait_for_active_crawl(client, 
         status=Snapshot.StatusChoices.STARTED,
     )
     lock_acquired = threading.Event()
+    response_finished = threading.Event()
+    lock_expired = threading.Event()
 
     def hold_active_crawl_lock():
         with crawl_lifecycle_lock(str(crawl.id)):
             lock_acquired.set()
-            time.sleep(2)
+            if not response_finished.wait(timeout=2):
+                lock_expired.set()
 
     holder = threading.Thread(target=hold_active_crawl_lock)
     holder.start()
-    assert lock_acquired.wait(timeout=1)
+    try:
+        assert lock_acquired.wait(timeout=1)
+        response = client.post(
+            "/api/v1/core/snapshots",
+            data={
+                "url": url,
+                "crawl_id": str(crawl.id),
+                "depth": 0,
+                "title": "Browser title",
+                "status": Snapshot.StatusChoices.STARTED,
+            },
+            content_type="application/json",
+            **api_headers,
+        )
+    finally:
+        response_finished.set()
+        holder.join(timeout=3)
 
-    started_at = time.monotonic()
-    response = client.post(
-        "/api/v1/core/snapshots",
-        data={
-            "url": url,
-            "crawl_id": str(crawl.id),
-            "depth": 0,
-            "title": "Browser title",
-            "status": Snapshot.StatusChoices.STARTED,
-        },
-        content_type="application/json",
-        **api_headers,
-    )
-    elapsed = time.monotonic() - started_at
-    holder.join(timeout=3)
-
+    assert not lock_expired.is_set(), "metadata sync did not return while the crawl lifecycle lock was held"
     assert response.status_code == 200, response.content
     assert response.json()["id"] == str(snapshot.id)
-    assert elapsed < 1
+    snapshot.refresh_from_db()
+    assert snapshot.title == "Browser title"
 
 
 def test_new_snapshot_creation_does_not_open_a_database_transaction(client, api_admin_user, api_headers):
