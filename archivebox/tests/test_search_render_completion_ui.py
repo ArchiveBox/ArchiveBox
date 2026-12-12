@@ -1,6 +1,7 @@
-"""Real search stream must remain busy until its delayed table response lands."""
+"""Real search must remain busy until the table finishes rendering."""
 
 from urllib.parse import urlsplit
+
 import pytest
 
 
@@ -18,8 +19,8 @@ def test_search_waits_for_final_table(live_server, admin_user, crawl, browser_ru
     }
     machine.save(update_fields=["config"])
     Snapshot.objects.create(
-        url="https://rendercompletion.example/",
-        title="Rendercompletion",
+        url="https://www.rfc-editor.org/rfc/rfc8536.html",
+        title="Zoneinfo format",
         timestamp="1900000000",
         crawl=crawl,
     )
@@ -44,7 +45,6 @@ def test_search_waits_for_final_table(live_server, admin_user, crawl, browser_ru
         page.locator('[name="username"]').fill(admin_user.username)
         page.locator('[name="password"]').fill("testpassword")
         page.get_by_role("button", name="Log in", exact=True).click()
-        page.wait_for_load_state("networkidle")
         cdp = page.context.new_cdp_session(page)
         cdp.send(
             "Network.emulateNetworkConditionsByRule",
@@ -52,39 +52,44 @@ def test_search_waits_for_final_table(live_server, admin_user, crawl, browser_ru
                 "offline": False,
                 "matchedNetworkConditions": [
                     {
-                        "urlPattern": f"{admin_url}/admin/core/snapshot/?*",
-                        "latency": 1500,
-                        "downloadThroughput": -1,
+                        "urlPattern": f"{admin_url}/admin/core/snapshot/search-stream/?*",
+                        "latency": 0,
+                        "downloadThroughput": 8192,
                         "uploadThroughput": -1,
                     },
                 ],
             },
         )
-        page.locator('#changelist-search [role="combobox"]').fill("rendercompletion")
-        with page.expect_event(
-            "requestfinished",
-            predicate=lambda request: "/search-stream/" in request.url,
-        ):
-            page.locator('#changelist-search [role="combobox"]').press("Enter")
-        expect(page.locator("#changelist-search")).to_have_attribute("aria-busy", "true")
-        # The status is a row of the same grid as the toolbar/counts. Its
-        # divider must reach the results edge at every responsive breakpoint.
+        editor = page.get_by_role("combobox", name="Search snapshots")
+        editor.fill("zoneinfo")
+        editor.press("Enter")
         status = page.locator(".archivebox-search-stream-status")
-        expect(status).to_have_text("Loading results…")
-        progress = status.bounding_box()
-        results = page.locator("#result_list").bounding_box()
+        # Observe the real response during transfer, rather than racing to
+        # measure the DOM after the result or requiring a separate HTTP fetch.
+        progress, results = page.wait_for_function("""() => {
+            const form = document.getElementById('changelist-search');
+            const status = document.querySelector('.archivebox-search-stream-status');
+            const table = document.getElementById('result_list');
+            if (!table || !status || status.hidden || status.textContent.trim() !== 'Loading results…') return;
+            if (form.getAttribute('aria-busy') !== 'true') return;
+            return [status.getBoundingClientRect().toJSON(), table.getBoundingClientRect().toJSON()];
+        }""").json_value()
+        # The status divider must reach the results edge at every breakpoint.
         assert progress["x"] == pytest.approx(results["x"], abs=1)
-        assert progress["x"] + progress["width"] == pytest.approx(results["x"] + results["width"], abs=1)
-        assert progress["y"] + progress["height"] <= results["y"] + 1
+        assert progress["right"] == pytest.approx(results["right"], abs=1)
+        assert progress["bottom"] <= results["y"] + 1
         expect(page.locator("#result_list input.action-select")).to_have_count(1)
+        expect(page.get_by_role("link", name="Zoneinfo format", exact=True)).to_be_visible()
         expect(page.locator("#changelist-search")).not_to_have_attribute("aria-busy", "true")
         expect(status).to_be_hidden()
+        cdp.detach()
         assert page.locator(".snapshot-library > #content-main").evaluate("e => getComputedStyle(e).backgroundColor") == page.locator(
             ".snapshot-pagination",
         ).evaluate("e => getComputedStyle(e).backgroundColor")
         for suffix in ("", "grid/"):
-            page.goto(f"{admin_url}/admin/core/snapshot/{suffix}?q=rendercompletion")
+            page.goto(f"{admin_url}/admin/core/snapshot/{suffix}?q=zoneinfo")
             expect(page.locator("#changelist-form input.action-select")).to_have_count(1)
+            expect(page.locator("#changelist-search")).not_to_have_attribute("aria-busy", "true")
             # A short list leaves its pagination at the viewport bottom, rather
             # than stranding page controls directly under the only result.
             footer = page.locator(".changelist-footer").bounding_box()

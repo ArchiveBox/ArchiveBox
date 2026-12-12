@@ -653,6 +653,10 @@ def snapshot_search_stream_response(
                     if stream_fragments and count_line is not None:
                         yield count_line
                     if fragment_due:
+                        if done:
+                            # Verification is complete, but the final page still
+                            # needs to render and reach the browser.
+                            yield 'work {"phase":"rendering"}\n'
                         preview = needs_preview
                         if fragment := await asyncio.to_thread(render_fragment, "preview" if preview else "rows", cursor):
                             cursor = fragment["headers"].get("X-ArchiveBox-Search-Rows", "start")

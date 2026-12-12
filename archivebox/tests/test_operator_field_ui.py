@@ -420,17 +420,6 @@ def test_progress_stays_visible_until_late_file_hit(archivebox_daemon_server, br
             page.goto(origin + path)
             rows = page.locator(".cards > .card" if view == "grid" else "#result_list tbody tr[data-snapshot-id]")
         editor = page.locator("#changelist-search [role=combobox]")
-        fragments = []
-        streams = []
-        page.on("response", lambda r: streams.append(r) if "/search-stream/" in r.url else None)
-        page.on(
-            "response",
-            lambda response: (
-                fragments.append(response)
-                if response.request.headers.get("x-requested-with") == "XMLHttpRequest" and "q=" in response.url
-                else None
-            ),
-        )
         original_editor = editor.element_handle()
         editor.fill('title:Early OR "sunrise"')
         editor.press("Escape")
@@ -441,7 +430,8 @@ def test_progress_stays_visible_until_late_file_hit(archivebox_daemon_server, br
                 '.public-pagination, #changelist .paginator, #changelist .action-total-count'
             )].map(node => node.textContent.trim()).join('');
         }, {once: true})""")
-        editor.press("Enter")
+        with page.expect_response(lambda response: "/search-stream/" in response.url) as stream:
+            editor.press("Enter")
         assert page.evaluate("window.pendingSearchFooter") == ""
         expect(rows).to_have_count(1)
         first = rows.filter(has_text="Early metadata")
@@ -489,9 +479,18 @@ def test_progress_stays_visible_until_late_file_hit(archivebox_daemon_server, br
         assert first_row.evaluate("row => row.isConnected && row === row.parentElement.firstElementChild")
         assert removals.evaluate("removed => removed.length") == 0
         assert not repeat_requests
-        (first,) = (json.loads(line[6:]) for line in streams[0].text().splitlines() if line.startswith("first "))
-        assert first["count"] >= 1
-        bodies = [first["html"], *(response.text() for response in fragments)]
+        parts = [
+            (kind, json.loads(payload))
+            for line in stream.value.text().splitlines()
+            for kind, _, payload in (line.partition(" "),)
+            if kind in {"first", "rows"}
+        ]
+        assert parts[0][0] == "first"
+        assert parts[0][1]["count"] == 1
+        assert parts[-1][0] == "rows"
+        assert parts[-1][1]["count"] == 2
+        assert parts[-1][1]["done"] is True
+        bodies = [part["html"] for _, part in parts]
         for row in rows.all():
             row_id = row.get_attribute("data-snapshot-id")
             assert sum(f'data-snapshot-id="{row_id}"' in body for body in bodies) == 1

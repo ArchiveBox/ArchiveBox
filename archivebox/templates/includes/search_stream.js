@@ -85,11 +85,19 @@ function searchProgress(pageSize) {
         },
         stop() { clearInterval(timer); timer = null; },
         count(value) {
-            if (!verifying) bar.value = Math.min(value, pageSize);
+            if (!verifying && state?.phase !== 'rendering') bar.value = Math.min(value, pageSize);
         },
         work(line) {
             if (!line.startsWith('work ')) return false;
             state = JSON.parse(line.slice(5));
+            if (state.phase === 'rendering') {
+                this.stop();
+                bar.value = bar.max;
+                bar.removeAttribute('aria-valuetext');
+                bar.setAttribute('aria-label', 'Search complete');
+                details.textContent = ' Loading results…';
+                return true;
+            }
             received = performance.now();
             const [name, symbol] = phases[state.phase] || phases.matching;
             const sprite = document.querySelector('.abx-search-field')?.dataset.icons;
@@ -116,14 +124,6 @@ function searchProgress(pageSize) {
             }
             tick();
             return true;
-        },
-        finishing() {
-            // The stream has ended, but the final result rows may still be in flight.
-            this.stop();
-            bar.value = bar.max;
-            bar.removeAttribute('aria-valuetext');
-            bar.setAttribute('aria-label', 'Search complete');
-            details.textContent = ' Loading results…';
         },
     };
 }

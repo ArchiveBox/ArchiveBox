@@ -922,7 +922,6 @@
                                 resultVersion = parseInt(line.trim(), 10)
                             }
                             controller.progress.count(resultVersion)
-                            if (result.done) controller.progress.finishing()
                             if (!result.done) return read()
                         }
                         return read()
