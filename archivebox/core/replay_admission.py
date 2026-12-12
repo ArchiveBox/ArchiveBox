@@ -8,6 +8,7 @@ import os
 import random
 import time
 from collections import deque
+from contextvars import copy_context
 from html import escape
 
 from asgiref.sync import sync_to_async
@@ -79,6 +80,7 @@ def _has_save_authorization(scope, api):
 class _BufferedResponse:
     def __init__(self):
         self._pending = []
+        self._context = None
         self._enabled = self._discarded = False
 
     def defer(self):
@@ -86,6 +88,7 @@ class _BufferedResponse:
 
     def discard(self):
         self._pending.clear()
+        self._context = None
         self._discarded = True
 
     def wrap(self, send):
@@ -96,6 +99,9 @@ class _BufferedResponse:
                 kind = message["type"]
                 if not self._pending and kind == "http.response.start" and not message.get("trailers"):
                     self._pending.append(message)
+                    # The transport logs the response when it is sent, after
+                    # the request middleware has released its trace context.
+                    self._context = copy_context()
                     return
                 if (
                     len(self._pending) == 1
@@ -107,6 +113,7 @@ class _BufferedResponse:
                     return
                 # A wrapper can turn a buffered Django response into a stream.
                 self._enabled = False
+                self._context = None
                 await self.flush(send)
             await send(message)
 
@@ -114,6 +121,17 @@ class _BufferedResponse:
 
     async def flush(self, send):
         pending, self._pending = self._pending, []
+        context, self._context = self._context, None
+        if not pending:
+            return
+        delivery = self._deliver(send, pending)
+        if context is None:
+            await delivery
+        else:
+            await asyncio.create_task(delivery, context=context)
+
+    @staticmethod
+    async def _deliver(send, pending):
         for message in pending:
             await send(message)
 

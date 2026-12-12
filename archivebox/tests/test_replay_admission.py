@@ -54,6 +54,7 @@ def test_idle_http_requests_are_not_evidence_of_cpu_overload(snapshot):
 
 
 def test_buffered_redirect_releases_its_slot_before_the_client_can_follow_it(snapshot, initialized_archive):
+    from contextvars import ContextVar
     from threading import Event
 
     from django.core.signals import request_finished
@@ -71,7 +72,17 @@ def test_buffered_redirect_releases_its_slot_before_the_client_can_follow_it(sna
     }
 
     async def run():
-        app = ReplayAdmission(ArchiveBoxASGIHandler(), max_active=2)
+        request_context = ContextVar("request_context", default=None)
+        handler = ArchiveBoxASGIHandler()
+
+        async def with_request_context(scope, receive, send):
+            token = request_context.set(scope)
+            try:
+                return await handler(scope, receive, send)
+            finally:
+                request_context.reset(token)
+
+        app = ReplayAdmission(with_request_context, max_active=2)
         loop = asyncio.get_running_loop()
         entered_cleanup = asyncio.Event()
         finish_cleanup = Event()
@@ -104,10 +115,12 @@ def test_buffered_redirect_releases_its_slot_before_the_client_can_follow_it(sna
 
         async def disconnected(message):
             assert message["status"] == 302 and app.active == 0
+            assert request_context.get()["path"] == scope["path"]
             raise BrokenPipeError
 
         with pytest.raises(BrokenPipeError):
             await app(scope, incoming.get, disconnected)
+        assert request_context.get() is None
         assert app.active == 0
         assert (await exchange(app, scope))[0]["status"] == 302
 
