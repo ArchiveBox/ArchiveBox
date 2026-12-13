@@ -39,7 +39,8 @@ def test_search_waves_preserve_selection(archivebox_daemon_server, browser_runti
                 from archivebox.tests.test_search import index_text
 
                 index_text(snap, "details " * 650_000 + " late-match", server.data_dir)
-            else:
+            elif index == 0:
+                # Only the first streamed row needs an image for the preservation assertion.
                 path = snap.output_dir / "screenshot" / "screenshot.png"
                 path.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(IMAGE_FIXTURE, path)
