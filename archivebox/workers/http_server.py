@@ -46,6 +46,7 @@ class WorkerApplication:
         from archivebox.core.replay_admission import ReplayAdmission
         from archivebox.config import CONSTANTS
         from archivebox.machine.models import Process
+        from django.conf import settings
         from django.urls import reverse
 
         # Uvicorn spawns these children directly, bypassing Django runserver's
@@ -62,6 +63,12 @@ class WorkerApplication:
         # their views. Admin uses individual icon assets, so prewarming public
         # symbols adds filesystem reads and SVG parsing to every HTTP worker.
         reverse("public-index")
+
+        if settings.CONFIG.PUBLIC_INDEX:
+            # Public index responses include export links before any search
+            # results arrive. Resolve the separate API namespace once here
+            # so each worker's first request does not build its reverse table.
+            reverse("api-1:snapshot_export", args=["rss"])
 
         assert isinstance(application, ReplayAdmission)
         return application
