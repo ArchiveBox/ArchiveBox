@@ -5,6 +5,8 @@ import threading
 from time import monotonic
 from weakref import ref
 
+from archivebox.core.replay_timing import REPLAY_PREHEADER_TIMEOUT_AT
+
 _FAMILIES = ("other", "api", "progress", "admin", "search", "opencode", "export", "static", "snapshot_replay", "original_replay")
 _REPLAY_FAMILIES = {"snapshot_replay", "original_replay"}
 _STAGES = ("pending", "response_started", "body_started", "finishing")
@@ -234,10 +236,13 @@ class RequestActivityObserver:
             return await self.application(scope, receive, send)
         activity = _Activity(_family(scope))
         scope = {**scope, _KEY: activity}
+        timeout_at = scope.get(REPLAY_PREHEADER_TIMEOUT_AT)
 
         async def observed_receive():
             message = await receive()
-            if message["type"] == "http.disconnect":
+            # Admission can finish a 504 outside observed_send. An ASGI
+            # disconnect after that timeout is not evidence of client abort.
+            if message["type"] == "http.disconnect" and (timeout_at is None or timeout_at() is None):
                 activity.change(disconnect=True)
             return message
 
