@@ -146,6 +146,18 @@ def replay_io_syscall(native_thread_id):
     return None
 
 
+def replay_io_fuse_wait(native_thread_id):
+    if sys.platform != "linux":
+        return False
+    try:
+        # Only a positive match proves this wait class; an unavailable symbol
+        # or a task that just woke up tells us nothing about the filesystem.
+        with open(f"/proc/self/task/{native_thread_id}/wchan", "rb", buffering=0) as record:
+            return record.read(64).strip() == b"request_wait_answer"
+    except OSError:
+        return False
+
+
 def active_replay_http_span():
     # The optional monitoring plugin owns SDK import, sampling, and span
     # creation. The host only annotates an HTTP span that's already active.
