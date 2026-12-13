@@ -140,6 +140,8 @@ def test_recursive_crawl_depth_two_writes_real_outputs_and_process_records(initi
         **dict(zip(grandchildren, children, strict=True)),
     }
     max_urls = len(expected_parents) + 1
+    overlap = recursive_test_site["overlap_barrier"]
+    overlap["enabled"] = True
     # The fetch and link parser exercise the actual crawl graph. Each extractor's
     # output and provider-specific behavior already has its own integration tests.
     result = run_archivebox_cmd(
@@ -197,6 +199,12 @@ def test_recursive_crawl_depth_two_writes_real_outputs_and_process_records(initi
         assert processes.exists()
         assert all(process.status == Process.StatusChoices.EXITED for process in processes)
         intervals = list(processes.values_list("archiveresult__snapshot_id", "started_at", "ended_at").distinct())
+
+    assert overlap["released_by_sibling"], (
+        "No sibling request arrived while the first child response was held",
+        recursive_test_site["child_arrivals"],
+        result.stderr[-4000:],
+    )
 
     assert any(
         left_id != right_id and left_start < right_end and right_start < left_end

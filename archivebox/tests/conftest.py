@@ -19,7 +19,7 @@ from urllib.parse import urlsplit
 from datetime import timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from threading import Event, Thread
+from threading import Event, Lock, Thread
 from types import SimpleNamespace
 from typing import Any
 from collections.abc import Callable
@@ -697,6 +697,26 @@ def recursive_test_site():
         "/favicon.ico": b"test-icon",
     }
 
+    child_paths = {"/about", "/blog", "/contact"}
+    sibling_started = Event()
+    sibling_lock = Lock()
+    child_arrivals: dict[str, float] = {}
+    barrier = {"enabled": False, "released_by_sibling": False}
+
+    def observe_child_overlap(path: str):
+        if not barrier["enabled"] or path not in child_paths:
+            return
+        with sibling_lock:
+            first_child = not child_arrivals
+            child_arrivals.setdefault(path, time.monotonic())
+            if len(child_arrivals) > 1:
+                sibling_started.set()
+        if first_child:
+            # Real sibling work must arrive before the first response finishes.
+            # A bounded release keeps serial admission diagnosable without
+            # stranding the crawl or replacing the existing output assertions.
+            barrier["released_by_sibling"] = sibling_started.wait(timeout=8)
+
     class RecursiveHandler(BaseHTTPRequestHandler):
         def do_GET(self):
             body = pages.get(self.path)
@@ -705,6 +725,7 @@ def recursive_test_site():
                 self.end_headers()
                 return
 
+            observe_child_overlap(self.path)
             self.send_response(200)
             if self.path.endswith(".ico"):
                 self.send_header("Content-Type", "image/x-icon")
@@ -724,6 +745,8 @@ def recursive_test_site():
         base_url = f"http://127.0.0.1:{server.server_address[1]}"
         yield {
             "base_url": base_url,
+            "overlap_barrier": barrier,
+            "child_arrivals": child_arrivals,
             "root_url": f"{base_url}/",
             "child_urls": [f"{base_url}/about", f"{base_url}/blog", f"{base_url}/contact"],
             "deep_urls": [f"{base_url}/deep/about", f"{base_url}/deep/blog", f"{base_url}/deep/contact"],
