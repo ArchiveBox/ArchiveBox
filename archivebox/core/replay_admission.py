@@ -404,10 +404,11 @@ class ReplayAdmission:
                 pass
             if operation is not None:
                 logging.getLogger("uvicorn.error").info(
-                    "Replay preheader timeout during %s after %.1f ms in operation at %s",
+                    "Replay preheader timeout during %s after %.1f ms in operation at %s wait=%s",
                     operation.phase,
                     (observed_at - operation.started_at) * 1000,
                     callsite,
+                    operation.wait_id,
                 )
 
         def expire():
@@ -418,6 +419,10 @@ class ReplayAdmission:
             # Capture its phase while the request is still waiting on it.
             operation = current_operation[0]
             timeout_at = time.perf_counter()
+            if operation is not None:
+                # The prior slow-call log may have been rate limited. Keep the
+                # eventual return matchable even after the client has gone.
+                operation.reported = True
             callsite = replay_io_callsite(operation.thread_id) if operation is not None else None
             if current_operation[0] is not operation:
                 callsite = "operation-finished"

@@ -991,7 +991,10 @@ def test_stalled_replay_deadline_keeps_slots_and_preserves_started_ranges_and_sa
         waiting = {record.args[0]: record for record in caplog.records if record.getMessage().startswith("Replay storage wait pending:")}
         returned = {record.args[0]: record for record in caplog.records if record.getMessage().startswith("Replay storage wait returned:")}
         assert 1 <= len(waiting) <= 2
-        assert waiting.keys() == returned.keys()
+        timed_out = {record.args[-1]: record for record in caplog.records if record.getMessage().startswith("Replay preheader timeout")}
+        assert len(timed_out) == 3
+        assert returned.keys() == timed_out.keys() | waiting.keys()
+        assert all(returned[key].args[-1] >= record.args[1] for key, record in timed_out.items())
         assert all(record.args[2] > 0 and "at _resolve_contained_path:" in record.getMessage() for record in waiting.values())
         assert all(returned[key].args[-1] >= record.args[-2] >= 1000 for key, record in waiting.items())
         assert all(
