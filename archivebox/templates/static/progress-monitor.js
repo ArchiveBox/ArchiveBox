@@ -1013,11 +1013,13 @@
         }
         idleMessage.style.color = '';
 
-        // Calculate if there's activity
+        // Queued ArchiveResults can outlive their sealed snapshots. They
+        // are not work the runner can start and must not keep this view busy.
         const hasActivity = (data.active_crawls || []).length > 0 ||
                            data.crawls_queued > 0 || data.crawls_active > 0 ||
                            data.snapshots_queued > 0 || data.snapshots_active > 0 ||
-                           data.archiveresults_queued > 0 || data.archiveresults_active > 0;
+                           data.downloads_queued > 0 || data.indexing_queued > 0 ||
+                           data.archiveresults_active > 0;
         if (data.active_crawls && detailsVisible()) {
             idleTicks = hasActivity ? 0 : idleTicks + 1;
             setPollingDelay(idleTicks > 5 ? 10000 : 2000);

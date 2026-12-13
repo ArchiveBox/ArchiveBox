@@ -66,3 +66,52 @@ def test_activity_expands_without_changing_desktop_preference(admin_user, live_s
 
     crawl.refresh_from_db()
     assert crawl.is_paused
+
+
+@pytest.mark.django_db(transaction=True)
+def test_activity_is_idle_when_only_sealed_snapshots_have_queued_results(admin_user, live_server, browser_runtime, tmp_path):
+    from archivebox.core.models import ArchiveResult, Snapshot
+    from archivebox.crawls.models import Crawl
+    from archivebox.machine.models import Machine
+
+    port = urlsplit(live_server.url).port
+    base = f"http://archivebox.localhost:{port}"
+    origin = f"http://admin.archivebox.localhost:{port}"
+    machine = Machine.current()
+    machine.config = {**machine.config, "BASE_URL": base}
+    machine.save(update_fields=["config"])
+    crawl = Crawl.objects.create(
+        urls="https://news.ycombinator.com/", created_by=admin_user, status=Crawl.StatusChoices.SEALED, retry_at=None
+    )
+    snapshot = Snapshot.objects.create(crawl=crawl, url=crawl.urls, status=Snapshot.StatusChoices.SEALED, retry_at=None)
+    result = ArchiveResult.objects.create(
+        snapshot=snapshot, plugin="wget", hook_name="on_Snapshot__06_wget", status=ArchiveResult.StatusChoices.QUEUED
+    )
+
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(executable_path=str(browser_runtime["chrome_binary"]), args=browser_runtime["chrome_args"])
+        try:
+            page = browser.new_page(viewport={"width": 1200, "height": 800})
+            page.goto(f"{origin}/admin/login/?next=/admin/")
+            page.locator("#id_username").fill(admin_user.username)
+            page.locator("#id_password").fill("testpassword")
+            page.locator('input[type="submit"]').click()
+            page.wait_for_url("**/admin/")
+            with page.expect_response(
+                lambda response: urlsplit(response.url).path == "/progress.json" and "tree=0" not in response.url,
+            ) as response:
+                page.goto(f"{origin}/admin/activity/")
+            assert response.value.ok
+            payload = response.value.json()
+            assert payload["active_crawls"] == []
+            assert payload["archiveresults_queued"] == 1
+            assert payload["downloads_queued"] == 0
+            expect(page.locator("#crawl-tree")).not_to_contain_text("0 snapshots processing, 0 extractors running")
+            expect(page.locator("#idle-message")).to_have_text("No active crawls (0 pending, 0 started, 1 recent)")
+            expect(page.locator("#idle-message")).to_be_visible()
+            page.screenshot(path=str(tmp_path / "sealed-results-idle.png"))
+        finally:
+            browser.close()
+
+    result.refresh_from_db()
+    assert result.status == ArchiveResult.StatusChoices.QUEUED
