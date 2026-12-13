@@ -20,7 +20,7 @@ from archivebox.core.replay_timing import (
     active_replay_http_span,
     record_replay_preheader_timeout,
     replay_io_callsite,
-    replay_io_fuse_wait,
+    replay_io_kernel_wait,
     replay_io_sample,
     replay_io_syscall,
 )
@@ -441,12 +441,10 @@ class ReplayAdmission:
             now = time.perf_counter()
             if operation is not None and now - operation.started_at >= _SLOW_STORAGE_WAIT_SECONDS:
                 if now - self.last_storage_wait_log >= _STORAGE_WAIT_LOG_INTERVAL_SECONDS:
-                    callsite, groups = replay_io_sample(
-                        operation.thread_id,
-                        include_parent_groups=operation.phase in ("output_path_open", "output_root_lookup"),
-                    )
+                    output_path_phase = operation.phase in ("output_path_open", "output_root_lookup")
+                    callsite, groups = replay_io_sample(operation.thread_id, include_parent_groups=output_path_phase)
                     syscall = replay_io_syscall(operation.native_thread_id) if operation.phase == "source_open" else None
-                    fuse_wait = operation.phase == "output_path_open" and replay_io_fuse_wait(operation.native_thread_id)
+                    kernel_wait = replay_io_kernel_wait(operation.native_thread_id) if output_path_phase else None
                     if current_operation[0] is operation:
                         # Sample before the deadline so the kernel wait can be
                         # matched while it still exists, not after a 504 leaves.
@@ -457,8 +455,8 @@ class ReplayAdmission:
                         if syscall is not None:
                             number, arch = syscall
                             callsite += f" syscall={number} arch={arch}"
-                        if fuse_wait:
-                            callsite += " kernel_wait=fuse"
+                        if kernel_wait:
+                            callsite += f" kernel_wait={kernel_wait}"
                         logging.getLogger("uvicorn.error").info(
                             "Replay storage wait pending: wait=%s pid=%d tid=%d phase=%s elapsed_ms=%.1f at %s",
                             operation.wait_id,

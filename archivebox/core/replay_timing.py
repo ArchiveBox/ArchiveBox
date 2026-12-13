@@ -146,16 +146,21 @@ def replay_io_syscall(native_thread_id):
     return None
 
 
-def replay_io_fuse_wait(native_thread_id):
+def replay_io_kernel_wait(native_thread_id):
     if sys.platform != "linux":
-        return False
+        return None
     try:
-        # Only a positive match proves this wait class; an unavailable symbol
-        # or a task that just woke up tells us nothing about the filesystem.
+        # Only exact positives classify the wait. Never report the raw symbol.
         with open(f"/proc/self/task/{native_thread_id}/wchan", "rb", buffering=0) as record:
-            return record.read(64).strip() == b"request_wait_answer"
+            symbol = record.read(64).strip()
     except OSError:
-        return False
+        return None
+    if symbol == b"request_wait_answer":
+        return "fuse"
+    if symbol == b"d_alloc_parallel":
+        # A parallel dentry wait does not identify the filesystem or lookup owner.
+        return "dentry_parallel"
+    return None
 
 
 def active_replay_http_span():

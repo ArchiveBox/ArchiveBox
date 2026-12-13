@@ -1157,15 +1157,15 @@ def test_exited_native_thread_has_no_replay_syscall():
     assert replay_io_syscall(native_ids[0]) is None
 
 
-def test_replay_fuse_wait_omits_running_or_exited_thread():
+def test_replay_kernel_wait_omits_running_or_exited_thread():
     from threading import Thread, get_native_id
 
-    from archivebox.core.replay_timing import replay_io_fuse_wait
+    from archivebox.core.replay_timing import replay_io_kernel_wait
 
     native_ids = []
     thread = Thread(target=lambda: native_ids.append(get_native_id()))
     thread.start()
     thread.join()
     assert len(native_ids) == 1
-    assert not replay_io_fuse_wait(native_ids[0])
-    assert not replay_io_fuse_wait(get_native_id())
+    assert replay_io_kernel_wait(native_ids[0]) is None
+    assert replay_io_kernel_wait(get_native_id()) is None
