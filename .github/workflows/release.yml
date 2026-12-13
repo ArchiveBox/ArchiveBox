@@ -107,9 +107,6 @@ jobs:
           if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
             CI_RUN_ID="$MANUAL_CI_RUN_ID"
             DIGEST_RUN_ID="$MANUAL_DIGEST_RUN_ID"
-            CI_STATUS="$(gh run view "$CI_RUN_ID" --repo "$GITHUB_REPOSITORY" --json status,conclusion,headSha,event,name \
-              --jq '[.status, .conclusion, .headSha, .event, .name] | @tsv')"
-            [[ "$CI_STATUS" == "$(printf 'completed\tsuccess\t%s\tpush\tCI' "$RELEASE_SHA")" ]]
           else
             CI_RUN_ID="$(gh run list --repo "$GITHUB_REPOSITORY" --workflow ci.yml \
               --commit "$RELEASE_SHA" --branch "$RELEASE_BRANCH" --event push --limit 1 \
@@ -117,6 +114,27 @@ jobs:
               --jq '.[0] | select(.status == "completed" and .conclusion == "success") | .databaseId // empty')"
             [[ -n "$CI_RUN_ID" ]] || exit 0
             DIGEST_RUN_ID="$CI_RUN_ID"
+          fi
+          [[ "$CI_RUN_ID" =~ ^[1-9][0-9]*$ ]]
+          CI_RUN_INFO="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$CI_RUN_ID" \
+            --jq '[.status, .conclusion, .head_sha, .event, .path, .run_attempt] | @tsv')"
+          CI_ATTEMPT="${CI_RUN_INFO##*$'\t'}"
+          [[ "$CI_ATTEMPT" =~ ^[1-9][0-9]*$ ]]
+          [[ "$CI_RUN_INFO" == "$(printf 'completed\tsuccess\t%s\tpush\t.github/workflows/ci.yml\t%s' "$RELEASE_SHA" "$CI_ATTEMPT")" ]]
+
+          # Version preparation can succeed without running any required jobs.
+          # Use the aggregate job for the exact attempt being approved for release.
+          # Large pages can fail for runs that have been rerun.
+          CI_GATE="$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$CI_RUN_ID/attempts/$CI_ATTEMPT/jobs?per_page=25" \
+            --jq '.jobs[] | select(.name == "All required CI lanes") | [.run_attempt, .status, .conclusion] | @tsv')"
+          if [[ "$CI_GATE" != "$(printf '%s\tcompleted\tsuccess' "$CI_ATTEMPT")" ]]; then
+            if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+              echo "::error::CI run $CI_RUN_ID attempt $CI_ATTEMPT did not pass All required CI lanes."
+              exit 1
+            fi
+            echo "::notice::CI run $CI_RUN_ID attempt $CI_ATTEMPT did not pass All required CI lanes; nothing to publish."
+            echo 'ready=false' >> "$GITHUB_OUTPUT"
+            exit 0
           fi
           ARTIFACT_RUN_ID="$CI_RUN_ID"
           {

@@ -196,6 +196,11 @@ def test_release_uses_registered_publisher_and_authorized_tag_credentials():
     assert '--tag "$image:dev"' not in publish
     assert "dev-image" in ci["jobs"]["required"]["needs"]
     gate = next(step["run"] for step in jobs["candidate"]["steps"] if step.get("id") == "verified")
+    required_gate_name = ci["jobs"]["required"]["name"]
+    assert f'select(.name == "{required_gate_name}")' in gate
+    assert 'gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$CI_RUN_ID/attempts/$CI_ATTEMPT/jobs?per_page=25"' in gate
+    assert "[.run_attempt, .status, .conclusion] | @tsv" in gate
+    assert gate.index('if [[ "$CI_GATE" !=') < gate.index('ARTIFACT_RUN_ID="$CI_RUN_ID"')
     assert 'ARTIFACT_RUN_ID="$CI_RUN_ID"' in gate
     assert 'DIGEST_RUN_ID="$CI_RUN_ID"' in gate
     assert 'ARTIFACT_RUN_ID="$CANDIDATE_RUN_ID"' not in gate
