@@ -1924,6 +1924,7 @@ def defer_crawl_for_resources(
     )
     if reason is None:
         return False
+    io_stall = resource_admission.io_stall_diagnostic if "io stalls" in reason.split(", ") else ""
     # Sealed snapshots with explicit plugin requests are capture work too,
     # matching projected admission. Otherwise pressure looks like an empty
     # queue after the last ordinary capture and the runner exits prematurely.
@@ -1932,7 +1933,9 @@ def defer_crawl_for_resources(
     ).exclude(id__in=excluded_snapshot_ids)
     if crawl.snapshot_set.exists() and not pending.exists():
         return False
-    logging.getLogger(__name__).warning("Capture admission deferred for crawl %s: %s", crawl.id, reason)
+    logging.getLogger(__name__).warning(
+        "Capture admission deferred for crawl %s: %s", crawl.id, f"{reason}; {io_stall}" if io_stall else reason
+    )
     if not requeue:
         # The foreground runner still owns this crawl. Moving its due work
         # into the future can make the queue look empty as soon as pressure clears.

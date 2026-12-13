@@ -111,6 +111,7 @@ class ResourceAdmission:
         self._cpu_throttled: dict[str, tuple[int, float]] = {}
         self._checked_at = float("-inf")
         self._reason: str | None = None
+        self.io_stall_diagnostic = ""
         self._pressure_percent: dict[str, float] = {}
         self._scoped_cpu_stalled: bool | None = None
         self._scoped_cpu_waiting = False
@@ -498,6 +499,7 @@ class ResourceAdmission:
             return self._reason
         self._checked_at = now
         self._pressure_percent = {}
+        self.io_stall_diagnostic = ""
         self._scoped_cpu_stalled = None
         self._scoped_cpu_waiting = False
         self._cpu_quota_throttling = False
@@ -551,7 +553,7 @@ class ResourceAdmission:
                     self._pressure_percent[resource] = max(self._pressure_percent.get(resource, 0), avg10)
                     scoped_pressure_available |= path != host_pressure
                     source = str(path)
-                    previous = self._stalls.get(source) if path == scoped_cpu_path else None
+                    previous = self._stalls.get(source) if path == scoped_cpu_path or resource == "io" else None
                     stalled = self.observe_stalls(source, total, avg10, now, threshold)
                     # A new worker inherits the cgroup's rolling average, which
                     # may describe a burst that ended before this worker started.
@@ -560,6 +562,15 @@ class ResourceAdmission:
                         self._scoped_cpu_waiting = (total - previous[0]) * 100 >= CPU_SOME_STALL_PERCENT * (now - previous[1]) * 1_000_000
                     if stalled:
                         reasons.append(f"{resource} stalls")
+                        if resource == "io":
+                            scope = (
+                                "host" if path == host_pressure else "nearest_cgroup" if path.parent == cgroups[0] else "ancestor_cgroup"
+                            )
+                            self.io_stall_diagnostic = f"io_psi_scope={scope} io_full_avg10={avg10:.2f}"
+                            if previous is not None:
+                                self.io_stall_diagnostic += (
+                                    f" io_full_delta_us={total - previous[0]} io_full_interval_us={round((now - previous[1]) * 1_000_000)}"
+                                )
                 except (OSError, ValueError, KeyError, StopIteration):
                     continue
         self._reason = ", ".join(dict.fromkeys(reasons)) or None
