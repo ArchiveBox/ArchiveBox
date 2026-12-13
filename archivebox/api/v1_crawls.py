@@ -3,6 +3,7 @@ __package__ = "archivebox.api"
 from pathlib import Path
 from uuid import UUID
 from datetime import datetime
+from django.db import transaction
 from django.http import FileResponse, HttpRequest
 from django.shortcuts import get_object_or_404, redirect
 from django.utils import timezone
@@ -284,7 +285,11 @@ def patch_crawl(request: HttpRequest, crawl_id: str, data: CrawlUpdateSchema):
 def delete_crawl(request: HttpRequest, crawl_id: str):
     crawl = get_crawl_by_ref(crawl_id)
     crawl_id_str = str(crawl.id)
-    crawl.cancel()
+    with transaction.atomic():
+        # The runner must stop these output writers before normal cancellation
+        # cleanup, or DELETE waits for their graceful shutdown under the crawl lock.
+        crawl.snapshot_set.filter(status=Snapshot.StatusChoices.STARTED).request_delete()
+        crawl.cancel()
 
     from archivebox.crawls.locks import crawl_lifecycle_lock
     from archivebox.workers.runner import run_pending_crawls

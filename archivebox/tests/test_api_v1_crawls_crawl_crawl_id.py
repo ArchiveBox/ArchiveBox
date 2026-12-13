@@ -571,6 +571,46 @@ def test_rest_crawl_delete_removes_crawl_and_snapshot_output_dirs(client, api_ad
     assert not snapshot_dir.exists()
 
 
+@pytest.mark.timeout(120)
+def test_rest_crawl_delete_stops_active_capture_without_waiting_for_origin(initialized_archive, blocking_http_server):
+    port = get_free_port()
+    env = cli_env(live=True, server=True, port=port, PLUGINS="wget", SAVE_WGET="True", SEARCH_BACKEND_ENGINE="sqlite")
+    api_token = create_admin_and_token(initialized_archive)
+
+    try:
+        start_archivebox_server(initialized_archive, port=port, env=env)
+        wait_for_live_api(port)
+        added = live_api_request(
+            port,
+            "post",
+            "/api/v1/cli/add",
+            api_token=api_token,
+            json={"urls": [blocking_http_server.url], "depth": 0, "plugins": "wget"},
+        )
+        assert added.status_code == 200, added.text
+        crawl_id = added.json()["result"]["crawl_id"]
+        assert blocking_http_server.request_started.wait(35), "wget did not reach the live origin"
+        state = get_crawl_runtime_state(initialized_archive, crawl_id)
+        assert state["crawl_status"] == Crawl.StatusChoices.STARTED
+        assert any(result["plugin"] == "wget" and result["status"] == ArchiveResult.StatusChoices.STARTED for result in state["results"])
+        with use_archivebox_db(initialized_archive):
+            crawl = Crawl.objects.get(id=crawl_id)
+            snapshot = crawl.snapshot_set.get()
+            paths = (Path(crawl.output_dir), Path(snapshot.output_dir))
+
+        deleted = live_api_request(port, "delete", f"/api/v1/crawls/crawl/{crawl_id}", api_token=api_token, timeout=7)
+        assert deleted.status_code == 200, deleted.text
+        assert deleted.json()["deleted_snapshots"] == 1
+        assert not blocking_http_server.release_response.is_set()
+        with use_archivebox_db(initialized_archive):
+            assert not Crawl.objects.filter(id=crawl_id).exists()
+            assert not Snapshot.objects.filter(pk=snapshot.pk).exists()
+        assert not any(path.exists() for path in paths)
+    finally:
+        blocking_http_server.release_response.set()
+        stop_server(initialized_archive)
+
+
 def test_crawl_as_rss_redirects_to_canonical_snapshots_feed(client, api_token, api_admin_user, other_user):
     crawl, _snapshot = make_snapshot(
         user=api_admin_user,

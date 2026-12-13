@@ -463,8 +463,10 @@ class CrawlRunner:
             # facts during cleanup. This watcher only translates DB changes.
             if self._signal_abort_requested:
                 return
+            # A crawl DELETE seals the crawl and requests deletion of its
+            # active snapshots together, before ordinary abort cleanup.
+            await self.stop_requested_snapshots()
             if not await self.crawl_is_cancelled():
-                await self.stop_requested_snapshots()
                 continue
             # The database watcher runs outside an event handler, where the
             # parent has no current bus. Preserve its lineage on our own bus.
