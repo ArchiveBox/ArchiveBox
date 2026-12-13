@@ -28,7 +28,7 @@ from archivebox.config.common import get_config
 from archivebox.misc.util import htmldecode, urldecode
 from archivebox.misc.paginators import AcceleratedPaginator, snapshot_page
 from archivebox.misc.logging_util import printable_filesize
-from archivebox.misc.serve_static import get_snapshot_output_revision, serve_static_with_byterange_support
+from archivebox.misc.serve_static import HASHES_PLUGIN, get_snapshot_output_revision, serve_static_with_byterange_support
 from archivebox.search.admin import SearchResultsAdminMixin, SearchResultsChangeList, cached_search_rank_page
 from archivebox.search.views import admin_snapshot_search_stream_view, search_row_cursor, streamed_page_ids
 from archivebox.search.query import SNAPSHOT_PROVENANCE_SCOPES, apply_snapshot_filters, require_snapshot_provenance_permissions
@@ -938,13 +938,15 @@ class SnapshotAdmin(SearchResultsAdminMixin, ConfigEditorMixin, BaseModelAdmin):
         snapshot = get_object_or_404(Snapshot, pk=object_id)
         if not self.has_view_or_change_permission(request, snapshot):
             raise PermissionDenied
-        results = (
-            snapshot.archiveresult_set.filter(plugin=plugin, status=ArchiveResult.StatusChoices.SUCCEEDED)
-            .only("plugin", "output_files", "output_str")
+        results = list(
+            snapshot.archiveresult_set.filter(plugin__in=(plugin, HASHES_PLUGIN), status=ArchiveResult.StatusChoices.SUCCEEDED)
+            .only("plugin", "output_files", "output_str", "modified_at")
             .order_by("id")
         )
         output_path = None
         for result in results:
+            if result.plugin != plugin:
+                continue
             try:
                 manifest = result.output_file_map()
                 output_path = result.output_file_path(filename, output_file_map=manifest)
@@ -960,7 +962,8 @@ class SnapshotAdmin(SearchResultsAdminMixin, ConfigEditorMixin, BaseModelAdmin):
         if not output_path:
             raise Http404("Snapshot image does not exist")
         request.archivebox_cache_policy = "private"
-        if (revision := get_snapshot_output_revision(snapshot)) is not None:
+        hashes_result = next((result for result in results if result.plugin == HASHES_PLUGIN), None)
+        if (revision := get_snapshot_output_revision(hashes_result)) is not None:
             request.archivebox_output_revision = revision
         response = serve_static_with_byterange_support(request, output_path, document_root=snapshot.output_dir)
         if response.status_code != 304 and not response.headers.get("Content-Type", "").lower().startswith("image/"):

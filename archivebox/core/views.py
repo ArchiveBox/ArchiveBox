@@ -94,6 +94,7 @@ from archivebox.crawls.models import Crawl
 from archivebox.misc.paginators import AcceleratedPaginator, snapshot_page
 from archivebox.misc.serve_static import (
     FAVICON_CACHE_CONTROL,
+    HASHES_PLUGIN,
     _resolve_archive_path,
     _resolve_contained_path,
     get_snapshot_output_revision,
@@ -1371,7 +1372,12 @@ def _build_snapshot_replay_response(request: HttpRequest, snapshot: Snapshot, pa
         rel_path,
         include_all_files=bool(request.GET.get("preview")),
     )
-    request.archivebox_output_revision = get_snapshot_output_revision(snapshot) or ""
+    hashes_result = (
+        snapshot.archiveresult_set.filter(plugin=HASHES_PLUGIN, status=ArchiveResult.StatusChoices.SUCCEEDED)
+        .only("id", "modified_at", "output_files")
+        .first()
+    )
+    request.archivebox_output_revision = get_snapshot_output_revision(hashes_result) or ""
 
     plugin_preview = _plugin_full_preview_response(request, snapshot, rel_path, archive_result)
     # All replay pages identify their source; only the primary representation is a Memento.

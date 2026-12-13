@@ -437,6 +437,9 @@ def test_snapshot_grid_serves_extension_preview_from_authenticated_admin_origin(
 
 
 def test_admin_screenshot_validator_uses_completed_inventory_without_opening_it(admin_client, snapshot, cached_abxpkg_lib_dir):
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
     from archivebox.core.models import ArchiveResult
 
     image = snapshot.output_dir / "screenshot" / "screenshot.png"
@@ -465,7 +468,9 @@ def test_admin_screenshot_validator_uses_completed_inventory_without_opening_it(
     # The bytes have not changed, so serving a saved screenshot should not
     # need to find or reopen the completed inventory on archive storage.
     inventory.rename(inventory.with_suffix(".unmounted"))
-    cached = admin_client.get(url, HTTP_HOST=ADMIN_TEST_HOST, HTTP_IF_NONE_MATCH=etag)
+    with CaptureQueriesContext(connection) as queries:
+        cached = admin_client.get(url, HTTP_HOST=ADMIN_TEST_HOST, HTTP_IF_NONE_MATCH=etag)
+    assert sum("core_archiveresult" in query["sql"].lower() for query in queries) == 1
     assert cached.status_code == 304
     assert cached["ETag"] == etag
     assert "Cookie" in cached["Vary"]

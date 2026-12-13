@@ -100,13 +100,15 @@ def _hash_for_path(document_root: Path, rel_path: str) -> str | None:
     return file_map.get(rel_path, {}).get("hash")
 
 
-def get_snapshot_output_revision(snapshot) -> str | None:
+HASHES_PLUGIN = "hashes"
+
+
+def get_snapshot_output_revision(result) -> str | None:
     # The completed hashes result is the seal marker. Use the persisted
     # revision instead of statting and parsing the inventory on remote storage.
-    result = snapshot.archiveresult_set.filter(plugin="hashes", status="succeeded").values("id", "modified_at", "output_files").first()
-    files = result["output_files"] if result else None
+    files = result.output_files if result else None
     if isinstance(files, dict) and any(isinstance(files.get(path), dict) for path in ("hashes.json", "hashes/hashes.json")):
-        return f"{result['id'].hex}-{result['modified_at'].isoformat()}"
+        return f"{result.id.hex}-{result.modified_at.isoformat()}"
     return None
 
 
