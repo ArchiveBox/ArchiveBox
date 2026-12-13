@@ -112,6 +112,7 @@ class ResourceAdmission:
         self._checked_at = float("-inf")
         self._reason: str | None = None
         self.io_stall_diagnostic = ""
+        self.cpu_stall_diagnostic: dict[str, int | float | str] = {}
         self._pressure_percent: dict[str, float] = {}
         self._scoped_cpu_stalled: bool | None = None
         self._scoped_cpu_waiting = False
@@ -235,6 +236,14 @@ class ResourceAdmission:
             "cpu_utilization_percent": utilizations,
             "memory_headroom_bytes": headroom,
             "_memory_headroom_gaps": memory_gaps,
+            "_cpu_diagnostic": {
+                **self.cpu_stall_diagnostic,
+                "scoped_sample": self._scoped_cpu_stalled is not None,
+                "scoped_stalled": bool(self._scoped_cpu_stalled),
+                "scoped_waiting": self._scoped_cpu_waiting,
+                "quota_throttling": self._cpu_quota_throttling,
+                "host_backstop": host_backstop,
+            },
             "pressure": pressure,
             "pressure_percent": dict(self._pressure_percent),
             "limiting_resource": pressure,
@@ -267,11 +276,12 @@ class ResourceAdmission:
             # Active captures also reset recovery; idle-only runner logging
             # otherwise hides the measured reason for later serial admission.
             logging.getLogger(__name__).warning(
-                "Capture admission deferred for crawl %s: %s (active=%s slots=0 adaptive=%s)",
+                "Capture admission deferred for crawl %s: %s (active=%s slots=0 adaptive=%s)%s",
                 crawl_id,
                 pressure or f"memory headroom {headroom} bytes",
                 active,
                 self._concurrency,
+                f" cpu_psi={self.cpu_stall_diagnostic}" if pressure and "cpu" in pressure else "",
             )
             return 0
         if not observed_cost:
@@ -500,6 +510,7 @@ class ResourceAdmission:
         self._checked_at = now
         self._pressure_percent = {}
         self.io_stall_diagnostic = ""
+        self.cpu_stall_diagnostic = {}
         self._scoped_cpu_stalled = None
         self._scoped_cpu_waiting = False
         self._cpu_quota_throttling = False
@@ -553,8 +564,21 @@ class ResourceAdmission:
                     self._pressure_percent[resource] = max(self._pressure_percent.get(resource, 0), avg10)
                     scoped_pressure_available |= path != host_pressure
                     source = str(path)
-                    previous = self._stalls.get(source) if path == scoped_cpu_path or resource == "io" else None
+                    previous = self._stalls.get(source) if resource in ("cpu", "io") else None
                     stalled = self.observe_stalls(source, total, avg10, now, threshold)
+                    if resource == "cpu":
+                        scope = (
+                            "host" if path == host_pressure else "nearest_cgroup" if path.parent == cgroups[0] else "ancestor_cgroup"
+                        )
+                        self.cpu_stall_diagnostic = {"scope": scope, "some_avg10": avg10}
+                        # The rolling average and this interval can point in
+                        # different directions. Reuse the measured delta for
+                        # diagnostics instead of reading PSI on a rejection.
+                        if previous is not None and total >= previous[0] and now > previous[1]:
+                            self.cpu_stall_diagnostic.update(
+                                some_delta_us=total - previous[0],
+                                interval_us=round((now - previous[1]) * 1_000_000),
+                            )
                     # A new worker inherits the cgroup's rolling average, which
                     # may describe a burst that ended before this worker started.
                     if path == scoped_cpu_path and previous is not None and total >= previous[0] and now > previous[1]:

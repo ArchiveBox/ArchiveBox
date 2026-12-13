@@ -234,9 +234,11 @@ class ReplayAdmission:
         rejected = sum(bucket[2] for bucket in self.recent)
         resources = None
         memory_gaps = {}
+        cpu_diagnostic = {}
         if self.resource_sample is not None:
             resources = dict(self.resource_sample)
             memory_gaps = resources.pop("_memory_headroom_gaps", {})
+            cpu_diagnostic = resources.pop("_cpu_diagnostic", {})
             resources["sample_age_seconds"] = round(max(0, now - resources.pop("sampled_at")), 1)
         data = {
             "detail": reason,
@@ -268,7 +270,7 @@ class ReplayAdmission:
                 self.save_active,
                 families,
                 stages,
-                {**resources, **memory_gaps} if resources is not None else None,
+                {**resources, **memory_gaps, "cpu_diagnostic": cpu_diagnostic} if resources is not None else None,
                 replay_disconnect_cleanup(now),
                 pending_replays(now),
             )

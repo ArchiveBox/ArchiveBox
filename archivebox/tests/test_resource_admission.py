@@ -22,6 +22,12 @@ def test_cpu_and_io_admission_uses_visible_cgroup_pressure():
             assert f"/proc/pressure/{resource}" not in admission._stalls
         elif Path(f"/proc/pressure/{resource}").is_file():
             assert f"/proc/pressure/{resource}" in admission._stalls
+    diagnostic = admission.cpu_stall_diagnostic
+    if diagnostic:
+        assert diagnostic["scope"] in ("nearest_cgroup", "ancestor_cgroup", "host")
+        assert 0 <= diagnostic["some_avg10"] <= 100
+        assert "some_delta_us" not in diagnostic  # No earlier sample yet.
+        assert "interval_us" not in diagnostic
     # Container isolation does not remove shared host memory pressure.
     if Path("/proc/pressure/memory").is_file():
         assert "/proc/pressure/memory" in admission._stalls
@@ -49,6 +55,11 @@ def test_http_admission_requires_measured_pressure():
         limit = admission.http_limit(workers, active=100)
         sample = admission.http_sample
         assert sample["cpu_capacity"] == capacity
+        diagnostic = sample["_cpu_diagnostic"]
+        assert diagnostic["host_backstop"] == (
+            not diagnostic["scoped_stalled"]
+            and (not diagnostic["scoped_sample"] or diagnostic["scoped_waiting"] or diagnostic["quota_throttling"])
+        )
         if sample["pressure"]:
             expected = max(2, int(capacity * 8 / workers))
             if sample["memory_headroom_bytes"] == 0:
