@@ -129,6 +129,23 @@ def replay_io_sample(thread_id, *, include_parent_groups=False):
     return "not-in-storage-handler", ()
 
 
+def replay_io_syscall(native_thread_id):
+    if sys.platform != "linux":
+        return None
+    try:
+        # Read only the first token; the rest of this proc record contains
+        # syscall arguments and user-space addresses.
+        digits = bytearray()
+        with open(f"/proc/self/task/{native_thread_id}/syscall", "rb", buffering=0) as record:
+            while (byte := record.read(1)).isdigit():
+                digits.extend(byte)
+        if digits and byte in (b" ", b"\t", b"\n"):
+            return int(digits), os.uname().machine
+    except OSError:
+        pass
+    return None
+
+
 def active_replay_http_span():
     # The optional monitoring plugin owns SDK import, sampling, and span
     # creation. The host only annotates an HTTP span that's already active.

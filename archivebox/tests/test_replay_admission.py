@@ -1075,3 +1075,80 @@ def test_replay_slow_sample_groups_real_lexical_paths_without_logging_them(snaps
         for digest in (group.split(":", 1)[-1] for group in [*root, *first, *third])
     )
     assert not any(value in str(samples) for value in (str(current), str(snapshot.pk), "private-capture-name", "first.log"))
+
+
+def test_pending_source_open_log_names_blocked_read_syscall(snapshot, initialized_archive, caplog):
+    import os
+    import re
+    import threading
+    from pathlib import Path
+
+    from archivebox.core.asgi import ArchiveBoxASGIHandler
+
+    caplog.set_level(logging.INFO, logger="uvicorn.error")
+    scope = replay_scope(snapshot)
+    reader, writer = os.pipe()
+    thread_ids = []
+
+    async def run():
+        app = ReplayAdmission(RequestActivityObserver(ArchiveBoxASGIHandler()), max_active=5)
+        loop = asyncio.get_running_loop()
+        entered = asyncio.Event()
+
+        def hold_path_open(frame, event, _arg):
+            caller = frame.f_back
+            if event == "call" and frame.f_code is Path.open.__code__ and caller is not None and caller.f_code.co_name == "open_source":
+                thread_ids.append(threading.get_native_id())
+                loop.call_soon_threadsafe(entered.set)
+                assert os.read(reader, 1) == b"x"
+
+        previous = threading.getprofile()
+        threading.setprofile(hold_path_open)
+        task = asyncio.create_task(exchange(app, scope))
+        try:
+            await asyncio.wait_for(entered.wait(), 5)
+            async with asyncio.timeout(5):
+                while not any(record.getMessage().startswith("Replay storage wait pending:") for record in caplog.records):
+                    await asyncio.sleep(0.01)
+        finally:
+            os.write(writer, b"x")
+            threading.setprofile(previous)
+            response = await asyncio.wait_for(task, 5)
+        assert response[0]["status"] == 200
+        assert b"".join(message.get("body", b"") for message in response) == b"real replay bytes"
+
+    logger = logging.getLogger("uvicorn.error")
+    propagates = logger.propagate
+    logger.propagate = False
+    logger.addHandler(caplog.handler)
+    try:
+        asyncio.run(run())
+    finally:
+        logger.removeHandler(caplog.handler)
+        logger.propagate = propagates
+        os.close(reader)
+        os.close(writer)
+
+    pending = [record.getMessage() for record in caplog.records if record.getMessage().startswith("Replay storage wait pending:")]
+    assert len(pending) == 1 and len(thread_ids) == 1
+    phase = rf"Replay storage wait pending: wait={thread_ids[0]}:\d+ pid={os.getpid()} tid={thread_ids[0]} phase=source_open elapsed_ms=\d+\.\d+ at open_source:\d+"
+    if sys.platform == "linux":
+        match = re.fullmatch(rf"{phase} syscall=(\d+) arch={re.escape(os.uname().machine)}", pending[0])
+        assert match, pending
+        if expected := {"aarch64": "63", "x86_64": "0"}.get(os.uname().machine):
+            assert match.group(1) == expected
+    else:
+        assert re.fullmatch(phase, pending[0]), pending
+
+
+def test_exited_native_thread_has_no_replay_syscall():
+    from threading import Thread, get_native_id
+
+    from archivebox.core.replay_timing import replay_io_syscall
+
+    native_ids = []
+    thread = Thread(target=lambda: native_ids.append(get_native_id()))
+    thread.start()
+    thread.join()
+    assert len(native_ids) == 1
+    assert replay_io_syscall(native_ids[0]) is None

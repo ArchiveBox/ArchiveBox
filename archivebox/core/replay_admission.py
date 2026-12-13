@@ -21,6 +21,7 @@ from archivebox.core.replay_timing import (
     record_replay_preheader_timeout,
     replay_io_callsite,
     replay_io_sample,
+    replay_io_syscall,
 )
 from archivebox.workers.request_activity import REPLAY_PREHEADER_DEADLINE
 
@@ -438,6 +439,7 @@ class ReplayAdmission:
                         operation.thread_id,
                         include_parent_groups=operation.phase in ("output_path_open", "output_root_lookup"),
                     )
+                    syscall = replay_io_syscall(operation.native_thread_id) if operation.phase == "source_open" else None
                     if current_operation[0] is operation:
                         # Sample before the deadline so the kernel wait can be
                         # matched while it still exists, not after a 504 leaves.
@@ -445,6 +447,9 @@ class ReplayAdmission:
                         self.last_storage_wait_log = now
                         if groups:
                             callsite += f" parents={','.join(groups)}"
+                        if syscall is not None:
+                            number, arch = syscall
+                            callsite += f" syscall={number} arch={arch}"
                         logging.getLogger("uvicorn.error").info(
                             "Replay storage wait pending: wait=%s pid=%d tid=%d phase=%s elapsed_ms=%.1f at %s",
                             operation.wait_id,
