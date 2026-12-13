@@ -10,7 +10,7 @@ import shutil
 import sys
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from contextlib import nullcontext
 from datetime import datetime, timedelta
 from functools import partial
@@ -673,7 +673,10 @@ class CrawlRunner:
         await asyncio.gather(*done, *pending, return_exceptions=True)
         self.snapshot_tasks.clear()
 
-    async def wait_for_snapshot_tasks(self, *, enqueue_projected: bool = True) -> None:
+    async def wait_for_snapshot_tasks(self, *, refill: Callable[[], Awaitable[None]] | None = None) -> bool:
+        # Report when cancelled work closed admission even if draining raised no error.
+        if refill is None:
+            refill = self.enqueue_pending_snapshots_from_projection
         task_errors: list[Exception] = []
         stop_scheduling = False
         while True:
@@ -700,21 +703,20 @@ class CrawlRunner:
                         raise task_errors[0]
                     raise ExceptionGroup("One or more snapshot tasks failed", task_errors)
                 if stop_scheduling:
-                    return
+                    return False
                 if self._resource_deferred and not await self.wait_for_resource_admission():
-                    return
-                if enqueue_projected:
-                    await self.enqueue_pending_snapshots_from_projection()
+                    return False
+                await refill()
                 if self._resource_deferred and self.wait_for_resources and not self.schedule_all_crawls:
                     continue
                 if not self.snapshot_tasks:
-                    return
+                    return True
                 continue
             await self.heartbeat_active_leases()
             done, _pending = await asyncio.wait(pending_tasks, timeout=RESOURCE_RECHECK_SECONDS, return_when=asyncio.FIRST_COMPLETED)
             if not done:
-                if enqueue_projected and not stop_scheduling:
-                    await self.enqueue_pending_snapshots_from_projection()
+                if not stop_scheduling:
+                    await refill()
                 continue
             await self._observe_snapshot_memory()
             for task in done:
@@ -736,8 +738,8 @@ class CrawlRunner:
                 await self.crawl_is_cancelled() or (await self.crawl_is_paused() and not self.allow_maintenance_on_inactive_crawl)
             ):
                 stop_scheduling = True
-            if not stop_scheduling and enqueue_projected:
-                await self.enqueue_pending_snapshots_from_projection()
+            if not stop_scheduling:
+                await refill()
 
     async def _observe_snapshot_memory(self) -> int | None:
         if self._memory_baseline is None:
@@ -861,6 +863,25 @@ class CrawlRunner:
                 raise task_errors[0]
             raise ExceptionGroup("One or more snapshot tasks failed", task_errors)
 
+    async def _snapshot_admission_capacity(self, *, minimum_free: int) -> tuple[list[str], int] | None:
+        # Let the owning wait loop settle finished work and record its cost
+        # before admission can replace the memory baseline.
+        if any(task.done() for task in self.snapshot_tasks.values()):
+            return None
+        active_snapshot_ids = list(self.snapshot_tasks)
+        active_memory = await self._observe_snapshot_memory() if active_snapshot_ids else None
+        if any(task.done() for task in self.snapshot_tasks.values()):
+            return None
+        available_slots = resource_admission.additional_snapshot_slots(
+            self.max_concurrent_snapshots,
+            len(active_snapshot_ids),
+            self._observed_snapshot_cost,
+            crawl_id=str(self.crawl.id),
+            minimum_free=minimum_free,
+            active_memory=active_memory,
+        )
+        return active_snapshot_ids, available_slots
+
     async def enqueue_pending_snapshots_from_projection(self) -> None:
         from abx_dl.events import CrawlStartEvent
         from abxbus.event_bus import get_current_event
@@ -881,23 +902,10 @@ class CrawlRunner:
         config = await sync_to_async(lambda: get_config(crawl=self.crawl, overrides=self.config_overrides), thread_sensitive=True)()
         self.max_concurrent_snapshots = resource_admission.snapshot_limit(int(config["CRAWL_MAX_CONCURRENT_SNAPSHOTS"]))
 
-        # A task may finish during the DB reads above. Let its owning wait
-        # loop consume completion and record memory cost before admitting
-        # another capture, which would otherwise replace the warmup baseline.
-        if any(task.done() for task in self.snapshot_tasks.values()):
+        admission = await self._snapshot_admission_capacity(minimum_free=int(config["MEMORY_MIN_FREE"]))
+        if admission is None:
             return
-        active_snapshot_ids = [snapshot_id for snapshot_id, task in self.snapshot_tasks.items() if not task.done()]
-        active_memory = await self._observe_snapshot_memory() if active_snapshot_ids else None
-        if any(task.done() for task in self.snapshot_tasks.values()):
-            return
-        available_slots = resource_admission.additional_snapshot_slots(
-            self.max_concurrent_snapshots,
-            len(active_snapshot_ids),
-            self._observed_snapshot_cost,
-            crawl_id=str(self.crawl.id),
-            minimum_free=int(config["MEMORY_MIN_FREE"]),
-            active_memory=active_memory,
-        )
+        active_snapshot_ids, available_slots = admission
         if available_slots <= 0:
             if not active_snapshot_ids:
                 self._resource_deferred = await sync_to_async(defer_crawl_for_resources, thread_sensitive=True)(
@@ -1372,36 +1380,58 @@ class CrawlRunner:
             try:
                 if self.initial_snapshot_ids is not None:
                     next_snapshot = 0
-                    while True:
+                    minimum_free = int(self.base_config["MEMORY_MIN_FREE"])
+
+                    async def enqueue_explicit_batch(slots: int) -> bool:
+                        nonlocal next_snapshot
+                        for snapshot_id in snapshot_ids[next_snapshot : next_snapshot + slots]:
+                            if await self.crawl_is_cancelled():
+                                return False
+                            if await self.crawl_is_paused() and not self.allow_maintenance_on_inactive_crawl:
+                                return False
+                            await self.enqueue_snapshot(snapshot_id)
+                            if self._resource_deferred:
+                                break
+                            next_snapshot += 1
+                        return True
+
+                    async def refill_explicit() -> None:
+                        # While a capture is active, admit only the remaining
+                        # explicit IDs; never switch to the collection projection.
+                        if (
+                            next_snapshot >= len(snapshot_ids)
+                            or not self.snapshot_tasks
+                            or self._resource_deferred
+                            or self._scheduler_yielded
+                        ):
+                            return
+                        admission = await self._snapshot_admission_capacity(minimum_free=minimum_free)
+                        # Lease renewal can cancel an active task before its
+                        # cleanup has finished or the wait loop has observed it.
+                        if admission is None or any(task.cancelling() for task in self.snapshot_tasks.values()):
+                            return
+                        _, slots = admission
+                        await enqueue_explicit_batch(slots)
+
+                    while next_snapshot < len(snapshot_ids):
                         slots = resource_admission.additional_snapshot_slots(
                             self.max_concurrent_snapshots,
                             0,
                             self._observed_snapshot_cost,
                             crawl_id=str(self.crawl.id),
-                            minimum_free=int(self.base_config["MEMORY_MIN_FREE"]),
+                            minimum_free=minimum_free,
                         )
                         if self._initial_snapshot_admitted:
                             # Startup and its first snapshot already passed the same
                             # admission before allocating the crawl browser.
                             slots = max(1, slots)
-                        if not slots and next_snapshot < len(snapshot_ids):
+                        if not slots:
                             if not await self.wait_for_resource_admission():
                                 return
                             continue
-                        batch = snapshot_ids[next_snapshot : next_snapshot + slots]
-                        if not batch:
+                        if not await enqueue_explicit_batch(slots):
                             return
-                        for snapshot_id in batch:
-                            if await self.crawl_is_cancelled():
-                                return
-                            if await self.crawl_is_paused() and not self.allow_maintenance_on_inactive_crawl:
-                                return
-                            await self.enqueue_snapshot(snapshot_id)
-                            if self._resource_deferred:
-                                break
-                            next_snapshot += 1
-                        await self.wait_for_snapshot_tasks(enqueue_projected=False)
-                        if self._resource_deferred:
+                        if not await self.wait_for_snapshot_tasks(refill=refill_explicit) or self._resource_deferred:
                             return
                 else:
                     slots = resource_admission.additional_snapshot_slots(
