@@ -770,6 +770,99 @@ def test_browser_save_reserve_preserves_csrf_and_stays_bounded(snapshot, admin_c
     assert Crawl.objects.filter(urls=url).exists()
 
 
+@pytest.mark.parametrize("disconnect", [False, True])
+def test_overload_distinguishes_replay_disconnect_cleanup_from_streaming(snapshot, initialized_archive, caplog, disconnect):
+    from threading import Event
+
+    import psutil
+    from django.core.signals import request_finished
+
+    from archivebox.core.asgi import ArchiveBoxASGIHandler
+    from archivebox.workers.request_activity import request_activity
+
+    scope = replay_scope(snapshot)
+    payload = b"real replay bytes" * 8192
+    payload_file = (snapshot.output_dir / "payload.txt").resolve()
+    payload_file.write_bytes(payload)
+    wants_json = {**scope, "headers": [*scope["headers"], (b"accept", b"application/json")]}
+
+    async def run():
+        app = ReplayAdmission(RequestActivityObserver(ArchiveBoxASGIHandler()), max_active=2)
+        loop = asyncio.get_running_loop()
+        sending, cleanup_entered, release_send = asyncio.Event(), asyncio.Event(), asyncio.Event()
+        release_cleanup = Event()
+        outputs = []
+        process = psutil.Process()
+
+        def hold_response_cleanup(**_kwargs):
+            loop.call_soon_threadsafe(cleanup_entered.set)
+            assert release_cleanup.wait(5)
+
+        async def send(message):
+            if message["type"] == "http.response.body":
+                sending.set()
+                await release_send.wait()
+            outputs.append(message)
+
+        incoming = asyncio.Queue()
+        incoming.put_nowait({"type": "http.request", "body": b"", "more_body": False})
+        request_finished.connect(hold_response_cleanup, sender=ArchiveBoxASGIHandler)
+        task = asyncio.create_task(app(scope, incoming.get, send))
+        try:
+            await asyncio.wait_for(sending.wait(), 5)
+            assert outputs[0]["status"] == 200
+            assert str(payload_file) in {entry.path for entry in process.open_files()}
+            if disconnect:
+                incoming.put_nowait({"type": "http.disconnect"})
+                await asyncio.wait_for(cleanup_entered.wait(), 5)
+                assert str(payload_file) not in {entry.path for entry in process.open_files()}
+            assert app.active == 1
+            assert request_activity()["snapshot_replay.body_started"] == 1
+
+            rejected = await exchange(app, wants_json)
+            assert rejected[0]["status"] == 429
+            data = json.loads(rejected[-1]["body"])
+            assert data["request_stages"] == {"body_started": 1}
+            assert "replay_disconnect_cleanup" not in data
+            records = [record for record in caplog.records if record.getMessage().startswith("HTTP request rejected:")]
+            assert len(records) == 1
+            assert "never-log" not in records[0].getMessage() and "payload.txt" not in records[0].getMessage()
+            assert "replay_disconnect_cleanup=" in records[0].getMessage()
+            observation = records[0].args[-2]
+            assert observation["count"] == int(disconnect)
+            if disconnect:
+                assert 0 <= observation["oldest_sample_ms"] <= 5000
+            else:
+                assert observation["oldest_sample_ms"] is None
+        finally:
+            release_send.set()
+            release_cleanup.set()
+            try:
+                await asyncio.wait_for(task, 5)
+            finally:
+                request_finished.disconnect(hold_response_cleanup, sender=ArchiveBoxASGIHandler)
+
+        assert app.active == 0
+        assert sum(request_activity().values()) == 0
+        assert b"".join(message.get("body", b"") for message in outputs) == (b"" if disconnect else payload)
+        completed = await exchange(app, scope)
+        assert completed[0]["status"] == 200
+        assert b"".join(message.get("body", b"") for message in completed) == payload
+
+    logger = logging.getLogger("uvicorn.error")
+    propagates = logger.propagate
+    logger.propagate = False
+    try:
+        with caplog.at_level(logging.INFO, logger="uvicorn.error"):
+            logger.addHandler(caplog.handler)
+            try:
+                asyncio.run(run())
+            finally:
+                logger.removeHandler(caplog.handler)
+    finally:
+        logger.propagate = propagates
+
+
 @pytest.mark.parametrize("shape", ("raw_output", "detail", "domain_lookup"))
 def test_overload_logs_pending_replay_shape_and_age_before_headers(snapshot, initialized_archive, caplog, shape):
     from threading import Event, getprofile, setprofile

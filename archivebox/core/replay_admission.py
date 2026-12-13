@@ -220,7 +220,7 @@ class ReplayAdmission:
         return self.recent[-1]
 
     def _rejection_body(self, scope, reason):
-        from archivebox.workers.request_activity import pending_replays, request_activity
+        from archivebox.workers.request_activity import pending_replays, replay_disconnect_cleanup, request_activity
 
         now = time.monotonic()
         assert self.max_active is not None
@@ -261,7 +261,7 @@ class ReplayAdmission:
         logger = logging.getLogger("uvicorn.error")
         if rejected == 1 and logger.isEnabledFor(logging.INFO):
             logger.info(
-                "HTTP request rejected: pid=%d limit=%d active=%d save_active=%s active_requests=%s request_stages=%s resources=%s pending_replays=%s",
+                "HTTP request rejected: pid=%d limit=%d active=%d save_active=%s active_requests=%s request_stages=%s resources=%s replay_disconnect_cleanup=%s pending_replays=%s",
                 os.getpid(),
                 self.max_active,
                 self.active,
@@ -269,6 +269,7 @@ class ReplayAdmission:
                 families,
                 stages,
                 {**resources, **memory_gaps} if resources is not None else None,
+                replay_disconnect_cleanup(now),
                 pending_replays(now),
             )
         accept = b",".join(value for name, value in scope.get("headers", ()) if name == b"accept")

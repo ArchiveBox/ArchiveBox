@@ -6,6 +6,7 @@ from time import monotonic
 from weakref import ref
 
 _FAMILIES = ("other", "api", "progress", "admin", "search", "opencode", "export", "static", "snapshot_replay", "original_replay")
+_REPLAY_FAMILIES = {"snapshot_replay", "original_replay"}
 _STAGES = ("pending", "response_started", "body_started", "finishing")
 _REQUEST_SAMPLE_LIMIT = 64
 _REQUESTS = {}
@@ -14,12 +15,29 @@ _VIEW_NAME = re.compile(r"[A-Za-z0-9_.:-]{1,120}")
 _KEY = "archivebox.request_activity"
 REPLAY_PREHEADER_DEADLINE = "archivebox.arm_replay_preheader_deadline"
 _LOCK = threading.Lock()
-_COUNTS = {(family, stage): 0 for family in _FAMILIES for stage in _STAGES}
+# Count connected and disconnect-observed lifetimes separately without
+# changing the existing response-stage counters exposed to callers.
+_COUNTS = {(family, stage): [0, 0] for family in _FAMILIES for stage in _STAGES}
 
 
 def request_activity():
     with _LOCK:
-        return {f"{family}.{stage}": count for (family, stage), count in _COUNTS.items()}
+        return {f"{family}.{stage}": sum(counts) for (family, stage), counts in _COUNTS.items()}
+
+
+def replay_disconnect_cleanup(now):
+    """Report exact counts, with age from the existing bounded sample."""
+    with _LOCK:
+        count = sum(counts[1] for (family, _), counts in _COUNTS.items() if family in _REPLAY_FAMILIES)
+        oldest = (
+            min(
+                (entry.disconnected_at for entry in _REQUESTS if entry.family in _REPLAY_FAMILIES and entry.disconnected_at is not None),
+                default=None,
+            )
+            if count
+            else None
+        )
+    return {"count": count, "oldest_sample_ms": round(max(0, now - oldest) * 1000, 1) if oldest is not None else None}
 
 
 def bind_request_activity(request):
@@ -141,25 +159,31 @@ class _Activity:
         self.family = family
         self.stage = "pending"
         self.started_at = monotonic()
+        self.disconnected_at = None
         self.active = True
         with _LOCK:
-            _COUNTS[self.family, self.stage] += 1
+            _COUNTS[self.family, self.stage][0] += 1
 
-    def change(self, *, family=None, stage=None):
+    def change(self, *, family=None, stage=None, disconnect=False):
         with _LOCK:
             if not self.active:
                 return
-            _COUNTS[self.family, self.stage] -= 1
+            _COUNTS[self.family, self.stage][self.disconnected_at is not None] -= 1
+            # ASGI can also report http.disconnect after a finished response.
+            # Only remember events observed before the final send has returned;
+            # later body/finish messages must not erase that observation.
+            if disconnect and self.disconnected_at is None and self.stage != "finishing":
+                self.disconnected_at = monotonic()
             if family in _FAMILIES and self.family != "original_replay":
                 self.family = family
             if stage in _STAGES:
                 self.stage = stage
-            _COUNTS[self.family, self.stage] += 1
+            _COUNTS[self.family, self.stage][self.disconnected_at is not None] += 1
 
     def close(self):
         with _LOCK:
             if self.active:
-                _COUNTS[self.family, self.stage] -= 1
+                _COUNTS[self.family, self.stage][self.disconnected_at is not None] -= 1
                 self.active = False
                 _REQUESTS.pop(self, None)
 
@@ -211,6 +235,12 @@ class RequestActivityObserver:
         activity = _Activity(_family(scope))
         scope = {**scope, _KEY: activity}
 
+        async def observed_receive():
+            message = await receive()
+            if message["type"] == "http.disconnect":
+                activity.change(disconnect=True)
+            return message
+
         async def observed_send(message):
             kind = message["type"]
             if kind in {"http.response.start", "websocket.accept"}:
@@ -223,6 +253,6 @@ class RequestActivityObserver:
                 activity.change(stage="finishing")
 
         try:
-            return await self.application(scope, receive, observed_send)
+            return await self.application(scope, observed_receive if scope["type"] == "http" else receive, observed_send)
         finally:
             activity.close()
