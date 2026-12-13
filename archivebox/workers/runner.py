@@ -1934,7 +1934,9 @@ def defer_crawl_for_resources(
     if crawl.snapshot_set.exists() and not pending.exists():
         return False
     logging.getLogger(__name__).warning(
-        "Capture admission deferred for crawl %s: %s", crawl.id, f"{reason}; {io_stall}" if io_stall else reason
+        "Capture admission deferred for crawl %s: %s",
+        crawl.id,
+        f"{reason}; {io_stall}" if io_stall else reason,
     )
     if not requeue:
         # The foreground runner still owns this crawl. Moving its due work
