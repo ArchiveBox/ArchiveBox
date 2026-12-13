@@ -73,35 +73,41 @@ def test_source_root_check_treats_inaccessible_probe_paths_as_not_source_root(tm
 
 @pytest.mark.parametrize("sig", [signal.SIGINT, signal.SIGTERM])
 def test_migration_interrupt_handler_exits_for_sigint_and_sigterm(sig):
-    process = subprocess.Popen(
+    with subprocess.Popen(
         [
             sys.executable,
             "-c",
             textwrap.dedent(
                 """
-                import signal
+                import sys
 
                 from archivebox.misc.checks import _exit_on_migration_interrupt
 
                 with _exit_on_migration_interrupt():
                     print("READY", flush=True)
-                    signal.pause()
+                    sys.stdin.read(1)
                 """,
             ),
         ],
-        stdin=subprocess.DEVNULL,
+        stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,
         env=os.environ.copy(),
-    )
-    assert process.stdout is not None
-    assert process.stdout.readline() == "READY\n"
+    ) as process:
+        try:
+            assert process.stdout is not None
+            assert process.stdout.readline() == "READY\n"
 
-    process.send_signal(sig)
-    stdout, stderr = process.communicate(timeout=30)
-
-    assert process.returncode == 130, (stdout, stderr)
+            # A signal may reach CPython just before the blocking syscall.
+            # Closing stdin in communicate also releases that wait; EOF alone
+            # returns normally, so only the real handler can pass the assertion.
+            process.send_signal(sig)
+            stdout, stderr = process.communicate(timeout=30)
+            assert process.returncode == 130, (stdout, stderr)
+        finally:
+            if process.poll() is None:
+                process.kill()
 
 
 def test_nested_foreground_signal_state_propagates_to_outer_context():
