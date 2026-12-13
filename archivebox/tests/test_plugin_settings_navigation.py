@@ -42,6 +42,18 @@ def test_settings_keyboard_validation_and_persona_state(initialized_archive, bro
             persona_url = page.get_by_role("link", name="Navigation Review", exact=True).get_attribute("href")
             fallback = browser.new_context(java_script_enabled=False, storage_state=page.context.storage_state())
             plain = fallback.new_page()
+            plugin_fields = """grid => [...new FormData(grid.closest('form'))]
+                .filter(([key]) => key.startsWith('plugin_config__'))"""
+            # Keep only the ordered native field names. The no-JS renderer
+            # need not stay open while the main page exercises deferred settings.
+            native_fields = {}
+            for route in ("/add/", machine_url, persona_url):
+                plain.goto(base + route)
+                panels = plain.get_by_role("tabpanel")
+                assert panels.count() > 10
+                expect(panels.last).to_be_visible()
+                native_fields[route] = [key for key, _ in plain.locator("#plugin-settings").evaluate(plugin_fields)]
+            fallback.close()
             # Hold the real settings script while Chromium renders the original HTML/CSS.
             for route in ("/add/", machine_url, persona_url):
                 delayed_scripts = []
@@ -72,17 +84,11 @@ def test_settings_keyboard_validation_and_persona_state(initialized_archive, bro
                 assert abs(top_before - top_after) < 2, route
                 page.unroute("**/plugins/config.js")
 
-                plain.goto(base + route)
-                panels = plain.get_by_role("tabpanel")
-                assert panels.count() > 10
-                expect(panels.last).to_be_visible()
                 # Even before a tab is visited, native form serialization must
                 # include the same field names and repeated checkbox/select entries.
-                plugin_fields = """grid => [...new FormData(grid.closest('form'))]
-                    .filter(([key]) => key.startsWith('plugin_config__'))"""
                 before_use = page.locator("#plugin-settings").evaluate(plugin_fields)
                 assert before_use == page.locator("#plugin-settings").evaluate(plugin_fields)
-                assert [key for key, _ in before_use] == [key for key, _ in plain.locator("#plugin-settings").evaluate(plugin_fields)]
+                assert [key for key, _ in before_use] == native_fields[route]
                 # Switching tabs reveals its help and Details before focus moves.
                 panel_id = page.locator('[role="tabpanel"]').filter(has=deferred).first.get_attribute("id")
                 plugin = page.locator(f"#{panel_id}")
@@ -94,7 +100,6 @@ def test_settings_keyboard_validation_and_persona_state(initialized_archive, bro
                 details.locator("summary").click()
                 expect(details.locator(".plugin-config-current")).to_be_visible()
                 assert 0 < deferred.count() < prior
-            fallback.close()
             expect(page.locator("#plugin-settings")).to_be_visible()
             page.locator("#plugin-settings").scroll_into_view_if_needed()
             posted_urls = []
