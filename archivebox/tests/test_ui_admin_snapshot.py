@@ -436,6 +436,44 @@ def test_snapshot_grid_serves_extension_preview_from_authenticated_admin_origin(
     assert admin_client.get(disallowed_url, HTTP_HOST=ADMIN_TEST_HOST).status_code == 404
 
 
+def test_admin_screenshot_validator_uses_completed_inventory_without_opening_it(admin_client, snapshot, cached_abxpkg_lib_dir):
+    from archivebox.core.models import ArchiveResult
+
+    image = snapshot.output_dir / "screenshot" / "screenshot.png"
+    image.parent.mkdir(parents=True)
+    shutil.copyfile(REPO_ROOT / "publicsite/assets/social-card.png", image)
+    image_bytes = image.read_bytes()
+    ArchiveResult.objects.create(
+        snapshot=snapshot,
+        plugin="screenshot",
+        status="succeeded",
+        output_files={"screenshot.png": {"size": len(image_bytes), "mimetype": "image/png"}},
+    )
+    _process, result = _run_shipped_snapshot_hook(
+        snapshot, plugin="hashes", hook_name="on_Snapshot__93_hashes.py", lib_dir=cached_abxpkg_lib_dir
+    )
+    inventory = snapshot.output_dir / "hashes" / "hashes.json"
+    assert inventory.is_file() and result.status == "succeeded"
+    url = reverse("admin:core_snapshot_preview", args=(snapshot.pk, "screenshot", image.name))
+
+    saved = admin_client.get(url, HTTP_HOST=ADMIN_TEST_HOST)
+    assert saved.status_code == 200
+    assert b"".join(saved.streaming_content) == image_bytes
+    etag = saved["ETag"]
+    assert etag and saved["Cache-Control"].startswith("private,")
+
+    # The bytes have not changed, so serving a saved screenshot should not
+    # need to find or reopen the completed inventory on archive storage.
+    inventory.rename(inventory.with_suffix(".unmounted"))
+    cached = admin_client.get(url, HTTP_HOST=ADMIN_TEST_HOST, HTTP_IF_NONE_MATCH=etag)
+    assert cached.status_code == 304
+    assert cached["ETag"] == etag
+    assert "Cookie" in cached["Vary"]
+    seek = admin_client.get(url, HTTP_HOST=ADMIN_TEST_HOST, HTTP_RANGE="bytes=0-7")
+    assert seek.status_code == 206
+    assert b"".join(seek.streaming_content) == image_bytes[:8]
+
+
 @pytest.mark.parametrize("matching_status", ["failed", "succeeded"])
 def test_snapshot_result_health_filter_uses_live_status_rows(admin_client, snapshot, matching_status):
     from archivebox.core.models import ArchiveResult

@@ -96,6 +96,7 @@ from archivebox.misc.serve_static import (
     FAVICON_CACHE_CONTROL,
     _resolve_archive_path,
     _resolve_contained_path,
+    get_snapshot_output_revision,
     serve_static_with_byterange_support,
 )
 from archivebox.misc.util import (
@@ -1370,16 +1371,7 @@ def _build_snapshot_replay_response(request: HttpRequest, snapshot: Snapshot, pa
         rel_path,
         include_all_files=bool(request.GET.get("preview")),
     )
-    # The completed hashes result is the seal marker. Its DB revision avoids
-    # stat/read of hashes.json on every replay asset and WACZ range request.
-    hashes_result = (
-        snapshot.archiveresult_set.filter(plugin="hashes", status="succeeded").values("id", "modified_at", "output_files").first()
-    )
-    hashes_files = hashes_result["output_files"] if hashes_result else None
-    has_hashes = isinstance(hashes_files, dict) and any(
-        isinstance(hashes_files.get(path), dict) for path in ("hashes.json", "hashes/hashes.json")
-    )
-    request.archivebox_output_revision = f"{hashes_result['id'].hex}-{hashes_result['modified_at'].isoformat()}" if has_hashes else ""
+    request.archivebox_output_revision = get_snapshot_output_revision(snapshot) or ""
 
     plugin_preview = _plugin_full_preview_response(request, snapshot, rel_path, archive_result)
     # All replay pages identify their source; only the primary representation is a Memento.

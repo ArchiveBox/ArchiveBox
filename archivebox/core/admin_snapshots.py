@@ -28,7 +28,7 @@ from archivebox.config.common import get_config
 from archivebox.misc.util import htmldecode, urldecode
 from archivebox.misc.paginators import AcceleratedPaginator, snapshot_page
 from archivebox.misc.logging_util import printable_filesize
-from archivebox.misc.serve_static import serve_static_with_byterange_support
+from archivebox.misc.serve_static import get_snapshot_output_revision, serve_static_with_byterange_support
 from archivebox.search.admin import SearchResultsAdminMixin, SearchResultsChangeList, cached_search_rank_page
 from archivebox.search.views import admin_snapshot_search_stream_view, search_row_cursor, streamed_page_ids
 from archivebox.search.query import SNAPSHOT_PROVENANCE_SCOPES, apply_snapshot_filters, require_snapshot_provenance_permissions
@@ -960,6 +960,8 @@ class SnapshotAdmin(SearchResultsAdminMixin, ConfigEditorMixin, BaseModelAdmin):
         if not output_path:
             raise Http404("Snapshot image does not exist")
         request.archivebox_cache_policy = "private"
+        if (revision := get_snapshot_output_revision(snapshot)) is not None:
+            request.archivebox_output_revision = revision
         response = serve_static_with_byterange_support(request, output_path, document_root=snapshot.output_dir)
         if response.status_code != 304 and not response.headers.get("Content-Type", "").lower().startswith("image/"):
             raise Http404("Snapshot preview is not an image")
