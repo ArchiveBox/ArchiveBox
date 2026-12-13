@@ -82,10 +82,12 @@ def reindex_snapshots(
     collect_ids: bool = False,
     reverse: bool = False,
     wait_for_turn=None,
+    owner_process_id: UUID | None = None,
 ) -> dict[str, Any]:
     from archivebox.cli.archivebox_extract import run_plugins
     from archivebox.core.models import ArchiveResult, Snapshot
-    from django.db.models import Exists, OuterRef
+    from django.db.models import Exists, OuterRef, Q
+    from django.utils import timezone
 
     # Search backfill is the one maintenance hook allowed to execute without
     # reopening a Snapshot. Restrict that exception to already-sealed rows;
@@ -96,6 +98,8 @@ def reindex_snapshots(
     print(f"[*] Reindexing missing search indexes with: {', '.join(search_plugins)}")
 
     completed_statuses = [ArchiveResult.StatusChoices.SUCCEEDED, ArchiveResult.StatusChoices.NORESULTS]
+    if owner_process_id is not None:
+        stats["failed"] = 0
     for plugin_name in search_plugins:
         completed_result = ArchiveResult.objects.filter(
             snapshot_id=OuterRef("pk"),
@@ -116,6 +120,7 @@ def reindex_snapshots(
             stats["requested"] += len(batch)
             if collect_ids:
                 stats["snapshot_ids"].extend(str(snapshot.id) for snapshot in batch)
+            batch_started_at = timezone.now() if owner_process_id is not None else None
             exit_code = run_plugins(
                 args=(),
                 records=records,
@@ -126,8 +131,29 @@ def reindex_snapshots(
             )
             if exit_code != 0:
                 raise SystemExit(exit_code)
-            stats["reindexed"] += len(batch)
-            print(f"    [{plugin_name}] indexed {stats['reindexed']} missing snapshots")
+            # The driver waits for hooks but its exit code is not their result.
+            outcomes = Q(status__in=completed_statuses)
+            if batch_started_at is not None:
+                # Exclude old failures and failures owned by other invocations.
+                outcomes |= Q(
+                    status=ArchiveResult.StatusChoices.FAILED,
+                    process__parent_id=owner_process_id,
+                    process__started_at__gte=batch_started_at,
+                )
+            results = ArchiveResult.objects.filter(
+                outcomes,
+                snapshot_id__in=[snapshot.id for snapshot in batch],
+                plugin=plugin_name,
+            ).values_list("snapshot_id", "status")
+            completed = set()
+            failed = set()
+            for snapshot_id, status in results:
+                (completed if status in completed_statuses else failed).add(snapshot_id)
+            failed.difference_update(completed)
+            stats["reindexed"] += len(completed)
+            if owner_process_id is not None:
+                stats["failed"] += len(failed)
+            print(f"    [{plugin_name}] completed {len(completed)} of {len(batch)} requested index runs")
     return stats
 
 
@@ -172,6 +198,8 @@ def update(
     rescan: bool = False,
     reverse: bool = False,
     stop_daemon_stack: bool = True,
+    *,
+    _fail_on_index_error: bool = False,
 ) -> None:
     """
     Update the database without forcing a filesystem scan by default.
@@ -442,9 +470,13 @@ def update(
                             collect_ids=is_filtered_update,
                             reverse=reverse,
                             wait_for_turn=wait_for_turn,
+                            owner_process_id=command.id if _fail_on_index_error else None,
                         )
                         print_index_stats(stats)
                         touched_snapshot_ids.update(stats.get("snapshot_ids", []))
+                        # Only an explicit finite CLI invocation fails on partial results.
+                        if stats.get("failed") and not continuous:
+                            raise SystemExit(1)
 
                 if not continuous:
                     break
@@ -913,11 +945,17 @@ Phase 2 (Process DB):
 def print_index_stats(stats: dict[str, Any]) -> None:
     from rich import print
 
+    completed = stats["reindexed"]
+    failed = stats.get("failed")
+    other = stats["requested"] - completed - (failed or 0)
+    heading = "[yellow]Search Reindex Incomplete[/yellow]" if failed or other else "[green]Search Reindex Complete[/green]"
     print(f"""
-[green]Search Reindex Complete[/green]
-  Missing index runs: {stats["processed"]}
-  Requested runs:    {stats.get("requested", 0)}
-  Indexed snapshots: {stats.get("reindexed", 0)}
+{heading}
+  Missing index runs:   {stats["processed"]}
+  Requested runs:       {stats["requested"]}
+  Completed index runs: {completed}
+  Failed index runs:    {failed if failed is not None else "not attributed"}
+  Skipped or unconfirmed: {other}
 """)
 
 
@@ -940,7 +978,7 @@ def main(**kwargs):
 
     try:
         with foreground_shutdown_signals(), foreground_parent_watchdog():
-            update(**kwargs)
+            update(**kwargs, _fail_on_index_error=True)
     except ValueError as err:
         raise click.BadParameter(str(err), param_hint="--status") from err
     except KeyboardInterrupt:

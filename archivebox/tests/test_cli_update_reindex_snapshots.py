@@ -695,3 +695,61 @@ def test_reconcile_with_index_json_trusts_legacy_archive_results(tmp_path):
     assert results["screenshot"].output_files == {}
     assert results["wget"].output_str == "example.com/page.html"
     assert results["wget"].output_files == {}
+
+
+def test_index_only_reports_owned_failure_after_finishing_remaining_batches(initialized_archive, recursive_test_site):
+    from archivebox.crawls.models import Crawl
+    from archivebox.machine.models import Process
+
+    urls = recursive_test_site["child_urls"]
+    blocked_database = initialized_archive / "not-an-index-file"
+    blocked_database.mkdir()
+    env = cli_env(
+        disable_extractors=True,
+        PLUGINS="search_backend_sqlite",
+        SEARCH_BACKEND_ENGINE="sqlite",
+        SEARCH_BACKEND_SQLITE_ENABLED="True",
+        SEARCH_BACKEND_SONIC_ENABLED="False",
+        SEARCH_BACKEND_SQLITE_DB=blocked_database.name,
+    )
+    with use_archivebox_db(initialized_archive):
+        crawl = Crawl.objects.create(urls="\n".join(urls), status=Crawl.StatusChoices.SEALED)
+        historical, empty, failed = (Snapshot.objects.create(crawl=crawl, url=url, status=Snapshot.StatusChoices.SEALED) for url in urls)
+        empty.output_dir.mkdir(parents=True, exist_ok=True)
+        for snapshot in (historical, failed):
+            article = snapshot.output_dir / "readability" / "article.txt"
+            article.parent.mkdir(parents=True)
+            article.write_text("Stored local fixture text for the real SQLite index hook.")
+
+    # An earlier real command left a failed result. It is not part of the
+    # second command's selection or its failure count.
+    run_archivebox_cmd(["update", "--index-only", historical.url], cwd=initialized_archive, env=env)
+    with use_archivebox_db(initialized_archive):
+        old_result = historical.archiveresult_set.get(plugin="search_backend_sqlite")
+        assert old_result.status == ArchiveResult.StatusChoices.FAILED
+        assert old_result.process.parent.process_type == Process.TypeChoices.UPDATE
+        old_process_id = old_result.process_id
+        old_parent_id = old_result.process.parent_id
+
+    result = run_archivebox_cmd(
+        ["update", "--index-only", "--batch-size=1", failed.url, empty.url],
+        cwd=initialized_archive,
+        env=env,
+    )
+    with use_archivebox_db(initialized_archive):
+        failed_result = failed.archiveresult_set.get(plugin="search_backend_sqlite")
+        empty_result = empty.archiveresult_set.get(plugin="search_backend_sqlite")
+        old_result.refresh_from_db()
+        assert old_result.status == failed_result.status == ArchiveResult.StatusChoices.FAILED
+        assert old_result.process_id == old_process_id
+        assert "unable to open database file" in failed_result.process.stderr
+        assert empty_result.status == ArchiveResult.StatusChoices.NORESULTS
+        assert failed_result.process.started_at < empty_result.process.started_at
+        assert failed_result.process.parent_id == empty_result.process.parent_id != old_parent_id
+        owner = failed_result.process.parent
+        assert owner.process_type == Process.TypeChoices.UPDATE
+        assert set(Snapshot.objects.filter(crawl_id=crawl.id).values_list("status", flat=True)) == {Snapshot.StatusChoices.SEALED}
+
+    assert result.returncode == owner.exit_code == 1, result.stdout + result.stderr
+    assert "Completed index runs: 1" in result.stdout
+    assert "Failed index runs:    1" in result.stdout
