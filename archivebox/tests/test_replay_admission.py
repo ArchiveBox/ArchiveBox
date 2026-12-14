@@ -611,7 +611,11 @@ def test_full_file_sends_last_chunk_after_releasing_its_slot(snapshot, initializ
         from archivebox.importers.models import ImporterRun, ImporterSource
 
         importer = ImporterSource.objects.create(
-            created_by=admin_user, name="Diagnostic files", plugin="importer_rss", feed="feed", enabled=False
+            created_by=admin_user,
+            name="Diagnostic files",
+            plugin="importer_rss",
+            feed="feed",
+            enabled=False,
         )
         importer_run = ImporterRun.objects.create(source=importer, status="failed")
         directory = run_directory(importer_run)

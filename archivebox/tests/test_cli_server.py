@@ -355,7 +355,9 @@ def test_server_serves_http_over_ipv6(initialized_archive, bind_source, flags, b
         if "--debug" in flags or "--reload" in flags:
             wait_for_log(initialized_archive / "logs/worker_runserver.log", "Listening on TCP", timeout=30)
         else:
-            wait_for_log(initialized_archive / "logs/worker_uvicorn.log", "Uvicorn running on", timeout=30)
+            # The Uvicorn parent binds before a worker can serve the queued
+            # connection. Measure the IPv6 request after ASGI startup.
+            wait_for_log(initialized_archive / "logs/worker_uvicorn.log", "Application startup complete.", timeout=30)
         with requests.Session() as session:
             session.trust_env = False
             response = session.get(f"http://[::1]:{port}/health/", timeout=5)
