@@ -492,7 +492,11 @@ def test_cold_installed_assets_leave_the_ordinary_slot_free_at_the_ram_reserve(s
 
 @pytest.mark.parametrize("current_io_stall_us", [0, 240_000], ids=["recovered", "still-blocked"])
 def test_static_admission_distinguishes_recovered_and_live_storage_stalls(
-    snapshot, admin_client, monkeypatch, tmp_path, current_io_stall_us
+    snapshot,
+    admin_client,
+    monkeypatch,
+    tmp_path,
+    current_io_stall_us,
 ):
     import time
     from pathlib import Path
