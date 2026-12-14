@@ -21,8 +21,8 @@ pytestmark = pytest.mark.django_db(transaction=True)
 
 
 @pytest.mark.parametrize("smart", [False, True])
-def test_update_folder_filter_scopes_maintenance_and_search(initialized_archive, smart):
-    env = cli_env(disable_extractors=True)
+def test_update_folder_filter_scopes_maintenance_and_search(initialized_archive, smart, free_tcp_port_factory):
+    env = cli_env(disable_extractors=True, SEARCH_BACKEND_SONIC_PORT=str(free_tcp_port_factory()))
     selected_url = "https://example.com/selected-folder"
     excluded_url = "https://example.com/other-folder"
     run_archivebox_cmd(["add", "--index-only", selected_url, excluded_url], env=env, check=True)
@@ -466,9 +466,9 @@ def test_update_seals_migrated_snapshots(initialized_archive):
 
 
 @pytest.mark.parametrize("captured", [False, True])
-def test_index_only_distinguishes_uncaptured_metadata_from_missing_archive(initialized_archive, recursive_test_site, captured):
+def test_index_only_distinguishes_uncaptured_metadata_from_missing_archive(initialized_archive, recursive_test_site, captured, free_tcp_port_factory):
     url = recursive_test_site["root_url"]
-    env = cli_env(disable_extractors=True)
+    env = cli_env(disable_extractors=True, SEARCH_BACKEND_SONIC_PORT=str(free_tcp_port_factory()))
     if captured:
         result = run_archivebox_cmd(["add", "--plugins=wget", url], cwd=initialized_archive, env=env, timeout=120)
         assert result.returncode == 0, result.stdout + result.stderr
