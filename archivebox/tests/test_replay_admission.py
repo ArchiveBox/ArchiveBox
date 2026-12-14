@@ -683,7 +683,9 @@ def test_real_range_delivery_respects_the_response_completion_bound(snapshot, in
 @pytest.mark.parametrize("blocks", (0, 2))
 @pytest.mark.parametrize("initial_limit", (2, None))
 @pytest.mark.parametrize("source", ("replay", "importer_log", "crawl_file"))
-def test_full_file_sends_last_chunk_after_releasing_its_slot(snapshot, initialized_archive, admin_user, client, blocks, source, initial_limit):
+def test_full_file_sends_last_chunk_after_releasing_its_slot(
+    snapshot, initialized_archive, admin_user, client, blocks, source, initial_limit
+):
     from threading import Event
 
     from django.core.signals import request_finished
