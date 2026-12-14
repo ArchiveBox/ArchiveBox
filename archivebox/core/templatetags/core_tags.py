@@ -804,7 +804,7 @@ def snapshot_role_output_url(context, snapshot, role: str, fallback_to_default: 
 
 
 @register.simple_tag(takes_context=True)
-def snapshot_result_file_url(context, snapshot, result, path: str, preview: bool = False) -> str:
+def snapshot_result_file_url(context, snapshot, result, path: str, preview: bool = False, file_preview: bool = False) -> str:
     """Build a saved-file URL from one ArchiveResult declaration."""
     try:
         # Full viewers call this once per saved file. Normalize each manifest
@@ -820,7 +820,10 @@ def snapshot_result_file_url(context, snapshot, result, path: str, preview: bool
         return ""
     if not output_path:
         return ""
-    if preview:
+    if file_preview and context.get("STATIC_EXPORT"):
+        if portable := context.get("STATIC_FILE_PREVIEW_PATHS", {}).get(output_path):
+            return _snapshot_url_for_context(context, snapshot, portable)
+    if preview or file_preview:
         return snapshot_preview_url(context, snapshot, output_path, result)
     return _snapshot_url_for_context(context, snapshot, output_path)
 
@@ -1299,6 +1302,10 @@ def write_static_plugin_previews(context, *, player_files: dict[str, str] | None
         name = f"_archivebox/{hashlib.sha256(path.encode()).hexdigest()[:16]}-{kind}.html"
         with (directory / name).open("x") as viewer:
             viewer.write(document)
+        if kind == "full" and path in previews:
+            # A plugin viewer can contain the existing portable file viewer for
+            # its primary output. Keep that URL available to its cards, too.
+            context.setdefault("STATIC_FILE_PREVIEW_PATHS", {})[path] = previews[path]
         previews[path] = name
 
     preview_directories = set()

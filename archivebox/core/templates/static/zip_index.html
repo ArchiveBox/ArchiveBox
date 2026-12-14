@@ -226,6 +226,36 @@
       #error:empty {
         display: none;
       }
+      body[data-zip-view^="repository"] #files,
+      body[data-zip-view="repository-card"] header,
+      body[data-zip-view="repository-card"] .toolbar,
+      body[data-zip-view="repository-card"] thead,
+      body[data-zip-view="repository-card"] .size,
+      body[data-zip-view="repository-card"] .date,
+      body[data-zip-view="repository-card"] .preview-head button {
+        display: none;
+      }
+      body[data-zip-view="repository-card"] main {
+        flex-direction: row;
+      }
+      body[data-zip-view="repository-card"] .listing,
+      body[data-zip-view="repository-card"] #preview {
+        min-width: 0;
+        min-height: 0;
+        flex: 1;
+      }
+      body[data-zip-view="repository-card"] #preview {
+        border: 0;
+        width: auto;
+      }
+      body[data-zip-view="repository-card"] td,
+      body[data-zip-view="repository-card"] #content,
+      body[data-zip-view="repository-card"] .preview-head {
+        padding: 4px 6px;
+      }
+      body[data-zip-view="repository-card"] #content pre {
+        font-size: 10px;
+      }
       @media (max-width: 640px) {
         header {
           flex-wrap: wrap;
@@ -317,7 +347,12 @@
           raw = new URL(output);
         raw.searchParams.set("raw", "1");
         byId("files").href = folder.href + "?files=1";
-        const MAX_PREVIEW = 16 * 1024 * 1024,
+        const zipView = new URL(location.href).searchParams.get("zip_view");
+        const repository = ["repository", "repository-tree", "repository-card"].includes(zipView);
+        if (repository) document.body.dataset.zipView = zipView;
+        const rootReadme = /^(readme(?:\.(?:md|markdown|rst|txt))?)$/i;
+        const MAX_PREVIEW =
+            zipView === "repository-card" ? 64 * 1024 : 16 * 1024 * 1024,
           CHUNK = 256 * 1024,
           decoder = new TextDecoder();
         const bytes = (value) => {
@@ -711,6 +746,7 @@
               node.src = blobURL;
               content.append(node);
             } else if (
+              rootReadme.test(file.path) ||
               /\.(txt|md|csv|tsv|json|xml|html?|css|js|py|log|ya?ml|svg|rtf)$/i.test(
                 file.path
               )
@@ -786,8 +822,20 @@
         document.title = byId("title").textContent;
         indexZip({ url: raw.href, size: Number(document.body.dataset.size) })
           .then((entries) => {
-            files = entries;
+            files = repository
+              ? entries.filter(({ path }) => !path.split("/").includes(".git"))
+              : entries;
             browse("");
+            if (repository && zipView !== "repository-tree") {
+              const readmes = files.filter(
+                (file) => !file.directory && rootReadme.test(file.path)
+              );
+              const readme =
+                readmes.find(({ path }) => path === "README.md") ||
+                readmes.find(({ path }) => /\.md$/i.test(path)) ||
+                readmes[0];
+              if (readme) openFile(readme);
+            }
           })
           .catch(report);
       })();
