@@ -168,8 +168,9 @@ jobs:
           set -Eeuo pipefail
           [[ "${DOCKER_RUNNER_ENVIRONMENT:?}" == github-hosted ]]
           : "${HTTPS_PROXY:?archivebox-proxy is required}"
-          test -s "$ARCHIVEBOX_PROXY_CA_CERT"
+          test -s "$SSL_CERT_FILE"
           dir="$(mktemp -d "$RUNNER_TEMP/archivebox-build-proxy.XXXXXX")"
+          cp "$SSL_CERT_FILE" "$dir/ca.pem"
           printf '::add-mask::%s\n' "$HTTPS_PROXY"
           # Buildx asks Docker Engine to pull BuildKit before the builder exists.
           # Keep the existing daemon settings and set its proxy before that pull.
@@ -196,7 +197,29 @@ jobs:
           sudo systemctl restart docker
           [[ "$("$DOCKER_BINARY" info --format '{{.HTTPSProxy}}')" == "$HTTPS_PROXY" ]]
 
+          printf 'Acquire::https::CAInfo "/run/secrets/archivebox_build_proxy_ca";\n' >"$dir/apt.conf"
+          printf 'ca_certificate = /run/secrets/archivebox_build_proxy_ca\n' >"$dir/wgetrc"
           {
+            for name in HTTP_PROXY HTTPS_PROXY http_proxy https_proxy NO_PROXY no_proxy; do
+              printf 'export %s=%q\n' "$name" "${!name}"
+            done
+            cat <<'BUILD_PROXY_ENV'
+          test -s /run/secrets/archivebox_build_proxy_ca || return 1
+          test -s /run/secrets/archivebox_build_proxy_apt || return 1
+          test -s /run/secrets/archivebox_build_proxy_wget || return 1
+          export SSL_CERT_FILE=/run/secrets/archivebox_build_proxy_ca
+          export CURL_CA_BUNDLE="$SSL_CERT_FILE" REQUESTS_CA_BUNDLE="$SSL_CERT_FILE" GIT_SSL_CAINFO="$SSL_CERT_FILE"
+          export NODE_EXTRA_CA_CERTS="$SSL_CERT_FILE" NODE_USE_ENV_PROXY=1
+          export APT_CONFIG=/run/secrets/archivebox_build_proxy_apt WGETRC=/run/secrets/archivebox_build_proxy_wget
+          BUILD_PROXY_ENV
+          } >"$dir/env"
+          {
+            echo 'files<<BUILD_PROXY_FILES'
+            echo "archivebox_build_proxy_env=$dir/env"
+            echo "archivebox_build_proxy_ca=$dir/ca.pem"
+            echo "archivebox_build_proxy_apt=$dir/apt.conf"
+            echo "archivebox_build_proxy_wget=$dir/wgetrc"
+            echo 'BUILD_PROXY_FILES'
             echo 'buildkitd_opts<<BUILDKIT_OPTS'
             printf 'env.HTTP_PROXY=%s\nenv.HTTPS_PROXY=%s\n' "$HTTP_PROXY" "$HTTPS_PROXY"
             printf '%s\n' 'env.NO_PROXY=localhost'
@@ -453,6 +476,8 @@ jobs:
           build-args: |
             ABX_DL_IMAGE=${{ steps.abx_dl_image.outputs.image }}
             ARCHIVEBOX_COMMIT_HASH=${{ inputs.source_ref || github.sha }}
+            ARCHIVEBOX_BUILD_PROXY_REQUIRED=${{ steps.archivebox_proxy.outcome == 'success' && '1' || '0' }}
+          secret-files: ${{ steps.build_proxy.outputs.files }}
           build-contexts: ${{ steps.abx_dl_image.outputs.context }}
           pull: true
           platforms: ${{ matrix.platform }}
@@ -483,6 +508,8 @@ jobs:
           build-args: |
             ABX_DL_IMAGE=${{ steps.abx_dl_image.outputs.image }}
             ARCHIVEBOX_COMMIT_HASH=${{ inputs.source_ref || github.sha }}
+            ARCHIVEBOX_BUILD_PROXY_REQUIRED=${{ steps.archivebox_proxy.outcome == 'success' && '1' || '0' }}
+          secret-files: ${{ steps.build_proxy.outputs.files }}
           build-contexts: ${{ steps.abx_dl_image.outputs.context }}
           pull: true
           platforms: ${{ matrix.platform }}

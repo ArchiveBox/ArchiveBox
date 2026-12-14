@@ -48,6 +48,8 @@ ARG ABX_DL_IMAGE=archivebox/abx-dl:main
 FROM archivebox/sonic:1.4.9 AS sonic
 FROM ${ABX_DL_IMAGE} AS archivebox-runtime-base
 
+ARG ARCHIVEBOX_BUILD_PROXY_REQUIRED=0
+
 ARG TARGETPLATFORM
 ARG TARGETOS
 ARG TARGETARCH
@@ -127,9 +129,14 @@ FROM archivebox-runtime-base AS archivebox-dependencies
 # Export the locked dependencies separately so an unchanged dependency set has
 # identical bytes and can reuse its installed layer across those releases.
 # pylock preserves the locked artifact URLs, hashes, extras and platform markers.
-RUN --mount=type=bind,source=pyproject.toml,target=/app/pyproject.toml \
+RUN --mount=type=secret,id=archivebox_build_proxy_env \
+    --mount=type=secret,id=archivebox_build_proxy_ca,mode=0444 \
+    --mount=type=secret,id=archivebox_build_proxy_apt,mode=0444 \
+    --mount=type=secret,id=archivebox_build_proxy_wget,mode=0444 \
+    --mount=type=bind,source=pyproject.toml,target=/app/pyproject.toml \
     --mount=type=bind,source=uv.lock,target=/app/uv.lock \
-    /usr/bin/uv export --project /app --locked --no-cache --no-sources \
+    if [[ "$ARCHIVEBOX_BUILD_PROXY_REQUIRED" == 1 ]]; then source /run/secrets/archivebox_build_proxy_env; fi \
+    && /usr/bin/uv export --project /app --locked --no-cache --no-sources \
         --no-dev --extra saml --no-emit-project --no-emit-workspace \
         --no-emit-package abxbus --no-emit-package abxpkg \
         --no-emit-package abx-plugins --no-emit-package abx-dl \
@@ -139,10 +146,15 @@ RUN --mount=type=bind,source=pyproject.toml,target=/app/pyproject.toml \
 FROM archivebox-runtime-base AS archivebox-builder
 
 WORKDIR "$CODE_DIR"
-RUN --mount=type=cache,target=/var/cache/apt,sharing=locked,id=apt-$TARGETARCH$TARGETVARIANT \
+RUN --mount=type=secret,id=archivebox_build_proxy_env \
+    --mount=type=secret,id=archivebox_build_proxy_ca,mode=0444 \
+    --mount=type=secret,id=archivebox_build_proxy_apt,mode=0444 \
+    --mount=type=secret,id=archivebox_build_proxy_wget,mode=0444 \
+    --mount=type=cache,target=/var/cache/apt,sharing=locked,id=apt-$TARGETARCH$TARGETVARIANT \
     --mount=type=cache,target=/opt/archivebox/lib/cache/uv,sharing=locked,id=uv-$TARGETARCH$TARGETVARIANT \
     --mount=type=bind,from=archivebox-dependencies,source=/tmp/pylock.toml,target=/tmp/pylock.toml \
     <<'EOF'
+if [[ "$ARCHIVEBOX_BUILD_PROXY_REQUIRED" == 1 ]]; then source /run/secrets/archivebox_build_proxy_env; fi
 echo "[+] UV Installing ArchiveBox dependencies from pyproject.toml..."
 # Keep downloads outside image layers while reusing wheels for the exact
 # artifact hashes in pylock.toml when another dependency changes.
@@ -210,8 +222,13 @@ EOF
 # Keep the commit argument out of dependency layers: ARG values participate in
 # every following RUN cache key, even when the shell does not reference them.
 ARG ARCHIVEBOX_COMMIT_HASH=""
-RUN --mount=type=bind,source=.,target=/app,rw \
-    echo "[*] Installing ArchiveBox Python source code from $CODE_DIR..." \
+RUN --mount=type=secret,id=archivebox_build_proxy_env \
+    --mount=type=secret,id=archivebox_build_proxy_ca,mode=0444 \
+    --mount=type=secret,id=archivebox_build_proxy_apt,mode=0444 \
+    --mount=type=secret,id=archivebox_build_proxy_wget,mode=0444 \
+    --mount=type=bind,source=.,target=/app,rw \
+    if [[ "$ARCHIVEBOX_BUILD_PROXY_REQUIRED" == 1 ]]; then source /run/secrets/archivebox_build_proxy_env; fi \
+    && echo "[*] Installing ArchiveBox Python source code from $CODE_DIR..." \
     && COMMIT_HASH="$( \
         if [[ "$ARCHIVEBOX_COMMIT_HASH" =~ ^[0-9a-fA-F]{40}$ ]]; then \
             echo "$ARCHIVEBOX_COMMIT_HASH"; \
@@ -287,8 +304,13 @@ RUN --mount=type=cache,target=/opt/archivebox/lib/cache,sharing=locked,mode=1777
 # Explicit plugin names make installation independent of enabled defaults.
 # Build as root so declared apt dependencies can be installed, then hand all
 # new provider state back to the runtime user before the offline checks.
-RUN --mount=type=cache,target=/var/tmp/abxpkg-cache,sharing=locked,mode=1777,id=archivebox-server-plugins-$TARGETARCH \
-    chown -R "$DEFAULT_ARCHIVEBOX_UID:$DEFAULT_ARCHIVEBOX_GID" /var/tmp/abxpkg-cache \
+RUN --mount=type=secret,id=archivebox_build_proxy_env \
+    --mount=type=secret,id=archivebox_build_proxy_ca,mode=0444 \
+    --mount=type=secret,id=archivebox_build_proxy_apt,mode=0444 \
+    --mount=type=secret,id=archivebox_build_proxy_wget,mode=0444 \
+    --mount=type=cache,target=/var/tmp/abxpkg-cache,sharing=locked,mode=1777,id=archivebox-server-plugins-$TARGETARCH \
+    if [[ "$ARCHIVEBOX_BUILD_PROXY_REQUIRED" == 1 ]]; then source /run/secrets/archivebox_build_proxy_env; fi \
+    && chown -R "$DEFAULT_ARCHIVEBOX_UID:$DEFAULT_ARCHIVEBOX_GID" /var/tmp/abxpkg-cache \
     && chmod 1777 /var/tmp/abxpkg-cache \
     && export ABX_DOCKER_PLUGINS="$(/venv/bin/python3 -c 'from abx_dl.catalog import PluginCatalog; print(" ".join(PluginCatalog.discover(runtime="archivebox")))')" \
     && env ABXPKG_TMP_CACHE_DIR=/var/tmp/abxpkg-cache XDG_CACHE_HOME=/var/tmp/abxpkg-cache \

@@ -602,3 +602,23 @@ def test_trusted_docker_image_build_routes_engine_and_builder_before_resolving_s
     assert validate < restart < verify
     assert steps[ids["buildx"]]["with"]["driver-opts"] == "${{ steps.build_proxy.outputs.buildkitd_opts }}"
     assert steps[trust]["if"] == "steps.build_proxy.outcome == 'success'"
+
+
+
+def test_archivebox_builds_receive_proxy_only_as_buildkit_secrets():
+    steps = {step["id"]: step for step in yaml.safe_load(DOCKER_WORKFLOW.read_text())["jobs"]["build"]["steps"] if "id" in step}
+    keys = ("archivebox_build_proxy_env", "archivebox_build_proxy_ca", "archivebox_build_proxy_apt", "archivebox_build_proxy_wget")
+    for key in keys:
+        assert f"echo \"{key}=" in steps["build_proxy"]["run"]
+    for name in ("docker_build", "docker_build_pr"):
+        build = steps[name]["with"]
+        assert build["secret-files"] == "${{ steps.build_proxy.outputs.files }}"
+        assert "ARCHIVEBOX_BUILD_PROXY_REQUIRED=" in build["build-args"]
+        assert not any(key in build["build-args"] for key in ("HTTP_PROXY", "HTTPS_PROXY", "SSL_CERT_FILE"))
+
+    dockerfile = (REPO_ROOT / "Dockerfile").read_text()
+    for marker in ("/usr/bin/uv export", "apt-get update", "/usr/bin/uv pip install", "abx-dl install"):
+        assert marker in dockerfile
+    assert dockerfile.count("source /run/secrets/archivebox_build_proxy_env") == 4
+    assert all(dockerfile.count(f"type=secret,id={key}") == 4 for key in keys)
+    assert not any(re.search(r"^(ARG|ENV) " + key + r"\b", dockerfile, re.M) for key in ("HTTP_PROXY", "HTTPS_PROXY", "SSL_CERT_FILE"))
