@@ -320,7 +320,9 @@ def test_sentry_asgi_transport_cancellation(initialized_archive, httpserver):
             "-c",
             """
 import asyncio, gc, json, logging, os
+from io import BytesIO
 from pathlib import Path
+from zipfile import ZipFile
 from asgiref.testing import ApplicationCommunicator
 from archivebox.core.asgi import application
 from archivebox.core.models import Snapshot
@@ -334,14 +336,14 @@ source = Path(os.environ['SENTRY_REPLAY_FIXTURE']).read_bytes()
 output = snapshot.output_dir / 'chrome' / 'navigation.json'
 output.parent.mkdir(parents=True)
 output.write_bytes(source)
-path = f'/snapshot/{snapshot.id}/chrome/navigation.json'
+path = f'/snapshot/{snapshot.id}/chrome/'
 
-# A real replay stream passes through Django's body handling without the
-# small-response buffer that may publish a response after request cleanup.
+# A generated ZIP has no Content-Length. Unlike a small raw file, its
+# bytes and terminator cannot be deferred until after Django cleanup.
 scope = {
     'type': 'http', 'asgi': {'version': '3.0'}, 'http_version': '1.1',
     'method': 'GET', 'scheme': 'http', 'path': path, 'raw_path': path.encode(),
-    'query_string': b'raw=1', 'headers': [(b'host', b'localhost')],
+    'query_string': b'files=1&download=zip', 'headers': [(b'host', b'localhost')],
     'server': ('127.0.0.1', 80), 'client': ('127.0.0.1', 12345),
 }
 records = []
@@ -403,7 +405,10 @@ async def run():
         assert sum(request_activity().values()) == 0
         assert get_current_span().get_span_context() == caller_context
         if not cancel:
-            assert b''.join(m.get('body', b'') for m in messages) == source
+            body = b''.join(m.get('body', b'') for m in messages)
+            with ZipFile(BytesIO(body)) as download:
+                assert download.namelist() == ['chrome/navigation.json']
+                assert download.read('chrome/navigation.json') == source
     gc.collect()
     assert not records, [(r.getMessage(), str(r.exc_info)) for r in records]
     return [format(span.get_span_context().span_id, '016x') for span in spans]

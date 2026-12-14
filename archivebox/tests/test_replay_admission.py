@@ -842,6 +842,57 @@ def test_full_file_sends_last_chunk_after_releasing_its_slot(
     asyncio.run(run())
 
 
+def test_private_fixed_replay_disconnects_during_deferred_delivery(snapshot, initialized_archive, admin_user, client):
+    from archivebox.core.asgi import ArchiveBoxASGIHandler
+    from archivebox.workers.request_activity import request_activity
+
+    scope = replay_scope(snapshot)
+    snapshot.config = {**snapshot.config, "PERMISSIONS": "private"}
+    snapshot.save(update_fields=["config"])
+    data = (snapshot.output_dir / "payload.txt").read_bytes()
+    client.force_login(admin_user)
+    session = client.cookies[settings.SESSION_COOKIE_NAME].value
+    authenticated = {**scope, "headers": [*scope["headers"], (b"cookie", f"{settings.SESSION_COOKIE_NAME}={session}".encode())]}
+
+    async def run():
+        app = ReplayAdmission(RequestActivityObserver(ArchiveBoxASGIHandler()), max_active=2)
+        incoming = asyncio.Queue()
+        sending, release = asyncio.Event(), asyncio.Event()
+        messages = []
+
+        async def send(message):
+            if message.get("body"):
+                sending.set()
+                await release.wait()
+            messages.append(message)
+
+        incoming.put_nowait({"type": "http.request", "body": b"", "more_body": False})
+        task = asyncio.create_task(app(authenticated, incoming.get, send))
+        try:
+            await asyncio.wait_for(sending.wait(), 5)
+            assert messages[0]["status"] == 200
+            assert {name.lower(): value for name, value in messages[0]["headers"]}[b"content-length"] == str(len(data)).encode()
+            assert app.active == sum(request_activity().values()) == 0
+
+            # The last bytes are already buffered. A stalled client must not
+            # hold admission or make its authorized response reusable by others.
+            denied = await exchange(app, scope)
+            assert denied[0]["status"] == 302
+            assert data not in b"".join(message.get("body", b"") for message in denied)
+            following = await exchange(app, authenticated)
+            assert following[0]["status"] == 200
+            assert b"".join(message.get("body", b"") for message in following) == data
+        finally:
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+
+        assert [message["type"] for message in messages] == ["http.response.start"]
+        assert app.active == sum(request_activity().values()) == 0
+
+    asyncio.run(run())
+
+
 def test_authenticated_save_and_persona_lookup_are_admitted_during_replay_pressure(snapshot, admin_user, recursive_test_site):
     token = APIToken.objects.create(created_by=admin_user)
     wrong_token = APIToken.objects.create(created_by=admin_user, expires=timezone.now() - timedelta(seconds=1))
