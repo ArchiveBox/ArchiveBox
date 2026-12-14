@@ -40,7 +40,7 @@ classifiers = [
 dependencies = [
     ### Django libraries
     "setuptools>=84.1.0",   # for: django 5 on python >=3.12, distutils is no longer in stdlib but django 5.1 expects distutils (TODO: check if this can be removed eventually)
-    "django>=6.1.2",
+    "django>=6.1.4",
     "psycopg[binary]>=3.2",  # for: PostgreSQL database backend (ARCHIVEBOX_DATABASE_ENGINE=postgres)
     "uvicorn[standard]>=0.54.0",  # production ASGI transport with bounded send buffers
     "daphne>=4.2.1",  # retain ASGI runserver/WebSockets for --debug; removing its app makes runserver WSGI

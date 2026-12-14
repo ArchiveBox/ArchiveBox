@@ -571,6 +571,9 @@ class SnapshotAdmin(SearchResultsAdminMixin, ConfigEditorMixin, BaseModelAdmin):
     def lookup_allowed(self, lookup, value, request=None):
         if lookup in {"crawl__id__exact", "crawl_id__exact", "crawl_id"}:
             return True
+        if lookup == "tags__id__exact":
+            # Tag links use exact numeric IDs, not other reverse tag lookups.
+            return value.isascii() and value.isdecimal()
         return super().lookup_allowed(lookup, value, request=request)
 
     def get_snapshot_view_url(self, obj: Snapshot) -> str:
