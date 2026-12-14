@@ -9,7 +9,7 @@ from threading import Lock, Thread
 from time import time
 
 from atomicwrites import atomic_write
-from django.core.cache import cache
+from django.core.cache import caches
 from django.db import close_old_connections, connections
 from django.db.models import Count, Q
 from django.utils import timezone
@@ -34,20 +34,24 @@ def progress_metrics(user, *, crawl_id=None, snapshot_id=None, system_only=False
         return None
     owner_id = None if user.is_superuser else user.pk
     key = f"progress-metrics:{owner_id}:{crawl_id}:{snapshot_id}"
+    metrics_cache = caches["progress"]
     try:
-        summary = cache.get(key)
+        summary = metrics_cache.get(key)
         # A background tab can keep the inexpensive OS gauges fresh without
         # starting throughput queries (or one sampler per owner).
-        sample = cache.get("progress-system-metrics") if system_only else summary
-        if system_only and sample:
-            summary = {**(summary or {}), "system": sample}
+        system = metrics_cache.get("progress-system-metrics")
+        sample = system if system_only else summary
+        if system and (summary or system_only):
+            # A different worker can have sampled the host more recently than
+            # this view's throughput was counted.
+            summary = {**(summary or {}), "system": system}
     except Exception:
         # Optional telemetry must not break capture progress when its cache fails.
         return None
     if (sample is None or time() - sample["sampled_at"] >= REFRESH_SECONDS) and _refresh_lock.acquire(blocking=False):
         try:
             refresh_key = "progress-system-metrics" if system_only else key
-            refresh_due = cache.add(f"{refresh_key}:refresh", True, timeout=REFRESH_SECONDS)
+            refresh_due = metrics_cache.add(f"{refresh_key}:refresh", True, timeout=REFRESH_SECONDS)
         except Exception:
             refresh_due = False
         if not refresh_due:
@@ -74,10 +78,10 @@ def progress_metrics(user, *, crawl_id=None, snapshot_id=None, system_only=False
                         last_hour=Count("downloaded_at"),
                         last_30_minutes=Count("downloaded_at", filter=Q(downloaded_at__gte=now - timedelta(minutes=30))),
                     )
-                system = cache.get("progress-system-metrics")
+                system = metrics_cache.get("progress-system-metrics")
                 if system is None or time() - system["sampled_at"] >= REFRESH_SECONDS:
                     system = get_live_system_stats(CONSTANTS.DATA_DIR)
-                    cache.set("progress-system-metrics", system, timeout=3600)
+                    metrics_cache.set("progress-system-metrics", system, timeout=3600)
                     # Publish once per sample; readers never start another sampler.
                     # Failure of this optional handoff must not hide UI metrics.
                     try:
@@ -89,9 +93,9 @@ def progress_metrics(user, *, crawl_id=None, snapshot_id=None, system_only=False
                         logging.getLogger(__name__).warning("Could not publish system metrics", exc_info=True)
                 if system_only:
                     return
-                cache.set(
+                metrics_cache.set(
                     key,
-                    {"sampled_at": time(), "throughput": throughput, "system": system},
+                    {"sampled_at": time(), "throughput": throughput},
                     timeout=3600,
                 )
             except Exception:

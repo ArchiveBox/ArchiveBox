@@ -7,7 +7,7 @@ from datetime import timedelta
 
 import pytest
 from django.db import connection
-from django.core.cache import cache
+from django.core.cache import cache, caches
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
@@ -73,8 +73,50 @@ def test_metrics_scope_finished_attempts_and_cached_read_only_access(admin_user,
     assert len(queries) == 0
     Snapshot.objects.filter(pk=snapshot.pk).update(status="queued", downloaded_at=None)
     assert progress_metrics(admin_user) == summary
-    cache.clear()
+    caches["progress"].clear()
     assert await_metrics(admin_user)["throughput"] == {"last_hour": 2, "last_30_minutes": 1}
+
+
+def test_progress_telemetry_is_shared_between_worker_processes(admin_user, snapshot):
+    import subprocess
+    import sys
+
+    from django.conf import settings
+    from archivebox.core.models import Snapshot
+
+    Snapshot.objects.filter(pk=snapshot.pk).update(status="sealed", downloaded_at=timezone.now())
+    summary = await_metrics(admin_user)
+    assert summary["throughput"] == {"last_hour": 1, "last_30_minutes": 1}
+    assert 0 < summary["system"]["memory_available_bytes"] <= summary["system"]["memory_total_bytes"]
+
+    # The new worker has an empty LocMemCache; the same authenticated poll must
+    # receive the completed sample without waiting for another OS/SQL pass.
+    command = [
+        sys.executable,
+        "-c",
+        """import django, json, sys
+from django.conf import settings
+settings.CACHES = json.loads(sys.argv[1])
+settings.DATABASES = json.loads(sys.argv[2])
+django.setup()
+from django.contrib.auth import get_user_model
+from django.test import Client
+client = Client()
+client.force_login(get_user_model().objects.get(pk=sys.argv[3]))
+response = client.get("/progress.json", {"poll": 1, "background": 1, "metrics": 1}, HTTP_HOST=sys.argv[4])
+assert response.status_code == 200, response.content
+print(json.dumps(response.json()))
+""",
+        json.dumps(settings.CACHES, default=str),
+        json.dumps({"default": connection.settings_dict}, default=str),
+        str(admin_user.pk),
+        ADMIN_TEST_HOST,
+    ]
+    found = subprocess.run(command, check=False, text=True, capture_output=True)
+    assert found.returncode == 0, found.stderr
+    payload = json.loads(found.stdout.splitlines()[-1])
+    assert payload["is_admin"]
+    assert payload["metrics"] == summary
 
 
 def test_live_system_stats_reads_real_counters_without_database(tmp_path):
