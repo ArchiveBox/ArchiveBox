@@ -1701,8 +1701,9 @@ def snapshot_result_list(context, cl):
         if cl.snapshot_page_key and sum(len(cell) for row in rows for cell in row) <= 1024 * 1024:
             save_snapshot_list(cl.snapshot_page_key, (cl.snapshot_page_ids, rows, cl.preserved_filters))
 
-    cached = None
-    if cl.snapshot_cached_rows is not None:
+    cached_rows = cl.snapshot_cached_rows
+    cached = {}
+    if cached_rows is not None:
         # Django still owns the sort links and headers on every request.
         empty = copy(cl)
         empty.result_list = []
@@ -1712,12 +1713,12 @@ def snapshot_result_list(context, cl):
             links = copy(cl)
             links.list_display = cl.list_display_links
             column = cl.list_display.index("created_at_display")
-            for row, link in zip(cl.snapshot_cached_rows, results(links), strict=True):
+            for row, link in zip(cached_rows, results(links), strict=True):
                 row[column] = link[0]
-        cached = {**result_list(empty), "cl": cl, "results": cl.snapshot_cached_rows}
+        cached = {**result_list(empty), "cl": cl, "results": cached_rows}
 
     def buffered():
-        if cached:
+        if cached_rows is not None:
             return cached
         data = result_list(cl)
         remember(data["results"])
@@ -1755,12 +1756,12 @@ def snapshot_result_list(context, cl):
 
     # A hit still streams the first visible rows before the rest of the table.
     # Never extend the freshness window simply because a page was revisited.
-    head: dict[str, Any] = {**cached, "results": cl.snapshot_cached_rows[:FIRST_SNAPSHOT_ROWS]} if cached else result_list(first)
+    head: dict[str, Any] = {**cached, "results": cached_rows[:FIRST_SNAPSHOT_ROWS]} if cached_rows is not None else result_list(first)
 
     def remaining_rows():
-        tail_rows = cl.snapshot_cached_rows[FIRST_SNAPSHOT_ROWS:] if cached else list(results(rest))
+        tail_rows = cached_rows[FIRST_SNAPSHOT_ROWS:] if cached_rows is not None else list(results(rest))
         rendered = row_template.render({"cl": rest, "results": tail_rows})
-        if not cached:
+        if cached_rows is None:
             remember(head["results"] + tail_rows)
         return rendered
 
