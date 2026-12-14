@@ -36,6 +36,13 @@ _VALIDATED_STATIC_SOURCE = "archivebox.static_asset_source"
 SKIP_ASSET_CACHE = "archivebox.skip_static_asset_cache"
 
 
+def uses_default_staticfiles_sources() -> bool:
+    return (
+        list(settings.STATICFILES_DIRS) == [str(_BUILTIN_STATIC_ROOT)]
+        and list(settings.STATICFILES_FINDERS) == global_settings.STATICFILES_FINDERS
+    )
+
+
 def _small_installed_file(source):
     if not (source.is_relative_to(_BUILTIN_STATIC_ROOT) or source.is_relative_to(_INSTALLED_PACKAGE_ROOT)):
         return False
@@ -66,6 +73,10 @@ class StaticAssetCache:
     @staticmethod
     def key(scope):
         if not StaticAssetCache._cacheable_request(scope) or not scope["path"].startswith("/static/v/"):
+            return None
+        # An earlier response cannot prove that a mutable finder still
+        # resolves this path to the same file.
+        if settings.DEBUG or not uses_default_staticfiles_sources():
             return None
         headers = dict(scope.get("headers", ()))
         # Host and proxy protocol preserve routing/security headers. The only
@@ -121,12 +132,7 @@ class StaticAssetCache:
         from archivebox.misc.serve_static import serve_static
         from archivebox.plugins.discovery import get_plugin_catalog, get_plugin_icon_asset, get_replay_document_hooks
 
-        if (
-            settings.DEBUG
-            or settings.CUSTOM_TEMPLATES_ENABLED
-            or list(settings.STATICFILES_FINDERS) != global_settings.STATICFILES_FINDERS
-            or list(settings.STATICFILES_DIRS) != [str(_BUILTIN_STATIC_ROOT)]
-        ):
+        if settings.DEBUG or settings.CUSTOM_TEMPLATES_ENABLED or not uses_default_staticfiles_sources():
             return None
         try:
             match = resolve(scope["path"])

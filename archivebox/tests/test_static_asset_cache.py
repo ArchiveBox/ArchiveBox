@@ -1,14 +1,22 @@
 """Versioned UI assets cache publicly and legacy URLs can revalidate."""
 
+import asyncio
 import gzip
+from pathlib import Path
 from urllib.parse import urljoin
 
+import httpx
 import pytest
 from django.conf import settings
+from django.contrib.staticfiles import finders
+from django.core.handlers.asgi import ASGIHandler
 from django.templatetags.static import static
+from django.test import override_settings
 from django.urls import reverse
 from playwright.sync_api import sync_playwright
 
+from archivebox.core.replay_admission import ReplayAdmission
+from archivebox.core.routes_util import get_admin_base_url
 from archivebox.machine.models import Machine
 from archivebox.personas.models import Persona
 from archivebox.tests.conftest import ADMIN_TEST_HOST
@@ -70,6 +78,66 @@ def test_static_asset_cache_headers(client, admin_user):
         validation = client.get(url, HTTP_IF_NONE_MATCH=response["ETag"])
         assert validation.status_code == 304
         assert validation["Cache-Control"] == "public, no-cache"
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("present_at_start", [False, True])
+def test_versioned_assets_follow_custom_static_overrides(tmp_path, present_at_start):
+    name = "progress-monitor.js"
+    path = static(name)
+    base_url = get_admin_base_url()
+    request_options = {"base_url": base_url, "headers": {"Accept-Encoding": "identity"}}
+    installed_path = Path(finders.find(name))
+    installed = installed_path.read_bytes()
+    custom_root = tmp_path / "custom_templates" / "static"
+    custom_root.parent.mkdir()
+    override = custom_root / name
+    first_override = b"globalThis.archiveboxMonitor = 'first override';\n"
+    second_override = b"globalThis.archiveboxMonitor = 'replacement override';\n"
+    if present_at_start:
+        custom_root.mkdir()
+        override.write_bytes(first_override)
+
+    async def run():
+        app = ReplayAdmission(ASGIHandler())
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), **request_options) as client:
+            stock = await client.get(path)
+            assert stock.status_code == 200 and stock.content == installed
+            assert stock.headers["cache-control"] == "public, max-age=31536000, immutable"
+            assert app.application.responses
+            with override_settings(CUSTOM_TEMPLATES_ENABLED=True, STATICFILES_DIRS=[str(custom_root), *settings.STATICFILES_DIRS]):
+                # A restarted worker and one whose finder settings were
+                # updated must both respect new files at the same URL.
+                restarted = ReplayAdmission(ASGIHandler())
+                async with httpx.AsyncClient(transport=httpx.ASGITransport(app=restarted), **request_options) as fresh:
+                    initial_bytes = first_override if present_at_start else installed
+                    original = await fresh.get(path)
+                    assert original.status_code == 200 and original.content == initial_bytes
+                    if not present_at_start:
+                        custom_root.mkdir()
+                        override.write_bytes(first_override)
+                    for browser in (fresh, client):
+                        added = await browser.get(path)
+                        assert added.status_code == 200 and added.content == first_override
+                        assert (await browser.head(path)).headers["etag"] == added.headers["etag"]
+                        assert added.headers["cache-control"] == "public, no-cache"
+                        etag = added.headers["etag"]
+
+                    replacement = override.with_suffix(".tmp")
+                    replacement.write_bytes(second_override)
+                    replacement.replace(override)
+                    updated = await fresh.get(path, headers={"If-None-Match": etag})
+                    assert updated.status_code == 200 and updated.content == second_override
+                    assert updated.headers["cache-control"] == "public, no-cache"
+                    unchanged = await fresh.get(path, headers={"If-None-Match": updated.headers["etag"]})
+                    assert unchanged.status_code == 304
+                    override.unlink()
+                    removed = await fresh.get(path, headers={"If-None-Match": updated.headers["etag"]})
+                    assert removed.status_code == 200 and removed.content == installed
+                    assert removed.headers["cache-control"] == "public, no-cache"
+                    assert not restarted.application.responses
+
+    asyncio.run(run())
 
 
 @pytest.mark.django_db

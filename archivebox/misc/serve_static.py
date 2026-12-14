@@ -1925,7 +1925,7 @@ def serve_static(request, path, version=None, **kwargs):
     """
 
     normalized_path = posixpath.normpath(path).lstrip("/")
-    from archivebox.core.staticfiles import _VALIDATED_STATIC_SOURCE
+    from archivebox.core.staticfiles import _VALIDATED_STATIC_SOURCE, uses_default_staticfiles_sources
 
     qualified = getattr(request, "scope", {}).get(_VALIDATED_STATIC_SOURCE)
     absolute_path = qualified[1] if qualified and qualified[0] == normalized_path else finders.find(normalized_path)
@@ -1951,8 +1951,9 @@ def serve_static(request, path, version=None, **kwargs):
     if response.status_code in (200, 206, 304):
         response.headers["ETag"] = etag
         response.headers["Last-Modified"] = http_date(modified)
-        custom_asset = settings.CUSTOM_TEMPLATES_ENABLED and source.is_relative_to(settings.STATICFILES_DIRS[0])
-        immutable = version == cache_key and not request.GET and not settings.DEBUG and not custom_asset
+        # A new file in an earlier finder can shadow this asset without
+        # changing the URL, even if the current result is a built-in file.
+        immutable = version == cache_key and not request.GET and not settings.DEBUG and uses_default_staticfiles_sources()
         response.headers["Cache-Control"] = "public, max-age=31536000, immutable" if immutable else "public, no-cache"
     return response
 
