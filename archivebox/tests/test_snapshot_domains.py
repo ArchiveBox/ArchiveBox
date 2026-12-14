@@ -686,3 +686,8 @@ def test_domain_hierarchy_preserves_filters_sorting_and_actions(admin_client, ad
     )
     (row,) = response.context["domains"]
     assert (row["snapshot_count"], row["total_size"]) == (2, 500)
+    assert parse_qs(urlsplit(row["snapshot_url"]).query)["tags__id__in"] == [f"{first.pk},{second.pk}"]
+    response = admin_client.get(row["snapshot_url"], HTTP_HOST=ADMIN_TEST_HOST)
+    assert response.status_code == 200
+    selected = list(response.context["cl"].queryset.values_list("pk", flat=True))
+    assert sorted(selected) == sorted((pages[1].pk, pages[2].pk))
