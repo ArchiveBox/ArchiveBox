@@ -2228,7 +2228,7 @@ tbody .output-link:hover {opacity: 1;}
         line-height: 0;
         padding-top: 0 !important;
     }
-    .model-snapshot.change-list #result_list tbody tr:has(.snapshot-status-sealed) {
+    .model-snapshot.change-list #result_list tbody tr:has(.snapshot-status-sealed:not(.snapshot-status-no-outputs)) {
         grid-template-areas:
             ". title preview preview"
             "check url preview preview"
@@ -2252,7 +2252,7 @@ tbody .output-link:hover {opacity: 1;}
     .model-snapshot.change-list #result_list tbody td.field-permissions_badge,
     .model-snapshot.change-list #result_list tbody td.field-files,
     .model-snapshot.change-list #result_list tbody td.field-size_with_stats,
-    .model-snapshot.change-list #result_list tbody td.field-status_with_progress:has(.snapshot-status-sealed) {
+    .model-snapshot.change-list #result_list tbody td.field-status_with_progress:has(.snapshot-status-sealed:not(.snapshot-status-no-outputs)) {
         display: none;
     }
     .model-snapshot.change-list #result_list tbody .field-created_at_display {
@@ -2372,6 +2372,10 @@ tbody .output-link:hover {opacity: 1;}
         border-radius: 0 !important;
         font: 11px/1.3 var(--font-family-primary) !important;
         text-transform: lowercase;
+    }
+    .model-snapshot.change-list #result_list tbody .snapshot-status-no-outputs {
+        margin-inline-start: 4px;
+        white-space: nowrap;
     }
     .model-snapshot.change-list #result_list tbody td.field-tags_inline .tag-editor-inline {
         padding: 0;

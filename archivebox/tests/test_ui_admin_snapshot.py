@@ -736,16 +736,29 @@ class TestSnapshotProgressStats:
         assert stats["is_sealed"] is True
 
     @pytest.mark.parametrize(
-        "result_status,output_size,background",
+        "result_status,downloaded,output_size,background,label",
         [
-            (None, 0, "#f3f4f6"),
-            ("noresults", 0, "#f3f4f6"),
-            ("failed", 0, "#fee2e2"),
-            ("succeeded", 42, "#d1fae5"),
-            (None, 42, "#d1fae5"),
+            (None, False, 0, "#f3f4f6", "No capture"),
+            (None, True, 0, "#f3f4f6", "No outputs"),
+            ("noresults", True, 0, "#f3f4f6", "No outputs"),
+            ("noresults", False, 0, "#f3f4f6", "No outputs"),
+            ("failed", True, 0, "#fee2e2", "1 failed"),
+            ("succeeded", False, 42, "#d1fae5", "SEALED"),
+            (None, False, 42, "#d1fae5", "SEALED"),
         ],
     )
-    def test_sealed_status_does_not_imply_saved_outputs(self, snapshot, django_assert_num_queries, result_status, output_size, background):
+    def test_sealed_status_does_not_imply_saved_outputs(
+        self,
+        snapshot,
+        django_assert_num_queries,
+        result_status,
+        downloaded,
+        output_size,
+        background,
+        label,
+    ):
+        from django.utils import timezone
+
         from archivebox.core.admin_site import archivebox_admin
         from archivebox.core.admin_snapshots import SnapshotAdmin
         from archivebox.core.list_results_util import ListResult
@@ -754,6 +767,7 @@ class TestSnapshotProgressStats:
 
         snapshot.status = Snapshot.StatusChoices.SEALED
         snapshot.output_size = output_size
+        snapshot.downloaded_at = timezone.now() if downloaded else None
         # The changelist already projects these facts in one query for the page.
         snapshot._admin_output_results = [ListResult("", str(snapshot.pk), "wget", result_status, output_size, "")] if result_status else []
         admin = SnapshotAdmin(Snapshot, archivebox_admin)
@@ -762,7 +776,8 @@ class TestSnapshotProgressStats:
         with django_assert_num_queries(0):
             rendered = str(admin.status_with_progress(snapshot))
         assert f"background: {background}" in rendered
-        assert ">SEALED</span>" in rendered
+        assert f">{label}</span>" in rendered
+        assert ("snapshot-status-no-outputs" in rendered) == (label != "SEALED")
 
     def test_archive_size_uses_materialized_output_size(self, snapshot, real_hash_projection):
         """archive_size should trust the materialized DB size without touching disk."""
@@ -1518,6 +1533,7 @@ class TestAdminSnapshotListView:
         rendered_snapshot = next(obj for obj in response.context["cl"].result_list if obj.pk == snapshot.pk)
         assert rendered_snapshot.__dict__["_admin_progress_stats"] == {
             "total": 4,
+            "observed_total": 4,
             "succeeded": 1,
             "failed": 1,
             "running": 1,

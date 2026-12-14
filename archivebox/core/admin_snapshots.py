@@ -281,6 +281,7 @@ class SnapshotChangeList(SearchResultsChangeList):
             completed = succeeded + failed + skipped + noresults
             obj.__dict__["_admin_progress_stats"] = {
                 "total": total,
+                "observed_total": total,
                 "succeeded": succeeded,
                 "failed": failed,
                 "running": running,
@@ -1175,6 +1176,7 @@ class SnapshotAdmin(SearchResultsAdminMixin, ConfigEditorMixin, BaseModelAdmin):
                 "url",
                 "timestamp",
                 "bookmarked_at",
+                "downloaded_at",
                 "crawl_id",
                 "title",
                 "status",
@@ -1484,6 +1486,16 @@ class SnapshotAdmin(SearchResultsAdminMixin, ConfigEditorMixin, BaseModelAdmin):
             self._render_thumbnail(obj, height="38px"),
         )
 
+    @staticmethod
+    def _sealed_output_status(obj, *, has_results, failed):
+        if failed:
+            return gettext("{count} failed").format(count=failed), gettext(
+                "One or more extractors failed. There is no archived content to display.",
+            )
+        if not has_results and obj.downloaded_at is None:
+            return gettext("No capture"), gettext("No capture was recorded for this snapshot.")
+        return gettext("No outputs"), gettext("No archive outputs.")
+
     @admin.display(description=" ", empty_value="")
     def snapshot_summary(self, obj):
         results = self._get_prefetched_results(obj)
@@ -1492,11 +1504,17 @@ class SnapshotAdmin(SearchResultsAdminMixin, ConfigEditorMixin, BaseModelAdmin):
             archive_size = sum(files.values()) + unattributed_bytes
         else:
             archive_size = obj.output_size or 0
-        size_txt = printable_filesize(archive_size) if archive_size else "pending"
+        sealed = obj.status == obj.StatusChoices.SEALED
+        size_txt = printable_filesize(archive_size) if archive_size else "—" if sealed else "pending"
+        status_html = ""
+        if sealed and not archive_size and not any(result.status == ArchiveResult.StatusChoices.SUCCEEDED for result in results or ()):
+            failed = sum(result.status == ArchiveResult.StatusChoices.FAILED for result in results or ())
+            _, message = self._sealed_output_status(obj, has_results=bool(results), failed=failed)
+            status_html = format_html('<div class="snapshot-capture-status">{}</div>', message)
         screenshot_html = format_html(
-            '<a href="{}" title="Open snapshot live view" style="display:block;flex:0 0 220px;">{}</a>',
+            '<a href="{}" title="Open snapshot live view" style="display:block;flex:0 0 min(220px, 46%);min-width:0;">{}</a>',
             self.get_snapshot_view_url(obj),
-            self._render_thumbnail(obj, width="220px", height="138px"),
+            self._render_thumbnail(obj, width="100%", height="138px"),
         )
 
         return format_html(
@@ -1506,12 +1524,14 @@ class SnapshotAdmin(SearchResultsAdminMixin, ConfigEditorMixin, BaseModelAdmin):
             '<div style="font: 600 12px/1.4 var(--font-family-primary); color:#64748b; text-transform:uppercase; letter-spacing:0.04em; margin-bottom:4px;">snap_dir size</div>'
             '<div style="font: 700 28px/1.1 var(--font-family-primary); color:#0f172a; margin-bottom:8px;">{}</div>'
             '<div style="font-size:13px; line-height:1.5; color:#64748b;">'
+            "{}"
             'Open <a href="{}"><code>{}</code></a> to inspect files.'
             "</div>"
             "</div>"
             "</div>",
             screenshot_html,
             size_txt,
+            status_html,
             self.get_snapshot_files_url(obj),
             obj.archive_path_from_db,
         )
@@ -1669,10 +1689,19 @@ class SnapshotAdmin(SearchResultsAdminMixin, ConfigEditorMixin, BaseModelAdmin):
             "skipped": ("#6b7280", "#f3f4f6"),  # gray
         }
         color_status = obj.status
-        # A crawl limit can seal a bookmark before any extractor runs. Keep
-        # the lifecycle label, but do not give an empty seal the success color.
+        status_label = status_description = obj.status.upper()
+        status_class = f"snapshot-status-{obj.status}"
+        # Sealing can just end a crawl's queued work. Keep the DB lifecycle,
+        # but explain missing outputs without guessing why the crawl stopped.
         if obj.status == obj.StatusChoices.SEALED and not stats["succeeded"] and not stats["output_size"]:
             color_status = "failed" if stats["failed"] else "skipped"
+            status_label, message = self._sealed_output_status(
+                obj,
+                has_results=bool(stats["observed_total"]),
+                failed=stats["failed"],
+            )
+            status_description = f"{status_description}: {message}"
+            status_class += " snapshot-status-no-outputs"
         fg_color, bg_color = status_colors.get(color_status, ("#6b7280", "#f3f4f6"))
 
         # For started snapshots, show progress bar
@@ -1710,12 +1739,13 @@ class SnapshotAdmin(SearchResultsAdminMixin, ConfigEditorMixin, BaseModelAdmin):
 
         # For other statuses, show simple badge
         return format_html(
-            '<span class="snapshot-status-{}" style="display: inline-block; padding: 2px 8px; border-radius: 12px; '
+            '<span class="{}" title="{}" style="display: inline-block; padding: 2px 8px; border-radius: 12px; '
             'font-size: 11px; font-weight: 500; background: {}; color: {};">{}</span>',
-            obj.status,
+            status_class,
+            status_description,
             bg_color,
             fg_color,
-            obj.status.upper(),
+            status_label,
         )
 
     @admin.display(
@@ -1750,6 +1780,7 @@ class SnapshotAdmin(SearchResultsAdminMixin, ConfigEditorMixin, BaseModelAdmin):
         results = self._get_prefetched_results(obj)
         if results is None:
             stats = obj.get_progress_stats()
+            stats["observed_total"] = stats["total"]
             expected_total = self._get_expected_hook_total(obj)
             total = max(stats["total"], expected_total)
             completed = stats["succeeded"] + stats["failed"] + stats.get("skipped", 0) + stats.get("noresults", 0)
@@ -1773,6 +1804,7 @@ class SnapshotAdmin(SearchResultsAdminMixin, ConfigEditorMixin, BaseModelAdmin):
         is_sealed = obj.status not in (obj.StatusChoices.QUEUED, obj.StatusChoices.STARTED, obj.StatusChoices.PAUSED)
         stats = {
             "total": total,
+            "observed_total": observed_total,
             "succeeded": succeeded,
             "failed": failed,
             "running": running,
