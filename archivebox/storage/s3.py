@@ -1,0 +1,117 @@
+"""S3 keys for an existing archive mounted with rclone --links."""
+
+import posixpath
+from functools import lru_cache
+from contextlib import closing
+from pathlib import PurePosixPath
+from uuid import UUID
+
+from botocore.exceptions import ClientError
+from django.core.exceptions import SuspiciousFileOperation
+from storages.backends.s3 import S3Storage
+
+from archivebox.config.constants import CONSTANTS
+from .backends import valid_name
+
+
+def linked_snapshot(root, target):
+    # A historical bookmark date may alias the original capture date. Never
+    # let an object turn a public URL into a read of another owner or snapshot.
+    path = posixpath.normpath(posixpath.join(posixpath.dirname(root), target))
+    src, dst = PurePosixPath(root), PurePosixPath(path)
+    try:
+        same_snapshot = UUID(src.name) == UUID(dst.name)
+    except ValueError:
+        same_snapshot = False
+    if (
+        not valid_name(path)
+        or len(src.parts) != 6
+        or len(dst.parts) != 6
+        or src.parts[:3] != dst.parts[:3]
+        or src.parent.name != dst.parent.name
+        or not same_snapshot
+    ):
+        raise SuspiciousFileOperation(root)
+    return path
+
+
+class ArchiveS3Storage(S3Storage):
+    def read_link(self, key):
+        try:
+            response = self.bucket.Object(key + ".rclonelink").get(Range="bytes=0-4095")
+        except ClientError as exc:
+            if exc.response["Error"]["Code"] in {"NoSuchKey", "404"}:
+                return None
+            raise
+        with closing(response["Body"]) as body:
+            return body.read().decode("utf-8")
+
+    @lru_cache(maxsize=4096)
+    def snapshot_root(self, root):
+        # A single rclone directory link covers all outputs for the snapshot.
+        target = self.read_link(super()._normalize_name(root))
+        return linked_snapshot(root, target) if target is not None else root
+
+    def linked_output(self, name):
+        from archivebox.core.collection_dedupe import snapshot_location
+
+        # Some plugins reference another retained file (e.g. an article's
+        # images) via a relative symlink. A link cannot grant access outside
+        # the authorized snapshot, even when the destination exists in B2.
+        target = self.read_link(self._normalize_name(name))
+        if not target:
+            raise FileNotFoundError(name)
+        root, _ = snapshot_location(CONSTANTS.ARCHIVE_DIR / name)
+        relative = posixpath.normpath(posixpath.join(posixpath.dirname(name), target))
+        if not valid_name(relative) or not (CONSTANTS.ARCHIVE_DIR / relative).is_relative_to(root):
+            raise SuspiciousFileOperation(name)
+        return relative
+
+    def _read(self, name, read):
+        # rclone may store a chain, e.g. article image -> response by URL ->
+        # response by ID. Validate *each* hop and bound even malformed chains.
+        seen = set()
+        for _ in range(16):
+            if name in seen:
+                break
+            seen.add(name)
+            try:
+                return read(name)
+            except FileNotFoundError:
+                pass
+            except ClientError as exc:
+                # boto3 creates distinct exception classes per client. The
+                # bucket and this worker thread can use different clients.
+                if exc.response["Error"]["Code"] not in {"NoSuchKey", "404"}:
+                    raise
+            name = self.linked_output(name)
+        raise SuspiciousFileOperation("Cyclic or excessive archive links")
+
+    def _open(self, name, mode="rb"):
+        original = super()._open
+        if mode not in {"r", "rb", "rt"}:
+            return original(name, mode)
+        return self._read(name, lambda key: original(key, mode))
+
+    def exists(self, name):
+        # A materialized link must never be written back as a second object.
+        return super().exists(name) or super().exists(name + ".rclonelink")
+
+    def open_range(self, name, start, stop):
+        def fetch(key):
+            obj = self.bucket.Object(self._normalize_name(key))
+            return obj.get(Range=f"bytes={start}-{stop - 1}")["Body"]
+
+        return self._read(name, fetch)
+
+    def _normalize_name(self, name):
+        from archivebox.core.collection_dedupe import snapshot_location
+
+        try:
+            root, _ = snapshot_location(CONSTANTS.ARCHIVE_DIR / name)
+        except ValueError:
+            return super()._normalize_name(name)
+        prefix = root.relative_to(CONSTANTS.ARCHIVE_DIR).as_posix()
+        if "/" in prefix:
+            name = self.snapshot_root(prefix) + name[len(prefix) :]
+        return super()._normalize_name(name)

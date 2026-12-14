@@ -1280,6 +1280,10 @@ class CrawlRunner:
                 # Re-read persisted privacy immediately before hook preparation;
                 # config defaults/overrides must never grant external disclosure.
                 snapshot.refresh_from_db(fields=["permissions"])
+                if snapshot.status == snapshot.StatusChoices.SEALED:
+                    from archivebox.storage.backends import restore_snapshot
+
+                    restore_snapshot(snapshot)
                 snapshot.crawl.migrate_legacy_output_dir()
             runtime_chrome_overrides = {}
             if create_outputs and str(base_config.get("CHROME_ISOLATION") or "crawl").lower() == "snapshot":

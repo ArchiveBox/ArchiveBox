@@ -1,4 +1,7 @@
+import os
+import tempfile
 from pathlib import Path
+from threading import BoundedSemaphore
 
 from django.conf import settings
 from django.core.exceptions import SuspiciousFileOperation
@@ -61,25 +64,104 @@ class ArchiveStorage(FileSystemStorage):
                 raise
             return self.remote.open(name, mode)
 
+    def recorded(self, name):
+        """Bound every metadata lookup to one snapshot, even on a cold disk."""
+        from archivebox.core.collection_dedupe import snapshot_location
+        from archivebox.core.models import Snapshot
+        from .models import File
+
+        if "archive_remote" not in settings.STORAGES:
+            return File.objects.none()
+        try:
+            _, query = snapshot_location(Path(self.path(name)))
+        except ValueError:
+            return File.objects.none()
+        return File.objects.filter(snapshot_id__in=Snapshot.objects.filter(query).values("pk"))
+
     def exists(self, name):
-        return super().exists(name) or (self.remote is not None and self.remote.exists(name))
+        return super().exists(name) or self.recorded(name).filter(path=name).exists()
 
     def size(self, name):
         try:
             return super().size(name)
         except FileNotFoundError:
-            if self.remote is None:
+            size = self.recorded(name).filter(path=name).values_list("size", flat=True).first()
+            if size is None:
                 raise
-            return self.remote.size(name)
+            return size
+
+    def children(self, name):
+        prefix = str(name).rstrip("/") + "/"
+        for key, size in self.recorded(name).filter(path__startswith=prefix).values_list("path", "size"):
+            # SQLite LIKE folds case. Object keys do not.
+            if key.startswith(prefix):
+                yield key[len(prefix) :], size
 
     def listdir(self, path):
         try:
             dirs, files = super().listdir(path)
         except FileNotFoundError:
-            if self.remote is None:
+            if "archive_remote" not in settings.STORAGES:
                 raise
             dirs, files = [], []
-        if self.remote is None:
-            return dirs, files
-        other_dirs, other_files = self.remote.listdir(path)
-        return sorted(set(dirs).union(other_dirs) - set(files)), sorted(set(files).union(other_files) - set(dirs))
+        directories, names = set(dirs), set(files)
+        for relative, _ in self.children(path):
+            child, sep, _ = relative.partition("/")
+            if child not in names and child not in directories:
+                (directories if sep else names).add(child)
+        return sorted(directories), sorted(names)
+
+    def restore(self, name, *, recorded=True):
+        """Publish a complete file only if a local producer hasn't beaten us."""
+        path = Path(self.path(name))
+        if path.is_file():
+            return path
+        from archivebox.core.collection_dedupe import snapshot_location
+
+        # An intermediate symlink may point at another snapshot on the same
+        # volume. A cold read must never populate that other capture.
+        root, _ = snapshot_location(path)
+        if not path.resolve().is_relative_to(root.resolve()):
+            raise SuspiciousFileOperation(name)
+        if recorded and not self.recorded(name).filter(path=name).exists():
+            raise FileNotFoundError(name)
+        # Only explicit cold reads wait for a download. Local opens, writes
+        # and metadata lookups never acquire a permit.
+        with _downloads:
+            if path.is_file():
+                return path
+            with self.remote.open(name, "rb") as remote:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                with tempfile.NamedTemporaryFile(dir=path.parent, prefix=".archivebox-", delete=False) as tmp:
+                    try:
+                        for chunk in remote.chunks():
+                            tmp.write(chunk)
+                        tmp.close()
+                        try:
+                            os.link(tmp.name, path)
+                        except FileExistsError:
+                            if not path.is_file():
+                                raise
+                    finally:
+                        os.unlink(tmp.name)
+        return path
+
+
+# Reserve capacity for local work even while the bucket is unreachable.
+_downloads = BoundedSemaphore(4)
+
+
+def restore_snapshot(snapshot, prefix=""):
+    if "archive_remote" not in settings.STORAGES:
+        return
+    storage = archive_storage()
+    root = snapshot.output_dir.relative_to(CONSTANTS.ARCHIVE_DIR).as_posix()
+    name = f"{root}/{prefix}" if prefix else root
+    for relative, _ in storage.children(name):
+        # The listing already selected recorded paths. Avoid a second SQL
+        # lookup per file, and match a local walk when old receipts mention
+        # vanished runtime files. Other remote errors must propagate.
+        try:
+            storage.restore(f"{name}/{relative}", recorded=False)
+        except FileNotFoundError:
+            continue

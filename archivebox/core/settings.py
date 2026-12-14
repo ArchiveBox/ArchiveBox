@@ -402,14 +402,22 @@ STORAGES = {
 }
 
 if CONFIG.ARCHIVE_S3_BUCKET_NAME:
+    from botocore.config import Config as S3Config
+
     STORAGES["archive_remote"] = {
-        "BACKEND": "storages.backends.s3.S3Storage",
+        "BACKEND": "archivebox.storage.s3.ArchiveS3Storage",
         "OPTIONS": {
             "bucket_name": CONFIG.ARCHIVE_S3_BUCKET_NAME,
             "location": CONFIG.ARCHIVE_S3_LOCATION.strip("/"),
             "endpoint_url": CONFIG.ARCHIVE_S3_ENDPOINT_URL or None,
             "region_name": CONFIG.ARCHIVE_S3_REGION_NAME or None,
             "file_overwrite": True,
+            "client_config": S3Config(
+                connect_timeout=3,
+                read_timeout=20,
+                retries={"total_max_attempts": 2},
+                request_checksum_calculation="when_required",
+            ),
             # S3File otherwise keeps an entire replay (including videos) in RAM.
             "max_memory_size": 8 * 1024 * 1024,
         },

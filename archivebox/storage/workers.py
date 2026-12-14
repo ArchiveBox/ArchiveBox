@@ -1,106 +1,221 @@
-"""Upload one sealed snapshot or crawl under Supervisord."""
+"""Upload sealed outputs independently of the runner and HTTP processes."""
 
 import argparse
 import hashlib
+import logging
 import sys
+import time
+from itertools import batched, chain
 from pathlib import Path
 
-
-def start_upload(supervisor, capture):
-    from archivebox.workers.supervisord_util import _shell_join, archivebox_worker_environment, start_worker
-
-    kind = capture._meta.model_name
-    name = f"worker_storage_{kind}_{capture.pk}"
-    command = [sys.executable, "-m", "archivebox.storage.workers", kind, str(capture.pk)]
-    return start_worker(
-        supervisor,
-        {
-            "name": name,
-            "command": _shell_join(command),
-            "environment": archivebox_worker_environment(command),
-            "autostart": "false",
-            "autorestart": "false",
-            "startsecs": "0",
-            "stopasgroup": "true",
-            "killasgroup": "true",
-            "stdout_logfile": "logs/worker_storage.log",
-            "redirect_stderr": "true",
-        },
-    )
+logger = logging.getLogger(__name__)
 
 
-def upload_directory(root, storage):
-    from django.core.files import File
+def storage_worker():
+    from archivebox.workers.supervisord_util import _shell_join, archivebox_worker_environment
 
+    command = [sys.executable, "-m", "archivebox.storage.workers"]
+    return {
+        "name": "worker_storage",
+        "command": _shell_join(command),
+        "environment": archivebox_worker_environment(command, PYTHONUNBUFFERED="1"),
+        "autostart": "false",
+        "autorestart": "true",
+        "stopasgroup": "true",
+        "killasgroup": "true",
+        "stdout_logfile": "logs/worker_storage.log",
+        "redirect_stderr": "true",
+    }
+
+
+def local_outputs(root, base, *, since=0):
     from archivebox.storage.backends import valid_name
 
-    # Only an explicitly submitted, sealed capture is walked. This includes
-    # receipts generated after hashes.json and excludes crawl symlink aliases.
-    base = Path(storage.location)
-    if not root.resolve(strict=True).is_relative_to(base.resolve()):
-        raise ValueError(f"Invalid capture directory: {root}")
-
     def raise_walk_error(error):
-        # Path.walk silently skips unreadable directories by default.
         raise error
 
-    remote = storage.remote
+    if not root.resolve(strict=True).is_relative_to(base.resolve()):
+        raise ValueError(f"Invalid capture directory: {root}")
     for directory, dirs, files in root.walk(on_error=raise_walk_error):
         dirs[:] = [name for name in dirs if valid_name(name)]
         for filename in files:
             path = directory / filename
             name = path.relative_to(base).as_posix()
-            if not valid_name(name) or path.is_symlink() or not path.is_file():
+            if not valid_name(name) or filename.startswith(".archivebox-") or path.is_symlink() or not path.is_file():
                 continue
-            # Opening through storage.open here could re-upload a remote file
-            # when a local disk disappears. Only a local source is eligible.
-            with File(open(storage.path(name), "rb"), name=name) as source:
-                if remote.exists(name):
-                    # Retrying an interrupted upload must not replace older B2
-                    # objects, even when the local file has the same byte count.
-                    with remote.open(name, "rb") as saved:
-                        if hashlib.file_digest(saved, "sha256").digest() != hashlib.file_digest(source, "sha256").digest():
-                            raise FileExistsError(name)
-                    continue
-                if remote.save(name, source) != name or remote.size(name) != source.size:
-                    raise OSError(f"Unable to verify upload: {name}")
+            # ctime also detects in-place edits that preserve mtime and size.
+            if path.stat().st_ctime_ns >= since:
+                yield name
+
+
+def upload_file(storage, name):
+    from django.core.files import File
+
+    remote = storage.remote
+    path = Path(storage.path(name))
+    # A local miss here must never re-upload the remote fallback.
+    before = path.stat()
+    with File(path.open("rb"), name=name) as source:
+        if remote.exists(name):
+            # Prior runs can have uploaded a prefix before being interrupted.
+            # Never replace an existing, different archive object on retry.
+            with remote.open(name, "rb") as saved:
+                if hashlib.file_digest(saved, "sha256").digest() != hashlib.file_digest(source, "sha256").digest():
+                    raise FileExistsError(name)
+        elif remote.save(name, source) != name or remote.size(name) != before.st_size:
+            raise OSError(f"Unable to verify upload: {name}")
+    after = path.stat()
+    if before.st_ino != after.st_ino or before.st_ctime_ns != after.st_ctime_ns:
+        raise OSError(f"Changed during upload: {name}")
+
+
+def upload_capture(capture, storage, since=0):
+    from abx_dl.output_files import guess_mimetype
+    from archivebox.core.models import ArchiveResult, Snapshot
+    from archivebox.storage.inventory import register_snapshots
+    from archivebox.storage.models import File
+
+    root = capture.output_dir
+    if not root.is_dir():
+        return
+    paths = local_outputs(root, Path(storage.location), since=since)
+    first = next(paths, None)
+    if first is None:
+        return
+    # A page can take time to drain. Recheck the lease before touching
+    # files in case maintenance restarted between the query and this job.
+    if not settled(type(capture)).filter(pk=capture.pk).exists():
+        return
+    if isinstance(capture, Snapshot):
+        register_snapshots([capture], ArchiveResult, File, capture._state.db)
+        known = set(File.objects.filter(snapshot=capture).values_list("path", flat=True))
+    for batch in batched(chain((first,), paths), 256):
+        if isinstance(capture, Snapshot):
+            # Subprocesses can publish receipts after hashes.json. Reuse this
+            # walk rather than adding a second recursive manifest scan.
+            File.objects.bulk_create(
+                [
+                    File(snapshot=capture, path=name, size=Path(storage.path(name)).stat().st_size, mimetype=guess_mimetype(name))
+                    for name in batch
+                    if name not in known
+                ],
+            )
+        for name in batch:
+            upload_file(storage, name)
+
+
+def settled(model):
+    # Explicit plugin reruns hold a lease on an already sealed snapshot.
+    return model.objects.filter(status=model.StatusChoices.SEALED, retry_at__isnull=True).exclude(config__RETRY_PLUGINS__0__isnull=False)
 
 
 def upload(kind, pk):
     from django.core.exceptions import ImproperlyConfigured
-
-    from archivebox.core.models import ArchiveResult, Snapshot
+    from archivebox.core.models import Snapshot
     from archivebox.crawls.models import Crawl
     from archivebox.storage.backends import archive_storage
-    from archivebox.storage.inventory import register_snapshots
-    from archivebox.storage.models import File
 
     storage = archive_storage()
     if storage.remote is None:
         raise ImproperlyConfigured("Set ARCHIVE_S3_BUCKET_NAME before uploading")
+    capture = settled({"crawl": Crawl, "snapshot": Snapshot}[kind]).get(pk=pk)
     if kind == "crawl":
-        crawl = Crawl.objects.get(pk=pk, status=Crawl.StatusChoices.SEALED)
-        snapshots = crawl.snapshot_set.all()
-        if snapshots.exclude(status=Snapshot.StatusChoices.SEALED).exists():
-            raise ValueError("Crawl contains unsealed snapshots")
-        upload_directory(crawl.output_dir, storage)
-        captures = snapshots.select_related("crawl__created_by").iterator()
-    elif kind == "snapshot":
-        captures = [Snapshot.objects.select_related("crawl__created_by").get(pk=pk, status=Snapshot.StatusChoices.SEALED)]
-    else:
-        raise ValueError(kind)
+        if capture.snapshot_set.exclude(pk__in=settled(Snapshot).values("pk")).exists():
+            raise ValueError("Crawl contains unsettled snapshots")
+        snapshots = capture.snapshot_set.select_related("crawl__created_by").order_by("pk")
+        remaining = snapshots
+        while page := list(remaining[:64]):
+            for snapshot in page:
+                upload_capture(snapshot, storage)
+            remaining = snapshots.filter(pk__gt=page[-1].pk)
+    upload_capture(capture, storage)
 
-    for snapshot in captures:
-        register_snapshots([snapshot], ArchiveResult, File, snapshot._state.db)
-        upload_directory(snapshot.output_dir, storage)
+
+def sealed_captures(since):
+    from archivebox.core.models import Snapshot
+    from archivebox.crawls.models import Crawl
+
+    for model in (Snapshot, Crawl):
+        rows = settled(model)
+        if since is not None:
+            rows = rows.filter(modified_at__gte=since)
+        # Limit each query to one page. An iterator with an open database cursor
+        # can hold a SQLite read transaction throughout a slow remote upload.
+        if model is Snapshot:
+            rows = rows.select_related("crawl__created_by").only(
+                "id",
+                "url",
+                "fs_version",
+                "bookmarked_at",
+                "timestamp",
+                "created_at",
+                "crawl__created_by__username",
+            )
+        else:
+            rows = rows.select_related("created_by").only("id", "created_at", "urls", "created_by__username")
+        rows = rows.order_by("-pk")
+        remaining = rows
+        while page := list(remaining[:256]):
+            yield from page
+            remaining = rows.filter(pk__lt=page[-1].pk)
+
+
+def reconcile(storage, verified, *, since=None):
+    from django.utils import timezone
+
+    started = timezone.now()
+    next_poll = time.monotonic() + 2
+    for capture in sealed_captures(since):
+        # A restart can mean hours of old work. Give new seals priority
+        # between captures without letting two uploads race for a key.
+        if since is None and time.monotonic() >= next_poll:
+            started = reconcile(storage, verified, since=started)
+            next_poll = time.monotonic() + 2
+        key = (type(capture), capture.pk)
+        try:
+            before = time.time_ns()
+            upload_capture(capture, storage, verified.get(key, 0))
+            verified[key] = before
+        except Exception:
+            # A single conflict must not strand the next sealed capture.
+            # The next reconciliation retries without advancing this key.
+            logger.exception("Upload failed for %s %s", type(capture).__name__, capture.pk)
+    return started
+
+
+def run():
+    from django.db import close_old_connections
+    from archivebox.config.django import CONFIG
+    from archivebox.storage.backends import archive_storage
+
+    if not CONFIG.ARCHIVE_S3_UPLOAD or not CONFIG.ARCHIVE_S3_BUCKET_NAME:
+        return
+    storage = archive_storage()
+    # The sealed rows are the durable queue. Losing these in-memory hints
+    # simply rechecks local files against the bucket on restart.
+    verified = {}
+    since = None
+    next_scan = 0
+    while True:
+        full = time.monotonic() >= next_scan
+        close_old_connections()
+        since = reconcile(storage, verified, since=None if full else since)
+        if full:
+            next_scan = time.monotonic() + 180
+        time.sleep(2)
 
 
 if __name__ == "__main__":
     from archivebox.config.django import setup_django
 
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("kind", choices=("snapshot", "crawl"))
-    parser.add_argument("pk")
+    parser.add_argument("kind", nargs="?", choices=("snapshot", "crawl"))
+    parser.add_argument("pk", nargs="?")
     args = parser.parse_args()
     setup_django(check_db=True)
-    upload(args.kind, args.pk)
+    if args.kind and args.pk:
+        upload(args.kind, args.pk)
+    elif args.kind or args.pk:
+        parser.error("Provide both capture type and ID")
+    else:
+        run()

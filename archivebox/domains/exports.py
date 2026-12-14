@@ -12,6 +12,7 @@ from pathlib import Path
 from urllib.parse import unquote, urljoin, urlsplit
 
 from archivebox.config.common import get_config
+from archivebox.storage.backends import restore_snapshot
 from archivebox.core.models import ArchiveResult, Snapshot
 from archivebox.misc.logging_util import printable_filesize
 from abx_plugins.plugins.base.html import Resources
@@ -352,6 +353,7 @@ def export_snapshots_to_directory(
             # ID and folder selections need the same descriptive filename as
             # domain exports, without a separate query or filesystem scan.
             for snapshot in batch:
+                restore_snapshot(snapshot)
                 domain = urlsplit(snapshot.url).hostname or "snapshots"
                 state.setdefault("domain", domain)
                 if state["domain"] != domain:

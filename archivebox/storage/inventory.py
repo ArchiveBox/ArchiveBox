@@ -4,11 +4,13 @@ from collections import defaultdict
 from itertools import batched
 
 from abx_dl.output_files import guess_mimetype
+from django.db import connections, transaction
 from django.db.models import F
 
 from archivebox.config.constants import CONSTANTS
 from archivebox.core.models import ArchiveResult
 from archivebox.plugins.discovery import get_snapshot_file_inventory
+from archivebox.uuid_compat import uuid7
 
 from .backends import valid_name
 
@@ -92,8 +94,30 @@ def register_snapshots(snapshots, result_model, file_model, using):
         for snapshot in snapshots:
             for fields in snapshot_files(snapshot, results.pop(snapshot.pk, ())):
                 if fields["path"] not in existing[snapshot.pk]:
-                    yield file_model(**fields)
+                    yield fields
 
     # Keep archive I/O outside transactions, even on a cold remote mount.
     for batch in batched(missing(), 1000):
-        manager.bulk_create(batch)
+        connection = connections[using]
+        if connection.vendor != "sqlite":
+            manager.bulk_create([file_model(**fields) for fields in batch])
+            continue
+        # Collections with millions of outputs spend most of an SQLite import
+        # constructing FieldFile descriptors. These are already stored names,
+        # so bind the same values directly without allocating model instances.
+        rows = [
+            (
+                uuid7().hex,
+                item["path"],
+                item["mimetype"],
+                item["size"],
+                item["snapshot_id"].hex,
+                item["archiveresult_id"].hex if item["archiveresult_id"] else None,
+            )
+            for item in batch
+        ]
+        with transaction.atomic(using=using), connection.cursor() as cursor:
+            cursor.executemany(
+                "INSERT INTO storage_file (id, path, mimetype, size, snapshot_id, archiveresult_id) VALUES (%s,%s,%s,%s,%s,%s)",
+                rows,
+            )
