@@ -440,7 +440,11 @@ def test_cached_public_assets_remain_available_during_slow_replay(snapshot):
 
 @pytest.mark.parametrize("custom_templates", [False, True], ids=["stock", "custom-templates"])
 def test_cold_installed_assets_leave_the_ordinary_slot_free_at_the_ram_reserve(
-    snapshot, admin_client, tmp_path, monkeypatch, custom_templates
+    snapshot,
+    admin_client,
+    tmp_path,
+    monkeypatch,
+    custom_templates,
 ):
     from django.test import override_settings
 
