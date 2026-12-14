@@ -14,7 +14,7 @@ import sys
 import threading
 import time
 from collections.abc import Callable
-from contextlib import ExitStack
+from contextlib import AbstractContextManager, ExitStack
 from functools import cache
 from pathlib import Path
 from typing import cast
@@ -1673,6 +1673,8 @@ def start_server_workers(
     should_stop_supervisord=None,
     resumed_from_pid=None,
     on_started: Callable[[], None] | None = None,
+    *,
+    startup_operation: AbstractContextManager[None],
 ):
     from archivebox.config.common import get_config
 
@@ -1687,30 +1689,31 @@ def start_server_workers(
         if not daemonize:
             shutdown_state = shutdown_context.enter_context(foreground_shutdown_signals(raise_on_first_signal=False))
         try:
-            require_server_worker_memory()
-            config = get_config()
-            supervisor = get_or_create_supervisord_process(daemonize=daemonize)
-            workers, log_files, components = build_server_worker_plan(
-                config=config,
-                host=host,
-                port=port,
-                debug=debug,
-                reload=reload,
-                nothreading=nothreading,
-                supervisor=supervisor,
-            )
-            component_list = format_runtime_components(components)
-            if resumed_from_pid:
-                logger.info(
-                    "[*] Other newer archivebox process "
-                    f"(pid={resumed_from_pid}) exited, taking over {component_list} in this process again...",
+            with startup_operation:
+                require_server_worker_memory()
+                config = get_config()
+                supervisor = get_or_create_supervisord_process(daemonize=daemonize)
+                workers, log_files, components = build_server_worker_plan(
+                    config=config,
+                    host=host,
+                    port=port,
+                    debug=debug,
+                    reload=reload,
+                    nothreading=nothreading,
+                    supervisor=supervisor,
                 )
-            else:
-                logger.info(f"[*] Starting {component_list} in this process (pid={os.getpid()})...")
+                component_list = format_runtime_components(components)
+                if resumed_from_pid:
+                    logger.info(
+                        "[*] Other newer archivebox process "
+                        f"(pid={resumed_from_pid}) exited, taking over {component_list} in this process again...",
+                    )
+                else:
+                    logger.info(f"[*] Starting {component_list} in this process (pid={os.getpid()})...")
 
-            sync_supervisord_workers(supervisor, workers, prune=True)
-            if on_started is not None:
-                on_started()
+                sync_supervisord_workers(supervisor, workers, prune=True)
+                if on_started is not None:
+                    on_started()
 
             if daemonize:
                 return None

@@ -457,7 +457,8 @@ def server(
                 wait_for_foreground_extraction(data_dir=CONSTANTS.DATA_DIR, timeout=configured_stopwaitsecs(()))
                 if not still_owns_runtime_stack():
                     continue
-                stop_existing_supervisord_process()
+                with plugin_operation("stop_existing_supervisord_process", operation_config, attributes=operation_attributes):
+                    stop_existing_supervisord_process()
                 if is_port_in_use(host, int(port)):
                     print(f"[red][X] Error: Port {port} is already in use[/red]")
                     print(f"    Another process outside this ArchiveBox runtime is listening on {host}:{port}")
@@ -473,6 +474,7 @@ def server(
                     keep_running=still_owns_runtime_stack,
                     should_stop_supervisord=still_owns_runtime_stack,
                     on_started=workers_started,
+                    startup_operation=plugin_operation("start_server_workers", operation_config, attributes=operation_attributes),
                     resumed_from_pid=standby_result.get("previous_owner_pid") if standby_result.get("resumed") else None,
                 )
                 if result == "interrupted":
