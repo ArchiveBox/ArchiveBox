@@ -2084,11 +2084,14 @@ def configured_snapshot_admin(live_server):
     return live_server
 
 
-def test_snapshot_rows_on_mobile_tablet_and_desktop(configured_snapshot_admin, browser_runtime, admin_user, crawl):
+def test_snapshot_rows_on_mobile_tablet_and_desktop(configured_snapshot_admin, browser_runtime, admin_user, crawl, client):
     from datetime import timedelta
+    from django.core.files.uploadedfile import SimpleUploadedFile
     from django.utils import timezone
     from playwright.sync_api import expect, sync_playwright
+    from archivebox.api.auth import get_or_create_api_token
     from archivebox.core.models import Snapshot, Tag
+    from archivebox.tests.conftest import api_auth_headers
 
     today = Snapshot.objects.create(
         url="https://www.example.com/today",
@@ -2097,6 +2100,23 @@ def test_snapshot_rows_on_mobile_tablet_and_desktop(configured_snapshot_admin, b
         status="sealed",
         permissions="public",
     )
+    # Only a capture with recorded output can hide its sealed badge in compact mode.
+    payload = b"<!DOCTYPE html><title>Saved snapshot</title><p>Archived content</p>"
+    token = get_or_create_api_token(admin_user)
+    assert token is not None
+    uploaded = client.post(
+        "/api/v1/core/archiveresults",
+        {
+            "snapshot_id": str(today.pk),
+            "plugin": "chrome_extension_singlefile",
+            "files": SimpleUploadedFile("singlefile.html", payload, content_type="text/html"),
+        },
+        **api_auth_headers(token.token, django_client=True),
+    )
+    assert uploaded.status_code == 200, uploaded.content
+    today.refresh_from_db()
+    assert today.status == Snapshot.StatusChoices.SEALED and today.output_size == len(payload)
+    assert (today.output_dir / "chrome_extension_singlefile" / "singlefile.html").read_bytes() == payload
     today.tags.set(
         [
             Tag.objects.get_or_create(name=name)[0]
@@ -2117,6 +2137,15 @@ def test_snapshot_rows_on_mobile_tablet_and_desktop(configured_snapshot_admin, b
         permissions="private",
     )
     Snapshot.objects.filter(pk=older.pk).update(created_at=timezone.now() - timedelta(days=2))
+    untouched = Snapshot.objects.create(
+        url="https://example.com/never-captured",
+        title="Untouched snapshot",
+        crawl=crawl,
+        status=Snapshot.StatusChoices.SEALED,
+    )
+    assert untouched.downloaded_at is None and not untouched.archiveresult_set.exists()
+    Snapshot.objects.filter(pk=untouched.pk).update(created_at=timezone.now() - timedelta(days=3))
+    untouched.tags.add(Tag.objects.get_or_create(name="saved-for-later")[0])
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(executable_path=str(browser_runtime["chrome_binary"]), args=browser_runtime["chrome_args"])
         page = browser.new_page()
@@ -2300,9 +2329,9 @@ def test_snapshot_rows_on_mobile_tablet_and_desktop(configured_snapshot_admin, b
             page.set_viewport_size({"width": width, "height": height})
             rows = page.locator("#result_list tbody tr .action-select")
             for column, ascending in (
-                ("title_str", [str(older.pk), str(today.pk)]),
-                ("created_at_display", [str(older.pk), str(today.pk)]),
-                ("tags_inline", [str(older.pk), str(today.pk)]),
+                ("title_str", [str(older.pk), str(today.pk), str(untouched.pk)]),
+                ("created_at_display", [str(untouched.pk), str(older.pk), str(today.pk)]),
+                ("tags_inline", [str(older.pk), str(untouched.pk), str(today.pk)]),
             ):
                 page.goto(f"{configured_snapshot_admin.url}/admin/core/snapshot/")
                 header = page.locator(f"#result_list thead th.column-{column}")
@@ -2318,6 +2347,17 @@ def test_snapshot_rows_on_mobile_tablet_and_desktop(configured_snapshot_admin, b
                         ascending if direction == "ascending" else ascending[::-1]
                     )
                 assert directions == {"ascending", "descending"}
+
+        page.set_viewport_size({"width": 320, "height": 900})
+        page.goto(f"{configured_snapshot_admin.url}/admin/core/snapshot/")
+        untouched_badge = page.locator("#result_list tbody tr").filter(has_text="Untouched snapshot").locator(".snapshot-status-sealed")
+        expect(untouched_badge).to_be_visible()
+        expect(untouched_badge).to_have_text("No capture")
+        expect(untouched_badge).to_have_attribute("title", "SEALED: No capture was recorded for this snapshot.")
+        expect(
+            page.locator("#result_list tbody tr").filter(has_text="Pokémon Legends: Z-A").locator(".snapshot-status-sealed"),
+        ).to_be_hidden()
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
         browser.close()
 
 
