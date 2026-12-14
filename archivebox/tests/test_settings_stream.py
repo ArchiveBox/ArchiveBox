@@ -293,3 +293,83 @@ def test_public_index_stream_preserves_rows_and_media(client, crawl):
     last_page = async_to_sync(browser.request)(method="GET", path=path, headers=[(b"host", WEB_TEST_HOST.encode())], query_string=b"page=2")
     assert last_page.status_code == 200 and not last_page.streaming
     assert len(html.fromstring(last_page.content).xpath(selector)) == 1
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("page", ["machine", "persona"])
+def test_settings_stream_finishes_after_releasing_its_request_slot(initialized_archive, client, admin_user, page):
+    import asyncio
+    from threading import Event
+
+    from asgiref.testing import ApplicationCommunicator
+    from django.core.signals import request_finished
+
+    from archivebox.core.asgi import ArchiveBoxASGIHandler
+    from archivebox.core.replay_admission import ReplayAdmission
+    from archivebox.tests.test_replay_phase_timing import exchange
+
+    machine = Machine.current()
+    persona = Persona.get_or_create_default()
+    path = {
+        "machine": reverse("admin:machine_machine_change", args=[machine.pk]),
+        "persona": reverse("admin:personas_persona_change", args=[persona.pk]),
+    }[page]
+    client.force_login(admin_user)
+    scope = {
+        "type": "http",
+        "asgi": {"version": "3.0"},
+        "http_version": "1.1",
+        "method": "GET",
+        "scheme": "http",
+        "path": path,
+        "raw_path": path.encode(),
+        "query_string": b"",
+        "headers": [
+            (b"host", ADMIN_TEST_HOST.encode()),
+            (b"cookie", "; ".join(f"{name}={cookie.value}" for name, cookie in client.cookies.items()).encode()),
+            (b"accept-encoding", b"gzip"),
+        ],
+        "server": ("127.0.0.1", 5797),
+        "client": ("127.0.0.1", 12345),
+    }
+
+    async def run():
+        app = ReplayAdmission(ArchiveBoxASGIHandler(), max_active=2)
+        loop = asyncio.get_running_loop()
+        cleanup = asyncio.Event()
+        release = Event()
+
+        def hold_cleanup(**_kwargs):
+            loop.call_soon_threadsafe(cleanup.set)
+            assert release.wait(5)
+
+        request_finished.connect(hold_cleanup, sender=ArchiveBoxASGIHandler)
+        request = ApplicationCommunicator(app, scope)
+        try:
+            await request.send_input({"type": "http.request", "body": b"", "more_body": False})
+            await asyncio.wait_for(cleanup.wait(), 5)
+            start = await request.receive_output()
+            assert start["status"] == 200
+            assert dict(start["headers"])[b"Content-Encoding"] == b"gzip"
+            chunks = []
+            while not request.output_queue.empty():
+                chunk = request.output_queue.get_nowait()
+                assert chunk.get("more_body", False), "The browser saw the form finish while its ordinary slot was held"
+                chunks.append(chunk["body"])
+            assert app.active == 1
+            assert (await exchange(app, scope))[0]["status"] == 429
+        finally:
+            release.set()
+            request_finished.disconnect(hold_cleanup, sender=ArchiveBoxASGIHandler)
+            await request.wait(timeout=5)
+
+        end = await request.receive_output()
+        assert not end.get("more_body")
+        assert app.active == 0
+        decoder = decompressobj(16 + MAX_WBITS)
+        body = decoder.decompress(b"".join([*chunks, end.get("body", b"")]))
+        assert decoder.eof
+        assert b'id="plugin-settings"' in body and b"</html>" in body
+        assert (await exchange(app, scope))[0]["status"] == 200
+
+    asyncio.run(run())

@@ -173,6 +173,10 @@ def stream_ui_response(request, response):
         streamed.cookies = rendered.cookies
         streamed.context_data = rendered.context_data
         streamed._resource_closers.extend(rendered._resource_closers)
+        if defer_key == "defer_settings_grid":
+            # A browser can submit once the streamed form finishes. Finish
+            # cleanup first when the form occupies the only ordinary slot.
+            streamed._archivebox_defer_stream_end = True
         return streamed
 
     response.context_data[defer_key] = defer
