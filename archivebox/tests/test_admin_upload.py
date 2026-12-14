@@ -56,8 +56,11 @@ def test_archivebox_exports_roundtrip_through_add(initialized_archive, browser_r
                 page.locator('[name="username"]').fill("apitestadmin")
                 page.locator('[name="password"]').fill("testpass123")
                 page.get_by_role("button", name="Log in", exact=True).click()
-                for source in files:
-                    page.goto(base + "/add/")
+                add_url = base + "/add/"
+                page.wait_for_url(add_url)
+                for index, source in enumerate(files):
+                    if index:
+                        page.goto(add_url)
                     with page.expect_file_chooser() as chooser:
                         page.get_by_role("button", name="Upload", exact=True).click()
                     chooser.value.set_files(source)
