@@ -81,6 +81,7 @@ INSTALLED_APPS = [
     "archivebox.search",  # search backend query helpers, admin search UI, and daemon integrations
     "archivebox.machine",  # handles collecting and storing information about the host machine, network interfaces, binaries, etc.
     "archivebox.personas",  # handles Persona and session management
+    "archivebox.storage",
     "archivebox.core",  # core django model with Snapshot, ArchiveResult, etc. (crawls depends on this)
     "archivebox.crawls",  # handles Crawl and CrawlSchedule models and management (depends on core)
     "archivebox.importers",  # generic source management; provider behavior belongs to plugins
@@ -372,10 +373,10 @@ STORAGES = {
         "BACKEND": "archivebox.core.staticfiles.VersionedStaticFilesStorage",
     },
     "archive": {
-        "BACKEND": "django.core.files.storage.FileSystemStorage",
+        "BACKEND": "archivebox.storage.backends.ArchiveStorage",
         "OPTIONS": {
             "base_url": "/archive/",
-            "location": CONSTANTS.ARCHIVE_DIR,
+            "allow_overwrite": True,
         },
     },
     # "snapshots": {
@@ -393,6 +394,20 @@ STORAGES = {
     #     },
     # },
 }
+
+if CONFIG.ARCHIVE_S3_BUCKET_NAME:
+    STORAGES["archive_remote"] = {
+        "BACKEND": "storages.backends.s3.S3Storage",
+        "OPTIONS": {
+            "bucket_name": CONFIG.ARCHIVE_S3_BUCKET_NAME,
+            "location": CONFIG.ARCHIVE_S3_LOCATION.strip("/"),
+            "endpoint_url": CONFIG.ARCHIVE_S3_ENDPOINT_URL or None,
+            "region_name": CONFIG.ARCHIVE_S3_REGION_NAME or None,
+            "file_overwrite": True,
+            # S3File otherwise keeps an entire replay (including videos) in RAM.
+            "max_memory_size": 8 * 1024 * 1024,
+        },
+    }
 
 CHANNEL_LAYERS = {"default": {"BACKEND": "channels.layers.InMemoryChannelLayer"}}
 

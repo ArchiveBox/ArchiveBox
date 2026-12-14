@@ -1,0 +1,99 @@
+import logging
+import os
+from collections import defaultdict
+from itertools import batched
+
+from abx_dl.output_files import guess_mimetype
+from django.db.models import F
+
+from archivebox.config.constants import CONSTANTS
+from archivebox.core.models import ArchiveResult
+from archivebox.plugins.discovery import get_snapshot_file_inventory
+
+from .backends import valid_name
+
+logger = logging.getLogger(__name__)
+
+
+def snapshot_files(snapshot, results):
+    """Yield archive-relative metadata without opening or statting each output."""
+    root = snapshot.output_dir
+    prefix = root.relative_to(CONSTANTS.ARCHIVE_DIR).as_posix()
+    if not valid_name(prefix) or not root.resolve().is_relative_to(CONSTANTS.ARCHIVE_DIR.resolve()):
+        raise ValueError(f"Invalid snapshot directory for {snapshot.pk}")
+
+    files = {}
+    for result_id, plugin, raw in results:
+        # Current manifests already have the mapping shape. Re-validating millions
+        # of entries with pydantic is only necessary for older encodings.
+        manifest = raw if isinstance(raw, dict) else ArchiveResult._normalize_output_files(raw)
+        for key, info in manifest.items():
+            if not isinstance(info, dict):
+                info = manifest[key] = {}
+            name = ArchiveResult._resolve_output_file_path(plugin, key, manifest)
+            if name and valid_name(name) and not info.get("is_dir") and info.get("mimetype") != "inode/directory":
+                files.setdefault(name, (result_id, info))
+
+    # This may be an rclone mount. Only read the inventory if its directory
+    # exists, and never descend into plugin trees to fill historical gaps.
+    try:
+        entries = os.scandir(root)
+    except FileNotFoundError:
+        entries = None
+    if entries is not None:
+        with entries:
+            for entry in entries:
+                if entry.name == "hashes" and entry.is_dir(follow_symlinks=False):
+                    if (root / "hashes/hashes.json").is_symlink():
+                        continue
+                    try:
+                        inventory = get_snapshot_file_inventory(root)
+                    except ValueError as error:
+                        logger.warning("Invalid inventory for snapshot %s: %s", snapshot.pk, error)
+                        continue
+                    for name, info in (inventory or {}).items():
+                        if not valid_name(name) or info.get("is_dir"):
+                            continue
+                        _, metadata = files.setdefault(name, (None, info))
+                        if not metadata.get("size"):
+                            metadata["size"] = info.get("size")
+                elif entry.name not in files and valid_name(entry.name) and entry.is_file(follow_symlinks=False):
+                    files[entry.name] = (None, {"size": entry.stat(follow_symlinks=False).st_size})
+
+    for name, (owner, info) in files.items():
+        yield {
+            "path": f"{prefix}/{name}",
+            "snapshot_id": snapshot.pk,
+            "archiveresult_id": owner,
+            "size": ArchiveResult._coerce_output_file_size(info.get("size")),
+            "mimetype": info.get("mimetype") or guess_mimetype(name),
+        }
+
+
+def register_snapshots(snapshots, result_model, file_model, using):
+    """Register a bounded page. A restart keeps the UUIDs of committed rows."""
+    ids = [snapshot.pk for snapshot in snapshots]
+    results = defaultdict(list)
+    rows = (
+        result_model.objects.using(using)
+        .filter(snapshot_id__in=ids)
+        .order_by(F("end_ts").desc(nulls_last=True), "-pk")
+        .values_list("snapshot_id", "pk", "plugin", "output_files")
+    )
+    for snapshot_id, result_id, plugin, raw in rows.iterator():
+        results[snapshot_id].append((result_id, plugin, raw))
+
+    manager = file_model.objects.using(using)
+    existing = defaultdict(set)
+    for snapshot_id, name in manager.filter(snapshot_id__in=ids).values_list("snapshot_id", "path").iterator():
+        existing[snapshot_id].add(name)
+
+    def missing():
+        for snapshot in snapshots:
+            for fields in snapshot_files(snapshot, results.pop(snapshot.pk, ())):
+                if fields["path"] not in existing[snapshot.pk]:
+                    yield file_model(**fields)
+
+    # Keep archive I/O outside transactions, even on a cold remote mount.
+    for batch in batched(missing(), 1000):
+        manager.bulk_create(batch)

@@ -92,6 +92,11 @@ class StorageConfig(BaseConfigSet):
     # should not be a remote/network/FUSE mount for speed reasons, otherwise extractors will be slow
     ABXPKG_LIB_DIR: Path = Field(default=CONSTANTS.DEFAULT_ABXPKG_LIB_DIR, json_schema_extra={"scope": _SCOPE_CRAWL_EXECUTION})
 
+    ARCHIVE_S3_BUCKET_NAME: str = ""
+    ARCHIVE_S3_LOCATION: str = ""
+    ARCHIVE_S3_ENDPOINT_URL: str = ""
+    ARCHIVE_S3_REGION_NAME: str = ""
+
     HASHES_COLLECTION_DEDUP: bool = Field(
         default=False,
         json_schema_extra={"scope": _SCOPE_CRAWL_FROZEN},
