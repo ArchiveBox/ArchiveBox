@@ -1,0 +1,18 @@
+archivebox/core/admin_snapshots.py
+  h_923c208e183a7b 932-935
+archivebox/tests/test_snapshot_domains.py
+  h_923c208e183a7b 689-693
+archivebox/tests/test_ui_snapshot_pagination.py
+  h_923c208e183a7b 242-246,253
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "c15f249faa745f74b3444c457422b93cfd418a92",
+  "prompts": {},
+  "humans": {
+    "h_923c208e183a7b": {
+      "author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
