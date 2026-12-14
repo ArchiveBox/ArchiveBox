@@ -1755,10 +1755,10 @@ def snapshot_result_list(context, cl):
 
     # A hit still streams the first visible rows before the rest of the table.
     # Never extend the freshness window simply because a page was revisited.
-    head: dict[str, Any] = {**cached, "results": cached["results"][:FIRST_SNAPSHOT_ROWS]} if cached else result_list(first)
+    head: dict[str, Any] = {**cached, "results": cl.snapshot_cached_rows[:FIRST_SNAPSHOT_ROWS]} if cached else result_list(first)
 
     def remaining_rows():
-        tail_rows = cached["results"][FIRST_SNAPSHOT_ROWS:] if cached else list(results(rest))
+        tail_rows = cl.snapshot_cached_rows[FIRST_SNAPSHOT_ROWS:] if cached else list(results(rest))
         rendered = row_template.render({"cl": rest, "results": tail_rows})
         if not cached:
             remember(head["results"] + tail_rows)

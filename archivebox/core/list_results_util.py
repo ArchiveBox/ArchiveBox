@@ -44,6 +44,7 @@ from django.db.models import (
     Value,
     When,
 )
+from django.db.models.expressions import Col
 from django.db.models.functions import Cast, JSONArray
 from django.db.models.base import DEFERRED
 
@@ -130,11 +131,12 @@ class _HasSavedOutput(Func):
 
     def as_sqlite(self, compiler, connection, **extra_context):
         sql, params = self._sql(compiler, "json_each", "files.type = 'object'")
-        if connection.get_database_version() < (3, 43):
+        column = self.source_expressions[0]
+        # Only a direct ArchiveResult column has a rowid for incremental I/O.
+        if connection.get_database_version() < (3, 43) or not isinstance(column, Col) or column.target.model is not ArchiveResult:
             return sql, params
         # octet_length reads the record header without copying the JSON. Keep
         # small manifests in native SQL to avoid acquiring the GIL per result.
-        column = self.source_expressions[0]
         manifest, _ = compiler.compile(column)
         table = compiler.quote_name(column.alias)
         prefix = f"CASE WHEN octet_length({manifest}) > 4096 THEN archivebox_saved_output_prefix({table}.rowid) END"
