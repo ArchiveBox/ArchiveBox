@@ -1,0 +1,16 @@
+archivebox/tests/conftest.py
+  h_923c208e183a7b 747-759,763-764,784
+archivebox/tests/test_api_v1_crawls_crawl_crawl_id.py
+  h_923c208e183a7b 5,596-597,603-605,609-612
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "c542c61fb2575b38033bf570b07ba684c192202b",
+  "prompts": {},
+  "humans": {
+    "h_923c208e183a7b": {
+      "author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
