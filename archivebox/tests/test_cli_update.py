@@ -466,7 +466,9 @@ def test_update_seals_migrated_snapshots(initialized_archive):
 
 
 @pytest.mark.parametrize("captured", [False, True])
-def test_index_only_distinguishes_uncaptured_metadata_from_missing_archive(initialized_archive, recursive_test_site, captured, free_tcp_port_factory):
+def test_index_only_distinguishes_uncaptured_metadata_from_missing_archive(
+    initialized_archive, recursive_test_site, captured, free_tcp_port_factory
+):
     url = recursive_test_site["root_url"]
     env = cli_env(disable_extractors=True, SEARCH_BACKEND_SONIC_PORT=str(free_tcp_port_factory()))
     if captured:
