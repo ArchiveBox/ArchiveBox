@@ -367,6 +367,15 @@ async function main() {
 
   const page = await browser.newPage();
   probePage = page;
+  const startupCardUrls = [];
+  let mainFrameLoaded = false;
+  page.on("request", (request) => {
+    if (!mainFrameLoaded && request.isNavigationRequest()
+        && request.frame()?.parentFrame() === page.mainFrame()
+        && new URL(request.url()).pathname.startsWith("/_card/")) {
+      startupCardUrls.push(request.url());
+    }
+  });
   page.on("response", (response) => {
     if (response.request().resourceType() !== "document") return;
     const metadata = replayResponseMetadata(
@@ -378,6 +387,7 @@ async function main() {
     else probeReplayResponsesDropped += 1;
   });
   page.on("console", (message) => {
+    if (message.text() === "archivebox-probe-main-frame-loaded") mainFrameLoaded = true;
     probeConsoleMessages.push({type: message.type(), text: message.text()});
   });
   page.on("pageerror", (error) => {
@@ -393,6 +403,12 @@ async function main() {
   await page.evaluateOnNewDocument(() => {
     window.replayPreloadObserved = false;
     window.replayPaintedObserved = false;
+    document.addEventListener("load", (event) => {
+      if (window === window.top && event.target.id === "main-frame"
+          && event.target.src.includes("/archivewebpage/archivewebpage.wacz")) {
+        console.debug("archivebox-probe-main-frame-loaded");
+      }
+    }, true);
     window.addEventListener('message', (event) => {
       if (event.source === document.getElementById('main-frame')?.contentWindow && event.data?.type === 'archivebox-replay-painted') {
         window.replayPaintedObserved = true;
@@ -432,6 +448,7 @@ async function main() {
     status: response ? response.status() : null,
     finalUrl: page.url(),
     previewResult,
+    startupCardUrls,
     selectionState,
     downloads: probeDownloads,
     consoleMessages: probeConsoleMessages,
@@ -1147,6 +1164,10 @@ def test_archivewebpage_wacz_preview_serves_real_capture_frame(
 
     assert result["status"] == 200
     assert result["downloads"] == [], json.dumps(result, indent=2)
+    # The automatic tray and its shelf share a top card. The second browsing
+    # context must not compete with the explicit replay on startup.
+    startup_card_urls = result["startupCardUrls"]
+    assert len(startup_card_urls) == len(set(startup_card_urls)), startup_card_urls
     assert result["selectionState"] == {
         "preloadObserved": False,
         "coverPresent": False,
