@@ -68,8 +68,22 @@ def test_database_cancellation_reaches_runner_outside_event_handler(crawl, tmp_p
     [(False, ""), (True, ""), (False, "Required crawl resource failed")],
     ids=["takeover", "user-abort", "resource-failure"],
 )
-def test_abort_before_first_snapshot_hook_preserves_capture_intent(recursive_test_site, user_initiated, error):
-    from abx_dl.events import CrawlAbortEvent, CrawlCompletedEvent, ProcessStartedEvent, SnapshotCompletedEvent, SnapshotEvent
+@pytest.mark.parametrize("during_cancellation_poll", [False, True], ids=["before-poll", "during-poll"])
+def test_abort_before_first_snapshot_hook_preserves_capture_intent(
+    recursive_test_site,
+    user_initiated,
+    error,
+    during_cancellation_poll,
+    monkeypatch,
+):
+    from abx_dl.events import (
+        CrawlAbortEvent,
+        CrawlCompletedEvent,
+        CrawlPauseEvent,
+        ProcessStartedEvent,
+        SnapshotCompletedEvent,
+        SnapshotEvent,
+    )
     from archivebox.base_models.models import get_or_create_system_user_pk
     from archivebox.core.models import Snapshot
     from archivebox.crawls.models import Crawl
@@ -90,10 +104,28 @@ def test_abort_before_first_snapshot_hook_preserves_capture_intent(recursive_tes
         # Observe the real snapshot command after its DB owner is recorded but
         # before the hook service consumes it. This is the takeover window that
         # used to turn shutdown cleanup into a successful, empty capture.
-        await event.emit(CrawlAbortEvent(user_initiated=user_initiated, error=error)).now()
-        # The persisted-cancellation watcher can wake while cleanup is still
-        # running. It must not echo a handled stop as an ownership takeover.
-        await runner.watch_for_cancelled_crawl(event, poll_interval=0)
+        async def abort():
+            if user_initiated:
+                # A noninteractive Ctrl+C delegates this event to abx-dl.
+                await event.emit(CrawlPauseEvent()).now()
+            else:
+                await event.emit(CrawlAbortEvent(user_initiated=False, error=error)).now()
+
+        # Cleanup can begin before the watcher polls or while its database work
+        # yields. Neither order should reinterpret the stop as takeover.
+        if during_cancellation_poll:
+            original = runner.stop_requested_snapshots
+
+            async def abort_during_poll():
+                await original()
+                await abort()
+
+            with monkeypatch.context() as scope:
+                scope.setattr(runner, "stop_requested_snapshots", abort_during_poll)
+                await runner.watch_for_cancelled_crawl(event, poll_interval=0)
+        else:
+            await abort()
+            await runner.watch_for_cancelled_crawl(event, poll_interval=0)
         assert len(aborts) == 1
 
     runner.bus.on(SnapshotEvent, abort_on_snapshot)
