@@ -245,6 +245,7 @@ class ReplayAdmission:
         if self.resource_sample is not None:
             resources = dict(self.resource_sample)
             memory_gaps = resources.pop("_memory_headroom_gaps", {})
+            resources.pop("_io_stalled")
             resources["sample_age_seconds"] = round(max(0, now - resources.pop("sampled_at")), 1)
         data = {
             "detail": reason,
@@ -330,9 +331,8 @@ class ReplayAdmission:
         return body.encode(), b"text/html; charset=utf-8"
 
     def _cold_static_io_available(self):
-        from archivebox.workers.resource_admission import IO_FULL_STALL_PERCENT
-
-        return not self.resource_sample or self.resource_sample["pressure_percent"].get("io", 0) < IO_FULL_STALL_PERCENT
+        # A rolling PSI average can remain high after the disk has recovered.
+        return not self.resource_sample or not self.resource_sample["_io_stalled"]
 
     async def _claim_cold_static_slot(self, receive):
         first = await receive()

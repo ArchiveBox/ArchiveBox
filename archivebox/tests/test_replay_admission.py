@@ -451,7 +451,7 @@ def test_cold_installed_assets_leave_the_ordinary_slot_free_at_the_ram_reserve(s
         app = ReplayAdmission(ASGIHandler(), max_active=2)
         resources = ResourceAdmission()
         resources.http_limit(1, 0)
-        app.resource_sample = {**resources.http_sample, "memory_headroom_bytes": 0, "pressure_percent": {}}
+        app.resource_sample = {**resources.http_sample, "memory_headroom_bytes": 0, "pressure_percent": {}, "_io_stalled": False}
         send_started, finish_sending = asyncio.Event(), asyncio.Event()
         incoming, outgoing = asyncio.Queue(), asyncio.Queue()
 
@@ -486,6 +486,88 @@ def test_cold_installed_assets_leave_the_ordinary_slot_free_at_the_ram_reserve(s
         assert (await outgoing.get())["status"] == 200
         assert app.active == app.active_static == app.waiting_static == 0
         assert not app.application.responses
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("current_io_stall_us", [0, 240_000], ids=["recovered", "still-blocked"])
+def test_static_admission_distinguishes_recovered_and_live_storage_stalls(
+    snapshot, admin_client, monkeypatch, tmp_path, current_io_stall_us
+):
+    import time
+    from pathlib import Path
+    from types import SimpleNamespace
+
+    from archivebox.workers import resource_admission as resources
+
+    admission = ResourceAdmission()
+    leaf = tmp_path / "cgroup"
+    leaf.mkdir()
+    (leaf / "cpu.max").write_text("300000 100000\n")
+    psi = leaf / "io.pressure"
+    read_text = Path.read_text
+
+    def sample_file(path, *args, **kwargs):
+        if path == Path("/proc/meminfo"):
+            return "MemTotal: 65536000 kB\nMemAvailable: 6524808 kB\n"
+        if path.is_relative_to("/proc/pressure"):
+            raise FileNotFoundError(path)
+        return read_text(path, *args, **kwargs)
+
+    tick = time.monotonic()
+    monkeypatch.setattr(resources, "time", SimpleNamespace(monotonic=lambda: tick))
+    monkeypatch.setattr(resources, "cgroup_paths", lambda: [leaf])
+    monkeypatch.setattr(Path, "read_text", sample_file)
+    monkeypatch.setattr(admission, "observe_http_cpu", lambda *_: None)
+    # Replay the same rolling pressure after either an idle interval or
+    # 12% full-stall time. Only the latter should keep cold assets gated.
+    psi.write_text("full avg10=13.08 total=1000000\n")
+    assert admission.http_limit(2, 0) == 2
+    assert admission.io_stall_diagnostic
+    tick += 2
+    psi.write_text(f"full avg10=11.43 total={1000000 + current_io_stall_us}\n")
+    assert admission.http_limit(2, 0) == 2
+    assert admission.http_sample["memory_headroom_bytes"] == 0
+    assert bool(admission.io_stall_diagnostic) == bool(current_io_stall_us)
+
+    admin_base = get_admin_base_url()
+    session_name = settings.SESSION_COOKIE_NAME
+    session_cookie = admin_client.cookies[session_name].value
+    css_path = static("setup_wizard.css")
+    css = {**replay_scope(snapshot), "path": css_path, "raw_path": css_path.encode(), "query_string": b""}
+
+    async def run():
+        app = ReplayAdmission(ASGIHandler(), max_active=2)
+        app.resource_sample = admission.http_sample
+        start, end = asyncio.Event(), asyncio.Event()
+        requests = asyncio.Queue()
+        await requests.put({"type": "http.request", "body": b"", "more_body": False})
+
+        async def send(message):
+            if message["type"] == "http.response.start":
+                assert message["status"] == 200
+                start.set()
+                await end.wait()
+
+        css_response = asyncio.create_task(app(css, requests.get, send))
+        try:
+            await asyncio.wait_for(start.wait(), 5)
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app),
+                base_url=admin_base,
+                cookies={session_name: session_cookie},
+            ) as admin:
+                page = await admin.get("/add/")
+                if current_io_stall_us:
+                    assert app.active == 1 and app.active_static == 0
+                    assert page.status_code == 429
+                else:
+                    assert page.status_code == 200
+                    assert b"Upload" in page.content
+                    assert app.active == 0 and app.active_static == 1
+        finally:
+            end.set()
+            await asyncio.wait_for(css_response, 5)
 
     asyncio.run(run())
 

@@ -112,6 +112,7 @@ class ResourceAdmission:
         self._checked_at = float("-inf")
         self._reason: str | None = None
         self.io_stall_diagnostic = ""
+        self._io_stalled = False
         self._pressure_percent: dict[str, float] = {}
         self._scoped_cpu_stalled: bool | None = None
         self._scoped_cpu_waiting = False
@@ -237,6 +238,7 @@ class ResourceAdmission:
             "_memory_headroom_gaps": memory_gaps,
             "pressure": pressure,
             "pressure_percent": dict(self._pressure_percent),
+            "_io_stalled": self._io_stalled,
             "limiting_resource": pressure,
         }
         return limit
@@ -500,6 +502,7 @@ class ResourceAdmission:
         self._checked_at = now
         self._pressure_percent = {}
         self.io_stall_diagnostic = ""
+        self._io_stalled = False
         self._scoped_cpu_stalled = None
         self._scoped_cpu_waiting = False
         self._cpu_quota_throttling = False
@@ -563,6 +566,7 @@ class ResourceAdmission:
                     if stalled:
                         reasons.append(f"{resource} stalls")
                         if resource == "io":
+                            self._io_stalled = True
                             scope = (
                                 "host" if path == host_pressure else "nearest_cgroup" if path.parent == cgroups[0] else "ancestor_cgroup"
                             )
