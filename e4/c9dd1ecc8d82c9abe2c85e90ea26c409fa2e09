@@ -1,0 +1,35 @@
+bin/live/.dockerignore
+  s_25bbf99cbfa12e::t_725cee09ddb149 3-4
+bin/live/Caddyfile
+  s_25bbf99cbfa12e::t_b3be156929fdc9 17-22
+bin/live/Dockerfile.runtime
+  s_25bbf99cbfa12e::t_a37cfb470e8880 12
+bin/live/WasmDroid-LICENSE
+  s_25bbf99cbfa12e::t_79838b11f34656 1-21
+bin/live/ethernet.js
+  s_25bbf99cbfa12e::t_b1b36fab401685 1
+bin/live/runtime/kernel.js
+  s_25bbf99cbfa12e::t_48d0df69900470 12
+bin/live/runtime/relay.js
+  s_25bbf99cbfa12e::t_7869c1b1d78349 1-50
+bin/live/wisp-address.mjs
+  s_25bbf99cbfa12e::t_78df8da04a0af6 1-111
+bin/live/wisp.js
+  s_25bbf99cbfa12e::t_c1ce2c0993dd19 1-57
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "e4c9dd1ecc8d82c9abe2c85e90ea26c409fa2e09",
+  "prompts": {},
+  "sessions": {
+    "s_25bbf99cbfa12e": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a22c2e-5863-7c42-a71c-810d2dcdf7c0",
+        "model": "gpt-6-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
