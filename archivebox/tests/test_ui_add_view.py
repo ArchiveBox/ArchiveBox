@@ -1212,6 +1212,7 @@ def test_plugin_grid_includes_settings_for_its_page_and_timestamps_last(admin_cl
     # The same schema drives each visible card, including newly installed plugins.
     # Check every plugin's category and rendered controls, not a fixed allowlist.
     catalog = get_plugin_catalog()
+    category_fields = {category: field for category, field, _title in form.plugin_group_specs}
     for group in form.plugin_groups:
         for card in group["plugins"]:
             if card.get("is_core"):
@@ -1219,14 +1220,20 @@ def test_plugin_grid_includes_settings_for_its_page_and_timestamps_last(admin_cl
             elif catalog[card["name"]].config.hidden:
                 assert group["field_name"] == "shared_settings"
             else:
-                category_fields = {category: field for category, field, _title in form.plugin_group_specs}
                 assert group["field_name"] == category_fields.get(catalog[card["name"]].config.category, "other_plugins")
             for field in card["config_fields"]:
                 assert f'name="{field["input_name"]}"'.encode() in response.content
-    postprocessing = next(group for group in form.plugin_groups if group["field_name"] == "postprocessing_plugins")
-    assert postprocessing["plugins"][-1]["name"] == "opentimestamps"
+    timestamp_field = category_fields[catalog["opentimestamps"].config.category]
+    timestamp_group = next(group for group in form.plugin_groups if group["field_name"] == timestamp_field)
+    assert timestamp_group["plugins"][-1]["name"] == "opentimestamps"
+    document = fromstring(response.content)
+    for name in ("autotag", "autosummary", "opentimestamps", "pdftoppm", "liteparse"):
+        field = category_fields[catalog[name].config.category]
+        tab = document.get_element_by_id(f"plugin-tab-{field}-{name}")
+        assert tab.find_class("plugin-choice-name")[0].text_content() == catalog[name].manifest["title"]
+        assert tab.get("aria-controls") == f"plugin-panel-{field}-{name}"
     assert b'name="plugin_config__opentimestamps__OPENTIMESTAMPS_TIMEOUT"' in response.content
     if page == "add":
-        assert "opentimestamps" in dict(form.fields["postprocessing_plugins"].choices)
+        assert "opentimestamps" in dict(form.fields[timestamp_field].choices)
     else:
         assert b'name="plugin_config__opentimestamps__OPENTIMESTAMPS_ENABLED"' in response.content

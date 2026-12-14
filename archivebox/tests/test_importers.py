@@ -492,6 +492,8 @@ def test_importer_brands_and_setup_assets(admin_client):
     import re
     from html.parser import HTMLParser
 
+    from archivebox.plugins.discovery import get_plugin_catalog
+
     class NamedElements(HTMLParser):
         def __init__(self, html):
             super().__init__()
@@ -509,7 +511,8 @@ def test_importer_brands_and_setup_assets(admin_client):
     providers = {group["name"]: group for group in response.context["providers"]}
     assert len(providers["Google"]["feeds"]) == 4
     assert len(providers["X"]["feeds"]) == 5
-    assert [feed.title for feed in providers["Search"]["feeds"]] == [
+    search_title = get_plugin_catalog()["importer_search"].manifest["title"]
+    assert [feed.title for feed in providers[search_title]["feeds"]] == [
         "Kagi Search Results",
         "Brave Search Results",
         "DuckDuckGo Search Results",
