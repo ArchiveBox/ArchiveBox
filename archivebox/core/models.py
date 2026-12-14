@@ -3818,7 +3818,7 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
         except (OSError, TypeError, ValueError):
             return {}
 
-    def cache_candidates(self) -> list[dict[str, str | bool]]:
+    def cache_candidates(self, *, shared: bool = False, config: dict | None = None) -> list[dict[str, str | bool]]:
         """Return scoped snapshot paths for hooks using a time-bounded database lookup."""
         from contextlib import ExitStack
         from time import monotonic
@@ -3857,6 +3857,7 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
                     "depth",
                     "delete_at",
                     "crawl__schedule_id",
+                    "retry_at",
                     "crawl__delete_at",
                 )
                 .order_by("-created_at", "-pk")
@@ -3891,8 +3892,10 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
                         if ".." in path.parts:
                             continue
                         hint: dict[str, str | bool] = {"url": row.url, "snapdir": str(path), "created_at": row.created_at.isoformat()}
-                        # Only retained roots of this exact job can omit a second
-                        # copy. Nearby pages and manual captures need their own files.
+                        # A link outlives the cache entry. Never point it at a
+                        # snapshot due for retry or automatic deletion.
+                        if shared and not row.delete_at and not row.crawl.delete_at and not row.retry_at:
+                            hint["shared"] = True
                         if (
                             schedule_id
                             and row.crawl.schedule_id == schedule_id
@@ -3909,6 +3912,18 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
                         result.append(hint)
 
                 collect(scoped.filter(url=self.url), 20)
+                if len(result) == 20 and config:
+                    # Repeated visits can push the original file out of the
+                    # recent window. Cache paths only nominate IDs. Regenerate
+                    # every path after a fresh DB check of the live access scope.
+                    from abx_plugins.plugins.base.download_cache import cached_snapshot_dirs
+
+                    ids = set()
+                    for name in cached_snapshot_dirs(config, self.url):
+                        if isinstance(name, str) and re.fullmatch(r"[0-9a-f]{32}", Path(name).name):
+                            ids.add(uuid.UUID(hex=Path(name).name))
+                    if ids:
+                        collect(scoped.filter(pk__in=ids, url=self.url), len(ids))
                 root = f"{parsed.scheme}://{parsed.netloc}"
                 path = parsed.path.rstrip("/")
                 if not (parsed.query or parsed.fragment):
@@ -4951,7 +4966,12 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
 
         # Static exports must reflect files that still exist even when the
         # saved hash manifest is incomplete or stale.
-        filesystem_index = {} if discover_files or static_export_dir is not None else None
+        filesystem_index = {} if discover_files else None
+        if static_export_dir is not None:
+            # The export materializes authorized links. Scanning the original
+            # tree skips those links and drops their cards from the offline UI.
+            filesystem_index = ArchiveResult._scan_output_file_map(static_export_dir)
+            filesystem_index = {name: meta for name, meta in filesystem_index.items() if not name.startswith("_archivebox/")}
         # Live discovery (every detail-page view) of a sealed snapshot reads its
         # hashes manifest instead of walking the output dir, which on remote
         # archive storage stat'd every captured file per view.
@@ -5886,7 +5906,13 @@ class ArchiveResult(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithNotes):
 
         plugin_dir = snapshot_dir / self.plugin
         if (full_scan or not output_files) and plugin_dir.is_dir():
-            output_files = OutputManifest.scan(plugin_dir, containment_root=snapshot_dir).as_mapping()
+            from archivebox.core.collection_dedupe import permitted_shared_file
+            from abx_dl.services.process_service import ProcessService
+
+            options = {}
+            if hasattr(ProcessService, "shared_file"):
+                options["shared_file"] = lambda path: permitted_shared_file(snapshot_dir, path, path.resolve())
+            output_files = OutputManifest.scan(plugin_dir, containment_root=snapshot_dir, **options).as_mapping()
 
         if not output_files:
             return False

@@ -111,6 +111,16 @@ def _count_selected_hooks(catalog: PluginCatalog, selected_plugins: list[str] | 
     return sum(1 for plugin in selected.values() for hook in plugin.hooks if "CrawlSetup" in hook.name or "Snapshot" in hook.name)
 
 
+def _shared_download(env: dict[str, str], path: Path) -> bool:
+    # The scanner and hooks ship separately. During a rolling upgrade the
+    # host must keep rejecting external links until both support them.
+    try:
+        from abx_plugins.plugins.base.download_cache import shared_file_metadata
+    except ImportError:
+        return False
+    return shared_file_metadata(path, env) is not None
+
+
 def _set_plugin_cache(snapshot: Snapshot, config: dict[str, Any], *, create_outputs: bool) -> None:
     """Provide a user-owned plugin cache and isolate each recurring feed's history."""
     username = snapshot.crawl.created_by.username
@@ -125,13 +135,12 @@ def _set_plugin_cache(snapshot: Snapshot, config: dict[str, Any], *, create_outp
                 raise ValueError("Plugin cache directories must not be symlinks")
             directory.mkdir(mode=0o700, exist_ok=True, parents=True)
 
-    # Discovered URLs and manual captures stay self-contained. An expiring
-    # capture cannot be relied on to hold the only copy of previously seen media.
+    # Only scheduled roots use native download histories for live discovery.
     if not snapshot.crawl.schedule_id or snapshot.depth != 0:
         return
-    # A whole-page cache hit would mask new gallery or playlist entries.
-    config["GALLERYDL_CACHE_TTL"] = config["YTDLP_CACHE_TTL"] = 0
     if parse_delete_after(config.get("DELETE_AFTER")):
+        # A feed without retained history must still fetch new items.
+        config["GALLERYDL_CACHE_TTL"] = config["YTDLP_CACHE_TTL"] = 0
         return
 
     # Each run gets a new output directory. Keep history in the local cache
@@ -145,7 +154,8 @@ def _set_plugin_cache(snapshot: Snapshot, config: dict[str, Any], *, create_outp
     ]
     key = hashlib.sha256(json.dumps(scope).encode()).hexdigest()
     for plugin, suffix in (("GALLERYDL", ".sqlite3"), ("YTDLP", ".txt")):
-        if not config.get(f"{plugin}_ENABLED"):
+        ttl = int(config.get(f"{plugin}_CACHE_TTL", 7776000))
+        if not config.get(f"{plugin}_ENABLED") or not ttl:
             continue
         extra_key = f"{plugin}_ARGS_EXTRA"
         args = [*config[f"{plugin}_ARGS"], *config[extra_key]]
@@ -165,6 +175,19 @@ def _set_plugin_cache(snapshot: Snapshot, config: dict[str, Any], *, create_outp
             legacy = CONSTANTS.CACHE_DIR / plugin.lower() / history.name
             if not history.exists() and legacy.is_file() and not legacy.parent.is_symlink() and not legacy.is_symlink():
                 legacy.rename(history)
+            # The downloader appends to its history. Directory timestamps and
+            # mtime therefore cannot define the start of a cache lifetime.
+            if ttl > 0:
+                start = history.with_suffix(".start")
+                if start.is_symlink():
+                    raise ValueError("Download history timestamp must not be a symlink")
+                if not start.exists():
+                    start.touch()
+                    if history.exists():
+                        os.utime(start, (history.stat().st_mtime,) * 2)
+                if time.time() - start.stat().st_mtime >= ttl:
+                    history.unlink(missing_ok=True)
+                    start.touch()
         extra = [*config[extra_key], "--download-archive", str(history)]
         # Only stop early on newest-first feeds. Other galleries may
         # append new media after a long prefix of previously seen items.
@@ -303,7 +326,12 @@ class CrawlRunner:
             crawl_id=str(crawl.id),
             interrupted=self.execution_interrupted,
         )
-        HookArchiveResultService(self.bus, emit_jsonl=False, catalog=self.catalog)
+        results = HookArchiveResultService(self.bus, emit_jsonl=False, catalog=self.catalog)
+        # Both the process and result scans sanitize escaping links. Enable
+        # sharing only when both can enforce the same host policy.
+        self.shared_files = hasattr(self.process_service, "shared_file") and hasattr(results, "shared_file")
+        if self.shared_files:
+            self.process_service.shared_file = results.shared_file = _shared_download
         ArchiveResultService(self.bus)
         self.requested_plugins = selected_plugins
         self.selected_plugins = selected_plugins
@@ -1338,12 +1366,19 @@ class CrawlRunner:
             )
             _set_plugin_cache(snapshot, config, create_outputs=create_outputs)
             normalized_config = normalize_runtime_config(config)
-            normalized_config["CACHE_CANDIDATES"] = json.dumps(snapshot.cache_candidates() if create_outputs else [])
             configured_plugins = parse_plugin_selection(normalized_config.get("PLUGINS"))
             if configured_plugins is not None:
                 selected_plugin_names = set(self.catalog.select(configured_plugins))
                 for plugin_name, enabled_key in _plugin_enabled_config_keys().items():
                     normalized_config.setdefault(enabled_key, plugin_name in selected_plugin_names)
+            share = (
+                self.shared_files
+                and normalized_config.get("HASHES_ENABLED")
+                and (configured_plugins is None or "hashes" in selected_plugin_names)
+            )
+            normalized_config["CACHE_CANDIDATES"] = json.dumps(
+                snapshot.cache_candidates(shared=bool(share), config=config) if create_outputs else [],
+            )
             return {
                 "id": str(snapshot.id),
                 "url": snapshot.url,

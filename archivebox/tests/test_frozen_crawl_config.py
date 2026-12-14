@@ -400,6 +400,13 @@ def test_scheduled_media_download_history(archivebox_db):
     schedule = CrawlSchedule.objects.create(template=template, schedule="48h", created_by=user, config={"PLUGINS": "gallerydl,ytdlp"})
     first = schedule.enqueue()
     config = payload(first, feed)
+    assert config["GALLERYDL_CACHE_TTL"] == config["YTDLP_CACHE_TTL"] == 7776000
+    schedule.config.update(GALLERYDL_CACHE_TTL=0, YTDLP_CACHE_TTL=-1)
+    override = payload(schedule.enqueue(), feed)
+    assert override["GALLERYDL_ARGS_EXTRA"] == []
+    assert override["YTDLP_CACHE_TTL"] == -1
+    assert "--download-archive" in override["YTDLP_ARGS_EXTRA"]
+    del schedule.config["GALLERYDL_CACHE_TTL"], schedule.config["YTDLP_CACHE_TTL"]
     initial = config["GALLERYDL_ARGS_EXTRA"]
     video = config["YTDLP_ARGS_EXTRA"]
     assert video[0] == "--download-archive"
@@ -437,6 +444,26 @@ def test_scheduled_media_download_history(archivebox_db):
     assert prepared["GALLERYDL_ARGS_EXTRA"] == initial
     assert history.read_bytes() == previous
     assert not legacy.exists()
+
+    # Appending new items cannot push out the original expiry indefinitely.
+    import os
+
+    start = history.with_suffix(".start")
+    os.utime(start, (1, 1))
+    for ttl in (-1, 7776000):
+        schedule.config["GALLERYDL_CACHE_TTL"] = ttl
+        revisit = Snapshot.objects.create(crawl=schedule.enqueue(), url=feed)
+        runner = CrawlRunner(revisit.crawl)
+        try:
+            async_to_sync(runner.load_snapshot_payload)(str(revisit.id))
+        finally:
+            asyncio.run(runner.bus.destroy(clear=False))
+        if ttl == -1:
+            assert history.read_bytes() == previous
+        else:
+            assert not history.exists()
+            assert start.stat().st_mtime > 1
+    del schedule.config["GALLERYDL_CACHE_TTL"]
     assert args(first, bookmarks) != initial
     child = payload(first, "https://x.com/ArchiveBox/status/1352359281709924352", depth=1)
     assert child["GALLERYDL_ARGS_EXTRA"] == child["YTDLP_ARGS_EXTRA"] == []
