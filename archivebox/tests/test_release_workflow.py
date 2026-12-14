@@ -17,6 +17,15 @@ PIP_WORKFLOW = REPO_ROOT / ".github" / "workflows" / "pip.yml"
 DOCKER_WORKFLOW = REPO_ROOT / ".github" / "workflows" / "docker.yml"
 
 
+def test_python_distributions_use_the_same_trusted_proxy_as_install_smoke():
+    jobs = yaml.safe_load(PIP_WORKFLOW.read_text())["jobs"]
+    build, smoke = jobs["build"], jobs["install-smoke"]
+
+    assert build["steps"][0] == smoke["steps"][0]
+    assert build["steps"][0]["name"] == "Set up archivebox-proxy"
+    assert build["permissions"]["id-token"] == "write"
+
+
 def _git(repo, *args):
     return subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True, text=True).stdout.strip()
 
