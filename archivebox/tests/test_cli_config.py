@@ -247,6 +247,27 @@ def test_config_rejects_readonly_runtime_unknown_and_malformed_keys(initialized_
     assert result.returncode != 0
 
 
+@pytest.mark.parametrize(
+    ("keys", "expected_failed"),
+    [
+        (["TIMEOUT", "NOT_A_REAL_KEY"], ["NOT_A_REAL_KEY"]),
+        (["NOT_A_REAL_KEY", "TIMEOUT"], ["NOT_A_REAL_KEY"]),
+        (["BOGUS_ONE", "TIMEOUT", "BOGUS_TWO"], ["BOGUS_ONE", "BOGUS_TWO"]),
+    ],
+)
+def test_config_get_lists_only_unknown_keys_as_failed(initialized_archive, keys, expected_failed):
+    """A valid key passed next to an unknown one must not be reported as failed."""
+    result = run_archivebox_cmd(["config", "--get", *keys], cwd=initialized_archive)
+    assert isinstance(result.stdout, str) and isinstance(result.stderr, str)
+
+    assert result.returncode != 0
+    lines = [line.strip() for line in result.stdout.splitlines()]
+    headers = [i for i, line in enumerate(lines) if "These options failed to get" in line]
+    assert len(headers) == 1, result.stdout
+    failed = [line for line in lines[headers[0] + 1 :] if line]
+    assert failed == expected_failed
+
+
 def test_config_set_update_get_preserves_other_keys(initialized_archive):
     """Exercise each write path against one real config, checking each transition."""
     result = run_archivebox_cmd(["config", "--set", "TIMEOUT=120"])

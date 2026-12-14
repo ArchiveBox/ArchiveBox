@@ -86,7 +86,7 @@ def config(
             failed_config = [key for key in config_options if key not in readable_config]
             if failed_config:
                 print("\n[red][X] These options failed to get[/red]")
-                print("    {}".format("\n    ".join(config_options)))
+                print("    {}".format("\n    ".join(failed_config)))
                 raise SystemExit(1)
         else:
             matching_config = readable_config
