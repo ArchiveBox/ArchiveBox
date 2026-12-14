@@ -744,9 +744,24 @@ def blocking_http_server():
 
     request_started = Event()
     release_response = Event()
+    request_socket: socket.socket | None = None
+
+    def request_peer_closed(timeout: float = 0.0) -> bool:
+        # The handler still owns this socket while the origin response is blocked.
+        connection = request_socket
+        assert connection is not None
+        readable, _, _ = select.select([connection], [], [], timeout)
+        if not readable:
+            return False
+        try:
+            return not connection.recv(1, socket.MSG_PEEK)
+        except ConnectionResetError:
+            return True
 
     class BlockingHandler(BaseHTTPRequestHandler):
         def do_GET(self):
+            nonlocal request_socket
+            request_socket = self.connection
             request_started.set()
             release_response.wait()
             body = b"<html><head><title>Barrier</title></head><body>released</body></html>"
@@ -766,6 +781,7 @@ def blocking_http_server():
         url=f"http://127.0.0.1:{server.server_port}/",
         request_started=request_started,
         release_response=release_response,
+        request_peer_closed=request_peer_closed,
     )
     release_response.set()
     server.shutdown()
