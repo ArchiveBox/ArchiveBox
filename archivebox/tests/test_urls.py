@@ -51,6 +51,40 @@ print("admin and API passed")
     assert "admin and API passed" in stdout
 
 
+def test_static_url_resolution_defers_admin_models(initialized_archive):
+    from archivebox.tests.conftest import run_python_cwd
+
+    stdout, stderr, code = run_python_cwd(
+        """
+import sys
+import django
+django.setup()
+from django.contrib.auth import get_user_model
+from django.test import Client
+from django.urls import resolve, reverse
+from archivebox.misc.serve_static import serve_static
+
+assert "archivebox.core.admin" not in sys.modules
+assert resolve("/static/v/assets-1/plugins/config.css").func is serve_static
+assert "archivebox.core.admin" not in sys.modules
+changelist = "/admin/core/snapshot/"
+assert reverse("admin:core_snapshot_changelist") == changelist
+assert resolve(changelist).view_name == "admin:core_snapshot_changelist"
+assert "archivebox.core.admin" in sys.modules
+
+get_user_model().objects.create_superuser(username="urlconf-admin", password="urlconf-password")
+client = Client(HTTP_HOST="admin.archivebox.localhost:5797")
+assert client.get("/admin/login/").status_code == 200
+assert client.post("/admin/login/", {"username": "urlconf-admin", "password": "urlconf-password"}).status_code == 302
+assert client.get(changelist).status_code == 200
+print("static and admin passed")
+""",
+        cwd=initialized_archive,
+    )
+    assert code == 0, stderr
+    assert "static and admin passed" in stdout
+
+
 @pytest.mark.parametrize("host", ["[::1]", "[::1]:5797", "[2001:db8::1]", "[2001:db8::1]:8000"])
 def test_ipv6_hosts_retain_brackets_in_generated_urls(host):
     from archivebox.config.common import ServerConfig

@@ -92,7 +92,9 @@ urlpatterns = [
         archivebox_admin.admin_view(TemplateView.as_view(template_name="progressmonitor/activity.html")),
         name="admin-activity",
     ),
-    path("admin/", archivebox_admin.urls),
+    # Keep the real admin site/namespace, but only build its model routes when
+    # Django resolves that branch. Unrelated asset requests need no admin models.
+    path("admin/", ("archivebox.core.admin_urls", "admin", archivebox_admin.name)),
     path("api/", include("archivebox.api.urls"), name="api"),
     path("health/", HealthCheckView.as_view(), name="healthcheck"),
     path("error/", lambda request: _raise_test_error(request)),
