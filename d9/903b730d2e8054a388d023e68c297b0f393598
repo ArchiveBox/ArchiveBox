@@ -1,0 +1,28 @@
+archivebox/cli/archivebox_extract.py
+  h_923c208e183a7b 10-11,68-75,95,97-104,106,142-160,171-172,192-198
+archivebox/cli/archivebox_server.py
+  h_923c208e183a7b 386,392-398,418-423,444-446,457-459,475
+archivebox/cli/archivebox_update.py
+  h_923c208e183a7b 86,91-97,109-110,112,127,134-181,266,321,323-327,508
+archivebox/core/takeover_util.py
+  h_923c208e183a7b 20,33,37-43,120-161,314,323
+archivebox/plugins/services.py
+  h_923c208e183a7b 5,78,88-89,95-96,98-99,106-109
+archivebox/tests/test_takeover_util_4.py
+  h_923c208e183a7b 264-265,267-275
+archivebox/workers/runner.py
+  h_923c208e183a7b 277,315,506-508,1847,1862,1879,1909
+archivebox/workers/supervisord_util.py
+  h_923c208e183a7b 1675,1712-1713
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "d9903b730d2e8054a388d023e68c297b0f393598",
+  "prompts": {},
+  "humans": {
+    "h_923c208e183a7b": {
+      "author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
