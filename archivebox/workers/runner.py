@@ -783,21 +783,19 @@ class CrawlRunner:
             resource_admission.observed_snapshot_cost = max(observed_cost, int((prior_cost or 0) * 0.9))
             self._observed_snapshot_cost = resource_admission.observed_snapshot_cost
 
-            # Admission can retain a peak long after the winning process tree
-            # has changed. Log that sample once, not a later view of the tree.
+            # When a prior estimate wins, retain the current candidate too so
+            # we can distinguish real growth from the cost carried forward.
+            candidate_source = "sampled_peak" if self._memory_peak_sample is not None else "baseline_fallback"
+            source = "prior_decay" if self._observed_snapshot_cost > observed_cost else candidate_source
             sample = tracked = growth = sample_prior_cost = None
-            if self._observed_snapshot_cost > observed_cost:
-                source = "prior_decay"
-            elif self._memory_peak_sample is None:
-                source = "baseline_fallback"
-            else:
-                source = "sampled_peak"
+            if source == "sampled_peak" and self._memory_peak_sample is not None:
                 sample, tracked, growth, sample_prior_cost = self._memory_peak_sample
             logging.getLogger(__name__).info(
                 "Snapshot admission: concurrency limit=%s, observed memory cost=%s bytes"
                 " cost_source=%s previous_cost_bytes=%s baseline_bytes=%s"
                 " sample_finished_unix_ns=%s sample_tracked_count=%s sample_growth_bytes=%s sample_previous_cost_bytes=%s"
-                " sample_pss_bytes=%s sample_swap_bytes=%s sample_rss_fallback_bytes=%s sample_largest_processes=%s",
+                " sample_pss_bytes=%s sample_swap_bytes=%s sample_rss_fallback_bytes=%s sample_largest_processes=%s"
+                " candidate_cost_bytes=%s candidate_cost_source=%s",
                 self.max_concurrent_snapshots,
                 self._observed_snapshot_cost,
                 source,
@@ -811,6 +809,8 @@ class CrawlRunner:
                 sample.swap_bytes if sample is not None else None,
                 sample.rss_fallback_bytes if sample is not None else None,
                 ",".join(f"{pid}:{size}" for pid, size in sample.largest_processes) if sample is not None else "-",
+                observed_cost,
+                candidate_source,
             )
         self._warmup_snapshot_id = None
 

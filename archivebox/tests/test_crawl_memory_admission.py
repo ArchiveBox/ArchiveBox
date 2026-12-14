@@ -159,6 +159,8 @@ def test_parallel_capture_growth_is_not_reused_as_one_snapshot_cost(tmp_path, he
     assert len(records) == 1
     fields = dict(item.split("=", 1) for item in records[0].split() if "=" in item)
     assert fields["cost_source"] == "sampled_peak"
+    assert fields["candidate_cost_source"] == "sampled_peak"
+    assert int(fields["candidate_cost_bytes"]) == runner._observed_snapshot_cost
     assert int(fields["previous_cost_bytes"]) == learned_before_heavy
     assert capture_started_ns <= int(fields["sample_finished_unix_ns"]) <= time.time_ns()
     assert fields["sample_tracked_count"] == "1"
@@ -191,7 +193,8 @@ def test_parallel_capture_growth_is_not_reused_as_one_snapshot_cost(tmp_path, he
 
 
 @pytest.mark.django_db(transaction=True)
-def test_zero_net_growth_warmup_uses_measured_process_tree_baseline(crawl, caplog):
+@pytest.mark.parametrize("keep_prior", [False, True], ids=["baseline-wins", "prior-decay-wins"])
+def test_zero_net_growth_warmup_uses_measured_process_tree_baseline(crawl, caplog, keep_prior):
     from archivebox.workers.resource_admission import resource_admission
 
     snapshot = Snapshot.objects.create(crawl=crawl, url="https://example.com/measured-warmup")
@@ -228,15 +231,22 @@ def test_zero_net_growth_warmup_uses_measured_process_tree_baseline(crawl, caplo
         runner._memory_peak_cost = 0
         runner._observed_snapshot_cost = None
         runner.max_concurrent_snapshots = 3
-        resource_admission.observed_snapshot_cost = None
+        prior = baseline * 2 if keep_prior else None
+        resource_admission.observed_snapshot_cost = prior
         with caplog.at_level("INFO", logger="archivebox.workers.runner"):
             runner._finish_warmup_snapshot(str(snapshot.id))
         records = [message for message in caplog.messages if message.startswith("Snapshot admission:")]
         assert len(records) == 1
-        assert f"cost_source=baseline_fallback previous_cost_bytes=None baseline_bytes={baseline}" in records[0]
-        assert "sample_finished_unix_ns=None" in records[0]
-        assert runner._observed_snapshot_cost == baseline
-        assert resource_admission.observed_snapshot_cost == baseline
+        fields = dict(item.split("=", 1) for item in records[0].split() if "=" in item)
+        assert fields["cost_source"] == ("prior_decay" if keep_prior else "baseline_fallback")
+        assert fields["previous_cost_bytes"] == str(prior)
+        assert int(fields["baseline_bytes"]) == baseline
+        assert int(fields["candidate_cost_bytes"]) == baseline
+        assert fields["candidate_cost_source"] == "baseline_fallback"
+        assert fields["sample_finished_unix_ns"] == "None"
+        retained = int(prior * 0.9) if prior is not None else baseline
+        assert runner._observed_snapshot_cost == retained
+        assert resource_admission.observed_snapshot_cost == retained
         assert resource_admission.slots_for_headroom(3, active=0, observed_cost=baseline, available=baseline) == 1
         assert resource_admission.slots_for_headroom(3, active=0, observed_cost=baseline, available=baseline * 2) == 2
     finally:
