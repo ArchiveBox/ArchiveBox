@@ -575,3 +575,30 @@ def test_ci_measured_batches_keep_budget_and_specialized_files_independent():
             ):
                 assert paths == [path]
     assert medium_batched, "Measured medium files should share bounded jobs, not each pay runner setup"
+
+
+
+def test_trusted_docker_image_build_routes_engine_and_builder_before_resolving_sources():
+    workflow = yaml.safe_load(DOCKER_WORKFLOW.read_text())
+    job = workflow["jobs"]["build"]
+    platforms = job["strategy"]["matrix"]["include"]
+    assert all(item["runner"].startswith("ubuntu-") for item in platforms)
+    steps = job["steps"]
+    ids = {step["id"]: offset for offset, step in enumerate(steps) if "id" in step}
+    trust = next(i for i, step in enumerate(steps) if step.get("name") == "Trust archivebox-proxy in BuildKit")
+    assert ids["archivebox_proxy"] < ids["build_proxy"] < ids["buildx"] < trust < ids["downloader_sources"]
+    assert trust < ids["candidate_downloader"] < ids["docker_build_pr"]
+    setup = steps[ids["archivebox_proxy"]]
+    assert "github.event_name == 'push'" in setup["if"]
+    assert "github.repository == 'ArchiveBox/ArchiveBox'" in setup["if"]
+    assert "github.ref_name == 'dev'" in setup["if"]
+    assert "github.ref_name == 'main'" in setup["if"]
+    assert setup["with"]["proxy"] == "${{ vars.ARCHIVEBOX_PROXY_TAILNET_URL }}"
+    engine = steps[ids["build_proxy"]]
+    assert '== github-hosted' in engine["run"]
+    validate = engine["run"].index("dockerd --validate")
+    restart = engine["run"].index("systemctl restart docker")
+    verify = engine["run"].index("info --format")
+    assert validate < restart < verify
+    assert steps[ids["buildx"]]["with"]["driver-opts"] == "${{ steps.build_proxy.outputs.buildkitd_opts }}"
+    assert steps[trust]["if"] == "steps.build_proxy.outcome == 'success'"

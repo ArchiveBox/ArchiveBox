@@ -57,6 +57,19 @@ jobs:
             artifact_name: digest-linux-arm64
             local_tag: archivebox-ci:arm64
     steps:
+      - name: Set up archivebox-proxy
+        id: archivebox_proxy
+        if: >-
+          github.repository == 'ArchiveBox/ArchiveBox' && (github.ref_name == 'dev' || github.ref_name == 'main') &&
+          github.event_name == 'push'
+        uses: ArchiveBox/monorepo/.github/actions/setup-archivebox-proxy@f91164d859e94809c97b1df8d0d45bac01fb89d3
+        with:
+          proxy: ${{ vars.ARCHIVEBOX_PROXY_TAILNET_URL }}
+          ca: ${{ vars.ARCHIVEBOX_PROXY_CA }}
+          tailscale-tags: ${{ vars.ARCHIVEBOX_PROXY_TAILSCALE_TAGS }}
+          tailscale-client-id: ${{ vars[github.ref_name == 'dev' && 'ARCHIVEBOX_PROXY_TAILSCALE_CLIENT_ID_DEV' || 'ARCHIVEBOX_PROXY_TAILSCALE_CLIENT_ID'] }}
+          tailscale-audience: ${{ vars[github.ref_name == 'dev' && 'ARCHIVEBOX_PROXY_TAILSCALE_AUDIENCE_DEV' || 'ARCHIVEBOX_PROXY_TAILSCALE_AUDIENCE'] }}
+
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -145,11 +158,73 @@ jobs:
           done
           "$docker_binary" --version
 
+      - name: Configure archivebox-proxy for Docker Engine
+        id: build_proxy
+        if: steps.archivebox_proxy.outcome == 'success'
+        shell: bash
+        env:
+          DOCKER_RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          set -Eeuo pipefail
+          [[ "${DOCKER_RUNNER_ENVIRONMENT:?}" == github-hosted ]]
+          : "${HTTPS_PROXY:?archivebox-proxy is required}"
+          test -s "$ARCHIVEBOX_PROXY_CA_CERT"
+          dir="$(mktemp -d "$RUNNER_TEMP/archivebox-build-proxy.XXXXXX")"
+          printf '::add-mask::%s\n' "$HTTPS_PROXY"
+          # Buildx asks Docker Engine to pull BuildKit before the builder exists.
+          # Keep the existing daemon settings and set its proxy before that pull.
+          daemon_config=/etc/docker/daemon.json
+          if sudo test -f "$daemon_config"; then
+            # Only the read needs root; keep the temporary copy owned by the runner.
+            # shellcheck disable=SC2024
+            sudo cat "$daemon_config" >"$dir/daemon-original.json"
+          else
+            printf '{}\n' >"$dir/daemon-original.json"
+          fi
+          # shellcheck disable=SC2016
+          "$JQ_BINARY" -e --arg http "$HTTP_PROXY" --arg https "$HTTPS_PROXY" '
+            if type != "object" then error("Docker Engine configuration must be an object") else
+              .proxies = ((.proxies // {}) + {
+                "http-proxy": $http, "https-proxy": $https, "no-proxy": "localhost,127.0.0.1,::1"
+              })
+            end
+          ' "$dir/daemon-original.json" >"$dir/daemon.json"
+          sudo dockerd --validate --config-file "$dir/daemon.json"
+          sudo install -m 0644 "$ARCHIVEBOX_PROXY_CA_CERT" /usr/local/share/ca-certificates/archivebox-proxy.crt
+          sudo update-ca-certificates
+          sudo install -D -m 0600 "$dir/daemon.json" "$daemon_config"
+          sudo systemctl restart docker
+          [[ "$("$DOCKER_BINARY" info --format '{{.HTTPSProxy}}')" == "$HTTPS_PROXY" ]]
+
+          {
+            echo 'buildkitd_opts<<BUILDKIT_OPTS'
+            printf 'env.HTTP_PROXY=%s\nenv.HTTPS_PROXY=%s\n' "$HTTP_PROXY" "$HTTPS_PROXY"
+            printf '%s\n' 'env.NO_PROXY=localhost'
+            echo 'BUILDKIT_OPTS'
+          } >>"$GITHUB_OUTPUT"
+
       - name: Set up Docker Buildx
         id: buildx
         uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
         with:
           install: true
+          driver: docker-container
+          driver-opts: ${{ steps.build_proxy.outputs.buildkitd_opts }}
+
+      - name: Trust archivebox-proxy in BuildKit
+        if: steps.build_proxy.outcome == 'success'
+        shell: bash
+        env:
+          BUILDX_NODES: ${{ steps.buildx.outputs.nodes }}
+        run: |
+          set -Eeuo pipefail
+          node="$("$JQ_BINARY" -er 'if length == 1 then .[0].name else error("Expected one BuildKit node") end' <<<"$BUILDX_NODES")"
+          # BuildKit's Git source does not inherit GIT_SSL_CAINFO from the daemon,
+          # so the builder's own default trust bundle must contain the proxy CA.
+          "$DOCKER_BINARY" exec -i "buildx_buildkit_${node}" sh -ec '
+            test -s /etc/ssl/certs/ca-certificates.crt
+            { printf "\n"; cat; } >>/etc/ssl/certs/ca-certificates.crt
+          ' <"$ARCHIVEBOX_PROXY_CA_CERT"
 
       - name: Builder instance name
         run: echo ${{ steps.buildx.outputs.name }}
