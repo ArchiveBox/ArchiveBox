@@ -991,7 +991,19 @@ class SnapshotAdmin(SearchResultsAdminMixin, ConfigEditorMixin, BaseModelAdmin):
 
     def preview_view(self, request, object_id, plugin, filename):
         """Serve a saved image output from the authenticated admin origin."""
-        snapshot = get_object_or_404(Snapshot, pk=object_id)
+        # Modern storage paths use the crawl owner's username. Loading the
+        # whole crawl here would reread every seed URL for every thumbnail.
+        snapshots = Snapshot.objects.select_related("crawl__created_by").only(
+            "id",
+            "url",
+            "timestamp",
+            "created_at",
+            "bookmarked_at",
+            "fs_version",
+            "permissions",
+            "crawl__created_by__username",
+        )
+        snapshot = get_object_or_404(snapshots, pk=object_id)
         if not self.has_view_or_change_permission(request, snapshot):
             raise PermissionDenied
         results = (
@@ -1016,13 +1028,14 @@ class SnapshotAdmin(SearchResultsAdminMixin, ConfigEditorMixin, BaseModelAdmin):
         if not output_path:
             raise Http404("Snapshot image does not exist")
         request.archivebox_cache_policy = "private"
+        root = snapshot.output_dir
         response = None
         if request.GET.get("thumbnail") == "1" and request.method == "GET" and not request.headers.get("Range"):
             from archivebox.misc.serve_static import screenshot_thumbnail
 
-            response = screenshot_thumbnail(request, output_path, snapshot.output_dir)
+            response = screenshot_thumbnail(request, output_path, root)
         if response is None:
-            response = serve_static_with_byterange_support(request, output_path, document_root=snapshot.output_dir)
+            response = serve_static_with_byterange_support(request, output_path, document_root=root)
         if response.status_code != 304 and not response.headers.get("Content-Type", "").lower().startswith("image/"):
             raise Http404("Snapshot preview is not an image")
         response.headers["Vary"] = "Cookie"

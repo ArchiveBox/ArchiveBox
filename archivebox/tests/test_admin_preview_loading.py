@@ -226,7 +226,9 @@ def test_admin_previews_load_without_scrolling_and_after_panel_navigation(snapsh
 
 def test_admin_thumbnail_preserves_original_and_requires_login(admin_client, snapshot):
     from io import BytesIO
+    from django.db import connection
     from django.test import Client
+    from django.test.utils import CaptureQueriesContext
     from django.urls import reverse
     from PIL import Image
     from archivebox.core.models import ArchiveResult
@@ -253,7 +255,15 @@ def test_admin_thumbnail_preserves_original_and_requires_login(admin_client, sna
     with Image.open(BytesIO(response.content)) as image:
         assert image.size == (400, 210)
         image.verify()
-    assert admin_client.get(small, HTTP_HOST=ADMIN_TEST_HOST).content == response.content
+    with CaptureQueriesContext(connection) as queries:
+        assert admin_client.get(small, HTTP_HOST=ADMIN_TEST_HOST).content == response.content
+    # A grid can request fifty previews. Resolving the owner for each path
+    # must not load the crawl's seed list or trigger separate relation reads.
+    reads = [q["sql"] for q in queries if 'FROM "core_snapshot"' in q["sql"] or 'FROM "crawls_crawl"' in q["sql"]]
+    assert len(reads) == 1
+    assert '"auth_user"."username"' in reads[0]
+    assert '"crawls_crawl"."urls"' not in reads[0]
+    assert '"core_snapshot"."config"' not in reads[0]
     assert Client().get(small, HTTP_HOST=ADMIN_TEST_HOST).status_code == 302
     full = admin_client.get(url, HTTP_HOST=ADMIN_TEST_HOST)
     assert b"".join(full.streaming_content) == original == path.read_bytes()

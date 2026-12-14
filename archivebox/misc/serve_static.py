@@ -1203,7 +1203,9 @@ def screenshot_thumbnail(request, path, document_root):
                     # cover. Bound decoded pixels before loading or cropping.
                     if image.width <= 400 or image.width * image.height > 8_000_000:
                         return None
-                    top = image.crop((0, 0, image.width, min(image.width, image.height)))
+                    # Landscape captures need no full-resolution copy. Passing
+                    # the original to thumbnail also allows JPEG decoder scaling.
+                    top = image.crop((0, 0, image.width, image.width)) if image.height > image.width else image
                     top.thumbnail((400, 400), Image.Resampling.BILINEAR)
                     output = BytesIO()
                     top.convert("RGB").save(output, "JPEG", quality=82)
