@@ -242,11 +242,42 @@ def test_upload_browser_and_native_parser(initialized_archive, browser_runtime, 
                 workbook = tmp_path / "links.xlsx"
                 workbook_urls = ("https://example.com/workbook-visible", "https://example.com/workbook-labeled")
                 workbook.write_bytes(workbook_with_links(*workbook_urls))
-                chooser.value.set_files([files["rss"], files["netscape"], workbook])
+                preview_posts = []
+
+                def preview_kind(request):
+                    if request.method != "POST" or request.url != f"{base}/add/":
+                        return None
+                    body = request.post_data_buffer or b""
+                    # Chromium omits multipart file contents from the request event.
+                    if b'name="url"' not in body:
+                        return "workbook"
+                    if all(url.encode() in body for url in workbook_urls):
+                        return "complete URL preview"
+                    return "partial URL preview"
+
+                def record_preview_request(request):
+                    if kind := preview_kind(request):
+                        preview_posts.append(kind)
+
+                page.on("request", record_preview_request)
+                with (
+                    page.expect_response(lambda response: preview_kind(response.request) == "workbook", timeout=5000) as workbook_preview,
+                    page.expect_response(
+                        lambda response: preview_kind(response.request) == "complete URL preview",
+                        timeout=5000,
+                    ) as preview,
+                ):
+                    chooser.value.set_files([files["rss"], files["netscape"], workbook])
                 page.wait_for_url("**/add/")
                 expect(page.locator("#id_url")).to_have_value(
                     "\n".join((files["rss"].read_text() + files["netscape"].read_text().rstrip("\n"), *workbook_urls)),
                 )
+                expect(page.locator("#url-upload-status")).to_have_text("File text added.")
+                assert workbook_preview.value.ok
+                assert workbook_preview.value.json()["urls"] == list(workbook_urls)
+                assert preview.value.ok
+                page.remove_listener("request", record_preview_request)
+                assert preview_posts == ["workbook", "complete URL preview"]
                 page.reload()
                 expect(page.locator("#id_url")).to_have_value("")
                 page.go_back()
