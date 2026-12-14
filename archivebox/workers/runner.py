@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import contextvars
+import hashlib
 import json
 import logging
 import os
@@ -33,6 +34,7 @@ if TYPE_CHECKING:
     from abxbus.event_bus import EventBus
     from abx_dl.cli import LiveBusUI
     from abx_dl.events import CrawlAbortEvent, CrawlStartEvent, SnapshotCleanupEvent, SnapshotEvent
+    from archivebox.core.models import Snapshot
     from archivebox.machine.models import Process
 
 from archivebox.workers.resource_admission import (
@@ -47,6 +49,7 @@ from archivebox.config.common import (
     ArchiveBoxBaseConfig,
     filter_crawl_env,
     normalize_runtime_config,
+    parse_delete_after,
     _is_cookie_file_config_key,
     _plugin_enabled_config_keys,
 )
@@ -106,6 +109,47 @@ def create_bus(*, config: ArchiveBoxBaseConfig | dict[str, Any] | None = None, *
 def _count_selected_hooks(catalog: PluginCatalog, selected_plugins: list[str] | None) -> int:
     selected = catalog.select(selected_plugins) if selected_plugins is not None else catalog
     return sum(1 for plugin in selected.values() for hook in plugin.hooks if "CrawlSetup" in hook.name or "Snapshot" in hook.name)
+
+
+def _set_scheduled_download_history(snapshot: Snapshot, config: dict[str, Any], *, create_outputs: bool) -> None:
+    """Reuse native downloader history only for recurring, retained roots."""
+    # Discovered URLs and manual captures stay self-contained. An expiring
+    # capture cannot be relied on to hold the only copy of previously seen media.
+    if not snapshot.crawl.schedule_id or snapshot.depth != 0 or parse_delete_after(config.get("DELETE_AFTER")):
+        return
+
+    # Each run gets a new output directory. Keep history in the local cache
+    # and isolate feeds even when two accounts use the same private URL.
+    scope = [
+        str(snapshot.crawl.schedule_id),
+        str(snapshot.crawl.persona_id),
+        snapshot.crawl.created_by_id,
+        snapshot.permissions,
+        snapshot.url,
+    ]
+    key = hashlib.sha256(json.dumps(scope).encode()).hexdigest()
+    for plugin, suffix in (("GALLERYDL", ".sqlite3"), ("YTDLP", ".txt")):
+        if not config.get(f"{plugin}_ENABLED"):
+            continue
+        extra_key = f"{plugin}_ARGS_EXTRA"
+        args = [*config[f"{plugin}_ARGS"], *config[extra_key]]
+        if any(
+            arg in {"--download-archive", "--no-download-archive", "--no-download", "--simulate", "--skip-download", "-s"}
+            or "archive=" in arg
+            for arg in args
+        ):
+            continue
+        history = CONSTANTS.CACHE_DIR / plugin.lower() / f"{key}{suffix}"
+        if create_outputs:
+            history.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        extra = [*config[extra_key], "--download-archive", str(history)]
+        # Only stop early on newest-first feeds. Other galleries may
+        # append new media after a long prefix of previously seen items.
+        if plugin == "GALLERYDL" and not any(arg.startswith(("--abort", "--terminate", "-A", "-T")) or "skip=" in arg for arg in args):
+            extra.extend(
+                ["--option", "extractor.twitter.likes.skip=abort:50", "--option", "extractor.twitter.bookmark.skip=abort:50"],
+            )
+        config[extra_key] = extra
 
 
 def _enable_requested_plugins(config: dict[str, Any], plugins: PluginCatalog) -> None:
@@ -1269,6 +1313,7 @@ class CrawlRunner:
                     "snapshot_id": str(snapshot.id),
                 },
             )
+            _set_scheduled_download_history(snapshot, config, create_outputs=create_outputs)
             normalized_config = normalize_runtime_config(config)
             normalized_config["CACHE_CANDIDATES"] = json.dumps(snapshot.cache_candidates() if create_outputs else [])
             configured_plugins = parse_plugin_selection(normalized_config.get("PLUGINS"))

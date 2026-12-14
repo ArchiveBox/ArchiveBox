@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING, Any, cast
 from urllib.parse import quote, urlparse
 
 import archivebox
-from archivebox.plugins.selection import parse_plugin_selection
+from archivebox.plugins.selection import format_plugin_selection, parse_plugin_selection
 
 if TYPE_CHECKING:
     from .configset import COMPUTED_CONFIG_KEYS as COMPUTED_CONFIG_KEYS
@@ -287,7 +287,7 @@ def build_crawl_config_snapshot(
     base_config: archivebox.config.common.ArchiveBoxBaseConfig | Mapping[str, object] | None = None,
 ) -> dict[str, Any]:
     """Build the frozen crawl config stored on Crawl.config at creation time."""
-    from .schema import PLUGIN_CONFIG_SCHEMAS, ArchiveBoxBaseConfig
+    from .schema import PLUGIN_CONFIG_SCHEMAS, SYSTEM_PLUGIN_NAMES, ArchiveBoxBaseConfig, _BOOL_ADAPTER
 
     crawl_overrides = normalize_runtime_config(overrides, exclude_keys=host_config_keys())
     if parse_plugin_selection(crawl_overrides.get("PLUGINS")) is None:
@@ -297,6 +297,32 @@ def build_crawl_config_snapshot(
     plugin_owned_keys = set(_plugin_config_properties(PLUGIN_CONFIG_SCHEMAS)) - set(ArchiveBoxBaseConfig.model_fields)
     effective = get_config(persona=persona, base_config=base_config, overrides=crawl_overrides)
     frozen = effective.for_crawl_frozen()
+
+    # The worker derives enable flags from PLUGINS. Fold explicit capture overrides
+    # into that selection before dropping execution-only fields, so each scheduled
+    # dispatch starts from today's defaults without freezing binaries or credentials.
+    explicit_flags = _explicit_plugin_enabled_keys(crawl_overrides)
+    flags = {key: name for name, key in _plugin_enabled_config_keys().items() if key in explicit_flags and name not in SYSTEM_PLUGIN_NAMES}
+    if flags:
+        from archivebox.plugins.discovery import get_enabled_plugins, get_plugin_catalog
+
+        names = parse_plugin_selection(effective.PLUGINS)
+        if names is None:
+            names = [name for name in get_enabled_plugins(config=effective) if name not in SYSTEM_PLUGIN_NAMES]
+        disabled = set()
+        inputs = dict(_plugin_enabled_input_names())
+        for key, name in flags.items():
+            source = key if key in crawl_overrides else next(k for k in crawl_overrides if k in inputs[key])
+            if not _BOOL_ADAPTER.validate_python(crawl_overrides[source]):
+                disabled.add(name)
+            elif name not in names:
+                names.append(name)
+        # An empty selector means inherit defaults, which would undo an opt-out.
+        selected = get_plugin_catalog().select(names, disabled_names=disabled)
+        roots = [name for name in names if name in selected]
+        if not roots:
+            raise ValueError("Plugin overrides disabled every selected capture plugin.")
+        frozen["PLUGINS"] = format_plugin_selection(roots)
     # Persona-owned plugin values stay live unless the crawl explicitly overrides them.
     if persona is not None:
         persona_config = persona.get_derived_config()
