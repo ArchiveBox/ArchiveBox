@@ -3,6 +3,10 @@
 import json
 
 
+class AllCapturePluginsDisabledError(ValueError):
+    """Explicit overrides disabled every selected capture plugin."""
+
+
 def parse_plugin_selection(value: object) -> list[str] | None:
     """An empty selection inherits the configured capture plugins."""
     if value is None:

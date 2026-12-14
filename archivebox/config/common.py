@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING, Any, cast
 from urllib.parse import quote, urlparse
 
 import archivebox
-from archivebox.plugins.selection import format_plugin_selection, parse_plugin_selection
+from archivebox.plugins.selection import AllCapturePluginsDisabledError, format_plugin_selection, parse_plugin_selection
 
 if TYPE_CHECKING:
     from .configset import COMPUTED_CONFIG_KEYS as COMPUTED_CONFIG_KEYS
@@ -321,7 +321,7 @@ def build_crawl_config_snapshot(
         selected = get_plugin_catalog().select(names, disabled_names=disabled)
         roots = [name for name in names if name in selected]
         if not roots:
-            raise ValueError("Plugin overrides disabled every selected capture plugin.")
+            raise AllCapturePluginsDisabledError("Plugin overrides disabled every selected capture plugin.")
         frozen["PLUGINS"] = format_plugin_selection(roots)
     # Persona-owned plugin values stay live unless the crawl explicitly overrides them.
     if persona is not None:

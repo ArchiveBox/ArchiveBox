@@ -50,6 +50,7 @@ from archivebox.config.common import (
     SENSITIVE_CONFIG_VALUE_REDACTED,
     UI_MANAGED_CONFIG_KEYS,
     _plugin_config_properties,
+    _plugin_enabled_input_names,
     find_config_default,
     find_config_section,
     find_config_source,
@@ -118,6 +119,7 @@ from archivebox.plugins.discovery import (
     get_plugin_replay_roots,
 )
 from archivebox.plugins.forms import build_required_binary_url_lookup, get_plugin_config_binary_urls
+from archivebox.plugins.selection import AllCapturePluginsDisabledError
 from archivebox.personas.models import Persona
 from archivebox.plugins.views import get_config_definition_link
 from archivebox.progressmonitor.views import live_progress_view
@@ -2267,7 +2269,14 @@ class AddView(UserPassesTestMixin, FormView):
         raw_config = {}
         config_binary_urls = {}
         if can_override:
-            excluded_keys = host_config_keys() | UI_MANAGED_CONFIG_KEYS
+            # The picker already reflects these Persona settings. Copying its
+            # flags into the override editor can undo later picker changes.
+            picker_flags = {plugin.enabled_key for _, _, plugins in AddLinkForm.get_plugin_groups() for plugin in plugins}
+            excluded_keys = (
+                host_config_keys()
+                | UI_MANAGED_CONFIG_KEYS
+                | {name.upper() for key, names in _plugin_enabled_input_names() if key in picker_flags for name in names}
+            )
             raw_config = redact_sensitive_config(
                 {key: value for key, value in (persona.config or {}).items() if key.upper() not in excluded_keys},
             )
@@ -2497,7 +2506,11 @@ class AddView(UserPassesTestMixin, FormView):
         return crawl
 
     def form_valid(self, form):
-        crawl = self._create_crawl_from_form(form)
+        try:
+            crawl = self._create_crawl_from_form(form)
+        except AllCapturePluginsDisabledError as error:
+            form.add_error("config", str(error))
+            return self.form_invalid(form)
 
         urls = form.cleaned_data["url"]
         schedule = form.cleaned_data.get("schedule", "").strip()
