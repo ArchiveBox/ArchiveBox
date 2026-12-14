@@ -731,6 +731,58 @@ def test_warm_public_list_reflects_result_save_without_modified_at(client, list_
     assert 'favicon/favicon.ico"' not in row
 
 
+@pytest.mark.parametrize("public", [True, False])
+@override_settings(PUBLIC_INDEX=True)
+def test_favicon_fallbacks_request_each_saved_path_once(client, admin_user, list_collection, public):
+    from urllib.parse import urlsplit
+
+    from archivebox.core.routes_util import get_snapshot_host
+
+    public_snapshot = list_collection[0]
+    private_snapshot = Snapshot.objects.create(
+        url="https://list-results.example/private",
+        title="Private archived favicon",
+        crawl=public_snapshot.crawl,
+        status=Snapshot.StatusChoices.SEALED,
+        config={"PERMISSIONS": "private"},
+    )
+    snapshot = public_snapshot if public else private_snapshot
+    if not public:
+        client.force_login(admin_user)
+    _result(private_snapshot, "favicon", output_str="favicon/favicon.ico", output_files={"favicon.ico": {"size": 300}})
+    if public:
+        private_icon = client.get("/favicon/favicon.ico", HTTP_HOST=get_snapshot_host(str(private_snapshot.pk)))
+        assert private_icon.status_code == 302
+        assert urlsplit(private_icon["Location"]).path == "/admin/core/snapshot/replay-auth/"
+
+    for hook, name in (("option-1", "alternate.ico"), ("option-2", "alternate-two.ico")):
+        _result(snapshot, "favicon", hook=hook, output_str=f"favicon/{name}", output_files={name: {"size": 300}})
+
+    def render():
+        route = "/public/" if public else reverse("admin:core_snapshot_change", args=[snapshot.pk])
+        with CaptureQueriesContext(connection) as queries:
+            response = client.get(route, HTTP_HOST=WEB_TEST_HOST if public else ADMIN_TEST_HOST)
+        assert response.status_code == 200
+        document = fromstring(response.content)
+        if public:
+            assert not document.xpath(f'//tr[@data-snapshot-id="{private_snapshot.pk}"]')
+            (icon,) = document.xpath(f'//tr[@data-snapshot-id="{snapshot.pk}"]//template//img[@class="link-favicon"]')
+        else:
+            (icon,) = document.xpath('//img[@alt="Favicon"]')
+        assert urlsplit(icon.get("src")).hostname == get_snapshot_host(str(snapshot.pk)).split(":", 1)[0]
+        hrefs = [icon.get("src"), *icon.get("data-fallbacks", "").split(",")]
+        result_queries = sum('FROM "core_archiveresult"' in query["sql"] for query in queries.captured_queries)
+        return [urlsplit(href).path for href in hrefs], result_queries
+
+    expected = ["/favicon/favicon.ico", "/favicon/alternate.ico", "/favicon/alternate-two.ico"]
+    assert render()[0] == expected
+    _, baseline_count = render()
+    assert baseline_count > 0
+    for hook, name in (("same-as-first", "favicon.ico"), ("same-as-second", "alternate.ico")):
+        _result(snapshot, "favicon", hook=hook, output_str=f"favicon/{name}", output_files={name: {"size": 300}})
+    assert render() == (expected, baseline_count)
+
+
 def test_admin_detail_preserves_explicit_result_output_path(client, admin_user, list_collection):
     snapshot, _started = list_collection
     result = snapshot.archiveresult_set.get(plugin="favicon")

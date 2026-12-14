@@ -157,7 +157,7 @@ def favicon_results():
 
 def snapshot_favicon_data(snapshot_id, results, *, request):
     icon_plugins = get_snapshot_role_names("list_icon")
-    urls = []
+    paths = {}
     for result in results:
         if result.plugin not in icon_plugins or result.status != ArchiveResult.StatusChoices.SUCCEEDED:
             continue
@@ -166,7 +166,10 @@ def snapshot_favicon_data(snapshot_id, results, *, request):
         except (TypeError, ValueError, OverflowError):
             continue
         if output_path:
-            urls.append(build_snapshot_url(str(snapshot_id), output_path, request=request))
+            paths[output_path] = None
+    # Different hooks can describe the same saved icon. On an image error,
+    # trying that same path again adds a request, not another candidate.
+    urls = [build_snapshot_url(str(snapshot_id), path, request=request) for path in paths]
     return {"url": urls[0], "fallbacks": ",".join(urls[1:])} if urls else None
 
 
@@ -248,12 +251,16 @@ class SnapshotListResults:
         return first
 
     def succeeded_paths(self, plugins: set[str]) -> list[str]:
-        """Embed paths of every successful result of these plugins, in result order."""
-        return [
-            output_path
-            for result in self.results
-            if result.plugin in plugins and result.status == ArchiveResult.StatusChoices.SUCCEEDED and (output_path := result.embed_path())
-        ]
+        """Distinct successful embed paths in first-result order."""
+        return list(
+            dict.fromkeys(
+                output_path
+                for result in self.results
+                if result.plugin in plugins
+                and result.status == ArchiveResult.StatusChoices.SUCCEEDED
+                and (output_path := result.embed_path())
+            ),
+        )
 
 
 def load_snapshot_list_results(snapshots: Iterable[Any], *, images_only: bool = False) -> dict[Any, SnapshotListResults]:
