@@ -1455,6 +1455,31 @@ def test_replay_kernel_wait_omits_running_or_exited_thread():
     assert replay_io_kernel_wait(get_native_id()) is None
 
 
+@pytest.mark.parametrize(
+    ("wchan", "expected"),
+    [
+        (b"folio_wait_bit_common\n", "folio_wait"),
+        (b"request_wait_answer\n", "fuse"),
+        (b"d_alloc_parallel\n", "dentry_parallel"),
+        (b"folio_wait_bit_common_trampoline\n", None),
+        (b"0\n", None),
+    ],
+)
+def test_replay_kernel_wait_only_reports_allowlisted_labels(monkeypatch, wchan, expected):
+    from io import BytesIO
+    from types import SimpleNamespace
+
+    from archivebox.core import replay_timing
+
+    def read_wchan(path, mode, *, buffering):
+        assert (path, mode, buffering) == ("/proc/self/task/123/wchan", "rb", 0)
+        return BytesIO(wchan)
+
+    monkeypatch.setattr(replay_timing, "sys", SimpleNamespace(platform="linux"))
+    monkeypatch.setattr(replay_timing, "open", read_wchan, raising=False)
+    assert replay_timing.replay_io_kernel_wait(123) == expected
+
+
 def test_installed_replay_asset_does_not_take_an_ordinary_slot_or_skip_snapshot_auth(snapshot, initialized_archive, tmp_path, monkeypatch):
     from types import SimpleNamespace
 

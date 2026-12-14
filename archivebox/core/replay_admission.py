@@ -19,7 +19,6 @@ from archivebox.core.replay_timing import (
     REPLAY_PREHEADER_TIMEOUT_AT,
     active_replay_http_span,
     record_replay_preheader_timeout,
-    replay_io_callsite,
     replay_io_kernel_wait,
     replay_io_sample,
     replay_io_syscall,
@@ -449,6 +448,20 @@ class ReplayAdmission:
         headers_started = finished = False
         current_operation = [None]
 
+        def operation_site(operation, *, include_parent_groups=False):
+            output_path = operation.phase in ("output_path_open", "output_root_lookup")
+            callsite, groups = replay_io_sample(operation.thread_id, include_parent_groups=output_path and include_parent_groups)
+            syscall = replay_io_syscall(operation.native_thread_id)
+            kernel_wait = replay_io_kernel_wait(operation.native_thread_id)
+            if groups:
+                callsite += f" parents={','.join(groups)}"
+            if syscall is not None:
+                number, arch = syscall
+                callsite += f" syscall={number} arch={arch}"
+            if kernel_wait:
+                callsite += f" kernel_wait={kernel_wait}"
+            return callsite
+
         async def send_timeout(operation, observed_at, callsite):
             body = b"Archive replay timed out before the response started.\n"
             headers = [
@@ -473,6 +486,8 @@ class ReplayAdmission:
                     callsite,
                     operation.wait_id,
                 )
+            else:
+                logging.getLogger("uvicorn.error").info("Replay preheader timeout outside a measured operation")
 
         def expire():
             nonlocal timeout_response, timeout_at
@@ -486,7 +501,7 @@ class ReplayAdmission:
                 # The prior slow-call log may have been rate limited. Keep the
                 # eventual return matchable even after the client has gone.
                 operation.reported = True
-            callsite = replay_io_callsite(operation.thread_id) if operation is not None else None
+            callsite = operation_site(operation) if operation is not None else None
             if current_operation[0] is not operation:
                 callsite = "operation-finished"
             buffered.discard()
@@ -502,24 +517,19 @@ class ReplayAdmission:
             now = time.perf_counter()
             if operation is not None and now - operation.started_at >= _SLOW_STORAGE_WAIT_SECONDS:
                 if now - self.last_storage_wait_log >= _STORAGE_WAIT_LOG_INTERVAL_SECONDS:
-                    output_path_phase = operation.phase in ("output_path_open", "output_root_lookup")
-                    callsite, groups = replay_io_sample(operation.thread_id, include_parent_groups=output_path_phase)
-                    syscall = replay_io_syscall(operation.native_thread_id) if operation.phase == "source_open" else None
-                    kernel_wait = replay_io_kernel_wait(operation.native_thread_id) if output_path_phase else None
+                    callsite = operation_site(operation, include_parent_groups=True)
                     if current_operation[0] is operation:
                         # Sample before the deadline so the kernel wait can be
                         # matched while it still exists, not after a 504 leaves.
                         operation.reported = True
                         self.last_storage_wait_log = now
-                        if groups:
-                            callsite += f" parents={','.join(groups)}"
-                        if syscall is not None:
-                            number, arch = syscall
-                            callsite += f" syscall={number} arch={arch}"
-                        if kernel_wait:
-                            callsite += f" kernel_wait={kernel_wait}"
+                        log_format = (
+                            "Replay storage wait pending: wait=%s pid=%d tid=%d phase=%s elapsed_ms=%.1f at %s"
+                            if operation.storage
+                            else "Replay preheader work pending: wait=%s pid=%d tid=%d phase=%s elapsed_ms=%.1f at %s"
+                        )
                         logging.getLogger("uvicorn.error").info(
-                            "Replay storage wait pending: wait=%s pid=%d tid=%d phase=%s elapsed_ms=%.1f at %s",
+                            log_format,
                             operation.wait_id,
                             os.getpid(),
                             operation.native_thread_id,

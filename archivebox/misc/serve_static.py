@@ -1042,15 +1042,16 @@ def _rewrite_replay_document_for_request(
     if not document_root:
         return html_text, 0
     try:
-        return rewrite_plugin_replay_document(
-            html_text,
-            snapshot_root=document_root,
-            rel_path=html_rel_path,
-            content_type="text/html",
-            page_url=request.__dict__.get("archivebox_snapshot_url"),
-            replay_url=request.build_absolute_uri(),
-            source_text=source_html,
-        )
+        with measure_replay_io(request, "document_transform", storage=False):
+            return rewrite_plugin_replay_document(
+                html_text,
+                snapshot_root=document_root,
+                rel_path=html_rel_path,
+                content_type="text/html",
+                page_url=request.__dict__.get("archivebox_snapshot_url"),
+                replay_url=request.build_absolute_uri(),
+                source_text=source_html,
+            )
     except (OSError, ValueError, TypeError, RecursionError):
         # Saved plugin artifacts are optional and may be incomplete, malformed,
         # or removed concurrently. Image enrichment must not break file replay.
@@ -1312,6 +1313,16 @@ def _serve_static_response(
     https://github.com/satchamo/django/commit/2ce75c5c4bee2a858c0214d136bfcd351fcde11d
     """
     assert document_root
+
+    def read_source(size: int = -1) -> bytes:
+        source = open_source()
+        if source is None:
+            return b""
+        # A buffered document read can wait for the remote object before
+        # there are any headers, even when opening its inode was fast.
+        with measure_replay_io(request, "source_read"):
+            return source.read(size)
+
     config = request.__dict__.get("archivebox_config")
     if config is None:
         config = get_config(resolve_plugins=False)
@@ -1411,8 +1422,7 @@ def _serve_static_response(
     # Captured favicons retain the conventional .ico filename even when a site
     # returns SVG. Browsers cannot decode SVG served as image/x-icon.
     if display_path.suffix.lower() == ".ico":
-        source = open_source()
-        icon_head = source.read(4096) if source is not None else b""
+        icon_head = read_source(4096)
         if re.search(rb"<svg(?:\s|>)", icon_head):
             content_type = "image/svg+xml"
     # yt-dlp description sidecars have no standard mimetypes mapping; serving
@@ -1517,8 +1527,7 @@ def _serve_static_response(
         try:
             max_preview_size = 10 * 1024 * 1024
             if statobj.st_size <= max_preview_size:
-                source = open_source()
-                decoded = source.read().decode("utf-8", errors="replace") if source is not None else ""
+                decoded = read_source().decode("utf-8", errors="replace")
                 wrapped = _render_text_preview_document(decoded, display_path.name)
                 response = HttpResponse(wrapped, content_type="text/html; charset=utf-8")
                 _set_transformed_response_headers(response, fullpath, statobj, encoding, cache_policy)
@@ -1622,15 +1631,16 @@ def _serve_static_response(
 
     if enrich_document and request.method != "HEAD":
         try:
-            source = open_source()
-            rewritten, count = rewrite_plugin_replay_document(
-                (source.read().decode("utf-8", errors="replace") if source is not None else ""),
-                snapshot_root=document_root,
-                rel_path=rel_path,
-                content_type=content_type,
-                page_url=request.__dict__.get("archivebox_snapshot_url"),
-                replay_url=request.build_absolute_uri(),
-            )
+            source_text = read_source().decode("utf-8", errors="replace")
+            with measure_replay_io(request, "document_transform", storage=False):
+                rewritten, count = rewrite_plugin_replay_document(
+                    source_text,
+                    snapshot_root=document_root,
+                    rel_path=rel_path,
+                    content_type=content_type,
+                    page_url=request.__dict__.get("archivebox_snapshot_url"),
+                    replay_url=request.build_absolute_uri(),
+                )
             if count:
                 response = HttpResponse(rewritten, content_type=content_type)
                 _set_transformed_response_headers(response, fullpath, statobj, encoding, cache_policy)
@@ -1671,8 +1681,7 @@ def _serve_static_response(
                         original_url=getattr(request, "archivebox_snapshot_url", ""),
                         config=config,
                     )
-                source = open_source()
-                raw = source.read() if source is not None else b""
+                raw = read_source()
                 decoded = raw.decode("utf-8", errors="replace")
                 source_html = decoded if content_type.startswith("text/html") else None
                 escaped_count = decoded.count("&lt;") + decoded.count("&gt;")

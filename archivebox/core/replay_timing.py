@@ -47,6 +47,7 @@ class ReplayIOOperation:
     thread_id: int
     native_thread_id: int
     reported: bool = False
+    storage: bool = True
 
     @property
     def wait_id(self):
@@ -54,10 +55,10 @@ class ReplayIOOperation:
 
 
 @contextmanager
-def measure_replay_io(request, operation):
+def measure_replay_io(request, operation, *, storage=True):
     pending = getattr(request, "scope", {}).get(REPLAY_PREHEADER_OPERATION)
     if pending is not None:
-        active = ReplayIOOperation(operation, perf_counter(), threading.get_ident(), threading.get_native_id())
+        active = ReplayIOOperation(operation, perf_counter(), threading.get_ident(), threading.get_native_id(), storage=storage)
         previous, pending[0] = pending[0], active
     try:
         with measure_replay_phase(request, operation):
@@ -66,8 +67,13 @@ def measure_replay_io(request, operation):
         if pending is not None:
             pending[0] = previous
             if active.reported:
+                log_format = (
+                    "Replay storage wait returned: wait=%s phase=%s elapsed_ms=%.1f"
+                    if active.storage
+                    else "Replay preheader work returned: wait=%s phase=%s elapsed_ms=%.1f"
+                )
                 logging.getLogger("uvicorn.error").info(
-                    "Replay storage wait returned: wait=%s phase=%s elapsed_ms=%.1f",
+                    log_format,
                     active.wait_id,
                     active.phase,
                     (perf_counter() - active.started_at) * 1000,
@@ -160,6 +166,9 @@ def replay_io_kernel_wait(native_thread_id):
     if symbol == b"d_alloc_parallel":
         # A parallel dentry wait does not identify the filesystem or lookup owner.
         return "dentry_parallel"
+    if symbol == b"folio_wait_bit_common":
+        # Buffered I/O can sleep waiting for a page; this does not identify the filesystem.
+        return "folio_wait"
     return None
 
 
@@ -228,6 +237,8 @@ def _attach_slow_phases(span, phases, durations, observed_at, timeout_at, final_
                 "output_inode_stat",
                 "validate_output_target",
                 "source_open",
+                "source_read",
+                "document_transform",
                 "prepare_output",
                 "directory_scan",
                 "render",
