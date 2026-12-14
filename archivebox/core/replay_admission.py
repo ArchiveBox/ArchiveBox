@@ -444,9 +444,9 @@ class ReplayAdmission:
                 if now - self.last_storage_wait_log >= _STORAGE_WAIT_LOG_INTERVAL_SECONDS:
                     output_path_phase = operation.phase in ("output_path_open", "output_root_lookup")
                     callsite, groups = replay_io_sample(operation.thread_id, include_parent_groups=output_path_phase)
-                    syscall = replay_io_syscall(operation.native_thread_id) if operation.phase == "source_open" else None
-                    sample_kernel_wait = output_path_phase or operation.phase in ("source_open", "directory_scan")
-                    kernel_wait = replay_io_kernel_wait(operation.native_thread_id) if sample_kernel_wait else None
+                    sample_syscall = operation.phase in ("source_open", "directory_scan")
+                    syscall = replay_io_syscall(operation.native_thread_id) if sample_syscall else None
+                    kernel_wait = replay_io_kernel_wait(operation.native_thread_id) if output_path_phase or sample_syscall else None
                     if current_operation[0] is operation:
                         # Sample before the deadline so the kernel wait can be
                         # matched while it still exists, not after a 504 leaves.
