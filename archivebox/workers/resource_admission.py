@@ -99,6 +99,7 @@ class ProcessTreeMemorySample(NamedTuple):
     pss_bytes: int
     swap_bytes: int
     rss_fallback_bytes: int
+    largest_processes: tuple[tuple[int, int], ...]
 
     @property
     def total_bytes(self) -> int:
@@ -432,6 +433,7 @@ class ResourceAdmission:
         except (psutil.Error, OSError):
             return None
         pss_bytes = swap_bytes = rss_fallback_bytes = 0
+        process_bytes = []
         for child in processes:
             try:
                 if sys.platform.startswith("linux"):
@@ -442,15 +444,21 @@ class ResourceAdmission:
                         # and can falsely serialize captures on an idle host.
                         pss_bytes += memory.pss
                         swap_bytes += memory.swap
+                        process_bytes.append((child.pid, memory.pss + memory.swap))
                         continue
                     except psutil.AccessDenied:
                         # Restricted /proc access still gets conservative
                         # accounting through the available RSS measurement.
                         pass
-                rss_fallback_bytes += child.memory_info().rss
+                rss = child.memory_info().rss
+                rss_fallback_bytes += rss
+                process_bytes.append((child.pid, rss))
             except (psutil.Error, OSError):
                 continue
-        return ProcessTreeMemorySample(time.time_ns(), pss_bytes, swap_bytes, rss_fallback_bytes)
+        # Keep the PIDs from the winning sample: those processes may exit
+        # before the crawl logs its peak. No second /proc read or command args.
+        largest = tuple(sorted(process_bytes, key=lambda proc: proc[1], reverse=True)[:8])
+        return ProcessTreeMemorySample(time.time_ns(), pss_bytes, swap_bytes, rss_fallback_bytes, largest)
 
     def observe_stalls(self, source: str, total: int, avg10: float, sampled_at: float, threshold: float) -> bool:
         previous = self._stalls.get(source)

@@ -797,7 +797,7 @@ class CrawlRunner:
                 "Snapshot admission: concurrency limit=%s, observed memory cost=%s bytes"
                 " cost_source=%s previous_cost_bytes=%s baseline_bytes=%s"
                 " sample_finished_unix_ns=%s sample_tracked_count=%s sample_growth_bytes=%s sample_previous_cost_bytes=%s"
-                " sample_pss_bytes=%s sample_swap_bytes=%s sample_rss_fallback_bytes=%s",
+                " sample_pss_bytes=%s sample_swap_bytes=%s sample_rss_fallback_bytes=%s sample_largest_processes=%s",
                 self.max_concurrent_snapshots,
                 self._observed_snapshot_cost,
                 source,
@@ -810,6 +810,7 @@ class CrawlRunner:
                 sample.pss_bytes if sample is not None else None,
                 sample.swap_bytes if sample is not None else None,
                 sample.rss_fallback_bytes if sample is not None else None,
+                ",".join(f"{pid}:{size}" for pid, size in sample.largest_processes) if sample is not None else "-",
             )
         self._warmup_snapshot_id = None
 

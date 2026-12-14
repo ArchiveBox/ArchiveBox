@@ -44,6 +44,7 @@ def test_parallel_capture_growth_is_not_reused_as_one_snapshot_cost(tmp_path, he
     snapshot_ids = [str(snapshot.id) for snapshot in snapshots]
     runner = CrawlRunner(crawl, selected_plugins=["parse_txt_urls"], show_progress=False)
     children = {}
+    allocation_pids = {}
     measurements = []
     size = 96 * 1024 * 1024
     overlap_started = asyncio.Event()
@@ -60,7 +61,7 @@ def test_parallel_capture_growth_is_not_reused_as_one_snapshot_cost(tmp_path, he
                 "run",
                 "python",
                 "-c",
-                "import sys; data=bytearray(int(sys.argv[1])); print(len(data), flush=True); sys.stdin.read()",
+                "import os, sys; data=bytearray(int(sys.argv[1])); print(os.getpid(), len(data), flush=True); sys.stdin.read()",
                 str(allocation_size),
             ],
             stdin=subprocess.PIPE,
@@ -69,7 +70,9 @@ def test_parallel_capture_growth_is_not_reused_as_one_snapshot_cost(tmp_path, he
         )
         children[event.snapshot_id] = child
         assert child.stdout is not None
-        assert child.stdout.readline().strip() == str(allocation_size)
+        allocation_pid, allocated = map(int, child.stdout.readline().split())
+        assert allocated == allocation_size
+        allocation_pids[index] = allocation_pid
         await runner._observe_snapshot_memory()
         measurements.append(
             {"index": index, "active_allocations": len(children), "previous_cost": previous_cost, "cost": runner._observed_snapshot_cost},
@@ -162,6 +165,10 @@ def test_parallel_capture_growth_is_not_reused_as_one_snapshot_cost(tmp_path, he
     total_bytes = sum(int(fields[f"sample_{field}_bytes"]) for field in ("pss", "swap", "rss_fallback"))
     growth = total_bytes - int(fields["baseline_bytes"])
     assert growth == int(fields["sample_growth_bytes"]) == runner._observed_snapshot_cost
+    largest = dict(tuple(map(int, entry.split(":"))) for entry in fields["sample_largest_processes"].split(","))
+    assert 1 <= len(largest) <= 8
+    assert largest[allocation_pids[3]] >= size * 4
+    assert sum(largest.values()) <= total_bytes
 
     # A subsequent automatic crawl reuses the real allocation measurement.
     learned = resource_admission.observed_snapshot_cost
