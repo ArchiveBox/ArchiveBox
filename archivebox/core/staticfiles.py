@@ -83,7 +83,22 @@ class StaticAssetCache:
         # Conditional and range requests, uploads, and custom URL mounts must
         # keep ordinary admission. Do not do filesystem work for those paths.
         path = scope["path"]
-        if scope.get("root_path") or not StaticAssetCache._cacheable_request(scope):
+        if scope.get("root_path"):
+            return None
+        # A plugin may opt in one exact encoding/query. Preserve the request's
+        # validators for Django, but use the same bodyless admission probe.
+        if path.endswith(".js"):
+            from archivebox.core.installed_replay_assets import candidate_replay_asset
+
+            if candidate_replay_asset(scope):
+                probe = {
+                    **scope,
+                    "query_string": b"",
+                    "headers": [header for header in scope.get("headers", ()) if header[0] != b"if-none-match"],
+                }
+                if StaticAssetCache._cacheable_request(probe):
+                    return "installed-replay", None
+        if not StaticAssetCache._cacheable_request(scope):
             return None
         if path.startswith("/static/plugin-icons/") and path.endswith(".svg"):
             return None, None
@@ -99,6 +114,10 @@ class StaticAssetCache:
     @staticmethod
     @sync_to_async(thread_sensitive=False)
     def installed_asset_scope(scope, version, name):
+        if version == "installed-replay" and name is None:
+            from archivebox.core.installed_replay_assets import qualify_replay_asset
+
+            return qualify_replay_asset(scope, MAX_CACHED_ASSET_BYTES)
         from archivebox.misc.serve_static import serve_static
         from archivebox.plugins.discovery import get_plugin_catalog, get_plugin_icon_asset, get_replay_document_hooks
 

@@ -16,6 +16,7 @@ from django.conf import settings
 
 from archivebox.config.django import setup_django
 from archivebox.core.health import HealthCheckView, is_liveness_request
+from archivebox.core.installed_replay_assets import REQUEST_CONFIG_MACHINE
 from archivebox.core.replay_admission import DEFER_BUFFERED_RESPONSE, MAX_DEFERRED_RESPONSE_BYTES, ReplayAdmission
 from archivebox.core.replay_timing import ReplayPhaseObserver
 from archivebox.workers.request_activity import RequestActivityObserver, bind_request_activity
@@ -74,6 +75,8 @@ class ArchiveBoxASGIHandler(ASGIHandler):
             scope = {**scope, "headers": [*scope.get("headers", []), (b"content-length", str(length).encode("ascii"))]}
         request, error = super().create_request(scope, body_file)
         if request is not None:
+            if REQUEST_CONFIG_MACHINE in scope:
+                request._archivebox_config_machine = scope[REQUEST_CONFIG_MACHINE]
             bind_request_activity(request)
         return request, error
 

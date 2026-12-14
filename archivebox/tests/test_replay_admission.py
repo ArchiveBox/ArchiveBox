@@ -1453,3 +1453,80 @@ def test_replay_kernel_wait_omits_running_or_exited_thread():
     assert len(native_ids) == 1
     assert replay_io_kernel_wait(native_ids[0]) is None
     assert replay_io_kernel_wait(get_native_id()) is None
+
+
+def test_installed_replay_asset_does_not_take_an_ordinary_slot_or_skip_snapshot_auth(snapshot, initialized_archive, tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from django.test import override_settings
+
+    from archivebox.core import installed_replay_assets
+    from archivebox.core.asgi import ArchiveBoxASGIHandler
+
+    scope = replay_scope(snapshot)
+    library = tmp_path / "library"
+    binary = library / "cache/prepared.js.gz"
+    binary.parent.mkdir(parents=True)
+    wire = gzip.compress(b"const ownedReplayAsset = true;", mtime=0)
+    binary.write_bytes(wire)
+    response_headers = {
+        "Content-Type": "application/javascript",
+        "Content-Encoding": "gzip",
+        "Vary": "Accept-Encoding",
+        "Cache-Control": "public, no-cache",
+        "ETag": '"prepared-gzip"',
+        "Service-Worker-Allowed": "/",
+    }
+    provider = SimpleNamespace(
+        INSTALLED_REPLAY_ASSET_ROUTES=(("replay/prepared.js", b"serveIndex=1"),),
+        installed_replay_asset=lambda config, path: (binary, response_headers) if path == "replay/prepared.js" else None,
+    )
+    monkeypatch.setattr(installed_replay_assets, "get_installed_replay_asset_provider", lambda: provider)
+    path = "/replay/prepared.js"
+    request = {
+        **scope,
+        "path": path,
+        "raw_path": path.encode(),
+        "query_string": b"serveIndex=1",
+        "headers": [*scope["headers"], (b"accept-encoding", b"gzip")],
+    }
+
+    async def check_visibility(expected):
+        app = ReplayAdmission(ArchiveBoxASGIHandler(), max_active=2)
+        busy = ApplicationCommunicator(app, scope)
+        assert not busy.future.done()
+        await asyncio.sleep(0)
+        try:
+            assert app.active == 1
+            result = await exchange(app, request)
+            assert result[0]["status"] == expected
+            assert app.active == 1 and app.active_static == app.waiting_static == 0
+            if expected == 302:
+                assert b"service-worker-allowed" not in {name.lower() for name, _ in result[0]["headers"]}
+                return
+
+            assert b"".join(message.get("body", b"") for message in result) == wire
+            conditional = {**request, "headers": [*request["headers"], (b"if-none-match", b'"prepared-gzip"')]}
+            checked = await exchange(app, conditional)
+            assert checked[0]["status"] == 304
+            headers = {name.lower(): value for name, value in checked[0]["headers"]}
+            assert headers[b"service-worker-allowed"] == b"/" and b"accept-encoding" in headers[b"vary"].lower()
+            head = await exchange(app, {**request, "method": "HEAD"})
+            assert head[0]["status"] == 200 and not b"".join(message.get("body", b"") for message in head)
+            for unchanged in (
+                scope,
+                {**request, "query_string": b"serveIndex=0"},
+                {**request, "headers": [*scope["headers"], (b"accept-encoding", b"gzip;q=0")]},
+                {**request, "headers": [*request["headers"], (b"range", b"bytes=0-5")]},
+            ):
+                assert (await exchange(app, unchanged))[0]["status"] == 429
+            assert not app.application.responses
+        finally:
+            await busy.send_input({"type": "http.disconnect"})
+            await busy.wait(timeout=5)
+
+    with override_settings(CONFIG=settings.CONFIG.model_copy(update={"ABXPKG_LIB_DIR": library})):
+        asyncio.run(check_visibility(200))
+        snapshot.config = {**snapshot.config, "PERMISSIONS": "private"}
+        snapshot.save(update_fields=["config"])
+        asyncio.run(check_visibility(302))

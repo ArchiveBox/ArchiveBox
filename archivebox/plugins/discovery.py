@@ -528,6 +528,29 @@ def serve_plugin_replay_asset(path: str, config, response_class, *, provider: st
 
 
 @lru_cache(maxsize=1)
+def get_installed_replay_asset_provider():
+    # Only the first ordinary replay asset handler can make this promise
+    # without running another provider's view during admission.
+    for module in get_plugin_presentation_modules():
+        if callable(getattr(module, "serve_replay_asset_response", None)):
+            return module if callable(getattr(module, "installed_replay_asset", None)) else None
+    return None
+
+
+def prepare_installed_replay_assets(plugins, config):
+    from django.http import HttpResponse
+
+    from archivebox.core.staticfiles import MAX_CACHED_ASSET_BYTES
+
+    for name, plugin in plugins.items():
+        if not plugin.manifest.get("replay_assets"):
+            continue
+        module = get_plugin_presentation_module(name)
+        if prepare := getattr(module, "prepare_installed_replay_assets", None):
+            prepare(config, HttpResponse, max_asset_bytes=MAX_CACHED_ASSET_BYTES)
+
+
+@lru_cache(maxsize=1)
 def get_replay_document_providers():
     """Load declared document transforms without importing them during catalog discovery."""
     providers = []

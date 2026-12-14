@@ -1308,7 +1308,16 @@ def _build_snapshot_replay_response(request: HttpRequest, snapshot: Snapshot, pa
         raise Http404
 
     if rel_path.startswith("replay/") or rel_path == "replay":
-        response = serve_plugin_replay_asset(rel_path, request_config, HttpResponse)
+        from archivebox.core.installed_replay_assets import INSTALLED_REPLAY_ASSET, represents_installed_replay_asset
+
+        installed = getattr(request, "scope", {}).get(INSTALLED_REPLAY_ASSET)
+        if installed is not None and installed.name != rel_path:
+            raise Http404
+        response = (
+            installed.metadata_response() if installed is not None else serve_plugin_replay_asset(rel_path, request_config, HttpResponse)
+        )
+        if response is not None and represents_installed_replay_asset(request):
+            patch_vary_headers(response, ("Accept-Encoding",))
         if response is not None:
             if response.get("Content-Type", "").startswith("text/html"):
                 from archivebox.plugins.discovery import add_replay_document_metadata
@@ -1324,8 +1333,9 @@ def _build_snapshot_replay_response(request: HttpRequest, snapshot: Snapshot, pa
                     for name, value in response.items():
                         if name.lower() not in {"content-type", "content-length"}:
                             conditional[name] = value
-                return conditional
-            return response
+                if conditional is not response:
+                    return conditional
+            return installed.stream_response(response) if installed is not None and request.method == "GET" else response
 
     if rel_path == "progress.json":
         # Host routing forwards every snap-* path to SnapshotHostView, so we forward

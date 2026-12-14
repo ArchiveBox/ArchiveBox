@@ -2372,7 +2372,7 @@ async def _run_install(plugin_names: list[str] | None = None) -> None:
 
     from archivebox.config.common import get_config
     from archivebox.machine.models import Machine
-    from archivebox.plugins.discovery import get_enabled_plugins
+    from archivebox.plugins.discovery import get_enabled_plugins, prepare_installed_replay_assets
 
     catalog = get_plugin_catalog()
     config = get_config(include_machine=False)
@@ -2483,6 +2483,7 @@ async def _run_install(plugin_names: list[str] | None = None) -> None:
                     await install_event.now(timeout=install_timeout)
                     await install_event.wait(timeout=install_timeout)
                     await install_event.event_results_list()
+                    await asyncio.to_thread(prepare_installed_replay_assets, selected_plugins, install_config)
                 finally:
                     try:
                         await bus.wait_until_idle()
