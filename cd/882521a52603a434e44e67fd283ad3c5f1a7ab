@@ -1,0 +1,16 @@
+archivebox/core/staticfiles.py
+  h_923c208e183a7b 18,40-43,45,137-143,161,164-166,169-170,175-176
+archivebox/tests/test_replay_admission.py
+  h_923c208e183a7b 441-456,460,497-517,526-527
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "cd882521a52603a434e44e67fd283ad3c5f1a7ab",
+  "prompts": {},
+  "humans": {
+    "h_923c208e183a7b": {
+      "author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
