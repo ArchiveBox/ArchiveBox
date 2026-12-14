@@ -75,18 +75,25 @@ def domains_with_nested_suffixes():
 
 
 def group_host(host):
-    try:
-        normalized = host.rstrip(".").encode("idna").decode("ascii").lower()
-    except UnicodeError:
-        normalized = host.rstrip(".").lower()
+    # Stored keys already use ASCII hostnames. Avoid IDNA conversion and
+    # exception-driven IPv4/IPv6 parsing for every ordinary sidebar host.
+    normalized = host.rstrip(".")
+    if not normalized.isascii():
+        try:
+            normalized = normalized.encode("idna").decode("ascii")
+        except UnicodeError:
+            pass
+    normalized = normalized.lower()
     registered = domain_suffixes()(normalized).top_domain_under_public_suffix
-    domain = registered or normalized
-    try:
-        ip_address(domain)
-        scope = f"[{domain}]" if ":" in domain else domain
-    except ValueError:
-        scope = f"*.{domain}" if registered else domain
-    return domain, scope
+    if registered:
+        return registered, f"*.{registered}"
+    if ":" in normalized:
+        try:
+            ip_address(normalized)
+            return normalized, f"[{normalized}]"
+        except ValueError:
+            pass
+    return normalized, normalized
 
 
 def domain_authority_from_key(key: str) -> str:
