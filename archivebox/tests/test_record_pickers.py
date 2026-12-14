@@ -123,7 +123,12 @@ def test_folder_picker_on_admin_forms_and_add(live_server, browser_runtime, admi
         ):
             assert page.goto(admin + path).ok
             select = page.locator(selector)
-            select.click()
+            if path == "/add/":
+                with page.expect_response(lambda response: "/folders/autocomplete/?q=&destination=true" in response.url) as response:
+                    select.press("ArrowDown")
+                assert response.value.ok
+            else:
+                select.click()
             picker = select.locator("..")
             search = picker.get_by_role("searchbox", name="Find a folder")
             expect(search).to_be_focused()

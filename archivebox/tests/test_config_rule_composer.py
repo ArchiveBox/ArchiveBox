@@ -141,6 +141,13 @@ def test_add_rule_composer_and_concurrency_save_existing_values(initialized_arch
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch(executable_path=str(browser_runtime["chrome_binary"]), args=browser_runtime["chrome_args"])
             page = browser.new_page(viewport={"width": 1440, "height": 1100})
+            folder_requests = []
+
+            def record_folder_lookup(request):
+                if "/folders/autocomplete/" in request.url:
+                    folder_requests.append(request.url)
+
+            page.on("request", record_folder_lookup)
             base = f"http://admin.archivebox.localhost:{port}"
             page.goto(base + "/admin/login/")
             page.get_by_label("Username:", exact=True).fill("apitestadmin")
@@ -189,6 +196,8 @@ def test_add_rule_composer_and_concurrency_save_existing_values(initialized_arch
                 artifacts.mkdir(parents=True, exist_ok=True)
                 page.get_by_role("heading", name="Create a new Crawl", exact=True).click()
                 page.screenshot(path=str(artifacts / "add.png"), full_page=True)
+            # Opening Add and editing its rules never opens the folder picker.
+            assert not folder_requests, folder_requests
             page.locator(".advanced-section > summary").click()
             page.locator('[name="start_paused"]').check()
             page.locator('#add-form button[type="submit"]').click()
