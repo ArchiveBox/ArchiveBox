@@ -417,6 +417,58 @@ def test_cached_public_assets_remain_available_during_slow_replay(snapshot):
     asyncio.run(run())
 
 
+def test_cold_installed_assets_leave_the_ordinary_slot_free_at_the_ram_reserve(snapshot, admin_client):
+    admin_base = get_admin_base_url()
+    session_cookie = admin_client.cookies[settings.SESSION_COOKIE_NAME].value
+    scope = replay_scope(snapshot)
+    css_path = static("setup_wizard.css")
+    js_path = static("setup_wizard.js")
+    css = {**scope, "path": css_path, "raw_path": css_path.encode(), "query_string": b""}
+    script = {**css, "path": js_path, "raw_path": js_path.encode()}
+
+    async def run():
+        app = ReplayAdmission(ASGIHandler(), max_active=2)
+        resources = ResourceAdmission()
+        resources.http_limit(1, 0)
+        app.resource_sample = {**resources.http_sample, "memory_headroom_bytes": 0, "pressure_percent": {}}
+        send_started, finish_sending = asyncio.Event(), asyncio.Event()
+        incoming, outgoing = asyncio.Queue(), asyncio.Queue()
+
+        async def send(message):
+            if message["type"] == "http.response.start":
+                send_started.set()
+                await finish_sending.wait()
+            await outgoing.put(message)
+
+        await incoming.put({"type": "http.request", "body": b"", "more_body": False})
+        # Hold a real stylesheet response open to reproduce the request
+        # overlap that used to starve both the ordinary page and its assets.
+        delivering_stylesheet = asyncio.create_task(app(css, incoming.get, send))
+        try:
+            await asyncio.wait_for(send_started.wait(), 5)
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app),
+                base_url=admin_base,
+                cookies={settings.SESSION_COOKIE_NAME: session_cookie},
+            ) as admin:
+                personas = await admin.get("/admin/personas/persona/")
+                assert personas.status_code == 200
+                assert "personas/persona/add/" in personas.text.lower()
+                assert app.active == 0 and app.active_static == 1
+                js = await exchange(app, script)
+                assert js[0]["status"] == 200
+                assert b"archivebox-setup-wizard" in b"".join(response.get("body", b"") for response in js)
+        finally:
+            finish_sending.set()
+            await asyncio.wait_for(delivering_stylesheet, 5)
+
+        assert (await outgoing.get())["status"] == 200
+        assert app.active == app.active_static == app.waiting_static == 0
+        assert not app.application.responses
+
+    asyncio.run(run())
+
+
 @pytest.mark.parametrize("ending", ["disconnect", "cancel", "complete"])
 def test_replay_overload_rejects_at_capacity_and_releases_slots(snapshot, ending):
     scope = replay_scope(snapshot)

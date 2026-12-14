@@ -326,14 +326,10 @@ class ReplayAdmission:
 <p>Please try again shortly.</p><h2>This web worker</h2><table>{table}</table></main></html>"""
         return body.encode(), b"text/html; charset=utf-8"
 
-    def _cold_static_headroom(self):
-        from archivebox.core.staticfiles import MAX_CACHED_ASSET_BYTES
+    def _cold_static_io_available(self):
         from archivebox.workers.resource_admission import IO_FULL_STALL_PERCENT
 
-        return not self.resource_sample or (
-            self.resource_sample["memory_headroom_bytes"] >= 2 * MAX_CACHED_ASSET_BYTES
-            and self.resource_sample["pressure_percent"].get("io", 0) < IO_FULL_STALL_PERCENT
-        )
+        return not self.resource_sample or self.resource_sample["pressure_percent"].get("io", 0) < IO_FULL_STALL_PERCENT
 
     async def _claim_cold_static_slot(self, receive):
         first = await receive()
@@ -376,6 +372,60 @@ class ReplayAdmission:
         self.static_slots.release()
         if qualification is not None and not qualification.cancelled():
             qualification.exception()
+
+    async def _serve_installed_asset(self, scope, asset, receive, send):
+        from archivebox.core.staticfiles import MAX_CACHED_ASSET_BYTES, SKIP_ASSET_CACHE
+
+        # Qualification can reject an override or an unexpected request body.
+        # Only that bounded probe reads the first two frames; ordinary admission
+        # must still see the original request if it is not an installed asset.
+        inputs = deque()
+
+        async def take_input():
+            message = await receive()
+            inputs.append(message)
+            return message
+
+        async def ordinary_receive():
+            return inputs.popleft() if inputs else await receive()
+
+        self.waiting_static += 1
+        try:
+            claim = await self._claim_cold_static_slot(take_input)
+        finally:
+            self.waiting_static -= 1
+        if claim is None:
+            return True, None
+        asset_receive, pending = claim
+        if asset_receive is None:
+            return False, ordinary_receive
+
+        self.active_static += 1
+        qualification = None
+        try:
+            # Requests can queue behind another asset while I/O pressure grows.
+            if not self._cold_static_io_available():
+                return False, ordinary_receive
+            qualification = asyncio.create_task(self.application.installed_asset_scope(scope, *asset))
+            asset_scope = await asyncio.shield(qualification)
+            if pending.done():
+                return (True, None) if pending.result()["type"] == "http.disconnect" else (False, ordinary_receive)
+            if asset_scope is None:
+                return False, ordinary_receive
+            # The ordinary RAM reserve is not a requirement to read at most two
+            # small installed assets. Don't retain new cache bodies inside it.
+            if self.resource_sample and self.resource_sample["memory_headroom_bytes"] < 2 * MAX_CACHED_ASSET_BYTES:
+                asset_scope = {**asset_scope, SKIP_ASSET_CACHE: True}
+            await self.application(asset_scope, asset_receive, send)
+            return True, None
+        finally:
+            # A cancelled ASGI task cannot stop a finder already in a syscall.
+            if qualification is not None and not qualification.done():
+                qualification.add_done_callback(self._release_cold_static_slot)
+            else:
+                self._release_cold_static_slot()
+            pending.cancel()
+            await asyncio.gather(pending, return_exceptions=True)
 
     def _ordinary_limit(self):
         return max(1, self.max_active - 1) if self.max_active is not None else None
@@ -530,6 +580,14 @@ class ReplayAdmission:
         # work. Slow archive reads must not prevent the UI loading its CSS/JS.
         if await self.application.send_cached(scope, send):
             return
+        # Handle bounded installed assets before they can take the last
+        # ordinary slot from a page or its useful action on a cold worker.
+        if self.max_active is not None and self.waiting_static < 6 and self._cold_static_io_available():
+            if asset := self.application.cold_asset_path(scope):
+                handled, receive = await self._serve_installed_asset(scope, asset, receive, send)
+                if handled:
+                    return
+
         # Leave one slot for saving without relaxing the ordinary HTTP limit.
         # At the one-slot floor both classes still need to make progress.
         ordinary_limit = self._ordinary_limit()
@@ -565,40 +623,6 @@ class ReplayAdmission:
             finally:
                 self.active -= 1
                 self.save_active = False
-
-        # Keep at most one normal HTTP/1 browser fan-out waiting without
-        # letting it consume ordinary request threads or the save slot.
-        if self.waiting_static < 6 and self._cold_static_headroom():
-            if asset := self.application.cold_asset_path(scope):
-                self.waiting_static += 1
-                try:
-                    claim = await self._claim_cold_static_slot(receive)
-                finally:
-                    self.waiting_static -= 1
-                if claim is None:
-                    return
-                asset_receive, pending = claim
-                if asset_receive is not None:
-                    self.active_static += 1
-                    qualification = None
-                    try:
-                        if self._cold_static_headroom():
-                            qualification = asyncio.create_task(self.application.installed_asset_scope(scope, *asset))
-                            asset_scope = await asyncio.shield(qualification)
-                            if not pending.done():
-                                if asset_scope is not None:
-                                    return await self.application(asset_scope, asset_receive, send)
-                            elif pending.result()["type"] == "http.disconnect":
-                                return
-                    finally:
-                        # Cancellation cannot stop a finder that is already
-                        # inside a filesystem call. Keep its slot until it exits.
-                        if qualification is not None and not qualification.done():
-                            qualification.add_done_callback(self._release_cold_static_slot)
-                        else:
-                            self._release_cold_static_slot()
-                        pending.cancel()
-                        await asyncio.gather(pending, return_exceptions=True)
 
         bucket[2] += 1
         body, content_type = self._rejection_body(scope, reason)

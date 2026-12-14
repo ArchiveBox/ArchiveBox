@@ -33,6 +33,7 @@ _UI_ASSET_MIMES = {
 }
 _INSTALLED_PACKAGE_ROOT = Path(get_path("purelib")).resolve()
 _VALIDATED_STATIC_SOURCE = "archivebox.static_asset_source"
+SKIP_ASSET_CACHE = "archivebox.skip_static_asset_cache"
 
 
 def _small_installed_file(source):
@@ -154,7 +155,7 @@ class StaticAssetCache:
 
     async def __call__(self, scope, receive, send):
         key = self.key(scope)
-        if key is None or scope["method"] != "GET":
+        if key is None or scope["method"] != "GET" or scope.get(SKIP_ASSET_CACHE):
             return await self.application(scope, receive, send)
         headers = None
         chunks = []
