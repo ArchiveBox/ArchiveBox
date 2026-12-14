@@ -2,7 +2,7 @@
 
 import re
 import time
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 
 from archivebox.plugins.discovery import get_plugin_apps, get_plugin_name
 
@@ -75,7 +75,7 @@ def plugin_service_workers(config, *, context, supervisor=None, plugin_names=Non
     return workers
 
 
-def ensure_plugin_services(config, *, plugin_names=None, reason=""):
+def ensure_plugin_services(config, *, plugin_names=None, reason="", keep_running: Callable[[], bool] | None = None):
     from archivebox.workers.supervisord_util import (
         get_existing_supervisord_process,
         get_or_create_supervisord_process,
@@ -85,18 +85,28 @@ def ensure_plugin_services(config, *, plugin_names=None, reason=""):
 
     workers = []
     for service in get_plugin_services(config, context="command", plugin_names=plugin_names).values():
+        if keep_running is not None and not keep_running():
+            return workers
         ready = service.get("ready")
         if ready and ready():
             workers.append({"name": service["name"], "statename": "RUNNING"})
             continue
         worker_spec = prepare_service_worker(service)
+        if keep_running is not None and not keep_running():
+            return workers
         supervisor = get_existing_supervisord_process() or get_or_create_supervisord_process(daemonize=False)
+        if keep_running is not None and not keep_running():
+            return workers
         worker = get_worker(supervisor, service["name"])
         if not (isinstance(worker, dict) and worker.get("statename") in {"STARTING", "RUNNING"}):
             worker = start_worker(supervisor, worker_spec)
         if ready:
             deadline = time.monotonic() + 30.0
             while time.monotonic() < deadline:
+                # A new runtime owner must be able to take over even while a
+                # plugin is still starting, not only after its readiness deadline.
+                if keep_running is not None and not keep_running():
+                    return workers
                 if ready():
                     break
                 worker = get_worker(supervisor, service["name"])

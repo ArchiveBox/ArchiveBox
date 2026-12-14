@@ -17,6 +17,7 @@ from __future__ import annotations
 import time
 import sys
 from collections.abc import Callable
+from contextlib import contextmanager
 from pathlib import Path
 
 from django.db import IntegrityError
@@ -29,11 +30,17 @@ RUNNER_WAITING_WORKER_TYPE = "runner_waiting"
 RUNNER_GATE_WORKER_TYPES = (RUNNER_ACTIVE_WORKER_TYPE, RUNNER_WAITING_WORKER_TYPE, "")
 
 
-def current_command(process_type: str, *, data_dir: str | Path, url: str | None = None):
+def current_command(process_type: str, *, data_dir: str | Path, url: str | None = None, worker_type: str | None = None):
     from archivebox.machine.models import Process
 
     proc = Process.current()
-    proc.mark_running(process_type=process_type, pwd=str(data_dir), url=url, timeout=CONSTANTS.MAX_HOOK_RUNTIME_SECONDS)
+    proc.mark_running(
+        process_type=process_type,
+        pwd=str(data_dir),
+        url=url,
+        timeout=CONSTANTS.MAX_HOOK_RUNTIME_SECONDS,
+        **({"worker_type": worker_type} if worker_type is not None else {}),
+    )
     return proc
 
 
@@ -108,6 +115,48 @@ def foreground_runner_owner(*, data_dir: str | Path, exclude_id=None):
 def command_owns_foreground_runner(command, *, data_dir: str | Path) -> bool:
     owner = foreground_runner_owner(data_dir=data_dir)
     return bool(owner and owner.id == command.id)
+
+
+RUNTIME_STACK_STARTING = "start_server_workers"
+FOREGROUND_EXTRACTION = "extract"
+
+
+def runtime_stack_starting(*, data_dir: str | Path) -> bool:
+    owner = runtime_stack_owner(data_dir=data_dir)
+    return bool(owner and owner.worker_type == RUNTIME_STACK_STARTING)
+
+
+@contextmanager
+def foreground_extraction(command):
+    # Publish before checking leadership: takeover must see work already admitted,
+    # and an extraction starting after takeover must not use the old services.
+    previous_worker_type = command.worker_type
+    command.worker_type = FOREGROUND_EXTRACTION
+    command.save(update_fields=["worker_type"])
+    try:
+        yield
+    finally:
+        command.worker_type = previous_worker_type
+        command.save(update_fields=["worker_type"])
+
+
+def wait_for_foreground_extraction(*, data_dir: str | Path, timeout: float) -> None:
+    from archivebox.core.shutdown_util import raise_if_shutdown_requested
+    from archivebox.machine.models import Machine, Process
+
+    active = Process.objects.filter(
+        machine=Machine.current(),
+        process_type=Process.TypeChoices.UPDATE,
+        status=Process.StatusChoices.RUNNING,
+        worker_type=FOREGROUND_EXTRACTION,
+        pwd=str(data_dir),
+    ).defer("stdout", "stderr")
+    deadline = time.monotonic() + timeout
+    while any(process.is_running for process in active.iterator()):
+        raise_if_shutdown_requested()
+        if time.monotonic() >= deadline:
+            raise RuntimeError("Foreground extraction did not release plugin services before server takeover")
+        time.sleep(0.05)
 
 
 def live_runner_processes(*, data_dir: str | Path):
@@ -262,6 +311,7 @@ def standby_until_foreground_runner_needed(
     data_dir: str | Path,
     interval: float = 2.0,
     work_is_complete: Callable[[], bool] | None = None,
+    ready: Callable[[], bool] | None = None,
 ) -> dict[str, object]:
     from archivebox.workers.supervisord_util import reap_foreground_supervisord_process
 
@@ -270,7 +320,7 @@ def standby_until_foreground_runner_needed(
     while True:
         if work_is_complete is not None and work_is_complete():
             return {"resumed": announced, "previous_owner_pid": previous_owner_pid, "work_completed": True}
-        if command_owns_foreground_runner(command, data_dir=data_dir):
+        if command_owns_foreground_runner(command, data_dir=data_dir) and (ready is None or ready()):
             break
         reap_foreground_supervisord_process()
         if not announced:

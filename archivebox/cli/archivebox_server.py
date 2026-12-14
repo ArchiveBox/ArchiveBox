@@ -383,13 +383,20 @@ def server(
     )
     from archivebox.machine.models import Process
     from archivebox.core.takeover_util import (
+        RUNTIME_STACK_STARTING,
         command_owns_runtime_stack,
         current_command,
         foreground_runner_owner,
         runtime_stack_owner,
         standby_until_runtime_stack_needed,
+        wait_for_foreground_extraction,
     )
-    from archivebox.core.shutdown_util import foreground_parent_watchdog, foreground_shutdown_phase, foreground_shutdown_signals
+    from archivebox.core.shutdown_util import (
+        configured_stopwaitsecs,
+        foreground_parent_watchdog,
+        foreground_shutdown_phase,
+        foreground_shutdown_signals,
+    )
 
     if run_in_debug:
         print("[green][+] Starting ArchiveBox webserver in DEBUG mode...[/green]")
@@ -408,7 +415,12 @@ def server(
     print()
 
     _print_server_startup_warnings(runtime_config, host, port)
-    command = current_command(Process.TypeChoices.SERVER, data_dir=CONSTANTS.DATA_DIR, url=bind_url)
+    command = current_command(Process.TypeChoices.SERVER, data_dir=CONSTANTS.DATA_DIR, url=bind_url, worker_type=RUNTIME_STACK_STARTING)
+
+    def workers_started() -> None:
+        command.worker_type = ""
+        command.save(update_fields=["worker_type"])
+
     from archivebox.config.common import normalize_runtime_config
     from archivebox.plugins.discovery import current_process_attributes, plugin_operation
 
@@ -429,6 +441,9 @@ def server(
         ):
             while True:
                 standby_result = standby_until_runtime_stack_needed(command, data_dir=CONSTANTS.DATA_DIR)
+                if command.worker_type != RUNTIME_STACK_STARTING:
+                    command.worker_type = RUNTIME_STACK_STARTING
+                    command.save(update_fields=["worker_type"])
                 older_owner = runtime_stack_owner(data_dir=CONSTANTS.DATA_DIR, exclude_id=command.id) or foreground_runner_owner(
                     data_dir=CONSTANTS.DATA_DIR,
                     exclude_id=command.id,
@@ -439,6 +454,9 @@ def server(
                         "[yellow][*] Taking over "
                         f"{format_runtime_components(takeover_components)} from older existing archivebox process (pid={older_owner.pid}).[/yellow]",
                     )
+                wait_for_foreground_extraction(data_dir=CONSTANTS.DATA_DIR, timeout=configured_stopwaitsecs(()))
+                if not still_owns_runtime_stack():
+                    continue
                 stop_existing_supervisord_process()
                 if is_port_in_use(host, int(port)):
                     print(f"[red][X] Error: Port {port} is already in use[/red]")
@@ -454,6 +472,7 @@ def server(
                     nothreading=nothreading,
                     keep_running=still_owns_runtime_stack,
                     should_stop_supervisord=still_owns_runtime_stack,
+                    on_started=workers_started,
                     resumed_from_pid=standby_result.get("previous_owner_pid") if standby_result.get("resumed") else None,
                 )
                 if result == "interrupted":

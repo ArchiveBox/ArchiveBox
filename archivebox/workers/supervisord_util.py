@@ -1672,6 +1672,7 @@ def start_server_workers(
     keep_running=None,
     should_stop_supervisord=None,
     resumed_from_pid=None,
+    on_started: Callable[[], None] | None = None,
 ):
     from archivebox.config.common import get_config
 
@@ -1708,6 +1709,8 @@ def start_server_workers(
                 logger.info(f"[*] Starting {component_list} in this process (pid={os.getpid()})...")
 
             sync_supervisord_workers(supervisor, workers, prune=True)
+            if on_started is not None:
+                on_started()
 
             if daemonize:
                 return None

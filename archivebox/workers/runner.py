@@ -274,6 +274,7 @@ class CrawlRunner:
         wait_for_resources: bool = True,
         claimed_snapshot: tuple[str, str, datetime] | None = None,
         on_admission: Callable[[], None] | None = None,
+        keep_running: Callable[[], bool] | None = None,
     ):
         from archivebox.services.binary_service import ArchiveBoxBinaryService
         from archivebox.services.archive_result_service import ArchiveResultService
@@ -311,6 +312,7 @@ class CrawlRunner:
         self.wait_for_resources = wait_for_resources
         self._requeue_on_pressure = not wait_for_resources or schedule_all_crawls
         self.on_admission = on_admission
+        self.keep_running = keep_running
         self.claimed_snapshot = claimed_snapshot
         self._scheduler_yielded = False
         self.show_progress = show_progress
@@ -500,6 +502,9 @@ class CrawlRunner:
         from archivebox.crawls.models import Crawl
 
         if self._signal_abort_requested:
+            return True
+        if self.keep_running is not None and not await sync_to_async(self.keep_running, thread_sensitive=True)():
+            self._execution_interrupted = True
             return True
         if self.allow_maintenance_on_inactive_crawl:
             # SEALED is the normal terminal state of a finished crawl, not a
@@ -1839,6 +1844,7 @@ def run_crawl(
     wait_for_resources: bool = True,
     claimed_snapshot: tuple[str, str, datetime] | None = None,
     on_admission: Callable[[], None] | None = None,
+    keep_running: Callable[[], bool] | None = None,
 ) -> None:
     with crawl_lifecycle_lock(crawl_id):
         _run_crawl_locked(
@@ -1853,6 +1859,7 @@ def run_crawl(
             wait_for_resources=wait_for_resources,
             claimed_snapshot=claimed_snapshot,
             on_admission=on_admission,
+            keep_running=keep_running,
         )
 
 
@@ -1869,6 +1876,7 @@ def _run_crawl_locked(
     wait_for_resources: bool = True,
     claimed_snapshot: tuple[str, str, datetime] | None = None,
     on_admission: Callable[[], None] | None = None,
+    keep_running: Callable[[], bool] | None = None,
 ) -> None:
     from archivebox.crawls.models import Crawl
     from django.conf import settings
@@ -1898,6 +1906,7 @@ def _run_crawl_locked(
                     wait_for_resources=wait_for_resources,
                     claimed_snapshot=claimed_snapshot,
                     on_admission=on_admission,
+                    keep_running=keep_running,
                 )
                 asyncio.run(runner.run())
             if runner._resource_deferred and wait_for_resources and schedule_all_crawls:

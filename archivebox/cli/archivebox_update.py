@@ -83,11 +83,17 @@ def reindex_snapshots(
     reverse: bool = False,
     wait_for_turn=None,
     owner_process_id: UUID | None = None,
+    command=None,
 ) -> dict[str, Any]:
-    from archivebox.cli.archivebox_extract import run_plugins
-    from archivebox.core.models import ArchiveResult, Snapshot
     from django.db.models import Exists, OuterRef, Q
     from django.utils import timezone
+
+    from archivebox.cli.archivebox_extract import run_plugins
+    from archivebox.config import CONSTANTS
+    from archivebox.config.common import get_config
+    from archivebox.core.models import ArchiveResult, Snapshot
+    from archivebox.core.takeover_util import command_owns_foreground_runner, foreground_extraction, runtime_stack_starting
+    from archivebox.plugins.services import get_plugin_services
 
     # Search backfill is the one maintenance hook allowed to execute without
     # reopening a Snapshot. Restrict that exception to already-sealed rows;
@@ -100,7 +106,10 @@ def reindex_snapshots(
     completed_statuses = [ArchiveResult.StatusChoices.SUCCEEDED, ArchiveResult.StatusChoices.NORESULTS]
     if owner_process_id is not None:
         stats["failed"] = 0
+    result_owner_id = command.id if command is not None else owner_process_id
+
     for plugin_name in search_plugins:
+        service_backed = command is not None and bool(get_plugin_services(get_config(), context="command", plugin_names={plugin_name}))
         completed_result = ArchiveResult.objects.filter(
             snapshot_id=OuterRef("pk"),
             plugin=plugin_name,
@@ -115,41 +124,61 @@ def reindex_snapshots(
             batch = list(islice(remaining, batch_size))
             if not batch:
                 break
-            records = [{"type": "Snapshot", "id": str(snapshot.id)} for snapshot in batch]
+            snapshot_ids = {snapshot.id for snapshot in batch}
             stats["processed"] += len(batch)
             stats["requested"] += len(batch)
             if collect_ids:
                 stats["snapshot_ids"].extend(str(snapshot.id) for snapshot in batch)
-            batch_started_at = timezone.now() if owner_process_id is not None else None
-            exit_code = run_plugins(
-                args=(),
-                records=records,
-                plugins=plugin_name,
-                wait=True,
-                emit_results=False,
-                show_progress=False,
-            )
-            if exit_code != 0:
-                raise SystemExit(exit_code)
-            # The driver waits for hooks but its exit code is not their result.
-            outcomes = Q(status__in=completed_statuses)
-            if batch_started_at is not None:
-                # Exclude old failures and failures owned by other invocations.
-                outcomes |= Q(
-                    status=ArchiveResult.StatusChoices.FAILED,
-                    process__parent_id=owner_process_id,
-                    process__started_at__gte=batch_started_at,
-                )
-            results = ArchiveResult.objects.filter(
-                outcomes,
-                snapshot_id__in=[snapshot.id for snapshot in batch],
-                plugin=plugin_name,
-            ).values_list("snapshot_id", "status")
             completed = set()
             failed = set()
-            for snapshot_id, status in results:
-                (completed if status in completed_statuses else failed).add(snapshot_id)
-            failed.difference_update(completed)
+            pending = snapshot_ids
+            while pending:
+                interrupted = False
+
+                def keep_running() -> bool:
+                    nonlocal interrupted
+                    interrupted = (
+                        interrupted
+                        or not command_owns_foreground_runner(command, data_dir=CONSTANTS.DATA_DIR)
+                        or runtime_stack_starting(data_dir=CONSTANTS.DATA_DIR)
+                    )
+                    return not interrupted
+
+                if service_backed and wait_for_turn is not None:
+                    wait_for_turn(services=True)
+                batch_started_at = timezone.now() if result_owner_id is not None else None
+                exit_code = run_plugins(
+                    args=(),
+                    records=[{"type": "Snapshot", "id": str(snapshot.id)} for snapshot in batch if snapshot.id in pending],
+                    plugins=plugin_name,
+                    wait=True,
+                    emit_results=False,
+                    show_progress=False,
+                    keep_running=keep_running if service_backed else None,
+                    service_scope=foreground_extraction(command) if service_backed else None,
+                )
+                if exit_code != 0:
+                    raise SystemExit(exit_code)
+
+                # A takeover leaves only work without a terminal fact unfinished.
+                # Count a real hook failure before yielding, even in a mixed batch.
+                outcomes = Q(status__in=completed_statuses)
+                if batch_started_at is not None:
+                    outcomes |= Q(
+                        status=ArchiveResult.StatusChoices.FAILED,
+                        process__parent_id=result_owner_id,
+                        process__started_at__gte=batch_started_at,
+                    )
+                results = ArchiveResult.objects.filter(outcomes, snapshot_id__in=pending, plugin=plugin_name).values_list(
+                    "snapshot_id",
+                    "status",
+                )
+                for snapshot_id, result_status in results:
+                    (completed if result_status in completed_statuses else failed).add(snapshot_id)
+                failed.difference_update(completed)
+                if not interrupted:
+                    break
+                pending = pending - completed - failed
             stats["reindexed"] += len(completed)
             if owner_process_id is not None:
                 stats["failed"] += len(failed)
@@ -234,6 +263,7 @@ def update(
         command_owns_foreground_runner,
         current_command,
         standby_until_foreground_runner_needed,
+        runtime_stack_starting,
     )
     from archivebox.workers.supervisord_util import run_runner_worker, stop_own_supervisord_process
 
@@ -288,9 +318,13 @@ def update(
         finally:
             connections.close_all()
 
-    def wait_for_turn() -> None:
+    def wait_for_turn(*, services: bool = False) -> None:
         raise_if_shutdown_requested()
-        standby_until_foreground_runner_needed(command, data_dir=CONSTANTS.DATA_DIR)
+        standby_until_foreground_runner_needed(
+            command,
+            data_dir=CONSTANTS.DATA_DIR,
+            ready=(lambda: not runtime_stack_starting(data_dir=CONSTANTS.DATA_DIR)) if services else None,
+        )
         raise_if_shutdown_requested()
 
     def run_scoped_runner(*args: str) -> None:
@@ -471,6 +505,7 @@ def update(
                             reverse=reverse,
                             wait_for_turn=wait_for_turn,
                             owner_process_id=command.id if _fail_on_index_error else None,
+                            command=command,
                         )
                         print_index_stats(stats)
                         touched_snapshot_ids.update(stats.get("snapshot_ids", []))
