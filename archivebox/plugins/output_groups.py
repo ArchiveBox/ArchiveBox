@@ -192,6 +192,9 @@ def order_snapshot_outputs(outputs: list[dict[str, Any]], *, include_extra_cards
 
     def sort_key(output):
         ordering = output_plugin_order(output["name"], group=output.get("output_group"), rank=output.get("output_order"))
+        # The card title can differ from the stable plugin name used by preview URLs.
+        item = get_plugin_catalog().get(ordering.plugin)
+        output["display_name"] = (item and item.manifest.get("snapshot_display_name")) or ordering.plugin
         output["output_group"] = ordering.group
         return ordering.sort_key(output.get("size"))
 

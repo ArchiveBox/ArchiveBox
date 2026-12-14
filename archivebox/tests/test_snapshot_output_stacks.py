@@ -516,6 +516,10 @@ def test_detail_folder_links_reuse_selected_output_path(snapshot, filename, root
 
 
 def test_stacks_render_live_and_static_without_losing_output_actions(snapshot, admin_user):
+    from archivebox.plugins.discovery import get_plugin_catalog
+
+    save_output(snapshot, "liteparse")
+    liteparse = get_plugin_catalog()["liteparse"].manifest.get("snapshot_display_name") or "liteparse"
     result = save_output(snapshot, "defuddle")
     request = RequestFactory().get(f"/{snapshot.url_path}/index.html", HTTP_HOST=ADMIN_TEST_HOST)
     request.user = admin_user
@@ -539,6 +543,9 @@ def test_stacks_render_live_and_static_without_losing_output_actions(snapshot, a
     exported = (Path(snapshot.output_dir) / "index.html").read_text()
     assert 'data-output-group="article_text"' in exported
     assert 'href="./defuddle/content.html"' in exported
+    for html in (live_html, exported):
+        assert 'data-plugin-name="liteparse"' in html
+        assert f"</span> {liteparse}" in html
     assert 'title="Delete this output"' not in exported
     assert "initializeOutputStacks" in exported
     assert "localhost" not in exported
