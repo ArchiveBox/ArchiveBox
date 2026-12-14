@@ -438,11 +438,26 @@ def test_cached_public_assets_remain_available_during_slow_replay(snapshot):
     asyncio.run(run())
 
 
-def test_cold_installed_assets_leave_the_ordinary_slot_free_at_the_ram_reserve(snapshot, admin_client):
+@pytest.mark.parametrize("custom_templates", [False, True], ids=["stock", "custom-templates"])
+def test_cold_installed_assets_leave_the_ordinary_slot_free_at_the_ram_reserve(
+    snapshot, admin_client, tmp_path, monkeypatch, custom_templates
+):
+    from django.test import override_settings
+
+    from archivebox.config.constants import CONSTANTS
+
+    template_root = tmp_path / "custom_templates"
+    static_dirs = list(settings.STATICFILES_DIRS)
+    custom_root = template_root / "static"
+    if custom_templates:
+        template_root.mkdir()
+        monkeypatch.setattr(CONSTANTS, "CUSTOM_TEMPLATES_DIR", template_root)
+        static_dirs.insert(0, str(custom_root))
+
     admin_base = get_admin_base_url()
     session_cookie = admin_client.cookies[settings.SESSION_COOKIE_NAME].value
     scope = replay_scope(snapshot)
-    css_path = static("setup_wizard.css")
+    css_path = static("admin/css/login.css")
     js_path = static("setup_wizard.js")
     css = {**scope, "path": css_path, "raw_path": css_path.encode(), "query_string": b""}
     script = {**css, "path": js_path, "raw_path": js_path.encode()}
@@ -479,6 +494,27 @@ def test_cold_installed_assets_leave_the_ordinary_slot_free_at_the_ram_reserve(s
                 js = await exchange(app, script)
                 assert js[0]["status"] == 200
                 assert b"archivebox-setup-wizard" in b"".join(response.get("body", b"") for response in js)
+                if custom_templates:
+                    # This worker must honor overrides created after its first
+                    # request, without admitting the writable file as installed.
+                    custom_root.mkdir()
+                    override = custom_root / "setup_wizard.js"
+                    override.write_bytes(b"// custom setup wizard\n")
+                    asset = app.application.cold_asset_path(script)
+                    assert asset is not None
+                    assert await app.application.installed_asset_scope(script, *asset) is None
+                    custom = await exchange(app, script)
+                    assert custom[0]["status"] == 200
+                    assert {key.lower(): value for key, value in custom[0]["headers"]}[b"cache-control"] == b"public, no-cache"
+                    assert b"".join(response.get("body", b"") for response in custom) == override.read_bytes()
+
+                    override.rename(override.with_suffix(".disabled"))
+                    restored = await exchange(app, script)
+                    assert restored[0]["status"] == 200
+                    assert {key.lower(): value for key, value in restored[0]["headers"]}[b"cache-control"] == b"public, no-cache"
+                    assert b"".join(response.get("body", b"") for response in restored) == b"".join(
+                        response.get("body", b"") for response in js
+                    )
         finally:
             finish_sending.set()
             await asyncio.wait_for(delivering_stylesheet, 5)
@@ -487,7 +523,8 @@ def test_cold_installed_assets_leave_the_ordinary_slot_free_at_the_ram_reserve(s
         assert app.active == app.active_static == app.waiting_static == 0
         assert not app.application.responses
 
-    asyncio.run(run())
+    with override_settings(CUSTOM_TEMPLATES_ENABLED=custom_templates, STATICFILES_DIRS=static_dirs):
+        asyncio.run(run())
 
 
 @pytest.mark.parametrize("current_io_stall_us", [0, 240_000], ids=["recovered", "still-blocked"])

@@ -15,6 +15,7 @@ from django.utils.cache import get_conditional_response, set_response_etag
 from django.views.decorators.http import require_safe
 from django.views.i18n import JavaScriptCatalog
 
+from archivebox.config.constants import CONSTANTS
 from archivebox.core.context_processors import get_static_cache_key
 from archivebox.core.static_asset_build import PACKAGE_DIR
 
@@ -36,11 +37,12 @@ _VALIDATED_STATIC_SOURCE = "archivebox.static_asset_source"
 SKIP_ASSET_CACHE = "archivebox.skip_static_asset_cache"
 
 
+def _uses_staticfiles_sources(directories: list[str]) -> bool:
+    return list(settings.STATICFILES_DIRS) == directories and list(settings.STATICFILES_FINDERS) == global_settings.STATICFILES_FINDERS
+
+
 def uses_default_staticfiles_sources() -> bool:
-    return (
-        list(settings.STATICFILES_DIRS) == [str(_BUILTIN_STATIC_ROOT)]
-        and list(settings.STATICFILES_FINDERS) == global_settings.STATICFILES_FINDERS
-    )
+    return _uses_staticfiles_sources([str(_BUILTIN_STATIC_ROOT)])
 
 
 def _small_installed_file(source):
@@ -132,7 +134,13 @@ class StaticAssetCache:
         from archivebox.misc.serve_static import serve_static
         from archivebox.plugins.discovery import get_plugin_catalog, get_plugin_icon_asset, get_replay_document_hooks
 
-        if settings.DEBUG or settings.CUSTOM_TEMPLATES_ENABLED or not uses_default_staticfiles_sources():
+        if settings.DEBUG:
+            return None
+        custom_root = CONSTANTS.CUSTOM_TEMPLATES_DIR / "static" if settings.CUSTOM_TEMPLATES_ENABLED else None
+        if custom_root is None:
+            if not uses_default_staticfiles_sources():
+                return None
+        elif version is None or not _uses_staticfiles_sources([str(custom_root), str(_BUILTIN_STATIC_ROOT)]):
             return None
         try:
             match = resolve(scope["path"])
@@ -150,16 +158,22 @@ class StaticAssetCache:
             content_type, _ = mimetypes.guess_type(name)
             if content_type not in _UI_ASSET_MIMES:
                 return None
-            if match.func is admin_js_catalog and not (settings.USE_I18N or settings.LOCALE_PATHS or settings.FORMAT_MODULE_PATH):
+            if match.func is admin_js_catalog:
                 # The stock catalog is part of the installed asset fingerprint.
                 # Localized or other dynamic media keep ordinary admission.
-                return scope
+                if custom_root is None and not (settings.USE_I18N or settings.LOCALE_PATHS or settings.FORMAT_MODULE_PATH):
+                    return scope
+                return None
             if match.func is not serve_static or match.kwargs != {"version": version, "path": name}:
                 return None
+            # A collection can add an override while this worker is running.
+            # Use the ordinary finder's precedence for each request.
             selected = finders.find(name)
             if not selected:
                 return None
             source = Path(selected)
+            if custom_root is not None and source.is_relative_to(custom_root):
+                return None
             if _small_installed_file(source) and not get_replay_document_hooks(source.name, content_type):
                 # Django still pins and serves the file through its ordinary
                 # view; no need to perform the same finder lookup again.
