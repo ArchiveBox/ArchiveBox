@@ -789,4 +789,6 @@ def test_app_and_host_toolchain_settings_only_render_and_resolve_on_machine(arch
     assert {key: effective[key] for key in overrides} == overrides
     wire = effective.for_crawl_runtime(crawl=crawl, persona=persona, runtime_overrides=forged)
     assert {key: wire[key] for key in overrides} == overrides
-    assert all(wire[key] != value for key, value in forged.items())
+    # The Snapshot payload adds the trusted owner cache after building the base runtime config.
+    assert "PLUGIN_CACHE_DIR" not in wire
+    assert all(wire[key] != value for key, value in forged.items() if key != "PLUGIN_CACHE_DIR")
