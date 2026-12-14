@@ -680,11 +680,20 @@ def test_real_range_delivery_respects_the_response_completion_bound(snapshot, in
     asyncio.run(run())
 
 
-@pytest.mark.parametrize("blocks", (0, 2))
 @pytest.mark.parametrize("initial_limit", (2, None))
-@pytest.mark.parametrize("source", ("replay", "importer_log", "crawl_file"))
+@pytest.mark.parametrize(
+    ("source", "blocks"),
+    [(source, blocks) for source in ("replay", "importer_log", "crawl_file") for blocks in (0, 2)]
+    + [("importer_icon", 0), ("importer_guide", 0)],
+)
 def test_full_file_sends_last_chunk_after_releasing_its_slot(
-    snapshot, initialized_archive, admin_user, client, blocks, source, initial_limit
+    snapshot,
+    initialized_archive,
+    admin_user,
+    client,
+    blocks,
+    source,
+    initial_limit,
 ):
     from threading import Event
 
@@ -716,6 +725,31 @@ def test_full_file_sends_last_chunk_after_releasing_its_slot(
         client.force_login(admin_user)
         session = client.cookies[settings.SESSION_COOKIE_NAME].value
         path = f"/admin/importers/runs/{importer_run.pk}/logs/harness.log/"
+        scope.update(
+            path=path,
+            raw_path=path.encode(),
+            query_string=b"",
+            headers=[
+                (b"host", urlsplit(get_admin_base_url()).netloc.encode()),
+                (b"cookie", f"{settings.SESSION_COOKIE_NAME}={session}".encode()),
+            ],
+        )
+    elif source in ("importer_icon", "importer_guide"):
+        from archivebox.importers.catalog import get_importer
+        from archivebox.plugins.discovery import get_plugin_catalog
+
+        plugin, feed = "importer_rss", "feed"
+        definition = get_importer(plugin, feed)
+        if source == "importer_icon":
+            name = definition.icon
+            path = f"/admin/importers/icon/{plugin}/{feed}/"
+        else:
+            step, name = next((index, entry["image"]) for index, entry in enumerate(definition.setup) if entry.get("image"))
+            path = f"/admin/importers/guide/{plugin}/{feed}/{step}/"
+        data = (get_plugin_catalog()[plugin].path / name).read_bytes()
+        prefix_bytes = (len(data) - 1) // MAX_DEFERRED_RESPONSE_BYTES * MAX_DEFERRED_RESPONSE_BYTES
+        client.force_login(admin_user)
+        session = client.cookies[settings.SESSION_COOKIE_NAME].value
         scope.update(
             path=path,
             raw_path=path.encode(),
@@ -794,6 +828,11 @@ def test_full_file_sends_last_chunk_after_releasing_its_slot(
             following = await exchange(app, scope)
             assert following[0]["status"] == 200
             assert b"".join(message.get("body", b"") for message in following[1:]) == data
+            if source in ("importer_icon", "importer_guide"):
+                unauthenticated = {**scope, "headers": [(name, value) for name, value in scope["headers"] if name != b"cookie"]}
+                denied = (await exchange(app, unauthenticated))[0]
+                assert denied["status"] == 302
+                assert {name.lower(): value for name, value in denied["headers"]}[b"location"].startswith(b"/admin/login/")
             assert not (await client.receive_output()).get("more_body")
         finally:
             request_finished.disconnect(hold_cleanup, sender=ArchiveBoxASGIHandler)
