@@ -184,6 +184,8 @@ def test_snapshots_api_polls_status_and_modified_range_without_scanning_history(
             cursor.execute("EXPLAIN QUERY PLAN " + sql)
             plan = " ".join(str(row[-1]) for row in cursor.fetchall())
             assert "status=? AND modified_at>? AND modified_at<?" in plan, plan
+            assert "TEMP B-TREE" not in plan, plan
+            assert '"config"' not in sql and '"notes"' not in sql, sql
 
 
 def test_existing_snapshot_metadata_sync_does_not_wait_for_active_crawl(client, api_admin_user, api_headers):

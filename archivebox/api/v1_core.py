@@ -273,21 +273,24 @@ class ArchiveResultFilterSchema(FilterSchema):
     created_at__lt: Annotated[datetime | None, FilterLookup("created_at__lt")] = None
 
 
-def _with_archiveresult_processes(queryset):
+def _with_archiveresult_processes(queryset, *, nested=False):
     # cmd/pwd/version delegate to Process and Binary. Without this join a full
     # capture's metadata response performs two extra indexed lookups per hook
     # (roughly 100 queries), despite the initial Snapshot UUID lookup being fast.
     # Logs and the hydrated hook environment are not response fields; loading
     # those potentially large values would replace round trips with excess I/O.
-    # Ownership delegates through snapshot.crawl, including nested results in
-    # SnapshotSchema. Join it here too, but never hydrate the crawl's entire
-    # intake URL list just to serialize one capture's owner.
-    return queryset.select_related("process__binary", "snapshot__crawl__created_by").defer(
+    queryset = queryset.select_related("process__binary").defer(
         "process__stdout",
         "process__stderr",
         "process__env",
-        "snapshot__crawl__urls",
+        "process__binary__overrides",
     )
+    # The reverse manager and Prefetch both attach the existing parent for
+    # nested results. Joining it again hydrates a snapshot, crawl and owner
+    # for every hook, even when they all belong to one capture.
+    if nested:
+        return queryset
+    return queryset.select_related("snapshot__crawl__created_by").defer("snapshot__crawl__urls")
 
 
 @router.get("/archiveresults", response=list[ArchiveResultSchema], url_name="get_archiveresult")
@@ -765,16 +768,20 @@ class SnapshotSchema(Schema):
             record = value.serialize_record(value, [tag.name for tag in value.tags.all()])
             request = (info.context or {}).get("request")
             include_results = request is not None and request.__dict__.get("with_archiveresults", False)
-            result_count = getattr(value, "num_archiveresults", None)
-            if result_count is None:
-                result_count = value.archiveresult_set.count()
             results = []
             if include_results:
                 results = value.archiveresult_set.all()
                 # Keep the list endpoint's page prefetch; applying select_related
                 # again clones its cached QuerySet and repeats one read per item.
                 if "archiveresult_set" not in getattr(value, "_prefetched_objects_cache", {}):
-                    results = _with_archiveresult_processes(results)
+                    results = _with_archiveresult_processes(results, nested=True)
+                # Serialization needs every row anyway. Use the same read for
+                # both fields so a concurrent capture cannot skew the total.
+                result_count = len(results)
+            else:
+                result_count = getattr(value, "num_archiveresults", None)
+                if result_count is None:
+                    result_count = value.archiveresult_set.count()
             value = {
                 **record,
                 # Keep REST's existing persona spelling and string owner IDs.
@@ -959,7 +966,12 @@ def get_snapshots(request: HttpRequest, response: HttpResponse, filters: Query[S
 
     try:
         queryset = apply_snapshot_filters(
-            Snapshot.objects.select_related("crawl__created_by", "crawl__persona", "folder").defer("crawl__urls"),
+            # Sync polls need the exported metadata and retry date. Reading
+            # crawl inputs, folder rules and persona configs dwarfs that data.
+            Snapshot.objects.select_related("crawl__created_by", "crawl__persona", "folder").only(
+                *Snapshot.SERIALIZED_FIELDS.values(),
+                "retry_at",
+            ),
             domain=filters.domain,
             status=filters.status,
         )
@@ -970,14 +982,19 @@ def get_snapshots(request: HttpRequest, response: HttpResponse, filters: Query[S
     queryset = queryset.prefetch_related("tags")
     if with_archiveresults:
         queryset = queryset.prefetch_related(
-            Prefetch("archiveresult_set", queryset=_with_archiveresult_processes(ArchiveResult.objects.all())),
+            Prefetch("archiveresult_set", queryset=_with_archiveresult_processes(ArchiveResult.objects.all(), nested=True)),
         )
     else:
         # Use the existing indexed scalar count, rather than loading result
         # manifests or grouping the entire filtered snapshot collection.
         queryset = queryset.annotate(num_archiveresults=ArchiveResult.snapshot_count_expr())
-    queryset = filters.filter(queryset).distinct()
+    queryset = filters.filter(queryset)
     query = (filters.search or "").strip()
+    # Only tag joins and search can fan out here. DISTINCT on a status/date
+    # poll otherwise builds a temporary tree for the count and every skipped
+    # row, including the result-count subquery, before reaching the page.
+    if filters.tag is not None or query:
+        queryset = queryset.distinct()
     if not query:
         return queryset
 
