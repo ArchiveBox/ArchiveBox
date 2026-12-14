@@ -66,6 +66,42 @@ def test_ipv6_hosts_retain_brackets_in_generated_urls(host):
         assert canonical_base_host_for_request(host) == host.replace("[::1]", "archivebox.localhost")
 
 
+@pytest.mark.django_db
+@pytest.mark.parametrize("subdomains", [False, True], ids=["one-domain", "isolated-replay"])
+def test_snapshot_api_advertises_canonical_replay_url(client, snapshot, api_headers, subdomains):
+    from urllib.parse import urlsplit
+
+    from django.test import Client
+
+    from archivebox.machine.models import Machine
+
+    host = "archive-shelf.test:8443"
+    mode = "safe-subdomains-fullreplay" if subdomains else "safe-onedomain-nojsreplay"
+    machine = Machine.current()
+    machine.config = {**machine.config, "BASE_URL": f"https://{host}", "SERVER_SECURITY_MODE": mode}
+    machine.save(update_fields=["config"])
+    snapshot.config = {**snapshot.config, "PERMISSIONS": "private"}
+    snapshot.save(update_fields=["config"])
+    snapshot_id = snapshot.pk.hex
+    api_host = f"api.{host}" if subdomains else host
+    headers = {**api_headers, "HTTP_HOST": api_host}
+    replay_url = f"https://snap-{snapshot_id[-12:]}.{host}" if subdomains else f"https://{host}/snapshot/{snapshot_id}"
+
+    detail = client.get(f"/api/v1/core/snapshot/{snapshot_id}", secure=True, **headers)
+    assert detail.status_code == 200, detail.content
+    assert detail.json()["replay_url"] == replay_url
+
+    listing = client.get("/api/v1/core/snapshots", secure=True, **headers)
+    assert listing.status_code == 200, listing.content
+    assert next(item["replay_url"] for item in listing.json()["items"] if item["id"] == snapshot_id) == replay_url
+
+    # Discovering the canonical location isn't permission to open private replay.
+    replay = urlsplit(replay_url)
+    response = Client().get(replay.path + "/index.html", HTTP_HOST=replay.netloc, secure=True)
+    assert response.status_code == 302, response.content
+    assert urlsplit(response["Location"]).path == "/admin/core/snapshot/replay-auth/"
+
+
 def test_private_snapshot_image_response_is_not_publicly_cacheable(tmp_path):
     from django.test import RequestFactory
 

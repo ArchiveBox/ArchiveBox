@@ -37,7 +37,7 @@ from archivebox.core.models import Folder, Snapshot, ArchiveResult, Tag
 from archivebox.core.permissions import public_snapshots_queryset
 from archivebox.api.auth import API_AUTH_METHODS, authenticated_user_from_request
 from archivebox.config.common import get_config
-from archivebox.core.routes_util import build_snapshot_detail_path, build_web_url
+from archivebox.core.routes_util import build_snapshot_detail_path, build_web_url, get_snapshot_base_url
 from archivebox.misc.util import equivalent_urls, validate_url_length
 from archivebox.core.tag_util import (
     add_snapshot_counts,
@@ -748,6 +748,7 @@ class SnapshotSchema(Schema):
     title: str | None
     timestamp: str
     archive_path: str
+    replay_url: str = ""
     archive_size: int
     output_size: int
     num_archiveresults: int
@@ -789,6 +790,7 @@ class SnapshotSchema(Schema):
                 "created_by_id": str(record["created_by_id"]),
                 "retry_at": value.retry_at,
                 "archive_path": value.archive_path_from_db,
+                "replay_url": get_snapshot_base_url(str(value.id), request=request) if request is not None else "",
                 # This reverse FK contains each result once; DISTINCT would
                 # materialize wide JSON columns just to count indexed rows.
                 "num_archiveresults": result_count,
