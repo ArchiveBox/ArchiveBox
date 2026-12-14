@@ -235,7 +235,6 @@ def assert_dir_can_contain_unix_sockets(dir_path: Path) -> bool:
 
 def create_and_chown_dir(dir_path: Path) -> None:
     """Create a required runtime dir and fix only that dir's ownership when needed."""
-    dir_existed = dir_path.exists()
     dir_path.mkdir(parents=True, exist_ok=True)
 
     try:
@@ -243,7 +242,7 @@ def create_and_chown_dir(dir_path: Path) -> None:
     except OSError:
         return
 
-    if dir_existed and stat.st_uid == ARCHIVEBOX_USER and stat.st_gid == ARCHIVEBOX_GROUP:
+    if stat.st_uid == ARCHIVEBOX_USER and stat.st_gid == ARCHIVEBOX_GROUP:
         return
 
     with SudoPermission(uid=0, fallback=True):
