@@ -78,6 +78,7 @@ dependencies = [
     "requests>=2.32.3",      # for: fetching title, static files, headers (TODO: replace with httpx?)
     "sonic-client>=1.0.0",
     ### Parsers
+    "pillow>=12.0",         # for: bounded screenshot thumbnails on the admin origin
     "markdown>=3.7",        # for: rendering archived Markdown with tables and fenced code
     "dateparser>=1.2.0",     # for: parsing pocket/pinboard/etc. RSS/bookmark import dates
     "regex>=2024.11.6",     # for: Unicode grapheme segmentation in folder labels

@@ -1176,6 +1176,53 @@ def _apply_archive_replay_headers(
     return response
 
 
+def screenshot_thumbnail(request, path, document_root):
+    """Best-effort preview of an authorized screenshot, with the original as fallback."""
+    from io import BytesIO
+
+    from django.core.cache import caches
+
+    if Path(path).suffix.lower() not in {".png", ".jpg", ".jpeg", ".webp"}:
+        return None
+    try:
+        # Recheck the saved file even on a hit. Use the same pinned inode and
+        # containment checks as replay, including for legacy archive layouts.
+        with _open_archive_path(document_root, path, request=request) as (_, _, _, pinned, info):
+            if not stat.S_ISREG(info.st_mode) or not 8192 < info.st_size <= 8 * 1024 * 1024:
+                return None
+            key = f"{info.st_dev}:{info.st_ino}:{info.st_size}:{info.st_mtime_ns}:{info.st_ctime_ns}"
+            try:
+                data = caches["thumbnails"].get(key)
+            except Exception:
+                data = None
+            if data is None:
+                from PIL import Image
+
+                with pinned.open("rb") as source, Image.open(source, formats=("PNG", "JPEG", "WEBP")) as image:
+                    # Only the top of a tall page is visible with object-fit:
+                    # cover. Bound decoded pixels before loading or cropping.
+                    if image.width <= 400 or image.width * image.height > 8_000_000:
+                        return None
+                    top = image.crop((0, 0, image.width, min(image.width, image.height)))
+                    top.thumbnail((400, 400), Image.Resampling.BILINEAR)
+                    output = BytesIO()
+                    top.convert("RGB").save(output, "JPEG", quality=82)
+                    data = output.getvalue()
+                if len(data) >= info.st_size:
+                    return None
+                try:
+                    caches["thumbnails"].set(key, data, timeout=3600)
+                except Exception:
+                    pass
+    except Exception:
+        # Corrupt, oversized, unsupported or disappearing captures still
+        # follow the normal image endpoint and browser fallback chain.
+        return None
+    response = HttpResponse(data, content_type="image/jpeg")
+    response["Cache-Control"] = "private, max-age=604800, immutable"
+    return response
+
+
 def serve_static_with_byterange_support(
     request,
     path,

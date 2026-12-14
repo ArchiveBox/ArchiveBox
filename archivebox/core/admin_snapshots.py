@@ -1016,7 +1016,13 @@ class SnapshotAdmin(SearchResultsAdminMixin, ConfigEditorMixin, BaseModelAdmin):
         if not output_path:
             raise Http404("Snapshot image does not exist")
         request.archivebox_cache_policy = "private"
-        response = serve_static_with_byterange_support(request, output_path, document_root=snapshot.output_dir)
+        response = None
+        if request.GET.get("thumbnail") == "1" and request.method == "GET" and not request.headers.get("Range"):
+            from archivebox.misc.serve_static import screenshot_thumbnail
+
+            response = screenshot_thumbnail(request, output_path, snapshot.output_dir)
+        if response is None:
+            response = serve_static_with_byterange_support(request, output_path, document_root=snapshot.output_dir)
         if response.status_code != 304 and not response.headers.get("Content-Type", "").lower().startswith("image/"):
             raise Http404("Snapshot preview is not an image")
         response.headers["Vary"] = "Cookie"

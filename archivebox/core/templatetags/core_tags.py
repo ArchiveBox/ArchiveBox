@@ -874,7 +874,7 @@ def snapshot_thumbnail(context, snapshot, admin=False, width="100px", height="10
             _version_card_url(
                 context,
                 snapshot,
-                reverse("admin:core_snapshot_preview", args=(snapshot.pk, plugin, path.removeprefix(f"{plugin}/"))),
+                reverse("admin:core_snapshot_preview", args=(snapshot.pk, plugin, path.removeprefix(f"{plugin}/")), query={"thumbnail": 1}),
             )
             for plugin, path in paths
         )
