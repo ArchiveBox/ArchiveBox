@@ -338,6 +338,12 @@ DATABASE_ROUTERS = []
 
 CACHES = {
     "default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"},
+    # Keep disposable JPEGs separate so scrolling cannot evict search results.
+    "thumbnails": {
+        "BACKEND": "django.core.cache.backends.locmem.LocMemCache",
+        "LOCATION": "thumbnails",
+        "OPTIONS": {"MAX_ENTRIES": 256},
+    },
     # Collection totals must survive requests moving between HTTP workers.
     # Keep these small, owner-scoped samples on the same local scratch volume
     # as shared search results; the archive filesystem is never scanned here.

@@ -33,7 +33,7 @@ def test_provider_settings_have_one_masked_home_per_scope(admin_client, admin_us
         html = page.content.decode()
         assert f'id="{PANEL}"' in html
         assert 'data-plugin-name="browserharness"' in html
-        assert f'href="#{PANEL}">Edit API keys via OpenCode' in html
+        assert f'href="#{PANEL}">Edit LLM Provider API Keys' in html
         assert "synthetic-persona-marker" not in html
         assert "synthetic-machine-marker" not in html
         for key in PROVIDER_KEYS:
@@ -169,7 +169,7 @@ def test_open_provider_keys_from_browser_harness_in_both_settings_forms(live_ser
             expect(dep_tab).to_have_attribute("aria-selected", "true")
             link = page.locator('[role="tabpanel"][data-plugin-name="browserharness"]').get_by_role(
                 "link",
-                name="Edit API keys via OpenCode →",
+                name="Edit LLM Provider API Keys →",
                 exact=True,
             )
             panel = page.locator(f"#{PANEL}")

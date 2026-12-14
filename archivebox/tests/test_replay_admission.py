@@ -53,11 +53,12 @@ def test_idle_http_requests_are_not_evidence_of_cpu_overload(snapshot):
     asyncio.run(run())
 
 
-def test_buffered_redirect_releases_its_slot_before_the_client_can_follow_it(snapshot, initialized_archive):
+@pytest.mark.parametrize("initial_limit", [2, 8, None])
+def test_buffered_redirect_releases_its_slot_before_the_client_can_follow_it(snapshot, initialized_archive, initial_limit):
     from contextvars import ContextVar
     from threading import Event
 
-    from django.core.signals import request_finished
+    from django.core.signals import request_finished, request_started
     from django.test import override_settings
 
     from archivebox.core.asgi import ArchiveBoxASGIHandler
@@ -83,24 +84,39 @@ def test_buffered_redirect_releases_its_slot_before_the_client_can_follow_it(sna
                 request_context.reset(token)
 
         app = ReplayAdmission(with_request_context, max_active=2)
+        app.max_active = initial_limit
         loop = asyncio.get_running_loop()
+        entered_request = asyncio.Event()
+        send_response = Event()
         entered_cleanup = asyncio.Event()
         finish_cleanup = Event()
+
+        def wait_during_request(**_kwargs):
+            loop.call_soon_threadsafe(entered_request.set)
+            assert send_response.wait(5)
 
         def wait_during_cleanup(**_kwargs):
             loop.call_soon_threadsafe(entered_cleanup.set)
             assert finish_cleanup.wait(5)
 
+        request_started.connect(wait_during_request, sender=ArchiveBoxASGIHandler)
         request_finished.connect(wait_during_cleanup, sender=ArchiveBoxASGIHandler)
         client = ApplicationCommunicator(app, scope)
         try:
             await client.send_input({"type": "http.request", "body": b"", "more_body": False})
+            await asyncio.wait_for(entered_request.wait(), 5)
+            assert app.active == 1
+            # A fresh resource sample can reduce capacity while the view runs.
+            app.max_active = 2
+            send_response.set()
             await asyncio.wait_for(entered_cleanup.wait(), 5)
             assert client.output_queue.empty()
             assert app.active == 1
             assert (await exchange(app, scope))[0]["status"] == 429
         finally:
+            send_response.set()
             finish_cleanup.set()
+            request_started.disconnect(wait_during_request, sender=ArchiveBoxASGIHandler)
             request_finished.disconnect(wait_during_cleanup, sender=ArchiveBoxASGIHandler)
             await client.wait(timeout=5)
 
@@ -592,7 +608,7 @@ def test_real_range_delivery_respects_the_response_completion_bound(snapshot, in
 
 
 @pytest.mark.parametrize("blocks", (0, 2))
-@pytest.mark.parametrize("source", ("replay", "importer_log"))
+@pytest.mark.parametrize("source", ("replay", "importer_log", "crawl_file"))
 def test_full_file_sends_last_chunk_after_releasing_its_slot(snapshot, initialized_archive, admin_user, client, blocks, source):
     from threading import Event
 
@@ -632,6 +648,24 @@ def test_full_file_sends_last_chunk_after_releasing_its_slot(snapshot, initializ
                 (b"host", urlsplit(get_admin_base_url()).netloc.encode()),
                 (b"cookie", f"{settings.SESSION_COOKIE_NAME}={session}".encode()),
             ],
+        )
+    elif source == "crawl_file":
+        crawl = Crawl.objects.create(
+            urls=snapshot.url,
+            status=Crawl.StatusChoices.SEALED,
+            retry_at=None,
+            created_by=admin_user,
+            config={"PERMISSIONS": "public"},
+        )
+        crawl_directory = crawl.output_dir
+        crawl_directory.mkdir(parents=True, exist_ok=True)
+        (crawl_directory / "payload.txt").write_bytes(data)
+        path = f"/api/v1/crawls/crawl/{crawl.pk}/files/payload.txt"
+        scope.update(
+            path=path,
+            raw_path=path.encode(),
+            query_string=b"",
+            headers=[(b"host", urlsplit(get_api_base_url()).netloc.encode())],
         )
     else:
         (snapshot.output_dir / "payload.txt").write_bytes(data)

@@ -9,6 +9,21 @@
 {% include 'plugins/config_assets.html' %}
 <link rel="stylesheet" href="{% static 'add.css' %}">
 <style>
+    .archivebox-toolbar.is-dirty {
+        position: sticky;
+        top: 0;
+        z-index: 20;
+        box-shadow: 0 4px 12px rgb(15 23 42 / 12%);
+    }
+    /* Keep focused fields and the independently scrolling plugin list below Save. */
+    html:has(.archivebox-toolbar.is-dirty) { scroll-padding-top: var(--toolbar-height); }
+    @media (min-width: 701px) {
+        .archivebox-toolbar.is-dirty ~ #content-main .plugin-settings-sidebar {
+            top: calc(16px + var(--toolbar-height));
+            height: calc(100dvh - 32px - var(--toolbar-height));
+        }
+    }
+
     .persona-import-hero {
         margin: 0 0 22px;
         padding: 22px 24px;

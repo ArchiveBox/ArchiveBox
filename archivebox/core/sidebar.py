@@ -22,6 +22,7 @@ from archivebox.core.permissions import public_snapshots_queryset
 from archivebox.core.routes_util import build_snapshot_export_urls
 from archivebox.core.sidebar_ranked import ranked_domains_page, ranked_tags_page
 from archivebox.core.tag_colors import tag_color_style
+from archivebox.core.snapshot_list_cache import read_snapshot_list, save_snapshot_list, snapshot_list_key
 from archivebox.core.tag_util import _tag_snapshot_memberships
 
 from archivebox.uuid_compat import compact_uuid
@@ -190,6 +191,16 @@ def sidebar_page(request, *, mode, public=False, folder_tree=None, adapters=None
         cursor = cursor[len(cursor_scope) :]
     entries, folders, next_key = [], [], None
     snapshots = public_snapshots_queryset(Snapshot.objects.all()) if public else Snapshot.objects.all()
+    page_key = None
+    if not public and mode in ("tags", "domains") and not (term or parent or cursor):
+        # Switching scope only changes the selected entry. Reuse the bounded
+        # first page, including representative favicons, across those clicks.
+        page_key = snapshot_list_key(request, snapshots.db, "sidebar", mode, sort)
+        if page := read_snapshot_list(page_key):
+            selected = request.GET.get(SIDEBAR_SCOPES[mode])
+            for entry in page["sidebar_entries"]:
+                entry["selected"] = entry["filter_value"] == selected
+            return page
     snapshot_admin_url = reverse("admin:core_snapshot_changelist") if mode in ("tags", "domains") and not public else ""
     if mode in OBJECT_SIDEBAR_MODES:
         if adapters is None:
@@ -411,12 +422,14 @@ def sidebar_page(request, *, mode, public=False, folder_tree=None, adapters=None
             append_children(None)
         elif reveal:
             folders = list({folder.pk: folder for folder in [*folders, *reveal]}.values())
-    return {
+    page = {
         "sidebar_query": term,
         "sidebar_entries": entries,
         "sidebar_folder_tree": folders,
         "sidebar_next": signing.dumps([*cursor_scope, *next_key], salt="library-sidebar", compress=True) if next_key else "",
     }
+    save_snapshot_list(page_key, page)
+    return page
 
 
 @never_cache

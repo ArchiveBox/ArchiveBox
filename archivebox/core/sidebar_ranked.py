@@ -5,13 +5,13 @@ from heapq import nsmallest
 from hashlib import sha256
 from types import SimpleNamespace
 
-from django.core.cache import caches
 from django.db import connections
 from django.db.models import BigIntegerField, Case, Count, DateTimeField, Exists, Max, OuterRef, Q, Subquery, Sum, Value, When
 from django.db.models.functions import Coalesce
 from archivebox.uuid_compat import compact_uuid
 
 from archivebox.core.domain_grouping import domain_search_term, group_domain_key
+from archivebox.core.snapshot_list_cache import read_snapshot_list, save_snapshot_list
 from archivebox.core.tag_util import SnapshotTag, _tag_snapshot_memberships
 
 
@@ -23,7 +23,13 @@ def _totals(key, using, build):
     # placing private rankings in the public namespace or retaining them in RAM.
     prefix = sha256(f"{using}:{connection.settings_dict['NAME']}".encode()).hexdigest()[:16]
     scope = ":".join(str(part) for part in key)
-    return caches["search_results"].get_or_set(f"library-sidebar:{prefix}:{scope}", build, timeout=30)
+    cache_key = f"library-sidebar:{prefix}:{scope}"
+    totals = read_snapshot_list(cache_key)
+    if totals is None:
+        # Only cache I/O is optional. Never hide failures in the ranking query.
+        totals = build()
+        save_snapshot_list(cache_key, totals, timeout=30)
+    return totals
 
 
 def _sort_value(sort, metric):

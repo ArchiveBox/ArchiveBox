@@ -55,11 +55,15 @@ def test_icon_existence_query_matches_stored_manifest_entries(list_collection):
         {"é.json": {}},
         {"only.log/": {}},
         {"file.log.gz": {}},
+        {"stdout.log": {"body": "x" * 9000}, "after.txt": {}},
+        {"stdout.log": {"body": "x" * 9000}},
         {"first.py": {}, **{f"later/{i}.json": {"size": i} for i in range(BIG_MANIFEST_ENTRIES)}},
     ]
     for index, files in enumerate(cases):
         ArchiveResult.objects.create(snapshot=snapshot, plugin="manifest_check", hook_name=str(index), output_files=files)
     rows = ArchiveResult.objects.filter(snapshot=snapshot).values_list("output_files", _HasSavedOutput("output_files"))
+    if connection.vendor == "sqlite" and connection.get_database_version() >= (3, 43):
+        assert "archivebox_saved_output_prefix" in str(rows.query)
     for files, actual in rows:
         expected = (
             None

@@ -129,10 +129,16 @@ class _HasSavedOutput(Func):
         )
 
     def as_sqlite(self, compiler, connection, **extra_context):
-        # A Python SQLite callback acquires the GIL for every successful row.
-        # Concurrent list requests spend far longer handing it back and forth
-        # than evaluating this native, short-circuiting existence check.
-        return self._sql(compiler, "json_each", "files.type = 'object'")
+        sql, params = self._sql(compiler, "json_each", "files.type = 'object'")
+        if connection.get_database_version() < (3, 43):
+            return sql, params
+        # octet_length reads the record header without copying the JSON. Keep
+        # small manifests in native SQL to avoid acquiring the GIL per result.
+        column = self.source_expressions[0]
+        manifest, _ = compiler.compile(column)
+        table = compiler.quote_name(column.alias)
+        prefix = f"CASE WHEN octet_length({manifest}) > 4096 THEN archivebox_saved_output_prefix({table}.rowid) END"
+        return f"COALESCE({prefix}, {sql})", params
 
     def as_postgresql(self, compiler, connection, **extra_context):
         return self._sql(compiler, "jsonb_each", "jsonb_typeof(files.value) = 'object'")

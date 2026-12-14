@@ -593,7 +593,9 @@ class ArchiveBoxBaseConfig(
         scope_by_key = type(self)._scope_by_key()
         if persona is not None:
             for key, value in persona.get_derived_config().items():
-                if scope_by_key.get(key) == _SCOPE_CRAWL_EXECUTION:
+                # The resolved selector already includes Persona defaults. Replaying
+                # individual flags here could undo a Crawl or Snapshot override.
+                if scope_by_key.get(key) == _SCOPE_CRAWL_EXECUTION and key not in _plugin_enabled_config_keys().values():
                     config[key] = value
 
         if crawl is not None:

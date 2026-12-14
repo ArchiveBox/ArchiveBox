@@ -1,10 +1,5 @@
 /* Load saved screenshots after the list has painted, including offscreen rows. */
 (function observeSnapshotPreviews() {
-    if (document.readyState === 'loading') {
-        document.addEventListener('DOMContentLoaded', observeSnapshotPreviews, {once: true});
-        return;
-    }
-
     const selector = 'template[data-admin-preview]';
     const pending = new Set();
     const ready = new Set();
@@ -89,5 +84,5 @@
         }
         fillSlots();
         schedule();
-    }).observe(document.body, {childList: true, subtree: true});
+    }).observe(document.documentElement, {childList: true, subtree: true});
 })();

@@ -874,7 +874,7 @@ def snapshot_thumbnail(context, snapshot, admin=False, width="100px", height="10
             _version_card_url(
                 context,
                 snapshot,
-                reverse("admin:core_snapshot_preview", args=(snapshot.pk, plugin, path.removeprefix(f"{plugin}/"))),
+                reverse("admin:core_snapshot_preview", args=(snapshot.pk, plugin, path.removeprefix(f"{plugin}/")), query={"thumbnail": 1}),
             )
             for plugin, path in paths
         )
@@ -1693,6 +1693,38 @@ def snapshot_result_list(context, cl):
     from django.template.loader import get_template
 
     from archivebox.core.settings_stream import FIRST_SNAPSHOT_ROWS
+    from archivebox.core.snapshot_list_cache import save_snapshot_list
+
+    def remember(rows):
+        # Only native cells, never the surrounding form, messages, selection
+        # counts or CSRF token. Bound the work even for oversized tag lists.
+        if cl.snapshot_page_key and sum(len(cell) for row in rows for cell in row) <= 1024 * 1024:
+            save_snapshot_list(cl.snapshot_page_key, (cl.snapshot_page_ids, rows, cl.preserved_filters))
+
+    cached = None
+    if cl.snapshot_cached_rows is not None:
+        # Django still owns the sort links and headers on every request.
+        empty = copy(cl)
+        empty.result_list = []
+        # The date cell carries the return URL, including sidebar mode and
+        # sorting. Regenerate that one column when reusing a page across modes.
+        if cl.snapshot_cached_filters != cl.preserved_filters:
+            links = copy(cl)
+            links.list_display = cl.list_display_links
+            column = cl.list_display.index("created_at_display")
+            for row, link in zip(cl.snapshot_cached_rows, results(links), strict=True):
+                row[column] = link[0]
+        cached = {**result_list(empty), "cl": cl, "results": cl.snapshot_cached_rows}
+
+    def buffered():
+        if cached:
+            return cached
+        data = result_list(cl)
+        remember(data["results"])
+        return data
+
+    if not context.get("defer_snapshot_rows"):
+        return buffered()
 
     # Keep the complete ChangeList for bulk actions, pagination and exports.
     # Only the two native Django result renderers see a slice of its page.
@@ -1701,13 +1733,13 @@ def snapshot_result_list(context, cl):
     head_statuses = {obj.status for obj in first.result_list}
     if any(obj.status == "started" or obj.status not in head_statuses for obj in rest.result_list):
         # A progress bar or status first appearing below the fold can widen the table.
-        return result_list(cl)
+        return buffered()
 
     label_sets = []
     for obj in cl.result_list:
         tags = cl.model_admin._get_prefetched_tags(obj)
         if tags is None:
-            return result_list(cl)
+            return buffered()
         label_sets.append(frozenset(tag.name for tag in tags))
 
     # A subset cannot exceed the width of the same widget with more pills.
@@ -1721,11 +1753,19 @@ def snapshot_result_list(context, cl):
     ]
     row_template = get_template("admin/change_list_results.html#snapshot_rows")
 
+    # A hit still streams the first visible rows before the rest of the table.
+    # Never extend the freshness window simply because a page was revisited.
+    head: dict[str, Any] = {**cached, "results": cached["results"][:FIRST_SNAPSHOT_ROWS]} if cached else result_list(first)
+
     def remaining_rows():
-        return row_template.render({"cl": rest, "results": results(rest)})
+        tail_rows = cached["results"][FIRST_SNAPSHOT_ROWS:] if cached else list(results(rest))
+        rendered = row_template.render({"cl": rest, "results": tail_rows})
+        if not cached:
+            remember(head["results"] + tail_rows)
+        return rendered
 
     return {
-        **result_list(first),
+        **head,
         "snapshot_tag_probes": probes,
         "snapshot_tag_column": cl.list_display.index("tags_inline"),
         "snapshot_row_boundary": context["defer_snapshot_rows"](remaining_rows),

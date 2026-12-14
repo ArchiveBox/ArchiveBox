@@ -1,5 +1,6 @@
 """Import UI and real standalone connectors against a real static HTTP server."""
 
+import json
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from threading import Thread
@@ -282,6 +283,46 @@ def test_changed_source_does_not_inherit_the_previous_preview_count(admin_client
     assert run.items == [] and run.crawl_id is None and Crawl.objects.count() == 0
 
 
+@pytest.mark.parametrize("spreadsheet", [False, True])
+def test_importer_excludes_source_from_capture(admin_client, import_site, spreadsheet):
+    from archivebox.importers.models import ImporterSource
+    from archivebox.importers.service import run_next_importer
+
+    root, url = import_site
+    if spreadsheet:
+        plugin = "importer_sheets/rows"
+        settings = {"setting_IMPORTER_SHEETS_URL": f"{url}/links.csv", "setting_IMPORTER_SHEETS_COLUMN": "URL"}
+        (root / "links.csv").write_text(f"URL,Title\n{url}/links.csv,Source\n")
+    else:
+        plugin = "importer_rss/feed"
+        settings = {"setting_IMPORTER_RSS_URL": f"{url}/feed.xml"}
+        (root / "feed.xml").write_text(
+            f'<rss version="2.0"><channel><title>Feed</title><item><link>{url}/feed.xml#top</link></item>'
+            f"<item><link>{url}/feed.xml?article=1</link></item></channel></rss>",
+        )
+    response = admin_client.post(
+        f"/admin/importers/new/{plugin}/",
+        {"name": "Self link", "limit": "50", **settings},
+        HTTP_HOST=ADMIN_TEST_HOST,
+    )
+    assert response.status_code == 302
+    source = ImporterSource.objects.get(name="Self link")
+    for action in ("preview", "import"):
+        response = admin_client.post(f"/admin/importers/{source.pk}/{action}/", HTTP_HOST=ADMIN_TEST_HOST)
+        assert response.status_code == 302
+        assert run_next_importer()
+        run = source.runs.get(action=action)
+        assert run.status == "succeeded", run.message
+        assert [item["url"] for item in run.items] == ([] if spreadsheet else [f"{url}/feed.xml?article=1"])
+        if spreadsheet or action == "preview":
+            assert run.crawl_id is None
+        else:
+            assert json.loads(run.crawl.urls)["url"] == f"{url}/feed.xml?article=1"
+            assert run.crawl.config["ONLY_NEW"] is True
+    source.refresh_from_db()
+    assert source.checkpoint
+
+
 def test_spreadsheet_reordering_and_new_rows(admin_client, import_site):
     from archivebox.importers.models import ImporterSource
     from archivebox.importers.service import run_next_importer
@@ -492,6 +533,8 @@ def test_importer_brands_and_setup_assets(admin_client):
     import re
     from html.parser import HTMLParser
 
+    from archivebox.plugins.discovery import get_plugin_catalog
+
     class NamedElements(HTMLParser):
         def __init__(self, html):
             super().__init__()
@@ -509,7 +552,8 @@ def test_importer_brands_and_setup_assets(admin_client):
     providers = {group["name"]: group for group in response.context["providers"]}
     assert len(providers["Google"]["feeds"]) == 4
     assert len(providers["X"]["feeds"]) == 5
-    assert [feed.title for feed in providers["Search"]["feeds"]] == [
+    search_title = get_plugin_catalog()["importer_search"].manifest["title"]
+    assert [feed.title for feed in providers[search_title]["feeds"]] == [
         "Kagi Search Results",
         "Brave Search Results",
         "DuckDuckGo Search Results",

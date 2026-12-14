@@ -205,7 +205,11 @@ def crawl_file(request: HttpRequest, crawl_id: str, path: str):
     # WHY: Django materializes synchronous FileResponse iterators under ASGI.
     # Reuse the static-file adapter so large crawl outputs remain backpressured.
     if _is_asgi_request(request):
-        response.streaming_content = _stream_ranged_file_async(RangedFileReader(file))
+        # Crawls can write to a file while it is being served. Keep the
+        # advertised length so the client observes completion after cleanup.
+        reader = RangedFileReader(file, stop=int(response["Content-Length"]))
+        response.streaming_content = _stream_ranged_file_async(reader)
+        response._archivebox_fixed_length_file_stream = True
     response["Cache-Control"] = "no-store, no-cache, max-age=0, must-revalidate"
     response["Pragma"] = "no-cache"
     response["Expires"] = "0"

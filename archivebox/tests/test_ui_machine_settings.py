@@ -125,6 +125,22 @@ def test_machine_and_persona_save_at_both_right_edges(live_server, admin_user, b
                     parent = page.locator(container).bounding_box()
                     control = button.bounding_box()
                     assert 0 <= parent["x"] + parent["width"] - control["x"] - control["width"] < 16
+                if model_name == "persona":
+                    search = page.get_by_role("searchbox", name="Search plugin settings")
+                    search.fill("liteparse")
+                    page.locator('button[data-plugin="liteparse"]').click()
+                    toggle = page.locator('.plugin-sidebar-toggle[data-plugin="liteparse"]')
+                    bottom.scroll_into_view_if_needed()
+                    expect(top).not_to_be_in_viewport()
+                    toggle.click()
+                    bottom.scroll_into_view_if_needed()
+                    expect(top).to_be_in_viewport(ratio=1)
+                    assert top.bounding_box()["y"] < 160
+                    toggle.click()
+                    bottom.scroll_into_view_if_needed()
+                    expect(top).not_to_be_in_viewport()
+                    search.clear()
+                    page.evaluate("window.scrollTo(0, 0)")
             posts = []
 
             def listener(request):
@@ -137,11 +153,18 @@ def test_machine_and_persona_save_at_both_right_edges(live_server, admin_user, b
                 field = page.locator(".plugin-config-field").filter(has=page.locator('[data-config-key="WGET_TIMEOUT"][name]'))
                 field.locator(".config-quantity-unit").select_option("s")
                 field.locator(".config-quantity-value").fill(str(value))
+                bottom.scroll_into_view_if_needed()
+                if model_name == "persona":
+                    expect(top).to_be_in_viewport(ratio=1)
+                else:
+                    expect(top).not_to_be_in_viewport()
                 with page.expect_response(lambda response: response.request.method == "POST") as submitted:
                     button.click()
                 assert submitted.value.status == 302
                 expect(page.locator(".messagelist .success")).to_be_visible()
                 expect(page).to_have_url(url)
+                bottom.scroll_into_view_if_needed()
+                expect(top).not_to_be_in_viewport()
                 assert len(posts) == (1 if value == 71 else 2)
                 assert "_continue" in (posts[-1].post_data or "")
                 page.get_by_role("tab", name="Wget", exact=False).first.click()
@@ -150,6 +173,12 @@ def test_machine_and_persona_save_at_both_right_edges(live_server, admin_user, b
 
         page.goto(live_server.url + reverse("admin:personas_persona_add"))
         expect(page.locator('[type="submit"][name="_save"]')).to_have_count(2)
+        page.locator("#id_name").fill("Reading")
+        bottom.scroll_into_view_if_needed()
+        expect(top).to_be_in_viewport(ratio=1)
+        page.locator("#id_name").clear()
+        bottom.scroll_into_view_if_needed()
+        expect(top).not_to_be_in_viewport()
         page.goto(live_server.url + "/add/")
         expect(page.locator("[data-settings-submit]")).to_have_count(1)
         expect(page.locator("#submit")).to_contain_text("Create Crawl")

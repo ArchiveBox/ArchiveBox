@@ -332,6 +332,109 @@ def test_crawl_config_projections_stay_under_hot_path_budget():
         assert average_seconds < max_average_seconds, f"{name} averaged {average_seconds * 1000:.3f}ms"
 
 
+@pytest.mark.parametrize("key", ["GALLERYDL_ENABLED", "SAVE_GALLERYDL"])
+def test_schedule_honors_plugin_overrides_on_each_dispatch(archivebox_db, key):
+    from archivebox.config.common import get_config
+    from archivebox.crawls.models import Crawl, CrawlSchedule
+    from archivebox.plugins.discovery import get_enabled_plugins
+
+    user = _user()
+    persona = _persona(user)
+    persona.config["PLUGINS"] = "gallerydl,title"
+    persona.save(update_fields=["config"])
+    template = Crawl.objects.create(urls="https://x.com/i/history/likes", persona=persona, created_by=user)
+    schedule = CrawlSchedule.objects.create(template=template, schedule="daily", created_by=user, config={key: False})
+
+    assert "gallerydl" in get_enabled_plugins(config=get_config(crawl=template))
+    first = schedule.enqueue()
+    first.refresh_from_db()
+    assert get_config(crawl=first).GALLERYDL_ENABLED is False
+    assert "title" in get_enabled_plugins(config=get_config(crawl=first))
+    persona.config["PLUGINS"] = "gallerydl,wget"
+    persona.save(update_fields=["config"])
+    schedule.refresh_from_db()
+    second = schedule.enqueue()
+    assert get_config(crawl=second).GALLERYDL_ENABLED is False
+    assert get_config(crawl=second).WGET_ENABLED is True
+    assert get_config(crawl=first).TITLE_ENABLED is True
+    assert schedule.config == {key: False}
+
+    schedule.template.persona = None
+    schedule.template.save(update_fields=["persona"])
+    inherited = schedule.enqueue()
+    assert not get_config(crawl=inherited).GALLERYDL_ENABLED
+    assert "gallerydl" not in get_enabled_plugins(config=get_config(crawl=inherited))
+    schedule.config = {"PLUGINS": "title,wget", key: "true", "WGET_ENABLED": False}
+    explicit = schedule.enqueue()
+    assert get_config(crawl=explicit).GALLERYDL_ENABLED
+    assert not get_config(crawl=explicit).WGET_ENABLED
+    assert get_config(crawl=explicit).TITLE_ENABLED
+
+
+def test_scheduled_media_download_history(archivebox_db):
+    import asyncio
+    from pathlib import Path
+
+    from archivebox.config.constants import CONSTANTS
+    from archivebox.crawls.models import Crawl, CrawlSchedule
+    from archivebox.core.models import Snapshot
+    from archivebox.workers.runner import CrawlRunner
+
+    def payload(crawl, url, depth=0):
+        snapshot = Snapshot.objects.create(crawl=crawl, url=url, depth=depth)
+        runner = CrawlRunner(crawl)
+        try:
+            return async_to_sync(runner.load_snapshot_payload)(str(snapshot.id), prepare=False)["config"]
+        finally:
+            asyncio.run(runner.bus.destroy(clear=False))
+
+    def args(crawl, url, depth=0):
+        return payload(crawl, url, depth)["GALLERYDL_ARGS_EXTRA"]
+
+    user = _user()
+    feed = "https://x.com/i/history/likes"
+    bookmarks = "https://x.com/i/bookmarks"
+    template = Crawl.objects.create(urls=f"{feed}\n{bookmarks}", created_by=user, max_depth=1, config={"PLUGINS": "gallerydl,ytdlp"})
+    manual = payload(template, feed)
+    assert manual["GALLERYDL_ARGS_EXTRA"] == manual["YTDLP_ARGS_EXTRA"] == []
+    schedule = CrawlSchedule.objects.create(template=template, schedule="48h", created_by=user, config={"PLUGINS": "gallerydl,ytdlp"})
+    first = schedule.enqueue()
+    config = payload(first, feed)
+    initial = config["GALLERYDL_ARGS_EXTRA"]
+    video = config["YTDLP_ARGS_EXTRA"]
+    assert video[0] == "--download-archive"
+    assert Path(video[1]).is_relative_to(CONSTANTS.CACHE_DIR / "ytdlp")
+    assert payload(schedule.enqueue(), feed)["YTDLP_ARGS_EXTRA"] == video
+    schedule.config["DELETE_AFTER"] = "7d"
+    expiring = payload(schedule.enqueue(), feed)
+    assert expiring["GALLERYDL_ARGS_EXTRA"] == expiring["YTDLP_ARGS_EXTRA"] == []
+    del schedule.config["DELETE_AFTER"]
+    schedule.config["YTDLP_ARGS_EXTRA"] = ["--no-download-archive"]
+    assert payload(schedule.enqueue(), feed)["YTDLP_ARGS_EXTRA"] == ["--no-download-archive"]
+    assert "--download-archive" in initial
+    assert "extractor.twitter.likes.skip=abort:50" in initial
+    assert "extractor.twitter.bookmark.skip=abort:50" in initial
+    history = Path(initial[initial.index("--download-archive") + 1])
+    assert history.is_relative_to(CONSTANTS.CACHE_DIR)
+    assert args(first, bookmarks) != initial
+    child = payload(first, "https://x.com/ArchiveBox/status/1352359281709924352", depth=1)
+    assert child["GALLERYDL_ARGS_EXTRA"] == child["YTDLP_ARGS_EXTRA"] == []
+    assert args(schedule.enqueue(), feed) == initial
+    template.persona = _persona(user)
+    template.save(update_fields=["persona"])
+    assert args(schedule.enqueue(), feed) == []  # Persona expires captures after two hours.
+    schedule.config.update(DELETE_AFTER="0", PERMISSIONS=first.permissions)
+    isolated = args(schedule.enqueue(), feed)
+    assert "--download-archive" in isolated and isolated != initial
+    custom = ["--download-archive", "/tmp/custom.sqlite3", "--abort", "8"]
+    schedule.config["GALLERYDL_ARGS_EXTRA"] = custom
+    assert args(schedule.enqueue(), feed) == custom
+    schedule.config["GALLERYDL_ARGS_EXTRA"] = ["--abort", "8"]
+    overridden = args(schedule.enqueue(), feed)
+    assert overridden[:3] == ["--abort", "8", "--download-archive"]
+    assert not any("skip=" in arg for arg in overridden)
+
+
 def test_schedule_enqueue_refreezes_using_current_template_persona_defaults(archivebox_db):
     from archivebox.crawls.models import Crawl, CrawlSchedule
 

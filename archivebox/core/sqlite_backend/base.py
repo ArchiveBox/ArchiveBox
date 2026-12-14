@@ -50,6 +50,20 @@ def _has_saved_output(manifest):
         _value, index = decode(manifest, index)
 
 
+def _saved_output_prefix(connection, rowid):
+    # A responses manifest can occupy thousands of overflow pages. Read one
+    # bounded prefix in the same SQLite read transaction as the outer query.
+    # The JSON constraint guarantees a complete document, so a decisive first
+    # key is sufficient even when its metadata extends beyond this prefix.
+    try:
+        with connection.blobopen("core_archiveresult", "output_files", rowid, readonly=True) as source:
+            return _has_saved_output(source.read(1024).decode("utf-8"))
+    except (IndexError, ValueError, sqlite3.Error):
+        # A split key, UTF-8 character or long excluded entry is inconclusive.
+        # NULL asks SQLite to evaluate the full predicate for that row.
+        return None
+
+
 def _sqlite_lock_retry_timeout() -> float:
     from django.conf import settings
 
@@ -237,6 +251,7 @@ class DatabaseWrapper(DjangoSQLiteDatabaseWrapper):
         conn.create_function("archivebox_domain_label", 1, domain_label_from_key, deterministic=True)
         conn.create_function("archivebox_reversed_domain", 1, domain_key_from_url, deterministic=True)
         conn.create_function("archivebox_has_saved_output", 1, _has_saved_output, deterministic=True)
+        conn.create_function("archivebox_saved_output_prefix", 1, lambda rowid: _saved_output_prefix(conn, rowid))
         if self._idle_pool_key is not None:
             self._connection_file_identity = _database_file_identity(conn_params["database"])
         return conn

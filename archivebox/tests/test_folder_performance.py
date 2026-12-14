@@ -302,3 +302,99 @@ def test_referenced_folder_deletion_preserves_smart_folder_rules():
     source.delete()
     assert not Folder.objects.filter(pk=source_id).exists()
     assert smart.pk not in {folder.pk for folder in Folder.tree(public=True)}
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("mode", ["folder", "domain", "tag"])
+def test_revisit_snapshot_list_reuses_only_unchanged_rows(admin_client, admin_user, mode):
+    from archivebox.core.models import ArchiveResult
+
+    crawl = Crawl.objects.create(urls="https://news.ycombinator.com/", created_by=admin_user)
+    folder = Folder.objects.create(name="News", rules={"field": "title", "lookup": "icontains", "value": "release"})
+    tag = Tag.objects.create(name="Releases")
+    snapshot = Snapshot.objects.create(url="https://news.ycombinator.com/news", title="Release notes", crawl=crawl, status="sealed")
+    snapshot.tags.add(tag)
+    result = ArchiveResult.objects.create(snapshot=snapshot, plugin="singlefile", status="succeeded", output_files={"index.html": {}})
+    params = {mode: {"folder": str(folder.pk), "tag": tag.pk, "domain": "*.ycombinator.com"}[mode]}
+    if mode != "folder":
+        params["sidebar"] = mode + "s"
+
+    def visit():
+        response = admin_client.get("/admin/core/snapshot/", params, HTTP_HOST=ADMIN_TEST_HOST)
+        assert response.status_code == 200
+        return response.content.split(b'<table id="result_list">', 1)[1].split(b"</table>", 1)[0]
+
+    # The first admin page initializes Machine and API token records.
+    admin_client.get("/admin/core/snapshot/", HTTP_HOST=ADMIN_TEST_HOST)
+    first = visit()
+    assert b"Release notes" in first and b"abx-file-icon-singlefile" in first
+    with CaptureQueriesContext(connection) as queries:
+        assert visit() == first
+    if connection.vendor == "sqlite":
+        assert not any('FROM "core_archiveresult"' in q["sql"] for q in queries)
+        assert not any('FROM "core_snapshot"' in q["sql"] and "LIMIT 51" in q["sql"] for q in queries)
+    ArchiveResult.objects.filter(pk=result.pk).update(status="failed")
+    assert b"abx-file-icon-singlefile" not in visit()
+    newer = Snapshot.objects.create(url="https://news.ycombinator.com/newest", title="Another release", crawl=crawl, status="sealed")
+    newer.tags.add(tag)
+    changed = visit()
+    assert changed.index(b"Another release") < changed.index(b"Release notes")
+
+
+@pytest.mark.parametrize("mode", ["tag", "domain", "folder"])
+def test_large_scope_reads_in_date_order_with_existing_indexes(admin_client, admin_user, mode):
+    from django.utils import timezone
+
+    crawl = Crawl.objects.create(urls="https://news.ycombinator.com/", created_by=admin_user)
+    tag = Tag.objects.create(name="Technology")
+    folder = Folder.objects.create(name="News", rules={"field": "domain", "lookup": "exact", "value": "news.ycombinator.com"})
+    rows = Snapshot.objects.bulk_create(
+        [Snapshot(url=f"https://news.ycombinator.com/item?id={i}", timestamp=str(1900900000 + i), crawl=crawl) for i in range(630)],
+    )
+    Snapshot.objects.filter(crawl=crawl).update(created_at=timezone.now())
+    SnapshotTag.objects.bulk_create([SnapshotTag(snapshot=row, tag=tag) for row in rows])
+    Snapshot.objects.create(url="https://lobste.rs/", crawl=crawl)
+    if connection.vendor == "sqlite":
+        with connection.cursor() as cursor:
+            cursor.execute("ANALYZE core_snapshot")
+    params = {mode: {"tag": tag.pk, "domain": "*.ycombinator.com", "folder": str(folder.pk)}[mode], "p": 2}
+    with CaptureQueriesContext(connection) as queries:
+        response = admin_client.get("/admin/core/snapshot/", params, HTTP_HOST=ADMIN_TEST_HOST)
+    assert response.status_code == 200
+    assert [obj.pk for obj in response.context["cl"].result_list] == sorted((row.pk for row in rows), reverse=True)[50:100]
+    if connection.vendor == "sqlite":
+        sql = next(q["sql"] for q in queries if "LIMIT 51 OFFSET 50" in q["sql"])
+        with connection.cursor() as cursor:
+            cursor.execute("EXPLAIN QUERY PLAN " + sql)
+            plan = " ".join(str(row[-1]) for row in cursor.fetchall())
+        assert "core_snapshot_created_at_" in plan, plan
+
+
+@pytest.mark.django_db(transaction=True)
+def test_snapshot_sidebar_switch_preserves_return_url_and_uncached_fallback(admin_client, snapshot, settings, tmp_path):
+    from lxml.html import fromstring
+
+    path = "/admin/core/snapshot/"
+    snapshot.save_tags(["Research"])
+    assert admin_client.get(path, HTTP_HOST=ADMIN_TEST_HOST).status_code == 200
+    folders = admin_client.get(path, HTTP_HOST=ADMIN_TEST_HOST)
+    tags = admin_client.get(path, {"sidebar": "tags"}, HTTP_HOST=ADMIN_TEST_HOST)
+    if connection.vendor == "sqlite":
+        assert tags.context["cl"].snapshot_cached_rows
+    first = fromstring(folders.content)
+    second = fromstring(tags.content)
+    link = '//table[@id="result_list"]//th[@class="field-created_at_display"]/a/@href'
+    assert "sidebar" not in first.xpath(link)[0]
+    assert "sidebar%3Dtags" in second.xpath(link)[0]
+    csrf = '//form[@id="changelist-form"]/input[@name="csrfmiddlewaretoken"]/@value'
+    assert first.xpath(csrf)[0] != second.xpath(csrf)[0]
+
+    # A file in place of the scratch directory prevents both reads and writes.
+    blocked = tmp_path / "unavailable"
+    blocked.write_text("occupied")
+    settings.CACHES = {**settings.CACHES, "search_results": {**settings.CACHES["search_results"], "LOCATION": blocked}}
+    response = admin_client.get(path, {"sidebar": "tags"}, HTTP_HOST=ADMIN_TEST_HOST)
+    assert response.status_code == 200
+    assert not response.context["cl"].snapshot_cached_rows
+    assert response.context["sidebar_entries"][0]["name"] == "Research"
+    assert fromstring(response.content).xpath(link) == second.xpath(link)

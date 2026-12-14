@@ -7,10 +7,41 @@ document.addEventListener('DOMContentLoaded', () => {
         // Shared settings reveal invalid controls in hidden tabs before saving.
         // Django admin's default novalidate otherwise bypasses that handler.
         form.noValidate = false;
-        const value = input => input.multiple ? JSON.stringify([...input.selectedOptions].map(option => option.value)) : input.type === 'checkbox' ? input.checked : input.value;
+        const value = input => input.multiple ? JSON.stringify([...input.selectedOptions].map(option => option.value)) : input.type === 'checkbox' || input.type === 'radio' ? input.checked : input.value;
         const inputs = [...settings.querySelectorAll('.plugin-config-input[name][data-config-key]')];
         const original = new Map(inputs.map(input => [input, value(input)]));
         const pending = [...form.querySelectorAll('[name="settings_changed"]')].map(input => input.value);
+        const changed = input => value(input) !== original.get(input);
+        const toolbar = form.id === 'persona_form' && document.querySelector('.archivebox-toolbar:has(.ab-settings-save-top)');
+        if (toolbar) {
+            // The key-value editor populates its hidden JSON value during document
+            // initialization. Read it at window bubbling time, after those handlers.
+            window.addEventListener('DOMContentLoaded', () => {
+                const fields = [...form.elements].filter(input => input.name && !input.disabled && !settings.contains(input));
+                fields.forEach(input => original.set(input, value(input)));
+                const rejected = pending.length > 0 || Boolean(form.querySelector('.errornote'));
+                let frame;
+                function updateToolbar() {
+                    // Sidebar switches and quantity widgets also update their backing
+                    // inputs. Compare the final values once, including edits undone.
+                    cancelAnimationFrame(frame);
+                    frame = requestAnimationFrame(() => {
+                        toolbar.classList.toggle('is-dirty', rejected || fields.some(changed) || inputs.some(changed));
+                    });
+                }
+                form.addEventListener('input', updateToolbar);
+                form.addEventListener('change', updateToolbar);
+                form.addEventListener('reset', updateToolbar);
+                form.addEventListener('click', event => {
+                    if (event.target.closest('[data-remove-config-row]')) updateToolbar();
+                });
+                // Actions wrap into multiple rows on narrow screens.
+                new ResizeObserver(() => {
+                    document.documentElement.style.setProperty('--toolbar-height', toolbar.offsetHeight + 'px');
+                }).observe(toolbar);
+                updateToolbar();
+            }, {once: true});
+        }
         const marker = document.createElement('input');
         marker.type = 'hidden'; marker.name = 'settings_editor'; marker.value = '1'; form.append(marker);
         const mark = event => event.target.closest('.plugin-config-field')?.classList.add('settings-edited');
@@ -18,8 +49,8 @@ document.addEventListener('DOMContentLoaded', () => {
         settings.addEventListener('change', mark);
         form.addEventListener('submit', () => {
             form.querySelectorAll('[name="settings_changed"]').forEach(input => input.remove());
-            const changed = new Set([...pending, ...inputs.filter(input => value(input) !== original.get(input)).map(input => input.dataset.configKey)]);
-            changed.forEach(key => {
+            const changedKeys = new Set([...pending, ...inputs.filter(changed).map(input => input.dataset.configKey)]);
+            changedKeys.forEach(key => {
                 const input = document.createElement('input');
                 input.type = 'hidden'; input.name = 'settings_changed'; input.value = key; form.append(input);
             });

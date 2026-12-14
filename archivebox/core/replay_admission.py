@@ -82,7 +82,8 @@ def _has_save_authorization(scope, api):
 
 
 class _BufferedResponse:
-    def __init__(self):
+    def __init__(self, ordinary_limit):
+        self._ordinary_limit = ordinary_limit
         self._pending = []
         self._context = None
         self._enabled = self._discarded = self._stream_end = False
@@ -104,8 +105,12 @@ class _BufferedResponse:
         async def capture(message):
             if self._discarded:
                 return
+            kind = message["type"]
+            if kind == "http.response.start" and self._enabled:
+                # Resource sampling can reduce capacity after admission, while
+                # the view is still preparing a response the client can follow.
+                self._enabled = self._ordinary_limit() == 1
             if self._enabled:
-                kind = message["type"]
                 if self._stream_end:
                     # Let callers read earlier chunks without waiting on cleanup,
                     # but don't advertise completion while a follow-up would still
@@ -372,12 +377,14 @@ class ReplayAdmission:
         if qualification is not None and not qualification.cancelled():
             qualification.exception()
 
-    async def _serve_ordinary(self, scope, receive, send, buffered=None):
-        if buffered is not None:
-            scope = {**scope, DEFER_BUFFERED_RESPONSE: buffered.defer}
+    def _ordinary_limit(self):
+        return max(1, self.max_active - 1) if self.max_active is not None else None
+
+    async def _serve_ordinary(self, scope, receive, send, buffered):
+        scope = {**scope, DEFER_BUFFERED_RESPONSE: buffered.defer}
         route_root = scope["path"].removeprefix("/").partition("/")[0]
         if scope["method"] not in {"GET", "HEAD"} or route_root in {"add", "admin", "api"}:
-            return await self.application(scope, receive, buffered.wrap(send) if buffered is not None else send)
+            return await self.application(scope, receive, buffered.wrap(send))
 
         loop = asyncio.get_running_loop()
         admitted_at = loop.time()
@@ -428,8 +435,7 @@ class ReplayAdmission:
             callsite = replay_io_callsite(operation.thread_id) if operation is not None else None
             if current_operation[0] is not operation:
                 callsite = "operation-finished"
-            if buffered is not None:
-                buffered.discard()
+            buffered.discard()
             timeout_response = loop.create_task(send_timeout(operation, timeout_at, callsite))
             record_replay_preheader_timeout(timeout_span, operation, timeout_at, loop.time() - admitted_at)
 
@@ -501,7 +507,7 @@ class ReplayAdmission:
                     REPLAY_PREHEADER_OPERATION: current_operation,
                 },
                 receive,
-                buffered.wrap(send_before_timeout) if buffered is not None else send_before_timeout,
+                buffered.wrap(send_before_timeout),
             )
         finally:
             finished = True
@@ -526,20 +532,19 @@ class ReplayAdmission:
             return
         # Leave one slot for saving without relaxing the ordinary HTTP limit.
         # At the one-slot floor both classes still need to make progress.
-        ordinary_limit = max(1, self.max_active - 1) if self.max_active is not None else None
+        ordinary_limit = self._ordinary_limit()
         if ordinary_limit is None or (self.active - self.save_active < ordinary_limit and self.active < self.max_active):
             # A client can follow a completed redirect before Django closes
             # its response. Keep both streaming lifetimes and the one-slot
             # limit intact: publish only small, ready responses or an opted-in
             # stream terminator after cleanup.
-            buffered = _BufferedResponse() if ordinary_limit == 1 else None
+            buffered = _BufferedResponse(self._ordinary_limit)
             self.active += 1
             try:
                 result = await self._serve_ordinary(scope, receive, send, buffered)
             finally:
                 self.active -= 1
-            if buffered is not None:
-                await buffered.flush(send)
+            await buffered.flush(send)
             return result
 
         route = (scope["method"], scope["path"])

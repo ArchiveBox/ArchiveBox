@@ -205,6 +205,9 @@ def test_snapshot_stream_preserves_native_rows_selection_and_tag_editors(client,
             snapshot.tags.add(tag)
     path = reverse("admin:core_snapshot_changelist")
     client.force_login(admin_user)
+    # The first request can provision the Machine. Exercise subsequent hits
+    # too so a warm page must preserve the same visible batch and selection.
+    assert client.get(path, HTTP_HOST=ADMIN_TEST_HOST).status_code == 200
     buffered = client.get(path, HTTP_HOST=ADMIN_TEST_HOST)
     assert buffered.status_code == 200 and not buffered.streaming
     browser = AsyncClient()

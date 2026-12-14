@@ -181,6 +181,8 @@ def test_admin_previews_load_without_scrolling_and_after_panel_navigation(snapsh
         assert images.last.evaluate("image => image.naturalWidth") > 0
         assert images.first.evaluate("image => image.naturalWidth") > 0
         expect(images.first).to_have_attribute("src", re.compile(r"/screenshot/screenshot\.png\?"))
+        assert all("thumbnail=1" in url for url in requests)
+        assert images.last.evaluate("image => image.naturalWidth") == 400
         assert len(requests) == 51
         assert any("/screenshot/missing.png?" in url for url in requests)
         assert all("/_card/" not in url for url in requests)
@@ -220,3 +222,54 @@ def test_admin_previews_load_without_scrolling_and_after_panel_navigation(snapsh
         print("NOJS", {"letter_visible": True, "native_link_opened": True, "inert_templates": 50})
         nojs.close()
         browser.close()
+
+
+def test_admin_thumbnail_preserves_original_and_requires_login(admin_client, snapshot):
+    from io import BytesIO
+    from django.db import connection
+    from django.test import Client
+    from django.test.utils import CaptureQueriesContext
+    from django.urls import reverse
+    from PIL import Image
+    from archivebox.core.models import ArchiveResult
+
+    path = snapshot.output_dir / "screenshot/capture.png"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(Path(__file__).parents[2] / "publicsite/assets/social-card.png", path)
+    original = path.read_bytes()
+    ArchiveResult.objects.create(
+        snapshot=snapshot,
+        plugin="screenshot",
+        status="succeeded",
+        output_str="screenshot/capture.png",
+        output_files={"capture.png": {"size": len(original), "mimetype": "image/png"}},
+    )
+    url = reverse("admin:core_snapshot_preview", args=(snapshot.pk, "screenshot", path.name))
+    small = url + "?thumbnail=1"
+    response = admin_client.get(small, HTTP_HOST=ADMIN_TEST_HOST)
+    assert response.status_code == 200
+    assert response["Content-Type"] == "image/jpeg"
+    assert "private" in response["Cache-Control"] and "immutable" in response["Cache-Control"]
+    assert {"Cookie", "Authorization"} <= {s.strip() for s in response["Vary"].split(",")}
+    assert len(response.content) < len(original) // 2
+    with Image.open(BytesIO(response.content)) as image:
+        assert image.size == (400, 210)
+        image.verify()
+    with CaptureQueriesContext(connection) as queries:
+        assert admin_client.get(small, HTTP_HOST=ADMIN_TEST_HOST).content == response.content
+    # A grid can request fifty previews. Resolving the owner for each path
+    # must not load the crawl's seed list or trigger separate relation reads.
+    reads = [q["sql"] for q in queries if 'FROM "core_snapshot"' in q["sql"] or 'FROM "crawls_crawl"' in q["sql"]]
+    assert len(reads) == 1
+    assert '"auth_user"."username"' in reads[0]
+    assert '"crawls_crawl"."urls"' not in reads[0]
+    assert '"core_snapshot"."config"' not in reads[0]
+    assert Client().get(small, HTTP_HOST=ADMIN_TEST_HOST).status_code == 302
+    full = admin_client.get(url, HTTP_HOST=ADMIN_TEST_HOST)
+    assert b"".join(full.streaming_content) == original == path.read_bytes()
+
+    # A replaced or truncated capture must not reuse a previous thumbnail.
+    path.write_bytes(original[:100])
+    fallback = admin_client.get(small, HTTP_HOST=ADMIN_TEST_HOST)
+    assert fallback["Content-Type"] == "image/png"
+    assert b"".join(fallback.streaming_content) == original[:100]

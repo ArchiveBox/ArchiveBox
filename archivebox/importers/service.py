@@ -7,6 +7,7 @@ import subprocess
 import threading
 import time
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from abx_plugins.plugins.base.importers import read_records
 from django.db import IntegrityError, transaction
@@ -18,7 +19,7 @@ from archivebox.config.constants import CONSTANTS
 from archivebox.crawls.models import Crawl
 from archivebox.crawls.schedule_util import next_run_for_schedule
 from archivebox.machine.models import Process
-from archivebox.misc.util import validate_url
+from archivebox.misc.util import iri_to_uri, validate_url
 from archivebox.plugins.discovery import get_opencode_provider_keys, get_plugin_catalog
 
 from .catalog import get_importer
@@ -187,6 +188,14 @@ def _read_output(run, command, config, output_dir: Path, cancellation):
     return records[:-1], records[-1]
 
 
+def _source_url_key(url: str):
+    # An anchor on a feed still downloads the entire feed. Keep queries and
+    # hash routes distinct because they can address individual documents.
+    parts = urlsplit(iri_to_uri(url.strip()))
+    fragment = parts.fragment if parts.fragment.startswith(("/", "!")) else ""
+    return parts.scheme, parts.netloc.lower(), parts.path.rstrip("/"), parts.query, fragment
+
+
 def _finish(run, items, result):
     source = run.source
     account = result.get("account", {})
@@ -198,6 +207,22 @@ def _finish(run, items, result):
         identity_pinned = source.checkpoint or (definition.auth == "persona" and source.account.get("id"))
         if identity_pinned and source.account.get("id") != account.get("id"):
             raise ValueError("The connected account changed. Reset progress before importing from the new account.")
+
+    # A connector may return a link back to its own discovery page. Filter
+    # after validating the batch so its checkpoint still advances even when
+    # there are no items to capture. Preview must show the same selection.
+    if items:
+        sources = {
+            _source_url_key(value)
+            for key, spec in definition.fields.items()
+            if spec.get("format") == "uri" and (value := run.request["settings"].get(key) or spec.get("default"))
+        }
+        # Browser importers may discover their source after login.
+        source_url = result.get("checkpoint", {}).get("source_url")
+        if isinstance(source_url, str) and source_url:
+            sources.add(_source_url_key(source_url))
+        if sources:
+            items = [item for item in items if _source_url_key(item["url"]) not in sources]
 
     # Resolve config before entering the short DB-only commit. No plugin/network/filesystem work in it.
     crawl = None

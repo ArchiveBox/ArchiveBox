@@ -7,7 +7,7 @@ from html import escape
 from urllib.parse import urlsplit
 
 from django.contrib import admin, messages
-from django.core.exceptions import PermissionDenied, ValidationError
+from django.core.exceptions import EmptyResultSet, PermissionDenied, ValidationError
 from django.urls import path, reverse
 from django.shortcuts import get_object_or_404, redirect
 from django.http import JsonResponse, HttpResponseBadRequest, HttpResponseNotAllowed, Http404
@@ -17,7 +17,9 @@ from django.utils.html import format_html
 from django.utils.safestring import mark_safe
 from django.utils.cache import patch_vary_headers
 from django.utils.translation import gettext
-from django.db.models import Count, Prefetch
+from django.db.models import BooleanField, Count, Prefetch
+from django.db.models.expressions import Col, RawSQL
+from django.db.models.lookups import Lookup
 from django import forms
 from django.template import Context, Template, RequestContext
 from django.template.loader import render_to_string
@@ -59,6 +61,7 @@ from archivebox.core.models import Tag, Snapshot, ArchiveResult, Folder
 from archivebox.core.list_results_util import favicon_results, load_snapshot_list_results, snapshot_favicon_data
 from archivebox.crawls.models import Crawl
 from archivebox.core.admin_timing import timed_admin_view
+from archivebox.core.snapshot_list_cache import read_snapshot_list, snapshot_list_key
 from archivebox.core.admin_archiveresults import render_archiveresults_list
 from archivebox.progressmonitor.views import progress_endpoint
 from archivebox.core.permissions import (
@@ -294,6 +297,40 @@ class SnapshotChangeList(SearchResultsChangeList):
             obj.__dict__["_snapshot_card_results"] = summary.results
             obj.__dict__["_snapshot_thumbnail_image_paths"] = summary.thumbnail_image_paths
 
+    @staticmethod
+    def _indexed_scope_page(queryset, root, offset, limit, count):
+        from django.db import connections
+        from archivebox.misc.db import approximate_row_counts
+
+        db = connections[queryset.db]
+        if db.vendor != "sqlite" or queryset.query.order_by[:1] != ("-created_at",):
+            return None
+        if count is not None:
+            if count < 512:
+                return None
+        elif not all(
+            isinstance(leaf, Lookup)
+            and isinstance(leaf.lhs, Col)
+            and leaf.lhs.target.name in {"reversed_domain", "id", "output_size", "folder"}
+            for leaf in queryset.query.where.leaves()
+        ):
+            # Arbitrary smart rules can require expensive per-row work. Keep
+            # their short-circuiting ordered probes.
+            return None
+        if not 512 <= approximate_row_counts(db).get(Snapshot._meta.db_table, 0) <= 100_000:
+            return None
+        # For medium collections, intersect the two existing indexes by
+        # SQLite rowid. A normal IN drives random table reads and a sort
+        # for every match. Unary + lets the date index drive instead,
+        # fetching UUIDs only for matches up to the requested page.
+        members = queryset.order_by().values_list(RawSQL('"core_snapshot".rowid', ()))
+        try:
+            sql, params = members.query.get_compiler(using=queryset.db).as_sql()
+        except EmptyResultSet:
+            return []
+        matching = RawSQL(f"+rowid IN ({sql})", params, output_field=BooleanField())
+        return list(root.filter(matching).order_by(*queryset.query.order_by)[offset : offset + limit])
+
     def get_results(self, request):
         if getattr(request, "_archivebox_search_filter_only", False):
             return
@@ -310,6 +347,7 @@ class SnapshotChangeList(SearchResultsChangeList):
         root_ids = self.root_queryset.values_list("pk", flat=True)
         streamed_ids = streamed_page_ids(request)
         indexed_count = None
+        scope = {key for key, value in request.GET.items() if value and key not in {"p", "sidebar", "sidebar_sort"}}
         if (
             streamed_ids is None
             and request.GET.get("domain")
@@ -318,7 +356,6 @@ class SnapshotChangeList(SearchResultsChangeList):
             # Reuse the exact indexed count to choose the smaller paging scope.
             indexed_count = self.queryset.order_by().values("pk").count()
         elif streamed_ids is None and not self.root_queryset.query.where and not self.queryset.query.is_empty():
-            scope = {key for key, value in request.GET.items() if value and key not in {"p", "sidebar", "sidebar_sort"}}
             single_related_tag = scope == {"tags__id__exact"} and len(request.GET.getlist("tags__id__exact")) == 1
             if scope == {"tag"} or single_related_tag:
                 from archivebox.core.tag_util import annotate_tag_snapshot_counts
@@ -341,16 +378,26 @@ class SnapshotChangeList(SearchResultsChangeList):
                     # Smart folders and combined filters retain async counts.
                     indexed_count = self.queryset.order_by().values("folder_id").count()
 
+        self.snapshot_page_key = None
+        self.snapshot_cached_rows = None
+        if not self.query and not self.show_all and not self.is_popup and size <= 100:
+            self.snapshot_page_key = snapshot_list_key(request, queryset_ids.db, start, size, self.list_display, query=queryset_ids.query)
+        cached = read_snapshot_list(self.snapshot_page_key)
+
         def read_page(offset, limit):
             if streamed_ids is not None:
                 return streamed_ids[offset : offset + limit]
             cached_page = cached_search_rank_page(request, start=offset, size=limit)
             if cached_page is not None:
                 return cached_page
+            if scope in ({"domain"}, {"tag"}, {"folder"}, {"tags__id__exact"}) and not self.root_queryset.query.where:
+                page = self._indexed_scope_page(queryset_ids, root_ids, offset, limit, indexed_count)
+                if page is not None:
+                    return page
             return snapshot_page(queryset_ids, base_queryset=root_ids, start=offset, size=limit, count=indexed_count)
 
         preview = bool(self.query and not self.show_all and not start and request.headers.get("X-ArchiveBox-Search-Fragment") == "preview")
-        page_ids = read_page(0 if self.show_all else start, 2 if preview else size + 1)
+        page_ids = cached[0] if cached else read_page(0 if self.show_all else start, 2 if preview else size + 1)
         if pending and start and not page_ids:
             # A bookmark can request a page beyond the confirmed matches. Keep
             # displaying the first page until this stream reaches that offset.
@@ -455,6 +502,15 @@ class SnapshotChangeList(SearchResultsChangeList):
         self.retained_rows = 0
         if previous and self.query and request.method == "GET" and request.GET.get("_embedded") != "crawl":
             self.retained_rows, self.row_cursor = search_row_cursor(self.result_list, previous)
+        # Always hydrate through the live scoped queryset. A concurrent edit
+        # can remove rows between looking up the page and reading its objects.
+        if len(self.result_list) == len(page_ids[:size]):
+            self.snapshot_page_ids = page_ids
+            if cached:
+                self.snapshot_cached_rows, self.snapshot_cached_filters = cached[1:]
+                return
+        else:
+            self.snapshot_page_key = None
         self._attach_archiveresult_summaries(self.result_list[self.retained_rows :])
 
 
@@ -935,7 +991,19 @@ class SnapshotAdmin(SearchResultsAdminMixin, ConfigEditorMixin, BaseModelAdmin):
 
     def preview_view(self, request, object_id, plugin, filename):
         """Serve a saved image output from the authenticated admin origin."""
-        snapshot = get_object_or_404(Snapshot, pk=object_id)
+        # Modern storage paths use the crawl owner's username. Loading the
+        # whole crawl here would reread every seed URL for every thumbnail.
+        snapshots = Snapshot.objects.select_related("crawl__created_by").only(
+            "id",
+            "url",
+            "timestamp",
+            "created_at",
+            "bookmarked_at",
+            "fs_version",
+            "permissions",
+            "crawl__created_by__username",
+        )
+        snapshot = get_object_or_404(snapshots, pk=object_id)
         if not self.has_view_or_change_permission(request, snapshot):
             raise PermissionDenied
         results = (
@@ -960,7 +1028,14 @@ class SnapshotAdmin(SearchResultsAdminMixin, ConfigEditorMixin, BaseModelAdmin):
         if not output_path:
             raise Http404("Snapshot image does not exist")
         request.archivebox_cache_policy = "private"
-        response = serve_static_with_byterange_support(request, output_path, document_root=snapshot.output_dir)
+        root = snapshot.output_dir
+        response = None
+        if request.GET.get("thumbnail") == "1" and request.method == "GET" and not request.headers.get("Range"):
+            from archivebox.misc.serve_static import screenshot_thumbnail
+
+            response = screenshot_thumbnail(request, output_path, root)
+        if response is None:
+            response = serve_static_with_byterange_support(request, output_path, document_root=root)
         if response.status_code != 304 and not response.headers.get("Content-Type", "").lower().startswith("image/"):
             raise Http404("Snapshot preview is not an image")
         response.headers["Vary"] = "Cookie"
