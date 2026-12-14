@@ -403,7 +403,10 @@ def test_scheduled_media_download_history(archivebox_db):
     initial = config["GALLERYDL_ARGS_EXTRA"]
     video = config["YTDLP_ARGS_EXTRA"]
     assert video[0] == "--download-archive"
-    assert Path(video[1]).is_relative_to(CONSTANTS.CACHE_DIR / "ytdlp")
+    plugins = CONSTANTS.CACHE_DIR / "users" / user.username / "plugins"
+    assert Path(video[1]).parent == plugins / "ytdlp"
+    assert manual["PLUGIN_CACHE_DIR"] == config["PLUGIN_CACHE_DIR"] == str(plugins)
+    assert not plugins.exists()
     assert payload(schedule.enqueue(), feed)["YTDLP_ARGS_EXTRA"] == video
     schedule.config["DELETE_AFTER"] = "7d"
     expiring = payload(schedule.enqueue(), feed)
@@ -415,7 +418,25 @@ def test_scheduled_media_download_history(archivebox_db):
     assert "extractor.twitter.likes.skip=abort:50" in initial
     assert "extractor.twitter.bookmark.skip=abort:50" in initial
     history = Path(initial[initial.index("--download-archive") + 1])
-    assert history.is_relative_to(CONSTANTS.CACHE_DIR)
+    assert history.parent == plugins / "gallerydl"
+    # Upgrading an existing schedule should not replay its entire remote library.
+    import sqlite3
+
+    legacy = CONSTANTS.CACHE_DIR / "gallerydl" / history.name
+    legacy.parent.mkdir(parents=True, exist_ok=True)
+    with sqlite3.connect(legacy) as db:
+        db.execute("CREATE TABLE archive (entry TEXT PRIMARY KEY)")
+        db.execute("INSERT INTO archive VALUES ('twitter_123_1')")
+    previous = legacy.read_bytes()
+    root = Snapshot.objects.create(crawl=schedule.enqueue(), url=feed)
+    runner = CrawlRunner(root.crawl)
+    try:
+        prepared = async_to_sync(runner.load_snapshot_payload)(str(root.id))["config"]
+    finally:
+        asyncio.run(runner.bus.destroy(clear=False))
+    assert prepared["GALLERYDL_ARGS_EXTRA"] == initial
+    assert history.read_bytes() == previous
+    assert not legacy.exists()
     assert args(first, bookmarks) != initial
     child = payload(first, "https://x.com/ArchiveBox/status/1352359281709924352", depth=1)
     assert child["GALLERYDL_ARGS_EXTRA"] == child["YTDLP_ARGS_EXTRA"] == []
@@ -707,6 +728,7 @@ def test_app_and_host_toolchain_settings_only_render_and_resolve_on_machine(arch
         "NODE_V8_COVERAGE": "/tmp/persona-coverage",
         "DATA_DIR": "/tmp/forged-data",
         "ABX_RUNTIME": "forged-runtime",
+        "PLUGIN_CACHE_DIR": "/tmp/forged-cache",
         "CACHE_CANDIDATES": '[{"url":"https://example.net/forged-cache"}]',
     }
     persona.config.update(forged)

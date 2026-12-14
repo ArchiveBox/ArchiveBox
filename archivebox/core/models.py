@@ -3818,11 +3818,13 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
         except (OSError, TypeError, ValueError):
             return {}
 
-    def cache_candidates(self) -> list[dict[str, str]]:
+    def cache_candidates(self) -> list[dict[str, str | bool]]:
         """Return scoped snapshot paths for hooks using a time-bounded database lookup."""
         from contextlib import ExitStack
         from time import monotonic
         from django.db import connections
+
+        from archivebox.config.common import parse_delete_after
 
         result = []
         deadline = monotonic() + 0.1
@@ -3830,6 +3832,9 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
             parsed = urlsplit(self.url)
             if parsed.scheme not in {"http", "https"} or not parsed.hostname or len(self.url) > 8192:
                 return []
+            schedule_id = (
+                self.crawl.schedule_id if self.depth == 0 and not parse_delete_after(self.get_delete_after_config_value()) else None
+            )
             alias = self._state.db
             db = connections[alias]
             scoped = (
@@ -3842,7 +3847,18 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
                 )
                 .exclude(pk=self.pk)
                 .select_related("crawl__created_by")
-                .only("url", "timestamp", "bookmarked_at", "created_at", "fs_version", "crawl__created_by__username")
+                .only(
+                    "url",
+                    "timestamp",
+                    "bookmarked_at",
+                    "created_at",
+                    "fs_version",
+                    "crawl__created_by__username",
+                    "depth",
+                    "delete_at",
+                    "crawl__schedule_id",
+                    "crawl__delete_at",
+                )
                 .order_by("-created_at", "-pk")
             )
             seen = set()
@@ -3874,7 +3890,18 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
                         path = row.get_storage_path_for_version(row.fs_version).relative_to(CONSTANTS.DATA_DIR)
                         if ".." in path.parts:
                             continue
-                        hint = {"url": row.url, "snapdir": str(path), "created_at": row.created_at.isoformat()}
+                        hint: dict[str, str | bool] = {"url": row.url, "snapdir": str(path), "created_at": row.created_at.isoformat()}
+                        # Only retained roots of this exact job can omit a second
+                        # copy. Nearby pages and manual captures need their own files.
+                        if (
+                            schedule_id
+                            and row.crawl.schedule_id == schedule_id
+                            and row.depth == 0
+                            and row.url == self.url
+                            and not row.delete_at
+                            and not row.crawl.delete_at
+                        ):
+                            hint["same_schedule"] = True
                         size += len(json.dumps(hint))
                         if size > 32000:
                             raise OverflowError

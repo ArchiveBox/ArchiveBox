@@ -111,11 +111,27 @@ def _count_selected_hooks(catalog: PluginCatalog, selected_plugins: list[str] | 
     return sum(1 for plugin in selected.values() for hook in plugin.hooks if "CrawlSetup" in hook.name or "Snapshot" in hook.name)
 
 
-def _set_scheduled_download_history(snapshot: Snapshot, config: dict[str, Any], *, create_outputs: bool) -> None:
-    """Reuse native downloader history only for recurring, retained roots."""
+def _set_plugin_cache(snapshot: Snapshot, config: dict[str, Any], *, create_outputs: bool) -> None:
+    """Provide a user-owned plugin cache and isolate each recurring feed's history."""
+    username = snapshot.crawl.created_by.username
+    if username in {"", ".", ".."} or "/" in username or "\\" in username:
+        raise ValueError("Username must be one cache directory component")
+    plugins = CONSTANTS.CACHE_DIR / "users" / username / "plugins"
+    config["PLUGIN_CACHE_DIR"] = str(plugins)
+    if create_outputs:
+        # A redirected user directory could expose another account's downloads.
+        for directory in (plugins.parent.parent, plugins.parent, plugins):
+            if directory.is_symlink():
+                raise ValueError("Plugin cache directories must not be symlinks")
+            directory.mkdir(mode=0o700, exist_ok=True, parents=True)
+
     # Discovered URLs and manual captures stay self-contained. An expiring
     # capture cannot be relied on to hold the only copy of previously seen media.
-    if not snapshot.crawl.schedule_id or snapshot.depth != 0 or parse_delete_after(config.get("DELETE_AFTER")):
+    if not snapshot.crawl.schedule_id or snapshot.depth != 0:
+        return
+    # A whole-page cache hit would mask new gallery or playlist entries.
+    config["GALLERYDL_CACHE_TTL"] = config["YTDLP_CACHE_TTL"] = 0
+    if parse_delete_after(config.get("DELETE_AFTER")):
         return
 
     # Each run gets a new output directory. Keep history in the local cache
@@ -139,9 +155,16 @@ def _set_scheduled_download_history(snapshot: Snapshot, config: dict[str, Any], 
             for arg in args
         ):
             continue
-        history = CONSTANTS.CACHE_DIR / plugin.lower() / f"{key}{suffix}"
+        history = plugins / plugin.lower() / f"{key}{suffix}"
         if create_outputs:
-            history.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            if history.parent.is_symlink() or history.is_symlink():
+                raise ValueError("Download history must not be a symlink")
+            history.parent.mkdir(mode=0o700, exist_ok=True)
+            # The previous hash already included the owner and schedule. Move
+            # just this stream at first use, without scanning anyone else's cache.
+            legacy = CONSTANTS.CACHE_DIR / plugin.lower() / history.name
+            if not history.exists() and legacy.is_file() and not legacy.parent.is_symlink() and not legacy.is_symlink():
+                legacy.rename(history)
         extra = [*config[extra_key], "--download-archive", str(history)]
         # Only stop early on newest-first feeds. Other galleries may
         # append new media after a long prefix of previously seen items.
@@ -1313,7 +1336,7 @@ class CrawlRunner:
                     "snapshot_id": str(snapshot.id),
                 },
             )
-            _set_scheduled_download_history(snapshot, config, create_outputs=create_outputs)
+            _set_plugin_cache(snapshot, config, create_outputs=create_outputs)
             normalized_config = normalize_runtime_config(config)
             normalized_config["CACHE_CANDIDATES"] = json.dumps(snapshot.cache_candidates() if create_outputs else [])
             configured_plugins = parse_plugin_selection(normalized_config.get("PLUGINS"))
