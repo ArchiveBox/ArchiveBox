@@ -22,6 +22,11 @@ def test_zip64_browser_seeks_saved_output_from_any_plugin(snapshot, live_server,
     snapshot.save(update_fields=["permissions"])
     output = snapshot.output_dir / "staticfile" / "nested" / "contents.zip"
     output.parent.mkdir(parents=True)
+    # A short directory can fit in the last range even when the archive does not.
+    short = output.with_name("short.zip")
+    with zipfile.ZipFile(short, "w") as archive:
+        archive.writestr("readme.txt", "Saved file listing")
+        archive.writestr("data.txt", b"x" * 100_000)
     with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_DEFLATED) as archive:
         archive.writestr("folder/readme.txt", "Seekable ZIP64 preview content")
         archive.writestr("folder/page.html", '<script>document.title="unsafe"</script>')
@@ -44,7 +49,16 @@ def test_zip64_browser_seeks_saved_output_from_any_plugin(snapshot, live_server,
                 else None
             ),
         )
-        page.goto(f"http://{host}:{port}/staticfile/nested/?files=1")
+        listing = f"http://{host}:{port}/staticfile/nested/?files=1"
+        page.goto(listing)
+        page.locator(".directory-link").filter(has_text="short.zip").click()
+        expect(page.locator("#entries")).to_contain_text("readme.txt")
+        size = short.stat().st_size
+        assert reads == [(206, f"bytes={size - 65557}-{size - 1}", "65557")]
+        page.get_by_role("button", name="readme.txt", exact=False).click()
+        expect(page.locator("#content")).to_have_text("Saved file listing")
+        reads.clear()
+        page.goto(listing)
         page.locator(".directory-link").filter(has_text="contents.zip").click()
         expect(page.locator("#entries")).to_contain_text("folder")
         expect(page.locator("#entries")).not_to_contain_text("unsafe.txt")

@@ -903,6 +903,21 @@ def snapshot_thumbnail(context, snapshot, admin=False, width="100px", height="10
 
 
 @register.simple_tag(takes_context=True)
+def snapshot_index_rows(context, links) -> str:
+    from archivebox.core.settings_stream import FIRST_SNAPSHOT_ROWS
+
+    def render(rows):
+        return "".join(snapshot_index_row(context, link, defer_preview=True) for link in rows)
+
+    if defer := context.get("defer_snapshot_rows"):
+        # Django pops the request context after rendering the page. Keep it
+        # available so later rows build the same detail and replay URLs.
+        context = context.new(context.flatten())
+        return mark_safe(render(links[:FIRST_SNAPSHOT_ROWS]) + defer(lambda: render(links[FIRST_SNAPSHOT_ROWS:])))
+    return mark_safe(render(links))
+
+
+@register.simple_tag(takes_context=True)
 def snapshot_index_row(context, link, defer_preview=False) -> str:
     detail_url = snapshot_detail_url(context, link)
 

@@ -17,8 +17,10 @@ _TEMPLATES = CONSTANTS.PACKAGE_DIR / "templates"
 # Short single-line results need more rows to cover a desktop viewport.
 FIRST_SNAPSHOT_ROWS = 18
 _SNAPSHOT_LIST = "admin/core/snapshot/change_list.html"
+_PUBLIC_INDEX = "public_index.html"
 _STREAM_TEMPLATES = {
     _SNAPSHOT_LIST: _SNAPSHOT_LIST,
+    _PUBLIC_INDEX: "core/public_index.html",
     "add.html": "core/add.html",
     "admin/machine/machine/change_form.html": "admin/machine/machine/change_form.html",
     "admin/personas/persona/change_form.html": "admin/personas/persona/change_form.html",
@@ -61,14 +63,22 @@ def stream_ui_response(request, response):
         return response
 
     name = response.template_name
-    if isinstance(name, (tuple, list)) and len(name) == 1:
+    # ListView appends a model template fallback. Search fragments have their
+    # own first choice and must still render as complete fragments.
+    if isinstance(name, (tuple, list)) and name and (len(name) == 1 or name[0] == _PUBLIC_INDEX):
         name = name[0]
     if not isinstance(name, str) or name not in _STREAM_TEMPLATES:
         return response
     context = response.context_data or {}
     form = context.get("form") if name == "add.html" else getattr(context.get("adminform"), "form", None)
     defer_key = "defer_settings_grid"
-    if name == _SNAPSHOT_LIST:
+    if name == _PUBLIC_INDEX:
+        # Only defer rows already hydrated by PublicIndexView before headers.
+        rows = context.get("object_list")
+        if request.GET.get("q") or context.get("search_fragment") or not isinstance(rows, list) or len(rows) < 2 * FIRST_SNAPSHOT_ROWS:
+            return response
+        defer_key = "defer_snapshot_rows"
+    elif name == _SNAPSHOT_LIST:
         cl = context.get("cl")
         if (
             not cl

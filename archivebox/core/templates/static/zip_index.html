@@ -489,8 +489,10 @@
             );
           if (offset + size > archive.size || offset < 0)
             throw Error("Invalid ZIP directory bounds");
-          let buffer = new Uint8Array(),
-            base = -1;
+          // The end-record search often fetched the entire central directory.
+          // Start with that range and fetch more only when a record falls outside it.
+          let buffer = tail,
+            base = archive.size - tail.length;
           const read = async (position, length) => {
             if (position < offset || position + length > offset + size)
               throw Error("Invalid ZIP entry bounds");

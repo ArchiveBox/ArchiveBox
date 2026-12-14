@@ -436,6 +436,10 @@ def live_server(request):
     server.thread.static_handler = lambda application: application
     server.start()
     try:
+        # Chromium opens separate connections for each visible snapshot origin.
+        # Django's ten-slot listen queue can reset card requests before the
+        # test server even accepts them, especially on macOS.
+        server.thread.httpd.socket.listen(socket.SOMAXCONN)
         yield server
     finally:
         server.stop()

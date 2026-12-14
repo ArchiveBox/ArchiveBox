@@ -10,7 +10,7 @@ from lxml import html
 
 from archivebox.machine.models import Machine
 from archivebox.personas.models import Persona
-from archivebox.tests.conftest import ADMIN_TEST_HOST
+from archivebox.tests.conftest import ADMIN_TEST_HOST, WEB_TEST_HOST
 
 
 @pytest.mark.django_db
@@ -190,6 +190,28 @@ def test_settings_streaming_leaves_timing_custom_templates_and_validation_buffer
     assert b'id="plugin-settings"' in custom.content
 
 
+def _snapshot_chunks(browser, path, host):
+    body_queries = []
+    reading_body = False
+
+    def record_query(execute, sql, params, many, context):
+        if reading_body:
+            body_queries.append(sql)
+        return execute(sql, params, many, context)
+
+    async def read():
+        nonlocal reading_body
+        response = await browser.request(method="GET", path=path, headers=[(b"host", host.encode())])
+        assert response.status_code == 200 and response.streaming and response.is_async
+        reading_body = True
+        return [block async for block in response.streaming_content]
+
+    with connection.execute_wrapper(record_query):
+        chunks = async_to_sync(read)()
+    assert not body_queries
+    return chunks
+
+
 @pytest.mark.django_db(transaction=True)
 def test_snapshot_stream_preserves_native_rows_selection_and_tag_editors(client, admin_user, crawl):
     from archivebox.core.models import Snapshot, Tag
@@ -213,24 +235,7 @@ def test_snapshot_stream_preserves_native_rows_selection_and_tag_editors(client,
     browser = AsyncClient()
     browser.cookies.update(client.cookies)
 
-    body_queries = []
-    reading_body = False
-
-    def record_query(execute, sql, params, many, context):
-        if reading_body:
-            body_queries.append(sql)
-        return execute(sql, params, many, context)
-
-    async def read():
-        nonlocal reading_body
-        response = await browser.request(method="GET", path=path, headers=[(b"host", ADMIN_TEST_HOST.encode())])
-        assert response.status_code == 200 and response.streaming and response.is_async
-        reading_body = True
-        return [block async for block in response.streaming_content]
-
-    with connection.execute_wrapper(record_query):
-        chunks = async_to_sync(read)()
-    assert not body_queries
+    chunks = _snapshot_chunks(browser, path, ADMIN_TEST_HOST)
     document = html.fromstring(b"".join(chunks))
     expected = html.fromstring(buffered.content)
     selector = '//table[@id="result_list"]/tbody/tr[@data-snapshot-id]'
@@ -244,3 +249,47 @@ def test_snapshot_stream_preserves_native_rows_selection_and_tag_editors(client,
     assert [r.attrib["data-snapshot-id"] for r in rows] == expected_ids
     assert [html.tostring(r, with_tail=False) for r in rows] == [html.tostring(r, with_tail=False) for r in expected_rows]
     assert len({r.xpath('.//input[@name="_selected_action"]/@value')[0] for r in rows}) == len(rows)
+
+
+@pytest.mark.django_db(transaction=True)
+def test_public_index_stream_preserves_rows_and_media(client, crawl):
+    from archivebox.core.models import ArchiveResult, Snapshot, Tag
+
+    for i in range(51):
+        saved = Snapshot.objects.create(
+            crawl=crawl,
+            url=f"https://github.com/ArchiveBox/ArchiveBox/issues/{i + 1}",
+            status=Snapshot.StatusChoices.SEALED,
+            config={"PERMISSIONS": "public"},
+        )
+        if i == 2:
+            # Exercise a deferred row with links that need the request host.
+            saved.tags.add(Tag.objects.create(name="ArchiveBox issues"))
+            for plugin, path in (("screenshot", "screenshot.png"), ("favicon", "favicon.ico")):
+                ArchiveResult.objects.create(
+                    snapshot=saved,
+                    plugin=plugin,
+                    status=ArchiveResult.StatusChoices.SUCCEEDED,
+                    output_str=path,
+                    output_files={path: {"size": 1024}},
+                    output_size=1024,
+                )
+
+    path = reverse("public-index")
+    buffered = client.get(path, HTTP_HOST=WEB_TEST_HOST)
+    assert buffered.status_code == 200 and not buffered.streaming
+    browser = AsyncClient()
+    chunks = _snapshot_chunks(browser, path, WEB_TEST_HOST)
+    selector = '//table[@id="table-bookmarks"]/tbody/tr[@data-snapshot-id]'
+    expected = html.fromstring(buffered.content).xpath(selector)
+    assert len(expected) == 50
+    assert [row.get("data-snapshot-id") for row in html.fromstring(chunks[0]).xpath(selector)] == [
+        row.get("data-snapshot-id") for row in expected[:18]
+    ]
+    assert b"ArchiveBox issues" in chunks[1] and b"_card/" in chunks[1] and b"favicon.ico" in chunks[1]
+    actual = html.fromstring(b"".join(chunks)).xpath(selector)
+    assert [html.tostring(row, with_tail=False) for row in actual] == [html.tostring(row, with_tail=False) for row in expected]
+
+    last_page = async_to_sync(browser.request)(method="GET", path=path, headers=[(b"host", WEB_TEST_HOST.encode())], query_string=b"page=2")
+    assert last_page.status_code == 200 and not last_page.streaming
+    assert len(html.fromstring(last_page.content).xpath(selector)) == 1

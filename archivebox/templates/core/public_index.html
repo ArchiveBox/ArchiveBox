@@ -728,9 +728,9 @@
                     </tr>
                 </thead>
                 <tbody>
-                    {% for link in object_list %}
-                        {% snapshot_index_row link defer_preview=True %}
-                    {% empty %}{% if not search_retained %}
+                    {% if object_list %}
+                        {% snapshot_index_rows object_list %}
+                    {% elif not search_retained %}
                         <tr>
                             <td colspan="7" class="public-search-empty">
                                 {% if public_search_stream_pending %}
@@ -743,7 +743,7 @@
                                 {% endif %}
                             </td>
                         </tr>
-                    {% endif %}{% endfor %}
+                    {% endif %}
                 </tbody>
             </table>
         </div>
