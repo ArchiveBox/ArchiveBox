@@ -75,7 +75,8 @@ def test_real_http_overload_rejects_without_queueing_and_recovers(initialized_ar
         process = psutil.Process(worker.pid)
         try:
             deadline = time.monotonic() + 20
-            while "Application startup complete" not in log_path.read_text():
+            # A plain Uvicorn listener is bound after ASGI lifespan startup completes.
+            while f"Uvicorn running on http://127.0.0.1:{port} " not in log_path.read_text():
                 assert worker.poll() is None, log_path.read_text()
                 assert time.monotonic() < deadline, log_path.read_text()
                 time.sleep(0.05)
