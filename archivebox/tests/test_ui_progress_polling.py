@@ -30,6 +30,7 @@ def test_offscreen_progress_backs_off_and_resumes(admin_user, live_server, brows
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(executable_path=str(browser_runtime["chrome_binary"]), args=browser_runtime["chrome_args"])
         page = browser.new_page(viewport={"width": 1200, "height": 600})
+        page.clock.install()
         page.goto(f"http://admin.archivebox.localhost:{port}/admin/login/?next=/admin/")
         page.locator("#id_username").fill(admin_user.username)
         page.locator("#id_password").fill("testpassword")
@@ -67,6 +68,57 @@ def test_offscreen_progress_backs_off_and_resumes(admin_user, live_server, brows
         with page.expect_response(lambda r: "tree=0" in r.url) as collapsed:
             toggle.click()
         assert "active_crawls" not in collapsed.value.json()
+        page.clock.pause_at(page.evaluate("Date.now() / 1000 + 1"))
+        page.evaluate("""() => {
+            window.progressRequests = 0;
+            const fetchProgress = window.fetch;
+            window.fetch = function(input, ...args) {
+                if (new URL(input.url || input, location.href).pathname === '/progress.json') window.progressRequests++;
+                return fetchProgress.call(this, input, ...args);
+            };
+        }""")
+
+        def show_header(visible):
+            viewport.evaluate(
+                """async (el, visible) => {
+                    await new Promise(resolve => {
+                        const observer = new IntersectionObserver(([entry]) => {
+                            if ((entry.isIntersecting && entry.intersectionRect.height > 0) !== visible) return;
+                            observer.disconnect();
+                            resolve();
+                        });
+                        observer.observe(el.querySelector('#progress-monitor'));
+                        el.scrollTop = visible ? 0 : el.scrollHeight;
+                    });
+                }""",
+                visible,
+            )
+
+        # Anchor a new ordinary compact interval after a sustained absence.
+        show_header(False)
+        with page.expect_response(lambda r: "background=1" in r.url):
+            page.clock.run_for(5000)
+        with page.expect_response(lambda r: "tree=0" in r.url and "background=1" not in r.url):
+            show_header(True)
+        count = page.evaluate("progressRequests")
+        page.clock.run_for(1250)
+        show_header(False)
+        # Even if the ordinary timer fires during the viewport exit, there is
+        # no request until its next scheduled visible poll.
+        page.clock.run_for(3900)
+        assert page.evaluate("progressRequests") == count
+        show_header(True)
+        assert page.evaluate("progressRequests") == count
+        with page.expect_response(lambda r: "tree=0" in r.url and "background=1" not in r.url) as next_summary:
+            page.clock.run_for(5000)
+        assert next_summary.value.status == 200
+
+        # Changing to details while out of view must not reuse a summary timer.
+        show_header(False)
+        toggle.evaluate("el => el.click()")
+        with page.expect_response(lambda r: "/progress.json" in r.url and "tree=0" not in r.url) as expanded:
+            show_header(True)
+        assert "active_crawls" in expanded.value.json()
         browser.close()
 
 
