@@ -608,7 +608,7 @@ def test_real_range_delivery_respects_the_response_completion_bound(snapshot, in
 
 
 @pytest.mark.parametrize("blocks", (0, 2))
-@pytest.mark.parametrize("source", ("replay", "importer_log"))
+@pytest.mark.parametrize("source", ("replay", "importer_log", "crawl_file"))
 def test_full_file_sends_last_chunk_after_releasing_its_slot(snapshot, initialized_archive, admin_user, client, blocks, source):
     from threading import Event
 
@@ -648,6 +648,24 @@ def test_full_file_sends_last_chunk_after_releasing_its_slot(snapshot, initializ
                 (b"host", urlsplit(get_admin_base_url()).netloc.encode()),
                 (b"cookie", f"{settings.SESSION_COOKIE_NAME}={session}".encode()),
             ],
+        )
+    elif source == "crawl_file":
+        crawl = Crawl.objects.create(
+            urls=snapshot.url,
+            status=Crawl.StatusChoices.SEALED,
+            retry_at=None,
+            created_by=admin_user,
+            config={"PERMISSIONS": "public"},
+        )
+        crawl_directory = crawl.output_dir
+        crawl_directory.mkdir(parents=True, exist_ok=True)
+        (crawl_directory / "payload.txt").write_bytes(data)
+        path = f"/api/v1/crawls/crawl/{crawl.pk}/files/payload.txt"
+        scope.update(
+            path=path,
+            raw_path=path.encode(),
+            query_string=b"",
+            headers=[(b"host", urlsplit(get_api_base_url()).netloc.encode())],
         )
     else:
         (snapshot.output_dir / "payload.txt").write_bytes(data)
