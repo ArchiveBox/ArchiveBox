@@ -961,6 +961,8 @@ class SnapshotFilterSchema(FilterSchema):
 @paginate(CustomPagination)
 def get_snapshots(request: HttpRequest, response: HttpResponse, filters: Query[SnapshotFilterSchema], with_archiveresults: bool = False):
     """List all Snapshot entries matching these filters."""
+    # Clients can select exact-ID batching without guessing a server version.
+    response["X-ArchiveBox-Snapshot-ID-Query"] = "id__in"
     setattr(request, "with_archiveresults", with_archiveresults)
     from archivebox.search.query import apply_snapshot_filters
 
