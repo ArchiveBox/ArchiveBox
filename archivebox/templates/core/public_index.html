@@ -295,7 +295,7 @@
         margin-bottom: 1px;
     }
 
-    #content .snapshot-url .link-favicon {
+    #content .snapshot-url :is(.link-favicon, .snapshot-favicon-slot) {
         display: block;
         width: 1em;
         height: 1em;
@@ -305,6 +305,7 @@
         object-fit: contain; opacity: 0.75; font-size: inherit;
     }
 
+    #content .snapshot-url .snapshot-favicon-slot { opacity: 1; }
     #content .snapshot-url .link-favicon-empty { display: none; }
     #content .snapshot-url .snapshot-url-web-prefix { display: none; }
     .snapshot-url-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
@@ -728,7 +729,7 @@
                 </thead>
                 <tbody>
                     {% for link in object_list %}
-                        {% snapshot_index_row link %}
+                        {% snapshot_index_row link defer_preview=True %}
                     {% empty %}{% if not search_retained %}
                         <tr>
                             <td colspan="7" class="public-search-empty">
@@ -777,6 +778,31 @@
             window.archiveboxPublicSearchStreamReady = true
 
             {% include "includes/search_stream.js" %}
+            const rows = document.querySelector('#table-bookmarks tbody')
+            if (rows && 'IntersectionObserver' in window) {
+                const selector = 'template[data-public-snapshot-media]'
+                const visible = new IntersectionObserver(entries => {
+                    for (const entry of entries) {
+                        if (!entry.target.isConnected || !entry.isIntersecting) continue
+                        visible.unobserve(entry.target)
+                        const template = entry.target.querySelector(selector)
+                        if (template) template.replaceWith(template.content)
+                    }
+                })
+                const observeMedia = (node, watch) => {
+                    if (node.nodeType !== Node.ELEMENT_NODE) return
+                    node.querySelectorAll(selector).forEach(template => watch(template.parentElement))
+                }
+                // Browser-native lazy iframes and images may request rows far
+                // below the fold. Leave each URL inert until its box is visible.
+                observeMedia(rows, slot => visible.observe(slot))
+                new MutationObserver(records => {
+                    for (const record of records) {
+                        record.removedNodes.forEach(node => observeMedia(node, slot => visible.unobserve(slot)))
+                        record.addedNodes.forEach(node => observeMedia(node, slot => visible.observe(slot)))
+                    }
+                }).observe(rows, {childList: true})
+            }
             let activeSearch = null
 
             function setSearchLoading(controller) {

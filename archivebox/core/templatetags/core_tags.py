@@ -829,7 +829,7 @@ def snapshot_result_file_url(context, snapshot, result, path: str, preview: bool
 
 
 @register.simple_tag(takes_context=True)
-def snapshot_thumbnail(context, snapshot, admin=False, width="100px", height="100px"):
+def snapshot_thumbnail(context, snapshot, admin=False, width="100px", height="100px", defer_preview=False):
     from django.template.loader import render_to_string
     from django.urls import reverse
 
@@ -889,6 +889,7 @@ def snapshot_thumbnail(context, snapshot, admin=False, width="100px", height="10
                 "card_modified_at": snapshot.modified_at,
                 "card_is_thumbnail": True,
                 "thumbnail_admin": admin,
+                "defer_preview": defer_preview,
                 "thumbnail_src": images[0] if images else "",
                 "thumbnail_fallbacks": "\n".join(images[1:]),
                 "host": host,
@@ -902,7 +903,7 @@ def snapshot_thumbnail(context, snapshot, admin=False, width="100px", height="10
 
 
 @register.simple_tag(takes_context=True)
-def snapshot_index_row(context, link) -> str:
+def snapshot_index_row(context, link, defer_preview=False) -> str:
     detail_url = snapshot_detail_url(context, link)
 
     status = getattr(link, "status", None) or "unknown"
@@ -945,32 +946,31 @@ def snapshot_index_row(context, link) -> str:
     output_plural = "" if num_outputs == 1 else "s"
     files_url = snapshot_files_url(context, link)
 
-    preview_html = snapshot_thumbnail(context, link)
+    defer_preview = defer_preview and not context.get("STATIC_EXPORT")
+    preview_html = snapshot_thumbnail(context, link, defer_preview=defer_preview)
 
     if "_public_list_icon_paths" in link.__dict__:
-        list_icon_paths = list(getattr(link, "_public_list_icon_paths", []) or [])
-        if list_icon_paths:
-            favicon_urls = [_snapshot_url_for_context(context, link, path) for path in list_icon_paths]
-            favicon_html = (
-                f'<img src="{escape(favicon_urls[0])}" '
-                f'data-fallbacks="{escape(",".join(favicon_urls[1:]))}" '
-                'onerror="nextPublicSnapshotPreview(this)" '
-                'class="link-favicon" alt="" decoding="async" loading="lazy">'
-            )
-        else:
-            favicon_html = '<span class="link-favicon link-favicon-empty" aria-hidden="true"></span>'
+        favicon_urls = [_snapshot_url_for_context(context, link, path) for path in (link._public_list_icon_paths or ())]
     else:
         favicon_url = snapshot_role_output_url(context, link, "list_icon")
+        favicon_urls = [favicon_url] if favicon_url else []
+    if favicon_urls:
         favicon_html = (
-            (
-                f'<img src="{escape(favicon_url)}" '
-                'data-fallbacks="" '
-                'onerror="nextPublicSnapshotPreview(this)" '
-                'class="link-favicon" alt="" decoding="async" loading="lazy">'
-            )
-            if favicon_url
-            else '<span class="link-favicon link-favicon-empty" aria-hidden="true"></span>'
+            f'<img src="{escape(favicon_urls[0])}" '
+            f'data-fallbacks="{escape(",".join(favicon_urls[1:]))}" '
+            'onerror="nextPublicSnapshotPreview(this)" '
+            'class="link-favicon" alt="" decoding="async" loading="lazy">'
         )
+        if defer_preview:
+            # Stream fragments are parsed by JavaScript, not navigated to as
+            # documents. Their noscript children would become live media.
+            no_script = "" if context.get("search_fragment") else f"<noscript>{favicon_html}</noscript>"
+            favicon_html = (
+                '<span class="snapshot-favicon-slot" aria-hidden="true">'
+                f"<template data-public-snapshot-media>{favicon_html}</template>{no_script}</span>"
+            )
+    else:
+        favicon_html = '<span class="link-favicon link-favicon-empty" aria-hidden="true"></span>'
 
     html = f"""
 <tr class="snapshot-row status-{escape(status)}" data-snapshot-id="{escape(str(getattr(link, "pk", timestamp)))}">
