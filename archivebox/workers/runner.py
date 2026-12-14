@@ -566,7 +566,12 @@ class CrawlRunner:
             # A crawl DELETE seals the crawl and requests deletion of its
             # active snapshots together, before ordinary abort cleanup.
             await self.stop_requested_snapshots()
-            if not await self.crawl_is_cancelled():
+            cancelled = await self.crawl_is_cancelled()
+            # Ctrl+C can arrive while either database check yields. Do not
+            # echo that local abort as a different execution owner's stop.
+            if self._signal_abort_requested:
+                return
+            if not cancelled:
                 continue
             # The database watcher runs outside an event handler, where the
             # parent has no current bus. Preserve its lineage on our own bus.
