@@ -106,15 +106,14 @@ class _BufferedResponse:
             if self._discarded:
                 return
             kind = message["type"]
-            if kind == "http.response.start" and self._enabled:
-                # Resource sampling can reduce capacity after admission, while
-                # the view is still preparing a response the client can follow.
+            if kind == "http.response.start" and self._enabled and not self._stream_end:
+                # Small responses have to hold their headers to defer completion.
                 self._enabled = self._ordinary_limit() == 1
             if self._enabled:
                 if self._stream_end:
                     # Let callers read earlier chunks without waiting on cleanup,
-                    # but don't advertise completion while a follow-up would still
-                    # hit our occupied slot.
+                    # but check capacity at completion: resource sampling can
+                    # reduce the worker to one ordinary slot after headers.
                     if kind == "http.response.start":
                         if message.get("trailers"):
                             self._enabled = False
@@ -129,14 +128,19 @@ class _BufferedResponse:
                             self._remaining_body_bytes -= size
                             # Clients can finish at Content-Length's last byte,
                             # without waiting for Django's empty ASGI frame.
-                            if not final and 0 < size <= MAX_DEFERRED_RESPONSE_BYTES and self._remaining_body_bytes == 0:
+                            if (
+                                not final
+                                and 0 < size <= MAX_DEFERRED_RESPONSE_BYTES
+                                and self._remaining_body_bytes == 0
+                                and self._ordinary_limit() == 1
+                            ):
                                 self._pending.append(message)
                                 self._context = copy_context()
                                 return
                         if self._pending and (size or not final):
                             self._enabled = False
                             await self.flush(send)
-                        elif final and size <= MAX_DEFERRED_RESPONSE_BYTES:
+                        elif final and size <= MAX_DEFERRED_RESPONSE_BYTES and (self._pending or self._ordinary_limit() == 1):
                             self._pending.append(message)
                             self._context = copy_context()
                             return

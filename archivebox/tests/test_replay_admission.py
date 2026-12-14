@@ -26,6 +26,17 @@ from archivebox.workers.resource_admission import ResourceAdmission
 pytestmark = pytest.mark.django_db(transaction=True)
 
 
+def _after_response_message(application, observe):
+    async def observed_application(scope, receive, send):
+        async def observed_send(message):
+            await send(message)
+            observe(message)
+
+        return await application(scope, receive, observed_send)
+
+    return observed_application
+
+
 def test_idle_http_requests_are_not_evidence_of_cpu_overload(snapshot):
     scope = replay_scope(snapshot)
 
@@ -211,7 +222,8 @@ def test_fixed_public_page_sends_last_chunk_after_releasing_its_slot(snapshot, i
         asyncio.run(run())
 
 
-def test_search_results_stream_stays_open_until_its_slot_is_released(snapshot, initialized_archive):
+@pytest.mark.parametrize("initial_limit", [2, 8, None])
+def test_search_results_stream_stays_open_until_its_slot_is_released(snapshot, initialized_archive, initial_limit):
     from threading import Event
     from urllib.parse import urlencode
 
@@ -255,7 +267,13 @@ def test_search_results_stream_stays_open_until_its_slot_is_released(snapshot, i
     }
 
     async def run():
-        app = ReplayAdmission(RequestActivityObserver(ArchiveBoxASGIHandler()), max_active=2)
+        def after_headers(message):
+            if message["type"] == "http.response.start":
+                app.max_active = 2
+
+        handler = _after_response_message(RequestActivityObserver(ArchiveBoxASGIHandler()), after_headers)
+        app = ReplayAdmission(handler, max_active=2)
+        app.max_active = initial_limit
         loop = asyncio.get_running_loop()
         entered_cleanup = asyncio.Event()
         finish_cleanup = Event()
@@ -273,7 +291,10 @@ def test_search_results_stream_stays_open_until_its_slot_is_released(snapshot, i
             parts = []
             while not client.output_queue.empty():
                 message = client.output_queue.get_nowait()
-                assert message["type"] == "http.response.body" and message.get("more_body") is True
+                assert message["type"] == "http.response.body"
+                if not message.get("more_body"):
+                    follow = await exchange(app, scope)
+                    pytest.fail(f"The response reached EOF during cleanup; the next request returned {follow[0]['status']}.")
                 parts.append(message["body"])
             lines = b"".join(parts).splitlines()
             assert [int(line.strip()) for line in lines if line.strip().isdigit()] == [0, 1]
@@ -660,8 +681,9 @@ def test_real_range_delivery_respects_the_response_completion_bound(snapshot, in
 
 
 @pytest.mark.parametrize("blocks", (0, 2))
+@pytest.mark.parametrize("initial_limit", (2, None))
 @pytest.mark.parametrize("source", ("replay", "importer_log", "crawl_file"))
-def test_full_file_sends_last_chunk_after_releasing_its_slot(snapshot, initialized_archive, admin_user, client, blocks, source):
+def test_full_file_sends_last_chunk_after_releasing_its_slot(snapshot, initialized_archive, admin_user, client, blocks, source, initial_limit):
     from threading import Event
 
     from django.core.signals import request_finished
@@ -723,7 +745,20 @@ def test_full_file_sends_last_chunk_after_releasing_its_slot(snapshot, initializ
         (snapshot.output_dir / "payload.txt").write_bytes(data)
 
     async def run():
-        app = ReplayAdmission(RequestActivityObserver(ArchiveBoxASGIHandler()), max_active=2)
+        remaining_prefix = prefix_bytes
+
+        def after_prefix(message):
+            nonlocal remaining_prefix
+            if message["type"] == "http.response.start" and prefix_bytes == 0:
+                app.max_active = 2
+            elif message["type"] == "http.response.body" and remaining_prefix:
+                remaining_prefix -= len(message.get("body", b""))
+                if remaining_prefix == 0:
+                    app.max_active = 2
+
+        handler = _after_response_message(RequestActivityObserver(ArchiveBoxASGIHandler()), after_prefix)
+        app = ReplayAdmission(handler, max_active=2)
+        app.max_active = initial_limit
         loop = asyncio.get_running_loop()
         cleanup = asyncio.Event()
         finish_cleanup = Event()
