@@ -17,6 +17,19 @@ PIP_WORKFLOW = REPO_ROOT / ".github" / "workflows" / "pip.yml"
 DOCKER_WORKFLOW = REPO_ROOT / ".github" / "workflows" / "docker.yml"
 
 
+def test_test_matrix_discovery_sets_up_the_trusted_proxy_before_downloads():
+    workflow = yaml.safe_load((REPO_ROOT / ".github/workflows/test-parallel.yml").read_text())
+    discover, tests = (workflow["jobs"][key] for key in ("discover-tests", "tests"))
+    setup = discover["steps"][0]
+    matrix_setup = tests["steps"][0]
+
+    assert setup["name"] == matrix_setup["name"] == "Set up archivebox-proxy"
+    assert setup["uses"] == matrix_setup["uses"]
+    assert setup["if"] == matrix_setup["if"]
+    assert setup["with"] == {key: value for key, value in matrix_setup["with"].items() if key != "browser"}
+    assert discover["permissions"]["id-token"] == "write"
+
+
 def _git(repo, *args):
     return subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True, text=True).stdout.strip()
 
