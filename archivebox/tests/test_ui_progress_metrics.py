@@ -119,6 +119,60 @@ print(json.dumps(response.json()))
     assert payload["metrics"] == summary
 
 
+def test_system_io_counters_are_shared_between_worker_processes(admin_user):
+    import subprocess
+    import sys
+
+    from django.conf import settings
+
+    summary = await_metrics(admin_user)
+    system = caches["progress"].get("progress-system-metrics")
+    assert "io_counters" not in summary["system"]
+
+    # Read unchanged kernel counters from one worker, then let another worker
+    # own the next scheduled refresh without waiting for a minute in CI.
+    system["sampled_at"] -= 61
+    caches["progress"].set("progress-system-metrics", system)
+
+    command = [
+        sys.executable,
+        "-c",
+        """import django, json, sys
+from django.conf import settings
+settings.CACHES = json.loads(sys.argv[1])
+settings.DATABASES = json.loads(sys.argv[2])
+django.setup()
+from django.contrib.auth import get_user_model
+from django.test import Client
+from time import monotonic, sleep
+client = Client()
+client.force_login(get_user_model().objects.get(pk=sys.argv[3]))
+deadline = monotonic() + 5
+while monotonic() < deadline:
+    res = client.get("/progress.json", {"poll": 1, "background": 1, "metrics": 1}, HTTP_HOST=sys.argv[4])
+    assert res.status_code == 200
+    system = res.json()["metrics"]["system"]
+    if system["sampled_at"] > float(sys.argv[5]):
+        print(json.dumps(system))
+        break
+    sleep(.02)
+else:
+    raise RuntimeError("The real background refresh did not finish")
+""",
+        json.dumps(settings.CACHES, default=str),
+        json.dumps({"default": connection.settings_dict}, default=str),
+        str(admin_user.pk),
+        ADMIN_TEST_HOST,
+        str(summary["system"]["sampled_at"]),
+    ]
+    result = subprocess.run(command, check=False, text=True, capture_output=True)
+    assert result.returncode == 0, result.stderr
+    system = json.loads(result.stdout.splitlines()[-1])
+    assert system["io"] is not None
+    assert system["io"]["operations_per_second"] >= 0
+    assert "io_counters" not in system
+
+
 def test_live_system_stats_reads_real_counters_without_database(tmp_path):
     from archivebox.machine.detect import get_live_system_stats
 
@@ -131,12 +185,17 @@ def test_live_system_stats_reads_real_counters_without_database(tmp_path):
             stream.write(b"archivebox-progress-metrics" * 4096)
             stream.flush()
             os.fsync(stream.fileno())
-        second = get_live_system_stats(tmp_path)
+        second = get_live_system_stats(tmp_path, previous_io=first["io_counters"])
     assert len(queries) == 0
     assert second["sampled_at"] > first["sampled_at"]
     assert second["io"]["operations_per_second"] >= 0
     assert second["io"]["bytes_per_second"] >= 0
     assert second["memory_total_bytes"] > 0
+
+    # Shared scratch can outlive a host reboot; a previous boot's counters
+    # must not produce a rate in the current boot.
+    old_boot = {**first["io_counters"], "boot_time": first["io_counters"]["boot_time"] - 1}
+    assert get_live_system_stats(tmp_path, previous_io=old_boot)["io"] is None
 
 
 def test_progress_metrics_are_admin_only(client, admin_user, snapshot):

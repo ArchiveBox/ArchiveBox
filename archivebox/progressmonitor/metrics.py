@@ -44,7 +44,7 @@ def progress_metrics(user, *, crawl_id=None, snapshot_id=None, system_only=False
         if system and (summary or system_only):
             # A different worker can have sampled the host more recently than
             # this view's throughput was counted.
-            summary = {**(summary or {}), "system": system}
+            summary = {**(summary or {}), "system": {key: value for key, value in system.items() if key != "io_counters"}}
     except Exception:
         # Optional telemetry must not break capture progress when its cache fails.
         return None
@@ -80,7 +80,9 @@ def progress_metrics(user, *, crawl_id=None, snapshot_id=None, system_only=False
                     )
                 system = metrics_cache.get("progress-system-metrics")
                 if system is None or time() - system["sampled_at"] >= REFRESH_SECONDS:
-                    system = get_live_system_stats(CONSTANTS.DATA_DIR)
+                    # Disk counters are host-wide. The next sampler may run in a
+                    # different HTTP worker, so keep the baseline with the sample.
+                    system = get_live_system_stats(CONSTANTS.DATA_DIR, previous_io=(system or {}).get("io_counters"))
                     metrics_cache.set("progress-system-metrics", system, timeout=3600)
                     # Publish once per sample; readers never start another sampler.
                     # Failure of this optional handoff must not hide UI metrics.
@@ -88,7 +90,7 @@ def progress_metrics(user, *, crawl_id=None, snapshot_id=None, system_only=False
                         filename = system_metrics_path()
                         filename.parent.mkdir(parents=True, exist_ok=True)
                         with atomic_write(filename, overwrite=True) as stream:
-                            json.dump(system, stream)
+                            json.dump({key: value for key, value in system.items() if key != "io_counters"}, stream)
                     except OSError:
                         logging.getLogger(__name__).warning("Could not publish system metrics", exc_info=True)
                 if system_only:

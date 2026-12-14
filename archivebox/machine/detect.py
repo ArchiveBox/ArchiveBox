@@ -18,7 +18,6 @@ from rich import print
 
 PACKAGE_DIR = Path(__file__).parent
 DATA_DIR = Path(os.getcwd()).resolve()
-_live_io_sample = None
 
 
 def cgroup_paths() -> list[Path]:
@@ -36,14 +35,13 @@ def cgroup_paths() -> list[Path]:
     return paths
 
 
-def get_live_system_stats(data_dir: Path) -> dict[str, Any]:
+def get_live_system_stats(data_dir: Path, *, previous_io: dict[str, Any] | None = None) -> dict[str, Any]:
     """Cheap OS counters for the background progress sampler, never a request probe.
 
     No process walk, subprocess, archive traversal, blocking CPU sample, or writes.
     I/O rates are deltas between samples; their first observation is unknown.
     Host counters are labelled as such; container RAM headroom is also reported.
     """
-    global _live_io_sample
     sampled_at = time.time()
     stats: dict[str, Any] = {"sampled_at": sampled_at, "io": None}
     try:
@@ -81,6 +79,7 @@ def get_live_system_stats(data_dir: Path) -> dict[str, Any]:
         cpu = psutil.cpu_times()
         if disk is not None:
             current = {
+                "boot_time": psutil.boot_time(),
                 "time": sampled_at,
                 "operations": disk.read_count + disk.write_count,
                 "bytes": disk.read_bytes + disk.write_bytes,
@@ -88,8 +87,9 @@ def get_live_system_stats(data_dir: Path) -> dict[str, Any]:
                 "cpu_time": sum(value for name, value in cpu._asdict().items() if name not in {"guest", "guest_nice"}),
                 "wait": getattr(cpu, "iowait", None),
             }
-            previous, _live_io_sample = _live_io_sample, current
-            if previous and current["time"] > previous["time"]:
+            stats["io_counters"] = current
+            previous = previous_io
+            if previous and current["boot_time"] == previous.get("boot_time") and current["time"] > previous["time"]:
                 seconds = current["time"] - previous["time"]
                 operations = current["operations"] - previous["operations"]
                 transferred = current["bytes"] - previous["bytes"]
