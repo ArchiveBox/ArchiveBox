@@ -37,7 +37,14 @@ def _after_response_message(application, observe):
     return observed_application
 
 
-def test_idle_http_requests_are_not_evidence_of_cpu_overload(snapshot):
+def test_idle_http_requests_are_not_evidence_of_cpu_overload(snapshot, monkeypatch):
+    from archivebox.workers import resource_admission as resources
+
+    # The requests are waiting on clients; unrelated host activity must not supply the pressure in this test.
+    admission = ResourceAdmission()
+    monkeypatch.setattr(admission, "resource_pressure", lambda: None)
+    monkeypatch.setattr(admission, "http_memory_headroom", lambda **_kwargs: 3 * 1024**3)
+    monkeypatch.setattr(resources, "resource_admission", admission)
     scope = replay_scope(snapshot)
 
     async def run():
