@@ -52,7 +52,7 @@ class ArchiveBoxASGIHandler(ASGIHandler):
                     defer(stream_end=True)
                 else:
                     status = response.status_code
-                    full_file = status == 200 and getattr(response, "_archivebox_replay_file_stream", False)
+                    full_file = status == 200 and getattr(response, "_archivebox_fixed_length_file_stream", False)
                     if full_file or (status == 206 and response.has_header("Content-Range")):
                         try:
                             size = int(response.get("Content-Length", "0"))

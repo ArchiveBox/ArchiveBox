@@ -592,7 +592,8 @@ def test_real_range_delivery_respects_the_response_completion_bound(snapshot, in
 
 
 @pytest.mark.parametrize("blocks", (0, 2))
-def test_full_file_replay_sends_last_chunk_after_releasing_its_slot(snapshot, initialized_archive, blocks):
+@pytest.mark.parametrize("source", ("replay", "importer_log"))
+def test_full_file_sends_last_chunk_after_releasing_its_slot(snapshot, initialized_archive, admin_user, client, blocks, source):
     from threading import Event
 
     from django.core.signals import request_finished
@@ -605,7 +606,31 @@ def test_full_file_replay_sends_last_chunk_after_releasing_its_slot(snapshot, in
     pattern = b"saved replay bytes"
     size = prefix_bytes + len(pattern)
     data = (pattern * (size // len(pattern) + 1))[:size]
-    (snapshot.output_dir / "payload.txt").write_bytes(data)
+    if source == "importer_log":
+        from archivebox.importers.diagnostics import run_directory
+        from archivebox.importers.models import ImporterRun, ImporterSource
+
+        importer = ImporterSource.objects.create(
+            created_by=admin_user, name="Diagnostic files", plugin="importer_rss", feed="feed", enabled=False
+        )
+        importer_run = ImporterRun.objects.create(source=importer, status="failed")
+        directory = run_directory(importer_run)
+        directory.mkdir(parents=True)
+        (directory / "harness.log").write_bytes(data)
+        client.force_login(admin_user)
+        session = client.cookies[settings.SESSION_COOKIE_NAME].value
+        path = f"/admin/importers/runs/{importer_run.pk}/logs/harness.log/"
+        scope.update(
+            path=path,
+            raw_path=path.encode(),
+            query_string=b"",
+            headers=[
+                (b"host", urlsplit(get_admin_base_url()).netloc.encode()),
+                (b"cookie", f"{settings.SESSION_COOKIE_NAME}={session}".encode()),
+            ],
+        )
+    else:
+        (snapshot.output_dir / "payload.txt").write_bytes(data)
 
     async def run():
         app = ReplayAdmission(RequestActivityObserver(ArchiveBoxASGIHandler()), max_active=2)

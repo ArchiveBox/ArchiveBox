@@ -234,7 +234,12 @@ def run_artifact(request, run_id, name, screenshot=False):
     # Django otherwise consumes the entire sync FileResponse under ASGI;
     # private run logs can be large even when their activity preview is bounded.
     if _is_asgi_request(request):
-        response.streaming_content = _stream_ranged_file_async(RangedFileReader(stream))
+        # Runs can append to their logs after the headers are set. Bounding the
+        # reader also lets admission release the slot before the client follows
+        # the last Content-Length byte with another request.
+        reader = RangedFileReader(stream, stop=int(response["Content-Length"]))
+        response.streaming_content = _stream_ranged_file_async(reader)
+        response._archivebox_fixed_length_file_stream = True
     response.headers["Content-Security-Policy"] = "default-src 'none'; sandbox"
     response.headers["X-Content-Type-Options"] = "nosniff"
     return response
