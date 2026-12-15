@@ -38,9 +38,8 @@ def test_settings_advanced_search_and_native_validation(initialized_archive, bro
     create_admin_and_token(root)
     port = get_free_port()
     # This test exercises settings, not request distribution between Uvicorn workers.
-    server = start_archivebox_server(
-        root, env=cli_env(port=port, server=True, WEB_CONCURRENCY="1"), port=port, log_name="presentation-server.log"
-    )
+    env = cli_env(port=port, server=True, WEB_CONCURRENCY="1")
+    server = start_archivebox_server(root, env=env, port=port, log_name="presentation-server.log")
     try:
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch(executable_path=str(browser_runtime["chrome_binary"]), args=browser_runtime["chrome_args"])
