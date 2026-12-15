@@ -29,7 +29,7 @@ from django.contrib.admin.options import ActionLocation
 
 from archivebox.config.common import get_config
 from archivebox.misc.util import htmldecode, urldecode
-from archivebox.misc.paginators import AcceleratedPaginator, snapshot_page
+from archivebox.misc.paginators import AcceleratedPaginator, field_has_index, indexed_order_field, snapshot_page
 from archivebox.misc.logging_util import printable_filesize
 from archivebox.misc.serve_static import serve_static_with_byterange_support
 from archivebox.search.admin import SearchResultsAdminMixin, SearchResultsChangeList, cached_search_rank_page
@@ -304,30 +304,46 @@ class SnapshotChangeList(SearchResultsChangeList):
             }
 
     @staticmethod
+    def _indexed_lookup(leaf):
+        # A comparison over a declared index is cheap to count. A nested ORM
+        # queryset can repeat an arbitrary search even for a primary key lookup.
+        return (
+            isinstance(leaf, Lookup)
+            and isinstance(leaf.lhs, Col)
+            and leaf.lhs.target.model is Snapshot
+            and field_has_index(leaf.lhs.target)
+            and leaf.lookup_name in {"exact", "in", "range", "lt", "lte", "gt", "gte", "isnull"}
+            and (leaf.rhs_is_direct_value() or isinstance(leaf.rhs, RawSQL))
+        )
+
+    @staticmethod
     def _indexed_scope_page(queryset, root, offset, limit, count):
         from django.db import connections
         from archivebox.misc.db import approximate_row_counts
 
         db = connections[queryset.db]
-        if db.vendor != "sqlite" or queryset.query.order_by[:1] != ("-created_at",):
+        if db.vendor != "sqlite":
             return None
-        if count is not None:
-            if count < 512:
-                return None
-        elif not all(
-            isinstance(leaf, Lookup)
-            and isinstance(leaf.lhs, Col)
-            and leaf.lhs.target.name in {"reversed_domain", "id", "output_size", "folder", "permissions"}
-            for leaf in queryset.query.where.leaves()
-        ):
+        order_field = indexed_order_field(queryset)
+        ordering = list(queryset.query.order_by)
+        # A computed sort has no order index. Its correlated aggregates can
+        # instead read matching UUIDs directly from the primary key index.
+        if order_field is None and not (ordering and isinstance(ordering[0], str) and ordering[0].lstrip("-") in root.query.annotations):
+            return None
+        if count is None and not all(SnapshotChangeList._indexed_lookup(leaf) for leaf in queryset.query.where.leaves()):
             # Arbitrary smart rules can require expensive per-row work. Keep
             # their short-circuiting ordered probes.
             return None
-        if not 512 <= approximate_row_counts(db).get(Snapshot._meta.db_table, 0) <= 100_000:
+        rows = approximate_row_counts(db).get(Snapshot._meta.db_table, 0)
+        if count is not None and count < 512 and (count <= limit or count * 8 < rows):
+            # A sparse scope costs less to sort directly than walking the
+            # order index looking for a handful of matching IDs.
+            return list(queryset[offset : offset + limit])
+        if not 512 <= rows <= 100_000:
             return None
         # For medium collections, intersect the two existing indexes by
         # SQLite rowid. A normal IN drives random table reads and a sort
-        # for every match. Unary + lets the date index drive instead,
+        # for every match. Unary + lets the requested order drive instead,
         # fetching UUIDs only for matches up to the requested page.
         members = queryset.order_by().values_list(RawSQL('"core_snapshot".rowid', ()))
         try:
@@ -335,7 +351,26 @@ class SnapshotChangeList(SearchResultsChangeList):
         except EmptyResultSet:
             return []
         matching = RawSQL(f"+rowid IN ({sql})", params, output_field=BooleanField())
-        return list(root.filter(matching).order_by(*queryset.query.order_by)[offset : offset + limit])
+        # Provenance filters are already part of the membership subquery.
+        # Repeating them outside it makes SQLite sort by crawl again.
+        if root.query.where and not root.query.annotations:
+            root = Snapshot.objects.using(queryset.db).values_list("pk", flat=True)
+        ordered = root.filter(matching)
+        # Selecting the UUID directly makes SQLite scan the wide Snapshot table
+        # for some LIMITs. Resolve it by rowid only after matching the two indexes.
+        # Use the same expression for the stable tie-breaker so the leading
+        # order index remains covering, even when many values are equal.
+        if order_field is not None and not order_field.primary_key:
+            page_id = RawSQL(
+                '(SELECT s.id FROM core_snapshot s WHERE s.rowid = "core_snapshot".rowid)',
+                (),
+                output_field=Snapshot._meta.pk,
+            )
+            ordered = ordered.annotate(_page_id=page_id).values_list("_page_id", flat=True)
+            for i, term in enumerate(ordering):
+                if isinstance(term, str) and term.lstrip("-") in {"pk", Snapshot._meta.pk.name}:
+                    ordering[i] = "-_page_id" if term.startswith("-") else "_page_id"
+        return list(ordered.order_by(*ordering)[offset : offset + limit])
 
     def set_page_links(self, *, has_next):
         self.next_page_url = self.get_query_string({"p": self.page_num + 1}, remove=["all"]) if has_next else None
@@ -377,7 +412,9 @@ class SnapshotChangeList(SearchResultsChangeList):
         root_ids = self.root_queryset.values_list("pk", flat=True)
         streamed_ids = streamed_page_ids(request)
         indexed_count = None
-        ignored = {"p", "sidebar", "sidebar_sort", *SIDEBAR_LABEL_PARAMS}
+        # Sorting and paging change presentation, never membership. In particular
+        # a header click must not drop the indexed count for the current scope.
+        ignored = {"p", "o", "sidebar", "sidebar_sort", *SIDEBAR_LABEL_PARAMS}
         scope = {key for key, value in request.GET.items() if value and key not in ignored}
         if (
             streamed_ids is None
@@ -411,15 +448,7 @@ class SnapshotChangeList(SearchResultsChangeList):
                 # when its outer lookup is indexed. Defer those totals to the footer.
                 where = self.queryset.query.where
                 leaf = where.children[0] if len(where.children) == 1 and not where.negated else None
-                if (
-                    isinstance(leaf, Lookup)
-                    and isinstance(leaf.lhs, Col)
-                    and leaf.lhs.target.model is Snapshot
-                    and (leaf.lhs.target.db_index or leaf.lhs.target.unique)
-                    and leaf.lookup_name in {"exact", "in", "range", "lt", "lte", "gt", "gte", "isnull"}
-                    # Permission searches also compare against the distinct indexed values.
-                    and (leaf.rhs_is_direct_value() or leaf.lhs.target.name == "permissions")
-                ):
+                if self._indexed_lookup(leaf):
                     indexed_count = self.queryset.order_by().values("pk").count()
 
         self.snapshot_page_key = None
@@ -434,14 +463,14 @@ class SnapshotChangeList(SearchResultsChangeList):
             cached_page = cached_search_rank_page(request, start=offset, size=limit)
             if cached_page is not None:
                 return cached_page
-            if scope in ({"domain"}, {"tag"}, {"folder"}, {"tags__id__exact"}) and not self.root_queryset.query.where:
+            if scope and scope.issubset({"domain", "tag", "folder", "tags__id__exact", *SNAPSHOT_PROVENANCE_SCOPES}):
                 page = self._indexed_scope_page(queryset_ids, root_ids, offset, limit, indexed_count)
                 if page is not None:
                     return page
-            # The small-scope shortcut targets newest-first pages. Keep the
-            # bounded order-index probe for custom sorts, including NULLS LAST.
-            page_count = indexed_count if queryset_ids.query.order_by[:1] == ("-created_at",) else None
-            return snapshot_page(queryset_ids, base_queryset=root_ids, start=offset, size=limit, count=page_count)
+                # With no statistics the count alone cannot establish sparsity.
+                # Retain the bounded probe for any indexed ordering.
+                return snapshot_page(queryset_ids, base_queryset=root_ids, start=offset, size=limit)
+            return snapshot_page(queryset_ids, base_queryset=root_ids, start=offset, size=limit, count=indexed_count)
 
         preview = bool(self.query and not self.show_all and not start and request.headers.get("X-ArchiveBox-Search-Fragment") == "preview")
         page_ids = cached[0] if cached else read_page(0 if self.show_all else start, 2 if preview else size + 1)
@@ -1240,7 +1269,15 @@ class SnapshotAdmin(SearchResultsAdminMixin, ConfigEditorMixin, BaseModelAdmin):
                 ar_succeeded_count=ArchiveResult.snapshot_count_expr(status=ArchiveResult.StatusChoices.SUCCEEDED),
             )
         if needs_tags_sort:
-            qs = qs.annotate(tag_count=Count("tags", distinct=True))
+            from django.db.models import OuterRef, Subquery
+            from django.db.models.functions import Coalesce
+            from archivebox.core.models import SnapshotTag
+
+            # A unique snapshot/tag pair contributes exactly once. Count on
+            # the membership index without joining and grouping wide snapshots
+            # or multiplying links when the sidebar also filters by tag.
+            links = SnapshotTag.objects.filter(snapshot_id=OuterRef("pk")).order_by().values("snapshot_id")
+            qs = qs.annotate(tag_count=Coalesce(Subquery(links.annotate(total=Count("*")).values("total")), 0))
 
         return qs
 

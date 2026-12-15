@@ -466,3 +466,54 @@ def test_snapshot_sidebar_switch_preserves_return_url_and_uncached_fallback(admi
     assert not response.context["cl"].snapshot_cached_rows
     assert response.context["sidebar_entries"][0]["name"] == "Research"
     assert fromstring(response.content).xpath(link) == second.xpath(link)
+
+
+def test_sidebar_ordering_preserves_scope_and_uses_existing_indexes(admin_client, admin_user, settings):
+    from archivebox.core.models import ArchiveResult
+
+    settings.CONFIG = settings.CONFIG.model_copy(update={"SNAPSHOTS_PER_PAGE": 10})
+    crawl = Crawl.objects.create(urls="https://news.ycombinator.com/", created_by=admin_user)
+    folder = Folder.objects.create(name="Reading")
+    rows = Snapshot.objects.bulk_create(
+        [
+            Snapshot(
+                url=f"https://news.ycombinator.com/item?id={i}",
+                title=None if i % 7 == 0 else f"Story {i % 13}",
+                crawl=crawl,
+                folder=folder if i % 9 else None,
+                timestamp=str(1920300000 + i),
+                output_size=i % 41,
+                status="sealed" if i % 4 else "queued",
+                config={"PERMISSIONS": "public" if i % 3 else "private"},
+            )
+            for i in range(630)
+        ],
+    )
+    tag = Tag.objects.create(name="Articles")
+    SnapshotTag.objects.bulk_create([SnapshotTag(snapshot=s, tag=tag) for s in rows[::2]])
+    ArchiveResult.objects.bulk_create([ArchiveResult(snapshot=s, plugin="title", status="succeeded") for s in rows[::5]])
+    if connection.vendor == "sqlite":
+        with connection.cursor() as cursor:
+            cursor.execute("ANALYZE core_snapshot")
+
+    for column in (1, 2, 4, 5, 6, 7, 8):
+        for direction in ("", "-"):
+            params = {"folder": folder.pk, "o": f"{direction}{column}", "p": 2}
+            with CaptureQueriesContext(connection) as queries:
+                response = admin_client.get("/admin/core/snapshot/", params, HTTP_HOST=ADMIN_TEST_HOST)
+            assert response.status_code == 200
+            cl = response.context["cl"]
+            assert cl.result_count_exact and cl.display_result_count == 560
+            assert [s.pk for s in cl.result_list] == list(cl.queryset.values_list("pk", flat=True)[10:20])
+            assert all(s.folder_id == folder.pk for s in cl.result_list)
+            if connection.vendor == "sqlite":
+                sql = next(q["sql"] for q in queries if "LIMIT 11 OFFSET 10" in q["sql"])
+                with connection.cursor() as cursor:
+                    cursor.execute("EXPLAIN QUERY PLAN " + sql)
+                    plan = " ".join(str(row[-1]) for row in cursor.fetchall())
+                if column in (5, 7):
+                    assert "USE TEMP B-TREE FOR GROUP BY" not in plan and 'GROUP BY "core_snapshot".' not in sql, plan
+                    assert "COVERING INDEX" in plan, plan
+                else:
+                    field = cl.queryset.query.order_by[0].lstrip("-")
+                    assert f"core_snapshot_{field}_" in plan, (plan, sql)

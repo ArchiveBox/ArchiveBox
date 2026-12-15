@@ -26,6 +26,28 @@ class AcceleratedPaginator(Paginator):
         return super().count
 
 
+def field_has_index(field):
+    return field.db_index or field.unique or any(index.fields[:1] == [field.name] for index in field.model._meta.indexes)
+
+
+def indexed_order_field(queryset):
+    """Only probe an order that can start from an existing index."""
+    ordering = queryset.query.order_by or queryset.model._meta.ordering
+    if not ordering:
+        return None
+    first = ordering[0]
+    if isinstance(first, OrderBy) and isinstance(first.expression, F):
+        first = first.expression.name
+    if not isinstance(first, str):
+        return None
+    name = first.lstrip("-")
+    meta = queryset.model._meta
+    field = meta.pk if name == "pk" else next((f for f in meta.concrete_fields if f.name == name), None)
+    if field and field_has_index(field):
+        return field
+    return None
+
+
 def snapshot_page(queryset, *, base_queryset, start, size, count=None):
     return list(iter_snapshot_page(queryset, base_queryset=base_queryset, start=start, size=size, count=count))
 
@@ -63,6 +85,7 @@ def iter_snapshot_page(queryset, *, base_queryset, start, size, count=None, chun
         queryset.query.where
         and start + size < 1000
         and not nulls_first_with_ties
+        and indexed_order_field(queryset) is not None
         and all(
             (isinstance(field, str) and field.lstrip("-") in fields)
             or (isinstance(field, OrderBy) and isinstance(field.expression, F) and field.expression.name in fields)
