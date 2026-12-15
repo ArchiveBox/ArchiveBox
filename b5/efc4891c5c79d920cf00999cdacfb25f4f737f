@@ -1,0 +1,22 @@
+Setting-Up-Storage.md
+  s_aede334107d1c1::t_a02b2d2e20e48a 191-193
+Docker.md
+  s_aede334107d1c1::t_a55652c247bb06 188-189
+  s_aede334107d1c1::t_7b803f730ea9c9 209-210
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "b5efc4891c5c79d920cf00999cdacfb25f4f737f",
+  "prompts": {},
+  "sessions": {
+    "s_aede334107d1c1": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27305-d3d7-7381-88da-f001ac97ba6c",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
