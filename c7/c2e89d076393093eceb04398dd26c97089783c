@@ -1,0 +1,19 @@
+archivebox/tests/test_ui_admin_archiveresult.py
+  s_55271d4b6e4f8d::t_fcee73dd9bec6b 9,16,21-27,70-79,84-89
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "c7c2e89d076393093eceb04398dd26c97089783c",
+  "prompts": {},
+  "sessions": {
+    "s_55271d4b6e4f8d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a20714-61b0-7151-b14b-b9a2f252856b",
+        "model": "gpt-6-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}

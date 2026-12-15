@@ -1,0 +1,59 @@
+bin/live/.dockerignore
+  s_b962559c075efd::t_0e27e32dfa798b 1-2
+bin/live/Caddyfile
+  s_b962559c075efd::t_337eeee08b7425 1-27
+bin/live/Dockerfile
+  s_b962559c075efd::t_5b97949528af0d 1-25
+bin/live/Dockerfile.runtime
+  s_b962559c075efd::t_e0dbcd8de8d1c3 1-15
+bin/live/compose.yaml
+  s_b962559c075efd::t_210f98bb6ecee8 1-31
+bin/live/ethernet.js
+  s_b962559c075efd::t_9c5e885476267f 1-110
+bin/live/image-env.sh
+  s_b962559c075efd::t_397b4c3a072fde 1-5
+bin/live/package-lock.json
+  s_b962559c075efd::t_099cc912d20da9 1-33
+bin/live/package.json
+  s_b962559c075efd::t_e3a835b9ed1cf7 1-10
+bin/live/provision-image.sh
+  s_b962559c075efd::t_07b1b93a4d5928 1-35
+bin/live/provision-index.sh
+  s_b962559c075efd::t_dd275b8894c05d 1-38
+bin/live/runtime/http.js
+  s_b962559c075efd::t_5d1f4369516fd3 1-87
+bin/live/runtime/index.html
+  s_b962559c075efd::t_424e588852bc0a 1-27
+bin/live/runtime/kernel.js
+  s_b962559c075efd::t_1841f6f91a6b92 1-122
+bin/live/runtime/live.css
+  s_b962559c075efd::t_be4b1093c930b9 1-16
+bin/live/runtime/live.js
+  s_b962559c075efd::t_23bbd6a0d0d664 1-90
+bin/live/runtime/setup.sh
+  s_b962559c075efd::t_422e025e84bdea 1-47
+bin/live/runtime/sw.js
+  s_b962559c075efd::t_0d928ece4db0dc 1-74
+publicsite/live/index.html
+  s_b962559c075efd::t_c3785c5831cf5e 1-28
+publicsite/live/isolation.js
+  s_b962559c075efd::t_cbc6b328474dbb 1-14
+publicsite/live/live.js
+  s_b962559c075efd::t_aecaf63560a66d 1-31
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "963c2e5157f2edb43126b2915b16011125f95ef2",
+  "prompts": {},
+  "sessions": {
+    "s_b962559c075efd": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a21c19-a074-7270-a5c2-4e87369af601",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}

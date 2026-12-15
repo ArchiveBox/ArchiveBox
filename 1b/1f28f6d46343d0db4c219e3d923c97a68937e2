@@ -1,0 +1,23 @@
+archivebox/tests/test_gallery_recipe_availability.py
+  s_c3ced55da049e9::t_c775607482b1a3 9-21
+bin/screenshot_gallery_helpers.py
+  s_c3ced55da049e9::t_700506354cd145 1175-1178
+.github/workflows/screenshots.yml
+  s_c3ced55da049e9::t_f145c5391287d3 88,207-210,473-475
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "1b1f28f6d46343d0db4c219e3d923c97a68937e2",
+  "prompts": {},
+  "sessions": {
+    "s_c3ced55da049e9": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23f95-2c41-79d0-b57a-4353188a0d35",
+        "model": "gpt-6-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}

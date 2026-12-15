@@ -1,0 +1,19 @@
+AGENTS.md
+  s_6a26a98dc33913::t_47cef90f21cbcc 9
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "75ee8e41365ecc6c7287178ed959b91481ef8d60",
+  "prompts": {},
+  "sessions": {
+    "s_6a26a98dc33913": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a26648-a28f-7782-abda-9bad29038a6a",
+        "model": "gpt-6-luna"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}

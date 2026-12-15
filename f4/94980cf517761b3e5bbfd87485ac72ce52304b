@@ -1,0 +1,21 @@
+bin/live/runtime/sw.js
+  s_b962559c075efd::t_179cb191f351a2 73-75
+bin/live/Caddyfile
+  s_b962559c075efd::t_179cb191f351a2 25
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "f494980cf517761b3e5bbfd87485ac72ce52304b",
+  "prompts": {},
+  "sessions": {
+    "s_b962559c075efd": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a21c19-a074-7270-a5c2-4e87369af601",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}

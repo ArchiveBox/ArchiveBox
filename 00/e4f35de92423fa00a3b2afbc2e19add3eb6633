@@ -1,0 +1,19 @@
+archivebox/templates/admin/change_list_panel.html
+  s_f00678039abf00::t_919cfe748c7ffc 22
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "00e4f35de92423fa00a3b2afbc2e19add3eb6633",
+  "prompts": {},
+  "sessions": {
+    "s_f00678039abf00": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a206de-ab95-7df0-a3c0-98453dfc24e5",
+        "model": "gpt-6-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}

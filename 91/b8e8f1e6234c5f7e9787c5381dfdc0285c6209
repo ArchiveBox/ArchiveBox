@@ -1,0 +1,14 @@
+archivebox/tests/test_plugin_recovery.py
+  h_923c208e183a7b 72-83,103-105
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "91b8e8f1e6234c5f7e9787c5381dfdc0285c6209",
+  "prompts": {},
+  "humans": {
+    "h_923c208e183a7b": {
+      "author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}

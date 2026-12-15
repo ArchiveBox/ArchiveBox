@@ -1,0 +1,31 @@
+.github/pages/base/header.html
+  s_b962559c075efd::t_d808a95776ac55 21
+publicsite/ar/index.html
+  s_b962559c075efd::t_d4b3462edc49b7 79,102
+publicsite/es/index.html
+  s_b962559c075efd::t_83d207cbfb30c9 79,102
+publicsite/fr/index.html
+  s_b962559c075efd::t_d6264a42adaaba 79,102
+publicsite/index.html
+  s_b962559c075efd::t_af801a16418e57 86
+publicsite/ru/index.html
+  s_b962559c075efd::t_f6a216c18130d3 79,102
+publicsite/zh/index.html
+  s_b962559c075efd::t_45bdc6d0752f75 79,102
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "ec1ed6177cb7e3341ef97ed3ed742e62ddd6aa82",
+  "prompts": {},
+  "sessions": {
+    "s_b962559c075efd": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a21c19-a074-7270-a5c2-4e87369af601",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}

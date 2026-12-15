@@ -1,0 +1,19 @@
+archivebox/tests/test_operator_field_ui.py
+  s_1cccbdc93e7585::t_06bb79cd563bf5 254,257-259,266,270-271,273-277,279
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "505627582d9c61c1638cd56350445b2382a19c50",
+  "prompts": {},
+  "sessions": {
+    "s_1cccbdc93e7585": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a22c67-b0ab-77c1-addc-8c01d1cdde40",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}

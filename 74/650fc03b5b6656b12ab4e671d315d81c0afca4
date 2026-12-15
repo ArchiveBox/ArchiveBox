@@ -1,0 +1,21 @@
+bin/live/runtime/index.html
+  s_b962559c075efd::t_07ed9ab531adb7 8
+bin/live/runtime/startup-ranges.json
+  s_b962559c075efd::t_99e6e4cb32576d 1
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "74650fc03b5b6656b12ab4e671d315d81c0afca4",
+  "prompts": {},
+  "sessions": {
+    "s_b962559c075efd": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a21c19-a074-7270-a5c2-4e87369af601",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}

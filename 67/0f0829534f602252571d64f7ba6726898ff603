@@ -1,0 +1,18 @@
+archivebox/core/staticfiles.py
+  h_923c208e183a7b 39-45,77-80,135
+archivebox/misc/serve_static.py
+  h_923c208e183a7b 1928,1954-1956
+archivebox/tests/test_static_asset_cache.py
+  h_923c208e183a7b 3,5,8,11-12,14,18-19,83-142
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "670f0829534f602252571d64f7ba6726898ff603",
+  "prompts": {},
+  "humans": {
+    "h_923c208e183a7b": {
+      "author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}

@@ -1,0 +1,16 @@
+archivebox/core/replay_timing.py
+  h_923c208e183a7b 106-107,118
+archivebox/tests/test_sentry_plugin.py
+  h_923c208e183a7b 20,599-600
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "aff6c425181e43d9dde754c6a3042cf9de87ceb6",
+  "prompts": {},
+  "humans": {
+    "h_923c208e183a7b": {
+      "author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}

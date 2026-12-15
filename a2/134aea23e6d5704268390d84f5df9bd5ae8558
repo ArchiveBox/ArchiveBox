@@ -1,0 +1,19 @@
+archivebox/tests/test_plugin_recovery.py
+  s_55271d4b6e4f8d::t_8a0b0a1ce30dcb 14,23-26,45-46,52
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "a2134aea23e6d5704268390d84f5df9bd5ae8558",
+  "prompts": {},
+  "sessions": {
+    "s_55271d4b6e4f8d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a20714-61b0-7151-b14b-b9a2f252856b",
+        "model": "gpt-6-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}

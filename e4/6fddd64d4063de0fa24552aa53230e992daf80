@@ -1,0 +1,18 @@
+archivebox/templates/static/record-picker.js
+  h_923c208e183a7b 175-176,199-200,244-245
+archivebox/tests/test_config_rule_composer.py
+  h_923c208e183a7b 144-150,199-200
+archivebox/tests/test_record_pickers.py
+  h_923c208e183a7b 126-131
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "e46fddd64d4063de0fa24552aa53230e992daf80",
+  "prompts": {},
+  "humans": {
+    "h_923c208e183a7b": {
+      "author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}

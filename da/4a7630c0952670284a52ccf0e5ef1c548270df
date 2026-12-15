@@ -1,0 +1,14 @@
+archivebox/tests/test_machine_settings_backend.py
+  h_923c208e183a7b 245-246
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "da4a7630c0952670284a52ccf0e5ef1c548270df",
+  "prompts": {},
+  "humans": {
+    "h_923c208e183a7b": {
+      "author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}

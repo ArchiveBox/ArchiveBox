@@ -1,0 +1,21 @@
+bin/live/build-release.sh
+  s_25bbf99cbfa12e::t_cc902b77a3a12c 36
+bin/live/update-image.sh
+  s_25bbf99cbfa12e::t_cc902b77a3a12c 74-78,96-98
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "b7e22df7c02c332514bef5d892c216b8c0e2d020",
+  "prompts": {},
+  "sessions": {
+    "s_25bbf99cbfa12e": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a22c2e-5863-7c42-a71c-810d2dcdf7c0",
+        "model": "gpt-6-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}

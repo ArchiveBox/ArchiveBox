@@ -1,0 +1,37 @@
+bin/live/Dockerfile
+  s_b962559c075efd::t_3c7751d65e757b 7
+bin/live/provision-image.sh
+  s_b962559c075efd::t_234082cf76cac4 8,31
+  s_b962559c075efd::t_3c7751d65e757b 4,16,26,29,34
+bin/live/runtime/startup-ranges.json
+  s_b962559c075efd::t_44fba924d631d5 1
+bin/live/image-env.sh
+  s_b962559c075efd::t_234082cf76cac4 5
+bin/live/runtime/setup.sh
+  s_b962559c075efd::t_6f94b7697e6706 34-36,50,52-53
+  s_b962559c075efd::t_f63e0690bf1e2f 21,51
+  s_b962559c075efd::t_72ff153323c8f8 54-55
+bin/live/runtime/kernel.js
+  s_b962559c075efd::t_f63e0690bf1e2f 30-31,71
+bin/live/provision-index.sh
+  s_b962559c075efd::t_7c033124e37f3d 32-35
+  s_b962559c075efd::t_bb76d0bf36b047 18-19,21-22
+bin/live/build-image.sh
+  s_b962559c075efd::t_6f94b7697e6706 1-19
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "128b979e4e129ee8abc5f45313987d7388713ad0",
+  "prompts": {},
+  "sessions": {
+    "s_b962559c075efd": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a21c19-a074-7270-a5c2-4e87369af601",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}

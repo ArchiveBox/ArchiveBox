@@ -1,0 +1,39 @@
+archivebox/tests/test_sidebar_personas.py
+  s_2dda088eb3096c::t_69eea45a0ca56b 42-59
+  s_2dda088eb3096c::t_637eafbdf26c79 28
+archivebox/core/sidebar_importers.py
+  s_2dda088eb3096c::t_aeb03ece84660c 6-7,10,153,166-168,170-171,200
+archivebox/core/sidebar_ranked.py
+  s_2dda088eb3096c::t_85a3d66b2a9c23 3,10-12,100-117,119-141,143-179
+  s_2dda088eb3096c::t_18d41f600d5b88 118,142
+archivebox/core/sidebar.py
+  s_2dda088eb3096c::t_9093fb6240fae9 33
+archivebox/core/sidebar_personas.py
+  s_2dda088eb3096c::t_36d725f67fcb50 3,6-8,47-53,58,62,70
+archivebox/core/sidebar_schedules.py
+  s_2dda088eb3096c::t_2006f4aa3cd5b9 10-11,94-97,99-100,108-121
+archivebox/templates/static/library/folders.js
+  s_2dda088eb3096c::t_5d9414ce63aaed 1088
+archivebox/tests/test_sidebar_object_modes.py
+  s_2dda088eb3096c::t_88d93f37d62503 111-121,157-158,217-218,233-234,241
+archivebox/tests/test_sidebar_schedules.py
+  s_2dda088eb3096c::t_00b7746fc15642 172-174
+archivebox/tests/test_sidebar_sort.py
+  s_2dda088eb3096c::t_91a76831945c49 76-137
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "adf9f01329ed4b1b52ee61efc22bc2c468729793",
+  "prompts": {},
+  "sessions": {
+    "s_2dda088eb3096c": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a24045-0a14-77b1-819b-d3886071a52c",
+        "model": "gpt-6-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}

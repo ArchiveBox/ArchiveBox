@@ -1,0 +1,27 @@
+archivebox/config/django.py
+  s_b962559c075efd::t_50f2f0cf211176 121-123
+archivebox/cli/archivebox_server.py
+  s_b962559c075efd::t_50f2f0cf211176 362-365
+archivebox/core/settings.py
+  s_b962559c075efd::t_50f2f0cf211176 439-441,445
+bin/docker_entrypoint.sh
+  s_b962559c075efd::t_864060b0742fec 138
+  s_b962559c075efd::t_32c9cd2341e536 77,98,115,133-136,139-150,192,206,226-238,299-300,303-306,308-313,397,411
+  s_b962559c075efd::t_50f2f0cf211176 137
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "55e1dadc946ab0f908e71ad47e5950968f404190",
+  "prompts": {},
+  "sessions": {
+    "s_b962559c075efd": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a21c19-a074-7270-a5c2-4e87369af601",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}

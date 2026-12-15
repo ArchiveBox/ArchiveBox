@@ -1,0 +1,55 @@
+archivebox/tests/test_sidebar_importers.py
+  s_cb5f16e3b37e36::t_496d1d4da6b1b4 219-256
+  s_c3ced55da049e9::t_726bbd175c7040 37,88,119,148,213,257-258
+archivebox/tests/test_sidebar_object_modes.py
+  s_2dda088eb3096c::t_0119d1a097422c 57
+  s_2dda088eb3096c::t_db156cb67d1eb3 21,90-100
+  s_2dda088eb3096c::t_a25ebf9a974114 3,180
+  s_c3ced55da049e9::t_d95e97fe9be45f 175-179,181
+archivebox/templates/static/admin.css
+  s_2dda088eb3096c::t_0119d1a097422c 4569,4572-4573,4577
+archivebox/core/sidebar_importers.py
+  s_2dda088eb3096c::t_df614427252eec 4,6-7,148-162,165-167,179,181-186,188-190,192-196,215-216,219-234,241,250
+archivebox/core/sidebar.py
+  s_c3ced55da049e9::t_3f41313edfa30c 32-33,163,206-207,258
+archivebox/core/sidebar_ranked.py
+  s_c3ced55da049e9::t_aa5642dbbdc4c0 9,27-28,49-50,52,61,73,83
+archivebox/templates/core/folder_sidebar.html
+  s_c3ced55da049e9::t_5e1ddcffd10585 32,36
+archivebox/templates/static/library/folders.js
+  s_c3ced55da049e9::t_6ccfd2256d0977 1088
+archivebox/tests/test_sidebar_sort.py
+  s_c3ced55da049e9::t_7474561704c8d5 36,53
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "be4ea138d65f7f1487801bc4b2c4440ea1fbcf0d",
+  "prompts": {},
+  "sessions": {
+    "s_2dda088eb3096c": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a24045-0a14-77b1-819b-d3886071a52c",
+        "model": "gpt-6-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    },
+    "s_c3ced55da049e9": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23f95-2c41-79d0-b57a-4353188a0d35",
+        "model": "gpt-6-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    },
+    "s_cb5f16e3b37e36": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23f75-48e1-7460-8cd0-f82b0f3dfb85",
+        "model": "gpt-6-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}

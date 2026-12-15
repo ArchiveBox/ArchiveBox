@@ -1,0 +1,22 @@
+archivebox/tests/test_sqlite_backend.py
+  s_d49f6a1e470656::t_b752386481842a 16-17,79-80,82,98,113-117,120
+archivebox/core/sqlite_backend/base.py
+  s_d49f6a1e470656::t_eba7b424204ab6 175-176,256-262,278
+  s_d49f6a1e470656::t_7630b41b44e6d2 263-270
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "4fa027ecd4eceeffcefc01fa21170ab71179d42a",
+  "prompts": {},
+  "sessions": {
+    "s_d49f6a1e470656": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a22b26-a38f-7033-8011-94b00e87fe19",
+        "model": "gpt-6-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}

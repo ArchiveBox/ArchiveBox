@@ -1,0 +1,21 @@
+archivebox/importers/templates/importers/detail.html
+  s_75aebfc8bcfee5::t_0120616a49eead 26-34,37-43,46-51,54-55,58
+archivebox/importers/templates/importers/style.html
+  s_75aebfc8bcfee5::t_b9f5cc830efed3 21-23,25-29,31-37
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "dbb9f5ec7906454270513e97b3eed85f55f01c75",
+  "prompts": {},
+  "sessions": {
+    "s_75aebfc8bcfee5": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a20a88-370c-7e00-aeb3-0763d9e156be",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}

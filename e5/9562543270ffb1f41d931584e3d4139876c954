@@ -1,0 +1,21 @@
+archivebox/tests/test_release_workflow.py
+  s_55271d4b6e4f8d::t_8d7b8af182f052 190
+.github/workflows/ci.yml
+  s_55271d4b6e4f8d::t_e3549afe03eeb9 92-94
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "e59562543270ffb1f41d931584e3d4139876c954",
+  "prompts": {},
+  "sessions": {
+    "s_55271d4b6e4f8d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a20714-61b0-7151-b14b-b9a2f252856b",
+        "model": "gpt-6-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}

@@ -1,0 +1,52 @@
+archivebox/core/takeover_util.py
+  s_f2b15f73bca9d8::t_cb817d77f04bfc 54-56,101
+archivebox/cli/__init__.py
+  s_55271d4b6e4f8d::t_2e37dd6441bee2 170-186,188
+  s_f2b15f73bca9d8::t_d6b2af8af36468 187
+archivebox/workers/runner.py
+  s_f2b15f73bca9d8::t_8325587a52c149 2429,2431-2432,2445-2446,2451-2457,2459,2461-2486,2491-2539,2545-2546,2548-2558,2560-2573,2575-2583,2585-2603,2605-2620,2622-2639,2641-2672,2675-2701
+  s_f2b15f73bca9d8::t_1ecff61d61566b 1595,1601-1622
+  s_55271d4b6e4f8d::t_a7a493c0bcf6f3 22,75,2430,2487-2490
+archivebox/plugins/discovery.py
+  s_55271d4b6e4f8d::t_f5aec45ef5d0c3 4,381-406
+  s_55271d4b6e4f8d::t_a485772c7da473 407-408
+archivebox/tests/test_runner_query_budget.py
+  s_f2b15f73bca9d8::t_d6b2af8af36468 83-87
+  s_55271d4b6e4f8d::t_c18337d1da402c 73-82,88-101
+archivebox/importers/service.py
+  s_f2b15f73bca9d8::t_8325587a52c149 334-345,368,371,375-381
+  s_55271d4b6e4f8d::t_f5aec45ef5d0c3 332-333,346-347
+  s_f2b15f73bca9d8::t_0bbbce9a2e499c 369,372
+archivebox/cli/archivebox_server.py
+  s_f2b15f73bca9d8::t_78d8a8a02ffd27 403-407,413-414
+archivebox/crawls/models.py
+  s_f2b15f73bca9d8::t_1605b7ae1cc50a 97-102,140,154-156
+archivebox/tests/test_importers.py
+  s_f2b15f73bca9d8::t_9bab96bf98c13a 1165-1193
+archivebox/tests/test_takeover_util_3.py
+  s_f2b15f73bca9d8::t_f6f8a8442ea7a9 339-343,348-352
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "b170108f0c6459b9f27efd6cea26f4d9a93cbfea",
+  "prompts": {},
+  "sessions": {
+    "s_55271d4b6e4f8d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a20714-61b0-7151-b14b-b9a2f252856b",
+        "model": "gpt-6-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    },
+    "s_f2b15f73bca9d8": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a20bc4-4a6d-7910-8784-3d929f98b563",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}

@@ -1,0 +1,21 @@
+.github/workflows/screenshots.yml
+  s_c3ced55da049e9::t_e57d5654d34e29 258-260,556
+bin/screenshot_gallery_helpers.py
+  s_c3ced55da049e9::t_e57d5654d34e29 1108-1110,1112
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "5fd964f38a77b04477f3f3bf417653b3d2ff7e49",
+  "prompts": {},
+  "sessions": {
+    "s_c3ced55da049e9": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23f95-2c41-79d0-b57a-4353188a0d35",
+        "model": "gpt-6-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}

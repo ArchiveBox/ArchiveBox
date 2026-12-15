@@ -1,0 +1,57 @@
+.github/workflows/ci.yml
+  s_1cccbdc93e7585::t_7c87fd3e97bbaf 105-108,165-168
+.github/workflows/claude.yml
+  s_1cccbdc93e7585::t_1cbeec3a5b5359 28-31
+.github/workflows/codeql.yml
+  s_1cccbdc93e7585::t_302ca3aaafe8cc 31-34
+.github/workflows/deploy-publicsite.yml
+  s_1cccbdc93e7585::t_d25f16b68dda1e 37-40,206-209
+.github/workflows/diagnose-canva.yml
+  s_1cccbdc93e7585::t_553886dc756f3a 20-23
+.github/workflows/diagnose-protected-canva.yml
+  s_1cccbdc93e7585::t_25b504ff2daa64 26-29
+.github/workflows/docker.yml
+  s_1cccbdc93e7585::t_38e0c6f8be1ad5 60-63
+.github/workflows/docs-build.yml
+  s_1cccbdc93e7585::t_fba4db3cf05dd7 23-26
+.github/workflows/docs-links.yml
+  s_1cccbdc93e7585::t_8f0818b8c60e92 22-25
+.github/workflows/docs.yml
+  s_1cccbdc93e7585::t_95017778cc4027 28-31,44-47,106-109,254-257
+.github/workflows/lint.yml
+  s_1cccbdc93e7585::t_59910eb14942d1 13-16
+.github/workflows/macos.yml
+  s_1cccbdc93e7585::t_9a0e21de7b342b 23-26,60-63
+.github/workflows/pip.yml
+  s_1cccbdc93e7585::t_6cb15226b9da1f 25-28,116-119
+.github/workflows/prepare-release.yml
+  s_1cccbdc93e7585::t_90795fad0c8c2c 22-25
+.github/workflows/provider-replay.yml
+  s_1cccbdc93e7585::t_eea2def6355bc4 37-40,81-84,249-252
+.github/workflows/release-live.yml
+  s_1cccbdc93e7585::t_ddb2a5954f24f7 32-35
+.github/workflows/release.yml
+  s_1cccbdc93e7585::t_b32b3fff90c33a 56-59,149-152,274-277
+.github/workflows/screenshots.yml
+  s_1cccbdc93e7585::t_2cdab6d3650dc8 46-49,96-99,266-269,617-620,685-688
+.github/workflows/test-parallel.yml
+  s_1cccbdc93e7585::t_1941cf2ce7a04b 39-42,120-123,177-180
+.github/workflows/test.yml
+  s_1cccbdc93e7585::t_9e1fe8e62a6683 35-38
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "4c3fbeca01a99ee3f490c559028eeac41a3502a2",
+  "prompts": {},
+  "sessions": {
+    "s_1cccbdc93e7585": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a22c67-b0ab-77c1-addc-8c01d1cdde40",
+        "model": "gpt-6-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}

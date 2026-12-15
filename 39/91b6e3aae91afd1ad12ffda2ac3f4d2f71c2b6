@@ -1,0 +1,21 @@
+bin/live/runtime/kernel.js
+  s_25bbf99cbfa12e::t_35606eec54040b 12
+bin/live/runtime/relay.js
+  s_25bbf99cbfa12e::t_35606eec54040b 19-21
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "3991b6e3aae91afd1ad12ffda2ac3f4d2f71c2b6",
+  "prompts": {},
+  "sessions": {
+    "s_25bbf99cbfa12e": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a22c2e-5863-7c42-a71c-810d2dcdf7c0",
+        "model": "gpt-6-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}

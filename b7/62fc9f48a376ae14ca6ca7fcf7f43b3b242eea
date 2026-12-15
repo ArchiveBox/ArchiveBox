@@ -1,0 +1,19 @@
+.github/workflows/deploy-publicsite.yml
+  s_c3ced55da049e9::t_0cd43dd7e12e8e 116-121
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "b762fc9f48a376ae14ca6ca7fcf7f43b3b242eea",
+  "prompts": {},
+  "sessions": {
+    "s_c3ced55da049e9": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23f95-2c41-79d0-b57a-4353188a0d35",
+        "model": "gpt-6-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}

@@ -1,0 +1,21 @@
+archivebox/tests/test_progress_archive_size.py
+  s_55271d4b6e4f8d::t_42791e8c1248eb 101-104,106-107
+archivebox/tests/test_plugin_template_results.py
+  s_55271d4b6e4f8d::t_e1dd1ceb8a65da 152-154
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "b3ce20269655ac287799d0c8fda2bde5f5da17a6",
+  "prompts": {},
+  "sessions": {
+    "s_55271d4b6e4f8d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a20714-61b0-7151-b14b-b9a2f252856b",
+        "model": "gpt-6-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}

@@ -1,0 +1,25 @@
+archivebox/tests/test_persona_runtime.py
+  s_d49f6a1e470656::t_564deaefa0aaa3 705,744-745,763
+  s_d49f6a1e470656::t_679203cde5e182 12-60
+archivebox/tests/test_crawl_runner.py
+  s_d49f6a1e470656::t_cc52ad675aee61 173-174,222-224
+archivebox/personas/models.py
+  s_d49f6a1e470656::t_ad9e0ff1ce1873 181-188,233,235
+  s_d49f6a1e470656::t_564deaefa0aaa3 275,279,283-286,295,308-309,350,360-364
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "29fd2853bc5165d3c8d548870d4a7519aec94bd1",
+  "prompts": {},
+  "sessions": {
+    "s_d49f6a1e470656": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a22b26-a38f-7033-8011-94b00e87fe19",
+        "model": "gpt-6-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}

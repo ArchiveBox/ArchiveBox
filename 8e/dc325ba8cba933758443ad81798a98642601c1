@@ -1,0 +1,22 @@
+archivebox/core/admin_tags.py
+  h_923c208e183a7b 383-387,392-394
+archivebox/templates/admin/snapshot_action_buttons.html
+  h_923c208e183a7b 39
+archivebox/templates/static/library/folders.css
+  h_923c208e183a7b 355
+archivebox/templates/static/library/folders.js
+  h_923c208e183a7b 1452-1455
+archivebox/tests/test_ui_admin_actions_rendering.py
+  h_923c208e183a7b 83,85,87-95,99-101
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "8edc325ba8cba933758443ad81798a98642601c1",
+  "prompts": {},
+  "humans": {
+    "h_923c208e183a7b": {
+      "author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}

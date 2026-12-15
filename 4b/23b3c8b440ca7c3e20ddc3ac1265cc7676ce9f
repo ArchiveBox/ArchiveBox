@@ -1,0 +1,21 @@
+archivebox/tests/test_migrations_fresh.py
+  s_1cccbdc93e7585::t_817603ab128d9c 71-72,89
+archivebox/misc/db.py
+  s_1cccbdc93e7585::t_1f57453a9a8381 725-729
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "4b23b3c8b440ca7c3e20ddc3ac1265cc7676ce9f",
+  "prompts": {},
+  "sessions": {
+    "s_1cccbdc93e7585": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a22c67-b0ab-77c1-addc-8c01d1cdde40",
+        "model": "gpt-6-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}

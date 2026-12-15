@@ -1,0 +1,21 @@
+archivebox/templates/static/library/folders.css
+  s_133c3f58e380f3::t_510b9c41db9598 86-87,111-112,728,745-746
+archivebox/tests/test_search_render_completion_ui.py
+  s_133c3f58e380f3::t_226c51670e034f 8-9,32,60-67,70-72
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "8006a08a0f03225e37f38491a3840564957913a7",
+  "prompts": {},
+  "sessions": {
+    "s_133c3f58e380f3": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23d2e-7f7a-79a1-b667-48fb3f10f9c3",
+        "model": "gpt-6-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}

@@ -1,0 +1,59 @@
+archivebox/core/tag_merge.py
+  s_55271d4b6e4f8d::t_16222186107aba 63,68,70-71,76,78
+archivebox/templates/core/snapshot.html
+  s_55271d4b6e4f8d::t_16222186107aba 868-880
+archivebox/api/models.py
+  s_55271d4b6e4f8d::t_16222186107aba 88-94
+archivebox/tests/test_search_providers.py
+  s_55271d4b6e4f8d::t_16222186107aba 6,16,21-32,151,159,164,360,370
+archivebox/tests/test_snapshot_membership_rules.py
+  s_55271d4b6e4f8d::t_16222186107aba 171,278,339,342
+etc/package.json
+  s_55271d4b6e4f8d::t_16222186107aba 3
+archivebox/api/webhook_views.py
+  s_55271d4b6e4f8d::t_16222186107aba 16,37-49,62-63,78-81,141-142,149-165,212-213,215,217-219
+archivebox/templates/core/add.html
+  s_55271d4b6e4f8d::t_16222186107aba 83,1102-1104,1106,1153-1155,1165-1180,1198-1199,1207
+archivebox/tests/conftest.py
+  s_55271d4b6e4f8d::t_16222186107aba 1164-1170,1199-1215,1224-1226
+archivebox/tests/test_sidebar_mobile_scroll.py
+  s_55271d4b6e4f8d::t_16222186107aba 72
+archivebox/api/webhook_events.py
+  s_55271d4b6e4f8d::t_16222186107aba 65,75,78,106-109,111
+archivebox/core/models.py
+  s_55271d4b6e4f8d::t_16222186107aba 4711-4714
+archivebox/tests/test_db_maintenance.py
+  s_55271d4b6e4f8d::t_16222186107aba 10-18,32-34
+archivebox/templates/core/progressbar.html
+  s_55271d4b6e4f8d::t_16222186107aba 31,34,42
+archivebox/api/webhooks.py
+  s_55271d4b6e4f8d::t_16222186107aba 116
+pyproject.toml
+  s_55271d4b6e4f8d::t_16222186107aba 3,90-93,367
+archivebox/templates/static/add.css
+  s_55271d4b6e4f8d::t_16222186107aba 379-388
+archivebox/templates/core/snapshot_output_cards.html
+  s_55271d4b6e4f8d::t_16222186107aba 24,33,41,47
+archivebox/tests/test_importers.py
+  s_55271d4b6e4f8d::t_16222186107aba 1004
+archivebox/tests/test_snapshot_output_stacks.py
+  s_55271d4b6e4f8d::t_16222186107aba 299,351-354,359-361
+uv.lock
+  s_55271d4b6e4f8d::t_b989155e45deb1 36,50,52,57,69,71,83,90,92,97,106,108,144,263-266
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "ab526dbbf29d89c8adaaf0c27d48e4abab58c724",
+  "prompts": {},
+  "sessions": {
+    "s_55271d4b6e4f8d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a20714-61b0-7151-b14b-b9a2f252856b",
+        "model": "gpt-6-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}

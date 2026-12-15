@@ -1,0 +1,19 @@
+archivebox/tests/test_http_backpressure.py
+  s_d49f6a1e470656::t_0d6e5edc6937c6 193-194,198,208-209
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "f741a0c3b2584eb9609a2d0b46aa3df97fe2bf9a",
+  "prompts": {},
+  "sessions": {
+    "s_d49f6a1e470656": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a22b26-a38f-7033-8011-94b00e87fe19",
+        "model": "gpt-6-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}

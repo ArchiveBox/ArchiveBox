@@ -1,0 +1,59 @@
+.github/workflows/ci.yml
+  s_e992494a266dfb::t_ff6920047cb9a2 96,159
+.github/workflows/claude.yml
+  s_e992494a266dfb::t_42aa08b7352d12 20
+.github/workflows/codeql.yml
+  s_e992494a266dfb::t_65164e747f270e 15
+.github/workflows/diagnose-canva.yml
+  s_e992494a266dfb::t_e1d2946c450fde 12
+.github/workflows/diagnose-protected-canva.yml
+  s_e992494a266dfb::t_fddd0cd6d01a91 12
+.github/workflows/docker.yml
+  s_e992494a266dfb::t_3acb057b7eb286 52,56
+.github/workflows/docs-build.yml
+  s_e992494a266dfb::t_baa5be775def05 20
+.github/workflows/docs-links.yml
+  s_e992494a266dfb::t_e44a1b204d938e 17
+.github/workflows/docs.yml
+  s_e992494a266dfb::t_1ea95f3db02c75 23,35,240
+.github/workflows/lint.yml
+  s_e992494a266dfb::t_f4dca880918a64 11
+.github/workflows/macos.yml
+  s_e992494a266dfb::t_8541d6f5bf5c95 18,54
+.github/workflows/pip.yml
+  s_e992494a266dfb::t_56840d3b5a2e90 9,23
+.github/workflows/prepare-release.yml
+  s_e992494a266dfb::t_886ceb9c646d2e 18
+.github/workflows/provider-replay.yml
+  s_e992494a266dfb::t_dc49994200391d 31,67,231
+.github/workflows/release-live.yml
+  s_e992494a266dfb::t_00a86f75e5703b 26
+.github/workflows/release.yml
+  s_e992494a266dfb::t_319576b86539df 47,132,255
+.github/workflows/screenshots.yml
+  s_e992494a266dfb::t_f99fbed4e5f474 41,53,246,602,667
+.github/workflows/test-parallel.yml
+  s_e992494a266dfb::t_4a2954d6b9fbf2 33,36,107,159
+.github/workflows/test.yml
+  s_e992494a266dfb::t_7240477005fccd 32
+archivebox/tests/test_canva_diagnostic_workflow.py
+  s_e992494a266dfb::t_5fd3282a30bc4e 20
+archivebox/tests/test_release_workflow.py
+  s_e992494a266dfb::t_0f4b84d2f0266f 190
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "7b4c2a5054ca8cfa438ab0b15dd020e90b69fbad",
+  "prompts": {},
+  "sessions": {
+    "s_e992494a266dfb": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a21b00-614e-76e3-8c96-eb0b6a9dc69d",
+        "model": "gpt-6-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}

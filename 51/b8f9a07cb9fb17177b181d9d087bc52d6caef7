@@ -1,0 +1,53 @@
+archivebox/domains/export_service.py
+  s_cb5f16e3b37e36::t_1d3b5d213989a0 63-73,75,95,112,120-123
+  s_cb5f16e3b37e36::t_3a19ed2897d328 74
+archivebox/domains/wacz.py
+  s_cb5f16e3b37e36::t_15ce270e479edf 29,81-84,91,109
+archivebox/core/exports.py
+  s_cb5f16e3b37e36::t_ec649b1569b3cb 677-678
+  s_cb5f16e3b37e36::t_e4976a5cff2fc2 497-502,596,648,653,657,663-676,679
+  s_cb5f16e3b37e36::t_1a319979ad37d0 707
+  s_cb5f16e3b37e36::t_acdb3ef10978f8 680-687,708-715,725-727
+archivebox/core/admin_snapshots.py
+  s_cb5f16e3b37e36::t_e4976a5cff2fc2 881
+archivebox/domains/management/commands/site_export.py
+  s_cb5f16e3b37e36::t_1d3b5d213989a0 4,15,32-33,74-80,95-100,102-105,107-111,118,124
+  s_cb5f16e3b37e36::t_20b7bddbf9b414 101,106
+archivebox/templates/core/snapshot_export_links.html
+  s_cb5f16e3b37e36::t_f389705bf98d1c 6
+archivebox/domains/templates/domains/domain_actions.html
+  s_cb5f16e3b37e36::t_135923c7ba9b90 5
+archivebox/templates/static/exports.css
+  s_cb5f16e3b37e36::t_f389705bf98d1c 17-18
+archivebox/domains/exports.py
+  s_cb5f16e3b37e36::t_15ce270e479edf 35-38,150,152,177,247,266-267,280-288,290,359-365,367,374
+  s_cb5f16e3b37e36::t_59a84ca633d3f5 395-415,418-442,445-457,463-482
+  s_cb5f16e3b37e36::t_1a319979ad37d0 294-303,305,333,335-337,340-344,416-417,458-462
+  s_cb5f16e3b37e36::t_ec649b1569b3cb 338-339
+  s_cb5f16e3b37e36::t_495696a56b63e7 151,289,304,334,366,443-444
+archivebox/templates/static/exports.js
+  s_cb5f16e3b37e36::t_f389705bf98d1c 89,95,122,124,146,150,152-154,158,161-162,169-203
+  s_cb5f16e3b37e36::t_bd05620ed82d5b 85-88,97-99,120-121,204
+archivebox/api/v1_core.py
+  s_cb5f16e3b37e36::t_39ea401001553c 117-123
+archivebox/tests/test_site_exports.py
+  s_cb5f16e3b37e36::t_3a6354d55f37ac 539-580,805-872
+archivebox/tests/test_site_scope.py
+  s_cb5f16e3b37e36::t_f9e436cfd426ce 102
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "51b8f9a07cb9fb17177b181d9d087bc52d6caef7",
+  "prompts": {},
+  "sessions": {
+    "s_cb5f16e3b37e36": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23f75-48e1-7460-8cd0-f82b0f3dfb85",
+        "model": "gpt-6-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}

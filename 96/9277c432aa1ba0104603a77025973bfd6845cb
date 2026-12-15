@@ -1,0 +1,62 @@
+archivebox/domains/templates/domains/index.html
+  s_2dda088eb3096c::t_b3332d28d094ca 117
+  s_2dda088eb3096c::t_296af8b4f97ce3 128,157-161
+  s_2dda088eb3096c::t_f3d7c2d4ec4b30 105-116,118-127,129-156,162-182
+archivebox/core/models.py
+  s_2dda088eb3096c::t_9c3dd45474b26c 889-891
+  s_2dda088eb3096c::t_b3332d28d094ca 864-870,887-888,892-901
+  s_2dda088eb3096c::t_296af8b4f97ce3 756,759,842-859,863,873-880,884-886
+  s_2dda088eb3096c::t_d68d1d9f29c8e6 860-862,881-883
+  s_2dda088eb3096c::t_6bf5d8ace9a8a4 738,752-755,871-872,902-903,977,1018,1061,1067
+archivebox/core/sidebar.py
+  s_2dda088eb3096c::t_e9aa0f9a42b5ac 253,258-260,267
+  s_2dda088eb3096c::t_9c3dd45474b26c 254-257,261-266
+  s_2dda088eb3096c::t_87389770bc18d4 17,167,252,271,284
+archivebox/domains/views.py
+  s_2dda088eb3096c::t_296af8b4f97ce3 213
+  s_2dda088eb3096c::t_5778dcb7d96a3a 31,114,118-119,125-131,136-137,139-140,180,184,228,306,312
+archivebox/tests/test_snapshot_domains.py
+  s_2dda088eb3096c::t_296af8b4f97ce3 593-605,607-614
+  s_2dda088eb3096c::t_d68d1d9f29c8e6 606,615-621
+  s_2dda088eb3096c::t_d2a84a231a39ea 532-551,554-569,571-575,577-592
+  s_2dda088eb3096c::t_e9aa0f9a42b5ac 570,576
+  s_2dda088eb3096c::t_c9e497b4b92206 552-553
+archivebox/tests/test_sidebar_modes.py
+  s_2dda088eb3096c::t_e9aa0f9a42b5ac 285,287,378-380
+  s_2dda088eb3096c::t_9c3dd45474b26c 286
+  s_2dda088eb3096c::t_c9e497b4b92206 276-284,288-291,367-377,381-385
+archivebox/core/domain_grouping.py
+  s_2dda088eb3096c::t_c9e497b4b92206 115-117
+  s_2dda088eb3096c::t_9c3dd45474b26c 127
+  s_2dda088eb3096c::t_b3332d28d094ca 118-126,131-138
+  s_2dda088eb3096c::t_ab0b4b3ceb1ef4 111-114,128-130,139-142
+archivebox/templates/static/library/folders.css
+  s_2dda088eb3096c::t_b3332d28d094ca 904
+  s_2dda088eb3096c::t_fe5ebc7f198938 902-903,905-909
+archivebox/domains/templates/domains/base.html
+  s_2dda088eb3096c::t_cd0995eb1da6ae 18,78-81
+archivebox/domains/templates/domains/rows.html
+  s_2dda088eb3096c::t_4948e5e1033d3f 1-11
+archivebox/domains/templates/domains/table.html
+  s_2dda088eb3096c::t_876980621e52fc 14
+archivebox/templates/core/domain_toggle.html
+  s_2dda088eb3096c::t_4c460188c9cfbe 1
+archivebox/templates/core/sidebar_entries.html
+  s_2dda088eb3096c::t_0525e94583aad2 3-5,14
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "969277c432aa1ba0104603a77025973bfd6845cb",
+  "prompts": {},
+  "sessions": {
+    "s_2dda088eb3096c": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a24045-0a14-77b1-819b-d3886071a52c",
+        "model": "gpt-6-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}

@@ -1,0 +1,21 @@
+archivebox/core/admin_snapshots.py
+  s_6a26a98dc33913::t_b8332a5a1f12a3 1395-1400
+archivebox/tests/test_search_selection_ui.py
+  s_6a26a98dc33913::t_b8332a5a1f12a3 94
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "1ed8e56b50597b61b83f671c52a3ec3b79605578",
+  "prompts": {},
+  "sessions": {
+    "s_6a26a98dc33913": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a26648-a28f-7782-abda-9bad29038a6a",
+        "model": "gpt-6-luna"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}

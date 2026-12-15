@@ -1,0 +1,27 @@
+archivebox/tests/fixtures/test_memory_observer_scenario.py
+  s_53ec00a74c7b5a::t_790373aa5edfa8 6,50-55,61-63
+archivebox/workers/http_server.py
+  s_53ec00a74c7b5a::t_790373aa5edfa8 11,16-17,19-50,52-54,56,61-63,65,73,75-76,84,87-88,93-94,110-113
+archivebox/workers/supervisord_util.py
+  s_53ec00a74c7b5a::t_790373aa5edfa8 390-391,406-410
+archivebox/tests/test_memory_observer.py
+  s_53ec00a74c7b5a::t_790373aa5edfa8 67-68,82,96,100-104,128-137,142
+README.md
+  s_53ec00a74c7b5a::t_790373aa5edfa8 1330-1334
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "97c79d0a503e4b6ce8217f4ef82a3774a84421a5",
+  "prompts": {},
+  "sessions": {
+    "s_53ec00a74c7b5a": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2070a-f806-78d2-93ad-99b336b81765",
+        "model": "gpt-6-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}

@@ -1,0 +1,23 @@
+bin/live/runtime/index.html
+  s_b962559c075efd::t_f323dc762a1553 7-8
+bin/live/runtime/live.js
+  s_b962559c075efd::t_878184af94c639 20,104-107,111,164-166,168,171
+  s_b962559c075efd::t_2890e4b66ad3ac 73,78
+  s_b962559c075efd::t_f323dc762a1553 61-63,85
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "7c019b87f4d7a587a95473cab8ff102cf445e471",
+  "prompts": {},
+  "sessions": {
+    "s_b962559c075efd": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a21c19-a074-7270-a5c2-4e87369af601",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
