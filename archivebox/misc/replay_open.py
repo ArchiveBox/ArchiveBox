@@ -8,12 +8,16 @@ import re
 import signal
 import socket
 import struct
-import subprocess
 import sys
-import threading
-from concurrent.futures import Future
 from pathlib import Path
-from queue import SimpleQueue
+
+# The isolated child only serves the socket. Importing the parent-side thread
+# and process managers on every cold FUSE open competes with the web worker.
+if __name__ != "__main__":
+    import subprocess
+    import threading
+    from concurrent.futures import Future
+    from queue import Empty, SimpleQueue
 
 _PR_SET_PDEATHSIG = 1
 _WORKER_SCRIPT = Path(__file__).absolute()
@@ -60,9 +64,10 @@ class ReplayOpenWorkers:
     def __init__(self, web_workers=1):
         self._idle = []
         self._lock = threading.Lock()
-        # Bound retained memory across the configured web processes without
-        # limiting how many requests may perform a lookup.
+        # Keep the steady-state pool small, but don't discard every parallel
+        # helper between the viewer, its assets and the next range reads.
         self._idle_limit = max(1, (os.process_cpu_count() or 1) // web_workers)
+        self._burst = False
         self._launch_requests = SimpleQueue()
         self._launcher = None
         self._closed = False
@@ -87,8 +92,27 @@ class ReplayOpenWorkers:
             ready.set_result((receiver, process))
 
     def _launch(self):
-        while (request := self._launch_requests.get()) is not None:
+        timeout = None
+        while True:
+            try:
+                request = self._launch_requests.get(timeout=timeout)
+            except Empty:
+                # Only trim idle helpers. A slow lookup still owns its process
+                # until it completes or its request explicitly cancels it.
+                with self._lock:
+                    self._burst = False
+                    excess = self._idle[self._idle_limit :]
+                    del self._idle[self._idle_limit :]
+                for channel, process in excess:
+                    self._release(channel, process, reusable=False)
+                timeout = None
+                continue
+            if request is None:
+                break
+            with self._lock:
+                self._burst = True
             self._start(request)
+            timeout = 30
 
     def close(self):
         with self._lock:
@@ -122,7 +146,8 @@ class ReplayOpenWorkers:
     def _release(self, receiver, process, reusable):
         if reusable:
             with self._lock:
-                if not self._closed and len(self._idle) < self._idle_limit:
+                limit = max(self._idle_limit, 4) if self._burst else self._idle_limit
+                if not self._closed and len(self._idle) < limit:
                     self._idle.append((receiver, process))
                     return
         receiver.close()
