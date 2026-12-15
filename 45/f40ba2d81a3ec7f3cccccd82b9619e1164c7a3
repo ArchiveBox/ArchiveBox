@@ -1,0 +1,21 @@
+Quickstart.md
+  s_557010352b5004::t_f3c22d16672a2c 71
+Production-Setup.md
+  s_557010352b5004::t_f3c22d16672a2c 3,7-9,14,17-19,27-30,37-38,43-44,53,63-106,109-136,139-145,172,174-176,179,182-185,187-192,194-195,197
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "45f40ba2d81a3ec7f3cccccd82b9619e1164c7a3",
+  "prompts": {},
+  "sessions": {
+    "s_557010352b5004": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a272de-befb-7641-b94a-9064172da766",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
