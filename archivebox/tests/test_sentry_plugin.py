@@ -489,6 +489,7 @@ from archivebox.core.models import ArchiveResult, Snapshot
 from archivebox.core.replay_timing import REPLAY_PREHEADER_OPERATION, replay_io_callsite
 from archivebox.core.views import SnapshotReplayView, _plugin_full_preview_response
 from archivebox.crawls.models import Crawl
+from archivebox.misc.replay_open import scan_directory_entries
 from archivebox.misc.serve_static import _open_archive_path, _render_directory_index, _resolve_contained_path
 
 url = os.environ['REPLAY_TEST_CAPTURE_URL']
@@ -556,7 +557,9 @@ async def exchange(case):
         validate_path = (case == 'preview_open_timeout' and not hasattr(os, 'O_PATH') and event == 'call'
                          and frame.f_code is _resolve_contained_path.__code__
                          and frame.f_back.f_code is _open_archive_path.__wrapped__.__code__)
-        directory = case == 'directory' and event == 'c_call' and frame.f_code is _render_directory_index.__code__ and arg is os.scandir
+        directory = (case == 'directory' and event == 'c_call' and arg is os.scandir
+                     and frame.f_code is scan_directory_entries.__code__
+                     and frame.f_back.f_code is _render_directory_index.__code__)
         cleanup = case == 'cleanup' and event == 'call' and frame.f_code is HttpResponseBase.close.__code__
         if preview_root or (case == 'preview_open' and lookup):
             request = frame.f_back.f_locals['request']
