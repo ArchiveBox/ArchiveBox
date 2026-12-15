@@ -164,6 +164,11 @@ def test_completed_meta_search_sort_and_page_reuse(admin_client, crawl, size):
     assert len(second.context["cl"].result_list) == min(size - 50, 50)
     assert {s.pk for s in first.context["cl"].result_list}.isdisjoint(s.pk for s in second.context["cl"].result_list)
     assert set(first.context["cl"].queryset.values_list("pk", flat=True)) == {s.pk for s in snapshots}
+    if size == 1200:
+        # Both membership and ordering must stay bounded on the full
+        # select-across queryset, even outside the optimized page reader.
+        _, bindings = first.context["cl"].queryset.values_list("pk", flat=True).query.sql_with_params()
+        assert len(bindings) <= 2
     sorted_page = admin_client.get(path, {**params, "o": "4"}, HTTP_HOST=ADMIN_TEST_HOST)
     assert sorted_page.context["cl"].search_stream_complete
     rows = list(sorted_page.context["cl"].queryset)
@@ -208,6 +213,7 @@ def test_search_key_preserves_user_mode_and_multivalue_filters(admin_client, adm
 
     expected = key("q=amazon.com&search_mode=meta&tag=a&tag=b")
     assert expected == key("tag=a&tag=b&search_mode=meta&q=amazon.com&o=4&p=2&sidebar=domains")
+    assert expected == key("tag=a&tag=b&search_mode=meta&q=amazon.com&tag_label=Books&sidebar_sort=name")
     assert expected != key("q=amazon.com&search_mode=meta&tag=a&tag=b&domain=amazon.com")
     assert expected != key("q=amazon.com&search_mode=meta&tag=b&tag=a")
     assert expected != key("q=amazon.com&search_mode=contents&tag=a&tag=b")
@@ -249,3 +255,60 @@ def test_cached_search_does_not_display_results_moved_out_of_folder(admin_client
     assert set(changelist.queryset.values_list("pk", flat=True)) == {row.pk for row in rows} - {moved.pk}
     if sort is not None:
         assert [row.title for row in changelist.result_list] == sorted(row.title for row in rows if row.pk != moved.pk)[:50]
+
+
+def test_settled_search_sorts_across_smart_folder_pages_and_views(admin_client, crawl):
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
+    from archivebox.core.models import ArchiveResult, SnapshotTag, Tag
+
+    folder = Folder.objects.create(name="Recent research", rules={"query": "permissions:public", "sort": "-output_size", "limit": 700})
+    tag = Tag.objects.create(name="research")
+    other = Tag.objects.create(name="papers")
+    rows = Snapshot.objects.bulk_create(
+        [
+            Snapshot(
+                crawl=crawl,
+                url=f"https://news.ycombinator.com/item?id={i}",
+                title=f"{'Quasarpaper' if i % 13 else 'Notes'} {i % 23:02}",
+                timestamp=str(1901000000 + i),
+                config={"PERMISSIONS": "public" if i % 17 else "private"},
+                output_size=i,
+                status="sealed" if i % 7 else "queued",
+            )
+            for i in range(820)
+        ],
+    )
+    SnapshotTag.objects.bulk_create(
+        [SnapshotTag(snapshot=s, tag=tag) for i, s in enumerate(rows) if i % 11] + [SnapshotTag(snapshot=s, tag=other) for s in rows[::2]],
+    )
+    ArchiveResult.objects.bulk_create([ArchiveResult(snapshot=s, plugin="title", status="succeeded") for s in rows[::3]])
+    # The saved limit applies before the tag and search. Header sorts must
+    # reorder all the confirmed hits without changing the limited folder.
+    members = [i for i in range(len(rows)) if i % 17][-700:]
+    hits = [i for i in members if i % 11 and i % 13]
+    params = {"q": "meta:Quasarpaper", "folder": str(folder.pk), "tag": str(tag.pk), "folder_label": folder.name, "tag_label": tag.name}
+    path = complete_search(admin_client, params)
+    keys = {
+        1: lambda i: rows[i].permissions,
+        2: lambda i: rows[i].created_at,
+        4: lambda i: rows[i].title,
+        5: lambda i: int(i % 2 == 0),
+        6: lambda i: rows[i].status,
+        7: lambda i: int(i % 3 == 0),
+        8: lambda i: i,
+    }
+    for column, key in keys.items():
+        for descending in (False, True):
+            order = ("-" if descending else "") + str(column) + (".-8" if column != 8 else ".4")
+            expected = sorted(reversed(hits), key=key, reverse=descending)
+            for view in (path, path + "grid/"):
+                with CaptureQueriesContext(connection) as queries:
+                    response = admin_client.get(view, {**params, "o": order, "p": 2, "sidebar_sort": "name"}, HTTP_HOST=ADMIN_TEST_HOST)
+                assert response.status_code == 200
+                cl = response.context["cl"]
+                assert cl.search_stream_complete and cl.result_count_exact and cl.result_count == len(hits)
+                assert [row.pk for row in cl.result_list] == [rows[i].pk for i in expected[50:100]], (order, view)
+                assert all(hasattr(row, "search_rank") for row in cl.result_list)
+                assert not any("Quasarpaper" in query["sql"] for query in queries), "Sorting must reuse settled membership"

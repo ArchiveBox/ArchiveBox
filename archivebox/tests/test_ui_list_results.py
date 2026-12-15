@@ -670,6 +670,27 @@ def test_list_result_sizes_deduplicate_overlapping_failed_hooks_in_one_query(lis
     assert all(row._output_files is not None for row in siblings)
 
 
+def test_admin_progress_avoids_reading_past_large_failed_manifests(list_collection):
+    from archivebox.core.list_results_util import load_snapshot_list_results
+
+    snapshot = list_collection[0]
+    failed = snapshot.archiveresult_set.get(plugin="title")
+    _result(snapshot, "dns", hook="01", output_files={"shared": {"size": 3}})
+    _result(snapshot, "dns", "failed", hook="02", output_files={"shared": {"size": 3}, "partial": {"size": 7}})
+    with CaptureQueriesContext(connection) as queries:
+        summary = load_snapshot_list_results([snapshot], images_only=True)[snapshot.pk]
+    assert len(queries) == 1
+    assert summary.status_counts["failed"] == 2
+    assert summary.output_sizes["dns"] == 10
+    row = next(r for r in summary.results if r.id == str(failed.pk))
+    assert (row.plugin, row.status, row.output_files_json) == ("title", "failed", None)
+    if connection.vendor == "sqlite" and connection.get_database_version() >= (3, 43):
+        assert (row.output_str, row.output_size) == ("", 0)
+        with connection.cursor() as cursor:
+            plan = " ".join(r[-1] for r in cursor.execute("EXPLAIN QUERY PLAN " + queries[0]["sql"]))
+        assert "SEARCH sibling USING COVERING INDEX" in plan, plan
+
+
 def test_list_results_order_references_without_sorting_manifest_payloads(list_collection):
     from archivebox.core.list_results_util import load_snapshot_list_results
 

@@ -2063,10 +2063,13 @@ class PublicIndexView(ListView):
             cached_ids = cached_state.get("ids") or []
             if not cached_ids:
                 return qs.none()
+            from archivebox.search.query import filter_search_ids
+
+            filtered = filter_search_ids(qs, cached_ids)
             if self.selected_folder and any(f.is_smart and str(f.pk) == self.selected_folder for f in self.folder_tree):
-                return qs.filter(pk__in=cached_ids).order_by(*self.ordering)
+                return filtered.order_by(*self.ordering)
             self.public_rank_scope = qs
-            return qs.filter(pk__in=cached_ids).order_by("pk")
+            return filtered.order_by("pk")
 
         return qs.none()
 

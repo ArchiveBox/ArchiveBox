@@ -316,8 +316,7 @@ class SnapshotChangeList(SearchResultsChangeList):
             and (leaf.rhs_is_direct_value() or isinstance(leaf.rhs, RawSQL))
         )
 
-    @staticmethod
-    def _indexed_scope_page(queryset, root, offset, limit, count):
+    def _indexed_scope_page(self, queryset, root, offset, limit, count, *, count_matches=False):
         from django.db import connections
         from archivebox.misc.db import approximate_row_counts
 
@@ -339,7 +338,10 @@ class SnapshotChangeList(SearchResultsChangeList):
             # A sparse scope costs less to sort directly than walking the
             # order index looking for a handful of matching IDs.
             return list(queryset[offset : offset + limit])
-        if not 512 <= rows <= 100_000:
+        if count_matches:
+            if count * 8 < rows:
+                return None
+        elif not 512 <= rows <= 100_000:
             return None
         # For medium collections, intersect the two existing indexes by
         # SQLite rowid. A normal IN drives random table reads and a sort
@@ -347,10 +349,17 @@ class SnapshotChangeList(SearchResultsChangeList):
         # fetching UUIDs only for matches up to the requested page.
         members = queryset.order_by().values_list(RawSQL('"core_snapshot".rowid', ()))
         try:
-            sql, params = members.query.get_compiler(using=queryset.db).as_sql()
+            members_sql, members_params = members.query.get_compiler(using=queryset.db).as_sql()
         except EmptyResultSet:
             return []
-        matching = RawSQL(f"+rowid IN ({sql})", params, output_field=BooleanField())
+        # A completed stream still needs live visibility and folder checks.
+        # Share the exact same rowids between the sorted page and its count,
+        # even if records moved or were deleted while the stream was open.
+        matching = RawSQL(
+            "+rowid IN (SELECT rid FROM matches)" if count_matches else f"+rowid IN ({members_sql})",
+            () if count_matches else members_params,
+            output_field=BooleanField(),
+        )
         # Provenance filters are already part of the membership subquery.
         # Repeating them outside it makes SQLite sort by crawl again.
         if root.query.where and not root.query.annotations:
@@ -358,7 +367,9 @@ class SnapshotChangeList(SearchResultsChangeList):
         ordered = root.filter(matching).order_by(*ordering)
         if order_field is None:
             # Computed keys need a bounded top-N sort over all matches.
-            return list(ordered[offset : offset + limit])
+            ordered = ordered[offset : offset + limit]
+            if not count_matches:
+                return list(ordered)
 
         # With multiple sort keys SQLite can treat a small LIMIT as a reason
         # to scan the whole table. LIMIT -1 prevents subquery flattening so
@@ -367,9 +378,19 @@ class SnapshotChangeList(SearchResultsChangeList):
         from archivebox.uuid_compat import compact_uuid
 
         sql, params = ordered.query.get_compiler(using=queryset.db).as_sql()
+        if order_field is not None:
+            sql = f"SELECT * FROM ({sql} LIMIT -1) LIMIT %s OFFSET %s"
+            params = (*params, limit, offset)
+        if count_matches:
+            hint = "MATERIALIZED" if db.get_database_version() >= (3, 35) else ""
+            sql = f"WITH matches(rid) AS {hint} ({members_sql}) SELECT *, (SELECT COUNT(*) FROM matches) FROM ({sql})"
+            params = (*members_params, *params)
         with db.cursor() as cursor:
-            cursor.execute(f"SELECT * FROM ({sql} LIMIT -1) LIMIT %s OFFSET %s", (*params, limit, offset))
-            return [compact_uuid(row[0]) for row in cursor]
+            cursor.execute(sql, params)
+            page = cursor.fetchall()
+        if count_matches:
+            self._search_match_count = page[0][-1] if page else 0
+        return [compact_uuid(row[0]) for row in page]
 
     def set_page_links(self, *, has_next):
         self.next_page_url = self.get_query_string({"p": self.page_num + 1}, remove=["all"]) if has_next else None
@@ -410,6 +431,7 @@ class SnapshotChangeList(SearchResultsChangeList):
         queryset_ids = self.queryset.values_list("pk", flat=True)
         root_ids = self.root_queryset.values_list("pk", flat=True)
         streamed_ids = streamed_page_ids(request)
+        search_ranks = getattr(request, "_archivebox_search_ranks", None)
         indexed_count = None
         # Sorting and paging change presentation, never membership. In particular
         # a header click must not drop the indexed count for the current scope.
@@ -417,6 +439,7 @@ class SnapshotChangeList(SearchResultsChangeList):
         scope = {key for key, value in request.GET.items() if value and key not in ignored}
         if (
             streamed_ids is None
+            and search_ranks is None
             and request.GET.get("domain")
             and (not self.query or getattr(request, "_archivebox_search_complete", False))
         ):
@@ -462,6 +485,15 @@ class SnapshotChangeList(SearchResultsChangeList):
             cached_page = cached_search_rank_page(request, start=offset, size=limit)
             if cached_page is not None:
                 return cached_page
+            if search_ranks is not None:
+                # Unlike the default rank, an explicit sort must include late
+                # hits anywhere in the stream. Do not repeat the whole set in
+                # each speculative order-index probe.
+                if not pending and len(search_ranks) >= 512:
+                    page = self._indexed_scope_page(queryset_ids, root_ids, offset, limit, len(search_ranks), count_matches=True)
+                    if page is not None:
+                        return page
+                return list(queryset_ids[offset : offset + limit])
             if scope and scope.issubset({"domain", "tag", "folder", "tags__id__exact", *SNAPSHOT_PROVENANCE_SCOPES}):
                 page = self._indexed_scope_page(queryset_ids, root_ids, offset, limit, indexed_count)
                 if page is not None:
@@ -494,7 +526,6 @@ class SnapshotChangeList(SearchResultsChangeList):
         observed = start + len(page_ids)
         self.result_count_exact = not self.preview_has_more and len(page_ids) <= size
         count = observed
-        search_ranks = getattr(request, "_archivebox_search_ranks", None)
         if search_ranks is not None:
             if pending:
                 # The producer already counted each confirmed ID. Launching a
@@ -504,7 +535,9 @@ class SnapshotChangeList(SearchResultsChangeList):
             elif not self.result_count_exact:
                 # On completion, cached IDs can have moved out of scope since
                 # discovery. Count live membership before building page links.
-                count = self.queryset.order_by().values("pk").count()
+                count = getattr(self, "_search_match_count", None)
+                if count is None:
+                    count = self.queryset.order_by().values("pk").count()
                 self.result_count_exact = True
         elif indexed_count is not None:
             count = indexed_count

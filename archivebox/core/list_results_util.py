@@ -293,16 +293,37 @@ def load_snapshot_list_results(
     # Avoid copying full manifests into a database sort. Sort the small
     # per-snapshot row references below to preserve first-result selection.
     results = ArchiveResult.objects.filter(snapshot_id__in=[obj.id for obj in snapshots_by_hex.values()]).order_by()
+    plugin, size, output = "plugin", "output_size", "output_str"
+    if images_only and not grid and connection.vendor == "sqlite" and connection.get_database_version() >= (3, 43):
+        # SQLite must traverse every overflow page of output_files to read
+        # later columns. Failed hooks still count towards progress, but only
+        # successful hooks supply an icon or image. Get large rows' plugin
+        # names from the covering snapshot/plugin index instead. Unary + keeps
+        # the rowid comparison from opening the same wide table row again.
+        results = results.alias(
+            _list_plugin=RawSQL(
+                """CASE WHEN core_archiveresult.status != %s AND octet_length(core_archiveresult.output_files) > 4096
+                    THEN (SELECT sibling.plugin FROM core_archiveresult sibling
+                          WHERE sibling.snapshot_id = core_archiveresult.snapshot_id
+                            AND +sibling.rowid = core_archiveresult.rowid)
+                    ELSE core_archiveresult.plugin END""",
+                (ArchiveResult.StatusChoices.SUCCEEDED,),
+                output_field=CharField(),
+            ),
+        )
+        plugin = "_list_plugin"
+        size = Case(When(icon_results, then="output_size"), default=Value(0))
+        output = Case(When(icon_results, then="output_str"), default=Value(""), output_field=TextField())
     base_columns = (
         # Ids and manifests as text: the per-row UUID and JSON field
         # converters cost more than the rest of the page's row handling,
         # and most manifests are never decoded (see ListResult.embed_path).
         Cast("id", output_field=CharField()),
         Cast("snapshot_id", output_field=CharField()),
-        "plugin",
+        plugin,
         "status",
-        "output_size",
-        "output_str",
+        size,
+        output,
     )
     if grid:
         from archivebox.core.models import Snapshot
@@ -311,7 +332,7 @@ def load_snapshot_list_results(
         # sealed cards only use successful screenshots and favicons. Neither
         # needs sibling size deduplication or the saved-output existence scan.
         active = [obj.pk for obj in snapshots_by_hex.values() if obj.status != Snapshot.StatusChoices.SEALED]
-        images = links_output & icon_results
+        images = icon_results & links_output
         if connection.vendor == "sqlite":
             # The status index visits every successful hook. Reading plugin
             # from the table can walk megabytes of overflow pages past each
@@ -345,13 +366,16 @@ def load_snapshot_list_results(
         # first index entry avoids reading a sibling row just to compare its id.
         results = results.alias(
             has_sibling_result=Exists(
-                ArchiveResult.objects.filter(snapshot_id=OuterRef("snapshot_id"), plugin=OuterRef("plugin"))[1:2],
+                ArchiveResult.objects.filter(snapshot_id=OuterRef("snapshot_id"), plugin=OuterRef(plugin))[1:2],
             ),
         )
         columns = (
             *base_columns,
             Case(
                 When(has_sibling_result=True, then=Cast("output_files", output_field=TextField())),
+                # Keep failed siblings above for exact shared-file sizes.
+                # Other unsuccessful hooks cannot provide an admin preview.
+                *([When(~icon_results, then=Value(None))] if images_only else []),
                 # The admin may try another image from the same capture if its
                 # primary image is unavailable. These captures have small manifests.
                 When(plugin__in=list(card_plugins) if images_only else (), then=Cast("output_files", output_field=TextField())),

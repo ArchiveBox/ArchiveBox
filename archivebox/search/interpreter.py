@@ -569,8 +569,10 @@ class SnapshotSearch:
             return queryset
         # Forms, exports and REST pagination require a queryset; the SSE path
         # consumes stream() directly and publishes before expensive reads finish.
+        from archivebox.search.query import filter_search_ids
+
         ids = list(self.stream())
-        qs = self.scope.filter(pk__in=ids)
+        qs = filter_search_ids(self.scope, ids)
         if not self.scope.query.order_by and ids:
             # Keep SQL size bounded even for broad metadata branches.
             head = ids[:500]
