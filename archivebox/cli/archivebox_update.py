@@ -233,12 +233,15 @@ def update(
     """
     Update the database without forcing a filesystem scan by default.
 
-    --migrate-only: migrate known snapshot directories and saved process environments.
-    --index-only: reconcile known snapshot assets/metadata and backfill search.
-    --rescan: run --migrate-only and discover filesystem orphans before repairing known snapshots.
-              With filters, repair only the selected database snapshots.
-    Explicit scans default to newest first; --reverse selects oldest first.
-    Filters select existing database snapshots for targeted updates.
+    Use --migrate-only to migrate known snapshot directories or --index-only
+    to reconcile snapshot assets and metadata and backfill search.
+
+    Use --rescan to discover orphan directories and repair known snapshots.
+    With filters, --rescan repairs only the selected snapshots.
+
+    Without snapshot filters, --migrate-only and --rescan also migrate saved
+    process environments. Snapshot scans run newest first by default.
+    Use --reverse to start with the oldest snapshots.
     """
 
     from rich import print
@@ -1007,7 +1010,7 @@ def print_index_stats(stats: dict[str, Any]) -> None:
 @click.option("--batch-size", type=click.IntRange(min=1), default=500, help="Read at most N database rows per maintenance page")
 @click.option("--continuous", is_flag=True, help="Run continuously as background worker")
 @click.option("--index-only", is_flag=True, help="Backfill available search indexes from existing archived content")
-@click.option("--migrate-only", is_flag=True, help="Only migrate filesystem and update database/index state")
+@click.option("--migrate-only", is_flag=True, help="Migrate snapshot directories and, when unfiltered, saved process environments")
 @click.option("--reverse", is_flag=True, help="Process oldest first instead of newest first for explicit scans")
 @click.option(
     "--rescan",
