@@ -1,0 +1,14 @@
+archivebox/misc/paginators.py
+  h_923c208e183a7b 30-34
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "55e76baacbaa7db2d6e3673b0229ca08189f1ab3",
+  "prompts": {},
+  "humans": {
+    "h_923c208e183a7b": {
+      "author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
