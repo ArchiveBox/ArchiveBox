@@ -929,6 +929,10 @@ class SnapshotAdmin(SearchResultsAdminMixin, ConfigEditorMixin, BaseModelAdmin):
     def lookup_allowed(self, lookup, value, request=None):
         if lookup in {"crawl__id__exact", "crawl_id__exact", "crawl_id"}:
             return True
+        if lookup in {"tags__id__exact", "tags__id__in"}:
+            # Tag and Domains links preserve tag-ID filters, not other relation lookups.
+            tag_ids = value.split(",") if lookup == "tags__id__in" else (value,)
+            return all(tag_id.isascii() and tag_id.isdecimal() for tag_id in tag_ids)
         return super().lookup_allowed(lookup, value, request=request)
 
     def get_snapshot_view_url(self, obj: Snapshot) -> str:

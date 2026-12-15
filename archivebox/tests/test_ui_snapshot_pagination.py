@@ -239,6 +239,27 @@ def test_related_tag_lookup_keeps_distinct_matches_for_multiple_values(admin_cli
     assert sorted(obj.pk for obj in response.context_data["cl"].result_list) == [first, second, third]
 
 
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [("tags__id__exact", "not-a-tag-id"), ("tags__id__in", "1,not-a-tag-id"), ("tags__id__in", "1,")],
+)
+def test_snapshot_tag_id_lookup_keeps_django_policy(admin_client, admin_user, rf, key, value):
+    from django.contrib.admin import ModelAdmin
+
+    from archivebox.core.admin_site import archivebox_admin
+    from archivebox.core.models import Snapshot
+
+    url = reverse("admin:core_snapshot_changelist")
+    malformed = admin_client.get(url, {key: value}, HTTP_HOST=ADMIN_TEST_HOST)
+    assert malformed.status_code == 400
+
+    model_admin = archivebox_admin.get_model_admin(Snapshot)
+    request = rf.get(url, HTTP_HOST=ADMIN_TEST_HOST)
+    request.user = admin_user
+    for lookup, value in (("title__exact", "Capture title"), ("tags__name__exact", "Tag name")):
+        assert model_admin.lookup_allowed(lookup, value, request) == ModelAdmin.lookup_allowed(model_admin, lookup, value, request)
+
+
 @pytest.mark.parametrize("scope", [None, "folder", "tag", "tags__id__exact"])
 def test_snapshot_page_links_navigate_real_rows(live_server, browser_runtime, admin_user, crawl, paginated_snapshots, scope):
     from playwright.sync_api import expect, sync_playwright
