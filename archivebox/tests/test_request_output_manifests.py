@@ -6,6 +6,7 @@ import pstats
 import pytest
 from django.test import override_settings
 
+from archivebox.core.models import ArchiveResult
 from archivebox.core.routes_util import get_snapshot_host
 from archivebox.crawls.models import Crawl
 from archivebox.tests.conftest import ADMIN_TEST_HOST, WEB_TEST_HOST
@@ -14,8 +15,12 @@ from archivebox.tests.test_snapshot_output_stacks import save_output
 pytestmark = pytest.mark.django_db
 
 
-@pytest.mark.parametrize("surface", ["raw", "preview", "card"])
-def test_replay_normalizes_manifest_once_and_reads_replaced_metadata(snapshot, client, surface):
+@pytest.mark.parametrize(
+    ("surface", "legacy_manifest", "expected_normalizations"),
+    [("raw", False, 1), ("preview", False, 1), ("card", False, 0), ("card", True, 1)],
+    ids=["raw", "preview", "card", "legacy-card"],
+)
+def test_replay_uses_saved_manifest_and_reads_replaced_metadata(snapshot, client, surface, legacy_manifest, expected_normalizations):
     snapshot.permissions = "public"
     snapshot.save(update_fields=["permissions"])
     result = save_output(snapshot, "readability", extra_files=tuple(f"asset-{index}.html" for index in range(64)))
@@ -25,6 +30,10 @@ def test_replay_normalizes_manifest_once_and_reads_replaced_metadata(snapshot, c
             result.output_str = filename
             result.output_files = {filename: {"size": 28, "mimetype": "text/html"}}
             result.save(update_fields=["output_str", "output_files"])
+        if legacy_manifest:
+            # Keep a historical JSON list in the DB instead of converting it
+            # to the mapping written for a new capture.
+            ArchiveResult.objects.filter(pk=result.pk).update(output_files=list(result.output_files))
         profile = cProfile.Profile()
         with profile:
             response = client.get(
@@ -45,7 +54,7 @@ def test_replay_normalizes_manifest_once_and_reads_replaced_metadata(snapshot, c
             for (source, _line, function), values in pstats.Stats(profile).stats.items()
             if source.endswith(("core/models.py", "core/templatetags/core_tags.py")) and function == "_normalize_output_files"
         )
-        assert normalizations == 1, normalizations
+        assert normalizations == expected_normalizations, normalizations
 
 
 @pytest.mark.parametrize("metadata_only", [False, True])
