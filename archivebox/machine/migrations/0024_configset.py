@@ -7,6 +7,24 @@ from django.db import migrations, models
 from django.db.migrations.exceptions import IrreversibleError
 
 
+def check_new_foreign_keys(apps, schema_editor):
+    connection = schema_editor.connection
+    if connection.vendor != "sqlite":
+        return
+    # ADD COLUMN with a NULL default gives every existing row a NULL FK.
+    # No Process data is rewritten. Verify this assumption and the FK target
+    # before limiting the data check to the only new table.
+    with connection.cursor() as cursor:
+        columns = cursor.execute("PRAGMA table_info(machine_process)").fetchall()
+        targets = cursor.execute("PRAGMA foreign_key_list(machine_process)").fetchall()
+    if not any(row[1] == "config_set_id" and row[3:5] == (0, None) for row in columns):
+        raise RuntimeError("Expected nullable Process.config_set without a default")
+    if not any(row[2:5] == ("machine_configset", "config_set_id", "id") for row in targets):
+        raise RuntimeError("Expected Process.config_set to reference ConfigSet")
+    connection.check_constraints(table_names=["machine_configset"])
+    schema_editor.checked_foreign_keys = True
+
+
 def check_config_sets(apps, schema_editor):
     # Dropping either the FK or its target loses part of Process.env.
     if apps.get_model("machine", "ConfigSet").objects.using(schema_editor.connection.alias).exists():
@@ -81,5 +99,5 @@ class Migration(migrations.Migration):
                 to="machine.configset",
             ),
         ),
-        migrations.RunPython(migrations.RunPython.noop, check_config_sets),
+        migrations.RunPython(check_new_foreign_keys, check_config_sets),
     ]

@@ -297,3 +297,34 @@ def test_process_search_inherits_config_and_excludes_removed_values(admin_client
     response = admin_client.get(reverse("admin:machine_process_changelist"), {"q": "AncestorAgent"}, HTTP_HOST=ADMIN_TEST_HOST)
     assert response.status_code == 200
     assert [row.pk for row in response.context["cl"].result_list] == [expected.pk]
+
+
+@pytest.mark.django_db(transaction=True)
+def test_configset_upgrade_checks_new_foreign_keys_without_scanning_existing_tables(initialized_archive):
+    from django.db import connection
+    from django.db.migrations.executor import MigrationExecutor
+    from django.test.utils import CaptureQueriesContext
+    from archivebox.tests.test_orm_helpers import use_archivebox_db
+
+    with use_archivebox_db(initialized_archive):
+        MigrationExecutor(connection).migrate([("machine", "0023_repair_binary_field_indexes")])
+        with CaptureQueriesContext(connection) as queries:
+            MigrationExecutor(connection).migrate([("machine", "0024_configset")])
+        checks = [q["sql"] for q in queries if "PRAGMA foreign_key_check" in q["sql"]]
+        assert checks == ['PRAGMA foreign_key_check("machine_configset")']
+        with connection.cursor() as cursor:
+            assert cursor.execute("PRAGMA foreign_keys").fetchone() == (1,)
+            assert cursor.execute("PRAGMA foreign_key_check").fetchall() == []
+            assert any(
+                row[2:5] == ("machine_configset", "config_set_id", "id")
+                for row in cursor.execute("PRAGMA foreign_key_list(machine_process)")
+            )
+
+
+def test_paused_crawl_does_not_record_unused_config(crawl):
+    from archivebox.workers.runner import CrawlRunner
+
+    crawl.status = crawl.StatusChoices.PAUSED
+    crawl.save(update_fields=["status"])
+    assert CrawlRunner(crawl).load_run_state() == []
+    assert not ConfigSet.objects.exists()

@@ -1353,6 +1353,9 @@ class CrawlRunner:
                         use_template=persona is not None,
                     ),
                 )
+                # Chrome identifies the isolated profile by its canonical
+                # directory. TMP_DIR may be a symlink (e.g. /tmp on macOS).
+                runtime_chrome_overrides["PERSONAS_DIR"] = str(Path(runtime_chrome_overrides["PERSONAS_DIR"]).resolve())
             else:
                 crawl_downloads_dir = crawl_local_root / "chrome_downloads"
                 if create_outputs:

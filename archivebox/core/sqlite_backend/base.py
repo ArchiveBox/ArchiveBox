@@ -10,6 +10,8 @@ from collections.abc import Mapping
 from json.decoder import scanstring
 import re
 
+from django.db.backends.base.schema import BaseDatabaseSchemaEditor
+from django.db.backends.sqlite3.schema import DatabaseSchemaEditor as DjangoSQLiteSchemaEditor
 from django.db.backends.sqlite3.base import DatabaseWrapper as DjangoSQLiteDatabaseWrapper
 from django.db.backends.sqlite3.base import SQLiteCursorWrapper as DjangoSQLiteCursorWrapper
 
@@ -218,7 +220,25 @@ os.register_at_fork(before=close_idle_connections)
 atexit.register(close_idle_connections)
 
 
+class DatabaseSchemaEditor(DjangoSQLiteSchemaEditor):
+    # Scoped to this editor, never to a pooled connection or a later migration.
+    checked_foreign_keys = False
+
+    def __exit__(self, exc_type, exc_value, traceback):
+        if not self.checked_foreign_keys:
+            return super().__exit__(exc_type, exc_value, traceback)
+        # The migration has checked all affected FKs. Django's SQLite editor
+        # otherwise runs an additional collection-wide foreign_key_check with
+        # the writer locked. Keep the normal deferred SQL and atomic commit.
+        try:
+            return BaseDatabaseSchemaEditor.__exit__(self, exc_type, exc_value, traceback)
+        finally:
+            self.connection.enable_constraint_checking()
+
+
 class DatabaseWrapper(DjangoSQLiteDatabaseWrapper):
+    SchemaEditorClass = DatabaseSchemaEditor
+
     _idle_pool_key: tuple | None = None
     _connection_file_identity: tuple[int, int] | None = None
 
