@@ -1,0 +1,14 @@
+archivebox/tests/test_search_url_mode.py
+  h_923c208e183a7b 61-73,96-98,158
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "3bdb5e91e52545217a1ba792800dc333cb69d5fa",
+  "prompts": {},
+  "humans": {
+    "h_923c208e183a7b": {
+      "author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
