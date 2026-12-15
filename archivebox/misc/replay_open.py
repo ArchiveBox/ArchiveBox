@@ -104,7 +104,7 @@ def _open_casefold_archive_path(root, relative, flags):
     if not relative.parts:
         raise FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT), root)
     parent = root / relative.parent
-    directory_flags = os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC
+    directory_flags = os.O_PATH | os.O_DIRECTORY | os.O_CLOEXEC
     try:
         directory = os.open(parent, directory_flags)
     except (FileNotFoundError, NotADirectoryError):
@@ -113,14 +113,21 @@ def _open_casefold_archive_path(root, relative, flags):
         parent, _ = casefold_archive_path(root, relative.parent.as_posix())
         directory = os.open(parent, directory_flags)
     try:
-        with os.scandir(directory) as entries:
-            name = _casefold_entry_name(entries, relative.name)
-        if name is None:
-            raise FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT), parent / relative.name)
-        # The exact open already missed. Reuse the scanned parent so the
-        # corrected leaf does not revalidate all remote ancestors again.
-        matched = (parent / name).relative_to(root).as_posix()
-        return matched, os.open(name, flags, dir_fd=directory)
+        try:
+            fd = os.open(relative.name, flags, dir_fd=directory)
+        except (FileNotFoundError, NotADirectoryError):
+            # A miss must not repeat its ancestor lookups before scanning.
+            # O_PATH keeps exact opens possible in search-only directories.
+            listing = os.open(".", os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC, dir_fd=directory)
+            try:
+                with os.scandir(listing) as entries:
+                    name = _casefold_entry_name(entries, relative.name)
+            finally:
+                os.close(listing)
+            if name is None:
+                raise FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT), parent / relative.name)
+            return (parent / name).relative_to(root).as_posix(), os.open(name, flags, dir_fd=directory)
+        return (parent / relative.name).relative_to(root).as_posix(), fd
     finally:
         os.close(directory)
 

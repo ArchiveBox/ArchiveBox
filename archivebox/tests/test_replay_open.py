@@ -48,9 +48,31 @@ def test_archive_casefold_preserves_resolved_relative_path(tmp_path):
         with pytest.raises(FileNotFoundError):
             workers.casefold(tmp_path, "subdirectory/missing", flags, operation())
         check_open(requested)
+        check_open("SubDirectory/Index.HTML")
         assert workers._idle[0][1].pid == pid
     finally:
         workers.close()
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="Linux O_PATH lookup")
+def test_exact_casefold_open_does_not_list_parent(tmp_path, monkeypatch):
+    from archivebox.misc import replay_open
+
+    parent = tmp_path / "outputs"
+    parent.mkdir()
+    (parent / "Note.txt").write_bytes(b"output")
+
+    def unexpected_scan(*args, **kwargs):
+        pytest.fail("the exact filename does not require a directory listing")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(replay_open.os, "scandir", unexpected_scan)
+        relative, fd = replay_open._open_casefold_archive_path(tmp_path, "outputs/Note.txt", os.O_PATH | os.O_CLOEXEC)
+    try:
+        assert relative == "outputs/Note.txt"
+        assert Path(f"/proc/self/fd/{fd}").read_bytes() == b"output"
+    finally:
+        os.close(fd)
 
 
 def test_owned_replay_file_worker_reuses_and_cancels_one_lookup(tmp_path):

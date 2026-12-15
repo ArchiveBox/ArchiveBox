@@ -216,27 +216,24 @@ def _open_archive_path(
         with measure_replay_phase(request if measure_output_lookup else None, "output_lookup"):
             if hasattr(os, "O_PATH"):
                 flags = os.O_PATH | os.O_CLOEXEC
-                try:
-                    with measure_replay_io(request, "output_path_open") as operation:
-                        if _use_replay_open_process(request, operation, fullpath):
-                            fd = request.scope[REPLAY_OPEN_FILES](fullpath, flags, operation)
-                        else:
+                with measure_replay_io(request, "output_path_open") as operation:
+                    isolated = _use_replay_open_process(request, operation, fullpath)
+                    if isolated and not case_sensitive and rel_path:
+                        fullpath, rel_path, fd = request.scope[REPLAY_CASEFOLD_PATH](root, rel_path, flags, operation)
+                    elif isolated:
+                        fd = request.scope[REPLAY_OPEN_FILES](fullpath, flags, operation)
+                    else:
+                        try:
                             fd = os.open(fullpath, flags)
-                except (FileNotFoundError, NotADirectoryError):
-                    if case_sensitive:
-                        raise
-                    with measure_replay_io(request, "casefold_lookup") as operation:
-                        isolated = _use_replay_open_process(request, operation, fullpath)
-                        if isolated:
-                            fullpath, rel_path, fd = request.scope[REPLAY_CASEFOLD_PATH](root, rel_path, flags, operation)
-                        else:
-                            fullpath, rel_path = casefold_archive_path(root, rel_path)
-                    if not isolated:
-                        with measure_replay_io(request, "output_path_open") as operation:
-                            if _use_replay_open_process(request, operation, fullpath):
-                                fd = request.scope[REPLAY_OPEN_FILES](fullpath, flags, operation)
-                            else:
-                                fd = os.open(fullpath, flags)
+                        except (FileNotFoundError, NotADirectoryError):
+                            if case_sensitive:
+                                raise
+                            fd = None
+                if fd is None:
+                    with measure_replay_io(request, "casefold_lookup"):
+                        fullpath, rel_path = casefold_archive_path(root, rel_path)
+                    with measure_replay_io(request, "output_path_open"):
+                        fd = os.open(fullpath, flags)
                 handles.callback(os.close, fd)
                 pinned = Path(f"/proc/self/fd/{fd}")
                 with measure_replay_io(request, "validate_output_target"):
