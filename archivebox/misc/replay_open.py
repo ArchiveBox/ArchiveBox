@@ -147,7 +147,9 @@ class ReplayOpenWorkers:
             switching_root = request[:1] == b"R"
             receiver.send(request)
             payload, control, message_flags, _ = receiver.recvmsg(
-                65540 if switching_root else 4, socket.CMSG_SPACE(descriptors.itemsize), socket.MSG_CMSG_CLOEXEC,
+                65540 if switching_root else 4,
+                socket.CMSG_SPACE(descriptors.itemsize),
+                socket.MSG_CMSG_CLOEXEC,
             )
             for level, kind, data in control:
                 if (level, kind) == (socket.SOL_SOCKET, socket.SCM_RIGHTS):
@@ -156,7 +158,7 @@ class ReplayOpenWorkers:
                 raise ReplayOpenCancelled
             if len(payload) < 4 or message_flags & (socket.MSG_CTRUNC | socket.MSG_TRUNC):
                 raise OSError(errno.EIO, "Archive file lookup process did not complete", path)
-            result, = struct.unpack_from("!I", payload)
+            (result,) = struct.unpack_from("!I", payload)
             if result and len(payload) == 4 and not descriptors:
                 reusable = True
                 raise OSError(result, os.strerror(result), path)
@@ -210,7 +212,7 @@ def _serve_lookup_channel(channel_fd, parent_pid):
             if request[:1] != b"F":
                 channel.send(struct.pack("!I", errno.EINVAL))
                 continue
-            mode, = struct.unpack_from("!I", request, 1)
+            (mode,) = struct.unpack_from("!I", request, 1)
             try:
                 fd = os.open(request[5:], mode)
             except OSError as exc:
