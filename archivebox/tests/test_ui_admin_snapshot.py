@@ -2654,7 +2654,7 @@ def test_mobile_selection_menu_preserves_django_scope(configured_snapshot_admin,
         # Selection scope does not depend on whether the first page can report
         # an exact count or only the lookahead until the full count is available.
         exact, cached, display_count = summary.evaluate(
-            "(summary) => [summary.dataset.countExact, summary.dataset.countCached, summary.dataset.displayCount]"
+            "(summary) => [summary.dataset.countExact, summary.dataset.countCached, summary.dataset.displayCount]",
         )
         assert (exact, cached, display_count) in {
             ("true", "false", "53"),
