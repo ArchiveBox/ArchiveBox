@@ -130,7 +130,20 @@ def replay_io_sample(thread_id, *, include_parent_groups=False):
             module == "archivebox.core.views" and frame.f_code.co_name == "_plugin_full_preview_response"
         ):
             path = frame.f_locals.get("fullpath") if include_parent_groups and frame.f_code.co_name == "_open_archive_path" else None
-            return f"{frame.f_code.co_name}:{frame.f_lineno}", _storage_parent_groups(path) if path is not None else ()
+            callsite = f"{frame.f_code.co_name}:{frame.f_lineno}"
+            # The same containment open can check the directory or one of its links.
+            if (
+                module == "archivebox.misc.serve_static"
+                and frame.f_code.co_name == "_resolve_existing_path"
+                and caller is not None
+                and caller.f_globals.get("__name__") == module
+                and caller.f_code.co_name == "_resolve_contained_path"
+                and (index := caller.f_back) is not None
+                and index.f_globals.get("__name__") == module
+                and index.f_code.co_name == "_render_directory_index"
+            ):
+                callsite += f" caller={index.f_code.co_name}:{index.f_lineno}"
+            return callsite, _storage_parent_groups(path) if path is not None else ()
         frame = caller
     return "not-in-storage-handler", ()
 

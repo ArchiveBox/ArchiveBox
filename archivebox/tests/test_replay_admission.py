@@ -1549,6 +1549,54 @@ def test_replay_slow_sample_groups_real_lexical_paths_without_logging_them(snaps
     assert not any(value in str(samples) for value in (str(current), str(snapshot.pk), "private-capture-name", "first.log"))
 
 
+def test_replay_slow_sample_distinguishes_directory_and_link_containment(tmp_path, settings):
+    from threading import get_ident
+
+    from django.test import RequestFactory
+
+    from archivebox.core.replay_timing import replay_io_sample
+    from archivebox.misc.serve_static import _render_directory_index, _resolve_contained_path, _resolve_existing_path
+
+    settings.REPLAY_PHASE_TIMING = True
+    root = tmp_path.resolve()
+    directory = root / "replay-directory"
+    directory.mkdir()
+    target = directory / "captured-output.txt"
+    target.write_text("captured bytes")
+    (directory / "contained-alias.txt").symlink_to(target.name)
+    observed = []
+
+    def collect(frame, event, _arg):
+        if event == "call" and frame.f_code is _resolve_existing_path.__code__:
+            index = frame.f_back.f_back
+            observed.append(
+                (
+                    frame.f_lineno,
+                    index.f_lineno if index.f_code is _render_directory_index.__code__ else None,
+                    replay_io_sample(get_ident(), include_parent_groups=True),
+                ),
+            )
+
+    previous = sys.getprofile()
+    sys.setprofile(collect)
+    try:
+        assert _resolve_contained_path(root, target) == target
+        page = _render_directory_index(RequestFactory().get("/nested/?files=1"), "nested", directory, root)
+    finally:
+        sys.setprofile(previous)
+
+    assert page.status_code == 200 and b"contained-alias.txt" in page.content
+    (ordinary_line, ordinary_caller, ordinary), (directory_line, directory_caller, directory_sample), (link_line, link_caller, link) = (
+        observed
+    )
+    assert ordinary_caller is None
+    assert directory_caller is not None and link_caller is not None and directory_caller != link_caller
+    assert ordinary == (f"_resolve_existing_path:{ordinary_line}", ())
+    assert directory_sample == (f"_resolve_existing_path:{directory_line} caller=_render_directory_index:{directory_caller}", ())
+    assert link == (f"_resolve_existing_path:{link_line} caller=_render_directory_index:{link_caller}", ())
+    assert all(str(root) not in name and "contained-alias" not in name for _, _, (name, _) in observed)
+
+
 def test_pending_source_open_log_names_blocked_read_syscall(snapshot, initialized_archive, caplog):
     import os
     import re
