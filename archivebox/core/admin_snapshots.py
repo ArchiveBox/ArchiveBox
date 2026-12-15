@@ -329,7 +329,11 @@ class SnapshotChangeList(SearchResultsChangeList):
         # instead read matching UUIDs directly from the primary key index.
         if order_field is None and not (ordering and isinstance(ordering[0], str) and ordering[0].lstrip("-") in root.query.annotations):
             return None
-        if count is None and not all(SnapshotChangeList._indexed_lookup(leaf) for leaf in queryset.query.where.leaves()):
+        if (
+            not count_matches
+            and count is None
+            and not all(SnapshotChangeList._indexed_lookup(leaf) for leaf in queryset.query.where.leaves())
+        ):
             # Arbitrary smart rules can require expensive per-row work. Keep
             # their short-circuiting ordered probes.
             return None
@@ -339,7 +343,7 @@ class SnapshotChangeList(SearchResultsChangeList):
             # order index looking for a handful of matching IDs.
             return list(queryset[offset : offset + limit])
         if count_matches:
-            if count * 8 < rows:
+            if count is not None and count * 8 < rows:
                 return None
         elif not 512 <= rows <= 100_000:
             return None
@@ -432,6 +436,12 @@ class SnapshotChangeList(SearchResultsChangeList):
         root_ids = self.root_queryset.values_list("pk", flat=True)
         streamed_ids = streamed_page_ids(request)
         search_ranks = getattr(request, "_archivebox_search_ranks", None)
+        sql_search = getattr(request, "_archivebox_search_sql", False)
+        if sql_search and (page := getattr(request, "_archivebox_sql_page", None)) is not None:
+            from archivebox.uuid_compat import compact_uuid
+
+            streamed_ids = [compact_uuid(pk) for pk in page[0]]
+            self._search_match_count = page[1]
         indexed_count = None
         # Sorting and paging change presentation, never membership. In particular
         # a header click must not drop the indexed count for the current scope.
@@ -440,6 +450,7 @@ class SnapshotChangeList(SearchResultsChangeList):
         if (
             streamed_ids is None
             and search_ranks is None
+            and not sql_search
             and request.GET.get("domain")
             and (not self.query or getattr(request, "_archivebox_search_complete", False))
         ):
@@ -482,6 +493,13 @@ class SnapshotChangeList(SearchResultsChangeList):
         def read_page(offset, limit):
             if streamed_ids is not None:
                 return streamed_ids[offset : offset + limit]
+            if sql_search:
+                # Share a single filtered relation between the sorted slice
+                # and its live count. No cached preview IDs enter this query.
+                page = self._indexed_scope_page(queryset_ids, root_ids, offset, limit, None, count_matches=True)
+                if page is not None:
+                    return page
+                return list(queryset_ids[offset : offset + limit])
             cached_page = cached_search_rank_page(request, start=offset, size=limit)
             if cached_page is not None:
                 return cached_page
@@ -526,7 +544,7 @@ class SnapshotChangeList(SearchResultsChangeList):
         observed = start + len(page_ids)
         self.result_count_exact = not self.preview_has_more and len(page_ids) <= size
         count = observed
-        if search_ranks is not None:
+        if sql_search or search_ranks is not None:
             if pending:
                 # The producer already counted each confirmed ID. Launching a
                 # COUNT worker for every growing IN list repeats the search.
@@ -563,6 +581,9 @@ class SnapshotChangeList(SearchResultsChangeList):
         if search_ranks is not None:
             for obj in self.result_list:
                 obj.search_rank = search_ranks[obj.pk.hex]
+        elif sql_search and "o" not in request.GET:
+            for index, obj in enumerate(self.result_list, start):
+                obj.search_rank = index
         summary = None
         estimate = None
         if not self.result_count_exact and not self.queryset.query.where:

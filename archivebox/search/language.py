@@ -839,10 +839,25 @@ def sql_leaf(term, db, *, rules=None, stack=(), public=False):
         )
         if public:
             fields = ("url", "title", "timestamp", "status", "permissions", "bookmarked_at", "created_at", "output_size")
-        base = reduce(
-            or_,
-            (substring(Cast(field, TextField()), v) for field in (*fields, "pk")),
-        ) | snapshots_with_matching_tags(substring("name", v))
+        fields = (*fields, "pk")
+        if connections[db].vendor == "sqlite" and re.search("[g-zG-Z]", v):
+            from django.db.models import DateTimeField, IntegerField, UUIDField
+
+            # Ordinary words can't occur in the textual representation of
+            # integers or compact UUIDs. Avoid casting and case-folding each
+            # of those values for every row. Retain ISO date separators.
+            def possible(name):
+                field = Snapshot._meta.pk if name == "pk" else Snapshot._meta.get_field(name)
+                if field.is_relation:
+                    field = field.target_field
+                if isinstance(field, DateTimeField):
+                    return not re.search("[a-su-yA-SU-Y]", v)
+                return not isinstance(field, (IntegerField, UUIDField))
+
+            fields = tuple(filter(possible, fields))
+        base = reduce(or_, (substring(Cast(field, TextField()), v) for field in fields)) | snapshots_with_matching_tags(
+            substring("name", v),
+        )
         if public:
             return base
         from archivebox.crawls.models import Crawl

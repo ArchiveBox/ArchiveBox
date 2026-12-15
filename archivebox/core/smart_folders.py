@@ -155,6 +155,11 @@ class RuleQuery:
         if self.validate:
             return query
         matches = Snapshot.objects.filter(query).order_by(*ordering)
+        if not self.freeze_limits:
+            # Keep the saved sort and limit inside the membership subquery.
+            # Otherwise each page, count and nested rule binds the whole
+            # playlist again before applying the user's filters and sort.
+            return Q(pk__in=matches.values("pk")[:limit])
         if limit <= 1000:
             from archivebox.misc.paginators import snapshot_page
 
@@ -167,8 +172,6 @@ class RuleQuery:
                 size=limit,
             )
             return Q(pk__in=ids)
-        if not self.freeze_limits:
-            return Q(pk__in=matches.values("pk")[:limit])
         # Freeze a scalar boundary before writes so a limited folder cannot
         # refill and move more than the initially selected set. No ID list/lock.
         first = ordering[0]

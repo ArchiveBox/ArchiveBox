@@ -459,6 +459,9 @@
       menuOpen=false; showMenu(); hidden.value=query;
       if (hidden.name === 'q') hidden.form?.requestSubmit();
       else hidden.dispatchEvent(new Event('change',{bubbles:true}));
+      // Start the request first, then finish the pending edit. A fast query
+      // can settle before the typing timer and shift the results afterward.
+      if (paintTimer && root.isConnected) paint();
     }
     root.addEventListener('archivebox:search-progress', ({detail}) => {
       if (!detail || detail.query !== query || !Number.isSafeInteger(detail.matches) || detail.matches < 0) return;

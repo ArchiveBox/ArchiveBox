@@ -132,7 +132,7 @@ from archivebox.search.config import (
     get_search_mode_options,
 )
 from archivebox.search.query import url_search_q
-from archivebox.search.views import get_cached_public_search_state, ranked_page_ids, search_row_cursor, streamed_page_ids
+from archivebox.search.views import get_cached_public_search_state, metadata_queryset, ranked_page_ids, search_row_cursor, streamed_page_ids
 
 
 @never_cache
@@ -1787,6 +1787,13 @@ class PublicIndexView(ListView):
             mode = get_search_mode(self.request.GET.get("search_mode") or "query", config=self.request.archivebox_config)
             direct = mode == "url" or self.public_search_uses_sql
             requested = self.kwargs.get(self.page_kwarg) or self.request.GET.get(self.page_kwarg) or "1"
+            if (sql_page := getattr(self.request, "_archivebox_sql_page", None)) is not None and not self.selected_folder:
+                ids, total = sql_page
+                paginator = self.get_paginator(range(total), page_size)
+                page = paginator.page(1)
+                rows = {obj.pk.hex: obj for obj in queryset.filter(pk__in=ids[:page_size]).order_by()}
+                page.object_list = [rows[pk] for pk in ids[:page_size] if pk in rows]
+                return paginator, page, page.object_list, page.has_other_pages()
             if self.search_fragment == "preview" and str(requested) == "1" and hasattr(self, "public_rank_scope"):
                 # A first paint needs one visible row and one lookahead. The
                 # full refresh reconciles totals and paging. COUNT or in_bulk
@@ -1989,7 +1996,7 @@ class PublicIndexView(ListView):
             snapshot._public_list_icon_paths = summary.succeeded_paths(list_icon_plugins)
             snapshot._is_archived_cached = bool(snapshot.downloaded_at or snapshot.status == Snapshot.StatusChoices.SEALED)
         context["object_list"] = snapshots
-        if self.search_fragment and hasattr(self, "public_rank_scope"):
+        if self.search_fragment and (hasattr(self, "public_rank_scope") or (public_search_state and not self.selected_folder)):
             # The provider appends IDs in discovery order. Once page one and
             # its lookahead exist, later hits only change the displayed count.
             # A Smart Folder's explicit ordering can still insert earlier rows.
@@ -2059,6 +2066,14 @@ class PublicIndexView(ListView):
 
         cached_state = get_cached_public_search_state(self.request)
         self.public_search_state = cached_state
+        if cached_state is not None and cached_state.get("done") and search_mode in {"query", "meta"}:
+            folder_sort = self.selected_folder and any(f.is_smart and str(f.pk) == self.selected_folder for f in self.folder_tree)
+            if search_mode == "meta":
+                filtered = metadata_queryset(qs, query, ranked=not folder_sort)
+            else:
+                filtered = sql_snapshot_search(qs, query, public=True, ranked=not folder_sort, settled=True)
+            if filtered is not None:
+                return filtered.order_by(*self.ordering, "pk") if folder_sort else filtered
         if cached_state is not None:
             cached_ids = cached_state.get("ids") or []
             if not cached_ids:
@@ -2106,7 +2121,7 @@ class PublicIndexView(ListView):
             if getattr(self, "preview_has_more", False):
                 response["X-ArchiveBox-Search-More-Rows"] = "1"
             if self.search_fragment and (state := self.__dict__.get("public_search_state")) is not None:
-                response["X-ArchiveBox-Search-Count"] = str(len(state["ids"]))
+                response["X-ArchiveBox-Search-Count"] = str(state.get("count", len(state["ids"])))
             if getattr(self, "first_ranked_page_filled", False):
                 response["X-ArchiveBox-Search-Page-Filled"] = "1"
             return response

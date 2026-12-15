@@ -24,7 +24,9 @@ def test_rank_alias_revalidates_moved_deleted_ids_and_keeps_original_ranks(admin
             for i in range(60)
         ],
     )
-    params = {"q": "amazon.com", "search_mode": "meta", "folder": str(folder.pk)}
+    # Include a file operand so original provider ranks survive a scope
+    # change. Pure SQL searches no longer produce a membership cache.
+    params = {"q": "meta:amazon.com OR linksto:amazon.com", "search_mode": "query", "folder": str(folder.pk)}
     path = "/admin/core/snapshot/"
     stream = admin_client.get(path + "search-stream/", {**params, "search_url": path + "?" + urlencode(params)}, HTTP_HOST=ADMIN_TEST_HOST)
 
@@ -90,8 +92,8 @@ def test_ranked_page_rechecks_prior_batches_without_limiting_action_membership(a
     SnapshotTag.objects.bulk_create([SnapshotTag(snapshot=s, tag=t) for s in snapshots for t in (tag, overlapping)])
     path = "/admin/core/snapshot/"
     params = {
-        "q": "amazon.com",
-        "search_mode": "meta",
+        "q": "meta:amazon.com OR linksto:amazon.com",
+        "search_mode": "query",
         "folder": str(original.pk),
         "tag": str(tag.pk),
         # This second, multivalued join matches both tag links of each row.
