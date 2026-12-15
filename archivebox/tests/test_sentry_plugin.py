@@ -23,6 +23,7 @@ from opentelemetry.proto.trace.v1.trace_pb2 import Status
 
 from archivebox.tests.conftest import (
     _stop_archivebox_supervisord,
+    cli_env,
     run_archivebox_cmd,
     create_admin_and_token,
     start_archivebox_server,
@@ -97,22 +98,33 @@ print(json.dumps({'persona': str(persona.pk), 'machine': str(Machine.current().p
         check=True,
     )
     ids = json.loads(result.stdout.splitlines()[-1])
-    server = start_archivebox_server(initialized_archive, port=free_tcp_port, log_name="sentry-settings-server.log")
+    server = start_archivebox_server(
+        initialized_archive,
+        port=free_tcp_port,
+        env=cli_env(live=True, WEB_CONCURRENCY="1"),
+        log_name="sentry-settings-server.log",
+    )
     try:
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch(executable_path=str(browser_runtime["chrome_binary"]), args=browser_runtime["chrome_args"])
             page = browser.new_page()
             origin = f"http://localhost:{free_tcp_port}"
-            page.goto(origin + "/admin/login/")
+            # Start on the first page being checked, not on the dashboard
+            # where the progress monitor can compete with the next navigation.
+            page.goto(origin + "/admin/login/?next=/add/")
             page.locator("#id_username").fill("apitestadmin")
             page.locator("#id_password").fill("testpass123")
             page.locator('input[type="submit"]').click()
-            page.wait_for_url(origin + "/admin/")
-            for path in ("/add/", f"/admin/personas/persona/{ids['persona']}/change/"):
-                page.goto(origin + path)
+            page.wait_for_url(origin + "/add/")
+
+            def expect_no_sentry_settings():
                 expect(page.locator("#plugin-settings")).to_be_visible()
                 expect(page.locator('[role="tab"][data-plugin="sentry"]')).to_have_count(0)
                 expect(page.locator('[data-config-key^="SENTRY_"][name]')).to_have_count(0)
+
+            expect_no_sentry_settings()
+            page.goto(origin + f"/admin/personas/persona/{ids['persona']}/change/")
+            expect_no_sentry_settings()
             page.goto(origin + f"/admin/machine/machine/{ids['machine']}/change/")
             page.locator('[role="tab"][data-plugin="sentry"]').click()
             expect(page.locator('[data-config-key="SENTRY_ENVIRONMENT"][name]')).to_be_visible()
