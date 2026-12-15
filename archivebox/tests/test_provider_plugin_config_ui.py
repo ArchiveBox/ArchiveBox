@@ -27,7 +27,8 @@ def test_provider_config_settings_in_browser(initialized_archive, browser_runtim
     for command in (["manage", "createsuperuser", "--noinput"], ["persona", "create", "Provider Grid"]):
         result = run_archivebox_cmd(command, cwd=root, env=env, timeout=60)
         assert result.returncode == 0, result.stdout + result.stderr
-    server = start_archivebox_server(root, port=port, env=env, log_name="server.log")
+    # The same provider controls are rendered in both forms by any Uvicorn worker.
+    server = start_archivebox_server(root, port=port, env={**env, "WEB_CONCURRENCY": "1"}, log_name="server.log")
     try:
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch(executable_path=str(browser_runtime["chrome_binary"]), args=browser_runtime["chrome_args"])
