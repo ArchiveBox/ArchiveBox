@@ -237,6 +237,7 @@
               throw new Error("Missing snapshot results");
             }
             updateCount();
+            window.archiveboxLoadPagination?.();
         });
       }
 

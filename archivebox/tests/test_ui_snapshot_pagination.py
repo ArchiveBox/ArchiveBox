@@ -377,3 +377,70 @@ def test_snapshot_pagination_fits_the_table(live_server, browser_runtime, admin_
         pager.get_by_role("link", name="Page 13", exact=True).click()
         expect(pager.locator("[aria-current=page]")).to_have_text("13")
         browser.close()
+
+
+@pytest.mark.parametrize("path", ["/admin/core/snapshot/", "/admin/core/snapshot/grid/"])
+def test_smart_folder_pagination_without_reloading_rows(admin_client, crawl, paginated_snapshots, path):
+    from lxml.html import fromstring
+    from archivebox.core.models import Folder, Snapshot
+
+    folder = Folder.objects.create(name="Titles", rules={"field": "title", "lookup": "icontains", "value": "capture"})
+    Snapshot.objects.create(url="https://lobste.rs/", title="Other", crawl=crawl)
+    params = {"folder": str(folder.pk), "folder_label": folder.name, "p": "2"}
+    with CaptureQueriesContext(connection) as queries:
+        first = admin_client.get(path, params, HTTP_HOST=ADMIN_TEST_HOST)
+    assert first.status_code == 200
+    assert not any("COUNT(" in q["sql"].upper() and "core_snapshot" in q["sql"] for q in queries)
+    assert fromstring(first.content).xpath("//nav[@data-pagination-pending]")
+    with CaptureQueriesContext(connection) as queries:
+        footer = admin_client.get(path, params, HTTP_HOST=ADMIN_TEST_HOST, HTTP_X_ARCHIVEBOX_SEARCH_FRAGMENT="pagination")
+    assert footer.status_code == 200
+    assert sum("COUNT(" in q["sql"].upper() and "core_snapshot" in q["sql"] for q in queries) == 1
+    assert not any('FROM "core_archiveresult"' in q["sql"] for q in queries)
+    nav = fromstring(footer.content)
+    assert nav.tag == "nav"
+    assert "Page 2 of 3" in nav.text_content()
+    assert nav.xpath(".//*[@data-pagination-count]/text()") == ["123"]
+    assert parse_qs(urlsplit(nav.xpath('.//a[@rel="next"]/@href')[0]).query) == {
+        "p": ["3"],
+        "folder": [str(folder.pk)],
+        "folder_label": [folder.name],
+    }
+
+
+def test_live_smart_folder_totals_in_list_grid_and_public(live_server, browser_runtime, admin_user, crawl, paginated_snapshots):
+    from playwright.sync_api import expect, sync_playwright
+    from archivebox.core.models import Folder, Snapshot
+    from archivebox.machine.models import Machine
+
+    port = urlsplit(live_server.url).port
+    machine = Machine.current()
+    machine.config = {**machine.config, "BASE_URL": f"http://archivebox.localhost:{port}", "PUBLIC_INDEX": True}
+    machine.save(update_fields=["config"])
+    Snapshot.objects.update(config={"PERMISSIONS": "public"})
+    Snapshot.objects.create(url="https://lobste.rs/", title="Private Capture", crawl=crawl, config={"PERMISSIONS": "private"})
+    folder = Folder.objects.create(name="Saved", rules={"field": "title", "lookup": "icontains", "value": "capture"})
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(executable_path=str(browser_runtime["chrome_binary"]), args=browser_runtime["chrome_args"])
+        page = browser.new_page()
+        admin = f"http://admin.archivebox.localhost:{port}"
+        page.goto(f"{admin}/admin/login/?next=/admin/core/snapshot/")
+        page.locator("#id_username").fill(admin_user.username)
+        page.locator("#id_password").fill("testpassword")
+        page.get_by_role("button", name="Log in", exact=True).click()
+        page.wait_for_url(f"{admin}/admin/core/snapshot/")
+        for route in ("", "grid/"):
+            page.goto(f"{admin}/admin/core/snapshot/{route}?folder={folder.pk}")
+            expect(page.locator("input.action-select")).to_have_count(50)
+            expect(page.locator(".paginator")).to_contain_text("Page 1 of 3 · 124 snapshots")
+            expect(page.locator(".action-total-select").first).to_have_text("124")
+            page.get_by_role("link", name="Page 3", exact=True).click()
+            expect(page.locator("input.action-select")).to_have_count(24)
+            expect(page.locator(".paginator")).to_contain_text("Page 3 of 3 · 124 snapshots")
+        public = browser.new_page()
+        public.goto(f"http://web.archivebox.localhost:{port}/public/?domain=*.example.com&sidebar=domains")
+        expect(public.locator(".public-pagination")).to_contain_text("Page 1 of 3")
+        expect(public.locator(".public-snapshot-count")).to_contain_text("1-50 of 123 (page 1 of 3)")
+        public.get_by_role("link", name="last »").click()
+        expect(public.locator("tr.snapshot-row")).to_have_count(23)
+        browser.close()

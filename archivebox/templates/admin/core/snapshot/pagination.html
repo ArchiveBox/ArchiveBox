@@ -1,5 +1,5 @@
 {% load core_tags %}
-<nav class="paginator snapshot-pagination" aria-label="Snapshot pages">
+<nav class="paginator snapshot-pagination" aria-label="Snapshot pages"{% if cl.pagination_pending %} data-pagination-pending{% elif cl.result_count_exact %} data-total="{{ cl.display_result_count }}"{% endif %}>
   <div class="snapshot-pagination-controls">
     {% if cl.previous_page_url %}<a class="snapshot-pagination-control" href="{{ cl.previous_page_url }}" rel="prev">Previous</a>{% endif %}
     {% for link in cl.display_page_links %}

@@ -588,3 +588,20 @@ def test_sidebar_modes_in_browser(live_server, admin_user, browser_runtime, tmp_
     assert Tag.objects.get(pk=empty.pk).snapshot_set.count() == 4
     assert Snapshot.objects.count() == 13  # Opening confirmation does not delete.
     assert set(Snapshot.objects.values_list("status", flat=True)) == {Snapshot.StatusChoices.QUEUED}
+
+
+@pytest.mark.django_db
+def test_public_pagination_counts_only_visible_sidebar_matches(client, sidebar_data):
+    from lxml.html import fromstring
+
+    _, tag, folder = sidebar_data
+    for params, total in [({"folder": folder.pk}, 4), ({"tag": tag.pk}, 3), ({"domain": "*.example.co.uk"}, 3)]:
+        first = client.get("/public/", params, HTTP_HOST=WEB_TEST_HOST)
+        assert fromstring(first.content).xpath("//*[@data-pagination-pending]")
+        response = client.get("/public/", params, HTTP_HOST=WEB_TEST_HOST, HTTP_X_ARCHIVEBOX_SEARCH_FRAGMENT="pagination")
+        assert response.status_code == 200
+        footer = fromstring(response.content)
+        assert footer.get("class") == "public-pagination"
+        assert f"of {total} total" in footer.text_content()
+        assert "Page 1 of 2" in footer.text_content()
+        assert footer.xpath('.//a[contains(., "last") and contains(@href, "page=2")]')

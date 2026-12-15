@@ -698,19 +698,12 @@
                 <input type="submit" value="Search">
             </form>
             {% endif %}
-            {% comment %}
-                Missing/stale totals are intentional on large collections: show rows
-                immediately and let a later normal reload pick up the cached count.
-                Do not fill this in with an extra count request or paginator.count:
-                the unfiltered paginator only knows the rows needed for navigation.
-                Use the optional public_* totals here and in the footer below.
-            {% endcomment %}
             <div class="public-snapshot-count">
                 {% if public_search_stream_pending %}
                     <span class="archivebox-search-stream-status" role="status" aria-live="polite"><progress value="0" max="{{ paginator.per_page }}" aria-label="Matches found for first page"></progress> Searching...</span>
                 {% else %}
-                    {{ page_obj.start_index }}-{{ page_obj.end_index }}{% if public_snapshot_count != None %} of {{ public_snapshot_count }}{% endif %}
-                    <span>(page {{ page_obj.number }}{% if public_page_count != None %} of {{ public_page_count }}{% endif %})</span>
+                    {{ page_obj.start_index }}-{{ page_obj.end_index }}{% if public_snapshot_count != None %} of {{ public_snapshot_count }}{% else %}<span data-public-total></span>{% endif %}
+                    <span>(page {{ page_obj.number }}{% if public_page_count != None %} of {{ public_page_count }}{% else %}<span data-public-pages></span>{% endif %})</span>
                 {% endif %}
             </div>
         </div>
@@ -720,7 +713,7 @@
                     <tr>
                         <th scope="col" class="snapshot-time">Saved</th>
                         <th scope="col" class="snapshot-preview-cell">Preview</th>
-                        <th scope="col">Snapshot{% if public_snapshot_count != None %} ({{ public_snapshot_count }}){% endif %}</th>
+                        <th scope="col">Snapshot{% if public_snapshot_count != None %} ({{ public_snapshot_count }}){% else %}<span data-public-snapshots></span>{% endif %}</th>
                         <th scope="col" class="snapshot-tags-cell">Tags</th>
                         <th scope="col" class="snapshot-status-cell">Status</th>
                         <th scope="col" class="snapshot-files-cell">Files</th>
@@ -748,7 +741,8 @@
             </table>
         </div>
         {% if not search_retained %}{% include "core/snapshot_export_links.html" with export_urls=snapshot_export_urls export_caption=True export_class="snapshot-list-exports" %}{% endif %}
-        <div class="public-pagination" role="navigation" aria-label="Snapshot pages">
+        {% partialdef pagination inline %}
+        <div class="public-pagination" role="navigation" aria-label="Snapshot pages"{% if public_snapshot_count == None and not public_search_stream_pending %} data-pagination-pending{% elif public_snapshot_count != None %} data-total="{{ public_snapshot_count }}" data-pages="{{ public_page_count }}"{% endif %}>
             Showing {{ page_obj.start_index }}-{{ page_obj.end_index }}{% if public_snapshot_count != None %} of {{ public_snapshot_count }} total{% endif %}
             <br>
             <span class="step-links">
@@ -769,6 +763,7 @@
                 {% endif %}
             </span>
         </div>
+        {% endpartialdef %}
     </div>
     </div>
     {% endpartialdef %}
@@ -914,7 +909,9 @@
                     }
                     replaceRegionFromDocument(doc, '#table-bookmarks thead th:nth-child(3)')
                     syncSearchRows(document.querySelector('#table-bookmarks tbody'), doc.querySelector('#table-bookmarks tbody'), Number(response.headers.get('X-ArchiveBox-Search-Retained')))
-                    replaceRegionFromDocument(doc, '.public-pagination')
+                    const footer = doc.querySelector('.public-pagination')
+                    if (footer) document.querySelector('.public-pagination')?.replaceWith(footer)
+                    window.archiveboxLoadPagination?.()
                     setSearchLoading(controller)
                 }
 
