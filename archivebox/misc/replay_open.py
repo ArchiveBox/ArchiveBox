@@ -284,7 +284,7 @@ def _collect_directory_entries(path, pinned_fd):
     # to the results, not one IPC call for every remote metadata lookup.
     fd = os.memfd_create("archivebox-replay-directory", os.MFD_CLOEXEC)
     try:
-        source = f"/proc/self/fd/{pinned_fd}" if pinned_fd is not None else path
+        source = f"/proc/self/fd/{pinned_fd}" if pinned_fd is not None else os.fsdecode(path)
         with os.fdopen(fd, "w", encoding="ascii", closefd=False) as out:
             for name, info in scan_directory_entries(source):
                 out.write(json.dumps((name, info.st_mode, info.st_size, info.st_mtime)) + "\n")

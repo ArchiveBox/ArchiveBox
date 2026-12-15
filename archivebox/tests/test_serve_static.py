@@ -1100,7 +1100,7 @@ def test_directory_index_reads_each_entry_metadata_once(tmp_path, relative):
     import sys
     from collections import Counter
 
-    from archivebox.misc.serve_static import _render_directory_index
+    from archivebox.misc.replay_open import scan_directory_entries
 
     root = tmp_path.resolve()
     listing = root / relative
@@ -1118,7 +1118,7 @@ def test_directory_index_reads_each_entry_metadata_once(tmp_path, relative):
     native_resolution = hasattr(os, "O_PATH") and fd_directory.is_dir()
 
     def observe_stat(code, offset, callee, arg0):
-        if code is _render_directory_index.__code__ and callee is os.scandir:
+        if code is scan_directory_entries.__code__ and callee is os.scandir:
             scan_path = Path(arg0)
             via_fd = scan_path.parent == fd_directory
             scans.append((Path(os.readlink(scan_path)) if via_fd else scan_path, via_fd))
@@ -1126,7 +1126,7 @@ def test_directory_index_reads_each_entry_metadata_once(tmp_path, relative):
             opened_paths.append(arg0)
         if callee in (os.stat, os.lstat):
             path = Path(arg0) if isinstance(arg0, (str, bytes, os.PathLike)) else None
-        elif code is _render_directory_index.__code__ and callee is os.DirEntry.stat:
+        elif code is scan_directory_entries.__code__ and callee is os.DirEntry.stat:
             path = listing / arg0.name
         else:
             return
