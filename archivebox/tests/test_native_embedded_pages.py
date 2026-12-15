@@ -160,7 +160,8 @@ def test_native_header_is_ready_before_deferred_scripts(path, admin_user, live_s
     async def run():
         async with async_playwright() as playwright:
             browser = await playwright.chromium.launch(
-                executable_path=str(browser_runtime["chrome_binary"]), args=browser_runtime["chrome_args"]
+                executable_path=str(browser_runtime["chrome_binary"]),
+                args=browser_runtime["chrome_args"],
             )
             page = await browser.new_page(
                 viewport={"width": 390, "height": 844},
