@@ -2,6 +2,7 @@ from __future__ import annotations
 
 __package__ = "archivebox.machine"
 
+import json
 import os
 import platform
 import signal
@@ -15,6 +16,9 @@ from archivebox.uuid_compat import CompactUUIDField, uuid7
 from datetime import timedelta, datetime
 from typing import TYPE_CHECKING, Any, ClassVar, cast
 
+from django.conf import settings
+from django.contrib.contenttypes.fields import GenericForeignKey
+from django.contrib.contenttypes.models import ContentType
 from django.db import IntegrityError, transaction
 from django.core.exceptions import ObjectDoesNotExist
 from django.db import models
@@ -23,7 +27,7 @@ from django.utils import timezone
 from django.utils.functional import cached_property
 
 from archivebox.config import CONSTANTS
-from archivebox.config.common import rprint
+from archivebox.config.common import is_sensitive_config_key, rprint
 from archivebox.config.paths import get_native_machine_guid
 from archivebox.base_models.models import PagedQuerySet, ModelWithDeleteAfter, ModelWithHealthStats, normalize_config_json_values
 from archivebox.workers.models import ModelWithQueue
@@ -1196,6 +1200,12 @@ class Process(ModelWithDeleteAfter, models.Model):
     def __str__(self) -> str:
         cmd_str = " ".join(self.cmd[:3]) if self.cmd else "(no cmd)"
         return f"Process[{self.id}] {cmd_str} ({self.status})"
+
+    @classmethod
+    def expired_candidates(cls):
+        # Exclude protected creators before LIMIT so a full batch of them cannot
+        # permanently starve later expired processes.
+        return super().expired_candidates().exclude(config_sets__isnull=False)
 
     def get_delete_after_config_value(self):
         value = self.env.get("DELETE_AFTER")
@@ -2624,3 +2634,129 @@ class Process(ModelWithDeleteAfter, models.Model):
         if cleaned:
             rprint(f"[yellow]🧹 Cleaned up {cleaned} orphaned worker/hook process record(s)[/yellow]")
         return cleaned
+
+
+class ConfigSetQuerySet(models.QuerySet):
+    # Bulk paths bypass Model.save(), including upserts that rewrite history.
+    def update(self, **kwargs):
+        raise ValueError("ConfigSet is append-only")
+
+    def delete(self):
+        raise ValueError("ConfigSet is append-only")
+
+    def bulk_update(self, objs, fields, batch_size=None):
+        raise ValueError("ConfigSet is append-only")
+
+    def bulk_create(self, objs, *args, **kwargs):
+        raise ValueError("ConfigSet is append-only. Create each version with its runtime process.")
+
+
+class ConfigSet(models.Model):
+    """An immutable layer of configuration captured by a particular process."""
+
+    id = CompactUUIDField(primary_key=True, default=uuid7, editable=False)
+    parent = models.ForeignKey("self", null=True, blank=True, on_delete=models.PROTECT, related_name="children")
+    created_at = models.DateTimeField(default=timezone.now, editable=False)
+    created_from_label = models.CharField(max_length=64)
+    # ArchiveBox models use compact UUIDs while Django users have integer IDs.
+    created_from_type = models.ForeignKey(ContentType, on_delete=models.PROTECT, null=True, blank=True, db_index=False)
+    created_from_id = models.CharField(max_length=64, null=True, blank=True)
+    created_from = GenericForeignKey("created_from_type", "created_from_id")
+    process = models.ForeignKey(Process, on_delete=models.PROTECT, related_name="config_sets", editable=False)
+    config = models.JSONField(default=dict, blank=True)
+    # Null, false, zero and an empty string can all be deliberate overrides.
+    removed_keys = models.JSONField(default=list, blank=True)
+
+    parent_id: uuid.UUID | None
+    created_from_type_id: int | None
+    process_id: uuid.UUID
+
+    objects = ConfigSetQuerySet.as_manager()
+    source_models = (
+        settings.AUTH_USER_MODEL,
+        "machine.Machine",
+        "machine.Process",
+        "personas.Persona",
+        "crawls.CrawlSchedule",
+        "crawls.Crawl",
+        "core.Snapshot",
+    )
+
+    class Meta:
+        # Reverse FK operations such as children.add() use the base manager.
+        base_manager_name = "objects"
+        indexes = [models.Index(fields=["created_from_type", "created_from_id"])]
+
+    @property
+    def machine(self) -> Machine:
+        return self.process.machine
+
+    def save(self, *args, **kwargs):
+        if not self._state.adding:
+            raise ValueError("ConfigSet is append-only")
+        if not self.created_from_label.strip():
+            raise ValueError("ConfigSet requires a source label")
+        # Requiring an existing parent also rules out cyclic inserts in one
+        # transaction when FK checks are deferred until commit.
+        if self.parent_id is not None and not ConfigSet.objects.filter(pk=self.parent_id).exists():
+            raise ValueError("ConfigSet requires a saved parent")
+        if self.created_from_type_id is not None or self.created_from_id is not None:
+            source = self.created_from
+            if source is None or source._state.adding or source._meta.label not in self.source_models:
+                raise ValueError("ConfigSet requires a saved configuration source")
+        if not isinstance(self.config, dict) or not isinstance(self.removed_keys, list):
+            raise ValueError("ConfigSet requires a config dictionary and a list of removed keys")
+        if any(not isinstance(key, str) or key in self.config for key in self.removed_keys):
+            raise ValueError("Removed config keys must be strings absent from the overrides")
+        # Attribution belongs to the writer, even if the source is a different
+        # process. Register lazily so constructing an instance never writes.
+        self.process = Process.current()
+        self.config = {key: value for key, value in self.config.items() if not is_sensitive_config_key(key)}
+        kwargs["force_insert"] = True
+        return super().save(*args, **kwargs)
+
+    def delete(self, *args, **kwargs):
+        raise ValueError("ConfigSet is append-only")
+
+    @classmethod
+    def clear_created_from(cls, sender, instance, using, **kwargs):
+        # GenericForeignKey has no SET_NULL. A reverse GenericRelation would
+        # cascade instead. Only this link can be cleared, inside the source delete.
+        source_type = ContentType.objects.db_manager(using).get_for_model(sender)
+        matches = cls.objects.using(using).filter(created_from_type=source_type, created_from_id=str(instance.pk))
+        models.QuerySet.update(matches, created_from_type=None, created_from_id=None)
+
+    @classmethod
+    def from_config(cls, config: dict, *, created_from_label: str, created_from=None, parent: ConfigSet | None = None) -> ConfigSet:
+        """Record only the differences from a complete, resolved parent configuration."""
+        inherited = parent.get_config() if parent is not None else {}
+        # Compare JSON types too. Python equality alone loses changes like true -> 1.
+        overrides = {
+            key: value
+            for key, value in config.items()
+            if key not in inherited or json.dumps(value, sort_keys=True) != json.dumps(inherited[key], sort_keys=True)
+        }
+        return cls.objects.create(
+            parent=parent,
+            created_from_label=created_from_label,
+            created_from=created_from,
+            config=overrides,
+            removed_keys=sorted(inherited.keys() - config.keys()),
+        )
+
+    def get_config(self) -> dict:
+        """Resolve historical values without consulting live settings or defaults."""
+        # The caller may have edited a JSON dict in memory. Only the persisted
+        # versions can serve as the basis for a durable child diff.
+        layers = []
+        versions = ConfigSet.objects.using(self._state.db).values_list("parent_id", "config", "removed_keys")
+        pk = self.pk
+        while pk is not None:
+            pk, overrides, removed_keys = versions.get(pk=pk)
+            layers.append((overrides, removed_keys))
+        config = {}
+        for overrides, removed_keys in reversed(layers):
+            for key in removed_keys:
+                config.pop(key, None)
+            config.update(overrides)
+        return config
