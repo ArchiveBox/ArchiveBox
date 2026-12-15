@@ -1,0 +1,40 @@
+archivebox/tests/test_replay_open.py
+  s_0bec82fa9a1897::t_285e9ddeb8747f 90,103-105
+  s_0bec82fa9a1897::t_72dfb664b2923d 76-89,91-102,106-116
+archivebox/memento/views.py
+  s_0bec82fa9a1897::t_f0528f9173703f 9,12,62-68
+archivebox/tests/test_memento.py
+  s_0bec82fa9a1897::t_73f89c079430e5 507-512
+archivebox/misc/replay_open.py
+  s_0bec82fa9a1897::t_7a00cdcb33b668 14-20,67-68,95-102,106-111,115
+  s_0bec82fa9a1897::t_59bb92adae4324 70,103-105,112-113,149-150
+  s_73e6c617b4a8d0::t_2041d24d7a61e9 13
+archivebox/core/replay_admission.py
+  s_0bec82fa9a1897::t_71c96704aea9ca 86-87,112,136,144,436-439,630-634
+archivebox/tests/test_replay_admission.py
+  s_0bec82fa9a1897::t_8e6fa0686384ad 760-761,778-784,801,813-815
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "e1d07b471292eafe6167ba31c5b25303349daa75",
+  "prompts": {},
+  "sessions": {
+    "s_0bec82fa9a1897": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a272e8-7d04-7193-bf17-fe291ad7d68c",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    },
+    "s_73e6c617b4a8d0": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27a0f-0da0-7cc3-922f-2df9adf09946",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
