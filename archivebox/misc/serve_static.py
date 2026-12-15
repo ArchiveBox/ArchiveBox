@@ -107,14 +107,18 @@ def _hash_for_path(document_root: Path, rel_path: str) -> str | None:
     return file_map.get(rel_path, {}).get("hash")
 
 
-def _resolve_existing_path(path: Path) -> Path | None:
+def _resolve_existing_path(path: Path, *, request=None, operation=None) -> Path | None:
     # Linux can resolve an existing path in one kernel lookup. Path.resolve()
     # instead lstats every ancestor, turning each range request into repeated
     # FUSE metadata calls. O_PATH never opens a device/FIFO for reading.
     if not hasattr(os, "O_PATH"):
         return None
     try:
-        fd = os.open(path, os.O_PATH | os.O_CLOEXEC)
+        flags = os.O_PATH | os.O_CLOEXEC
+        if _use_replay_open_process(request, operation, path):
+            fd = request.scope[REPLAY_OPEN_FILES](path, flags, operation)
+        else:
+            fd = os.open(path, flags)
     except (FileNotFoundError, NotADirectoryError):
         return None
     try:
@@ -127,14 +131,14 @@ def _resolve_existing_path(path: Path) -> Path | None:
         os.close(fd)
 
 
-def _resolve_contained_path(root: Path, path: Path, *, resolved: Path | None = None) -> Path:
+def _resolve_contained_path(root: Path, path: Path, *, resolved: Path | None = None, request=None, operation=None) -> Path:
     """Resolve links before reading outputs, including during an active capture."""
     # Capture tools can create links before post-processing cleans them up, so
     # enforce containment at read time. Callers pass a canonical root to avoid
     # resolving its ancestors again for every directory entry. Allow links
     # within that root: plugins legitimately share captured response files.
     try:
-        resolved = resolved if resolved is not None else _resolve_existing_path(path)
+        resolved = resolved if resolved is not None else _resolve_existing_path(path, request=request, operation=operation)
         if resolved is None:
             try:
                 parts = path.relative_to(root).parts
@@ -570,9 +574,9 @@ def _render_directory_index(
     visible_entries = []
     # Walk the already validated inode when available. Reopening the archive
     # pathname here would repeat metadata lookups across remote ancestors.
-    with measure_replay_io(request, "directory_scan"):
+    with measure_replay_io(request, "directory_scan") as operation:
         if pinned_directory is None and fullpath != document_root:
-            fullpath = _resolve_contained_path(document_root, fullpath)
+            fullpath = _resolve_contained_path(document_root, fullpath, request=request, operation=operation)
         with os.scandir(pinned_directory or fullpath) as directory:
             for entry in directory:
                 if entry.name.startswith("."):
@@ -581,7 +585,9 @@ def _render_directory_index(
                 try:
                     stat_result = entry.stat(follow_symlinks=False)
                     if stat.S_ISLNK(stat_result.st_mode):
-                        resolved = _resolve_contained_path(document_root, entry_path)
+                        # Resolving a captured link can wait on a remote lookup
+                        # even after the directory inode has been opened.
+                        resolved = _resolve_contained_path(document_root, entry_path, request=request, operation=operation)
                         stat_result = resolved.stat()
                 except (Http404, OSError):
                     continue

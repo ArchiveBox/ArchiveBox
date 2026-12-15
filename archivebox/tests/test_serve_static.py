@@ -376,6 +376,40 @@ def test_directory_index_omits_escaping_and_broken_symlinks(tmp_path):
         assert b'href="' + name not in response.content
 
 
+def test_directory_index_resolves_shared_output_with_request_owned_open(tmp_path, monkeypatch):
+    import os
+
+    from archivebox.core.replay_timing import REPLAY_PREHEADER_CANCELLED, REPLAY_PREHEADER_OPERATION
+    from archivebox.misc import serve_static
+    from archivebox.misc.replay_open import REPLAY_OPEN_FILES
+
+    if not hasattr(os, "O_PATH"):
+        pytest.skip("Linux FUSE lookup requires O_PATH")
+    root = tmp_path.resolve()
+    (root / "note.txt").write_text("shared captured output")
+    alias = root / "alias.txt"
+    alias.symlink_to("note.txt")
+    observed = []
+    request = RequestFactory().get("/?files=1")
+    request.archivebox_replay_preheader_deadline = True
+
+    def open_file(path, flags, operation):
+        observed.append((path, operation.phase))
+        return os.open(path, flags)
+
+    request.scope = {
+        REPLAY_OPEN_FILES: open_file,
+        REPLAY_PREHEADER_CANCELLED: lambda: False,
+        REPLAY_PREHEADER_OPERATION: [None],
+    }
+    monkeypatch.setattr(serve_static, "is_fuse_path", lambda path: path == alias)
+    response = serve_static._render_directory_index(request, "", root, root)
+
+    assert response.status_code == 200
+    assert b"alias.txt" in response.content
+    assert observed == [(alias, "directory_scan")]
+
+
 @pytest.mark.parametrize("byte_range", [None, "bytes=2-5"])
 @pytest.mark.parametrize("path", ["alias.txt", "linked/note.txt", "LINKED/NOTE.TXT"])
 def test_replay_preserves_in_snapshot_symlinks(tmp_path, path, byte_range):
