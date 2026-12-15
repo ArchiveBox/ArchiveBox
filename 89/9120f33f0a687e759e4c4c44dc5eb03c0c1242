@@ -1,0 +1,14 @@
+archivebox/tests/test_plugin_config_widgets.py
+  h_923c208e183a7b 44-45,55
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "899120f33f0a687e759e4c4c44dc5eb03c0c1242",
+  "prompts": {},
+  "humans": {
+    "h_923c208e183a7b": {
+      "author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}

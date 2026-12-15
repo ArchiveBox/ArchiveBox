@@ -1,0 +1,20 @@
+archivebox/core/admin_users.py
+  h_923c208e183a7b 6,14,30-43
+archivebox/misc/db.py
+  h_923c208e183a7b 34-52
+archivebox/tests/test_ui_admin_user.py
+  h_923c208e183a7b 47-106
+archivebox/tests/test_ui_public_snapshot.py
+  h_923c208e183a7b 1175-1176,1178,1182-1183
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "5dc247fb801fd947bc3e3eea5ef3f03013e3c624",
+  "prompts": {},
+  "humans": {
+    "h_923c208e183a7b": {
+      "author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}

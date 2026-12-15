@@ -1,0 +1,16 @@
+archivebox/cli/archivebox_server.py
+  h_923c208e183a7b 460-461,477
+archivebox/workers/supervisord_util.py
+  h_923c208e183a7b 17,1676-1677,1692-1703,1705-1712,1714-1716
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "10595114d153aa4aeef76a1fb88e82b038a860b1",
+  "prompts": {},
+  "humans": {
+    "h_923c208e183a7b": {
+      "author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}

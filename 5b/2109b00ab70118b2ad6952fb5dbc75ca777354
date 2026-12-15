@@ -1,0 +1,14 @@
+archivebox/tests/test_cli_update.py
+  h_923c208e183a7b 470-473
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "5b2109b00ab70118b2ad6952fb5dbc75ca777354",
+  "prompts": {},
+  "humans": {
+    "h_923c208e183a7b": {
+      "author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}

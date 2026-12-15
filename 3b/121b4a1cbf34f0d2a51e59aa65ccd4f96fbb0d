@@ -1,0 +1,16 @@
+pyproject.toml
+  h_923c208e183a7b 43
+uv.lock
+  h_923c208e183a7b 303,996,1002,1004
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "3b121b4a1cbf34f0d2a51e59aa65ccd4f96fbb0d",
+  "prompts": {},
+  "humans": {
+    "h_923c208e183a7b": {
+      "author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
