@@ -1,0 +1,47 @@
+archivebox/core/admin_snapshots.py
+  s_8e36546bbe8b4a::t_0be5588d69fc5a 46,253,319,355-356,380-397
+archivebox/core/admin_tags.py
+  s_8e36546bbe8b4a::t_042dd9279b0c8a 243
+archivebox/core/exports.py
+  s_8e36546bbe8b4a::t_2eafeeca71f11b 55-65,81
+archivebox/core/list_results_util.py
+  s_8e36546bbe8b4a::t_410449e8142db0 47,315-336
+archivebox/core/sidebar.py
+  s_8e36546bbe8b4a::t_037523629202c2 223,247,292
+archivebox/search/language.py
+  s_8e36546bbe8b4a::t_ff547dce833f6b 736-746
+archivebox/templates/admin/core/snapshot/change_list.html
+  s_8e36546bbe8b4a::t_ce34ea669e8624 13-22,24
+archivebox/templates/core/folder_tree.html
+  s_8e36546bbe8b4a::t_f6619af0dc96cc 4
+archivebox/templates/static/admin-tag-rename.js
+  s_8e36546bbe8b4a::t_69b78b76691cb8 90-93
+archivebox/templates/static/library/folders.js
+  s_8e36546bbe8b4a::t_97a38d67dd8c8d 554-556,734-737
+archivebox/tests/test_folder_performance.py
+  s_8e36546bbe8b4a::t_67955d5c4a8060 85-152
+archivebox/tests/test_sidebar_modes.py
+  s_8e36546bbe8b4a::t_883d34046747df 84-126,287,298
+archivebox/tests/test_sidebar_object_modes.py
+  s_8e36546bbe8b4a::t_1d733427ed7d86 129-130,135,141
+archivebox/tests/test_ui_admin_tag.py
+  s_8e36546bbe8b4a::t_acca029ebac723 247
+archivebox/tests/test_ui_list_results.py
+  s_8e36546bbe8b4a::t_7ad102619eca4c 596-600
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "c12e1ea92cbf38ae7b4cee238a112d1f7ec4ea77",
+  "prompts": {},
+  "sessions": {
+    "s_8e36546bbe8b4a": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a272eb-850c-7f13-a6c4-6ee8531c7ac4",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
