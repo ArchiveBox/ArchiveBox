@@ -44,6 +44,12 @@ def test_tag_search_api_returns_card_payload(client, api_token, tagged_data):
         assert card["filter_url"].endswith(f"/admin/core/snapshot/?tags__id__exact={card['id']}")
     assert {snap.url for snap in snapshots} == {"https://example.com/one", "https://example.com/two"}
 
+    client.force_login(tag.created_by)
+    card = next(card for card in payload["tags"] if card["id"] == tag.id)
+    filtered = client.get(card["filter_url"], HTTP_HOST=ADMIN_TEST_HOST)
+    assert filtered.status_code == 200
+    assert sorted(filtered.context_data["cl"].queryset.values_list("pk", flat=True)) == sorted(snapshot.pk for snapshot in snapshots)
+
 
 def test_tag_search_api_default_includes_empty_tags_and_counts_linked_snapshots(client, api_token, tagged_data, api_admin_user):
     linked_tag, _snapshots = tagged_data
