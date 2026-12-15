@@ -422,3 +422,36 @@ print('CAP_SQL_POSTGRES_OK')
         timeout=45,
     )
     assert "CAP_SQL_POSTGRES_OK" in result.stdout
+
+
+def test_migrate_process_env_on_postgres(pg_server, tmp_path):
+    dbname = unique_dbname()
+    env = pg_cli_env(pg_server, dbname, disable_extractors=True)
+    run_archivebox_cmd(["init", "--quick"], cwd=tmp_path, env=env, check=True)
+    create = """
+from archivebox.machine.models import Machine, Process
+machine = Machine.current()
+for i in range(4):
+    Process.objects.create(machine=machine, process_type="hook", status="exited", env={"TITLE_ENABLED": "True", "TIMEOUT": i})
+"""
+    run_archivebox_cmd(["manage", "shell", "-c", create], cwd=tmp_path, env=env, check=True)
+    for expected in (4, 0):
+        result = run_archivebox_cmd(["update", "--migrate-only"], cwd=tmp_path, env=env, check=True)
+        assert isinstance(result.stdout, str)
+        assert f"Migrated {expected} process environments." in result.stdout
+        assert pg_query(
+            pg_server,
+            dbname,
+            """
+            SELECT c.config, p.env FROM machine_process p JOIN machine_configset c ON c.id=p.config_set_id
+            WHERE p.process_type='hook' ORDER BY p.env->>'TIMEOUT'
+        """,
+        ) == [({"TITLE_ENABLED": "True"}, {"TIMEOUT": i}) for i in range(4)]
+
+    verify = """
+from archivebox.machine.models import Process
+hooks = list(Process.objects.filter(process_type="hook", env__icontains="TITLE_ENABLED"))
+assert len(hooks) == 4
+assert all(process.env["TITLE_ENABLED"] == "True" for process in hooks)
+"""
+    run_archivebox_cmd(["manage", "shell", "-c", verify], cwd=tmp_path, env=env, check=True)

@@ -8,8 +8,12 @@ from django.db.migrations.exceptions import IrreversibleError
 
 
 def check_config_sets(apps, schema_editor):
+    # Dropping either the FK or its target loses part of Process.env.
     if apps.get_model("machine", "ConfigSet").objects.using(schema_editor.connection.alias).exists():
-        raise IrreversibleError("Removing ConfigSet would delete configuration history.")
+        raise IrreversibleError(
+            "Removing ConfigSet would delete configuration history. Stop ArchiveBox, keep a backup of the current "
+            "database, and restore the pre-upgrade database backup before starting the earlier release.",
+        )
 
 
 class Migration(migrations.Migration):
@@ -18,6 +22,7 @@ class Migration(migrations.Migration):
         ("machine", "0023_repair_binary_field_indexes"),
     ]
 
+    # One migration keeps SQLite from checking every FK in the collection twice.
     operations = [
         migrations.CreateModel(
             name="ConfigSet",
@@ -62,6 +67,19 @@ class Migration(migrations.Migration):
                 "base_manager_name": "objects",
                 "indexes": [models.Index(fields=["created_from_type", "created_from_id"], name="machine_con_created_d6dc6f_idx")],
             },
+        ),
+        migrations.AddField(
+            model_name="process",
+            name="config_set",
+            field=models.ForeignKey(
+                blank=True,
+                editable=False,
+                db_index=False,
+                null=True,
+                on_delete=django.db.models.deletion.PROTECT,
+                related_name="processes",
+                to="machine.configset",
+            ),
         ),
         migrations.RunPython(migrations.RunPython.noop, check_config_sets),
     ]

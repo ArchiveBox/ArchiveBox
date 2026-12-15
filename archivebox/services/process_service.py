@@ -90,13 +90,13 @@ class ProcessService(BaseService):
                 parent=parent,
                 created_from=persona,
                 created_from_label="Persona",
-                config=persona.get_derived_config(),
+                config=ConfigSet.overrides(persona.get_derived_config(), parent.config),
             )
         self._crawl_config = ConfigSet.objects.create(
             parent=parent,
             created_from=crawl,
             created_from_label="Crawl.config",
-            config=crawl.config or {},
+            config=ConfigSet.overrides(crawl.config or {}, parent.get_config()),
         )
         self._env_configs.clear()
 
@@ -118,12 +118,11 @@ class ProcessService(BaseService):
         key = json.dumps(shared, sort_keys=True)
         if key not in self._env_configs:
             parent = self._crawl_config
-            self._env_configs[key] = ConfigSet.objects.create(
+            self._env_configs[key] = ConfigSet.from_config(
+                shared,
                 parent=parent,
                 created_from=parent.created_from,
                 created_from_label="env vars",
-                config=shared,
-                removed_keys=sorted(parent.get_config().keys() - shared.keys()),
             ).pk
         return self._env_configs[key], {key: value for key, value in env.items() if key not in shared}
 
@@ -318,7 +317,7 @@ class ProcessService(BaseService):
         # Completion archives failed/cancelled logs under their original unique
         # names; successful logs are deleted. Preserve exact live paths otherwise.
         for key in (PROCESS_STDOUT_FILE_KEY, PROCESS_STDERR_FILE_KEY):
-            recorded = process.__dict__["env"].get(key)
+            recorded = process.get_process_env_value(key)
             if isinstance(recorded, str) and recorded:
                 process_env[key] = (
                     str(Path(event.output_dir) / Path(recorded).name) if event.exit_code != 0 or event.cancelled else recorded

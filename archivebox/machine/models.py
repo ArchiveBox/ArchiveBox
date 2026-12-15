@@ -19,10 +19,11 @@ from typing import TYPE_CHECKING, Any, ClassVar, cast
 from django.conf import settings
 from django.contrib.contenttypes.fields import GenericForeignKey
 from django.contrib.contenttypes.models import ContentType
-from django.db import IntegrityError, transaction
+from django.db import IntegrityError, connections, transaction
 from django.core.exceptions import ObjectDoesNotExist
 from django.db import models
 from django.db.models import Q, QuerySet
+from django.db.models.lookups import IContains
 from django.db.models.query_utils import DeferredAttribute
 from django.utils import timezone
 from django.utils.functional import cached_property
@@ -73,6 +74,10 @@ PROCESS_ENV_KEYS = frozenset(
         "CRAWL_DIR",
         "TMP_DIR",
         "ACTIVE_PERSONA",
+        "PERSONAS_DIR",
+        "COOKIES_FILE",
+        "AUTH_STORAGE_FILE",
+        "ARCHIVEBOX_RULE_ID",
         "SNAP_DIR",
         "EXTRA_CONTEXT",
         "CACHE_CANDIDATES",
@@ -908,7 +913,10 @@ class ProcessEnv(DeferredAttribute):
     def __set__(self, instance, values):
         # A data descriptor also runs for non-deferred fields in __dict__.
         vars(instance)["env"] = values
-        vars(instance).pop("_env_config", None)
+        # Assignment replaces the entire environment. Preserve the inherited
+        # keys so save() can detach when the replacement omits one of them.
+        if not instance._state.adding:
+            vars(instance)["_env_replaced"] = True
 
     def __get__(self, instance, cls=None):
         values = super().__get__(instance, cls)
@@ -920,9 +928,11 @@ class ProcessEnv(DeferredAttribute):
         # Cache the actual dict so callers can still use process.env.update().
         # A field assignment or refresh_from_db replaces the dict.
         fields = vars(process)
-        if "_env_config" not in fields:
+        if fields.get("_env_config_id") != process.config_set_id:
             fields["_env_config"] = cast("ConfigSet", process.config_set).get_config()
-            values = fields["env"] = fields["_env_config"] | values
+            fields["_env_config_id"] = process.config_set_id
+            if not fields.get("_env_replaced"):
+                values = fields["env"] = fields["_env_config"] | values
         return values
 
 
@@ -940,6 +950,42 @@ class ProcessEnvField(models.JSONField):
         if cast("Process", model_instance).config_set_id:
             return ConfigSet.overrides(env, vars(model_instance)["_env_config"])
         return env
+
+
+@ProcessEnvField.register_lookup
+class ProcessEnvContains(IContains):
+    def as_sql(self, compiler, connection):
+        inline, params = super().as_sql(compiler, connection)
+        if not self.rhs_is_direct_value() or not isinstance(self.lhs, models.expressions.Col):
+            return inline, params
+        # Find matching keys once, then pass them only to children that
+        # still inherit them. A raw search of all parents would resurrect
+        # removed settings. Keep this subquery independent of Process rows.
+        alias = compiler.quote_name(self.lhs.alias)
+        if connection.vendor == "postgresql":
+            entries = "jsonb_each_text(c.config)"
+            inherited = "NOT (c.config ? m.key OR c.removed_keys ? m.key)"
+        else:
+            entries = "json_each(c.config)"
+            inherited = """
+                NOT EXISTS (SELECT 1 FROM json_each(c.config) WHERE key = m.key)
+                AND NOT EXISTS (SELECT 1 FROM json_each(c.removed_keys) WHERE value = m.key)
+            """
+        sql = rf"""
+            ({inline} OR {alias}.config_set_id IN (
+                WITH RECURSIVE matches(id, key) AS (
+                    SELECT c.id, entry.key FROM machine_configset c, {entries} entry
+                    WHERE UPPER(entry.key) LIKE UPPER(%s) ESCAPE '\'
+                        OR UPPER(CAST(entry.value AS text)) LIKE UPPER(%s) ESCAPE '\'
+                    UNION ALL
+                    SELECT c.id, m.key FROM machine_configset c
+                    JOIN matches m ON c.parent_id = m.id WHERE {inherited}
+                )
+                SELECT id FROM matches
+            ))
+        """
+        term = "%" + connection.ops.prep_for_like_query(str(self.rhs)) + "%"
+        return sql, (*params, term, term)
 
 
 class ProcessQuerySet(PagedQuerySet):
@@ -997,7 +1043,7 @@ class ProcessManager(models.Manager.from_queryset(ProcessQuerySet)):  # ty: igno
 
         current_pid_namespace = get_current_pid_namespace()
         for candidate in candidates:
-            if candidate.env.get(PROCESS_PID_NAMESPACE_KEY) not in (None, current_pid_namespace):
+            if candidate.get_process_env_value(PROCESS_PID_NAMESPACE_KEY) not in (None, current_pid_namespace):
                 continue
             # Validate start time matches (within tolerance)
             if candidate.started_at:
@@ -1125,7 +1171,17 @@ class Process(ModelWithDeleteAfter, models.Model):
         blank=True,
         help_text="Command as array of arguments",
     )
-    config_set = models.ForeignKey("ConfigSet", null=True, blank=True, editable=False, on_delete=models.PROTECT, related_name="processes")
+    # Lookups start at Process. ConfigSet is append-only, so there is no
+    # reverse deletion scan to justify indexing millions of existing rows.
+    config_set = models.ForeignKey(
+        "ConfigSet",
+        null=True,
+        blank=True,
+        editable=False,
+        db_index=False,
+        on_delete=models.PROTECT,
+        related_name="processes",
+    )
     config_set_id: uuid.UUID | None
     env = ProcessEnvField(
         default=dict,
@@ -1266,10 +1322,11 @@ class Process(ModelWithDeleteAfter, models.Model):
 
     def save(self, *args, **kwargs):
         fields = kwargs.get("update_fields")
-        if (fields is None or "env" in fields) and "_env_config" in vars(self):
+        if (fields is None or "env" in fields) and "env" in vars(self) and self.config_set_id:
             # Deleting an inherited key requires a complete replacement. History
             # remains available to every other Process sharing the ConfigSet.
-            if not vars(self)["_env_config"].keys() <= self.env.keys():
+            env = self.env
+            if not vars(self)["_env_config"].keys() <= env.keys():
                 self.config_set = None
                 if fields is not None:
                     kwargs["update_fields"] = {*fields, "config_set"}
@@ -1281,9 +1338,16 @@ class Process(ModelWithDeleteAfter, models.Model):
         # permanently starve later expired processes.
         return super().expired_candidates().exclude(config_sets__isnull=False)
 
+    def get_process_env_value(self, key):
+        # Importer recovery, log paths and retention only need inline keys.
+        # Reading the resolved env here would fetch a deferred config_set_id
+        # for every owner, even when checking an ordinary running process.
+        if key in PROCESS_ENV_KEYS and "env" in vars(self):
+            return vars(self)["env"].get(key)
+        return self.env.get(key)
+
     def get_delete_after_config_value(self):
-        # Retention scans must not resolve the entire config for each hook.
-        value = (self.__dict__["env"] if "env" in self.__dict__ else self.env).get("DELETE_AFTER")
+        value = self.get_process_env_value("DELETE_AFTER")
         if value not in (None, ""):
             return value
         value = (self.machine.config or {}).get("DELETE_AFTER")
@@ -1462,7 +1526,7 @@ class Process(ModelWithDeleteAfter, models.Model):
         self.status = self.StatusChoices.RUNNING
         self.retry_at = None
         pid_namespace = get_current_pid_namespace()
-        if self.env.get(PROCESS_PID_NAMESPACE_KEY) != pid_namespace:
+        if self.get_process_env_value(PROCESS_PID_NAMESPACE_KEY) != pid_namespace:
             self.env = {**self.env, PROCESS_PID_NAMESPACE_KEY: pid_namespace}
             updates.append("env")
         if process_type is not None and self.process_type != process_type:
@@ -1561,7 +1625,11 @@ class Process(ModelWithDeleteAfter, models.Model):
 
             current_pid_namespace = get_current_pid_namespace()
             existing = next(
-                (candidate for candidate in candidates if candidate.env.get(PROCESS_PID_NAMESPACE_KEY) in (None, current_pid_namespace)),
+                (
+                    candidate
+                    for candidate in candidates
+                    if candidate.get_process_env_value(PROCESS_PID_NAMESPACE_KEY) in (None, current_pid_namespace)
+                ),
                 None,
             )
             if existing and existing.started_at:
@@ -1643,7 +1711,7 @@ class Process(ModelWithDeleteAfter, models.Model):
 
         current_pid_namespace = get_current_pid_namespace()
         for candidate in candidates:
-            if candidate.env.get(PROCESS_PID_NAMESPACE_KEY) not in (None, current_pid_namespace):
+            if candidate.get_process_env_value(PROCESS_PID_NAMESPACE_KEY) not in (None, current_pid_namespace):
                 continue
             if candidate.started_at:
                 db_start_time = candidate.started_at.timestamp()
@@ -1804,7 +1872,7 @@ class Process(ModelWithDeleteAfter, models.Model):
 
     @property
     def shares_pid_namespace(self) -> bool:
-        recorded_namespace = self.env.get(PROCESS_PID_NAMESPACE_KEY)
+        recorded_namespace = self.get_process_env_value(PROCESS_PID_NAMESPACE_KEY)
         return recorded_namespace in (None, get_current_pid_namespace())
 
     @property
@@ -1943,7 +2011,7 @@ class Process(ModelWithDeleteAfter, models.Model):
     @property
     def stdout_file(self) -> Path | None:
         """Path to the exact hook log, or the legacy process runtime log."""
-        recorded = self.env.get(PROCESS_STDOUT_FILE_KEY)
+        recorded = self.get_process_env_value(PROCESS_STDOUT_FILE_KEY)
         if isinstance(recorded, str) and recorded:
             return Path(recorded)
         runtime_dir = self.runtime_dir
@@ -1952,7 +2020,7 @@ class Process(ModelWithDeleteAfter, models.Model):
     @property
     def stderr_file(self) -> Path | None:
         """Path to the exact hook log, or the legacy process runtime log."""
-        recorded = self.env.get(PROCESS_STDERR_FILE_KEY)
+        recorded = self.get_process_env_value(PROCESS_STDERR_FILE_KEY)
         if isinstance(recorded, str) and recorded:
             return Path(recorded)
         runtime_dir = self.runtime_dir
@@ -2825,15 +2893,30 @@ class ConfigSet(models.Model):
     def get_config(self) -> dict:
         """Resolve historical values without consulting live settings or defaults."""
         # Read saved values because callers may have edited a dict in memory.
-        layers = []
-        rows = ConfigSet.objects.using(self._state.db).values_list("parent_id", "config", "removed_keys")
-        pk = self.pk
-        while pk is not None:
-            pk, overrides, removed_keys = rows.get(pk=pk)
-            layers.append((overrides, removed_keys))
+        db = connections[self._state.db or "default"]
+        # One query for any depth. Cast JSON to text so SQLite and PostgreSQL
+        # return the same values even when a driver handles JSONB natively.
+        with db.cursor() as cursor:
+            cursor.execute(
+                """
+                WITH RECURSIVE parents(id, parent_id, depth) AS (
+                    SELECT id, parent_id, 0 FROM machine_configset WHERE id = %s
+                    UNION ALL
+                    SELECT c.id, c.parent_id, p.depth + 1
+                    FROM machine_configset c JOIN parents p ON c.id = p.parent_id
+                )
+                SELECT CAST(c.config AS text), CAST(c.removed_keys AS text)
+                FROM parents p JOIN machine_configset c ON c.id = p.id
+                ORDER BY p.depth DESC
+                """,
+                [self._meta.pk.get_db_prep_value(self.pk, db)],
+            )
+            rows = cursor.fetchall()
+        if not rows:
+            raise ConfigSet.DoesNotExist(self.pk)
         config = {}
-        for overrides, removed_keys in reversed(layers):
-            for key in removed_keys:
+        for overrides, removed_keys in rows:
+            for key in json.loads(removed_keys):
                 config.pop(key, None)
-            config.update(overrides)
+            config.update(json.loads(overrides))
         return config

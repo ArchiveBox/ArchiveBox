@@ -1077,7 +1077,6 @@ class CrawlRunner:
         self.persona = self.crawl.resolve_persona()
         self.runtime_persona = self.persona or Persona(name="Default")
         self.base_config = get_config(crawl=self.crawl, overrides=self.config_overrides)
-        self.persisted_process_service.record_crawl_config(machine, self.persona, self.crawl)
         # The merged user payload owns auth paths and binary selections. The
         # install phase publishes resolved binaries; stale machine paths must
         # not override explicit runtime settings before that phase runs.
@@ -1133,6 +1132,7 @@ class CrawlRunner:
         # has no capture runtime to prepare; a large persona otherwise blocks
         # the collection scheduler just to be deleted during finalization.
         if snapshot_ids:
+            self.persisted_process_service.record_crawl_config(machine, self.persona, self.crawl)
             self.base_config.update(
                 self.runtime_persona.prepare_runtime_for_crawl(
                     self.crawl,

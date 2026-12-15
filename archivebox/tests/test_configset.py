@@ -127,8 +127,8 @@ def test_configset_rejects_ambiguous_history():
     assert not ConfigSet.objects.exists()
 
 
-def test_compact_process_env_preserves_history_and_repeated_runs():
-    from django.core.management import call_command
+def test_migrate_process_env_preserves_history_and_repeated_runs():
+    from archivebox.machine.env_util import migrate_process_env
     from archivebox.machine.models import PROCESS_STDOUT_FILE_KEY
 
     machine = Process.current().machine
@@ -143,7 +143,7 @@ def test_compact_process_env_preserves_history_and_repeated_runs():
         for i, value in enumerate([None, False, 0, ""])
     ]
     running = Process.objects.create(machine=machine, process_type="hook", status="running", env=shared)
-    call_command("compact_process_env")
+    assert migrate_process_env() == 4
     rows = Process.objects.filter(pk__in=[hook.pk for hook in hooks])
     assert rows.values("config_set_id").distinct().order_by().count() == 1
     config_set = rows.get(pk=hooks[0].pk).config_set
@@ -160,7 +160,7 @@ def test_compact_process_env_preserves_history_and_repeated_runs():
         assert type(saved.env["TIMEOUT"]) is type(hook.env["TIMEOUT"])
         saved.save()
         assert rows.values_list("env", flat=True).get(pk=hook.pk) == raw
-    call_command("compact_process_env")
+    assert migrate_process_env() == 0
     assert ConfigSet.objects.count() == 1
     assert list(rows.values_list("config_set_id", flat=True)) == [config_set.pk] * len(hooks)
 
@@ -206,3 +206,94 @@ def test_process_env_changes_do_not_change_other_hooks():
     saved.save(update_fields=["env"])
     assert Process.objects.get(pk=hook.pk).env == {"TIMEOUT": "40"}
     assert Process.objects.get(pk=other.pk).env == {"USER_AGENT": "SharedAgent"}
+
+
+@pytest.mark.django_db(transaction=True)
+def test_update_migrate_only_converts_existing_process_env(initialized_archive):
+    from archivebox.tests.conftest import cli_env, run_archivebox_cmd
+    from archivebox.tests.test_orm_helpers import use_archivebox_db
+
+    env = cli_env(disable_extractors=True)
+    with use_archivebox_db(initialized_archive):
+        from archivebox.machine.models import Machine
+
+        machine = Machine.current()
+        old = {
+            Process.objects.create(machine=machine, status="exited", process_type=kind, env=values).pk: values
+            for kind, values in [
+                ("hook", {"TITLE_ENABLED": "True", "TIMEOUT": 0}),
+                ("hook", {"TITLE_ENABLED": "True", "TIMEOUT": False}),
+                ("hook", {"HASHES_ENABLED": "True"}),
+                ("binary", {"PATH": "/usr/bin", "ABX_RUNTIME": "archivebox"}),
+            ]
+        }
+
+    run_archivebox_cmd(
+        ["update", "--migrate-only", "--filter-type", "domain", "archivebox.io"],
+        cwd=initialized_archive,
+        env=env,
+        check=True,
+    )
+    with use_archivebox_db(initialized_archive):
+        assert Process.objects.filter(pk__in=old, config_set__isnull=True).count() == len(old)
+    for expected in (4, 0):
+        result = run_archivebox_cmd(["update", "--migrate-only"], cwd=initialized_archive, env=env, check=True)
+        assert isinstance(result.stdout, str)
+        assert f"Migrated {expected} process environments." in result.stdout
+        with use_archivebox_db(initialized_archive):
+            assert Process.objects.filter(pk__in=old, config_set__isnull=False).count() == len(old)
+            for pk, values in old.items():
+                process = Process.objects.get(pk=pk)
+                assert process.env == values
+                assert process.config_set.created_from is None
+                assert all(type(process.env[k]) is type(v) for k, v in values.items())
+
+
+def test_configset_reads_parent_chain_in_one_query(django_assert_num_queries):
+    parent = ConfigSet.objects.create(created_from_label="Machine", config={"TITLE_TIMEOUT": 9})
+    for i in range(15):
+        parent = ConfigSet.objects.create(parent=parent, created_from_label="Crawl", config={"TIMEOUT": i})
+    with django_assert_num_queries(1):
+        assert parent.get_config() == {"TITLE_TIMEOUT": 9, "TIMEOUT": 14}
+
+
+@pytest.mark.parametrize("read_first", [False, True])
+def test_process_env_assignment_replaces_inherited_values(read_first):
+    shared = ConfigSet.objects.create(created_from_label="env vars", config={"TITLE_TIMEOUT": "30"})
+    process = Process.objects.create(machine=shared.machine, config_set=shared)
+    process = Process.objects.get(pk=process.pk)
+    if read_first:
+        assert process.env["TITLE_TIMEOUT"] == "30"
+    process.env = {"USER_AGENT": "replacement"}
+    process.save(update_fields=["env"])
+    process.refresh_from_db()
+    assert process.env == {"USER_AGENT": "replacement"}
+    assert process.config_set_id is None
+    assert shared.get_config() == {"TITLE_TIMEOUT": "30"}
+
+
+def test_migrate_process_env_reuses_matching_values_between_pages():
+    from archivebox.machine.env_util import migrate_process_env
+
+    machine = Process.current().machine
+    rows = [Process.objects.create(machine=machine, status="exited", process_type="hook", env={"TIMEOUT": value}) for value in [30, 60, 30]]
+    assert migrate_process_env(batch_size=1) == 3
+    assert ConfigSet.objects.count() == 2
+    for row in rows:
+        assert Process.objects.get(pk=row.pk).env == row.env
+
+
+def test_process_search_inherits_config_and_excludes_removed_values(admin_client):
+    from django.urls import reverse
+    from archivebox.tests.conftest import ADMIN_TEST_HOST
+
+    parent = ConfigSet.objects.create(created_from_label="Machine", config={"USER_AGENT": "AncestorAgent"})
+    child = ConfigSet.objects.create(created_from_label="Crawl", parent=parent, config={"TIMEOUT": "60"})
+    removed = ConfigSet.from_config({"TIMEOUT": "60"}, created_from_label="env vars", parent=child)
+    replaced = ConfigSet.objects.create(parent=child, created_from_label="env vars", config={"USER_AGENT": "NewAgent"})
+    expected = Process.objects.create(machine=parent.machine, config_set=child, env={"TITLE_TIMEOUT": "20"})
+    for config_set in (removed, replaced):
+        Process.objects.create(machine=parent.machine, config_set=config_set)
+    response = admin_client.get(reverse("admin:machine_process_changelist"), {"q": "AncestorAgent"}, HTTP_HOST=ADMIN_TEST_HOST)
+    assert response.status_code == 200
+    assert [row.pk for row in response.context["cl"].result_list] == [expected.pk]

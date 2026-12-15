@@ -33,7 +33,9 @@ def _snapshot_hook_name(plugin_name: str) -> str:
 def _cleanup_machine_process_rows() -> None:
     from archivebox.machine.models import Process
 
-    Process.objects.all().delete()
+    # A run_crawl test also registers the writer of each ConfigSet. These
+    # rows are protected until Django flushes the transaction test database.
+    Process.objects.filter(config_sets__isnull=True).delete()
 
 
 def _run_shipped_snapshot_hook(

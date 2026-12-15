@@ -233,7 +233,7 @@ def update(
     """
     Update the database without forcing a filesystem scan by default.
 
-    --migrate-only: eagerly finish pending filesystem migrations for known rows.
+    --migrate-only: migrate known snapshot directories and saved process environments.
     --index-only: reconcile known snapshot assets/metadata and backfill search.
     --rescan: discover filesystem orphans first, then repair known snapshots.
               With filters, repair only the selected database snapshots.
@@ -368,6 +368,14 @@ def update(
         wait_for_turn()
 
         with foreground_shutdown_signals(), foreground_parent_watchdog():
+            # A Process can be unrelated to any Snapshot. Only a collection-wide
+            # migration may touch those rows. Do this once, even in continuous mode.
+            if migrate_only and not is_filtered_update and not rescan:
+                from archivebox.machine.env_util import migrate_process_env
+
+                print("[*] Migrating Process.env...")
+                migrated = migrate_process_env(batch_size=batch_size, wait_for_turn=wait_for_turn)
+                print(f"[*] Migrated {migrated} process environments.")
             while True:
                 if rescan:
                     from archivebox.core.rescan import reconcile_known_snapshots, rescan_snapshots
