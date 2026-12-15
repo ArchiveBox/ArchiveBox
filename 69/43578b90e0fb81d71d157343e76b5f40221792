@@ -1,0 +1,14 @@
+archivebox/misc/replay_open.py
+  h_923c208e183a7b 150-152,161,215
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "6943578b90e0fb81d71d157343e76b5f40221792",
+  "prompts": {},
+  "humans": {
+    "h_923c208e183a7b": {
+      "author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
