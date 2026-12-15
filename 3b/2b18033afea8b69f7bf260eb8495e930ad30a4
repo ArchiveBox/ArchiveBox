@@ -1,0 +1,29 @@
+archivebox/templates/core/snapshot_stacks.js.html
+  s_0bec82fa9a1897::t_1cda1422890d60 61-98,103-106,156,205-206,209,221,229-235,249,258
+archivebox/tests/test_snapshot_output_stacks.py
+  s_8e36546bbe8b4a::t_aca852deed2a05 1109-1121,1150-1156
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "3b2b18033afea8b69f7bf260eb8495e930ad30a4",
+  "prompts": {},
+  "sessions": {
+    "s_0bec82fa9a1897": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a272e8-7d04-7193-bf17-fe291ad7d68c",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    },
+    "s_8e36546bbe8b4a": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a272eb-850c-7f13-a6c4-6ee8531c7ac4",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
