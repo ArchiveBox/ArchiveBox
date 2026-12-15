@@ -34,16 +34,15 @@ def test_provider_config_settings_in_browser(initialized_archive, browser_runtim
             browser = playwright.chromium.launch(executable_path=str(browser_runtime["chrome_binary"]), args=browser_runtime["chrome_args"])
             page = browser.new_page(viewport={"width": 1600, "height": 1000})
             base = f"http://admin.archivebox.localhost:{port}"
-            page.goto(base + "/admin/login/")
+            page.goto(base + "/admin/login/?next=/add/")
             page.get_by_label("Username:", exact=True).fill(env["DJANGO_SUPERUSER_USERNAME"])
             page.get_by_label("Password:", exact=True).fill(env["DJANGO_SUPERUSER_PASSWORD"])
             page.get_by_role("button", name="Log in", exact=True).click()
+            page.wait_for_url(base + "/add/")
             expect(page.locator(".navbar-username")).to_have_text(env["DJANGO_SUPERUSER_USERNAME"])
             expect(page.locator(".navbar-username")).to_be_visible()
             for form in ("add", "persona"):
-                if form == "add":
-                    page.goto(base + "/add/")
-                else:
+                if form == "persona":
                     page.goto(base + "/admin/personas/persona/")
                     page.get_by_role("link", name="Provider Grid", exact=True).click()
                 for plugin in PROVIDERS:

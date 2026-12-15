@@ -412,12 +412,12 @@ def test_progress_stays_visible_until_late_file_hit(archivebox_daemon_server, br
             row_selector = "#table-bookmarks tbody tr[data-snapshot-id]"
         else:
             origin = f"http://admin.archivebox.localhost:{port}"
-            page.goto(f"{origin}/admin/login/")
+            path = "/admin/core/snapshot/grid/" if view == "grid" else "/admin/core/snapshot/"
+            page.goto(f"{origin}/admin/login/?next={path}")
             page.locator("#id_username").fill(owner.username)
             page.locator("#id_password").fill("testpassword")
             page.get_by_role("button", name="Log in", exact=True).click()
-            path = "/admin/core/snapshot/grid/" if view == "grid" else "/admin/core/snapshot/"
-            page.goto(origin + path)
+            page.wait_for_url(origin + path)
             row_selector = ".cards > .card" if view == "grid" else "#result_list tbody tr[data-snapshot-id]"
         rows = page.locator(row_selector)
         editor = page.locator("#changelist-search [role=combobox]")
@@ -451,6 +451,7 @@ def test_progress_stays_visible_until_late_file_hit(archivebox_daemon_server, br
         )
         with page.expect_response(lambda response: "/search-stream/" in response.url) as stream:
             editor.press("Enter")
+        assert stream.value.ok, f"Search stream returned HTTP {stream.value.status}"
         assert page.evaluate("window.pendingSearchFooter") == ""
         expect(rows).to_have_count(1)
         first = rows.filter(has_text="Early metadata")
