@@ -1,6 +1,8 @@
+import asyncio
 from urllib.parse import urlsplit
 
 import pytest
+from playwright.async_api import async_playwright
 from playwright.sync_api import expect, sync_playwright
 
 
@@ -153,48 +155,69 @@ def test_server_owns_native_header_and_progress(platform, admin_user, snapshot, 
 @pytest.mark.usefixtures("configured_single_domain_admin")
 @pytest.mark.parametrize("path", ["/admin/core/snapshot/", "/add/"])
 def test_native_header_is_ready_before_deferred_scripts(path, admin_user, live_server, browser_runtime, tmp_path):
-    with sync_playwright() as playwright:
-        browser = playwright.chromium.launch(executable_path=str(browser_runtime["chrome_binary"]), args=browser_runtime["chrome_args"])
-        page = browser.new_page(
-            viewport={"width": 390, "height": 844},
-            user_agent="Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X) ArchiveBoxNative/iOS",
-        )
-        page.goto(live_server.url + "/admin/login/")
-        page.locator("#id_username").fill(admin_user.username)
-        page.locator("#id_password").fill("testpassword")
-        page.get_by_role("button", name="Log in", exact=True).click()
-        page.add_init_script("""window.nativeHeaderFrames = [];
-            function sample() {
-                const header = document.querySelector('#header');
-                if (header && document.querySelector('#content') && performance.getEntriesByName('first-contentful-paint').length) {
-                    const state = JSON.stringify({height: header.getBoundingClientRect().height,
-                        back: header.querySelector('a[aria-label="Back"]')?.getAttribute('href'),
-                        crumbs: header.querySelector('.breadcrumbs')?.textContent.trim()});
-                    if (window.nativeHeaderFrames.at(-1) !== state) window.nativeHeaderFrames.push(state);
+    username = admin_user.username
+
+    async def run():
+        async with async_playwright() as playwright:
+            browser = await playwright.chromium.launch(
+                executable_path=str(browser_runtime["chrome_binary"]), args=browser_runtime["chrome_args"]
+            )
+            page = await browser.new_page(
+                viewport={"width": 390, "height": 844},
+                user_agent="Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X) ArchiveBoxNative/iOS",
+            )
+            await page.goto(live_server.url + "/admin/login/")
+            await page.locator("#id_username").fill(username)
+            await page.locator("#id_password").fill("testpassword")
+            await page.get_by_role("button", name="Log in", exact=True).click()
+            await page.add_init_script("""window.nativeHeaderFrames = [];
+                let deferredScriptsFinished = false;
+                document.addEventListener('DOMContentLoaded', () => { deferredScriptsFinished = true; }, {once: true});
+                function sample() {
+                    const header = document.querySelector('#header');
+                    if (header && document.querySelector('#content') && performance.getEntriesByName('first-contentful-paint').length) {
+                        if (!window.nativeHeaderFrames.length) {
+                            window.nativeHeaderPaintedBeforeDeferred = !deferredScriptsFinished;
+                        }
+                        const state = JSON.stringify({height: header.getBoundingClientRect().height,
+                            back: header.querySelector('a[aria-label="Back"]')?.getAttribute('href'),
+                            crumbs: header.querySelector('.breadcrumbs')?.textContent.trim()});
+                        if (window.nativeHeaderFrames.at(-1) !== state) window.nativeHeaderFrames.push(state);
+                    }
+                    requestAnimationFrame(sample);
                 }
-                requestAnimationFrame(sample);
-            }
-            requestAnimationFrame(sample);""")
-        network = page.context.new_cdp_session(page)
-        network.send("Network.setCacheDisabled", {"cacheDisabled": True})
-        held = []
-        network.on("Fetch.requestPaused", lambda event: held.append(event["requestId"]))
-        # Hold the real deferred asset so a slow connection exposes the header
-        # before DOMContentLoaded; the native Back control must already work.
-        network.send("Fetch.enable", {"patterns": [{"urlPattern": "*/record-picker.js", "requestStage": "Response"}]})
-        page.goto(live_server.url + path, wait_until="commit")
-        page.wait_for_function("window.nativeHeaderFrames.length > 0")
-        assert held
-        before = page.evaluate("JSON.parse(window.nativeHeaderFrames[0])")
-        page.screenshot(path=str(tmp_path / "native-header-before-deferred.png"))
-        for request_id in held:
-            network.send("Fetch.continueRequest", {"requestId": request_id})
-        network.send("Fetch.disable")
-        page.wait_for_load_state("load")
-        page.evaluate("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))")
-        assert before["height"] == 44
-        assert before.get("back") == "archivebox://back"
-        assert before.get("crumbs")
-        assert page.evaluate("window.nativeHeaderFrames.map(JSON.parse)") == [before]
-        page.screenshot(path=str(tmp_path / "native-header-after-deferred.png"))
-        browser.close()
+                requestAnimationFrame(sample);""")
+            network = await page.context.new_cdp_session(page)
+            await network.send("Network.setCacheDisabled", {"cacheDisabled": True})
+            paused = asyncio.Event()
+            held = []
+
+            def hold_asset(event):
+                held.append(event["requestId"])
+                paused.set()
+
+            network.on("Fetch.requestPaused", hold_asset)
+            # Slow responses may reach CDP after the first paint. Keep the real
+            # deferred asset held until both signals arrive, regardless of order.
+            await network.send("Fetch.enable", {"patterns": [{"urlPattern": "*/record-picker.js", "requestStage": "Response"}]})
+            await page.goto(live_server.url + path, wait_until="commit")
+            await asyncio.gather(
+                page.wait_for_function("window.nativeHeaderFrames.length > 0"),
+                asyncio.wait_for(paused.wait(), timeout=30),
+            )
+            assert await page.evaluate("window.nativeHeaderPaintedBeforeDeferred") is True
+            before = await page.evaluate("JSON.parse(window.nativeHeaderFrames[0])")
+            await page.screenshot(path=str(tmp_path / "native-header-before-deferred.png"))
+            for request_id in held:
+                await network.send("Fetch.continueRequest", {"requestId": request_id})
+            await network.send("Fetch.disable")
+            await page.wait_for_load_state("load")
+            await page.evaluate("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))")
+            assert before["height"] == 44
+            assert before.get("back") == "archivebox://back"
+            assert before.get("crumbs")
+            assert await page.evaluate("window.nativeHeaderFrames.map(JSON.parse)") == [before]
+            await page.screenshot(path=str(tmp_path / "native-header-after-deferred.png"))
+            await browser.close()
+
+    asyncio.run(run())
