@@ -34,6 +34,23 @@ def test_cpu_admission_respects_process_affinity():
     assert admission.snapshot_limit(1) == 1
 
 
+def test_http_admission_requires_sustained_pressure_and_slow_requests():
+    admission = ResourceAdmission()
+    # A busy host, a burst of fresh thumbnails, and a single wedged read
+    # must all leave ordinary HTTP traffic flowing.
+    for now in range(0, 20, 2):
+        assert admission.sustained_http_limit(7, slow=1, now=now) is None
+    for now in range(20, 30, 2):
+        assert admission.sustained_http_limit(7, slow=6, now=now) is None
+    assert admission.sustained_http_limit(7, slow=6, now=30) == 7
+    assert admission.sustained_http_limit(7, slow=0, now=32) is None
+    assert admission.sustained_http_limit(7, slow=6, now=34) is None
+    assert admission.sustained_http_limit(None, slow=6, now=36) is None
+    assert admission.sustained_http_limit(7, slow=6, now=38) is None
+    # Missing samples do not prove the pressure lasted through a gap.
+    assert admission.sustained_http_limit(7, slow=6, now=52) is None
+
+
 def test_http_admission_requires_measured_pressure():
     admission = ResourceAdmission()
     capacity = admission.cpu_capacity()

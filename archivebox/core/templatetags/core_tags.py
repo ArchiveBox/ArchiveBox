@@ -1497,7 +1497,9 @@ def render_plugin_card_document(context, result) -> str:
             and str(raw_output_path).strip() not in (".", "/", "./")
             and (has_card_template or not force_text_preview)
         ):
-            tpl = template.Template(template_str)
+            # Many viewers request the same plugin at once. Cache only the
+            # parsed template, keeping the authorized result and URLs local.
+            tpl = _compiled_plugin_template(template.Engine.get_default(), template_str)
             ctx = template.Context(
                 {
                     **context.flatten(),

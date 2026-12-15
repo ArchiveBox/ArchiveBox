@@ -216,7 +216,7 @@ class ReplayAdmission:
         if max_active is None:
             from archivebox.workers.resource_admission import resource_admission
 
-            max_active = resource_admission.http_limit(workers, self.active)
+            max_active = resource_admission.http_request_limit(workers, self.active)
             self.resource_sample = resource_admission.http_sample
             logging.getLogger("uvicorn.error").info("HTTP request limit: total=%s workers=%d", max_active, workers)
         self.max_active = max_active
