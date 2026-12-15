@@ -31,6 +31,25 @@ from archivebox.misc.util import enforce_types
 # ``CONSTANTS.DATABASE_FILE`` directly.
 
 
+@contextmanager
+def sqlite_immediate_transaction_mode(using: str):
+    """Reserve the SQLite writer when the caller starts its atomic write."""
+    from django.db import connections
+
+    connection = connections[using]
+    if connection.vendor != "sqlite":
+        yield
+        return
+
+    connection.ensure_connection()
+    previous_mode = connection.transaction_mode
+    connection.transaction_mode = "IMMEDIATE"
+    try:
+        yield
+    finally:
+        connection.transaction_mode = previous_mode
+
+
 _IS_POSTGRES: bool | None = None
 
 

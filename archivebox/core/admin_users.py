@@ -3,6 +3,7 @@ __package__ = "archivebox.core"
 from django.contrib import admin
 from django.contrib.auth.admin import UserAdmin
 from django.contrib.auth import get_user_model
+from django.db import router
 from django.db.models import Count
 from django.utils.html import format_html
 from django.utils.safestring import mark_safe
@@ -10,6 +11,7 @@ from django.template.loader import render_to_string
 from django.urls import reverse
 
 from archivebox.core.routes_util import build_snapshot_export_urls
+from archivebox.misc.db import sqlite_immediate_transaction_mode
 
 
 class CustomUserAdmin(UserAdmin):
@@ -24,6 +26,20 @@ class CustomUserAdmin(UserAdmin):
 
     # Extend fieldsets for change form only (not user creation)
     fieldsets = [*(UserAdmin.fieldsets or ()), ("Data", {"fields": readonly_fields})]
+
+    def delete_view(self, request, object_id, extra_context=None):
+        if request.method != "POST":
+            return super().delete_view(request, object_id, extra_context)
+
+        # DELETE signals read webhook subscriptions before the collector's
+        # first update. A concurrent commit makes a deferred SQLite read
+        # snapshot unwritable, regardless of the busy timeout.
+        with sqlite_immediate_transaction_mode(router.db_for_write(self.model)):
+            return super().delete_view(request, object_id, extra_context)
+
+    def delete_queryset(self, request, queryset):
+        with sqlite_immediate_transaction_mode(router.db_for_write(self.model)):
+            return super().delete_queryset(request, queryset)
 
     def get_queryset(self, request):
         return super().get_queryset(request).annotate(snapshot_count=Count("crawl__snapshot_set", distinct=True))
