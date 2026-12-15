@@ -1,0 +1,14 @@
+archivebox/tests/test_ui_admin_snapshot.py
+  h_923c208e183a7b 2657
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "12f1da6c1c08cf7cc6030f40a56326caafc76e7f",
+  "prompts": {},
+  "humans": {
+    "h_923c208e183a7b": {
+      "author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
