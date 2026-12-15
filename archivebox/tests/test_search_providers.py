@@ -351,6 +351,9 @@ def test_search_matches_recorded_output_path_without_opening_remote_storage(craw
 
 
 def test_sqlite_native_rank_explicit_sort_and_quoted_colons(crawl):
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
     weak = Snapshot.objects.create(id=UUID(int=1), crawl=crawl, url="https://papers.example/a", title="A")
     strong = Snapshot.objects.create(id=UUID(int=2), crawl=crawl, url="https://papers.example/b", title="B")
     unindexed = Snapshot.objects.create(id=UUID(int=3), crawl=crawl, url="https://papers.example/c", title="C")
@@ -363,7 +366,12 @@ def test_sqlite_native_rank_explicit_sort_and_quoted_colons(crawl):
     config = get_config(overrides={"SEARCH_BACKEND_ENGINE": "sqlite"})
     scope = Snapshot.objects.filter(pk__in=[weak.pk, strong.pk, unindexed.pk])
     positive = SnapshotSearch(scope, "domain:papers.example galaxy", config=config)
-    assert list(positive.stream()) == [strong.pk, weak.pk]
+    with CaptureQueriesContext(connection) as queries:
+        assert list(positive.stream()) == [strong.pk, weak.pk]
+    # The final file pass already knows the index hits. Repeating them
+    # alongside the scope would grow every candidate query with the hit set.
+    candidates = [q["sql"] for q in queries if '"core_snapshot"."timestamp"' in q["sql"] and 'ORDER BY "core_snapshot"."id"' in q["sql"]]
+    assert candidates and all(sql.replace("-", "").count(strong.pk.hex) == 1 for sql in candidates), candidates
     assert list(SnapshotSearch(scope, "galaxy", config=config).stream()) == [strong.pk, weak.pk]
     assert list(SnapshotSearch(scope.order_by("title"), "domain:papers.example galaxy", config=config).stream()) == [weak.pk, strong.pk]
     assert list(SnapshotSearch(scope, '"ABC:DEF"', config=config).stream()) == [strong.pk]

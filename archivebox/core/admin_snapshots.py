@@ -1301,15 +1301,16 @@ class SnapshotAdmin(SearchResultsAdminMixin, ConfigEditorMixin, BaseModelAdmin):
                 ar_succeeded_count=ArchiveResult.snapshot_count_expr(status=ArchiveResult.StatusChoices.SUCCEEDED),
             )
         if needs_tags_sort:
-            from django.db.models import OuterRef, Subquery
-            from django.db.models.functions import Coalesce
+            from django.db.models import OuterRef, Subquery, Value
             from archivebox.core.models import SnapshotTag
 
             # A unique snapshot/tag pair contributes exactly once. Count on
             # the membership index without joining and grouping wide snapshots
             # or multiplying links when the sidebar also filters by tag.
-            links = SnapshotTag.objects.filter(snapshot_id=OuterRef("pk")).order_by().values("snapshot_id")
-            qs = qs.annotate(tag_count=Coalesce(Subquery(links.annotate(total=Count("*")).values("total")), 0))
+            # As in ArchiveResult.snapshot_count_subquery, one scalar COUNT
+            # produces zero for an empty index range without a GROUP BY.
+            links = SnapshotTag.objects.filter(snapshot_id=OuterRef("pk")).order_by().values(_group=Value(1))
+            qs = qs.annotate(tag_count=Subquery(links.annotate(total=Count("*")).values("total")))
 
         return qs
 

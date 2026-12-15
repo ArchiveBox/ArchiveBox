@@ -10,7 +10,7 @@ from archivebox.tests.conftest import ADMIN_TEST_HOST
 pytestmark = pytest.mark.django_db
 
 
-@pytest.mark.parametrize("ordering", ["4.-2", "-8.-2", "-5.-2"])
+@pytest.mark.parametrize("ordering", ["4.-2", "-8.-2", "-5.-2", "-7.-2"])
 @pytest.mark.parametrize("filtered", [False, True])
 def test_admin_sort_pages_hydrate_only_displayed_snapshot_ids(admin_client, admin_user, settings, ordering, filtered):
     settings.CONFIG = settings.CONFIG.model_copy(update={"SNAPSHOTS_PER_PAGE": 10})
@@ -48,10 +48,15 @@ def test_admin_sort_pages_hydrate_only_displayed_snapshot_ids(admin_client, admi
             snapshot_tags = list(snapshot.tags.all())
             if ordering == "-5.-2":
                 assert snapshot.tag_count == len(snapshot_tags)
+            if ordering == "-7.-2":
+                assert snapshot.ar_succeeded_count == 0
     assert len(row_queries) == 0
     assert changelist.next_page_url
     page_reads = [query["sql"] for query in queries if 'FROM "core_snapshot"' in query["sql"] and "LIMIT 11 OFFSET 10" in query["sql"]]
     assert len(page_reads) == 1
+    # A correlated count already targets one snapshot. Grouping each probe
+    # by that same ID makes SQLite compare the UUID on every related row.
+    assert "GROUP BY" not in page_reads[0]
     selected_columns = page_reads[0].split(" FROM ")[0]
     assert '"url"' not in selected_columns, "Sorting and skipping rows must not read their payload columns"
     assert '"crawl_id"' not in selected_columns
