@@ -11,6 +11,7 @@ import time
 import uuid
 import socket
 from collections.abc import Iterable
+from copy import deepcopy
 from pathlib import Path
 from archivebox.uuid_compat import CompactUUIDField, uuid7
 from datetime import timedelta, datetime
@@ -932,7 +933,8 @@ class ProcessEnv(DeferredAttribute):
             fields["_env_config"] = cast("ConfigSet", process.config_set).get_config()
             fields["_env_config_id"] = process.config_set_id
             if not fields.get("_env_replaced"):
-                values = fields["env"] = fields["_env_config"] | values
+                # Nested edits must not change the comparison used by pre_save.
+                values = fields["env"] = deepcopy(fields["_env_config"]) | values
         return values
 
 
@@ -965,15 +967,28 @@ class ProcessEnvContains(IContains):
         if connection.vendor == "postgresql":
             entries = "jsonb_each_text(c.config)"
             inherited = "NOT (c.config ? m.key OR c.removed_keys ? m.key)"
+            # Keep the recursive CTE out of a correlated PostgreSQL subplan.
+            predicate = f"{alias}.id IN"
+            visible = """
+                SELECT p.id FROM machine_process p JOIN matches m ON p.config_set_id = m.id
+                WHERE NOT (p.env ? m.key)
+            """
         else:
             entries = "json_each(c.config)"
             inherited = """
                 NOT EXISTS (SELECT 1 FROM json_each(c.config) WHERE key = m.key)
                 AND NOT EXISTS (SELECT 1 FROM json_each(c.removed_keys) WHERE value = m.key)
             """
+            # SQLite indexes the materialized matches by id. Check inline
+            # overrides only for matching keys, without another Process scan.
+            predicate = "EXISTS"
+            visible = f"""
+                SELECT 1 FROM matches m WHERE m.id = {alias}.config_set_id
+                AND NOT EXISTS (SELECT 1 FROM json_each({alias}.env) WHERE key = m.key)
+            """
         sql = rf"""
-            ({inline} OR {alias}.config_set_id IN (
-                WITH RECURSIVE matches(id, key) AS (
+            ({inline} OR {predicate} (
+                WITH RECURSIVE matches(id, key) AS MATERIALIZED (
                     SELECT c.id, entry.key FROM machine_configset c, {entries} entry
                     WHERE UPPER(entry.key) LIKE UPPER(%s) ESCAPE '\'
                         OR UPPER(CAST(entry.value AS text)) LIKE UPPER(%s) ESCAPE '\'
@@ -981,7 +996,7 @@ class ProcessEnvContains(IContains):
                     SELECT c.id, m.key FROM machine_configset c
                     JOIN matches m ON c.parent_id = m.id WHERE {inherited}
                 )
-                SELECT id FROM matches
+                {visible}
             ))
         """
         term = "%" + connection.ops.prep_for_like_query(str(self.rhs)) + "%"

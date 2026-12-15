@@ -195,21 +195,26 @@ def test_process_env_admin_search_and_replay(admin_client, snapshot):
 
 
 def test_process_env_changes_do_not_change_other_hooks():
-    shared = ConfigSet.objects.create(created_from_label="env vars", config={"USER_AGENT": "SharedAgent"})
+    shared = ConfigSet.objects.create(created_from_label="env vars", config={"USER_AGENT": "SharedAgent", "HEADERS": {"Accept": "*/*"}})
     hook = Process.objects.create(machine=shared.machine, config_set=shared, env={"TIMEOUT": "20"})
     other = Process.objects.create(machine=shared.machine, config_set=shared)
     saved = Process.objects.get(pk=hook.pk)
     saved.env.update({"TIMEOUT": "40"})
     saved.save(update_fields=["env"])
     assert Process.objects.values_list("env", flat=True).get(pk=hook.pk) == {"TIMEOUT": "40"}
+    saved.env["HEADERS"]["Accept"] = "text/html"
+    saved.save(update_fields=["env"])
+    assert Process.objects.get(pk=hook.pk).env["HEADERS"] == {"Accept": "text/html"}
+    del saved.env["HEADERS"]
     del saved.env["USER_AGENT"]
     saved.save(update_fields=["env"])
     assert Process.objects.get(pk=hook.pk).env == {"TIMEOUT": "40"}
-    assert Process.objects.get(pk=other.pk).env == {"USER_AGENT": "SharedAgent"}
+    assert Process.objects.get(pk=other.pk).env == {"USER_AGENT": "SharedAgent", "HEADERS": {"Accept": "*/*"}}
 
 
 @pytest.mark.django_db(transaction=True)
-def test_update_migrate_only_converts_existing_process_env(initialized_archive):
+@pytest.mark.parametrize("mode", ["--migrate-only", "--rescan"])
+def test_update_migrate_only_converts_existing_process_env(initialized_archive, mode):
     from archivebox.tests.conftest import cli_env, run_archivebox_cmd
     from archivebox.tests.test_orm_helpers import use_archivebox_db
 
@@ -229,7 +234,7 @@ def test_update_migrate_only_converts_existing_process_env(initialized_archive):
         }
 
     run_archivebox_cmd(
-        ["update", "--migrate-only", "--filter-type", "domain", "archivebox.io"],
+        ["update", mode, "--filter-type", "domain", "archivebox.io"],
         cwd=initialized_archive,
         env=env,
         check=True,
@@ -237,7 +242,7 @@ def test_update_migrate_only_converts_existing_process_env(initialized_archive):
     with use_archivebox_db(initialized_archive):
         assert Process.objects.filter(pk__in=old, config_set__isnull=True).count() == len(old)
     for expected in (4, 0):
-        result = run_archivebox_cmd(["update", "--migrate-only"], cwd=initialized_archive, env=env, check=True)
+        result = run_archivebox_cmd(["update", mode], cwd=initialized_archive, env=env, check=True)
         assert isinstance(result.stdout, str)
         assert f"Migrated {expected} process environments." in result.stdout
         with use_archivebox_db(initialized_archive):
@@ -292,6 +297,7 @@ def test_process_search_inherits_config_and_excludes_removed_values(admin_client
     removed = ConfigSet.from_config({"TIMEOUT": "60"}, created_from_label="env vars", parent=child)
     replaced = ConfigSet.objects.create(parent=child, created_from_label="env vars", config={"USER_AGENT": "NewAgent"})
     expected = Process.objects.create(machine=parent.machine, config_set=child, env={"TITLE_TIMEOUT": "20"})
+    Process.objects.create(machine=parent.machine, config_set=child, env={"USER_AGENT": "InlineAgent"})
     for config_set in (removed, replaced):
         Process.objects.create(machine=parent.machine, config_set=config_set)
     response = admin_client.get(reverse("admin:machine_process_changelist"), {"q": "AncestorAgent"}, HTTP_HOST=ADMIN_TEST_HOST)
@@ -307,7 +313,11 @@ def test_configset_upgrade_checks_new_foreign_keys_without_scanning_existing_tab
     from archivebox.tests.test_orm_helpers import use_archivebox_db
 
     with use_archivebox_db(initialized_archive):
+        assert not ConfigSet.objects.exists()
         MigrationExecutor(connection).migrate([("machine", "0023_repair_binary_field_indexes")])
+        assert "machine_configset" not in connection.introspection.table_names()
+        with connection.cursor() as cursor:
+            assert "config_set_id" not in {row[1] for row in cursor.execute("PRAGMA table_info(machine_process)")}
         with CaptureQueriesContext(connection) as queries:
             MigrationExecutor(connection).migrate([("machine", "0024_configset")])
         checks = [q["sql"] for q in queries if "PRAGMA foreign_key_check" in q["sql"]]
@@ -319,6 +329,22 @@ def test_configset_upgrade_checks_new_foreign_keys_without_scanning_existing_tab
                 row[2:5] == ("machine_configset", "config_set_id", "id")
                 for row in cursor.execute("PRAGMA foreign_key_list(machine_process)")
             )
+
+
+@pytest.mark.django_db(transaction=True)
+def test_configset_rollback_refuses_to_drop_saved_history(initialized_archive):
+    from django.db import connection
+    from django.db.migrations.exceptions import IrreversibleError
+    from django.db.migrations.executor import MigrationExecutor
+    from archivebox.tests.test_orm_helpers import use_archivebox_db
+
+    with use_archivebox_db(initialized_archive):
+        saved = ConfigSet.objects.create(created_from_label="Process.env", config={"TITLE_TIMEOUT": "42"})
+        hook = Process.objects.create(machine=saved.machine, config_set=saved, env={"TIMEOUT": "60"})
+        with pytest.raises(IrreversibleError, match="restore the pre-upgrade database backup"):
+            MigrationExecutor(connection).migrate([("machine", "0023_repair_binary_field_indexes")])
+        assert ("machine", "0024_configset") in MigrationExecutor(connection).loader.applied_migrations
+        assert Process.objects.get(pk=hook.pk).env == {"TITLE_TIMEOUT": "42", "TIMEOUT": "60"}
 
 
 def test_paused_crawl_does_not_record_unused_config(crawl):

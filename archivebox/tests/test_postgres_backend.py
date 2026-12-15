@@ -453,5 +453,9 @@ from archivebox.machine.models import Process
 hooks = list(Process.objects.filter(process_type="hook", env__icontains="TITLE_ENABLED"))
 assert len(hooks) == 4
 assert all(process.env["TITLE_ENABLED"] == "True" for process in hooks)
+hooks[0].env["TITLE_ENABLED"] = "False"
+hooks[0].save(update_fields=["env"])
+assert Process.objects.filter(process_type="hook", env__icontains="True").count() == 3
+assert Process.objects.get(process_type="hook", env__icontains="False").pk == hooks[0].pk
 """
     run_archivebox_cmd(["manage", "shell", "-c", verify], cwd=tmp_path, env=env, check=True)
