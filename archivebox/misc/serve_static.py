@@ -34,8 +34,9 @@ from markdown import markdown
 
 from archivebox.config.common import get_config
 from archivebox.core.context_processors import get_static_cache_key
-from archivebox.core.replay_timing import measure_replay_io, measure_replay_phase
+from archivebox.core.replay_timing import REPLAY_PREHEADER_CANCELLED, measure_replay_io, measure_replay_phase
 from archivebox.misc.logging_util import printable_filesize
+from archivebox.misc.replay_open import REPLAY_OPEN_FILES, ReplayOpenCancelled, is_fuse_path
 from abx_plugins.plugins.base.html import Resources
 from abx_plugins.plugins.base.django import RangedFileReader, _is_asgi_request, _stream_ranged_file_async
 from archivebox.plugins.discovery import (
@@ -199,6 +200,14 @@ def _casefold_archive_path(root: Path, rel_path: str) -> tuple[Path, str]:
     return path, path.relative_to(root).as_posix()
 
 
+def _use_replay_open_process(request, operation, fullpath):
+    if operation is None or not getattr(request, "archivebox_replay_preheader_deadline", False):
+        return False
+    if request.scope[REPLAY_PREHEADER_CANCELLED]():
+        raise ReplayOpenCancelled
+    return is_fuse_path(fullpath)
+
+
 @contextmanager
 def _open_archive_path(
     document_root: str | Path,
@@ -217,16 +226,23 @@ def _open_archive_path(
     with ExitStack() as handles:
         with measure_replay_phase(request if measure_output_lookup else None, "output_lookup"):
             if hasattr(os, "O_PATH"):
+                flags = os.O_PATH | os.O_CLOEXEC
                 try:
-                    with measure_replay_io(request, "output_path_open"):
-                        fd = os.open(fullpath, os.O_PATH | os.O_CLOEXEC)
+                    with measure_replay_io(request, "output_path_open") as operation:
+                        if _use_replay_open_process(request, operation, fullpath):
+                            fd = request.scope[REPLAY_OPEN_FILES](fullpath, flags, operation)
+                        else:
+                            fd = os.open(fullpath, flags)
                 except (FileNotFoundError, NotADirectoryError):
                     if case_sensitive:
                         raise
                     with measure_replay_io(request, "casefold_lookup"):
                         fullpath, rel_path = _casefold_archive_path(root, rel_path)
-                    with measure_replay_io(request, "output_path_open"):
-                        fd = os.open(fullpath, os.O_PATH | os.O_CLOEXEC)
+                    with measure_replay_io(request, "output_path_open") as operation:
+                        if _use_replay_open_process(request, operation, fullpath):
+                            fd = request.scope[REPLAY_OPEN_FILES](fullpath, flags, operation)
+                        else:
+                            fd = os.open(fullpath, flags)
                 handles.callback(os.close, fd)
                 pinned = Path(f"/proc/self/fd/{fd}")
                 with measure_replay_io(request, "validate_output_target"):

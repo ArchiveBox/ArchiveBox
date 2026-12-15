@@ -1,0 +1,227 @@
+"""Pin an archive file in the process that owns its cancellable FUSE lookup."""
+
+import array
+import ctypes
+import errno
+import os
+import re
+import signal
+import socket
+import struct
+import subprocess
+import sys
+import threading
+from concurrent.futures import Future
+from pathlib import Path
+from queue import SimpleQueue
+
+_PR_SET_PDEATHSIG = 1
+_WORKER_SCRIPT = Path(__file__).absolute()
+REPLAY_OPEN_FILES = "archivebox.replay_open_files"
+REPLAY_SELECT_OUTPUT_ROOT = "archivebox.replay_select_output_root"
+
+
+class ReplayOpenCancelled(Exception):
+    pass
+
+
+def is_fuse_path(path):
+    # Resolving a path to classify it could block on the lookup itself.
+    filesystem = b""
+    depth = -1
+    path_bytes = os.fsencode(path)
+    if sys.platform != "linux":
+        return False
+    with open("/proc/self/mountinfo", "rb") as mounts:
+        for line in mounts:
+            fields, sep, details = line.partition(b" - ")
+            if not sep:
+                continue
+            mount = re.sub(rb"\\([0-7]{3})", lambda match: bytes((int(match[1], 8),)), fields.split()[4]).rstrip(b"/")
+            if len(mount) >= depth and (path_bytes == mount or path_bytes.startswith(mount + b"/")):
+                filesystem = details.split()[0]
+                depth = len(mount)
+    return filesystem in {b"fuse", b"fuseblk"} or filesystem.startswith(b"fuse.")
+
+
+def select_output_root(paths):
+    if len(paths) == 1:
+        return paths[0]
+    for path in paths[:-1]:
+        if path.exists():
+            return path
+    legacy = paths[-1]
+    if legacy.is_symlink():
+        return legacy.resolve()
+    return legacy if legacy.exists() else paths[0]
+
+
+class ReplayOpenWorkers:
+    def __init__(self, web_workers=1):
+        self._idle = []
+        self._lock = threading.Lock()
+        # Bound retained memory across the configured web processes without
+        # limiting how many requests may perform a lookup.
+        self._idle_limit = max(1, (os.process_cpu_count() or 1) // web_workers)
+        self._launch_requests = SimpleQueue()
+        self._launcher = None
+        self._closed = False
+
+    def _start(self, ready):
+        try:
+            receiver, sender = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+            try:
+                with sender:
+                    process = subprocess.Popen(
+                        [sys.executable, "-I", "-S", "-B", str(_WORKER_SCRIPT), str(sender.fileno()), str(os.getpid())],
+                        pass_fds=(sender.fileno(),),
+                        stdin=subprocess.DEVNULL,
+                        stdout=subprocess.DEVNULL,
+                    )
+            except BaseException:
+                receiver.close()
+                raise
+        except BaseException as exc:
+            ready.set_exception(exc)
+        else:
+            ready.set_result((receiver, process))
+
+    def _launch(self):
+        while (request := self._launch_requests.get()) is not None:
+            self._start(request)
+
+    def close(self):
+        with self._lock:
+            self._closed = True
+            idle, self._idle = self._idle, []
+            launcher = self._launcher
+            if launcher is not None:
+                self._launch_requests.put(None)
+        if launcher is not None:
+            launcher.join()
+        for receiver, process in idle:
+            self._release(receiver, process, reusable=False)
+
+    def _acquire(self):
+        with self._lock:
+            if self._closed:
+                raise RuntimeError("Replay file lookup pool is closed")
+            if self._idle:
+                return self._idle.pop()
+            if self._launcher is None:
+                # Linux binds parent-death to the creator thread, so a
+                # reusable worker must outlive Django's request thread.
+                # Don't make a synchronous view wait on its own ASGI loop.
+                launcher = threading.Thread(target=self._launch, name="archivebox-replay-open", daemon=True)
+                launcher.start()
+                self._launcher = launcher
+            ready = Future()
+            self._launch_requests.put(ready)
+        return ready.result()
+
+    def _release(self, receiver, process, reusable):
+        if reusable:
+            with self._lock:
+                if not self._closed and len(self._idle) < self._idle_limit:
+                    self._idle.append((receiver, process))
+                    return
+        receiver.close()
+        if not reusable:
+            process.kill()
+        process.wait()
+
+    def open(self, path, flags, operation):
+        return self._exchange(b"F" + struct.pack("!I", flags) + os.fsencode(path), path, operation)
+
+    def select_root(self, paths, operation):
+        return self._exchange(b"R" + b"\0".join(map(os.fsencode, paths)), paths[0], operation)
+
+    def _exchange(self, request, path, operation):
+        receiver, process = self._acquire()
+        descriptors = array.array("i")
+        reusable = False
+        try:
+            operation.attach_process(process)
+            if operation.cancelled:
+                raise ReplayOpenCancelled
+            switching_root = request[:1] == b"R"
+            receiver.send(request)
+            payload, control, message_flags, _ = receiver.recvmsg(
+                65540 if switching_root else 4, socket.CMSG_SPACE(descriptors.itemsize), socket.MSG_CMSG_CLOEXEC,
+            )
+            for level, kind, data in control:
+                if (level, kind) == (socket.SOL_SOCKET, socket.SCM_RIGHTS):
+                    descriptors.frombytes(data[: len(data) - len(data) % descriptors.itemsize])
+            if not operation.detach_process(process):
+                raise ReplayOpenCancelled
+            if len(payload) < 4 or message_flags & (socket.MSG_CTRUNC | socket.MSG_TRUNC):
+                raise OSError(errno.EIO, "Archive file lookup process did not complete", path)
+            result, = struct.unpack_from("!I", payload)
+            if result and len(payload) == 4 and not descriptors:
+                reusable = True
+                raise OSError(result, os.strerror(result), path)
+            if switching_root:
+                if result or len(payload) == 4 or descriptors or b"\0" in payload[4:]:
+                    raise OSError(errno.EIO, "Invalid archive root response", path)
+                root = Path(os.fsdecode(payload[4:]))
+                if not root.is_absolute():
+                    raise OSError(errno.EIO, "Archive root must be absolute", path)
+                reusable = True
+                return root
+            if result or len(payload) != 4 or len(descriptors) != 1:
+                raise OSError(errno.EIO, "Invalid archive file lookup response", path)
+            reusable = True
+            return descriptors.pop()
+        except OSError as exc:
+            if operation.cancelled:
+                raise ReplayOpenCancelled from exc
+            raise
+        finally:
+            operation.detach_process(process)
+            for fd in descriptors:
+                os.close(fd)
+            self._release(receiver, process, reusable)
+
+
+def _serve_lookup_channel(channel_fd, parent_pid):
+    # EOF cannot interrupt a child blocked in open(2) if its web worker dies.
+    libc = ctypes.CDLL(None, use_errno=True)
+    if libc.prctl(_PR_SET_PDEATHSIG, ctypes.c_ulong(signal.SIGKILL), ctypes.c_ulong(0), ctypes.c_ulong(0), ctypes.c_ulong(0)):
+        raise OSError(ctypes.get_errno(), "Could not bind lookup worker to its launcher")
+    if os.getppid() != parent_pid:
+        raise SystemExit(1)
+    with socket.socket(fileno=channel_fd) as channel:
+        while True:
+            request, _, flags, _ = channel.recvmsg(65541)
+            if not request:
+                return
+            if flags & socket.MSG_TRUNC:
+                channel.send(struct.pack("!I", errno.ENAMETOOLONG))
+                continue
+            if request[:1] == b"R":
+                paths = tuple(Path(os.fsdecode(part)) for part in request[1:].split(b"\0"))
+                try:
+                    root = select_output_root(paths)
+                except OSError as exc:
+                    channel.send(struct.pack("!I", exc.errno or errno.EIO))
+                else:
+                    channel.send(bytes(4) + os.fsencode(root))
+                continue
+            if request[:1] != b"F":
+                channel.send(struct.pack("!I", errno.EINVAL))
+                continue
+            mode, = struct.unpack_from("!I", request, 1)
+            try:
+                fd = os.open(request[5:], mode)
+            except OSError as exc:
+                channel.send(struct.pack("!I", exc.errno or errno.EIO))
+            else:
+                try:
+                    rights = array.array("i", [fd])
+                    channel.sendmsg([bytes(4)], [(socket.SOL_SOCKET, socket.SCM_RIGHTS, rights)])
+                finally:
+                    os.close(fd)
+
+
+if __name__ == "__main__":
+    _serve_lookup_channel(int(sys.argv[1]), int(sys.argv[2]))

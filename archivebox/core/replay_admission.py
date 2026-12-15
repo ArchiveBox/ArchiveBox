@@ -15,6 +15,7 @@ from asgiref.sync import sync_to_async
 
 from archivebox.core.health import is_liveness_request
 from archivebox.core.replay_timing import (
+    REPLAY_PREHEADER_CANCELLED,
     REPLAY_PREHEADER_OPERATION,
     REPLAY_PREHEADER_TIMEOUT_AT,
     active_replay_http_span,
@@ -23,6 +24,7 @@ from archivebox.core.replay_timing import (
     replay_io_sample,
     replay_io_syscall,
 )
+from archivebox.misc.replay_open import REPLAY_OPEN_FILES, REPLAY_SELECT_OUTPUT_ROOT, ReplayOpenWorkers
 from archivebox.workers.request_activity import REPLAY_PREHEADER_DEADLINE
 
 
@@ -196,6 +198,8 @@ class ReplayAdmission:
     def __init__(self, application, max_active=None):
         from archivebox.core.staticfiles import StaticAssetCache
 
+        workers = max(1, int(os.environ.get("WEB_CONCURRENCY", "1")))
+        self._replay_open_workers = ReplayOpenWorkers(workers)
         self.application = StaticAssetCache(application)
         self.active = 0
         self.active_static = 0
@@ -212,7 +216,6 @@ class ReplayAdmission:
         if max_active is None:
             from archivebox.workers.resource_admission import resource_admission
 
-            workers = max(1, int(os.environ.get("WEB_CONCURRENCY", "1")))
             max_active = resource_admission.http_limit(workers, self.active)
             self.resource_sample = resource_admission.http_sample
             logging.getLogger("uvicorn.error").info("HTTP request limit: total=%s workers=%d", max_active, workers)
@@ -445,14 +448,17 @@ class ReplayAdmission:
         timer = storage_timer = None
         timeout_response = timeout_span = None
         timeout_at = None
-        headers_started = finished = False
+        headers_started = finished = client_disconnected = False
         current_operation = [None]
 
         def operation_site(operation, *, include_parent_groups=False):
             output_path = operation.phase in ("output_path_open", "output_root_lookup")
             callsite, groups = replay_io_sample(operation.thread_id, include_parent_groups=output_path and include_parent_groups)
-            syscall = replay_io_syscall(operation.native_thread_id)
-            kernel_wait = replay_io_kernel_wait(operation.native_thread_id)
+            process_id = operation.process_id
+            syscall = replay_io_syscall(operation.native_thread_id, process_id=process_id)
+            kernel_wait = replay_io_kernel_wait(operation.native_thread_id, process_id=process_id)
+            if process_id is not None:
+                callsite += f" lookup_pid={process_id}"
             if groups:
                 callsite += f" parents={','.join(groups)}"
             if syscall is not None:
@@ -491,12 +497,10 @@ class ReplayAdmission:
 
         def expire():
             nonlocal timeout_response, timeout_at
-            # Django may still be inside a synchronous filesystem call. Send
-            # the timeout without cancelling or releasing the admission slot.
-            # The filesystem call can outlast the timeout by a wide margin.
-            # Capture its phase while the request is still waiting on it.
-            operation = current_operation[0]
+            # Stop only the process that owns this lookup. Django keeps its
+            # admission slot until the process is reaped and the view unwinds.
             timeout_at = time.perf_counter()
+            operation = current_operation[0]
             if operation is not None:
                 # The prior slow-call log may have been rate limited. Keep the
                 # eventual return matchable even after the client has gone.
@@ -504,6 +508,8 @@ class ReplayAdmission:
             callsite = operation_site(operation) if operation is not None else None
             if current_operation[0] is not operation:
                 callsite = "operation-finished"
+            elif operation is not None:
+                operation.cancel()
             buffered.discard()
             timeout_response = loop.create_task(send_timeout(operation, timeout_at, callsite))
             record_replay_preheader_timeout(timeout_span, operation, timeout_at, loop.time() - admitted_at)
@@ -543,11 +549,23 @@ class ReplayAdmission:
 
         def arm(span):
             nonlocal timer, storage_timer, timeout_span
-            if not headers_started and not finished and timer is None:
+            if not headers_started and not finished and not client_disconnected and timer is None:
                 timeout_span = span
                 timer = loop.call_at(deadline, expire)
                 if logging.getLogger("uvicorn.error").isEnabledFor(logging.INFO):
                     storage_timer = loop.call_later(_SLOW_STORAGE_WAIT_SECONDS, report_storage_wait)
+
+        async def receive_for_replay():
+            nonlocal client_disconnected
+            message = await receive()
+            if message["type"] == "http.disconnect" and not headers_started and timeout_at is None:
+                client_disconnected = True
+                # Django waits for its synchronous view when its disconnect
+                # listener cancels it. Stop the owned lookup before forwarding.
+                operation = current_operation[0]
+                if operation is not None:
+                    operation.cancel()
+            return message
 
         async def send_before_timeout(message):
             nonlocal headers_started
@@ -568,9 +586,12 @@ class ReplayAdmission:
                     # The resolved replay is inside the HTTP span, unlike admission.
                     REPLAY_PREHEADER_DEADLINE: lambda: loop.call_soon_threadsafe(arm, active_replay_http_span()),
                     REPLAY_PREHEADER_TIMEOUT_AT: lambda: timeout_at,
+                    REPLAY_PREHEADER_CANCELLED: lambda: timeout_at is not None or client_disconnected,
                     REPLAY_PREHEADER_OPERATION: current_operation,
+                    REPLAY_OPEN_FILES: self._replay_open_workers.open,
+                    REPLAY_SELECT_OUTPUT_ROOT: self._replay_open_workers.select_root,
                 },
-                receive,
+                receive_for_replay,
                 buffered.wrap(send_before_timeout),
             )
         finally:

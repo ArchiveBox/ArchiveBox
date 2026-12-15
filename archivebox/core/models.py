@@ -3967,17 +3967,9 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
     @property
     def output_dir(self) -> Path:
         """The filesystem path to the snapshot's output directory."""
-        paths = self.storage_path_candidates()
-        # A migrated snapshot already has its definitive path. Avoid FUSE probes.
-        if len(paths) == 1:
-            return paths[0]
-        for path in paths[:-1]:
-            if path.exists():
-                return path
-        legacy = paths[-1]
-        if legacy.is_symlink():
-            return legacy.resolve()
-        return legacy if legacy.exists() else paths[0]
+        from archivebox.misc.replay_open import select_output_root
+
+        return select_output_root(self.storage_path_candidates())
 
     def ensure_crawl_symlink(self, *, crawl_dir: Path | None = None, snapshot_dir: Path | None = None) -> None:
         """Ensure snapshot is symlinked under its crawl output directory."""

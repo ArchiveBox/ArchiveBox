@@ -1026,8 +1026,18 @@ def _plugin_full_preview_response(
     # Apply the same boundary here so a rendered preview cannot bypass the
     # containment check that protects raw and ranged file responses.
     with measure_replay_phase(request, "output_lookup"):
-        with measure_replay_io(request, "output_root_lookup"):
-            document_root = snapshot.output_dir
+        with measure_replay_io(request, "output_root_lookup") as operation:
+            from archivebox.core.replay_timing import REPLAY_PREHEADER_CANCELLED
+            from archivebox.misc.replay_open import REPLAY_SELECT_OUTPUT_ROOT, ReplayOpenCancelled, is_fuse_path
+
+            candidates = snapshot.storage_path_candidates()
+            select_root = getattr(request, "scope", {}).get(REPLAY_SELECT_OUTPUT_ROOT) if operation is not None else None
+            if select_root is not None and len(candidates) > 1 and any(is_fuse_path(path) for path in candidates):
+                if request.scope[REPLAY_PREHEADER_CANCELLED]():
+                    raise ReplayOpenCancelled
+                document_root = select_root(candidates, operation)
+            else:
+                document_root = snapshot.output_dir
         _resolve_archive_path(document_root, rel_path, request=request)
 
     raw_query = request.GET.copy()
@@ -1442,12 +1452,17 @@ def _build_snapshot_replay_response(request: HttpRequest, snapshot: Snapshot, pa
 
 
 def _serve_snapshot_replay(request: HttpRequest, snapshot: Snapshot, path: str = ""):
+    from archivebox.misc.replay_open import ReplayOpenCancelled
     from archivebox.workers.request_activity import mark_request_family
 
     mark_request_family(request, "snapshot_replay")
+    request.archivebox_replay_preheader_deadline = True
     mark_replay_phase(request, "replay_entry")
     started, cpu_started = time.perf_counter(), time.thread_time()
-    response = _build_snapshot_replay_response(request, snapshot, path)
+    try:
+        response = _build_snapshot_replay_response(request, snapshot, path)
+    except ReplayOpenCancelled:
+        return HttpResponse(status=504, headers={"Cache-Control": "no-store"})
     mark_replay_phase(request, "replay_built")
     # Response construction only, not body streaming or time queued before the
     # view. Thread CPU excludes other capture workers; wall time includes waits.

@@ -1320,8 +1320,8 @@ def test_replay_callsite_distinguishes_live_legacy_snapshot_root_probes(snapshot
     from pathlib import Path
     from threading import get_ident
 
-    from archivebox.core.models import Snapshot
     from archivebox.core.replay_timing import replay_io_callsite
+    from archivebox.misc.replay_open import select_output_root
 
     snapshot.fs_version = "0.9.0"
     *_, legacy = snapshot.storage_path_candidates()
@@ -1334,7 +1334,7 @@ def test_replay_callsite_distinguishes_live_legacy_snapshot_root_probes(snapshot
     observed = []
 
     def observe(frame, event, _arg):
-        if event == "call" and frame.f_code in methods and frame.f_back.f_code is Snapshot.output_dir.fget.__code__:
+        if event == "call" and frame.f_code in methods and frame.f_back.f_code is select_output_root.__code__:
             observed.append((methods[frame.f_code], frame.f_back.f_lineno, replay_io_callsite(get_ident())))
 
     profile = sys.getprofile()
@@ -1497,8 +1497,8 @@ def test_replay_slow_sample_groups_real_lexical_paths_without_logging_them(snaps
 
     from django.test import override_settings
 
-    from archivebox.core.models import Snapshot
     from archivebox.core.replay_timing import replay_io_sample
+    from archivebox.misc.replay_open import select_output_root
     from archivebox.misc.serve_static import _open_archive_path
 
     snapshot.fs_version = "0.9.0"
@@ -1512,7 +1512,7 @@ def test_replay_slow_sample_groups_real_lexical_paths_without_logging_them(snaps
     samples = []
 
     def collect(frame, event, _arg):
-        if event == "call" and frame.f_code is candidate and frame.f_back.f_code is Snapshot.output_dir.fget.__code__:
+        if event == "call" and frame.f_code is candidate and frame.f_back.f_code is select_output_root.__code__:
             samples.append(replay_io_sample(get_ident(), include_parent_groups=True))
         elif event == "return" and frame.f_code is _open_archive_path.__wrapped__.__code__ and _arg is not None:
             samples.append(replay_io_sample(get_ident(), include_parent_groups=True))
