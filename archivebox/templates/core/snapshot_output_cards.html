@@ -44,7 +44,15 @@
                                     {# Fall back to generic iframe for filesystem-discovered files #}
                                     <div class="card-img-top thumbnail-wrapper">
                                         <a class="thumbnail-click-overlay" href="{{preview_url}}"{% if not STATIC_EXPORT %}{% if "preview=" in preview_url or "files=" in preview_url %} rel="nofollow"{% endif %}{% endif %} target="preview" title="./{{display_path}}" aria-label="Preview {{result.name|plugin_name}}"></a>
+                                        {% comment %}HTML without its own plugin card still needs the same
+                                           passive thumbnail as DOM and wget. Otherwise the hidden frame
+                                           boots a second copy of the saved app behind the preview link.
+                                           Only the live server can remove script preloads from the HTML.{% endcomment %}
+                                        {% if display_path|lower|slice:"-5:" == ".html" or display_path|lower|slice:"-4:" == ".htm" %}
+                                        <iframe title="{{result.name|plugin_name}} preview" class="card-img-top" src="{{display_url}}{% if not STATIC_EXPORT %}?preview=thumbnail{% endif %}" sandbox="allow-same-origin" scrolling="no" loading="lazy" fetchpriority="low"></iframe>
+                                        {% else %}
                                         <iframe title="{{result.name|plugin_name}} preview" class="card-img-top" src="{{display_url}}?autoplay=0" allow="autoplay 'none'; fullscreen 'none'; navigation-override 'none'; " sandbox="allow-same-origin allow-top-navigation-by-user-activation allow-scripts allow-forms" scrolling="no" loading="lazy" fetchpriority="low"></iframe>
+                                        {% endif %}
                                     </div>
                                 {% endif %}
                         </div>

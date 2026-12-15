@@ -118,6 +118,8 @@ class ResourceAdmission:
         self._scoped_cpu_waiting = False
         self._cpu_quota_throttling = False
         self.http_sample: dict | None = None
+        self._http_pressure_since: float | None = None
+        self._last_http_sample: float | None = None
         self._http_cpu: dict[str, tuple[float, float]] = {}
         self.observed_snapshot_cost: int | None = None
         self._concurrency = 1
@@ -157,6 +159,35 @@ class ResourceAdmission:
         if previous is None or now - previous[1] < 0.25 or used < previous[0] or capacity <= 0:
             return None
         return 100 * (used - previous[0]) / (now - previous[1]) / capacity
+
+    def sustained_http_limit(self, limit: int | None, *, slow: int, now: float) -> int | None:
+        # A capture can saturate the shared quota even when HTTP is healthy.
+        # Require a backlog of slow responses for a full PSI window. A single
+        # stuck replay or a burst of newly arrived requests cannot trip this.
+        previous, self._last_http_sample = self._last_http_sample, now
+        if limit is None or slow < max(2, min(32, limit // 2)):
+            self._http_pressure_since = None
+            return None
+        if self._http_pressure_since is None or previous is None or now - previous > 2 * RESOURCE_RECHECK_SECONDS:
+            self._http_pressure_since = now
+        return limit if now - self._http_pressure_since >= 10 else None
+
+    def http_request_limit(self, workers: int, active: int) -> int | None:
+        from archivebox.workers.request_activity import slow_pending_requests
+
+        budget = self.http_limit(workers, active)
+        assert self.http_sample is not None
+        now = self.http_sample["sampled_at"]
+        limit = self.sustained_http_limit(budget, slow=slow_pending_requests(now), now=now)
+        if self.http_sample["memory_headroom_bytes"] <= 0:
+            from archivebox.config.django import CONFIG
+
+            # The automatic 10% margin follows the same sustained-load rule.
+            # Keep the operator's hard RAM floor: crossing it kills hook trees.
+            if not self.memory_headroom(minimum_free=int(getattr(CONFIG, "MEMORY_MIN_FREE", 0)), include_swap=False, respect_high=True):
+                limit = budget
+        self.http_sample["limit"] = limit
+        return limit
 
     def http_limit(self, workers: int, active: int) -> int | None:
         workers = max(1, workers)

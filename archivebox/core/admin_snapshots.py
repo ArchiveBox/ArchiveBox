@@ -8,8 +8,9 @@ from urllib.parse import urlsplit
 
 from django.contrib import admin, messages
 from django.core.exceptions import EmptyResultSet, PermissionDenied, ValidationError
+from django.core.paginator import InvalidPage
 from django.urls import path, reverse
-from django.shortcuts import get_object_or_404, redirect
+from django.shortcuts import get_object_or_404, redirect, render
 from django.http import JsonResponse, HttpResponseBadRequest, HttpResponseNotAllowed, Http404
 from django.utils import timezone
 from django.utils.formats import date_format
@@ -28,7 +29,7 @@ from django.contrib.admin.options import ActionLocation
 
 from archivebox.config.common import get_config
 from archivebox.misc.util import htmldecode, urldecode
-from archivebox.misc.paginators import AcceleratedPaginator, snapshot_page
+from archivebox.misc.paginators import AcceleratedPaginator, field_has_index, indexed_order_field, snapshot_page
 from archivebox.misc.logging_util import printable_filesize
 from archivebox.misc.serve_static import serve_static_with_byterange_support
 from archivebox.search.admin import SearchResultsAdminMixin, SearchResultsChangeList, cached_search_rank_page
@@ -43,6 +44,7 @@ from archivebox.core.routes_util import (
     build_snapshot_zip_url,
     get_snapshot_output_anchor,
 )
+from archivebox.core.exports import SIDEBAR_LABEL_PARAMS
 from archivebox.core.tag_util import get_or_create_tag
 from archivebox.core.templatetags.core_tags import snapshot_thumbnail, snapshot_url_text
 from archivebox.plugins.hooks import discover_hooks
@@ -249,7 +251,7 @@ class SnapshotChangeList(SearchResultsChangeList):
         lookup_params.pop("sidebar_sort", None)
         lookup_params.pop("site_scope", None)
         lookup_params.pop("domain_search", None)
-        for scope in SNAPSHOT_PROVENANCE_SCOPES:
+        for scope in (*SNAPSHOT_PROVENANCE_SCOPES, *SIDEBAR_LABEL_PARAMS):
             lookup_params.pop(scope, None)
         return lookup_params
 
@@ -302,38 +304,117 @@ class SnapshotChangeList(SearchResultsChangeList):
             }
 
     @staticmethod
-    def _indexed_scope_page(queryset, root, offset, limit, count):
+    def _indexed_lookup(leaf):
+        # A comparison over a declared index is cheap to count. A nested ORM
+        # queryset can repeat an arbitrary search even for a primary key lookup.
+        return (
+            isinstance(leaf, Lookup)
+            and isinstance(leaf.lhs, Col)
+            and leaf.lhs.target.model is Snapshot
+            and field_has_index(leaf.lhs.target)
+            and leaf.lookup_name in {"exact", "in", "range", "lt", "lte", "gt", "gte", "isnull"}
+            and (leaf.rhs_is_direct_value() or isinstance(leaf.rhs, RawSQL))
+        )
+
+    def _indexed_scope_page(self, queryset, root, offset, limit, count, *, count_matches=False):
         from django.db import connections
         from archivebox.misc.db import approximate_row_counts
 
         db = connections[queryset.db]
-        if db.vendor != "sqlite" or queryset.query.order_by[:1] != ("-created_at",):
+        if db.vendor != "sqlite":
             return None
-        if count is not None:
-            if count < 512:
-                return None
-        elif not all(
-            isinstance(leaf, Lookup)
-            and isinstance(leaf.lhs, Col)
-            and leaf.lhs.target.name in {"reversed_domain", "id", "output_size", "folder"}
-            for leaf in queryset.query.where.leaves()
-        ):
+        order_field = indexed_order_field(queryset)
+        ordering = list(queryset.query.order_by)
+        # A computed sort has no order index. Its correlated aggregates can
+        # instead read matching UUIDs directly from the primary key index.
+        if order_field is None and not (ordering and isinstance(ordering[0], str) and ordering[0].lstrip("-") in root.query.annotations):
+            return None
+        if count is None and not all(SnapshotChangeList._indexed_lookup(leaf) for leaf in queryset.query.where.leaves()):
             # Arbitrary smart rules can require expensive per-row work. Keep
             # their short-circuiting ordered probes.
             return None
-        if not 512 <= approximate_row_counts(db).get(Snapshot._meta.db_table, 0) <= 100_000:
+        rows = approximate_row_counts(db).get(Snapshot._meta.db_table, 0)
+        if count is not None and count < 512 and (count <= limit or count * 8 < rows):
+            # A sparse scope costs less to sort directly than walking the
+            # order index looking for a handful of matching IDs.
+            return list(queryset[offset : offset + limit])
+        if count_matches:
+            if count * 8 < rows:
+                return None
+        elif not 512 <= rows <= 100_000:
             return None
         # For medium collections, intersect the two existing indexes by
         # SQLite rowid. A normal IN drives random table reads and a sort
-        # for every match. Unary + lets the date index drive instead,
+        # for every match. Unary + lets the requested order drive instead,
         # fetching UUIDs only for matches up to the requested page.
         members = queryset.order_by().values_list(RawSQL('"core_snapshot".rowid', ()))
         try:
-            sql, params = members.query.get_compiler(using=queryset.db).as_sql()
+            members_sql, members_params = members.query.get_compiler(using=queryset.db).as_sql()
         except EmptyResultSet:
             return []
-        matching = RawSQL(f"+rowid IN ({sql})", params, output_field=BooleanField())
-        return list(root.filter(matching).order_by(*queryset.query.order_by)[offset : offset + limit])
+        # A completed stream still needs live visibility and folder checks.
+        # Share the exact same rowids between the sorted page and its count,
+        # even if records moved or were deleted while the stream was open.
+        matching = RawSQL(
+            "+rowid IN (SELECT rid FROM matches)" if count_matches else f"+rowid IN ({members_sql})",
+            () if count_matches else members_params,
+            output_field=BooleanField(),
+        )
+        # Provenance filters are already part of the membership subquery.
+        # Repeating them outside it makes SQLite sort by crawl again.
+        if root.query.where and not root.query.annotations:
+            root = Snapshot.objects.using(queryset.db).values_list("pk", flat=True)
+        ordered = root.filter(matching).order_by(*ordering)
+        if order_field is None:
+            # Computed keys need a bounded top-N sort over all matches.
+            ordered = ordered[offset : offset + limit]
+            if not count_matches:
+                return list(ordered)
+
+        # With multiple sort keys SQLite can treat a small LIMIT as a reason
+        # to scan the whole table. LIMIT -1 prevents subquery flattening so
+        # the index supplies ordered groups and the outer page stops the
+        # coroutine after enough rows. Keep Django's entire ORDER BY intact.
+        from archivebox.uuid_compat import compact_uuid
+
+        sql, params = ordered.query.get_compiler(using=queryset.db).as_sql()
+        if order_field is not None:
+            sql = f"SELECT * FROM ({sql} LIMIT -1) LIMIT %s OFFSET %s"
+            params = (*params, limit, offset)
+        if count_matches:
+            hint = "MATERIALIZED" if db.get_database_version() >= (3, 35) else ""
+            sql = f"WITH matches(rid) AS {hint} ({members_sql}) SELECT *, (SELECT COUNT(*) FROM matches) FROM ({sql})"
+            params = (*members_params, *params)
+        with db.cursor() as cursor:
+            cursor.execute(sql, params)
+            page = cursor.fetchall()
+        if count_matches:
+            self._search_match_count = page[0][-1] if page else 0
+        return [compact_uuid(row[0]) for row in page]
+
+    def set_page_links(self, *, has_next):
+        self.next_page_url = self.get_query_string({"p": self.page_num + 1}, remove=["all"]) if has_next else None
+        self.previous_page_url = self.get_query_string({"p": self.page_num - 1}, remove=["all"]) if self.page_num > 1 else None
+        if not (self.result_count_exact or self.result_count_cached):
+            return
+        display_paginator = AcceleratedPaginator(range(self.display_result_count), self.list_per_page)
+        self.display_num_pages = display_paginator.num_pages
+        page_links = {}
+        for width, neighbors in (("compact", 1), ("medium", 4), ("wide", 8)):
+            # Merge Django's ranges so each page link is rendered once.
+            # The left and right ellipses occupy separate positions.
+            before_current = True
+            for number in display_paginator.get_elided_page_range(self.page_num, on_each_side=neighbors, on_ends=1):
+                if isinstance(number, int):
+                    position = (number, 0)
+                    before_current = before_current and number != self.page_num
+                else:
+                    position = (1, 1) if before_current else (self.display_num_pages, -1)
+                page_links.setdefault(position, {"number": number, "widths": []})["widths"].append(width)
+        self.display_page_links = [link for _, link in sorted(page_links.items())]
+        for link in self.display_page_links:
+            number = link["number"]
+            link["url"] = self.get_query_string({"p": number}, remove=["all"]) if isinstance(number, int) else None
 
     def get_results(self, request):
         if getattr(request, "_archivebox_search_filter_only", False):
@@ -350,14 +431,23 @@ class SnapshotChangeList(SearchResultsChangeList):
         queryset_ids = self.queryset.values_list("pk", flat=True)
         root_ids = self.root_queryset.values_list("pk", flat=True)
         streamed_ids = streamed_page_ids(request)
+        search_ranks = getattr(request, "_archivebox_search_ranks", None)
         indexed_count = None
-        scope = {key for key, value in request.GET.items() if value and key not in {"p", "sidebar", "sidebar_sort"}}
+        # Sorting and paging change presentation, never membership. In particular
+        # a header click must not drop the indexed count for the current scope.
+        ignored = {"p", "o", "sidebar", "sidebar_sort", *SIDEBAR_LABEL_PARAMS}
+        scope = {key for key, value in request.GET.items() if value and key not in ignored}
         if (
             streamed_ids is None
+            and search_ranks is None
             and request.GET.get("domain")
             and (not self.query or getattr(request, "_archivebox_search_complete", False))
         ):
             # Reuse the exact indexed count to choose the smaller paging scope.
+            indexed_count = self.queryset.order_by().values("pk").count()
+        elif streamed_ids is None and scope and scope.issubset(SNAPSHOT_PROVENANCE_SCOPES):
+            # These sidebar predicates reduce to membership in indexed crawl IDs,
+            # including importer runs which may reference the same crawl twice.
             indexed_count = self.queryset.order_by().values("pk").count()
         elif streamed_ids is None and not self.root_queryset.query.where and not self.queryset.query.is_empty():
             single_related_tag = scope == {"tags__id__exact"} and len(request.GET.getlist("tags__id__exact")) == 1
@@ -375,12 +465,13 @@ class SnapshotChangeList(SearchResultsChangeList):
                     # The single tag's unique links already produce one ID per snapshot.
                     queryset_ids = root_ids.filter(tags__id=tag_id).order_by(*queryset_ids.query.order_by)
             elif scope == {"folder"}:
-                folder_id = request.GET["folder"]
-                folder = Folder.objects.filter(pk=folder_id).only("rules").first() if folder_id != "unfiled" else None
-                if folder_id == "unfiled" or (folder is not None and not folder.is_smart):
-                    # Regular-folder membership is covered by the folder index.
-                    # Smart folders and combined filters retain async counts.
-                    indexed_count = self.queryset.order_by().values("folder_id").count()
+                # Use the compiled predicate so this applies to any indexed field.
+                # A subquery or a child union can itself require a full scan, even
+                # when its outer lookup is indexed. Defer those totals to the footer.
+                where = self.queryset.query.where
+                leaf = where.children[0] if len(where.children) == 1 and not where.negated else None
+                if self._indexed_lookup(leaf):
+                    indexed_count = self.queryset.order_by().values("pk").count()
 
         self.snapshot_page_key = None
         self.snapshot_cached_rows = None
@@ -394,10 +485,22 @@ class SnapshotChangeList(SearchResultsChangeList):
             cached_page = cached_search_rank_page(request, start=offset, size=limit)
             if cached_page is not None:
                 return cached_page
-            if scope in ({"domain"}, {"tag"}, {"folder"}, {"tags__id__exact"}) and not self.root_queryset.query.where:
+            if search_ranks is not None:
+                # Unlike the default rank, an explicit sort must include late
+                # hits anywhere in the stream. Do not repeat the whole set in
+                # each speculative order-index probe.
+                if not pending and len(search_ranks) >= 512:
+                    page = self._indexed_scope_page(queryset_ids, root_ids, offset, limit, len(search_ranks), count_matches=True)
+                    if page is not None:
+                        return page
+                return list(queryset_ids[offset : offset + limit])
+            if scope and scope.issubset({"domain", "tag", "folder", "tags__id__exact", *SNAPSHOT_PROVENANCE_SCOPES}):
                 page = self._indexed_scope_page(queryset_ids, root_ids, offset, limit, indexed_count)
                 if page is not None:
                     return page
+                # With no statistics the count alone cannot establish sparsity.
+                # Retain the bounded probe for any indexed ordering.
+                return snapshot_page(queryset_ids, base_queryset=root_ids, start=offset, size=limit)
             return snapshot_page(queryset_ids, base_queryset=root_ids, start=offset, size=limit, count=indexed_count)
 
         preview = bool(self.query and not self.show_all and not start and request.headers.get("X-ArchiveBox-Search-Fragment") == "preview")
@@ -423,7 +526,6 @@ class SnapshotChangeList(SearchResultsChangeList):
         observed = start + len(page_ids)
         self.result_count_exact = not self.preview_has_more and len(page_ids) <= size
         count = observed
-        search_ranks = getattr(request, "_archivebox_search_ranks", None)
         if search_ranks is not None:
             if pending:
                 # The producer already counted each confirmed ID. Launching a
@@ -433,7 +535,9 @@ class SnapshotChangeList(SearchResultsChangeList):
             elif not self.result_count_exact:
                 # On completion, cached IDs can have moved out of scope since
                 # discovery. Count live membership before building page links.
-                count = self.queryset.order_by().values("pk").count()
+                count = getattr(self, "_search_match_count", None)
+                if count is None:
+                    count = self.queryset.order_by().values("pk").count()
                 self.result_count_exact = True
         elif indexed_count is not None:
             count = indexed_count
@@ -474,34 +578,15 @@ class SnapshotChangeList(SearchResultsChangeList):
             else:
                 estimate = approximate_row_counts(connections[self.queryset.db]).get(Snapshot._meta.db_table)
         if summary is None and not self.result_count_exact and search_ranks is None:
-            # Reuse an earlier exact sample ahead of a planner estimate.
-            # Filtered and unanalyzed lists still refresh in the background.
-            summary = snapshot_list_count(self.queryset, refresh=estimate is None)
+            # The open page requests its own scoped count. Do not start a second
+            # scan in a worker whose result would only appear on a later visit.
+            summary = snapshot_list_count(self.queryset, refresh=False)
             if summary is None and estimate is not None:
                 summary = {"count": estimate}
+        self.pagination_pending = not (self.result_count_exact or pending or preview or request.GET.get("_embedded") == "crawl")
         self.display_result_count = max(observed, summary["count"]) if summary else count
         self.result_count_cached = summary is not None
-        if self.result_count_exact or self.result_count_cached:
-            display_paginator = AcceleratedPaginator(range(self.display_result_count), self.list_per_page)
-            self.display_num_pages = display_paginator.num_pages
-            page_links = {}
-            for width, neighbors in (("compact", 1), ("medium", 4), ("wide", 8)):
-                # Merge Django's ranges so each page link is rendered once.
-                # The left and right ellipses occupy separate positions.
-                before_current = True
-                for number in display_paginator.get_elided_page_range(self.page_num, on_each_side=neighbors, on_ends=1):
-                    if isinstance(number, int):
-                        position = (number, 0)
-                        before_current = before_current and number != self.page_num
-                    else:
-                        position = (1, 1) if before_current else (self.display_num_pages, -1)
-                    page_links.setdefault(position, {"number": number, "widths": []})["widths"].append(width)
-            self.display_page_links = [link for _, link in sorted(page_links.items())]
-            for link in self.display_page_links:
-                number = link["number"]
-                link["url"] = self.get_query_string({"p": number}, remove=["all"]) if isinstance(number, int) else None
-        self.next_page_url = self.get_query_string({"p": self.page_num + 1}, remove=["all"]) if len(page_ids) > size else None
-        self.previous_page_url = self.get_query_string({"p": self.page_num - 1}, remove=["all"]) if self.page_num > 1 else None
+        self.set_page_links(has_next=len(page_ids) > size)
         previous = request.headers.get("X-ArchiveBox-Search-Rows")
         self.retained_rows = 0
         if previous and self.query and request.method == "GET" and request.GET.get("_embedded") != "crawl":
@@ -837,6 +922,25 @@ class SnapshotAdmin(SearchResultsAdminMixin, ConfigEditorMixin, BaseModelAdmin):
             self.list_per_page = min(max(200, requested_per_page), 500)
         else:
             self.list_per_page = request.archivebox_config.SNAPSHOTS_PER_PAGE
+        if request.method == "GET" and request.headers.get("X-ArchiveBox-Search-Fragment") == "pagination":
+            if not self.has_view_or_change_permission(request):
+                raise PermissionDenied
+            # Rebuild the same authorized filters without reading rows, sidebar,
+            # previews or action forms. Only the footer needs the aggregate.
+            from django.contrib.admin.options import IncorrectLookupParameters
+
+            request._archivebox_search_filter_only = True
+            try:
+                cl = self.get_changelist_instance(request)
+                cl.display_result_count = cl.queryset.order_by().values("pk").count()
+                cl.result_count_exact = True
+                cl.result_count_cached = False
+                cl.set_page_links(has_next=cl.page_num * cl.list_per_page < cl.display_result_count)
+            except (IncorrectLookupParameters, InvalidPage) as exc:
+                raise Http404 from exc
+            response = render(request, "admin/core/snapshot/pagination.html", {"cl": cl})
+            patch_vary_headers(response, ("X-ArchiveBox-Search-Fragment",))
+            return response
         extra_context = extra_context or {}
         extra_context["embedded_changelist"] = embedded_changelist
         extra_context["CONFIG"] = request.archivebox_config
@@ -1197,7 +1301,16 @@ class SnapshotAdmin(SearchResultsAdminMixin, ConfigEditorMixin, BaseModelAdmin):
                 ar_succeeded_count=ArchiveResult.snapshot_count_expr(status=ArchiveResult.StatusChoices.SUCCEEDED),
             )
         if needs_tags_sort:
-            qs = qs.annotate(tag_count=Count("tags", distinct=True))
+            from django.db.models import OuterRef, Subquery, Value
+            from archivebox.core.models import SnapshotTag
+
+            # A unique snapshot/tag pair contributes exactly once. Count on
+            # the membership index without joining and grouping wide snapshots
+            # or multiplying links when the sidebar also filters by tag.
+            # As in ArchiveResult.snapshot_count_subquery, one scalar COUNT
+            # produces zero for an empty index range without a GROUP BY.
+            links = SnapshotTag.objects.filter(snapshot_id=OuterRef("pk")).order_by().values(_group=Value(1))
+            qs = qs.annotate(tag_count=Subquery(links.annotate(total=Count("*")).values("total")))
 
         return qs
 

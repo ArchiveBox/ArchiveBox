@@ -83,8 +83,8 @@ def _has_save_authorization(scope, api):
 
 
 class _BufferedResponse:
-    def __init__(self, ordinary_limit):
-        self._ordinary_limit = ordinary_limit
+    def __init__(self, ordinary_full):
+        self._ordinary_full = ordinary_full
         self._pending = []
         self._context = None
         self._enabled = self._discarded = self._stream_end = False
@@ -109,7 +109,7 @@ class _BufferedResponse:
             kind = message["type"]
             if kind == "http.response.start" and self._enabled and not self._stream_end:
                 # Small responses have to hold their headers to defer completion.
-                self._enabled = self._ordinary_limit() == 1
+                self._enabled = self._ordinary_full()
             if self._enabled:
                 if self._stream_end:
                     # Let callers read earlier chunks without waiting on cleanup,
@@ -133,7 +133,7 @@ class _BufferedResponse:
                                 not final
                                 and 0 < size <= MAX_DEFERRED_RESPONSE_BYTES
                                 and self._remaining_body_bytes == 0
-                                and self._ordinary_limit() == 1
+                                and self._ordinary_full()
                             ):
                                 self._pending.append(message)
                                 self._context = copy_context()
@@ -141,7 +141,7 @@ class _BufferedResponse:
                         if self._pending and (size or not final):
                             self._enabled = False
                             await self.flush(send)
-                        elif final and size <= MAX_DEFERRED_RESPONSE_BYTES and (self._pending or self._ordinary_limit() == 1):
+                        elif final and size <= MAX_DEFERRED_RESPONSE_BYTES and (self._pending or self._ordinary_full()):
                             self._pending.append(message)
                             self._context = copy_context()
                             return
@@ -216,7 +216,7 @@ class ReplayAdmission:
         if max_active is None:
             from archivebox.workers.resource_admission import resource_admission
 
-            max_active = resource_admission.http_limit(workers, self.active)
+            max_active = resource_admission.http_request_limit(workers, self.active)
             self.resource_sample = resource_admission.http_sample
             logging.getLogger("uvicorn.error").info("HTTP request limit: total=%s workers=%d", max_active, workers)
         self.max_active = max_active
@@ -433,8 +433,10 @@ class ReplayAdmission:
             pending.cancel()
             await asyncio.gather(pending, return_exceptions=True)
 
-    def _ordinary_limit(self):
-        return max(1, self.max_active - 1) if self.max_active is not None else None
+    def _ordinary_full(self):
+        if self.max_active is None:
+            return False
+        return self.active >= self.max_active or self.active - self.save_active >= max(1, self.max_active - 1)
 
     async def _serve_ordinary(self, scope, receive, send, buffered):
         scope = {**scope, DEFER_BUFFERED_RESPONSE: buffered.defer}
@@ -625,13 +627,11 @@ class ReplayAdmission:
 
         # Leave one slot for saving without relaxing the ordinary HTTP limit.
         # At the one-slot floor both classes still need to make progress.
-        ordinary_limit = self._ordinary_limit()
-        if ordinary_limit is None or (self.active - self.save_active < ordinary_limit and self.active < self.max_active):
-            # A client can follow a completed redirect before Django closes
-            # its response. Keep both streaming lifetimes and the one-slot
-            # limit intact: publish only small, ready responses or an opted-in
-            # stream terminator after cleanup.
-            buffered = _BufferedResponse(self._ordinary_limit)
+        if not self._ordinary_full():
+            # A completed card can trigger its viewer and file requests before
+            # Django releases the card's slot. At capacity, publish the bounded
+            # response or final chunk after cleanup, regardless of worker size.
+            buffered = _BufferedResponse(self._ordinary_full)
             self.active += 1
             try:
                 result = await self._serve_ordinary(scope, receive, send, buffered)

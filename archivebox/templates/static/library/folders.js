@@ -37,7 +37,60 @@ window.archiveboxRefreshLibraryExportLinks = (doc, searchParams) => {
   });
 };
 
+// A lookahead lets expensive filters paint rows immediately. Ask once for
+// just the paginator, using the same URL, permissions and repeated filters.
+window.archiveboxLoadPagination = async () => {
+  const current = document.querySelector('[data-pagination-pending]');
+  if (!current) return;
+  current.removeAttribute('data-pagination-pending');
+  const url = location.pathname + location.search;
+  try {
+    const response = await fetch(url, {headers: {'X-ArchiveBox-Search-Fragment': 'pagination'}});
+    if (!response.ok || response.redirected) return;
+    const template = document.createElement('template');
+    template.innerHTML = await response.text();
+    // A streamed search may have replaced the results during the count.
+    if (!current.isConnected || location.pathname + location.search !== url) return;
+    const footer = template.content.firstElementChild;
+    if (current.matches('.public-pagination')) {
+      if (!footer?.matches('.public-pagination[data-total]')) return;
+      const {total, pages} = footer.dataset;
+      const set = (selector, text) => {
+        const element = document.querySelector(selector);
+        if (element) element.textContent = text;
+      };
+      set('[data-public-total]', ' of ' + total);
+      set('[data-public-pages]', ' of ' + pages);
+      set('[data-public-snapshots]', ' (' + total + ')');
+    } else {
+      const count = footer?.querySelector('[data-pagination-count]')?.textContent;
+      if (!footer?.matches('.snapshot-pagination[data-total]') || !count) return;
+      const summary = current.closest('form')?.querySelector('.action-summary');
+      if (summary) {
+        const total = summary.querySelector('.action-total-select');
+        if (total) total.textContent = count;
+        const value = footer.dataset.total;
+        Object.assign(summary.dataset, {countExact: 'true', countCached: 'false', displayCount: value, resultCount: value, fullResultCount: value});
+        // Refresh mobile selection labels without resetting Django's checkboxes.
+        summary.closest('form')?.dispatchEvent(new Event('change', {bubbles: true}));
+      }
+      // Keep keyboard focus and in-flight clicks on the existing controls
+      // when confirming an estimate changes only the displayed total.
+      const controls = current.querySelector('.snapshot-pagination-controls');
+      if (controls?.isEqualNode(footer.querySelector('.snapshot-pagination-controls'))) {
+        current.querySelector('.snapshot-pagination-summary').replaceWith(footer.querySelector('.snapshot-pagination-summary'));
+        current.dataset.total = footer.dataset.total;
+        return;
+      }
+    }
+    current.replaceWith(footer);
+  } catch {
+    // Leave the original Next/Previous links usable if the count fails.
+  }
+};
+
 document.addEventListener('DOMContentLoaded', () => {
+  window.archiveboxLoadPagination();
   const sidebar = document.querySelector('.folder-sidebar');
   const dialog = document.querySelector('#folder-dialog');
   const folderForm = dialog?.querySelector('form');
@@ -551,6 +604,9 @@ document.addEventListener('DOMContentLoaded', () => {
           }
           label.textContent = name;
           link.title = result.path_label;
+          const url = new URL(link.href);
+          url.searchParams.set('folder_label', result.name);
+          link.href = url.search;
           row.dataset.folderName = result.name;
           for (const command of row.querySelectorAll('.folder-edit')) command.dataset.name = result.name;
           const menu = button.closest('.folder-menu');
@@ -728,7 +784,10 @@ document.addEventListener('DOMContentLoaded', () => {
           const result = await response.json();
           if (!response.ok || !result.deleted) throw new Error(result.error || 'Could not delete folder.');
           const url = new URL(location.href);
-          if (url.searchParams.get('folder') === removal.dataset.folderId) url.searchParams.delete('folder');
+          if (url.searchParams.get('folder') === removal.dataset.folderId) {
+            url.searchParams.delete('folder');
+            url.searchParams.delete('folder_label');
+          }
           location.assign(url.href);
         } catch (error) { window.alert(error.message); await refreshRemoval(); }
       });

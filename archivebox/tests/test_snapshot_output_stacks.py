@@ -564,6 +564,8 @@ def test_filesystem_fallback_uses_directory_size_for_equal_outputs(snapshot):
 
 
 def test_responses_html_card_requires_saved_html_and_keeps_gallery(snapshot):
+    from lxml.html import fromstring
+
     result = save_output(snapshot, "responses")
     outputs = snapshot.get_html_details_context()["archiveresults"]
     cards = {output["name"]: output for output in outputs}
@@ -581,11 +583,50 @@ def test_responses_html_card_requires_saved_html_and_keeps_gallery(snapshot):
     assert 'data-plugin-name="responses_html"' in html
     assert "responses/content.html?card=responses_html" in html
     assert "responses/content.html?preview=1" in html
+    card = fromstring(html).xpath('//*[@data-plugin-name="responses_html"]')[0]
+    (frame,) = card.xpath(".//iframe")
+    assert frame.get("src").endswith("/responses/content.html?preview=thumbnail")
+    assert frame.get("sandbox") == "allow-same-origin"
+    assert card.get("data-preview-url").endswith("/responses/content.html?card=responses_html")
     (Path(snapshot.output_dir) / "responses" / "data.json").write_text("{}")
     result.output_str = "data.json"
     result.output_files = {"data.json": {"size": 2, "mimetype": "application/json"}}
     result.save()
     assert "responses_html" not in {output["name"] for output in snapshot.get_html_details_context()["archiveresults"]}
+
+
+@pytest.mark.django_db(transaction=True)
+def test_responses_html_thumbnail_is_passive_until_selected(snapshot, live_server, browser_runtime):
+    from urllib.parse import urlsplit
+    from playwright.sync_api import expect, sync_playwright
+    from archivebox.machine.models import Machine
+
+    port = urlsplit(live_server.url).port
+    machine = Machine.current()
+    machine.config = {**machine.config, "BASE_URL": f"http://archivebox.localhost:{port}"}
+    machine.save(update_fields=["config"])
+    snapshot.permissions = "public"
+    snapshot.save(update_fields=["permissions"])
+    save_output(snapshot, "responses")
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(
+            executable_path=str(browser_runtime["chrome_binary"]),
+            args=[*browser_runtime["chrome_args"], "--host-resolver-rules=MAP *.archivebox.localhost 127.0.0.1"],
+        )
+        page = browser.new_page()
+        messages = []
+        page.on("console", lambda msg: messages.append(msg.text))
+        page.goto(f"http://web.archivebox.localhost:{port}{snapshot.get_absolute_url()}/index.html#responses/content.html?preview=1")
+        card = page.locator('.output-stack-html iframe[title="responses_html preview"]')
+        expect(card.content_frame.locator("h1")).to_have_text("ArchiveBox consolelog preview fixture")
+        assert "archivebox-consolelog-preview-fixture" not in messages
+        stack = page.locator(".output-stack-html")
+        if stack.get_attribute("aria-expanded") == "false":
+            stack.click()
+        page.get_by_role("link", name="Preview responses_html", exact=True).click(timeout=5000)
+        expect(page.locator("#main-frame").content_frame.locator("h1")).to_have_text("ArchiveBox consolelog preview fixture")
+        assert messages.count("archivebox-consolelog-preview-fixture") == 1
+        browser.close()
 
 
 @pytest.mark.parametrize(

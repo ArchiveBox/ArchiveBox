@@ -23,6 +23,7 @@ from django.contrib.sessions.models import Session
 from django.contrib.sessions.backends.db import SessionStore
 from django.core import signing
 from django.core.exceptions import ValidationError
+from django.core.paginator import InvalidPage
 from django.db import connection
 from django.db.models import Case, F, Q, When
 from django.db.models.fields.json import HasKey, KeyTransform
@@ -2062,10 +2063,13 @@ class PublicIndexView(ListView):
             cached_ids = cached_state.get("ids") or []
             if not cached_ids:
                 return qs.none()
+            from archivebox.search.query import filter_search_ids
+
+            filtered = filter_search_ids(qs, cached_ids)
             if self.selected_folder and any(f.is_smart and str(f.pk) == self.selected_folder for f in self.folder_tree):
-                return qs.filter(pk__in=cached_ids).order_by(*self.ordering)
+                return filtered.order_by(*self.ordering)
             self.public_rank_scope = qs
-            return qs.filter(pk__in=cached_ids).order_by("pk")
+            return filtered.order_by("pk")
 
         return qs.none()
 
@@ -2074,8 +2078,24 @@ class PublicIndexView(ListView):
             return redirect("/admin/core/snapshot/")
         if get_request_config(self.request).PUBLIC_INDEX:
             phase = self.request.headers.get("X-ArchiveBox-Search-Fragment")
-            self.search_fragment = phase if phase in {"preview", "rows"} and self.request.GET.get("q") else None
-            response = super().get(*args, **kwargs)
+            if phase == "pagination":
+                # Count only the public queryset. Never reuse an admin count or
+                # hydrate rows and manifests again just to finish the footer.
+                queryset = self.get_queryset()
+                total = queryset.order_by().values("pk").count()
+                paginator = self.get_paginator(range(total), self.get_paginate_by(queryset))
+                try:
+                    page = paginator.page(self.request.GET.get(self.page_kwarg, 1))
+                except InvalidPage as exc:
+                    raise Http404 from exc
+                response = render(
+                    self.request,
+                    f"{self.template_name}#pagination",
+                    {"page_obj": page, "public_snapshot_count": paginator.count, "public_page_count": paginator.num_pages},
+                )
+            else:
+                self.search_fragment = phase if phase in {"preview", "rows"} and self.request.GET.get("q") else None
+                response = super().get(*args, **kwargs)
             patch_vary_headers(
                 response,
                 ("X-ArchiveBox-Search-Fragment", "X-ArchiveBox-Search-Rows", "X-ArchiveBox-Search-Generation", "X-ArchiveBox-Search-Page"),
@@ -2083,7 +2103,7 @@ class PublicIndexView(ListView):
             if hasattr(self, "row_cursor"):
                 response["X-ArchiveBox-Search-Rows"] = self.row_cursor
                 response["X-ArchiveBox-Search-Retained"] = str(self.retained_rows)
-            if self.preview_has_more:
+            if getattr(self, "preview_has_more", False):
                 response["X-ArchiveBox-Search-More-Rows"] = "1"
             if self.search_fragment and (state := self.__dict__.get("public_search_state")) is not None:
                 response["X-ArchiveBox-Search-Count"] = str(len(state["ids"]))

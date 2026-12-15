@@ -7,8 +7,9 @@ from types import SimpleNamespace
 from typing import Any
 
 from django.core.exceptions import PermissionDenied
-from django.db import connection
+from django.db import connection, connections
 from django.db.models import Case, IntegerField, Q, QuerySet, Value, When
+from django.db.models.expressions import RawSQL
 
 from archivebox.config.common import ArchiveBoxBaseConfig, get_config
 from archivebox.misc.logging import stderr
@@ -18,6 +19,20 @@ from archivebox.search.config import get_search_mode, get_search_mode_backend, g
 
 MAX_SEARCH_RANK_IDS = 500
 SNAPSHOT_PROVENANCE_SCOPES = ("persona", "importer", "crawl_schedule", "crawl")
+
+
+def filter_search_ids(scope, ids):
+    """Intersect provider hits with the live queryset, including its permissions."""
+    # A provider supplies IDs, not a SQL predicate. For a large set, expose it
+    # as a relation with one binding instead of one placeholder per match.
+    if len(ids) > MAX_SEARCH_RANK_IDS:
+        vendor = connections[scope.db].vendor
+        if vendor == "sqlite":
+            compact = [str(pk).replace("-", "").lower() for pk in ids]
+            ids = RawSQL("SELECT value FROM json_each(%s)", (json.dumps(compact),), output_field=scope.model._meta.pk)
+        elif vendor == "postgresql":
+            ids = RawSQL("SELECT unnest(%s::uuid[])", (ids,), output_field=scope.model._meta.pk)
+    return scope.filter(pk__in=ids)
 
 
 def require_snapshot_provenance_permissions(provenance, *, user, request=None):
@@ -350,7 +365,7 @@ def query_search_index(
         return Snapshot.objects.none()
 
     snapshot_pks = list(iter_query_search_ids(query, search_mode=search_mode, config=config, max_results=max_results, scope=scope))
-    return Snapshot.objects.filter(pk__in=list(dict.fromkeys(snapshot_pks)))
+    return filter_search_ids(Snapshot.objects.all(), list(dict.fromkeys(snapshot_pks)))
 
 
 def iter_query_search_ids(

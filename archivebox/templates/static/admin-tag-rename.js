@@ -87,6 +87,10 @@
                 trigger.setAttribute("aria-label", "Actions for " + result.name);
                 trigger.title = "Actions for " + result.name;
                 const link = label.closest(".library-link");
+                const url = new URL(link.href);
+                url.searchParams.set("tag_label", result.name);
+                link.href = url.search;
+                link.title = result.name;
                 window.applyArchiveBoxTagColor(link, result.name);
                 window.applyArchiveBoxTagColor(cell.querySelector("[data-tag-rename-field]"), result.name);
             }

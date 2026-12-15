@@ -99,10 +99,11 @@
     {% get_current_timezone as TIME_ZONE %}
     <body data-time-zone="{{ TIME_ZONE }}" class="{% if is_popup %}popup {% endif %}{% block bodyclass %}{% endblock %}" data-admin-utc-offset="{% now "Z" %}">
         <a class="skip-to-content-link" href="#content">Skip to main content</a>
-        {% system_warnings_banner %}
         {% include 'progressbar.html' %}
 
         <div id="container">
+            {# On narrow screens the warning takes up space. Include it in the viewport height so it cannot push pagination offscreen. #}
+            {% system_warnings_banner %}
             {% if not is_popup %}
                 <div id="header" role="banner">
                     <div id="branding">

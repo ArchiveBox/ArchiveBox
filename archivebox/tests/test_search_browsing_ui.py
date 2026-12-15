@@ -87,6 +87,16 @@ def test_completed_search_browsing(live_server, admin_user, crawl, browser_runti
         page.wait_for_load_state("networkidle")
         assert ids() == descending
         assert len(streams) == 1, f"History restarted search: {len(streams)}"
+        # A grid bookmark changes the presentation only. The same settled
+        # hits, ordering and page boundaries must survive the route change.
+        page.goto(f"{origin}/admin/core/snapshot/grid/?{urlsplit(page.url).query}")
+        cards = page.locator(".cards input.action-select")
+        expect(cards).to_have_count(50)
+        assert cards.evaluate_all("(boxes) => boxes.map(box => box.value)") == descending
+        page.locator(".paginator").get_by_role("link", name="Next", exact=True).click()
+        expect(cards).to_have_count(15)
+        assert cards.evaluate_all("(boxes) => boxes.map(box => box.value)") == list(reversed(expected))[50:]
+        assert len(streams) == 1, f"Grid navigation restarted search: {len(streams)}"
         print("Completed search: 65 matches, pages50/15, title asc/desc exact, Back/Forward exact, total streams=1")
         browser.close()
     assert Snapshot.objects.get(pk=snapshot_id).permissions == selected

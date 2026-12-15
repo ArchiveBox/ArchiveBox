@@ -244,7 +244,7 @@ def test_tag_sidebar_delete_preserves_library_location_and_clears_deleted_filter
     library = reverse("admin:core_snapshot_changelist")
     response = admin_client.post(
         reverse("admin:core_tag_delete", args=[tag.pk]),
-        {"return_to": f"{library}?sidebar=tags&tag={tag.pk}&q=keep&search_mode=meta"},
+        {"return_to": f"{library}?sidebar=tags&tag={tag.pk}&tag_label=Delete+from+sidebar&q=keep&search_mode=meta"},
         HTTP_HOST=ADMIN_TEST_HOST,
     )
     assert response.status_code == 302

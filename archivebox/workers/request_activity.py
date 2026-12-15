@@ -138,6 +138,12 @@ def _replay_shape(attrs, family):
     return None
 
 
+def slow_pending_requests(now):
+    """Count connected requests still waiting a second for their first headers."""
+    with _LOCK:
+        return sum(entry.stage == "pending" and entry.disconnected_at is None and now - entry.started_at >= 1.0 for entry in _REQUESTS)
+
+
 def pending_replays(now):
     """Use the existing weak sample, never resolving a view or parsing its query."""
     with _LOCK:

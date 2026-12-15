@@ -52,6 +52,17 @@ EXPORT_FIELDS = (
     "archive_size",
     "output_size",
 )
+# Sidebar links identify records by ID. The readable suffix is never a
+# filter, even when a stale bookmark outlives a rename.
+SIDEBAR_LABEL_PARAMS = {
+    "folder_label",
+    "tag_label",
+    "domain_label",
+    "persona_label",
+    "importer_label",
+    "crawl_schedule_label",
+    "crawl_label",
+}
 CREDENTIAL_PARAMETERS = {
     "api_key",
     "key",
@@ -67,6 +78,7 @@ CREDENTIAL_PARAMETERS = {
     "cookie",
 }
 OMITTED_PARAMETERS = CREDENTIAL_PARAMETERS | {
+    *SIDEBAR_LABEL_PARAMS,
     "p",
     "page",
     "per_page",

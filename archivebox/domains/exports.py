@@ -210,6 +210,15 @@ def write_static_site(destination, snapshots, *, title, progress, max_bytes=0):
             if provider := file_players.get(source.suffix.lower()):
                 player_files[snapshot_id][path] = provider
                 continue
+            # OutputManifest omits shell scripts and logs as potential hook
+            # metadata. A saved source file still needs a portable text viewer.
+            # Use this existing copy pass and leave plugin-specific players first.
+            if (
+                source.suffix.lower() in {".sh", ".log"}
+                and ".hooks" not in relative.parts
+                and not path.endswith((".stdout.log", ".stderr.log"))
+            ):
+                player_files[snapshot_id][path] = ""
             for provider, matches, paths in providers:
                 if matches(path):
                     player_files[snapshot_id][path] = provider

@@ -2651,12 +2651,16 @@ def test_mobile_selection_menu_preserves_django_scope(configured_snapshot_admin,
         route = reverse("admin:grid") if grid else reverse("admin:core_snapshot_changelist")
         page.goto(f"{configured_snapshot_admin.url}{route}?q=title:Selection&o=-1")
         summary = page.locator(".action-summary")
-        # The first page has a 51-row lower bound; the existing background count
-        # can already have filled its cache by the time the grid loads. Verify
-        # either value against its provenance, not the rounded button text.
-        expect(summary).to_have_attribute("data-count-exact", "false")
-        display_count = summary.get_attribute("data-display-count")
-        assert display_count == ("53" if summary.get_attribute("data-count-cached") == "true" else "51")
+        # Selection scope does not depend on whether the first page can report
+        # an exact count or only the lookahead until the full count is available.
+        exact, cached, display_count = summary.evaluate(
+            "(summary) => [summary.dataset.countExact, summary.dataset.countCached, summary.dataset.displayCount]",
+        )
+        assert (exact, cached, display_count) in {
+            ("true", "false", "53"),
+            ("false", "true", "53"),
+            ("false", "false", "51"),
+        }
         count = page.locator(".snapshot-count-toggle")
         menu = page.locator("#snapshot-count-menu")
         boxes = page.locator("#changelist-form input.action-select")

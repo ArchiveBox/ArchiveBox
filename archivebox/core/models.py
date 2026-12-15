@@ -5405,7 +5405,10 @@ class ArchiveResult(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithNotes):
         qs = cls.objects.filter(snapshot_id=models.OuterRef(outer_ref))
         if status is not None:
             qs = qs.filter(status=status)
-        return qs.order_by().values("snapshot_id").annotate(count=models.Count("*")).values("count")
+        # OuterRef already fixes the snapshot. A constant grouping key lets
+        # Django emit scalar COUNT(*) with no per-row UUID grouping. This
+        # returns zero even when the index probe finds no matching hooks.
+        return qs.order_by().values(_group=Value(1)).annotate(count=models.Count("*")).values("count")
 
     @classmethod
     def snapshot_half_count_subquery(cls, *, outer_ref: str = "snapshot_id") -> QuerySet:
@@ -5419,10 +5422,7 @@ class ArchiveResult(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithNotes):
 
     @classmethod
     def snapshot_count_expr(cls, *, status: str | None = None, outer_ref: str = "pk"):
-        return Coalesce(
-            models.Subquery(cls.snapshot_count_subquery(status=status, outer_ref=outer_ref), output_field=models.IntegerField()),
-            models.Value(0),
-        )
+        return models.Subquery(cls.snapshot_count_subquery(status=status, outer_ref=outer_ref), output_field=models.IntegerField())
 
     @classmethod
     def status_counts(cls, queryset: QuerySet | None = None, statuses: Iterable[str] | None = None) -> dict[str, int]:

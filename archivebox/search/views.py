@@ -24,7 +24,7 @@ from archivebox.search.progress import SearchProgress
 from archivebox.search.config import get_search_mode, get_search_mode_base
 from archivebox.misc.util import equivalent_urls
 from archivebox.search.language import url_prefix_upper_bound
-from archivebox.search.query import crawl_config_values_search_wave, iter_query_search_ids, url_search_q
+from archivebox.search.query import MAX_SEARCH_RANK_IDS, crawl_config_values_search_wave, iter_query_search_ids, url_search_q
 
 
 SEARCH_RESULT_CACHE_TTL = 60
@@ -91,10 +91,13 @@ def streamed_page_ids(request):
 
 
 def get_admin_search_cache_key(request, url: str | None = None) -> str:
-    """Key membership by user, route and filters, not page or display ordering."""
+    """Keep the same authorized membership across Library layouts and sorts."""
+    from django.urls import reverse
+    from archivebox.core.exports import SIDEBAR_LABEL_PARAMS
+
     target = urlsplit(url or request.get_full_path())
     params = QueryDict(target.query, mutable=True)
-    for key in ("o", "p", "sidebar"):
+    for key in ("o", "p", "sidebar", "sidebar_sort", *SIDEBAR_LABEL_PARAMS):
         params.pop(key, None)
     # Preserve each key's value order: repeated values may be meaningful to
     # filters. Sorting keys only makes equivalent URL parameter order stable.
@@ -103,7 +106,7 @@ def get_admin_search_cache_key(request, url: str | None = None) -> str:
     payload = json.dumps(
         {
             "user": str(request.user.pk or "anon"),
-            "path": target.path,
+            "path": reverse("admin:core_snapshot_changelist") if target.path == reverse("admin:grid") else target.path,
             "params": sorted((key, params.getlist(key)) for key in params),
             "mode": get_search_mode(params.get("search_mode") or "query", config=request.archivebox_config),
         },
@@ -342,7 +345,7 @@ def iter_filtered_search_result_ids(iterator, queryset, *, flush_max_delay=0.05)
             continue
         batch.append(snapshot_id)
         queued.add(snapshot_id)
-        if not seen or time.monotonic() - last_flush_at >= flush_max_delay:
+        if not seen or len(batch) >= MAX_SEARCH_RANK_IDS or time.monotonic() - last_flush_at >= flush_max_delay:
             yield from flush_batch()
     if batch:
         yield from flush_batch()

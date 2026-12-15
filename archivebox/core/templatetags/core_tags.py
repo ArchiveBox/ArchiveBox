@@ -22,6 +22,7 @@ from archivebox.config import CONSTANTS
 from archivebox.core.permissions import render_permission_icon
 from archivebox.core.tag_colors import tag_color_style
 from archivebox.misc.logging_util import printable_filesize
+from archivebox.misc.serve_static import CODE_PREVIEW_EXTS
 from archivebox.core.routes_util import (
     build_snapshot_detail_url,
     build_snapshot_files_url,
@@ -193,7 +194,7 @@ def plugin_ui(context, plugin: str, slot: str | None = None):
     return mark_safe("".join(fragments))
 
 
-_TEXT_PREVIEW_EXTS = (".json", ".jsonl", ".txt", ".csv", ".tsv", ".xml", ".yml", ".yaml", ".md", ".log")
+_TEXT_PREVIEW_EXTS = CODE_PREVIEW_EXTS + (".txt", ".csv", ".tsv", ".md")
 _IMAGE_PREVIEW_EXTS = (".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".ico", ".avif")
 _STATIC_URL_SAFE = "/@-._~!$&'()*+,;="
 
@@ -1369,8 +1370,7 @@ def write_static_plugin_previews(context, *, player_files: dict[str, str] | None
                     target.write_bytes(data)
             replay_base = quote(os.path.relpath(asset_root / "replay", generated), safe=_STATIC_URL_SAFE) + "/"
             document = render_plugin_file_preview(provider, source.name, output_url, replay_base=replay_base)
-        elif path in player_files:
-            replay_provider = player_files[path]
+        elif replay_provider := player_files.get(path):
             response = render_plugin_full_response(
                 source.name,
                 output_url,
@@ -1384,7 +1384,7 @@ def write_static_plugin_previews(context, *, player_files: dict[str, str] | None
                 full_paths.add(path)
         elif source.suffix.lower() == ".zip":
             document = render_to_string(
-                "static/zip_index.html",
+                "static/directory_index.html",
                 {"title": source.name, "output_path": output_url, "archive_size": source.stat().st_size},
             )
         elif source.suffix.lower() in {".md", ".markdown"}:
@@ -1497,7 +1497,9 @@ def render_plugin_card_document(context, result) -> str:
             and str(raw_output_path).strip() not in (".", "/", "./")
             and (has_card_template or not force_text_preview)
         ):
-            tpl = template.Template(template_str)
+            # Many viewers request the same plugin at once. Cache only the
+            # parsed template, keeping the authorized result and URLs local.
+            tpl = _compiled_plugin_template(template.Engine.get_default(), template_str)
             ctx = template.Context(
                 {
                     **context.flatten(),

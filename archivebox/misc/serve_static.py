@@ -49,6 +49,12 @@ from archivebox.plugins.discovery import (
 )
 
 DIRECTORY_PREVIEW_MAX_BYTES = 100 * 1024
+# Explicit preview requests can display source even when the OS maps its
+# suffix to application/octet-stream. Raw responses retain their original MIME.
+CODE_PREVIEW_EXTS = tuple(
+    ".json .jsonl .ndjson .log .conf .cfg .ini .env .toml .yaml .yml .xml .sh .bash .zsh .py .js .jsx .mjs .cjs .tsx .css "
+    ".sql .c .h .cpp .hpp .go .rs .rb .java .php .swift .kt .lua .pl .ps1 .diff .patch".split(),
+)
 FAVICON_CACHE_CONTROL = "public, max-age=31536000, s-maxage=31536000, immutable"
 TRANSFORMED_HTML_PREVIEW_STYLE = """<style id="archivebox-static-html-preview-style">
 html {
@@ -651,16 +657,23 @@ def _render_directory_index(
             elif (
                 mime.startswith("text/")
                 or re.search(r"(?:^|[.+/-])(?:json|xml|javascript|ecmascript|yaml|toml|graphql|sql)(?:[.+/-]|$)", mime)
-                or entry.suffix.lower() in {".log", ".jsonl", ".toml"}
+                or entry.suffix.lower() in CODE_PREVIEW_EXTS
             ):
                 preview_kind = "text"
         preview_path = (static_previews or {}).get(entry.relative_to(document_root).as_posix())
+        suffix = entry.suffix.lower()
+        code = suffix in CODE_PREVIEW_EXTS
+        # Keep specialized viewers and rendered documents on their own links.
+        # Unrecognized binary types can still contain extensionless source text.
+        viewer = suffix in get_file_preview_providers() or suffix == ".zip" or mime.startswith("image/")
+        inline = code or mime in {"text/plain", "application/octet-stream"}
         entries.append(
             {
                 "name": url,
                 "url": url,
                 "preview_kind": preview_kind,
-                "plugin_preview": not is_dir and entry.suffix.lower() in get_file_preview_providers(),
+                "preview": not is_dir and static_previews is None and (viewer or code),
+                "inline_preview": not is_dir and not viewer and inline,
                 "preview_url": quote(os.path.relpath(document_root / preview_path, fullpath), safe="/") if preview_path else "",
                 "mimetype": "Directory" if is_dir else mime,
                 "size_bytes": (directory_size or 0) if is_dir else stat_result.st_size,
@@ -773,6 +786,7 @@ def _looks_like_markdown(text: str) -> bool:
 def _render_text_preview_document(text: str, title: str) -> str:
     escaped_title = html.escape(title)
     escaped_text = html.escape(text)
+    highlight = loader.render_to_string("static/highlight.html") if title.lower().endswith(CODE_PREVIEW_EXTS) else ""
     return f"""<!doctype html>
 <html lang="en">
 <head>
@@ -817,7 +831,9 @@ def _render_text_preview_document(text: str, title: str) -> str:
 </head>
 <body>
     <div class="archivebox-text-preview-header">{escaped_title}</div>
-    <pre class="archivebox-text-preview">{escaped_text}</pre>
+    <pre class="archivebox-text-preview">
+{escaped_text}</pre>
+{highlight}
 {loader.render_to_string("includes/preview_height.html")}
 </body>
 </html>"""
@@ -1462,7 +1478,7 @@ def _serve_static_response(
     preview_as_text_html = (
         bool(request.GET.get("preview"))
         and not thumbnail
-        and is_text_like
+        and (is_text_like or display_path.suffix.lower() in CODE_PREVIEW_EXTS)
         and (bool(request.GET.get("raw")) or not content_type.startswith("text/html"))
         and not content_type.startswith("image/svg+xml")
         and not (request.META.get("HTTP_RANGE") and preview_provider)
@@ -1519,7 +1535,7 @@ def _serve_static_response(
         raw_query = request.GET.copy()
         raw_query.pop("preview", None)
         raw_query["raw"] = "1"
-        wrapped = loader.get_template("static/zip_index.html").render(
+        wrapped = loader.get_template("static/directory_index.html").render(
             {
                 "title": display_path.name,
                 "output_path": f"{request.path}?{raw_query.urlencode()}",

@@ -757,7 +757,8 @@ def test_replay_slot_stays_taken_until_the_real_file_stream_closes(snapshot):
 
 
 @pytest.mark.parametrize("bounded", (True, False))
-def test_real_range_delivery_respects_the_response_completion_bound(snapshot, initialized_archive, bounded):
+@pytest.mark.parametrize("occupied", (0, 5))
+def test_real_range_delivery_respects_the_response_completion_bound(snapshot, initialized_archive, bounded, occupied):
     from threading import Event
 
     from django.core.signals import request_finished
@@ -774,7 +775,13 @@ def test_real_range_delivery_respects_the_response_completion_bound(snapshot, in
     scope["headers"].append((b"range", f"bytes=0-{size - 1}".encode()))
 
     async def run():
-        app = ReplayAdmission(RequestActivityObserver(ArchiveBoxASGIHandler()), max_active=2)
+        app = ReplayAdmission(RequestActivityObserver(ArchiveBoxASGIHandler()), max_active=occupied + 2)
+        # Reproduce a busy worker with a single remaining ordinary slot.
+        siblings = [ApplicationCommunicator(app, scope) for _ in range(occupied)]
+        for sibling in siblings:
+            assert not sibling.future.done()
+        await asyncio.sleep(0)
+        assert app.active == occupied
         loop = asyncio.get_running_loop()
         cleanup = asyncio.Event()
         finish_cleanup = Event()
@@ -791,7 +798,7 @@ def test_real_range_delivery_respects_the_response_completion_bound(snapshot, in
             assert headers["status"] == 206
             assert {name.lower(): val for name, val in headers["headers"]}[b"content-length"] == str(size).encode()
             await asyncio.wait_for(cleanup.wait(), 5)
-            assert app.active == 1
+            assert app.active == occupied + 1
             messages = []
             while not client.output_queue.empty():
                 messages.append(client.output_queue.get_nowait())
@@ -803,6 +810,9 @@ def test_real_range_delivery_respects_the_response_completion_bound(snapshot, in
             finish_cleanup.set()
             request_finished.disconnect(hold_cleanup, sender=ArchiveBoxASGIHandler)
             await client.wait(timeout=5)
+            for sibling in siblings:
+                await sibling.send_input({"type": "http.disconnect"})
+            await asyncio.gather(*(sibling.wait(timeout=5) for sibling in siblings))
 
         assert app.active == 0
         while not client.output_queue.empty():

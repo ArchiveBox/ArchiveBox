@@ -27,7 +27,7 @@ class WorkerApplication:
         assert self.application is not None, "Worker startup has not completed"
         # Read local resource/cgroup measurements off the event loop, once per
         # sampling interval rather than adding filesystem work to each request.
-        limit = await asyncio.to_thread(resource_admission.http_limit, self.workers, self.application.active)
+        limit = await asyncio.to_thread(resource_admission.http_request_limit, self.workers, self.application.active)
         self.application.resource_sample = resource_admission.http_sample
         if limit != self.application.max_active:
             self.application.max_active = limit

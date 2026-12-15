@@ -733,7 +733,17 @@ def sql_leaf(term, db, *, rules=None, stack=(), public=False):
         return (rules or RuleQuery()).named_folders(v, stack, public=public)
     if f == "domain":
         return domain_substring(v, db)
-    if f in {"permissions", "status", "title", "url"}:
+    if f == "permissions":
+        # Match the distinct stored values (normally three) then seek the
+        # existing permissions index. LIMIT prevents SQLite from pushing the
+        # regex down to every snapshot. Preserve partial terms and legacy case.
+        pattern = ("" if has_uppercase(v) else "(?i)") + re.escape(v)
+        if connections[db].vendor == "sqlite":
+            matches = "SELECT permissions FROM (SELECT DISTINCT permissions FROM core_snapshot LIMIT -1) WHERE permissions REGEXP %s"
+        else:
+            matches = "SELECT permissions FROM (SELECT DISTINCT permissions FROM core_snapshot OFFSET 0) AS levels WHERE permissions ~ %s"
+        return Q(permissions__in=RawSQL(matches, (pattern,)))
+    if f in {"status", "title", "url"}:
         return substring(f, v)
     if f == "owner":
         owner = substring("crawl__created_by__username", v)

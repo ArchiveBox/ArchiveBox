@@ -149,7 +149,7 @@ def test_open_provider_keys_from_browser_harness_in_both_settings_forms(live_ser
 
     port = urlsplit(live_server.url).port
     machine = Machine.current()
-    machine.config = {**machine.config, "BASE_URL": f"http://archivebox.localhost:{port}"}
+    machine.config = {**machine.config, "BASE_URL": f"http://archivebox.localhost:{port}", "OPENCODE_ENABLED": True}
     machine.save(update_fields=["config"])
     persona = Persona.objects.create(name="Scoped keys browser fixture", created_by=admin_user)
     origin = f"http://admin.archivebox.localhost:{port}"
@@ -174,6 +174,9 @@ def test_open_provider_keys_from_browser_harness_in_both_settings_forms(live_ser
             )
             panel = page.locator(f"#{PANEL}")
             for activate in (link.click, lambda: link.press("Enter")):
+                # Reselect the dependency without clearing the fragment: its
+                # link must still work when no hashchange event fires.
+                dep_tab.click()
                 activate()
                 expect(page).to_have_url(f"{origin}{path}#{PANEL}")
                 expect(panel).to_be_visible()
@@ -181,7 +184,15 @@ def test_open_provider_keys_from_browser_harness_in_both_settings_forms(live_ser
                 expect(search).to_have_value("")
                 for key in PROVIDER_KEYS:
                     expect(panel.locator(f'input[data-config-key="{key}"][type="password"]')).to_have_count(1)
-                # Reselect the dependency without clearing the fragment: its
-                # link must still work when no hashchange event fires.
-                dep_tab.click()
+            model = panel.locator('input[data-config-key="OPENCODE_MODEL"]')
+            model.fill("openai-compatible/Qwen3-8B")
+            test_link = panel.get_by_role("link", name="Test the configuration", exact=True)
+            expect(test_link).to_be_visible()
+            with page.expect_popup() as agent:
+                test_link.click()
+            expect(agent.value).to_have_url(f"{origin}/admin/agent/")
+            expect(agent.value.locator("#opencode-agent-welcome-title")).to_have_text("ArchiveBox AI Agent")
+            agent.value.close()
+            expect(page).to_have_url(f"{origin}{path}#{PANEL}")
+            expect(model).to_have_value("openai-compatible/Qwen3-8B")
         browser.close()

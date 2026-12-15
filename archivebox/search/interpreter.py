@@ -569,8 +569,10 @@ class SnapshotSearch:
             return queryset
         # Forms, exports and REST pagination require a queryset; the SSE path
         # consumes stream() directly and publishes before expensive reads finish.
+        from archivebox.search.query import filter_search_ids
+
         ids = list(self.stream())
-        qs = self.scope.filter(pk__in=ids)
+        qs = filter_search_ids(self.scope, ids)
         if not self.scope.query.order_by and ids:
             # Keep SQL size bounded even for broad metadata branches.
             head = ids[:500]
@@ -1201,11 +1203,9 @@ class SnapshotSearch:
                 for pk in self.sql_rows(self.indexed_witnesses(quick)):
                     confirmed.add(pk.hex)
                     yield pk
-            indexed = set()
             for pk in postings:
                 progressed = pk is not None
                 if pk is not None and pk.hex not in confirmed:
-                    indexed.add(pk)
                     confirmed.add(pk.hex)
                     yield pk
                 # Empty index pages are scheduling opportunities too. Ready
@@ -1228,7 +1228,8 @@ class SnapshotSearch:
             # Native postings establish cheap facts first. Only candidates
             # still unresolved after combining those facts need full SQL/JSON
             # verification, before the exhaustive catalog passes below.
-            if remaining := [pk for pk in self.hinted_ids if pk.hex not in confirmed]:
+            if self.hinted_ids:
+                remaining = (pk for pk in self.hinted_ids if pk.hex not in confirmed)
                 for batch in batched(remaining, PAGE_SIZE):
                     if words and set(words) == self.exhausted_words:
                         # Reuse accumulated facts to check only unresolved SQL
@@ -1242,10 +1243,8 @@ class SnapshotSearch:
                         hits = self.page([rows[pk] for pk in batch if pk in rows], flags)
                     for pk in hits:
                         if pk.hex not in confirmed:
-                            indexed.add(pk)
                             confirmed.add(pk.hex)
                             yield pk
-                qs = qs.exclude(pk__in=remaining)
             if text and isinstance(certain, Q):
                 parallel_sql = self.streaming and not connections[self.scope.db].in_atomic_block
                 while sql_readers and self.active():
@@ -1319,9 +1318,6 @@ class SnapshotSearch:
                 # Exhaustion does not certify that every snapshot was indexed.
                 self.partial = True
                 return
-            exclude_ids = indexed if text and isinstance(certain, Q) else confirmed
-            if exclude_ids:
-                qs = qs.exclude(pk__in=exclude_ids)
         if ordered:
             if not qs.totally_ordered:
                 qs = qs.order_by(*qs.query.order_by, "pk")
@@ -1351,7 +1347,12 @@ class SnapshotSearch:
             # issue a COUNT or walk a second cursor just to animate the toolbar.
             if self.progress and len(page) < PAGE_SIZE:
                 self.progress.total = offset + len(page)
-            hits = self.page(page, flags, offset=offset)
+            # Both sets are already in memory. A NOT IN of every previous
+            # hit would rebind the entire stream for each fallback page.
+            # Advance the cursor on the original page even if all rows were
+            # checked above, so later file-only matches remain reachable.
+            candidates = page if ordered else [snap for snap in page if snap.pk not in self.hinted_ids and snap.pk.hex not in confirmed]
+            hits = self.page(candidates, flags, offset=offset)
             if ordered:
                 matched = set(hits)
                 yield from (snap.pk for snap in page if snap.pk in matched)

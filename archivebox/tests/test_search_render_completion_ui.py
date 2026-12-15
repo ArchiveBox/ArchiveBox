@@ -95,6 +95,7 @@ def test_search_waits_for_final_table(live_server, admin_user, crawl, browser_ru
             footer = page.locator(".changelist-footer").bounding_box()
             reserved = page.locator("#container").evaluate("e => parseFloat(getComputedStyle(e, '::after').height) || 0")
             assert footer["y"] + footer["height"] == pytest.approx(1000 - reserved, abs=2)
+            expect(page.locator(".snapshot-pagination-summary")).to_have_text("Page 1 of 1 · 1 snapshot")
             expect(page.locator(".changelist-footer .snapshot-list-exports")).to_have_count(0)
             # The same controls remain available from the existing sidebar.
             expect(page.locator("#folder-sidebar .library-export-toggle")).to_have_count(1)

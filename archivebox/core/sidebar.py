@@ -220,6 +220,7 @@ def sidebar_page(request, *, mode, public=False, folder_tree=None, adapters=None
             if scope := entry.get("scope"):
                 scope_filters = filters.copy()
                 scope_filters[scope] = entry["filter_value"]
+                scope_filters[f"{scope}_label"] = entry["name"]
                 entry["url"] = "?" + scope_filters.urlencode()
                 entry["selected"] = request.GET.get(scope) == entry["filter_value"]
                 entry["export_urls"] = build_snapshot_export_urls(scope_filters, request=request)
@@ -243,7 +244,7 @@ def sidebar_page(request, *, mode, public=False, folder_tree=None, adapters=None
         else:
             rows, next_key = ranked_tags_page(tags, public=public, sort=sort, cursor=cursor, limit=SIDEBAR_PAGE_SIZE)
         for tag in rows[:SIDEBAR_PAGE_SIZE]:
-            params = {"sidebar": mode, "tag": tag.pk}
+            params = {"sidebar": mode, "tag": tag.pk, "tag_label": tag.name}
             if sort != "count":
                 params["sidebar_sort"] = sort
             url = "?" + urlencode(params)
@@ -288,7 +289,7 @@ def sidebar_page(request, *, mode, public=False, folder_tree=None, adapters=None
             root_id = ids.get(key)
             if root_id is None or roots.get(root_id) != key:
                 continue
-            params = {"sidebar": mode, "domain": scope}
+            params = {"sidebar": mode, "domain": scope, "domain_label": name}
             if sort != "count":
                 params["sidebar_sort"] = sort
             url = "?" + urlencode(params)

@@ -113,6 +113,22 @@ def test_plugin_cards_query_only_their_source_manifests(snapshot, plugin):
     assert escapejs("wget/asset-127.html") in rendered
 
 
+def test_plugin_card_reuses_compilation_but_renders_live_values(snapshot):
+    from archivebox.core.templatetags.core_tags import _compiled_plugin_template, render_plugin_card_document
+
+    first = ArchiveResult.objects.create(snapshot=snapshot, plugin="screenshot", status="succeeded", output_str="first.png")
+    before = render_plugin_card_document(Context({}), first)
+    first.output_str = "second.png"
+    first.save(update_fields=["output_str"])
+    second = ArchiveResult.objects.get(pk=first.pk)
+
+    hits = _compiled_plugin_template.cache_info().hits
+    after = render_plugin_card_document(Context({}), second)
+    assert "first.png" in before and "first.png" not in after
+    assert "second.png" in after and "second.png" not in before
+    assert _compiled_plugin_template.cache_info().hits > hits
+
+
 def test_full_repository_preview_normalizes_manifest_once_per_render(snapshot, client):
     import cProfile
     import pstats

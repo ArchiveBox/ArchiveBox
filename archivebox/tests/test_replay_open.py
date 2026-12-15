@@ -73,3 +73,44 @@ def test_owned_replay_file_worker_reuses_and_cancels_one_lookup(tmp_path):
         assert workers._idle[0][1].pid == sibling
     finally:
         workers.close()
+
+
+def test_parallel_replay_opens_reuse_processes_between_bursts(tmp_path):
+    if sys.platform != "linux":
+        return
+
+    # Named pipes hold each real open until all four requests are in flight.
+    # An instant local file open would let the same process serve every call.
+    paths = [tmp_path / str(index) for index in range(4)]
+    for path in paths:
+        os.mkfifo(path)
+    workers = ReplayOpenWorkers(web_workers=os.process_cpu_count() or 1)
+    try:
+        with ThreadPoolExecutor(len(paths)) as executor:
+            previous = None
+            for _ in range(2):
+                operations = [
+                    ReplayIOOperation("output_path_open", time.perf_counter(), threading.get_ident(), threading.get_native_id())
+                    for path in paths
+                ]
+                opens = [executor.submit(workers.open, path, os.O_RDONLY | os.O_CLOEXEC, op) for path, op in zip(paths, operations)]
+                try:
+                    deadline = time.monotonic() + 5
+                    while not all(op.process_id for op in operations) and time.monotonic() < deadline:
+                        time.sleep(0.01)
+                    pids = {op.process_id for op in operations}
+                    assert None not in pids and len(pids) == len(paths)
+                    if previous is not None:
+                        assert pids == previous
+                    previous = pids
+                    for path, future in zip(paths, opens):
+                        with path.open("r+b", buffering=0) as writer:
+                            writer.write(b"x")
+                            with os.fdopen(future.result(timeout=2), "rb") as reader:
+                                assert reader.read(1) == b"x"
+                finally:
+                    for op in operations:
+                        op.cancel()
+                assert {process.pid for _, process in workers._idle} == pids
+    finally:
+        workers.close()
