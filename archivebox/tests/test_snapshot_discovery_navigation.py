@@ -61,16 +61,16 @@ def test_discovered_cards_and_browse_all_files(snapshot, live_server, browser_ru
             expect(discovered).to_be_visible()
             files_card = page.locator("#stack-tray [data-other-files]")
             files = page.frame_locator("#main-frame")
-            expect(files.locator(".directory-title")).to_have_text("/")
+            expect(files.get_by_role("heading", name="/", level=1, exact=True)).to_be_visible()
             files.get_by_role("link", name="git/", exact=True).click()
-            expect(files.locator(".directory-title")).to_have_text("git/")
+            expect(files.get_by_role("heading", name="git/", level=1, exact=True)).to_be_visible()
             expect(files.get_by_role("link", name="content.html", exact=True)).to_be_visible()
             if target == "card":
                 bounds = files_card.bounding_box()
                 files_card.click(position={"x": bounds["width"] - 8, "y": bounds["height"] - 8})
             else:
                 files_card.get_by_role("link", name="📁 Browse all files", exact=True).click()
-            expect(files.locator(".directory-title")).to_have_text("/")
+            expect(files.get_by_role("heading", name="/", level=1, exact=True)).to_be_visible()
             expect(page.locator(".output-stack-other")).to_have_attribute("aria-expanded", "true")
             expect(files_card).to_have_class("thumb-card selected-card")
             assert len(page.context.pages) == 1

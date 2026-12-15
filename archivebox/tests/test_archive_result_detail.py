@@ -190,7 +190,7 @@ def check_native_result_detail(browser, origin, admin_user, result, mode):
     for frame in frames.all():
         permissions = frame.get_attribute("sandbox").split()
         assert ("allow-same-origin" in permissions) is (mode != "single")
-    expect(page.frame_locator(".result-files-frame").locator(".directory-title")).to_contain_text("screenshot/")
+    expect(page.frame_locator(".result-files-frame").get_by_role("heading", name="screenshot/", level=1, exact=True)).to_be_visible()
     expect(page.frame_locator(".result-files-frame").get_by_text("main.png", exact=True)).to_be_visible()
     plugin_image = page.frame_locator(".result-frame iframe").locator("img").first
     expect(plugin_image).to_be_visible()
