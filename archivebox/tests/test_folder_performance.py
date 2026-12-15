@@ -497,8 +497,9 @@ def test_sidebar_ordering_preserves_scope_and_uses_existing_indexes(admin_client
             cursor.execute("ANALYZE core_snapshot")
 
     for column in (1, 2, 4, 5, 6, 7, 8):
-        for direction in ("", "-"):
-            params = {"folder": folder.pk, "o": f"{direction}{column}", "p": 2}
+        # The first header click retains the previous sort as a tie-breaker.
+        for ordering in (str(column), f"-{column}", f"{column}.-2" if column != 2 else "2.-8"):
+            params = {"folder": folder.pk, "o": ordering, "p": 2}
             with CaptureQueriesContext(connection) as queries:
                 response = admin_client.get("/admin/core/snapshot/", params, HTTP_HOST=ADMIN_TEST_HOST)
             assert response.status_code == 200

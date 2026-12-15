@@ -355,22 +355,21 @@ class SnapshotChangeList(SearchResultsChangeList):
         # Repeating them outside it makes SQLite sort by crawl again.
         if root.query.where and not root.query.annotations:
             root = Snapshot.objects.using(queryset.db).values_list("pk", flat=True)
-        ordered = root.filter(matching)
-        # Selecting the UUID directly makes SQLite scan the wide Snapshot table
-        # for some LIMITs. Resolve it by rowid only after matching the two indexes.
-        # Use the same expression for the stable tie-breaker so the leading
-        # order index remains covering, even when many values are equal.
-        if order_field is not None and not order_field.primary_key:
-            page_id = RawSQL(
-                '(SELECT s.id FROM core_snapshot s WHERE s.rowid = "core_snapshot".rowid)',
-                (),
-                output_field=Snapshot._meta.pk,
-            )
-            ordered = ordered.annotate(_page_id=page_id).values_list("_page_id", flat=True)
-            for i, term in enumerate(ordering):
-                if isinstance(term, str) and term.lstrip("-") in {"pk", Snapshot._meta.pk.name}:
-                    ordering[i] = "-_page_id" if term.startswith("-") else "_page_id"
-        return list(ordered.order_by(*ordering)[offset : offset + limit])
+        ordered = root.filter(matching).order_by(*ordering)
+        if order_field is None:
+            # Computed keys need a bounded top-N sort over all matches.
+            return list(ordered[offset : offset + limit])
+
+        # With multiple sort keys SQLite can treat a small LIMIT as a reason
+        # to scan the whole table. LIMIT -1 prevents subquery flattening so
+        # the index supplies ordered groups and the outer page stops the
+        # coroutine after enough rows. Keep Django's entire ORDER BY intact.
+        from archivebox.uuid_compat import compact_uuid
+
+        sql, params = ordered.query.get_compiler(using=queryset.db).as_sql()
+        with db.cursor() as cursor:
+            cursor.execute(f"SELECT * FROM ({sql} LIMIT -1) LIMIT %s OFFSET %s", (*params, limit, offset))
+            return [compact_uuid(row[0]) for row in cursor]
 
     def set_page_links(self, *, has_next):
         self.next_page_url = self.get_query_string({"p": self.page_num + 1}, remove=["all"]) if has_next else None
