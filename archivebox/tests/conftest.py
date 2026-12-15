@@ -18,6 +18,7 @@ import ctypes
 from urllib.parse import urlsplit
 from datetime import timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from ipaddress import IPv6Address
 from pathlib import Path
 from threading import Event, Thread
 from types import SimpleNamespace
@@ -1632,7 +1633,7 @@ def init_archive(cwd: Path) -> None:
     assert result.returncode == 0, result.stderr
 
 
-def get_free_port() -> int:
+def get_free_port(*, bind_host: str = "127.0.0.1") -> int:
     # After the probe closes, the kernel can reuse an ephemeral port for an
     # outgoing connection before our test server binds it. Reserve outside that
     # range and keep the atomic claim across pytest workers and subprocesses.
@@ -1645,12 +1646,18 @@ def get_free_port() -> int:
     after = range(max(first_port, ephemeral_last + 1), 65536)
     port_count = len(before) + len(after)
     start = secrets.randbelow(port_count) if port_count else 0
+    family = socket.AF_INET6 if ":" in bind_host else socket.AF_INET
+    # Wildcard IPv6 serves both families, so an IPv4 listener must also
+    # conflict with the allocation probe, just as it does with the server.
+    dual_stack = family == socket.AF_INET6 and IPv6Address(bind_host).is_unspecified
     for offset in range(port_count):
         index = (start + offset) % port_count
         port = before[index] if index < len(before) else after[index - len(before)]
-        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        with socket.socket(family, socket.SOCK_STREAM) as sock:
             try:
-                sock.bind(("127.0.0.1", port))
+                if dual_stack:
+                    sock.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 0)
+                sock.bind((bind_host, port))
             except OSError as error:
                 if error.errno in (errno.EADDRINUSE, errno.EACCES):
                     continue

@@ -334,9 +334,7 @@ def test_server_port_probe_uses_address_family(host, family):
     ],
 )
 def test_server_serves_http_over_ipv6(initialized_archive, bind_source, flags, bind_host):
-    with socket.socket(socket.AF_INET6, socket.SOCK_STREAM) as listener:
-        listener.bind(("::1", 0))
-        port = listener.getsockname()[1]
+    port = get_free_port(bind_host=bind_host)
     bind_addr = f"[{bind_host}]:{port}"
     env = cli_env(live=True, BASE_URL="", BIND_ADDR=bind_addr if bind_source == "environment" else "127.0.0.1:5797")
     args = ["server", *flags] + ([bind_addr] if bind_source == "argument" else [])
