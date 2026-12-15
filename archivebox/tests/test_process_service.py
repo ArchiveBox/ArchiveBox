@@ -55,6 +55,16 @@ def test_process_completed_persists_with_uncached_network_interface(tmp_path, re
     assert process.started_at is not None
     assert process.ended_at is not None
     assert process.pid is not None
+    assert process.config_set.process == owner
+    assert process.config_set.created_from == crawl
+    assert process.config_set.parent.created_from == crawl
+    assert process.env["ABX_RUNTIME"] == "archivebox"
+    assert "ABX_RUNTIME" not in Process.objects.values_list("env", flat=True).get(pk=process.pk)
+    crawl.config = {"PLUGINS": "title"}
+    crawl.save(update_fields=["config"])
+    process.refresh_from_db()
+    assert process.env["ABX_RUNTIME"] == "archivebox"
+    assert process.config_set.parent.get_config()["PLUGINS"] == "headers"
 
 
 @pytest.mark.django_db(transaction=True)

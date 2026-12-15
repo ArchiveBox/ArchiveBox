@@ -4,6 +4,12 @@ import archivebox.uuid_compat
 import django.db.models.deletion
 import django.utils.timezone
 from django.db import migrations, models
+from django.db.migrations.exceptions import IrreversibleError
+
+
+def check_config_sets(apps, schema_editor):
+    if apps.get_model("machine", "ConfigSet").objects.using(schema_editor.connection.alias).exists():
+        raise IrreversibleError("Removing ConfigSet would delete configuration history.")
 
 
 class Migration(migrations.Migration):
@@ -57,4 +63,5 @@ class Migration(migrations.Migration):
                 "indexes": [models.Index(fields=["created_from_type", "created_from_id"], name="machine_con_created_d6dc6f_idx")],
             },
         ),
+        migrations.RunPython(migrations.RunPython.noop, check_config_sets),
     ]

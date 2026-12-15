@@ -9,7 +9,7 @@ from archivebox.machine.models import ConfigSet, Process
 pytestmark = pytest.mark.django_db
 
 
-def test_configset_records_runtime_and_resolves_only_the_pinned_versions(crawl):
+def test_configset_records_runtime_and_resolves_saved_config(crawl):
     process = Process.current()
     root = ConfigSet.from_config({"TITLE_TIMEOUT": 10, "DELETE_AFTER": 0, "USE_COLOR": True}, created_from_label="env vars")
     source = ConfigSet.objects.create(parent=root, created_from=crawl, created_from_label="Crawl", config={"TITLE_TIMEOUT": 20})
@@ -125,3 +125,84 @@ def test_configset_rejects_ambiguous_history():
     with pytest.raises(ValueError, match="Removed config keys"):
         ConfigSet.objects.create(created_from_label="Crawl", config={"TIMEOUT": None}, removed_keys=["TIMEOUT"])
     assert not ConfigSet.objects.exists()
+
+
+def test_compact_process_env_preserves_history_and_repeated_runs():
+    from django.core.management import call_command
+    from archivebox.machine.models import PROCESS_STDOUT_FILE_KEY
+
+    machine = Process.current().machine
+    shared = {"USER_AGENT": "ArchiveBox/0.9 " * 100, "TITLE_ENABLED": "True"}
+    hooks = [
+        Process.objects.create(
+            machine=machine,
+            process_type="hook",
+            status="exited",
+            env={**shared, "DELETE_AFTER": "0", "TIMEOUT": value, PROCESS_STDOUT_FILE_KEY: f"/tmp/{i}.log"},
+        )
+        for i, value in enumerate([None, False, 0, ""])
+    ]
+    running = Process.objects.create(machine=machine, process_type="hook", status="running", env=shared)
+    call_command("compact_process_env")
+    rows = Process.objects.filter(pk__in=[hook.pk for hook in hooks])
+    assert rows.values("config_set_id").distinct().order_by().count() == 1
+    config_set = rows.get(pk=hooks[0].pk).config_set
+    assert config_set is not None
+    assert config_set.config == shared
+    assert config_set.created_from is None
+    assert config_set.process == Process.current()
+    assert Process.objects.get(pk=running.pk).config_set_id is None
+    for hook in hooks:
+        raw = rows.values_list("env", flat=True).get(pk=hook.pk)
+        assert raw == {key: value for key, value in hook.env.items() if key not in shared}
+        saved = rows.defer("env").get(pk=hook.pk)
+        assert saved.env == hook.env
+        assert type(saved.env["TIMEOUT"]) is type(hook.env["TIMEOUT"])
+        saved.save()
+        assert rows.values_list("env", flat=True).get(pk=hook.pk) == raw
+    call_command("compact_process_env")
+    assert ConfigSet.objects.count() == 1
+    assert list(rows.values_list("config_set_id", flat=True)) == [config_set.pk] * len(hooks)
+
+
+def test_process_env_admin_search_and_replay(admin_client, snapshot):
+    from django.urls import reverse
+    from archivebox.core.models import ArchiveResult
+    from archivebox.tests.conftest import ADMIN_TEST_HOST
+
+    shared = ConfigSet.objects.create(created_from_label="env vars", config={"USER_AGENT": "SharedAgent"})
+    hook = Process.objects.create(
+        machine=shared.machine,
+        process_type="hook",
+        status="exited",
+        config_set=shared,
+        env={"TITLE_TIMEOUT": "31"},
+    )
+    result = ArchiveResult.objects.create(snapshot=snapshot, process=hook, plugin="title")
+    response = admin_client.get(reverse("admin:machine_process_changelist"), {"q": "SharedAgent"}, HTTP_HOST=ADMIN_TEST_HOST)
+    assert response.status_code == 200
+    rows = list(response.context["cl"].result_list)
+    assert [row.pk for row in rows] == [hook.pk]
+    assert "env" in rows[0].get_deferred_fields()
+    detail = admin_client.get(reverse("admin:machine_process_change", args=[hook.pk]), HTTP_HOST=ADMIN_TEST_HOST)
+    assert detail.status_code == 200
+    assert b"USER_AGENT=SharedAgent" in detail.content
+    assert b"TITLE_TIMEOUT=31" in detail.content
+    command = admin_client.get(reverse("admin:core_archiveresult_replay_command", args=[result.pk]), HTTP_HOST=ADMIN_TEST_HOST)
+    assert command.status_code == 200
+    assert "USER_AGENT=SharedAgent" in command.json()["command"]
+    assert "TITLE_TIMEOUT=31" in command.json()["command"]
+
+
+def test_process_env_changes_do_not_change_other_hooks():
+    shared = ConfigSet.objects.create(created_from_label="env vars", config={"USER_AGENT": "SharedAgent"})
+    hook = Process.objects.create(machine=shared.machine, config_set=shared, env={"TIMEOUT": "20"})
+    other = Process.objects.create(machine=shared.machine, config_set=shared)
+    saved = Process.objects.get(pk=hook.pk)
+    saved.env.update({"TIMEOUT": "40"})
+    saved.save(update_fields=["env"])
+    assert Process.objects.values_list("env", flat=True).get(pk=hook.pk) == {"TIMEOUT": "40"}
+    del saved.env["USER_AGENT"]
+    saved.save(update_fields=["env"])
+    assert Process.objects.get(pk=hook.pk).env == {"TIMEOUT": "40"}
+    assert Process.objects.get(pk=other.pk).env == {"USER_AGENT": "SharedAgent"}

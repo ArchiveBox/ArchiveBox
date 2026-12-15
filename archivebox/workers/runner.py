@@ -301,7 +301,7 @@ class CrawlRunner:
             env_filter=filter_crawl_env,
             interrupted_hook_prompt=self._prompt_in_foreground if interactive_interrupts else None,
         )
-        PersistedProcessService(self.bus)
+        self.persisted_process_service = PersistedProcessService(self.bus)
         self.binary_process_service = ArchiveBoxBinaryService(self.bus)
         BinaryService(self.bus)
         TagService(self.bus)
@@ -1077,6 +1077,7 @@ class CrawlRunner:
         self.persona = self.crawl.resolve_persona()
         self.runtime_persona = self.persona or Persona(name="Default")
         self.base_config = get_config(crawl=self.crawl, overrides=self.config_overrides)
+        self.persisted_process_service.record_crawl_config(machine, self.persona, self.crawl)
         # The merged user payload owns auth paths and binary selections. The
         # install phase publishes resolved binaries; stale machine paths must
         # not override explicit runtime settings before that phase runs.

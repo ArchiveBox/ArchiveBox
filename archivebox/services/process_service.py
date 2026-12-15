@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import asyncio
 import contextvars
+import json
+import os
 from datetime import datetime
 from pathlib import Path
 from typing import ClassVar
@@ -65,6 +67,8 @@ class ProcessService(BaseService):
 
     def __init__(self, bus):
         self._iface = None
+        self._crawl_config = None
+        self._env_configs = {}
         self._completed_queue: asyncio.Queue[tuple[ProcessCompletedEvent, contextvars.Context, asyncio.Future[dict | None]]] = (
             asyncio.Queue()
         )
@@ -74,6 +78,54 @@ class ProcessService(BaseService):
         self.bus.on(ProcessCompletedEvent, self.on_ProcessCompletedEvent__save_to_db)
         self.bus.on(CrawlCleanupEvent, self.on_CrawlCleanupEvent__flush_completed)
         self.bus.on(CrawlCompletedEvent, self.on_CrawlCompletedEvent__flush_completed)
+
+    def record_crawl_config(self, machine, persona, crawl):
+        from archivebox.machine.models import ConfigSet
+
+        # Freeze the inputs when CrawlRunner reads them. Hook completion can
+        # happen much later, after a user has changed Machine or Persona.
+        parent = ConfigSet.objects.create(created_from=machine, created_from_label="Machine.config", config=machine.config or {})
+        if persona is not None:
+            parent = ConfigSet.objects.create(
+                parent=parent,
+                created_from=persona,
+                created_from_label="Persona",
+                config=persona.get_derived_config(),
+            )
+        self._crawl_config = ConfigSet.objects.create(
+            parent=parent,
+            created_from=crawl,
+            created_from_label="Crawl.config",
+            config=crawl.config or {},
+        )
+        self._env_configs.clear()
+
+    def split_env(self, env):
+        from abx_dl.config import GlobalConfig
+        from archivebox.machine.models import ConfigSet, PROCESS_ENV_KEYS
+
+        if self._crawl_config is None:
+            return None, env
+        # The executor exports strings and filters plugin settings. Keep the
+        # shared values exactly as exported for replay and admin search. Paths,
+        # Snapshot overrides and plugin-specific values stay on the Process.
+        shared = {
+            key: value
+            for key, value in env.items()
+            if key not in PROCESS_ENV_KEYS
+            and (key.endswith("_ENABLED") or key in GlobalConfig.model_fields or (key in os.environ and os.environ[key] == value))
+        }
+        key = json.dumps(shared, sort_keys=True)
+        if key not in self._env_configs:
+            parent = self._crawl_config
+            self._env_configs[key] = ConfigSet.objects.create(
+                parent=parent,
+                created_from=parent.created_from,
+                created_from_label="env vars",
+                config=shared,
+                removed_keys=sorted(parent.get_config().keys() - shared.keys()),
+            ).pk
+        return self._env_configs[key], {key: value for key, value in env.items() if key not in shared}
 
     async def current_iface(self):
         if self._iface is None:
@@ -139,6 +191,7 @@ class ProcessService(BaseService):
             process.pwd = event.output_dir
             process.parent_id = process.parent_id or owner.id
             process.cmd = [event.hook_path, *event.hook_args]
+            process.config_set = None
             process.env = process_env
             process.timeout = event.timeout
             process.pid = event.pid or None
@@ -265,12 +318,17 @@ class ProcessService(BaseService):
         # Completion archives failed/cancelled logs under their original unique
         # names; successful logs are deleted. Preserve exact live paths otherwise.
         for key in (PROCESS_STDOUT_FILE_KEY, PROCESS_STDERR_FILE_KEY):
-            recorded = process.env.get(key)
+            recorded = process.__dict__["env"].get(key)
             if isinstance(recorded, str) and recorded:
                 process_env[key] = (
                     str(Path(event.output_dir) / Path(recorded).name) if event.exit_code != 0 or event.cancelled else recorded
                 )
 
+        # Keep live hooks self-contained. Commit the FK and overrides with
+        # the exit status so interrupted writes never leave a partial env.
+        config_set_id = None
+        if process_type == Process.TypeChoices.HOOK and self._crawl_config is not None:
+            config_set_id, process_env = await sync_to_async(self.split_env, thread_sensitive=True)(process_env)
         missing_cmd = not process.cmd
         updates = {
             "machine_id": iface.machine_id,
@@ -278,6 +336,7 @@ class ProcessService(BaseService):
             "parent_id": process.parent_id,
             "pwd": event.output_dir,
             "env": process_env,
+            "config_set_id": config_set_id,
             "pid": event.pid or process.pid,
             "url": event.url or process.url,
             "process_type": process_type or process.process_type,

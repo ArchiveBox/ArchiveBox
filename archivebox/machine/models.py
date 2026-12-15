@@ -23,6 +23,7 @@ from django.db import IntegrityError, transaction
 from django.core.exceptions import ObjectDoesNotExist
 from django.db import models
 from django.db.models import Q, QuerySet
+from django.db.models.query_utils import DeferredAttribute
 from django.utils import timezone
 from django.utils.functional import cached_property
 
@@ -61,6 +62,24 @@ START_TIME_TOLERANCE = 5.0  # Seconds tolerance for start time matching
 PROCESS_PID_NAMESPACE_KEY = "_ARCHIVEBOX_PID_NAMESPACE"
 PROCESS_STDOUT_FILE_KEY = "_ARCHIVEBOX_STDOUT_FILE"
 PROCESS_STDERR_FILE_KEY = "_ARCHIVEBOX_STDERR_FILE"
+# Retention and runtime cleanup query these keys directly in SQL. Hook
+# context and log paths also belong only to the individual invocation.
+PROCESS_ENV_KEYS = frozenset(
+    {
+        PROCESS_PID_NAMESPACE_KEY,
+        PROCESS_STDOUT_FILE_KEY,
+        PROCESS_STDERR_FILE_KEY,
+        "DELETE_AFTER",
+        "CRAWL_DIR",
+        "TMP_DIR",
+        "ACTIVE_PERSONA",
+        "SNAP_DIR",
+        "EXTRA_CONTEXT",
+        "CACHE_CANDIDATES",
+        "PATH",
+        "PNPM_HOME",
+    },
+)
 
 
 def get_current_pid_namespace() -> str:
@@ -883,10 +902,52 @@ class Binary(ModelWithHealthStats, ModelWithQueue):
 # =============================================================================
 
 
+class ProcessEnv(DeferredAttribute):
+    """Keep Process.env lazy, including on a Process loaded by select_related()."""
+
+    def __set__(self, instance, values):
+        # A data descriptor also runs for non-deferred fields in __dict__.
+        vars(instance)["env"] = values
+        vars(instance).pop("_env_config", None)
+
+    def __get__(self, instance, cls=None):
+        values = super().__get__(instance, cls)
+        if instance is None:
+            return values
+        process = cast("Process", instance)
+        if not process.config_set_id:
+            return values
+        # Cache the actual dict so callers can still use process.env.update().
+        # A field assignment or refresh_from_db replaces the dict.
+        fields = vars(process)
+        if "_env_config" not in fields:
+            fields["_env_config"] = cast("ConfigSet", process.config_set).get_config()
+            values = fields["env"] = fields["_env_config"] | values
+        return values
+
+
+class ProcessEnvField(models.JSONField):
+    descriptor_class = ProcessEnv
+
+    def deconstruct(self):
+        # The existing JSON column only needs a different Python accessor.
+        name, _, args, kwargs = super().deconstruct()
+        return name, "django.db.models.JSONField", args, kwargs
+
+    def pre_save(self, model_instance, add):
+        env = super().pre_save(model_instance, add)
+        # Saving a Process after reading env must not copy shared keys back.
+        if cast("Process", model_instance).config_set_id:
+            return ConfigSet.overrides(env, vars(model_instance)["_env_config"])
+        return env
+
+
 class ProcessQuerySet(PagedQuerySet):
     def update(self, **kwargs):
         from archivebox.api.webhook_events import track_lifecycle_update
 
+        if "env" in kwargs and "config_set" not in kwargs and "config_set_id" not in kwargs:
+            kwargs["config_set_id"] = None
         with track_lifecycle_update(self, kwargs):
             return super().update(**kwargs)
 
@@ -1064,7 +1125,9 @@ class Process(ModelWithDeleteAfter, models.Model):
         blank=True,
         help_text="Command as array of arguments",
     )
-    env = models.JSONField(
+    config_set = models.ForeignKey("ConfigSet", null=True, blank=True, editable=False, on_delete=models.PROTECT, related_name="processes")
+    config_set_id: uuid.UUID | None
+    env = ProcessEnvField(
         default=dict,
         null=False,
         blank=True,
@@ -1201,6 +1264,17 @@ class Process(ModelWithDeleteAfter, models.Model):
         cmd_str = " ".join(self.cmd[:3]) if self.cmd else "(no cmd)"
         return f"Process[{self.id}] {cmd_str} ({self.status})"
 
+    def save(self, *args, **kwargs):
+        fields = kwargs.get("update_fields")
+        if (fields is None or "env" in fields) and "_env_config" in vars(self):
+            # Deleting an inherited key requires a complete replacement. History
+            # remains available to every other Process sharing the ConfigSet.
+            if not vars(self)["_env_config"].keys() <= self.env.keys():
+                self.config_set = None
+                if fields is not None:
+                    kwargs["update_fields"] = {*fields, "config_set"}
+        super().save(*args, **kwargs)
+
     @classmethod
     def expired_candidates(cls):
         # Exclude protected creators before LIMIT so a full batch of them cannot
@@ -1208,7 +1282,8 @@ class Process(ModelWithDeleteAfter, models.Model):
         return super().expired_candidates().exclude(config_sets__isnull=False)
 
     def get_delete_after_config_value(self):
-        value = self.env.get("DELETE_AFTER")
+        # Retention scans must not resolve the entire config for each hook.
+        value = (self.__dict__["env"] if "env" in self.__dict__ else self.env).get("DELETE_AFTER")
         if value not in (None, ""):
             return value
         value = (self.machine.config or {}).get("DELETE_AFTER")
@@ -2648,11 +2723,11 @@ class ConfigSetQuerySet(models.QuerySet):
         raise ValueError("ConfigSet is append-only")
 
     def bulk_create(self, objs, *args, **kwargs):
-        raise ValueError("ConfigSet is append-only. Create each version with its runtime process.")
+        raise ValueError("ConfigSet is append-only")
 
 
 class ConfigSet(models.Model):
-    """An immutable layer of configuration captured by a particular process."""
+    """Configuration overrides recorded by a process."""
 
     id = CompactUUIDField(primary_key=True, default=uuid7, editable=False)
     parent = models.ForeignKey("self", null=True, blank=True, on_delete=models.PROTECT, related_name="children")
@@ -2726,33 +2801,35 @@ class ConfigSet(models.Model):
         matches = cls.objects.using(using).filter(created_from_type=source_type, created_from_id=str(instance.pk))
         models.QuerySet.update(matches, created_from_type=None, created_from_id=None)
 
-    @classmethod
-    def from_config(cls, config: dict, *, created_from_label: str, created_from=None, parent: ConfigSet | None = None) -> ConfigSet:
-        """Record only the differences from a complete, resolved parent configuration."""
-        inherited = parent.get_config() if parent is not None else {}
-        # Compare JSON types too. Python equality alone loses changes like true -> 1.
-        overrides = {
+    @staticmethod
+    def overrides(config, inherited):
+        # Python equality alone loses changes like true -> 1.
+        return {
             key: value
             for key, value in config.items()
             if key not in inherited or json.dumps(value, sort_keys=True) != json.dumps(inherited[key], sort_keys=True)
         }
+
+    @classmethod
+    def from_config(cls, config: dict, *, created_from_label: str, created_from=None, parent: ConfigSet | None = None) -> ConfigSet:
+        """Record only the differences from a complete, resolved parent configuration."""
+        inherited = parent.get_config() if parent is not None else {}
         return cls.objects.create(
             parent=parent,
             created_from_label=created_from_label,
             created_from=created_from,
-            config=overrides,
+            config=cls.overrides(config, inherited),
             removed_keys=sorted(inherited.keys() - config.keys()),
         )
 
     def get_config(self) -> dict:
         """Resolve historical values without consulting live settings or defaults."""
-        # The caller may have edited a JSON dict in memory. Only the persisted
-        # versions can serve as the basis for a durable child diff.
+        # Read saved values because callers may have edited a dict in memory.
         layers = []
-        versions = ConfigSet.objects.using(self._state.db).values_list("parent_id", "config", "removed_keys")
+        rows = ConfigSet.objects.using(self._state.db).values_list("parent_id", "config", "removed_keys")
         pk = self.pk
         while pk is not None:
-            pk, overrides, removed_keys = versions.get(pk=pk)
+            pk, overrides, removed_keys = rows.get(pk=pk)
             layers.append((overrides, removed_keys))
         config = {}
         for overrides, removed_keys in reversed(layers):
