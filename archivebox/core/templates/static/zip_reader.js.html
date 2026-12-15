@@ -1,0 +1,268 @@
+        // Only expose listing a directory and opening a file. Keep range reads,
+        // ZIP64 offsets, decompression and integrity checks private to this reader.
+        const indexZip = (() => {
+          const CHUNK = 256 * 1024, decoder = new TextDecoder();
+          const safePath = (name) => {
+            const p = name.replace(/\\/g, "/").replace(/\/$/, "");
+            return p &&
+              !p.startsWith("/") &&
+              !p.split("/").some((x) => !x || x === "." || x === "..")
+              ? p
+              : null;
+          };
+          const view = (b) => new DataView(b.buffer, b.byteOffset, b.byteLength);
+          const u64 = (v, p) => {
+            const n = v.getBigUint64(p, true);
+            if (n > BigInt(Number.MAX_SAFE_INTEGER))
+              throw Error("ZIP offsets exceed browser precision");
+            return Number(n);
+          };
+          async function rangeResponse(archive, start, length, signal) {
+            if (
+              !Number.isSafeInteger(start) ||
+              !Number.isSafeInteger(length) ||
+              start < 0 ||
+              length <= 0 ||
+              start + length > archive.size
+            )
+              throw Error("Invalid ZIP byte range");
+            const response = await fetch(archive.url, {
+              headers: { Range: `bytes=${start}-${start + length - 1}` },
+              signal,
+            });
+            const expected = `bytes ${start}-${start + length - 1}/${
+              archive.size
+            }`;
+            if (
+              response.status !== 206 ||
+              response.headers.get("Content-Range") !== expected
+            ) {
+              await response.body?.cancel();
+              throw Error("ZIP browsing requires HTTP byte-range support");
+            }
+            return response;
+          }
+          async function range(archive, start, length, signal) {
+            const response = await rangeResponse(archive, start, length, signal),
+              reader = response.body.getReader(),
+              result = new Uint8Array(length);
+            let offset = 0;
+            try {
+              while (true) {
+                const { done, value } = await reader.read();
+                if (done) break;
+                if (offset + value.length > length)
+                  throw Error("ZIP range exceeds requested size");
+                result.set(value, offset);
+                offset += value.length;
+              }
+              if (offset !== length) throw Error("Incomplete ZIP byte range");
+              return result;
+            } finally {
+              await reader.cancel();
+            }
+          }
+          async function list(archive) {
+            const tail = await range(
+              archive,
+              Math.max(0, archive.size - 65557),
+              Math.min(archive.size, 65557)
+            );
+            const v = view(tail);
+            let end = -1;
+            for (let i = tail.length - 22; i >= 0; i--)
+              if (
+                v.getUint32(i, true) === 0x06054b50 &&
+                i + 22 + v.getUint16(i + 20, true) === tail.length
+              ) {
+                end = i;
+                break;
+              }
+            if (end < 0) throw Error("Missing ZIP directory");
+            if (v.getUint16(end + 4, true) || v.getUint16(end + 6, true))
+              throw Error("Multi-volume ZIPs are not supported");
+            let count = v.getUint16(end + 10, true),
+              size = v.getUint32(end + 12, true),
+              offset = v.getUint32(end + 16, true);
+            if (count === 65535 || size === 0xffffffff || offset === 0xffffffff) {
+              const locatorOffset = archive.size - tail.length + end - 20,
+                locator = view(await range(archive, locatorOffset, 20));
+              if (
+                locator.getUint32(0, true) !== 0x07064b50 ||
+                locator.getUint32(4, true) !== 0 ||
+                locator.getUint32(16, true) !== 1
+              )
+                throw Error("Invalid ZIP64 locator");
+              const z = view(await range(archive, u64(locator, 8), 56));
+              if (
+                z.getUint32(0, true) !== 0x06064b50 ||
+                z.getUint32(16, true) ||
+                z.getUint32(20, true)
+              )
+                throw Error("Invalid ZIP64 directory");
+              count = u64(z, 32);
+              size = u64(z, 40);
+              offset = u64(z, 48);
+            }
+            if (count > 100000)
+              throw Error(
+                "ZIP has more than 100,000 entries; use the ZIP download"
+              );
+            if (offset + size > archive.size || offset < 0)
+              throw Error("Invalid ZIP directory bounds");
+            // The end-record search often fetched the entire central directory.
+            // Start with that range and fetch more only when a record falls outside it.
+            let buffer = tail,
+              base = archive.size - tail.length;
+            const read = async (position, length) => {
+              if (position < offset || position + length > offset + size)
+                throw Error("Invalid ZIP entry bounds");
+              if (position < base || position + length > base + buffer.length) {
+                base = position;
+                buffer = await range(
+                  archive,
+                  position,
+                  Math.min(Math.max(CHUNK, length), offset + size - position)
+                );
+              }
+              return buffer.subarray(position - base, position - base + length);
+            };
+            const entries = [];
+            let cursor = offset;
+            for (let i = 0; i < count; i++) {
+              const h = view(await read(cursor, 46));
+              if (h.getUint32(0, true) !== 0x02014b50)
+                throw Error("Invalid ZIP directory entry");
+              const nameLength = h.getUint16(28, true),
+                extraLength = h.getUint16(30, true),
+                commentLength = h.getUint16(32, true),
+                flags = h.getUint16(8, true),
+                method = h.getUint16(10, true),
+                crc = h.getUint32(16, true),
+                date = h.getUint16(14, true),
+                time = h.getUint16(12, true);
+              let compressed = h.getUint32(20, true),
+                size = h.getUint32(24, true),
+                local = h.getUint32(42, true);
+              const fields = await read(
+                  cursor + 46,
+                  nameLength + extraLength + commentLength
+                ),
+                name = decoder.decode(fields.subarray(0, nameLength)),
+                extra = view(
+                  fields.subarray(nameLength, nameLength + extraLength)
+                );
+              for (let p = 0; p + 4 <= extra.byteLength; ) {
+                const id = extra.getUint16(p, true),
+                  length = extra.getUint16(p + 2, true);
+                if (p + 4 + length > extra.byteLength)
+                  throw Error("Invalid ZIP extra field");
+                if (id === 1) {
+                  let q = p + 4;
+                  const next = () => {
+                    if (q + 8 > p + 4 + length)
+                      throw Error("Invalid ZIP64 entry");
+                    const n = u64(extra, q);
+                    q += 8;
+                    return n;
+                  };
+                  if (size === 0xffffffff) size = next();
+                  if (compressed === 0xffffffff) compressed = next();
+                  if (local === 0xffffffff) local = next();
+                }
+                p += 4 + length;
+              }
+              const path = safePath(name);
+              if (path)
+                entries.push({
+                  path,
+                  directory: name.endsWith("/"),
+                  size,
+                  compressed,
+                  local,
+                  flags,
+                  method,
+                  crc,
+                  archive,
+                  date: date
+                    ? new Date(
+                        1980 + (date >> 9),
+                        ((date >> 5) & 15) - 1,
+                        date & 31,
+                        time >> 11,
+                        (time >> 5) & 63,
+                        (time & 31) * 2
+                      )
+                    : null,
+                });
+              cursor += 46 + nameLength + extraLength + commentLength;
+            }
+            // Expose the same per-folder metadata and lazy streams as saved files.
+            // Do not decompress or even read local headers until an entry is opened.
+            return (prefix) => {
+              const children = new Map();
+              for (const file of entries) {
+                if (!file.path.startsWith(prefix)) continue;
+                const tail = file.path.slice(prefix.length), name = tail.split("/")[0];
+                if (!name) continue;
+                if (file.directory || tail.includes("/")) {
+                  if (!children.get(name)?.directory)
+                    children.set(name, {name, path: prefix + name, directory: true, size: 0});
+                } else if (!children.has(name)) {
+                  children.set(name, {
+                    name, path: file.path, size: file.size, date: file.date, directory: false,
+                    open: signal => entryStream(file, signal),
+                  });
+                }
+              }
+              return [...children.values()];
+            };
+          }
+          const crcTable = Uint32Array.from({ length: 256 }, (_, n) => {
+            for (let i = 0; i < 8; i++)
+              n = n & 1 ? 0xedb88320 ^ (n >>> 1) : n >>> 1;
+            return n >>> 0;
+          });
+          async function entryStream(file, signal) {
+            if (file.flags & 1)
+              throw Error("Encrypted ZIP entries cannot be previewed");
+            if (![0, 8].includes(file.method))
+              throw Error("This ZIP compression method cannot be previewed");
+            const h = view(await range(file.archive, file.local, 30, signal));
+            if (h.getUint32(0, true) !== 0x04034b50)
+              throw Error("Invalid ZIP file header");
+            const start =
+              file.local + 30 + h.getUint16(26, true) + h.getUint16(28, true);
+            let stream = file.compressed
+              ? (
+                  await rangeResponse(
+                    file.archive,
+                    start,
+                    file.compressed,
+                    signal
+                  )
+                ).body
+              : new Blob([]).stream();
+            if (file.method === 8)
+              stream = stream.pipeThrough(new DecompressionStream("deflate-raw"));
+            let size = 0,
+              crc = 0xffffffff;
+            return stream.pipeThrough(
+              new TransformStream({
+                transform(chunk, controller) {
+                  size += chunk.length;
+                  if (size > file.size)
+                    throw Error("ZIP entry exceeds its declared size");
+                  for (const byte of chunk)
+                    crc = crcTable[(crc ^ byte) & 255] ^ (crc >>> 8);
+                  controller.enqueue(chunk);
+                },
+                flush() {
+                  if (size !== file.size || (crc ^ 0xffffffff) >>> 0 !== file.crc)
+                    throw Error("ZIP file size or checksum mismatch");
+                },
+              })
+            );
+          }
+          return list;
+        })();

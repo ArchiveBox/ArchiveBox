@@ -1,0 +1,51 @@
+<style>
+  pre .syntax-comment { color: #667085; }
+  pre .syntax-string { color: #11633e; }
+  pre .syntax-key { color: #0759aa; }
+  pre .syntax-value { color: #7541ac; }
+  pre .syntax-keyword { color: #b3254d; }
+  pre .syntax-symbol { color: #596f89; }
+  :is(.archivebox-text-preview, .thumbnail-text-pre) .syntax-comment { color: #a1aab8; }
+  :is(.archivebox-text-preview, .thumbnail-text-pre) .syntax-string { color: #99dbad; }
+  :is(.archivebox-text-preview, .thumbnail-text-pre) .syntax-key { color: #8ac4ff; }
+  :is(.archivebox-text-preview, .thumbnail-text-pre) .syntax-value { color: #ceb1ff; }
+  :is(.archivebox-text-preview, .thumbnail-text-pre) .syntax-keyword { color: #ff91a2; }
+  :is(.archivebox-text-preview, .thumbnail-text-pre) .syntax-symbol { color: #acbfd6; }
+</style>
+<script id="archivebox-highlight">
+  function highlightCode(pre) {
+    // Bound both scanning and DOM growth for minified files and long logs.
+    // Leave the rest as a single selectable text node, including any whitespace.
+    const text = pre.textContent;
+    const sample = text.slice(0, pre.classList.contains("entry-preview") ? 256 : 65536);
+    const tokens = new RegExp([
+      /(?<comment>#[^\r\n]*|\/\/[^\r\n]*)/.source,
+      /(?<string>"(?:\\.|[^"\\\r\n])*"|'(?:\\.|[^'\\\r\n])*')/.source,
+      /(?<key>\b\w+(?=[ \t]*[:=])|\$\w+)/.source,
+      /(?<value>\b(?:\d+(?:\.\d+)?|true|false|null|True|False|None|INFO|DEBUG)\b)/.source,
+      /(?<keyword>\b(?:if|then|else|elif|fi|for|in|do|done|while|return|import|from|def|class|function|const|let|var|async|await|export|echo|WARN|WARNING|ERROR|FATAL)\b)/.source,
+      /(?<symbol>[()[\]{}=:;,]+)/.source,
+    ].join("|"), "g");
+    const fragment = document.createDocumentFragment();
+    let start = 0, count = 0;
+    for (const match of sample.matchAll(tokens)) {
+      let kind = Object.keys(match.groups).find(key => match.groups[key]);
+      const end = match.index + match[0].length;
+      if (kind === "string" && /^[ \t]*:/.test(sample.slice(end))) kind = "key";
+      if (match.index > start) fragment.append(text.slice(start, match.index));
+      const span = document.createElement("span");
+      span.className = "syntax-" + kind;
+      // Archived source is inert text, even when a string contains HTML.
+      span.textContent = match[0];
+      fragment.append(span);
+      start = end;
+      if (++count === 4096) break;
+    }
+    if (start) {
+      fragment.append(text.slice(start));
+      pre.replaceChildren(fragment);
+    }
+    return pre;
+  }
+  document.querySelectorAll("pre.archivebox-text-preview, pre.thumbnail-text-pre").forEach(highlightCode);
+</script>
