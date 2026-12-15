@@ -80,18 +80,49 @@ def casefold_archive_path(root: Path, rel_path: str) -> tuple[Path, str]:
         entries = os.scandir(parent)
     # Usually only the leaf is missing. Open its parent directly instead of
     # listing every ancestor (a snapshot can contain thousands of directories).
-    name = None
     with entries:
-        for entry in entries:
-            if entry.name == relative.name:
-                name = entry.name
-                break
-            if name is None and entry.name.casefold() == relative.name.casefold():
-                name = entry.name
+        name = _casefold_entry_name(entries, relative.name)
     if name is None:
         raise FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT), parent / relative.name)
     path = parent / name
     return path, path.relative_to(root).as_posix()
+
+
+def _casefold_entry_name(entries, requested):
+    folded = requested.casefold()
+    candidate = None
+    for entry in entries:
+        if entry.name == requested:
+            return requested
+        if candidate is None and entry.name.casefold() == folded:
+            candidate = entry.name
+    return candidate
+
+
+def _open_casefold_archive_path(root, relative, flags):
+    relative = Path(relative)
+    if not relative.parts:
+        raise FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT), root)
+    parent = root / relative.parent
+    directory_flags = os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC
+    try:
+        directory = os.open(parent, directory_flags)
+    except (FileNotFoundError, NotADirectoryError):
+        if relative.parent == Path("."):
+            raise
+        parent, _ = casefold_archive_path(root, relative.parent.as_posix())
+        directory = os.open(parent, directory_flags)
+    try:
+        with os.scandir(directory) as entries:
+            name = _casefold_entry_name(entries, relative.name)
+        if name is None:
+            raise FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT), parent / relative.name)
+        # The exact open already missed. Reuse the scanned parent so the
+        # corrected leaf does not revalidate all remote ancestors again.
+        matched = (parent / name).relative_to(root).as_posix()
+        return matched, os.open(name, flags, dir_fd=directory)
+    finally:
+        os.close(directory)
 
 
 class ReplayOpenWorkers:
@@ -198,14 +229,17 @@ class ReplayOpenWorkers:
             raise OSError(errno.EIO, "Archive root must be absolute", paths[0])
         return root
 
-    def casefold(self, root, relative, operation):
-        # A FUSE directory listing can block just like an open. Let the
-        # request cancel it before handing the matched path back for validation.
-        encoded = self._exchange(b"C" + os.fsencode(root) + b"\0" + os.fsencode(relative), root / relative, operation)
-        matched = Path(os.fsdecode(encoded))
-        if matched.is_absolute() or not matched.parts or ".." in matched.parts:
-            raise OSError(errno.EIO, "Invalid archive path response", root)
-        return root / matched, matched.as_posix()
+    def casefold(self, root, relative, flags, operation):
+        request = b"C" + struct.pack("!I", flags) + os.fsencode(root) + b"\0" + os.fsencode(relative)
+        encoded, fd = self._exchange(request, root / relative, operation)
+        try:
+            matched = Path(os.fsdecode(encoded))
+            if matched.is_absolute() or not matched.parts or ".." in matched.parts:
+                raise OSError(errno.EIO, "Invalid archive path response", root)
+            return root / matched, matched.as_posix(), fd
+        except BaseException:
+            os.close(fd)
+            raise
 
     def scan_directory(self, path, pinned_directory, operation):
         import json
@@ -247,9 +281,12 @@ class ReplayOpenWorkers:
                 reusable = True
                 raise OSError(result, os.strerror(result), path)
             if returns_path:
-                if result or len(payload) == 4 or descriptors or b"\0" in payload[4:]:
+                has_fd = request[:1] == b"C"
+                if result or len(payload) == 4 or len(descriptors) != int(has_fd) or b"\0" in payload[4:]:
                     raise OSError(errno.EIO, "Invalid archive path response", path)
                 reusable = True
+                if has_fd:
+                    return payload[4:], descriptors.pop()
                 return payload[4:]
             if result or len(payload) != 4 or len(descriptors) != 1:
                 raise OSError(errno.EIO, "Invalid archive file lookup response", path)
@@ -295,10 +332,10 @@ def _collect_directory_entries(path, pinned_fd):
         raise
 
 
-def _send_lookup_descriptor(channel, fd):
+def _send_lookup_descriptor(channel, fd, payload=b""):
     try:
         rights = array.array("i", [fd])
-        channel.sendmsg([bytes(4)], [(socket.SOL_SOCKET, socket.SCM_RIGHTS, rights)])
+        channel.sendmsg([bytes(4), payload], [(socket.SOL_SOCKET, socket.SCM_RIGHTS, rights)])
     finally:
         os.close(fd)
 
@@ -349,13 +386,14 @@ def _serve_lookup_channel(channel_fd, parent_pid):
                     channel.send(bytes(4) + os.fsencode(root))
                 continue
             if request[:1] == b"C":
-                root, _, relative = request[1:].partition(b"\0")
+                (mode,) = struct.unpack_from("!I", request, 1)
+                root, _, relative = request[5:].partition(b"\0")
                 try:
-                    _, matched = casefold_archive_path(Path(os.fsdecode(root)), os.fsdecode(relative))
+                    matched, fd = _open_casefold_archive_path(Path(os.fsdecode(root)), os.fsdecode(relative), mode)
                 except OSError as exc:
                     channel.send(struct.pack("!I", exc.errno or errno.EIO))
                 else:
-                    channel.send(bytes(4) + os.fsencode(matched))
+                    _send_lookup_descriptor(channel, fd, os.fsencode(matched))
                 continue
             if request[:1] != b"F":
                 channel.send(struct.pack("!I", errno.EINVAL))

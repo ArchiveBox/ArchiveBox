@@ -31,12 +31,23 @@ def test_archive_casefold_preserves_resolved_relative_path(tmp_path):
     def operation():
         return ReplayIOOperation("casefold_lookup", time.perf_counter(), threading.get_ident(), threading.get_native_id())
 
+    flags = os.O_PATH | os.O_CLOEXEC
+
+    def check_open(relative):
+        matched, matched_relative, fd = workers.casefold(tmp_path, relative, flags, operation())
+        try:
+            assert (matched, matched_relative) == expected
+            assert not os.get_inheritable(fd)
+            assert Path(f"/proc/self/fd/{fd}").read_bytes() == b"archive output"
+        finally:
+            os.close(fd)
+
     try:
-        assert workers.casefold(tmp_path, "subdirectory/index.html", operation()) == expected
+        check_open("subdirectory/index.html")
         pid = workers._idle[0][1].pid
         with pytest.raises(FileNotFoundError):
-            workers.casefold(tmp_path, "subdirectory/missing", operation())
-        assert workers.casefold(tmp_path, requested, operation()) == expected
+            workers.casefold(tmp_path, "subdirectory/missing", flags, operation())
+        check_open(requested)
         assert workers._idle[0][1].pid == pid
     finally:
         workers.close()

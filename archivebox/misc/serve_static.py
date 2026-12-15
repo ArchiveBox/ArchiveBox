@@ -226,15 +226,17 @@ def _open_archive_path(
                     if case_sensitive:
                         raise
                     with measure_replay_io(request, "casefold_lookup") as operation:
-                        if _use_replay_open_process(request, operation, fullpath):
-                            fullpath, rel_path = request.scope[REPLAY_CASEFOLD_PATH](root, rel_path, operation)
+                        isolated = _use_replay_open_process(request, operation, fullpath)
+                        if isolated:
+                            fullpath, rel_path, fd = request.scope[REPLAY_CASEFOLD_PATH](root, rel_path, flags, operation)
                         else:
                             fullpath, rel_path = casefold_archive_path(root, rel_path)
-                    with measure_replay_io(request, "output_path_open") as operation:
-                        if _use_replay_open_process(request, operation, fullpath):
-                            fd = request.scope[REPLAY_OPEN_FILES](fullpath, flags, operation)
-                        else:
-                            fd = os.open(fullpath, flags)
+                    if not isolated:
+                        with measure_replay_io(request, "output_path_open") as operation:
+                            if _use_replay_open_process(request, operation, fullpath):
+                                fd = request.scope[REPLAY_OPEN_FILES](fullpath, flags, operation)
+                            else:
+                                fd = os.open(fullpath, flags)
                 handles.callback(os.close, fd)
                 pinned = Path(f"/proc/self/fd/{fd}")
                 with measure_replay_io(request, "validate_output_target"):
