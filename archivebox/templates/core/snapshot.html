@@ -1992,7 +1992,11 @@
             window.addEventListener('message', (event) => {
                 const frame = document.getElementById('main-frame')
                 if (event.source !== frame?.contentWindow || event.data?.type !== 'archivebox-preview-height') return
-                if (event.origin !== new URL(snapshotBaseUrl, window.location.href).origin) return
+                // Chrome reports an opaque origin for local files. Restrict
+                // this exception to the selected, generated export viewer.
+                const localPreview = location.protocol === 'file:' && event.origin === 'null'
+                    && frame.src.startsWith(new URL('./_archivebox/', location.href).href)
+                if (!localPreview && event.origin !== new URL(snapshotBaseUrl, window.location.href).origin) return
                 if (event.data.bounded === true) {
                     frame.dataset.sizeMode = 'viewport'
                     frame.style.height = '80dvh'

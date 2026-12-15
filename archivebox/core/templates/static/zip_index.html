@@ -226,6 +226,26 @@
       #error:empty {
         display: none;
       }
+      /* The Git viewer measures this listing and positions the README below
+         it. Only standalone ZIP viewers should fill the viewport. */
+      html.embedded,
+      html.embedded body {
+        height: auto;
+      }
+      html.embedded main {
+        flex: none;
+      }
+      html.embedded .listing {
+        min-height: 0;
+      }
+      html.embedded #preview,
+      html.embedded #content {
+        flex: auto;
+        min-height: 0;
+      }
+      html.embedded #content iframe {
+        height: 480px;
+      }
       body[data-zip-view^="repository"] #files,
       body[data-zip-view="repository-card"] header,
       body[data-zip-view="repository-card"] .toolbar,
@@ -365,6 +385,8 @@
         const compact = ["repository-card", "repository-card-tree"].includes(zipView);
         const repository = compact || ["repository", "repository-tree"].includes(zipView);
         if (repository) document.body.dataset.zipView = compact ? "repository-card" : zipView;
+        if (repository && !compact && window.name === "repository" && parent !== window)
+          document.documentElement.classList.add("embedded");
         const rootReadme = /^(readme(?:\.(?:md|markdown|rst|txt))?)$/i;
         const MAX_PREVIEW =
             compact ? 64 * 1024 : 16 * 1024 * 1024,
@@ -832,7 +854,10 @@
             report(error);
           }
         };
-        const download = el("a", "Download ZIP", "action");
+        const download = el("a", null, "action");
+        download.title = "Download ZIP";
+        download.setAttribute("aria-label", download.title);
+        download.innerHTML = '<svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-3px"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg> ZIP';
         download.href = raw.href;
         download.download = "";
         byId("actions").insertBefore(download, byId("files"));

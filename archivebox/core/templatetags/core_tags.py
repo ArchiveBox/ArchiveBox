@@ -1317,6 +1317,10 @@ def write_static_plugin_previews(context, *, player_files: dict[str, str] | None
         name = f"_archivebox/{hashlib.sha256(path.encode()).hexdigest()[:16]}-{kind}.html"
         with (directory / name).open("x") as viewer:
             viewer.write(document)
+        # Local HTML files have opaque origins. Keep the rendered README
+        # available as srcdoc so its viewer can measure it offline too.
+        if kind == "file" and Path(path).stem.lower() == "readme":
+            context.setdefault("STATIC_README_PREVIEWS", {})[path] = document
         if kind == "full" and path in previews:
             # A plugin viewer can contain the existing portable file viewer for
             # its primary output. Keep that URL available to its cards, too.

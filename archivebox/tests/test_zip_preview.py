@@ -162,3 +162,94 @@ def test_directory_filter_and_row_downloads(snapshot, live_server, browser_runti
         page.get_by_role("button", name="Name", exact=True).click()
         expect(names).to_have_text(["file10.txt", "file2.txt", "child.txt"])
         browser.close()
+
+
+@pytest.mark.django_db(transaction=True)
+def test_git_repository_fits_listing_and_readme(snapshot, live_server, browser_runtime, tmp_path):
+    from pathlib import Path
+
+    from abx_dl.output_files import OutputManifest
+    from django.core.management import call_command
+    from archivebox.core.models import ArchiveResult
+    from archivebox.core.routes_util import get_snapshot_host
+    from archivebox.machine.models import Machine
+
+    port = urlsplit(live_server.url).port
+    machine = Machine.current()
+    machine.config = {**machine.config, "BASE_URL": f"http://archivebox.localhost:{port}"}
+    machine.save(update_fields=["config"])
+    snapshot.permissions = "public"
+    snapshot.save(update_fields=["permissions"])
+    repo = snapshot.output_dir / "git"
+    repo.mkdir(parents=True)
+    readme = repo / "README.md"
+    readme.write_bytes((Path(__file__).parents[2] / "README.md").read_bytes())
+    with zipfile.ZipFile(repo / "repository.zip", "w") as archive:
+        archive.write(readme, "README.md")
+        for path in (Path(__file__).parent / "fixtures/crontab-resources").glob("*"):
+            if path.is_file():
+                archive.write(path, "docs/" + path.name)
+    ArchiveResult.objects.create(
+        snapshot=snapshot,
+        plugin="git",
+        status="succeeded",
+        output_str="git/repository.zip",
+        output_files=OutputManifest.scan(repo).as_mapping(),
+    )
+    destination = tmp_path / "site"
+    call_command("site_export", query=f"id={snapshot.pk}", format="html", destination=str(destination))
+    host = get_snapshot_host(str(snapshot.id)).split(":")[0]
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(
+            executable_path=str(browser_runtime["chrome_binary"]),
+            args=[*browser_runtime["chrome_args"], f"--host-resolver-rules=MAP {host} 127.0.0.1"],
+        )
+        page = browser.new_page(viewport={"width": 1280, "height": 1100})
+        page.goto(f"http://{host}:{port}/git/repository.zip?preview=1")
+        listing = page.locator("#repository-archive iframe").content_frame
+        expect(listing.locator("#entries")).to_contain_text("README.md")
+        reader = page.locator("#readme iframe").content_frame
+        expect(reader.locator("body")).to_contain_text("ArchiveBox")
+        expect(page.locator("#repository-archive")).to_have_css("border-top-width", "1px")
+        download = listing.get_by_role("link", name="Download ZIP")
+        expect(download).to_have_text("ZIP")
+        expect(download.locator("svg")).to_be_visible()
+        with page.expect_download() as saved:
+            download.click()
+        assert Path(saved.value.path()).read_bytes() == (repo / "repository.zip").read_bytes()
+        for width in [1280, 390, 1050]:
+            page.set_viewport_size({"width": width, "height": 900})
+            for query in ["", "README"]:
+                listing.locator("#search").fill(query)
+                expect(listing.locator("#entries tr")).to_have_count(1 if query else 2)
+                page.wait_for_function(
+                    """() => {
+                    const frame = document.querySelector('#repository-archive iframe')
+                    const table = frame.contentDocument.querySelector('table')
+                    return Math.abs(table.getBoundingClientRect().bottom - frame.clientHeight) <= 2
+                }""",
+                    timeout=4000,
+                )
+            page.wait_for_function(
+                """() => {
+                const frame = document.querySelector('#readme iframe')
+                const body = frame.contentDocument.body
+                return frame.clientHeight > 900 && Math.abs(frame.clientHeight - body.getBoundingClientRect().height) <= 2
+            }""",
+                timeout=4000,
+            )
+            assert reader.locator("html").evaluate("el => el.scrollHeight <= el.clientHeight + 1")
+
+        # Opening a portable export from disk gives its preview an opaque
+        # origin. Neither the outer viewer nor the README should scroll inside.
+        page.goto((destination / snapshot.static_archive_path / "index.html").as_uri())
+        viewer = page.locator("#main-frame")
+        expect(viewer).to_have_attribute("data-size-mode", "content")
+        offline_reader = viewer.content_frame.locator("#readme iframe")
+        expect(offline_reader.content_frame.locator("body")).to_contain_text("ArchiveBox")
+        expect(viewer.content_frame.get_by_role("link", name="Download ZIP")).to_have_text("ZIP")
+        expect(offline_reader).to_be_visible()
+        page.wait_for_function("document.querySelector('#main-frame').clientHeight > 900", timeout=4000)
+        assert offline_reader.bounding_box()["height"] > 900
+        assert viewer.bounding_box()["height"] > offline_reader.bounding_box()["height"]
+        browser.close()
