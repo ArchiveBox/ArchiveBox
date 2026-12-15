@@ -82,6 +82,49 @@ def test_sidebar_modes_and_public_scope(admin_client, sidebar_data):
 
 
 @pytest.mark.django_db
+def test_sidebar_names_are_display_only(admin_client, sidebar_data):
+    from urllib.parse import parse_qs, urlsplit
+
+    from lxml import html
+
+    from archivebox.core.exports import normalize_export_query
+
+    pages, tag, folder = sidebar_data
+    folder.name = "📁 C++ / R&D #1"
+    folder.save()
+    path = "/admin/core/snapshot/"
+    for mode, scope, pk, label in [
+        ("folders", "folder", folder.pk, folder.name),
+        ("tags", "tag", tag.pk, tag.name),
+        ("domains", "domain", "*.example.co.uk", "example.co.uk"),
+    ]:
+        for browser, host, base in [(admin_client, ADMIN_TEST_HOST, path), (Client(), WEB_TEST_HOST, "/public/")]:
+            response = browser.get(base, {"sidebar": mode}, HTTP_HOST=host)
+            doc = html.fromstring(response.content.decode())
+            links = doc.xpath('//*[@id="folder-sidebar"]//a[contains(@class, "library-link")]/@href')
+            params = next(q for href in links if (q := parse_qs(urlsplit(href).query)).get(scope) == [str(pk)])
+            name = f"{scope}_label"
+            assert params[name] == [label]
+            assert name not in normalize_export_query(params)
+            params[name] = ["wrong", "ignored&folder=other"]
+            response = browser.get(base, params, HTTP_HOST=host)
+            assert response.status_code == 200
+            expected = pages if scope == "folder" else pages[:3]
+            if host == WEB_TEST_HOST:
+                expected = expected[:4]
+                results = list(response.context["object_list"])
+                if response.context["page_obj"].has_next():
+                    second = browser.get(base, {**params, "page": 2}, HTTP_HOST=host)
+                    results.extend(second.context["object_list"])
+            else:
+                results = response.context["cl"].queryset
+                assert response.context["cl"].display_result_count == len(expected)
+            assert {obj.pk for obj in results} == {obj.pk for obj in expected}
+            assert name not in response.context["sidebar_root_query"]
+            assert "ignored" not in html.fromstring(response.content).get_element_by_id("searchbar").get("placeholder", "")
+
+
+@pytest.mark.django_db
 def test_snapshot_search_placeholder_uses_sidebar_selection(admin_client, sidebar_data):
     from lxml import html
 
@@ -241,6 +284,7 @@ def test_sidebar_modes_in_browser(live_server, admin_user, browser_runtime, tmp_
         page.keyboard.press("Escape")
         sidebar.get_by_role("link", name="Web archiving", exact=True).click()
         expect(page.locator("#result_list tbody tr")).to_have_count(3)
+        assert parse_qs(urlsplit(page.url).query)["folder_label"] == ["Web archiving"]
         choose("Tags")
         expect(sidebar.locator(".library-entry")).to_have_count(100)
         sidebar.get_by_role("button", name="Find a tag", exact=True).click()
@@ -251,6 +295,7 @@ def test_sidebar_modes_in_browser(live_server, admin_user, browser_runtime, tmp_
         page.screenshot(path=str(evidence / "tags.png"))
         sidebar.get_by_role("link", name="python", exact=True).click()
         expect(page.locator("#result_list tbody tr")).to_have_count(4)
+        assert parse_qs(urlsplit(page.url).query)["tag_label"] == ["python"]
         choose("Tags")
         sidebar.get_by_role("link", name="python", exact=True).hover()
         page.emulate_media(reduced_motion="reduce")

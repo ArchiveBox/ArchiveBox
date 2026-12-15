@@ -593,6 +593,11 @@ def test_admin_grid_keeps_running_and_sealed_cards_without_hidden_file_icons(cli
     shipped = _manifests_shipped(queries)
     assert set(shipped) == {("screenshot", "succeeded"), ("favicon", "succeeded"), ("dom", "succeeded"), ("wget", "started")}
     assert not any("json_each" in query["sql"] or "jsonb_each" in query["sql"] for query in queries)
+    if connection.vendor == "sqlite":
+        sql = next(query["sql"] for query in queries if 'FROM "core_archiveresult"' in query["sql"])
+        with connection.cursor() as cursor:
+            plan = " ".join(row[-1] for row in cursor.execute("EXPLAIN QUERY PLAN " + sql))
+        assert "USING COVERING INDEX" in plan and "USING INTEGER PRIMARY KEY" in plan, plan
 
 
 def test_grid_sidebar_links_keep_the_grid_route(admin_client, list_collection):

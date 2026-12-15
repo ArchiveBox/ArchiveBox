@@ -10,10 +10,18 @@
 <script>
   {
     // Keep incremental painting on direct visits, reloads and other admin pages.
+    const libraryPaths = ['{% url "admin:core_snapshot_changelist" %}', '{% url "admin:grid" %}'];
+    const isLibrary = url => url && libraryPaths.includes(new URL(url).pathname);
+    // Other admin pages and bulk confirmations posted to the same URL
+    // do not opt in. Only pair frames when the Library selection changes.
+    window.addEventListener('pageswap', event => {
+      const to = event.activation?.entry?.url;
+      if (event.viewTransition && (!isLibrary(to) || to.split('#')[0] === location.href.split('#')[0])) {
+        event.viewTransition.skipTransition();
+      }
+    });
     const activation = window.navigation?.activation;
-    const from = activation?.from?.url;
-    if ('onpagereveal' in window && from && activation.navigationType !== 'reload' &&
-        ['{% url "admin:core_snapshot_changelist" %}', '{% url "admin:grid" %}'].includes(new URL(from).pathname)) {
+    if ('onpagereveal' in window && isLibrary(activation?.from?.url) && activation.navigationType !== 'reload') {
       const link = document.createElement('link');
       link.rel = 'expect';
       link.href = '#snapshot-library-ready';

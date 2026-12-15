@@ -82,6 +82,74 @@ def test_snapshot_page_does_not_count_all_matches(admin_client, admin_user, sett
     assert response.context["cl"].display_result_count == len(snapshots)
 
 
+@pytest.mark.parametrize("value", ["public", "private", "unlisted"])
+def test_permission_smart_folder_pages_keep_search_semantics(admin_client, admin_user, settings, value):
+    settings.CONFIG = settings.CONFIG.model_copy(update={"SNAPSHOTS_PER_PAGE": 3})
+    crawl = Crawl.objects.create(urls="https://lobste.rs/", created_by=admin_user)
+    folder = Folder.objects.create(name=value.title(), rules={"query": f"permissions:{value}"})
+    rows = Snapshot.objects.bulk_create(
+        [
+            Snapshot(url=f"https://lobste.rs/s/{i}", timestamp=str(1900600000 + i), crawl=crawl, config={"PERMISSIONS": permission})
+            for i, permission in enumerate(["public", "private", "unlisted"] * 6 + [value.upper(), "legacy-" + value])
+        ],
+    )
+    expected = [r.pk for r in reversed(rows) if value in r.config["PERMISSIONS"].lower()]
+    params = {"folder": folder.pk, "folder_label": "Different name", "p": 2}
+    response = admin_client.get("/admin/core/snapshot/", params, HTTP_HOST=ADMIN_TEST_HOST)
+    assert response.status_code == 200
+    cl = response.context["cl"]
+    assert [obj.pk for obj in cl.result_list] == expected[3:6]
+    assert list(cl.queryset.values_list("pk", flat=True)) == expected
+    if connection.vendor == "sqlite":
+        plan = cl.queryset.order_by().values("pk").explain()
+        assert "SEARCH core_snapshot USING INDEX core_snapshot_permissions_" in plan, plan
+
+
+@pytest.mark.parametrize(
+    "rules",
+    [
+        {"query": "permissions:public"},
+        {"field": "output_size", "lookup": "gte", "value": {"amount": "1", "unit": "GB"}},
+    ],
+)
+def test_indexed_smart_grid_has_exact_pages_on_first_request(admin_client, admin_user, rules):
+    from lxml.html import fromstring
+
+    crawl = Crawl.objects.create(urls="https://news.ycombinator.com/", created_by=admin_user)
+    folder = Folder.objects.create(name="Stored captures", rules=rules)
+    rows = Snapshot.objects.bulk_create(
+        [
+            Snapshot(
+                url=f"https://news.ycombinator.com/item?id={i}",
+                timestamp=str(1900905000 + i),
+                crawl=crawl,
+                config={"PERMISSIONS": "public"},
+                output_size=1_000_000_000,
+                status="sealed",
+            )
+            for i in range(74)
+        ],
+    )
+    Snapshot.objects.create(url="https://lobste.rs/", crawl=crawl, output_size=999_999_999, config={"PERMISSIONS": "private"})
+    path = "/admin/core/snapshot/grid/"
+    response = admin_client.get(path, {"folder": folder.pk, "folder_label": folder.name}, HTTP_HOST=ADMIN_TEST_HOST)
+    seen = []
+    for page, count in [(1, 50), (2, 24)]:
+        assert response.status_code == 200
+        document = fromstring(response.content)
+        cards = document.xpath('//section[@class="cards"]/div/@data-snapshot-id')
+        assert len(cards) == count
+        seen.extend(cards)
+        footer = document.find_class("snapshot-pagination")[0]
+        assert f"Page {page} of 2" in footer.text_content()
+        assert footer.xpath(".//*[@data-pagination-count]/text()") == ["74"]
+        if page == 1:
+            (href,) = footer.xpath('.//a[@aria-label="Page 2"]/@href')
+            assert "folder_label=Stored+captures" in href
+            response = admin_client.get(path + href, HTTP_HOST=ADMIN_TEST_HOST)
+    assert seen == [str(row.pk) for row in reversed(rows)]
+
+
 def test_tag_name_smart_folder_preserves_date_pages_and_empty_tag_semantics(admin_client, admin_user, settings):
     from archivebox.core.smart_folders import RuleQuery
 

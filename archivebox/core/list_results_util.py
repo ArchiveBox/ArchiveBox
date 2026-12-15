@@ -44,7 +44,7 @@ from django.db.models import (
     Value,
     When,
 )
-from django.db.models.expressions import Col
+from django.db.models.expressions import Col, RawSQL
 from django.db.models.functions import Cast, JSONArray
 from django.db.models.base import DEFERRED
 
@@ -312,7 +312,28 @@ def load_snapshot_list_results(
         # needs sibling size deduplication or the saved-output existence scan.
         active = [obj.pk for obj in snapshots_by_hex.values() if obj.status != Snapshot.StatusChoices.SEALED]
         images = links_output & icon_results
-        results = results.filter(images | Q(snapshot_id__in=active))
+        if connection.vendor == "sqlite":
+            # The status index visits every successful hook. Reading plugin
+            # from the table can walk megabytes of overflow pages past each
+            # output manifest. The existing (snapshot_id, plugin, hook_name)
+            # index supplies rowids without touching those table rows.
+            rowid = RawSQL("rowid", (), output_field=IntegerField())
+            candidates = results.filter(
+                Q(plugin__in=(*card_plugins, *get_snapshot_role_names("list_icon"))) | Q(snapshot_id__in=active),
+            ).values_list(rowid, flat=True)
+            # Unary + keeps SQLite from choosing a collection-wide status
+            # scan over these bounded rowids on mixed active/sealed pages.
+            succeeded = RawSQL("+status = %s", (ArchiveResult.StatusChoices.SUCCEEDED,), output_field=BooleanField())
+            results = (
+                ArchiveResult.objects.order_by()
+                .alias(_rowid=rowid)
+                .filter(
+                    Q(succeeded) | Q(snapshot_id__in=active),
+                    _rowid__in=candidates,
+                )
+            )
+        else:
+            results = results.filter(images | Q(snapshot_id__in=active))
         columns = (
             *base_columns,
             Case(When(images, then=Cast("output_files", output_field=TextField())), output_field=TextField()),

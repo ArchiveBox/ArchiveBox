@@ -551,6 +551,9 @@ document.addEventListener('DOMContentLoaded', () => {
           }
           label.textContent = name;
           link.title = result.path_label;
+          const url = new URL(link.href);
+          url.searchParams.set('folder_label', result.name);
+          link.href = url.search;
           row.dataset.folderName = result.name;
           for (const command of row.querySelectorAll('.folder-edit')) command.dataset.name = result.name;
           const menu = button.closest('.folder-menu');
@@ -728,7 +731,10 @@ document.addEventListener('DOMContentLoaded', () => {
           const result = await response.json();
           if (!response.ok || !result.deleted) throw new Error(result.error || 'Could not delete folder.');
           const url = new URL(location.href);
-          if (url.searchParams.get('folder') === removal.dataset.folderId) url.searchParams.delete('folder');
+          if (url.searchParams.get('folder') === removal.dataset.folderId) {
+            url.searchParams.delete('folder');
+            url.searchParams.delete('folder_label');
+          }
           location.assign(url.href);
         } catch (error) { window.alert(error.message); await refreshRemoval(); }
       });

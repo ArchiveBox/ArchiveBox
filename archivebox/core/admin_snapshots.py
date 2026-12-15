@@ -43,6 +43,7 @@ from archivebox.core.routes_util import (
     build_snapshot_zip_url,
     get_snapshot_output_anchor,
 )
+from archivebox.core.exports import SIDEBAR_LABEL_PARAMS
 from archivebox.core.tag_util import get_or_create_tag
 from archivebox.core.templatetags.core_tags import snapshot_thumbnail, snapshot_url_text
 from archivebox.plugins.hooks import discover_hooks
@@ -249,7 +250,7 @@ class SnapshotChangeList(SearchResultsChangeList):
         lookup_params.pop("sidebar_sort", None)
         lookup_params.pop("site_scope", None)
         lookup_params.pop("domain_search", None)
-        for scope in SNAPSHOT_PROVENANCE_SCOPES:
+        for scope in (*SNAPSHOT_PROVENANCE_SCOPES, *SIDEBAR_LABEL_PARAMS):
             lookup_params.pop(scope, None)
         return lookup_params
 
@@ -315,7 +316,7 @@ class SnapshotChangeList(SearchResultsChangeList):
         elif not all(
             isinstance(leaf, Lookup)
             and isinstance(leaf.lhs, Col)
-            and leaf.lhs.target.name in {"reversed_domain", "id", "output_size", "folder"}
+            and leaf.lhs.target.name in {"reversed_domain", "id", "output_size", "folder", "permissions"}
             for leaf in queryset.query.where.leaves()
         ):
             # Arbitrary smart rules can require expensive per-row work. Keep
@@ -351,7 +352,8 @@ class SnapshotChangeList(SearchResultsChangeList):
         root_ids = self.root_queryset.values_list("pk", flat=True)
         streamed_ids = streamed_page_ids(request)
         indexed_count = None
-        scope = {key for key, value in request.GET.items() if value and key not in {"p", "sidebar", "sidebar_sort"}}
+        ignored = {"p", "sidebar", "sidebar_sort", *SIDEBAR_LABEL_PARAMS}
+        scope = {key for key, value in request.GET.items() if value and key not in ignored}
         if (
             streamed_ids is None
             and request.GET.get("domain")
@@ -375,12 +377,24 @@ class SnapshotChangeList(SearchResultsChangeList):
                     # The single tag's unique links already produce one ID per snapshot.
                     queryset_ids = root_ids.filter(tags__id=tag_id).order_by(*queryset_ids.query.order_by)
             elif scope == {"folder"}:
-                folder_id = request.GET["folder"]
-                folder = Folder.objects.filter(pk=folder_id).only("rules").first() if folder_id != "unfiled" else None
-                if folder_id == "unfiled" or (folder is not None and not folder.is_smart):
-                    # Regular-folder membership is covered by the folder index.
-                    # Smart folders and combined filters retain async counts.
-                    indexed_count = self.queryset.order_by().values("folder_id").count()
+                # Decide from the compiled scope, not the folder name or rules:
+                # child unions, limits and compound searches can change membership.
+                # One indexed comparison provides an exact paginator on the first
+                # response instead of waiting for a later visit to see a count.
+                where = self.queryset.query.where
+                leaf = where.children[0] if len(where.children) == 1 and not where.negated else None
+                if (
+                    isinstance(leaf, Lookup)
+                    and isinstance(leaf.lhs, Col)
+                    and leaf.lhs.target.name in {"permissions", "output_size"}
+                    and leaf.lookup_name in {"exact", "in", "range", "lt", "lte", "gt", "gte"}
+                ):
+                    indexed_count = self.queryset.order_by().values(leaf.lhs.target.name).count()
+                else:
+                    folder_id = request.GET["folder"]
+                    folder = Folder.objects.filter(pk=folder_id).only("rules").first() if folder_id != "unfiled" else None
+                    if folder_id == "unfiled" or (folder is not None and not folder.is_smart):
+                        indexed_count = self.queryset.order_by().values("folder_id").count()
 
         self.snapshot_page_key = None
         self.snapshot_cached_rows = None
