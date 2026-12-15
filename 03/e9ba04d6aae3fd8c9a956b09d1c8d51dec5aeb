@@ -1,0 +1,14 @@
+archivebox/tests/test_admin_upload.py
+  h_923c208e183a7b 59-63
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "03e9ba04d6aae3fd8c9a956b09d1c8d51dec5aeb",
+  "prompts": {},
+  "humans": {
+    "h_923c208e183a7b": {
+      "author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
