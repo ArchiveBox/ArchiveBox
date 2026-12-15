@@ -55,13 +55,21 @@
         padding: 10px 16px;
         border-bottom: 1px solid var(--line);
       }
+      .entry span:last-child,
+      #filename,
+      h1 {
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
       h1 {
         font-size: 14px;
         font-weight: 600;
         margin: 0;
-        overflow: hidden;
-        text-overflow: ellipsis;
-        white-space: nowrap;
+      }
+      a.action svg {
+        vertical-align: -3px;
       }
       nav {
         display: flex;
@@ -109,12 +117,20 @@
       .listing {
         overflow: auto;
         flex: 1;
-        min-width: 260px;
+        min-width: 0;
+        /* The file pane can be narrow even on a desktop viewport. */
+        container-type: inline-size;
       }
       table {
         width: 100%;
+        table-layout: fixed;
         border-collapse: collapse;
         text-align: left;
+      }
+      th,
+      .preview-head {
+        height: 38px;
+        border-bottom: 1px solid var(--line);
       }
       th {
         position: sticky;
@@ -122,15 +138,46 @@
         background: #fff;
         color: var(--muted);
         font-weight: 500;
-        border-bottom: 1px solid var(--line);
         padding: 8px 16px;
       }
       td {
         border-bottom: 1px solid #eef1f5;
         padding: 8px 16px;
       }
-      td.name {
-        width: 100%;
+      .size {
+        width: 86px;
+      }
+      .date {
+        width: 116px;
+      }
+      .download-column {
+        width: 44px;
+        padding: 0 8px;
+      }
+      .entry-download,
+      .preview-head button {
+        display: grid;
+        place-items: center;
+        width: 28px;
+        height: 28px;
+        padding: 0;
+        border: 0;
+        background: transparent;
+        color: var(--muted);
+        flex: none;
+      }
+      .entry-download:hover,
+      .preview-head button:hover {
+        color: var(--blue);
+      }
+      #close {
+        font-size: 18px;
+      }
+      @container (max-width: 460px) {
+        .date { display: none; }
+      }
+      @container (max-width: 330px) {
+        .size { display: none; }
       }
       .entry {
         border: 0;
@@ -141,7 +188,7 @@
         gap: 10px;
         color: #253247;
         text-align: left;
-        overflow-wrap: anywhere;
+        max-width: 100%;
       }
       .entry:hover {
         background: none;
@@ -160,8 +207,9 @@
         background: #f6f9fc;
       }
       #preview {
-        width: 55%;
-        min-width: 280px;
+        width: 65%;
+        min-width: 0;
+        flex: none;
         border-left: 1px solid var(--line);
         display: flex;
         flex-direction: column;
@@ -171,15 +219,13 @@
         display: none;
       }
       .preview-head {
-        padding: 9px 12px;
+        padding: 0 8px 0 16px;
         display: flex;
         align-items: center;
-        gap: 8px;
-        border-bottom: 1px solid var(--line);
-        background: #f8fafc;
+        gap: 4px;
+        flex: none;
       }
       #filename {
-        overflow-wrap: anywhere;
         font-weight: 600;
         margin-right: auto;
       }
@@ -238,10 +284,9 @@
       html.embedded .listing {
         min-height: 0;
       }
-      html.embedded #preview,
+      /* Keep long source files from pushing the separate README off the page. */
       html.embedded #content {
-        flex: auto;
-        min-height: 0;
+        max-height: 640px;
       }
       html.embedded #content iframe {
         height: 480px;
@@ -252,6 +297,7 @@
       body[data-zip-view="repository-card"] thead,
       body[data-zip-view="repository-card"] .size,
       body[data-zip-view="repository-card"] .date,
+      body[data-zip-view="repository-card"] .download-column,
       body[data-zip-view="repository-card"] .preview-head button {
         display: none;
       }
@@ -273,19 +319,13 @@
       body[data-zip-view="repository-card"] .preview-head {
         padding: 4px 6px;
       }
-      body[data-zip-view="repository-card"] table {
-        table-layout: fixed;
+      body[data-zip-view="repository-card"] .preview-head {
+        height: auto;
       }
       body[data-zip-view="repository-card"] .entry {
         max-width: 100%;
         gap: 4px;
         font-size: 11px;
-      }
-      body[data-zip-view="repository-card"] .entry span:last-child {
-        min-width: 0;
-        overflow: hidden;
-        text-overflow: ellipsis;
-        white-space: nowrap;
       }
       body[data-zip-view="repository-card"] #content pre {
         font-size: 10px;
@@ -300,12 +340,11 @@
         }
         .toolbar {
           padding: 8px 12px;
+          gap: 8px;
+          flex-wrap: wrap;
         }
         #search {
           width: 100px;
-        }
-        .date {
-          display: none;
         }
         main {
           flex-direction: column;
@@ -350,8 +389,9 @@
           <thead>
             <tr>
               <th>Name</th>
-              <th>Size</th>
+              <th class="size">Size</th>
               <th class="date">Modified</th>
+              <th class="download-column" aria-label="Download"></th>
             </tr>
           </thead>
           <tbody id="entries"></tbody>
@@ -359,8 +399,11 @@
       </section>
       <section id="preview" aria-label="File preview" hidden>
         <div class="preview-head">
-          <span id="filename"></span><button id="download">Download</button
-          ><button id="close" aria-label="Close preview">×</button>
+          <span id="filename"></span>
+          <button id="download" aria-label="Download" title="Download">
+            <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg>
+          </button>
+          <button id="close" aria-label="Close preview">×</button>
         </div>
         <div id="content"></div>
       </section>
@@ -705,6 +748,8 @@
             if (file === selected) row.className = "selected";
             const name = el("td", null, "name"),
               button = el("button", null, "entry");
+            button.title = file.path;
+            button.setAttribute("aria-label", file.path.slice(prefix.length));
             button.append(
               el("span", file.directory ? "📁" : "📄"),
               el("span", file.path.slice(prefix.length))
@@ -712,10 +757,20 @@
             button.onclick = () =>
               file.directory ? browse(file.path + "/") : openFile(file);
             name.append(button);
+            const actions = el("td", null, "download-column");
+            if (!file.directory && !compact) {
+              const save = el("button", null, "entry-download");
+              save.title = "Download " + file.path.slice(prefix.length);
+              save.setAttribute("aria-label", save.title);
+              save.append(downloadIcon.cloneNode(true));
+              save.onclick = () => downloadFile(file);
+              actions.append(save);
+            }
             row.append(
               name,
               el("td", file.directory ? "—" : bytes(file.size), "size"),
-              el("td", file.date?.toLocaleDateString() || "", "date")
+              el("td", file.date?.toLocaleDateString() || "", "date"),
+              actions
             );
             table.append(row);
           }
@@ -723,13 +778,13 @@
           if (!items.size) {
             const row = el("tr"),
               cell = el("td", "No files", "empty");
-            cell.colSpan = 3;
+            cell.colSpan = 4;
             row.append(cell);
             table.append(row);
           }
         }
         const mime = (path) =>
-          ({
+          (path.includes(".") && ({
             png: "image/png",
             jpg: "image/jpeg",
             jpeg: "image/jpeg",
@@ -742,7 +797,15 @@
             wav: "audio/wav",
             mp4: "video/mp4",
             webm: "video/webm",
-          }[path.split(".").pop().toLowerCase()] || "application/octet-stream");
+          }[path.split(".").pop().toLowerCase()])) || "application/octet-stream";
+        function previewText(bytes) {
+          // Source files, dotfiles and extensionless files share no reliable
+          // suffix. Decode BOM-marked UTF-16 before checking for binary controls.
+          const encoding = bytes[0] === 0xff && bytes[1] === 0xfe ? "utf-16le"
+            : bytes[0] === 0xfe && bytes[1] === 0xff ? "utf-16be" : "utf-8";
+          const text = new TextDecoder(encoding).decode(bytes);
+          return /[\x00-\x08\x0e-\x1a\x1c-\x1f]/.test(text) ? null : text;
+        }
         async function openFile(file) {
           clearPreview();
           selected = file;
@@ -750,6 +813,7 @@
           const signal = controller.signal;
           byId("error").textContent = "";
           byId("preview").hidden = false;
+          byId("filename").title = file.path;
           byId("filename").textContent = file.path.split("/").pop();
           browse(prefix);
           const content = byId("content");
@@ -784,21 +848,15 @@
               }
               node.src = blobURL;
               content.append(node);
-            } else if (
-              rootReadme.test(file.path) ||
-              /\.(txt|md|csv|tsv|json|xml|html?|css|js|py|log|ya?ml|svg|rtf)$/i.test(
-                file.path
-              )
-            )
-              content.append(el("pre", await blob.text()));
-            else
+            } else {
+              const text = previewText(new Uint8Array(await blob.arrayBuffer()));
+              if (signal.aborted) return;
               content.append(
-                el(
-                  "span",
-                  "Preview unavailable for this file type. Use Download.",
-                  "empty"
-                )
+                text === null
+                  ? el("span", "Preview unavailable for this file type. Use Download.", "empty")
+                  : el("pre", text)
               );
+            }
           } catch (error) {
             if (!signal.aborted) {
               content.replaceChildren();
@@ -813,9 +871,8 @@
           byId("preview").hidden = true;
           browse(prefix);
         };
-        byId("download").onclick = async () => {
-          if (!selected) return;
-          const file = selected;
+        byId("download").onclick = () => selected && downloadFile(selected);
+        async function downloadFile(file) {
           byId("error").textContent = "";
           if (!file.archive) {
             const a = el("a");
@@ -825,8 +882,9 @@
             return;
           }
           try {
-            // Stream large entries to disk where supported; never buffer an entire ZIP.
-            if ("showSaveFilePicker" in window) {
+            // Replay frames may not open a file picker. Use normal downloads
+            // for bounded entries and stream larger ones to disk when possible.
+            if (file.size > MAX_PREVIEW && "showSaveFilePicker" in window) {
               const handle = await window.showSaveFilePicker({
                 suggestedName: file.path.split("/").pop(),
               });
@@ -843,7 +901,7 @@
                   "Large individual downloads require a browser with streaming file saves. Use ZIP to download the archive."
                 );
               const blob = await new Response(await entryStream(file)).blob(),
-                url = URL.createObjectURL(blob),
+                url = URL.createObjectURL(blob.slice(0, blob.size, "application/octet-stream")),
                 a = el("a");
               a.href = url;
               a.download = file.path.split("/").pop();
@@ -853,15 +911,22 @@
           } catch (error) {
             report(error);
           }
-        };
+        }
+        const downloadIcon = byId("download").querySelector("svg");
         const download = el("a", null, "action");
         download.title = "Download ZIP";
         download.setAttribute("aria-label", download.title);
-        download.innerHTML = '<svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-3px"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg> ZIP';
+        download.append(downloadIcon.cloneNode(true), " ZIP");
         download.href = raw.href;
         download.download = "";
-        byId("actions").insertBefore(download, byId("files"));
-        document.title = byId("title").textContent;
+        if (repository) {
+          // The Git viewer already identifies the repository above this listing.
+          document.querySelector("header").remove();
+          document.querySelector(".toolbar").append(download);
+        } else {
+          byId("actions").insertBefore(download, byId("files"));
+          document.title = byId("title").textContent;
+        }
         indexZip({ url: raw.href, size: Number(document.body.dataset.size) })
           .then((entries) => {
             files = repository

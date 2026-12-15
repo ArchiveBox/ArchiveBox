@@ -55,7 +55,7 @@ def test_zip64_browser_seeks_saved_output_from_any_plugin(snapshot, live_server,
         expect(page.locator("#entries")).to_contain_text("readme.txt")
         size = short.stat().st_size
         assert reads == [(206, f"bytes={size - 65557}-{size - 1}", "65557")]
-        page.get_by_role("button", name="readme.txt", exact=False).click()
+        page.get_by_role("button", name="readme.txt", exact=True).click()
         expect(page.locator("#content")).to_have_text("Saved file listing")
         reads.clear()
         page.goto(listing)
@@ -63,9 +63,9 @@ def test_zip64_browser_seeks_saved_output_from_any_plugin(snapshot, live_server,
         expect(page.locator("#entries")).to_contain_text("folder")
         expect(page.locator("#entries")).not_to_contain_text("unsafe.txt")
         page.get_by_role("button", name="folder", exact=False).click()
-        page.get_by_role("button", name="readme.txt", exact=False).click()
+        page.get_by_role("button", name="readme.txt", exact=True).click()
         expect(page.locator("#content")).to_have_text("Seekable ZIP64 preview content")
-        page.get_by_role("button", name="page.html", exact=False).click()
+        page.get_by_role("button", name="page.html", exact=True).click()
         expect(page.locator("#content pre")).to_contain_text("<script>")
         assert page.title() == "contents.zip"
         assert reads and all(status == 206 and byte_range for status, byte_range, _ in reads)
@@ -186,6 +186,12 @@ def test_git_repository_fits_listing_and_readme(snapshot, live_server, browser_r
     readme.write_bytes((Path(__file__).parents[2] / "README.md").read_bytes())
     with zipfile.ZipFile(repo / "repository.zip", "w") as archive:
         archive.write(readme, "README.md")
+        script = Path(__file__).parents[2] / "bin/build.sh"
+        archive.write(script, "common.sh")
+        archive.write(script, "docs/" + "long-name-" * 10 + "file")
+        archive.write(script, ".gitignore")
+        archive.writestr("LICENSE", "Copyright © 2026".encode("utf-16"))
+        archive.writestr("binary.txt", bytes(range(256)))
         for path in (Path(__file__).parent / "fixtures/crontab-resources").glob("*"):
             if path.is_file():
                 archive.write(path, "docs/" + path.name)
@@ -217,11 +223,39 @@ def test_git_repository_fits_listing_and_readme(snapshot, live_server, browser_r
         with page.expect_download() as saved:
             download.click()
         assert Path(saved.value.path()).read_bytes() == (repo / "repository.zip").read_bytes()
+        listing.locator(".entry").filter(has_text="common.sh").click()
+        expect(listing.locator("#content pre")).to_have_text(script.read_text())
+        expect(listing.get_by_role("heading", name="repository.zip")).to_have_count(0)
+        headers = [listing.locator(selector).bounding_box() for selector in ["thead", ".preview-head"]]
+        assert abs(headers[0]["height"] - headers[1]["height"]) <= 1
+        assert abs(headers[0]["y"] - headers[1]["y"]) <= 1
+        expect(listing.locator("#close")).to_be_visible()
+        listing.locator("#close").click()
+        with page.expect_download() as saved:
+            listing.get_by_role("button", name="Download common.sh", exact=True).click()
+        assert saved.value.suggested_filename == "common.sh"
+        assert Path(saved.value.path()).read_bytes() == script.read_bytes()
+        expect(listing.locator("#preview")).to_be_hidden()
+        for name, text in [(".gitignore", script.read_text()), ("LICENSE", "Copyright © 2026")]:
+            listing.locator(".entry").filter(has_text=name).click()
+            expect(listing.locator("#content pre")).to_have_text(text)
+        listing.locator(".entry").filter(has_text="binary.txt").click()
+        expect(listing.locator("#content")).to_contain_text("Preview unavailable")
+        listing.locator(".entry").filter(has_text="docs").click()
+        listing.locator(".entry").filter(has_text="long-name").click()
+        expect(listing.locator("#content pre")).to_have_text(script.read_text())
+        for width in [1280, 390]:
+            page.set_viewport_size({"width": width, "height": 900})
+            expect(listing.locator("tr.selected .entry span").last).to_have_css("white-space", "nowrap")
+            assert listing.locator(".listing").evaluate("el => el.scrollWidth === el.clientWidth")
+            assert listing.locator("#filename").evaluate("el => el.scrollWidth > el.clientWidth")
+        listing.locator("#close").click()
+        listing.locator("#breadcrumbs button").first.click()
         for width in [1280, 390, 1050]:
             page.set_viewport_size({"width": width, "height": 900})
             for query in ["", "README"]:
                 listing.locator("#search").fill(query)
-                expect(listing.locator("#entries tr")).to_have_count(1 if query else 2)
+                expect(listing.locator("#entries tr")).to_have_count(1 if query else 6)
                 page.wait_for_function(
                     """() => {
                     const frame = document.querySelector('#repository-archive iframe')
