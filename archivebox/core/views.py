@@ -170,7 +170,7 @@ def _files_index_target(snapshot: Snapshot, archivefile: str | None) -> str:
     return target
 
 
-def _find_snapshot_by_ref(snapshot_ref: str, *, request: HttpRequest | None = None) -> Snapshot | None:
+def _find_snapshot_by_ref(snapshot_ref: str, *, request: HttpRequest | None = None, card: bool = False) -> Snapshot | None:
     lookup = get_snapshot_lookup_key(snapshot_ref)
     if not lookup:
         return None
@@ -181,6 +181,21 @@ def _find_snapshot_by_ref(snapshot_ref: str, *, request: HttpRequest | None = No
     snapshots = Snapshot.objects.select_related("crawl", "crawl__created_by").defer("crawl__urls", "crawl__config", "crawl__notes")
 
     if len(lookup) == 12 and "-" not in lookup:
+        if card:
+            # Cards need the live permission and canonical URL, not the user's
+            # authentication fields or the full crawl and snapshot metadata.
+            snapshots = snapshots.only(
+                "id",
+                "permissions",
+                "url",
+                "timestamp",
+                "fs_version",
+                "bookmarked_at",
+                "created_at",
+                "downloaded_at",
+                "output_size",
+                "crawl__created_by__username",
+            )
         # Every cold thumbnail/replay host must seek, not scan all snapshot IDs.
         # Read the live row so permission changes and new collisions apply now.
         return snapshots.filter(id__suffix=lookup).order_by("-created_at", "-downloaded_at").first()
@@ -1116,11 +1131,21 @@ def _plugin_card_document_response(request: HttpRequest, snapshot: Snapshot, res
         result_pk = UUID(result_id)
     except (TypeError, ValueError):
         raise Http404 from None
-    result = snapshot.archiveresult_set.filter(pk=result_pk).first()
-    if result is None:
-        raise Http404
-    # The preview URL and media list share this request-local result.
-    result._render_output_file_map = result.output_file_map()
+    # A unique lookup doesn't need the reverse manager's default ordering.
+    # Reuse the authorized parent when the template traverses result.snapshot.
+    try:
+        result = ArchiveResult.objects.get(pk=result_pk, snapshot_id=snapshot.pk)
+    except ArchiveResult.DoesNotExist:
+        raise Http404 from None
+    result.snapshot = snapshot
+    # Both embed_path and the media list only need saved paths, sizes and
+    # root_relative. Avoid reconstructing every OutputFile and recomputing
+    # MIME totals for a manifest already in the current mapping format.
+    files = result.output_files
+    if isinstance(files, dict) and all(isinstance(info, dict) for info in files.values()):
+        result._render_output_file_map = dict(sorted(files.items()))
+    else:
+        result._render_output_file_map = result.output_file_map()
 
     # There is exactly one plugin card template. The stack cover and expanded
     # tray point at this same document; only their containing card width differs.
@@ -1625,7 +1650,7 @@ class SnapshotHostView(View):
         if path not in {"_auth", "progress.json"}:
             mark_replay_phase(request, "replay_route")
         request_config = get_request_config(request)
-        snapshot = _find_snapshot_by_ref(snapshot_id, request=request)
+        snapshot = _find_snapshot_by_ref(snapshot_id, request=request, card=path.startswith("_card/"))
 
         if not snapshot:
             raise Http404

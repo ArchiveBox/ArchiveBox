@@ -58,6 +58,51 @@ def capture_url(snapshot):
     return build_snapshot_detail_url(snapshot.archive_path_from_db)
 
 
+@pytest.mark.django_db
+def test_card_config_is_request_local_and_follows_committed_edits(client, captures):
+    from archivebox.machine.models import Machine
+
+    snapshot = captures[0]
+    url = build_snapshot_url(str(snapshot.id), f"_card/{snapshot.archiveresult_set.get(plugin='singlefile').pk}")
+    machine = Machine.current()
+    Machine.objects.filter(pk=machine.pk).update(config={**machine.config, "FOOTER_INFO": "first"})
+    first = fetch(client, url)
+    assert first.status_code == 200
+    assert first.wsgi_request.archivebox_config.FOOTER_INFO == "first"
+    first.wsgi_request.archivebox_config.FOOTER_INFO = "local edit"
+    second = fetch(client, url)
+    assert second.status_code == 200
+    assert second.wsgi_request.archivebox_config.FOOTER_INFO == "first"
+    Machine.objects.filter(pk=machine.pk).update(config={**machine.config, "FOOTER_INFO": "second"})
+    third = fetch(client, url)
+    assert third.status_code == 200
+    assert third.wsgi_request.archivebox_config.FOOTER_INFO == "second"
+    assert second.wsgi_request.archivebox_config.FOOTER_INFO == "first"
+
+
+@pytest.mark.django_db
+def test_card_reads_current_result_and_owner_without_selecting_other_capture_data(client, captures):
+    snapshot = captures[0]
+    result = snapshot.archiveresult_set.get(plugin="singlefile")
+    url = build_snapshot_url(str(snapshot.id), f"_card/{result.pk}")
+    with CaptureQueriesContext(connection) as queries:
+        first = fetch(client, url)
+    assert first.status_code == 200
+    assert capture_url(snapshot) in first["Link"]
+    selected = [query["sql"].split(" FROM ")[0] for query in queries if 'FROM "core_snapshot"' in query["sql"]]
+    assert len(selected) == 1
+    assert '"password"' not in selected[0]
+    assert '"notes"' not in selected[0]
+    assert '"config"' not in selected[0]
+
+    ArchiveResult.objects.filter(pk=result.pk).update(output_str="replacement.html", output_files={"replacement.html": {"size": 20}})
+    second = fetch(client, url)
+    assert second.status_code == 200
+    assert b"replacement.html" in second.content and b"replacement.html" not in first.content
+    ArchiveResult.objects.filter(pk=result.pk).update(snapshot=captures[1], hook_name="on_Snapshot__51_singlefile")
+    assert fetch(client, url).status_code == 404
+
+
 @pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize("viewer", ["anonymous", "member", "staff"])
 @pytest.mark.parametrize("current", [0, 2])
