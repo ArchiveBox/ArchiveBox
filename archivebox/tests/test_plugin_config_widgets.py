@@ -41,7 +41,8 @@ def test_config_widget_overrides_in_browser(initialized_archive, browser_runtime
             browser = playwright.chromium.launch(executable_path=str(browser_runtime["chrome_binary"]), args=browser_runtime["chrome_args"])
             page = browser.new_page(viewport={"width": 1600, "height": 1100})
             base = f"http://admin.archivebox.localhost:{port}"
-            page.goto(base + "/admin/login/")
+            # Start on the form under test rather than loading the dashboard first.
+            page.goto(base + "/admin/login/?next=/add/")
             page.get_by_label("Username:", exact=True).fill(env["DJANGO_SUPERUSER_USERNAME"])
             page.get_by_label("Password:", exact=True).fill(env["DJANGO_SUPERUSER_PASSWORD"])
             page.get_by_role("button", name="Log in", exact=True).click()
@@ -51,7 +52,7 @@ def test_config_widget_overrides_in_browser(initialized_archive, browser_runtime
             output.mkdir(parents=True, exist_ok=True)
             for surface in ("add", "persona"):
                 if surface == "add":
-                    page.goto(base + "/add/")
+                    expect(page).to_have_url(base + "/add/")
                 else:
                     page.goto(base + "/admin/personas/persona/")
                     page.get_by_role("link", name="Widget Review", exact=True).click()
