@@ -66,6 +66,55 @@ def create_snapshot_tag_layout_rows(crawl):
     return few_tag
 
 
+@pytest.mark.usefixtures("configured_single_domain_admin")
+@pytest.mark.parametrize("path, selector", [("", "#result_list tbody tr"), ("grid/", ".cards .card")])
+def test_sidebar_navigation_reveals_the_new_rows_together(browser_runtime, live_server, admin_user, crawl, path, selector):
+    create_snapshot_tag_layout_rows(crawl)
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(executable_path=str(browser_runtime["chrome_binary"]), args=browser_runtime["chrome_args"])
+        page = browser.new_page(viewport={"width": 1440, "height": 900})
+        library = f"/admin/core/snapshot/{path}"
+        page.goto(f"{live_server.url}/admin/login/?next={library}")
+        page.locator("#id_username").fill(admin_user.username)
+        page.locator("#id_password").fill("testpassword")
+        page.locator('input[type="submit"]').click()
+        expect(page.locator(selector)).to_have_count(4)
+        # Split the real response across frames so the parser reaches the
+        # toolbar before it reaches the cards or the fitted table.
+        network = page.context.new_cdp_session(page)
+        network.send("Network.enable")
+        network.send(
+            "Network.emulateNetworkConditionsByRule",
+            {
+                "offline": False,
+                "matchedNetworkConditions": [
+                    {
+                        "urlPattern": f"{live_server.url}{library}?sidebar=tags",
+                        "latency": 0,
+                        "downloadThroughput": 64 * 1024,
+                        "uploadThroughput": -1,
+                    },
+                ],
+            },
+        )
+        # Observe the browser's actual document swap. A visible row after
+        # DOMContentLoaded alone would miss an intervening empty frame.
+        page.add_init_script("""addEventListener('pagereveal', event => {
+            window.reveal = {
+                transition: !!event.viewTransition,
+                visible: ['#toolbar', '#folder-sidebar', '#result_list tbody tr, .cards .card'].map(
+                    s => !!document.querySelector(s)?.checkVisibility({visibilityProperty: true})),
+            };
+        });""")
+        page.get_by_role("button", name="Choose sidebar view").click()
+        page.locator('[data-sidebar-mode-link="tags"]').click()
+        page.wait_for_url(f"{live_server.url}{library}?sidebar=tags")
+        expect(page.locator(selector)).to_have_count(4)
+        page.wait_for_function("!!window.reveal")
+        assert page.evaluate("window.reveal") == {"transition": True, "visible": [True, True, True]}
+        browser.close()
+
+
 def check_snapshot_list_tag_layout(browser, origin, admin_user, few_tag):
     page = browser.new_page(viewport={"width": 1920, "height": 1000})
     page.goto(f"{origin}/admin/login/")

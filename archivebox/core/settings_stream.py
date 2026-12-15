@@ -84,7 +84,6 @@ def stream_ui_response(request, response):
             not cl
             or cl.query
             or cl.formset
-            or cl.snapshot_is_grid_view
             or context.get("embedded_changelist")
             or "tags_inline" not in cl.list_display
             or not 2 * FIRST_SNAPSHOT_ROWS <= len(cl.result_list) <= cl.list_max_show_all

@@ -254,12 +254,14 @@ class SnapshotChangeList(SearchResultsChangeList):
         return lookup_params
 
     def __init__(self, request, *args, **kwargs):
-        super().__init__(request, *args, **kwargs)
+        # Django loads the result page inside ChangeList.__init__. Choose the
+        # grid projection before it fetches the table's file-icon metadata.
         resolver_name = request.resolver_match.url_name
         self.embedded_changelist = request.GET.get("_embedded") == "crawl"
         self.snapshot_is_grid_view = not self.embedded_changelist and (
             resolver_name == "grid" or request.path.rstrip("/").endswith("/grid")
         )
+        super().__init__(request, *args, **kwargs)
 
     def _attach_archiveresult_summaries(self, snapshots):
         if not snapshots:
@@ -268,9 +270,15 @@ class SnapshotChangeList(SearchResultsChangeList):
         # Progress counts, file icons, favicons and thumbnails come from plain
         # rows plus the few manifest entries their links need: responses/wget
         # manifests hold thousands of entries (see list_results_util).
-        list_results = load_snapshot_list_results(snapshots, images_only=True)
+        list_results = load_snapshot_list_results(snapshots, images_only=True, grid=self.snapshot_is_grid_view)
         for obj in snapshots:
             summary = list_results[obj.pk]
+            obj.__dict__["_admin_output_results"] = summary.results
+            obj.__dict__["_snapshot_card_results"] = summary.results
+            obj.__dict__["_snapshot_thumbnail_image_paths"] = summary.thumbnail_image_paths
+            if self.snapshot_is_grid_view and obj.status == Snapshot.StatusChoices.SEALED:
+                # Sealed cards display no progress, so these are only the image results.
+                continue
             counts = summary.status_counts + summary.unnamed_status_counts
             total = sum(counts.values())
             succeeded = counts[ArchiveResult.StatusChoices.SUCCEEDED]
@@ -292,11 +300,6 @@ class SnapshotChangeList(SearchResultsChangeList):
                 "output_size": obj.output_size or 0,
                 "is_sealed": obj.status not in (obj.StatusChoices.QUEUED, obj.StatusChoices.STARTED, obj.StatusChoices.PAUSED),
             }
-            # files() selects successful links itself, but needs every sibling
-            # hook to count shared plugin files once and order the icons.
-            obj.__dict__["_admin_output_results"] = summary.results
-            obj.__dict__["_snapshot_card_results"] = summary.results
-            obj.__dict__["_snapshot_thumbnail_image_paths"] = summary.thumbnail_image_paths
 
     @staticmethod
     def _indexed_scope_page(queryset, root, offset, limit, count):
@@ -1912,6 +1915,9 @@ class SnapshotAdmin(SearchResultsAdminMixin, ConfigEditorMixin, BaseModelAdmin):
     def grid_view(self, request, extra_context=None):
         extra_context = extra_context or {}
         extra_context["snapshot_is_grid_view"] = True
+        # The list URL would render a whole table before the browser restores
+        # the preferred grid. Keep sidebar mode and root links on this route.
+        extra_context["library_root_url"] = request.path
         return self.changelist_view(request, extra_context=extra_context)
 
     @admin.action(

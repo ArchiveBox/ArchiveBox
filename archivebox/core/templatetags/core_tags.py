@@ -562,20 +562,20 @@ def compact_count(value: int | str | None) -> str:
 
 @register.inclusion_tag("admin/snapshots_grid.html", takes_context=True, name="snapshots_grid")
 def result_list(context, cl):
-    """
-    Monkey patched result
-    """
-    num_sorted_fields = 0
+    """Render the first grid cards from the same hydrated page as the rest."""
+    from django.template.loader import render_to_string
+
+    from archivebox.core.settings_stream import FIRST_SNAPSHOT_ROWS
+
     request = context.get("request")
     config = request.__dict__.get("archivebox_config") if request is not None else context.get("CONFIG")
     results = cl.result_list
     if config is not None:
         for obj in results:
             obj._runtime_config = config
-    return {
-        "cl": cl,
-        "num_sorted_fields": num_sorted_fields,
-        "results": [
+
+    def cards(rows):
+        return [
             {
                 "snapshot": obj,
                 "date": cl.model_admin.created_at_display(obj),
@@ -583,11 +583,18 @@ def result_list(context, cl):
                 "status": cl.model_admin.status_with_progress(obj) if obj.status != "sealed" else "",
                 "favicon": cl.model_admin._get_favicon_data(obj),
             }
-            for obj in results
-        ],
-        "request": request,
-        "CONFIG": config,
-    }
+            for obj in rows
+        ]
+
+    values = {"cl": cl, "num_sorted_fields": 0, "request": request, "CONFIG": config}
+    if defer := context.get("defer_snapshot_rows"):
+        # Cards have fixed geometry. Unlike the table, no trailing tag or
+        # status can change the size of the first row after it paints.
+        def remaining_cards():
+            return render_to_string("admin/snapshots_grid.html#snapshot_cards", {**values, "results": cards(results[FIRST_SNAPSHOT_ROWS:])})
+
+        return {**values, "results": cards(results[:FIRST_SNAPSHOT_ROWS]), "snapshot_row_boundary": defer(remaining_cards)}
+    return {**values, "results": cards(results)}
 
 
 _LOW_DISK_THRESHOLD_GB = 1.0

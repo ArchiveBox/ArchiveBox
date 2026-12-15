@@ -263,7 +263,12 @@ class SnapshotListResults:
         )
 
 
-def load_snapshot_list_results(snapshots: Iterable[Any], *, images_only: bool = False) -> dict[Any, SnapshotListResults]:
+def load_snapshot_list_results(
+    snapshots: Iterable[Any],
+    *,
+    images_only: bool = False,
+    grid: bool = False,
+) -> dict[Any, SnapshotListResults]:
     """Load a page of snapshots' results in one query, keyed by snapshot id.
 
     Embed paths and each snapshot's thumbnail card are resolved here, from the
@@ -284,22 +289,11 @@ def load_snapshot_list_results(snapshots: Iterable[Any], *, images_only: bool = 
         status=ArchiveResult.StatusChoices.SUCCEEDED,
         plugin__in=get_snapshot_role_names("list_icon"),
     )
-    path_plugins = [name for name in set(card_plugins) | set(get_snapshot_role_names("list_icon")) if not plugin_output_is_text(name)]
     icon_results = Q(status=ArchiveResult.StatusChoices.SUCCEEDED)
-    results = (
-        ArchiveResult.objects.filter(snapshot_id__in=[snapshot.id for snapshot in snapshots_by_hex.values()])
-        # A second hook is enough to require the full manifest. Skipping the
-        # first index entry avoids reading a sibling row just to compare its id.
-        .alias(
-            has_sibling_result=Exists(
-                ArchiveResult.objects.filter(snapshot_id=OuterRef("snapshot_id"), plugin=OuterRef("plugin"))[1:2],
-            ),
-        )
-        # Avoid copying full manifests into a database sort. Sort the small
-        # per-snapshot row references below to preserve first-result selection.
-        .order_by()
-    )
-    columns = (
+    # Avoid copying full manifests into a database sort. Sort the small
+    # per-snapshot row references below to preserve first-result selection.
+    results = ArchiveResult.objects.filter(snapshot_id__in=[obj.id for obj in snapshots_by_hex.values()]).order_by()
+    base_columns = (
         # Ids and manifests as text: the per-row UUID and JSON field
         # converters cost more than the rest of the page's row handling,
         # and most manifests are never decoded (see ListResult.embed_path).
@@ -309,27 +303,53 @@ def load_snapshot_list_results(snapshots: Iterable[Any], *, images_only: bool = 
         "status",
         "output_size",
         "output_str",
-        Case(
-            When(has_sibling_result=True, then=Cast("output_files", output_field=TextField())),
-            # The admin may try another image from the same capture if its
-            # primary image is unavailable. These captures have small manifests.
-            When(plugin__in=list(card_plugins) if images_only else (), then=Cast("output_files", output_field=TextField())),
-            When(links_output & Q(plugin__in=path_plugins), then=_LinkManifest("output_files", "plugin", "output_str")),
-            When(links_output, then=Cast("output_files", output_field=TextField())),
-            default=Value(None),
-            output_field=TextField(),
-        ),
-        Cast(
-            # The icon selector only needs truthiness and a distinct NULL
-            # for legacy rows. Return that directly from both databases.
-            Case(
-                When(icon_results, then=_HasSavedOutput("output_files")),
-                default=Value(False),
-                output_field=BooleanField(null=True),
-            ),
-            output_field=IntegerField(),
-        ),
     )
+    if grid:
+        from archivebox.core.models import Snapshot
+
+        # The grid has no file piles. Keep every hook for live progress, but
+        # sealed cards only use successful screenshots and favicons. Neither
+        # needs sibling size deduplication or the saved-output existence scan.
+        active = [obj.pk for obj in snapshots_by_hex.values() if obj.status != Snapshot.StatusChoices.SEALED]
+        images = links_output & icon_results
+        results = results.filter(images | Q(snapshot_id__in=active))
+        columns = (
+            *base_columns,
+            Case(When(images, then=Cast("output_files", output_field=TextField())), output_field=TextField()),
+            Value(False),
+        )
+    else:
+        path_plugins = [name for name in set(card_plugins) | set(get_snapshot_role_names("list_icon")) if not plugin_output_is_text(name)]
+        # A second hook is enough to require the full manifest. Skipping the
+        # first index entry avoids reading a sibling row just to compare its id.
+        results = results.alias(
+            has_sibling_result=Exists(
+                ArchiveResult.objects.filter(snapshot_id=OuterRef("snapshot_id"), plugin=OuterRef("plugin"))[1:2],
+            ),
+        )
+        columns = (
+            *base_columns,
+            Case(
+                When(has_sibling_result=True, then=Cast("output_files", output_field=TextField())),
+                # The admin may try another image from the same capture if its
+                # primary image is unavailable. These captures have small manifests.
+                When(plugin__in=list(card_plugins) if images_only else (), then=Cast("output_files", output_field=TextField())),
+                When(links_output & Q(plugin__in=path_plugins), then=_LinkManifest("output_files", "plugin", "output_str")),
+                When(links_output, then=Cast("output_files", output_field=TextField())),
+                default=Value(None),
+                output_field=TextField(),
+            ),
+            Cast(
+                # The icon selector only needs truthiness and a distinct NULL
+                # for legacy rows. Return that directly from both databases.
+                Case(
+                    When(icon_results, then=_HasSavedOutput("output_files")),
+                    default=Value(False),
+                    output_field=BooleanField(null=True),
+                ),
+                output_field=IntegerField(),
+            ),
+        )
     if connection.vendor == "sqlite":
         # sqlite3 releases/reacquires the GIL for every fetched row. A page
         # with thousands of hooks is cheap alone but stalls concurrent request

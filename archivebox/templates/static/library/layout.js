@@ -223,13 +223,15 @@
   }
 
   let finishInitialRows;
-  function startSnapshotRows(template) {
-    const form = template.closest('form');
-    const last = template.previousElementSibling;
+  function startSnapshotRows(boundary) {
+    const form = boundary.closest('form');
+    const last = boundary.previousElementSibling;
     // With filters open their sidebar below the table also participates in layout.
     if (!form || !last || !document.body.classList.contains('filters-collapsed')) return;
-    const probes = [...template.content.children];
-    template.before(template.content);
+    // Tables provide a template of width probes. Fixed-width grid cards
+    // can bind their counters immediately without probing the later cards.
+    const probes = boundary.content ? [...boundary.content.children] : [];
+    if (probes.length) boundary.before(boundary.content);
     try {
       initializeTags(form);
     } finally {
@@ -247,10 +249,12 @@
     ready.className = 'snapshot-library-ready';
     ready.hidden = true;
     form.closest('.snapshot-library').append(ready);
+    // The rest of the table can arrive after the new document is visible.
+    document.querySelector('link[rel="expect"][href="#snapshot-library-ready"]')?.remove();
     finishInitialRows = () => {
       const added = [];
       for (let row = last.nextElementSibling; row; row = row.nextElementSibling) {
-        if (row.matches('tr[data-snapshot-id]')) added.push(row);
+        if (row.matches('[data-snapshot-id]')) added.push(row);
       }
       // Finish the complete native table before the parser reveals its footer.
       initializeTags(form, added, true);

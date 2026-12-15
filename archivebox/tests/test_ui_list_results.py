@@ -575,7 +575,8 @@ def test_admin_grid_keeps_running_and_sealed_cards_without_hidden_file_icons(cli
     # The compact grid shows both captures without the desktop table's file piles.
     Snapshot.objects.filter(pk=started.pk).update(bookmarked_at=sealed.bookmarked_at + timedelta(minutes=1))
     client.force_login(admin_user)
-    response = client.get(reverse("admin:grid"), HTTP_HOST=ADMIN_TEST_HOST)
+    with CaptureQueriesContext(connection) as queries:
+        response = client.get(reverse("admin:grid"), HTTP_HOST=ADMIN_TEST_HOST)
     assert response.status_code == 200
     html = response.content.decode()
     cards = fromstring(html).find_class("cards")[0].xpath("./div")
@@ -586,6 +587,22 @@ def test_admin_grid_keeps_running_and_sealed_cards_without_hidden_file_icons(cli
         thumbnails = card.find_class("card-thumbnail")
         assert len(thumbnails) == 1 and thumbnails[0].tag == "a" and thumbnails[0].get("href")
         assert not card.find_class("files-icons")
+    assert "2/3 hooks" in cards[0].text_content()
+    assert "screenshot.png" in cards[0].xpath(".//template/img/@src")[0]
+    assert "favicon.ico" in cards[1].find_class("link-favicon")[0].get("src")
+    shipped = _manifests_shipped(queries)
+    assert set(shipped) == {("screenshot", "succeeded"), ("favicon", "succeeded"), ("dom", "succeeded"), ("wget", "started")}
+    assert not any("json_each" in query["sql"] or "jsonb_each" in query["sql"] for query in queries)
+
+
+def test_grid_sidebar_links_keep_the_grid_route(admin_client, list_collection):
+    grid = reverse("admin:grid")
+    response = admin_client.get(grid, {"sidebar": "tags"}, HTTP_HOST=ADMIN_TEST_HOST)
+    assert response.status_code == 200
+    sidebar = fromstring(response.content).get_element_by_id("folder-sidebar")
+    assert sidebar.find_class("library-root-link")[0].get("href") == grid + "?sidebar=tags"
+    modes = sidebar.xpath(".//a[@data-sidebar-mode-link]/@href")
+    assert modes and all(link.split("?")[0] == grid for link in modes)
 
 
 def test_admin_icon_order_counts_all_hook_files_once(client, admin_user, list_collection):

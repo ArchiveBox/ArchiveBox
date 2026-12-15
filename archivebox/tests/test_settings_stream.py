@@ -213,7 +213,8 @@ def _snapshot_chunks(browser, path, host):
 
 
 @pytest.mark.django_db(transaction=True)
-def test_snapshot_stream_preserves_native_rows_selection_and_tag_editors(client, admin_user, crawl):
+@pytest.mark.parametrize("grid", [False, True])
+def test_snapshot_stream_preserves_native_rows_selection_and_tag_editors(client, admin_user, crawl, grid):
     from archivebox.core.models import Snapshot, Tag
 
     tag = Tag.objects.create(name="ArchiveBox release notes", created_by=admin_user)
@@ -225,7 +226,7 @@ def test_snapshot_stream_preserves_native_rows_selection_and_tag_editors(client,
         )
         if i == 0:
             snapshot.tags.add(tag)
-    path = reverse("admin:core_snapshot_changelist")
+    path = reverse("admin:grid" if grid else "admin:core_snapshot_changelist")
     client.force_login(admin_user)
     # The first request can provision the Machine. Exercise subsequent hits
     # too so a warm page must preserve the same visible batch and selection.
@@ -238,13 +239,16 @@ def test_snapshot_stream_preserves_native_rows_selection_and_tag_editors(client,
     chunks = _snapshot_chunks(browser, path, ADMIN_TEST_HOST)
     document = html.fromstring(b"".join(chunks))
     expected = html.fromstring(buffered.content)
-    selector = '//table[@id="result_list"]/tbody/tr[@data-snapshot-id]'
+    selector = '//section[@class="cards"]/div[@data-snapshot-id]' if grid else '//table[@id="result_list"]/tbody/tr[@data-snapshot-id]'
     expected_rows = expected.xpath(selector)
     expected_ids = [r.attrib["data-snapshot-id"] for r in expected_rows]
     first_ids = [r.attrib["data-snapshot-id"] for r in html.fromstring(chunks[0]).xpath(selector)]
     assert len(expected_ids) == len(set(expected_ids)) == 50
     assert first_ids == expected_ids[:18]
-    assert html.fromstring(chunks[0]).xpath('//template//span[@class="tag-pill"]')
+    if grid:
+        assert document.xpath('//section[@class="cards"]//span[@class="tag-pill"]')
+    else:
+        assert html.fromstring(chunks[0]).xpath('//template//span[@class="tag-pill"]')
     rows = document.xpath(selector)
     assert [r.attrib["data-snapshot-id"] for r in rows] == expected_ids
     assert [html.tostring(r, with_tail=False) for r in rows] == [html.tostring(r, with_tail=False) for r in expected_rows]

@@ -1,6 +1,27 @@
 {% extends "admin/change_list.html" %}{% load static %}
 {% block search_stream_head %}
 {% if not embedded_changelist %}
+{# Hold the outgoing Library frame without crossfading unrelated titles and thumbnails. #}
+<style>
+  @view-transition { navigation: auto; }
+  ::view-transition-group(root), ::view-transition-old(root), ::view-transition-new(root) { animation: none; }
+  ::view-transition-old(root) { display: none; }
+</style>
+<script>
+  {
+    // Keep incremental painting on direct visits, reloads and other admin pages.
+    const activation = window.navigation?.activation;
+    const from = activation?.from?.url;
+    if ('onpagereveal' in window && from && activation.navigationType !== 'reload' &&
+        ['{% url "admin:core_snapshot_changelist" %}', '{% url "admin:grid" %}'].includes(new URL(from).pathname)) {
+      const link = document.createElement('link');
+      link.rel = 'expect';
+      link.href = '#snapshot-library-ready';
+      link.setAttribute('blocking', 'render');
+      document.head.append(link);
+    }
+  }
+</script>
 <link rel="preload" as="font" type="font/woff2" href="{% static 'fonts/open-sans/latin-normal.woff2' %}" crossorigin>
 <link rel="preload" as="style" href="{% static 'typography.css' %}">
 <link rel="preload" as="style" href="{% static 'fonts/open-sans/font.css' %}">
@@ -38,7 +59,7 @@
 {% endif %}
 {{ block.super }}
 {% if not embedded_changelist and not search_fragment %}
-<span class="snapshot-library-ready" hidden></span>
+<span id="snapshot-library-ready" class="snapshot-library-ready" hidden></span>
 </div>
 {% include "core/folder_dialog.html" with search_field_assets_in_head=True %}{% endif %}
 {% endblock %}
