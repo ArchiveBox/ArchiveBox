@@ -206,9 +206,18 @@ class TestArchiveResultAdminListView:
             response = admin_client.get(reverse("admin:core_archiveresult_changelist"), HTTP_HOST=ADMIN_TEST_HOST)
         assert response.status_code == 200
         assert b"Title result" in response.content
-        assert b"TITLE_TIMEOUT=60" in response.content
+        assert b"TITLE_TIMEOUT" not in response.content
+        command_url = reverse("admin:core_archiveresult_replay_command", args=[result.pk])
+        assert f'data-command-url="{command_url}"'.encode() in response.content
+        with CaptureQueriesContext(connection) as command_queries:
+            command = admin_client.get(command_url, HTTP_HOST=ADMIN_TEST_HOST)
+        assert command.status_code == 200
+        assert b"TITLE_TIMEOUT=60" in command.content
+        assert b"abx-dl --plugins=title" in command.content
+        assert all(f'"machine_process"."{field}"' not in query["sql"] for query in command_queries for field in ("stdout", "stderr"))
+
         loaded = next(row for row in response.context["cl"].result_list if row.pk == result.pk)
-        assert {"stdout", "stderr"} <= loaded.process.get_deferred_fields()
+        assert {"env", "stdout", "stderr"} <= loaded.process.get_deferred_fields()
         assert {"stats", "config"} <= loaded.process.machine.get_deferred_fields()
         assert {"urls", "config", "notes"} <= loaded.snapshot.crawl.get_deferred_fields()
         with CaptureQueriesContext(connection) as related_queries:
@@ -217,7 +226,7 @@ class TestArchiveResultAdminListView:
         assert not related_queries
         process_queries = [query["sql"] for query in queries if 'FROM "machine_process"' in query["sql"]]
         assert process_queries
-        assert all('"stdout"' not in query and '"stderr"' not in query for query in process_queries)
+        assert all('"env"' not in query and '"stdout"' not in query and '"stderr"' not in query for query in process_queries)
         crawl_queries = [query["sql"] for query in queries if 'FROM "crawls_crawl"' in query["sql"]]
         assert len(crawl_queries) == 1
         assert all(f'"crawls_crawl"."{field}"' not in crawl_queries[0] for field in ("urls", "config", "notes"))

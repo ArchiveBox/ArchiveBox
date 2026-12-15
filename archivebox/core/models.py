@@ -3032,7 +3032,12 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
         index_path = output_dir / CONSTANTS.JSONL_INDEX_FILENAME
         index_path.parent.mkdir(parents=True, exist_ok=True)
 
-        archive_results = list(self.archiveresult_set.select_related("process__binary").order_by("start_ts"))
+        # Sealing reads every hook, but the JSONL records only include execution metadata.
+        archive_results = list(
+            self.archiveresult_set.select_related("process__binary")
+            .defer("process__env", "process__stdout", "process__stderr")
+            .order_by("start_ts"),
+        )
 
         # Build canonical records before replacing the file so legacy records
         # without a corresponding DB row can be retained byte-for-byte.

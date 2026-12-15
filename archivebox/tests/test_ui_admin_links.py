@@ -205,6 +205,9 @@ def test_archiveresult_admin_links_plugin_and_process(real_hook_result):
         inline_html = str(render_archiveresults_list(ArchiveResult.objects.filter(id=result.id)))
     result_queries = [query for query in captured_queries if 'FROM "core_archiveresult"' in query["sql"]]
     assert len(result_queries) == 1, [query["sql"] for query in result_queries]
+    for query in captured_queries:
+        assert all(f'"machine_process"."{field}"' not in query["sql"] for field in ("env", "stdout", "stderr"))
+    assert reverse("admin:core_archiveresult_replay_command", args=[result.pk]) in inline_html
     assert f"/admin/machine/process/{process.id}/change" in inline_html
     assert f">{process.pid}</a>" in inline_html
     assert ">-</a>" not in inline_html
@@ -229,7 +232,8 @@ def test_archiveresult_admin_links_plugin_and_process(real_hook_result):
 
 
 @pytest.mark.django_db(transaction=True)
-def test_deleting_binary_and_process_records_preserves_results(real_hook_result):
+def test_deleting_binary_and_process_records_preserves_results(real_hook_result, admin_client):
+    from archivebox.tests.conftest import ADMIN_TEST_HOST
     from archivebox.core.admin_archiveresults import ArchiveResultAdmin, build_abx_dl_replay_command, render_archiveresults_list
     from archivebox.core.models import ArchiveResult
     from archivebox.machine.admin import ProcessAdmin
@@ -267,6 +271,10 @@ def test_deleting_binary_and_process_records_preserves_results(real_hook_result)
     assert admin.process_link(result) == "-"
     assert admin.machine_link(result) == "-"
     assert "cd " in build_abx_dl_replay_command(result)
+    url = reverse("admin:core_archiveresult_replay_command", args=[result.pk])
+    response = admin_client.get(url, HTTP_HOST=ADMIN_TEST_HOST)
+    assert response.status_code == 200
+    assert response.json()["command"] == build_abx_dl_replay_command(result)
     assert "hashes" in render_archiveresults_list(ArchiveResult.objects.filter(id=result.id))
 
 
@@ -506,7 +514,8 @@ def test_archiveresult_admin_summary_and_view_link_are_result_scoped(real_hook_r
     assert html.escape(admin.get_output_files_url(result), quote=True) in str(admin.admin_actions(result))
 
 
-def test_archiveresult_admin_copy_command_redacts_sensitive_env_keys(real_hook_result):
+def test_archiveresult_admin_copy_command_redacts_sensitive_env_keys(real_hook_result, client, admin_user):
+    from archivebox.tests.conftest import ADMIN_TEST_HOST
     from archivebox.core.admin_archiveresults import ArchiveResultAdmin
     from archivebox.core.models import ArchiveResult
 
@@ -517,14 +526,25 @@ def test_archiveresult_admin_copy_command_redacts_sensitive_env_keys(real_hook_r
     admin.request = _admin_get_request()
     cmd_html = str(admin.cmd_str(result))
 
-    assert "SAFE_FLAG=1" in cmd_html
+    assert "SAFE_FLAG" not in cmd_html
     assert "https://example.com" in cmd_html
-    assert "API_KEY" not in cmd_html
-    assert "ACCESS_TOKEN" not in cmd_html
-    assert "SHARED_SECRET" not in cmd_html
-    assert "super-secret-key" not in cmd_html
-    assert "super-secret-token" not in cmd_html
-    assert "super-secret-secret" not in cmd_html
+    command_url = fromstring(cmd_html).xpath("//button/@data-command-url")[0]
+    anonymous = client.get(command_url, HTTP_HOST=ADMIN_TEST_HOST)
+    assert anonymous.status_code == 302 and "/admin/login/" in anonymous.url
+    client.force_login(admin_user)
+    response = client.get(command_url, HTTP_HOST=ADMIN_TEST_HOST)
+    assert response.status_code == 200
+    assert "no-store" in response["Cache-Control"]
+    command = response.json()["command"]
+    assert "SAFE_FLAG=1" in command
+    assert "https://example.com" in command
+    for text in (cmd_html, command):
+        assert "API_KEY" not in text
+        assert "ACCESS_TOKEN" not in text
+        assert "SHARED_SECRET" not in text
+        assert "super-secret-key" not in text
+        assert "super-secret-token" not in text
+        assert "super-secret-secret" not in text
 
 
 @pytest.mark.django_db(transaction=True)

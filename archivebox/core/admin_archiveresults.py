@@ -15,8 +15,9 @@ from django.contrib.admin.views.main import ChangeList
 from django.core.exceptions import PermissionDenied, SuspiciousOperation, ValidationError
 from django.db.models import Count, Min, Prefetch, Q, Subquery, TextField, Window
 from django.db.models.functions import Cast
-from django.shortcuts import redirect
-from django.urls import resolve, reverse
+from django.http import JsonResponse
+from django.shortcuts import get_object_or_404, redirect
+from django.urls import path, resolve, reverse
 from django.utils import timezone
 from django.utils.html import format_html
 from django.utils.safestring import mark_safe
@@ -110,6 +111,7 @@ def render_archiveresults_list(archiveresults_qs, limit=50, config=None, can_del
         # The table never shows hook output, machine telemetry, or a crawl's
         # seed list; those columns made this query most of the page's time.
         .defer(
+            "process__env",
             "process__stdout",
             "process__stderr",
             "process__machine__stats",
@@ -196,9 +198,8 @@ def render_archiveresults_list(archiveresults_qs, limit=50, config=None, can_del
         output_display = html.escape(output_display_raw)
 
         display_cmd = build_abx_dl_display_command(result)
-        replay_cmd = build_abx_dl_replay_command(result, config=config)
         cmd_str_escaped = html.escape(display_cmd)
-        cmd_attr = html.escape(replay_cmd, quote=True)
+        command_url = html.escape(reverse("admin:core_archiveresult_replay_command", args=[result.pk]), quote=True)
 
         # Build output link - use embed_path() which checks output_files first
         embed_path = result.embed_path()
@@ -307,12 +308,11 @@ def render_archiveresults_list(archiveresults_qs, limit=50, config=None, can_del
                             </div>
                             <div style="position: relative; margin: 0; padding: 8px 56px 8px 8px; background: #1e293b; border-radius: 4px;">
                                 <button type="button"
-                                        data-command="{cmd_attr}"
-                                        onclick="(function(btn){{var text=btn.dataset.command||''; if(navigator.clipboard&&navigator.clipboard.writeText){{navigator.clipboard.writeText(text);}} else {{var ta=document.createElement('textarea'); ta.value=text; document.body.appendChild(ta); ta.select(); document.execCommand('copy'); document.body.removeChild(ta);}}}})(this); return false;"
-                                        style="position: absolute; top: 6px; right: 6px; padding: 2px 8px; border: 0; border-radius: 4px; background: #334155; color: #e2e8f0; font-size: 11px; cursor: pointer;">
+                                        data-command-url="{command_url}"
+                                        style="position: absolute; top: 50%; transform: translateY(-50%); right: 6px; margin: 0; padding: 2px 8px; border: 0; border-radius: 4px; background: #334155; color: #e2e8f0; font-size: 11px; cursor: pointer;">
                                     Copy
                                 </button>
-                                <code title="{cmd_attr}" style="display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #e2e8f0; font-size: 11px;">{cmd_str_escaped}</code>
+                                <code title="{cmd_str_escaped}" style="display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #e2e8f0; font-size: 11px;">{cmd_str_escaped}</code>
                             </div>
                         </div>
                     </details>
@@ -569,6 +569,40 @@ class ArchiveResultAdmin(BaseModelAdmin):
         verbose_name = "Archive Result"
         verbose_name_plural = "Archive Results"
 
+    def get_urls(self):
+        return [
+            path(
+                "<hexuuid:object_id>/replay-command/",
+                self.admin_site.admin_view(self.replay_command),
+                name="core_archiveresult_replay_command",
+            ),
+            *super().get_urls(),
+        ]
+
+    def replay_command(self, request, object_id):
+        # Only Copy needs the recorded environment. Loading it while rendering
+        # each row would undo defer() with one additional query per result.
+        result = get_object_or_404(
+            # Older results can have no recorded pwd. Its fallback uses the
+            # snapshot path and crawl owner, without loading crawl URLs or config.
+            ArchiveResult.objects.select_related("process", "snapshot__crawl__created_by").only(
+                "plugin",
+                "snapshot__crawl__created_by__username",
+                "snapshot__fs_version",
+                "snapshot__timestamp",
+                "snapshot__bookmarked_at",
+                "snapshot__created_at",
+                "snapshot__url",
+                "process__env",
+                "process__pwd",
+                "process__url",
+            ),
+            pk=object_id,
+        )
+        if not self.has_view_or_change_permission(request, result):
+            raise PermissionDenied
+        return JsonResponse({"command": build_abx_dl_replay_command(result, config=request.archivebox_config)})
+
     def get_changelist(self, request, **kwargs):
         return ArchiveResultChangeList
 
@@ -739,12 +773,12 @@ class ArchiveResultAdmin(BaseModelAdmin):
         if is_change:
             process_prefetch = Prefetch(
                 "process",
-                queryset=Process.objects.select_related("binary").defer("stdout", "stderr"),
+                queryset=Process.objects.select_related("binary").defer("env", "stdout", "stderr"),
             )
         elif is_changelist:
             process_prefetch = Prefetch(
                 "process",
-                queryset=Process.objects.select_related("machine").defer("stdout", "stderr", "machine__stats", "machine__config"),
+                queryset=Process.objects.select_related("machine").defer("env", "stdout", "stderr", "machine__stats", "machine__config"),
             )
         qs = super().get_queryset(request).prefetch_related(Prefetch("snapshot", queryset=snapshot_queryset), process_prefetch)
         if ordering_fields:
@@ -963,17 +997,13 @@ class ArchiveResultAdmin(BaseModelAdmin):
 
     @admin.display(description="Command")
     def cmd_str(self, result):
-        request = self.request
         display_cmd = build_abx_dl_display_command(result)
-        replay_cmd = build_abx_dl_replay_command(result, config=request.archivebox_config)
-        # The replay command carries the hook's whole environment (several KB),
-        # so it is written once, in the tooltip, and the Copy button reads it from there.
         return format_html(
             """
             <div style="position: relative; width: 100%; max-width: 100%; overflow: hidden; box-sizing: border-box;">
                 <button type="button"
-                        onclick="(function(btn){{var text=btn.parentNode.querySelector('code').title||''; if(navigator.clipboard&&navigator.clipboard.writeText){{navigator.clipboard.writeText(text);}} else {{var ta=document.createElement('textarea'); ta.value=text; document.body.appendChild(ta); ta.select(); document.execCommand('copy'); document.body.removeChild(ta);}}}})(this); return false;"
-                        style="position: absolute; top: 6px; right: 6px; z-index: 1; padding: 2px 8px; border: 0; border-radius: 4px; background: #e2e8f0; color: #334155; font-size: 11px; cursor: pointer;">
+                        data-command-url="{}"
+                        style="position: absolute; top: 50%; transform: translateY(-50%); right: 6px; margin: 0; z-index: 1; padding: 2px 8px; border: 0; border-radius: 4px; background: #e2e8f0; color: #334155; font-size: 11px; cursor: pointer;">
                     Copy
                 </button>
                 <code title="{}" style="display: block; width: 100%; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 8px 56px 8px 8px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px; font-size: 11px; box-sizing: border-box;">
@@ -981,7 +1011,8 @@ class ArchiveResultAdmin(BaseModelAdmin):
                 </code>
             </div>
             """,
-            replay_cmd,
+            reverse("admin:core_archiveresult_replay_command", args=[result.pk]),
+            display_cmd,
             display_cmd,
         )
 
