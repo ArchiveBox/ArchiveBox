@@ -21,6 +21,7 @@ if __name__ != "__main__":
 
 _PR_SET_PDEATHSIG = 1
 _WORKER_SCRIPT = Path(__file__).absolute()
+REPLAY_CASEFOLD_PATH = "archivebox.replay_casefold_path"
 REPLAY_OPEN_FILES = "archivebox.replay_open_files"
 REPLAY_SELECT_OUTPUT_ROOT = "archivebox.replay_select_output_root"
 
@@ -58,6 +59,35 @@ def select_output_root(paths):
     if legacy.is_symlink():
         return legacy.resolve()
     return legacy if legacy.exists() else paths[0]
+
+
+def casefold_archive_path(root: Path, rel_path: str) -> tuple[Path, str]:
+    """Find differently-cased names only after the direct open failed."""
+    relative = Path(rel_path)
+    if not relative.parts:
+        raise FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT), root)
+    parent = root / relative.parent
+    try:
+        entries = os.scandir(parent)
+    except (FileNotFoundError, NotADirectoryError):
+        if relative.parent == Path("."):
+            raise
+        parent, _relative_parent = casefold_archive_path(root, relative.parent.as_posix())
+        entries = os.scandir(parent)
+    # Usually only the leaf is missing. Open its parent directly instead of
+    # listing every ancestor (a snapshot can contain thousands of directories).
+    name = None
+    with entries:
+        for entry in entries:
+            if entry.name == relative.name:
+                name = entry.name
+                break
+            if name is None and entry.name.casefold() == relative.name.casefold():
+                name = entry.name
+    if name is None:
+        raise FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT), parent / relative.name)
+    path = parent / name
+    return path, path.relative_to(root).as_posix()
 
 
 class ReplayOpenWorkers:
@@ -159,7 +189,19 @@ class ReplayOpenWorkers:
         return self._exchange(b"F" + struct.pack("!I", flags) + os.fsencode(path), path, operation)
 
     def select_root(self, paths, operation):
-        return self._exchange(b"R" + b"\0".join(map(os.fsencode, paths)), paths[0], operation)
+        root = Path(os.fsdecode(self._exchange(b"R" + b"\0".join(map(os.fsencode, paths)), paths[0], operation)))
+        if not root.is_absolute():
+            raise OSError(errno.EIO, "Archive root must be absolute", paths[0])
+        return root
+
+    def casefold(self, root, relative, operation):
+        # A FUSE directory listing can block just like an open. Let the
+        # request cancel it before handing the matched path back for validation.
+        encoded = self._exchange(b"C" + os.fsencode(root) + b"\0" + os.fsencode(relative), root / relative, operation)
+        matched = Path(os.fsdecode(encoded))
+        if matched.is_absolute() or not matched.parts or ".." in matched.parts:
+            raise OSError(errno.EIO, "Invalid archive path response", root)
+        return root / matched, matched.as_posix()
 
     def _exchange(self, request, path, operation):
         receiver, process = self._acquire()
@@ -169,10 +211,10 @@ class ReplayOpenWorkers:
             operation.attach_process(process)
             if operation.cancelled:
                 raise ReplayOpenCancelled
-            switching_root = request[:1] == b"R"
+            returns_path = request[:1] in {b"R", b"C"}
             receiver.send(request)
             payload, control, message_flags, _ = receiver.recvmsg(
-                65540 if switching_root else 4,
+                65540 if returns_path else 4,
                 socket.CMSG_SPACE(descriptors.itemsize),
                 socket.MSG_CMSG_CLOEXEC,
             )
@@ -187,14 +229,11 @@ class ReplayOpenWorkers:
             if result and len(payload) == 4 and not descriptors:
                 reusable = True
                 raise OSError(result, os.strerror(result), path)
-            if switching_root:
+            if returns_path:
                 if result or len(payload) == 4 or descriptors or b"\0" in payload[4:]:
-                    raise OSError(errno.EIO, "Invalid archive root response", path)
-                root = Path(os.fsdecode(payload[4:]))
-                if not root.is_absolute():
-                    raise OSError(errno.EIO, "Archive root must be absolute", path)
+                    raise OSError(errno.EIO, "Invalid archive path response", path)
                 reusable = True
-                return root
+                return payload[4:]
             if result or len(payload) != 4 or len(descriptors) != 1:
                 raise OSError(errno.EIO, "Invalid archive file lookup response", path)
             reusable = True
@@ -233,6 +272,15 @@ def _serve_lookup_channel(channel_fd, parent_pid):
                     channel.send(struct.pack("!I", exc.errno or errno.EIO))
                 else:
                     channel.send(bytes(4) + os.fsencode(root))
+                continue
+            if request[:1] == b"C":
+                root, _, relative = request[1:].partition(b"\0")
+                try:
+                    _, matched = casefold_archive_path(Path(os.fsdecode(root)), os.fsdecode(relative))
+                except OSError as exc:
+                    channel.send(struct.pack("!I", exc.errno or errno.EIO))
+                else:
+                    channel.send(bytes(4) + os.fsencode(matched))
                 continue
             if request[:1] != b"F":
                 channel.send(struct.pack("!I", errno.EINVAL))

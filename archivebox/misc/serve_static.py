@@ -36,7 +36,7 @@ from archivebox.config.common import get_config
 from archivebox.core.context_processors import get_static_cache_key
 from archivebox.core.replay_timing import REPLAY_PREHEADER_CANCELLED, measure_replay_io, measure_replay_phase
 from archivebox.misc.logging_util import printable_filesize
-from archivebox.misc.replay_open import REPLAY_OPEN_FILES, ReplayOpenCancelled, is_fuse_path
+from archivebox.misc.replay_open import REPLAY_CASEFOLD_PATH, REPLAY_OPEN_FILES, ReplayOpenCancelled, casefold_archive_path, is_fuse_path
 from abx_plugins.plugins.base.html import Resources
 from abx_plugins.plugins.base.django import RangedFileReader, _is_asgi_request, _stream_ranged_file_async
 from archivebox.plugins.discovery import (
@@ -177,35 +177,6 @@ def _resolve_contained_path(root: Path, path: Path, *, resolved: Path | None = N
     return resolved
 
 
-def _casefold_archive_path(root: Path, rel_path: str) -> tuple[Path, str]:
-    """Find differently-cased names only after the direct open failed."""
-    relative = Path(rel_path)
-    if not relative.parts:
-        raise FileNotFoundError(root)
-    parent = root / relative.parent
-    try:
-        entries = os.scandir(parent)
-    except (FileNotFoundError, NotADirectoryError):
-        if relative.parent == Path("."):
-            raise
-        parent, _relative_parent = _casefold_archive_path(root, relative.parent.as_posix())
-        entries = os.scandir(parent)
-    # Usually only the leaf is missing. Open its parent directly instead of
-    # listing every ancestor (a snapshot can contain thousands of directories).
-    name = None
-    with entries:
-        for entry in entries:
-            if entry.name == relative.name:
-                name = entry.name
-                break
-            if name is None and entry.name.casefold() == relative.name.casefold():
-                name = entry.name
-    if name is None:
-        raise FileNotFoundError(parent / relative.name)
-    path = parent / name
-    return path, path.relative_to(root).as_posix()
-
-
 def _use_replay_open_process(request, operation, fullpath):
     if operation is None or not getattr(request, "archivebox_replay_preheader_deadline", False):
         return False
@@ -242,8 +213,11 @@ def _open_archive_path(
                 except (FileNotFoundError, NotADirectoryError):
                     if case_sensitive:
                         raise
-                    with measure_replay_io(request, "casefold_lookup"):
-                        fullpath, rel_path = _casefold_archive_path(root, rel_path)
+                    with measure_replay_io(request, "casefold_lookup") as operation:
+                        if _use_replay_open_process(request, operation, fullpath):
+                            fullpath, rel_path = request.scope[REPLAY_CASEFOLD_PATH](root, rel_path, operation)
+                        else:
+                            fullpath, rel_path = casefold_archive_path(root, rel_path)
                     with measure_replay_io(request, "output_path_open") as operation:
                         if _use_replay_open_process(request, operation, fullpath):
                             fd = request.scope[REPLAY_OPEN_FILES](fullpath, flags, operation)
@@ -275,7 +249,7 @@ def _open_archive_path(
                     if case_sensitive:
                         raise
                     with measure_replay_io(request, "casefold_lookup"):
-                        fullpath, rel_path = _casefold_archive_path(root, rel_path)
+                        fullpath, rel_path = casefold_archive_path(root, rel_path)
                     with measure_replay_io(request, "validate_output_target"):
                         fullpath = _resolve_contained_path(root, fullpath)
                     with measure_replay_io(request, "output_inode_stat"):

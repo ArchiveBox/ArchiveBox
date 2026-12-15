@@ -8,7 +8,37 @@ from pathlib import Path
 import pytest
 
 from archivebox.core.replay_timing import ReplayIOOperation
-from archivebox.misc.replay_open import ReplayOpenCancelled, ReplayOpenWorkers, is_fuse_path, select_output_root
+from archivebox.misc.replay_open import ReplayOpenCancelled, ReplayOpenWorkers, casefold_archive_path, is_fuse_path, select_output_root
+
+
+def test_archive_casefold_preserves_resolved_relative_path(tmp_path):
+    parent = tmp_path / "SubDirectory"
+    parent.mkdir()
+    file = parent / "Index.HTML"
+    file.write_bytes(b"archive output")
+    requested = "SubDirectory/index.html"
+    expected = (file, "SubDirectory/Index.HTML")
+    assert casefold_archive_path(tmp_path, requested) == expected
+    with pytest.raises(FileNotFoundError):
+        casefold_archive_path(tmp_path, "SubDirectory/missing")
+
+    if sys.platform != "linux":
+        return
+
+    workers = ReplayOpenWorkers()
+
+    def operation():
+        return ReplayIOOperation("casefold_lookup", time.perf_counter(), threading.get_ident(), threading.get_native_id())
+
+    try:
+        assert workers.casefold(tmp_path, "subdirectory/index.html", operation()) == expected
+        pid = workers._idle[0][1].pid
+        with pytest.raises(FileNotFoundError):
+            workers.casefold(tmp_path, "subdirectory/missing", operation())
+        assert workers.casefold(tmp_path, requested, operation()) == expected
+        assert workers._idle[0][1].pid == pid
+    finally:
+        workers.close()
 
 
 def test_owned_replay_file_worker_reuses_and_cancels_one_lookup(tmp_path):
