@@ -1239,7 +1239,11 @@
                 const base = new URL("{% snapshot_base_url snapshot %}", window.location.href)
                 if (url.origin === base.origin && url.pathname.startsWith(base.pathname.replace(/\/+$/, '') + '/')) {
                     {% if not STATIC_EXPORT %}
-                    if (/\.html?$/i.test(url.pathname) && !url.searchParams.has('preview')) url.searchParams.set('preview', '1')
+                    // A direct card can select the saved HTML itself. Adding
+                    // preview=1 would replace it with the plugin's gallery.
+                    if (/\.html?$/i.test(url.pathname) && !url.searchParams.has('preview') && !url.searchParams.has('card')) {
+                        url.searchParams.set('preview', '1')
+                    }
                     {% endif %}
                     url.searchParams.set('_abx_rev', `${revision}-{{ STATIC_CACHE_KEY|escapejs }}`)
                 }
