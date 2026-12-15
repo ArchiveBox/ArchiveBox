@@ -1106,7 +1106,19 @@ def test_stack_cover_and_expanded_card_load_same_document(snapshot, live_server,
         )
         page = browser.new_page(viewport={"width": width, "height": 844})
         card_requests = []
-        page.on("request", lambda request: card_requests.append(request.url) if "/_card/" in request.url else None)
+        pending = set()
+        peak = 0
+
+        def record_card(request):
+            nonlocal peak
+            if "/_card/" in request.url:
+                card_requests.append(request.url)
+                pending.add(request)
+                peak = max(peak, len(pending))
+
+        page.on("request", record_card)
+        page.on("requestfinished", lambda request: pending.discard(request))
+        page.on("requestfailed", lambda request: pending.discard(request))
         page.goto(f"http://web.archivebox.localhost:{port}{snapshot.get_absolute_url()}/index.html")
         assert "{#" not in page.locator("body").inner_text()
         cover = page.locator(".output-stack-article_text .stack-cover .thumbnail-wrapper iframe")
@@ -1135,6 +1147,13 @@ def test_stack_cover_and_expanded_card_load_same_document(snapshot, live_server,
         assert expanded.get_attribute("fetchpriority") == "low"
         assert expanded.get_attribute("src") == source
         assert card_requests.count(source) == 2
+        # A single click used to start every card document at once, each
+        # followed by another viewer and its own requests for saved files.
+        for frame in page.locator(".stack-tray iframe").all():
+            frame.scroll_into_view_if_needed()
+            frame.content_frame.locator("iframe").wait_for(timeout=5000)
+        assert len(set(card_requests)) >= 4
+        assert peak <= 2
         assert cover_viewer.get_attribute("src") == expanded_viewer.get_attribute("src")
         assert cover_viewer.content_frame.locator("body > header").is_hidden()
         assert expanded_viewer.content_frame.locator("body > header").is_hidden()

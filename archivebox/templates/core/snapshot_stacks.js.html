@@ -58,11 +58,52 @@ function initializeOutputStacks() {
     const deferredTrayThumbnails = new Map();
     const loadedViewers = new WeakSet();
     const buttons = new Map();
+    // A single native-lazy load can start the entire tray, including cards
+    // below the fold. Each card may open another viewer and several files.
+    // Pace only the thumbnails, leaving the selected output independent.
+    const cardSources = new WeakMap();
+    const visible = new Set();
+    const loading = new Set();
+    function loadVisibleCards() {
+        for (const frame of visible) {
+            if (loading.size >= 2) break;
+            visible.delete(frame);
+            if (!frame.isConnected || !frame.getClientRects().length) continue;
+            cardVisibility.unobserve(frame);
+            loading.add(frame);
+            frame.addEventListener('load', () => {
+                loading.delete(frame);
+                loadVisibleCards();
+            }, {once: true});
+            frame.src = cardSources.get(frame);
+        }
+    }
+    const cardVisibility = new IntersectionObserver(entries => {
+        for (const {target, isIntersecting} of entries) {
+            if (isIntersecting) visible.add(target);
+            else visible.delete(target);
+        }
+        loadVisibleCards();
+    }, {rootMargin: '100px'});
+    function deferCard(frame, source) {
+        if (cardSources.has(frame)) return;
+        cardSources.set(frame, source);
+        frame.removeAttribute('src');
+        cardVisibility.observe(frame);
+    }
+    function deferThumbnails(card) {
+        for (const frame of card.querySelectorAll('iframe[src*="/_card/"]')) {
+            deferCard(frame, frame.getAttribute('src'));
+        }
+    }
     function restoreTrayThumbnails() {
         const frames = deferredTrayThumbnails.get(active);
         if (!frames) return;
         deferredTrayThumbnails.delete(active);
-        for (const [frame, source] of frames) frame.src = source;
+        for (const [frame, source] of frames) {
+            if (source.includes('/_card/')) deferCard(frame, source);
+            else frame.src = source;
+        }
     }
     trayCards.addEventListener('pointerdown', restoreTrayThumbnails);
     trayCards.addEventListener('focusin', restoreTrayThumbnails);
@@ -112,6 +153,7 @@ function initializeOutputStacks() {
                 updatedGroups.add(targetGroup);
                 cards.push(card);
                 setPreviewResourcePriority(card, false);
+                deferThumbnails(card);
                 observer.observe(card, {attributes: true, attributeFilter: ['class']});
                 movePreviewNode(card, active === targetGroup ? trayCards : parked);
             }
@@ -160,11 +202,11 @@ function initializeOutputStacks() {
         const viewer = automatic && document.getElementById('main-frame');
         if (viewer && !loadedViewers.has(viewer) && group.cards.length) {
             if (!deferredTrayThumbnails.has(group)) {
-                const coverURLs = new Set([...buttons.get(group.id).querySelectorAll('.stack-cover iframe[src]')]
-                    .map(frame => frame.getAttribute('src')));
+                const coverURLs = new Set([...buttons.get(group.id).querySelectorAll('.stack-cover iframe')]
+                    .map(frame => cardSources.get(frame) || frame.getAttribute('src')));
                 const duplicates = [...group.cards[0].querySelectorAll('iframe[src]')]
                     .map(frame => [frame, frame.getAttribute('src')])
-                    .filter(([, source]) => coverURLs.has(source));
+                    .filter(([frame, source]) => !cardSources.has(frame) && coverURLs.has(source));
                 if (duplicates.length) {
                     // The shelf already renders this card. Don't load the tray's
                     // copy until the tray is used or the selected viewer has loaded.
@@ -176,6 +218,7 @@ function initializeOutputStacks() {
             restoreTrayThumbnails();
         }
         for (const card of group.cards) {
+            deferThumbnails(card);
             movePreviewNode(card, trayCards);
         }
         tray.setAttribute('aria-label', group.label);
@@ -183,6 +226,13 @@ function initializeOutputStacks() {
         if (group.id === 'other') discoverOtherFiles(group);
     }
     function renderStackPile(group, pile) {
+        // Discovery can replace a cover while its frame is still loading.
+        // Detached frames do not fire load and must not hold up the tray.
+        for (const frame of pile.querySelectorAll('iframe')) {
+            cardVisibility.unobserve(frame);
+            visible.delete(frame);
+            loading.delete(frame);
+        }
         pile.replaceChildren();
         const top = group.cards[0];
         const availableLayers = Math.min(3, group.cards.length);
@@ -195,9 +245,8 @@ function initializeOutputStacks() {
                 card.inert = true;
                 for (const key of Object.keys(card.dataset)) delete card.dataset[key];
                 card.querySelectorAll('[id]').forEach(node => node.removeAttribute('id'));
-                // Covers stay visible, but native lazy loading defers offscreen
-                // iframe work. The expanded tray has its own copy of this card.
                 setPreviewResourcePriority(card, false);
+                deferThumbnails(card);
                 cover.append(card);
                 layer.append(cover);
             } else {
@@ -206,6 +255,7 @@ function initializeOutputStacks() {
             pile.append(layer);
         }
         if (!top) pile.append(el('span', 'stack-no-output', 'No captures'));
+        loadVisibleCards();
     }
     for (const group of groups) {
         if (group.id === 'other' && !group.cards.length) continue;
