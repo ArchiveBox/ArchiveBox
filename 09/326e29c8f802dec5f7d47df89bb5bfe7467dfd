@@ -1,0 +1,16 @@
+archivebox/tests/test_operator_field_ui.py
+  h_923c208e183a7b 415-416,420,454
+archivebox/tests/test_provider_plugin_config_ui.py
+  h_923c208e183a7b 37,41,45
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "09326e29c8f802dec5f7d47df89bb5bfe7467dfd",
+  "prompts": {},
+  "humans": {
+    "h_923c208e183a7b": {
+      "author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
