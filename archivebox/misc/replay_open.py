@@ -15,14 +15,18 @@ from pathlib import Path
 # and process managers on every cold FUSE open competes with the web worker.
 if __name__ != "__main__":
     import subprocess
+    from collections import namedtuple
     import threading
     from concurrent.futures import Future
     from queue import Empty, SimpleQueue
+
+    DirectoryEntryStat = namedtuple("DirectoryEntryStat", "st_mode st_size st_mtime")
 
 _PR_SET_PDEATHSIG = 1
 _WORKER_SCRIPT = Path(__file__).absolute()
 REPLAY_CASEFOLD_PATH = "archivebox.replay_casefold_path"
 REPLAY_OPEN_FILES = "archivebox.replay_open_files"
+REPLAY_SCAN_DIRECTORY = "archivebox.replay_scan_directory"
 REPLAY_SELECT_OUTPUT_ROOT = "archivebox.replay_select_output_root"
 
 
@@ -203,7 +207,16 @@ class ReplayOpenWorkers:
             raise OSError(errno.EIO, "Invalid archive path response", root)
         return root / matched, matched.as_posix()
 
-    def _exchange(self, request, path, operation):
+    def scan_directory(self, path, pinned_directory, operation):
+        import json
+
+        # Keep the already validated directory pinned across the handoff.
+        pinned_fd = int(pinned_directory.name) if pinned_directory is not None else None
+        result_fd = self._exchange(b"D" + os.fsencode(path), path, operation, send_fd=pinned_fd)
+        with os.fdopen(result_fd, "r", encoding="ascii") as records:
+            return [(name, DirectoryEntryStat(mode, size, mtime)) for name, mode, size, mtime in map(json.loads, records)]
+
+    def _exchange(self, request, path, operation, *, send_fd=None):
         receiver, process = self._acquire()
         descriptors = array.array("i")
         reusable = False
@@ -212,7 +225,11 @@ class ReplayOpenWorkers:
             if operation.cancelled:
                 raise ReplayOpenCancelled
             returns_path = request[:1] in {b"R", b"C"}
-            receiver.send(request)
+            if send_fd is None:
+                receiver.send(request)
+            else:
+                rights = array.array("i", [send_fd])
+                receiver.sendmsg([request], [(socket.SOL_SOCKET, socket.SCM_RIGHTS, rights)])
             payload, control, message_flags, _ = receiver.recvmsg(
                 65540 if returns_path else 4,
                 socket.CMSG_SPACE(descriptors.itemsize),
@@ -249,6 +266,43 @@ class ReplayOpenWorkers:
             self._release(receiver, process, reusable)
 
 
+def scan_directory_entries(source):
+    with os.scandir(source) as directory:
+        for entry in directory:
+            if entry.name.startswith("."):
+                continue
+            try:
+                yield entry.name, entry.stat(follow_symlinks=False)
+            except OSError:
+                continue
+
+
+def _collect_directory_entries(path, pinned_fd):
+    import json
+
+    # A directory can exceed the socket's packet size. Return a descriptor
+    # to the results, not one IPC call for every remote metadata lookup.
+    fd = os.memfd_create("archivebox-replay-directory", os.MFD_CLOEXEC)
+    try:
+        source = f"/proc/self/fd/{pinned_fd}" if pinned_fd is not None else path
+        with os.fdopen(fd, "w", encoding="ascii", closefd=False) as out:
+            for name, info in scan_directory_entries(source):
+                out.write(json.dumps((name, info.st_mode, info.st_size, info.st_mtime)) + "\n")
+        os.lseek(fd, 0, os.SEEK_SET)
+        return fd
+    except BaseException:
+        os.close(fd)
+        raise
+
+
+def _send_lookup_descriptor(channel, fd):
+    try:
+        rights = array.array("i", [fd])
+        channel.sendmsg([bytes(4)], [(socket.SOL_SOCKET, socket.SCM_RIGHTS, rights)])
+    finally:
+        os.close(fd)
+
+
 def _serve_lookup_channel(channel_fd, parent_pid):
     # EOF cannot interrupt a child blocked in open(2) if its web worker dies.
     libc = ctypes.CDLL(None, use_errno=True)
@@ -258,7 +312,28 @@ def _serve_lookup_channel(channel_fd, parent_pid):
         raise SystemExit(1)
     with socket.socket(fileno=channel_fd) as channel:
         while True:
-            request, _, flags, _ = channel.recvmsg(65541)
+            received = array.array("i")
+            request, control, flags, _ = channel.recvmsg(
+                65541,
+                socket.CMSG_SPACE(received.itemsize),
+                socket.MSG_CMSG_CLOEXEC,
+            )
+            for level, kind, data in control:
+                if (level, kind) == (socket.SOL_SOCKET, socket.SCM_RIGHTS):
+                    received.frombytes(data[: len(data) - len(data) % received.itemsize])
+            if received or request[:1] == b"D":
+                try:
+                    if request[:1] != b"D" or len(received) > 1 or flags & (socket.MSG_CTRUNC | socket.MSG_TRUNC):
+                        raise OSError(errno.EINVAL, "Invalid archive directory request")
+                    fd = _collect_directory_entries(request[1:], received[0] if received else None)
+                except OSError as exc:
+                    channel.send(struct.pack("!I", exc.errno or errno.EIO))
+                else:
+                    _send_lookup_descriptor(channel, fd)
+                finally:
+                    for fd in received:
+                        os.close(fd)
+                continue
             if not request:
                 return
             if flags & socket.MSG_TRUNC:
@@ -291,11 +366,7 @@ def _serve_lookup_channel(channel_fd, parent_pid):
             except OSError as exc:
                 channel.send(struct.pack("!I", exc.errno or errno.EIO))
             else:
-                try:
-                    rights = array.array("i", [fd])
-                    channel.sendmsg([bytes(4)], [(socket.SOL_SOCKET, socket.SCM_RIGHTS, rights)])
-                finally:
-                    os.close(fd)
+                _send_lookup_descriptor(channel, fd)
 
 
 if __name__ == "__main__":

@@ -36,7 +36,15 @@ from archivebox.config.common import get_config
 from archivebox.core.context_processors import get_static_cache_key
 from archivebox.core.replay_timing import REPLAY_PREHEADER_CANCELLED, measure_replay_io, measure_replay_phase
 from archivebox.misc.logging_util import printable_filesize
-from archivebox.misc.replay_open import REPLAY_CASEFOLD_PATH, REPLAY_OPEN_FILES, ReplayOpenCancelled, casefold_archive_path, is_fuse_path
+from archivebox.misc.replay_open import (
+    REPLAY_CASEFOLD_PATH,
+    REPLAY_OPEN_FILES,
+    REPLAY_SCAN_DIRECTORY,
+    ReplayOpenCancelled,
+    casefold_archive_path,
+    is_fuse_path,
+    scan_directory_entries,
+)
 from abx_plugins.plugins.base.html import Resources
 from abx_plugins.plugins.base.django import RangedFileReader, _is_asgi_request, _stream_ranged_file_async
 from archivebox.plugins.discovery import (
@@ -577,21 +585,21 @@ def _render_directory_index(
     with measure_replay_io(request, "directory_scan") as operation:
         if pinned_directory is None and fullpath != document_root:
             fullpath = _resolve_contained_path(document_root, fullpath, request=request, operation=operation)
-        with os.scandir(pinned_directory or fullpath) as directory:
-            for entry in directory:
-                if entry.name.startswith("."):
-                    continue
-                entry_path = fullpath / entry.name
-                try:
-                    stat_result = entry.stat(follow_symlinks=False)
-                    if stat.S_ISLNK(stat_result.st_mode):
-                        # Resolving a captured link can wait on a remote lookup
-                        # even after the directory inode has been opened.
-                        resolved = _resolve_contained_path(document_root, entry_path, request=request, operation=operation)
-                        stat_result = resolved.stat()
-                except (Http404, OSError):
-                    continue
-                visible_entries.append((entry_path, stat_result))
+        if _use_replay_open_process(request, operation, fullpath):
+            directory_entries = request.scope[REPLAY_SCAN_DIRECTORY](fullpath, pinned_directory, operation)
+        else:
+            directory_entries = scan_directory_entries(pinned_directory or fullpath)
+        for name, stat_result in directory_entries:
+            entry_path = fullpath / name
+            try:
+                if stat.S_ISLNK(stat_result.st_mode):
+                    # Link targets still need the same containment check as
+                    # direct replay; the worker only stats the link itself.
+                    resolved = _resolve_contained_path(document_root, entry_path, request=request, operation=operation)
+                    stat_result = resolved.stat()
+            except (Http404, OSError):
+                continue
+            visible_entries.append((entry_path, stat_result))
     visible_entries.sort(key=lambda item: (not stat.S_ISDIR(item[1].st_mode), item[0].name.lower()))
     directory_sizes: dict[str, int] = {}
     snapshot = request.__dict__.get("archivebox_snapshot") if request is not None and request.GET.get("files") else None

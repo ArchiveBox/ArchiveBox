@@ -1,4 +1,5 @@
 import os
+import stat
 import sys
 import threading
 import time
@@ -144,3 +145,36 @@ def test_parallel_replay_opens_reuse_processes_between_bursts(tmp_path):
                 assert {process.pid for _, process in workers._idle} == pids
     finally:
         workers.close()
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="Requires Linux O_PATH descriptors")
+def test_owned_directory_scan_uses_pinned_directory_and_reuses_worker(tmp_path):
+    path = tmp_path / "output"
+    path.mkdir()
+    (path / "file.txt").write_text("archive output")
+    (path / "alias").symlink_to("file.txt")
+    (path / ".hidden").touch()
+    pinned_fd = os.open(path, os.O_PATH | os.O_DIRECTORY)
+    workers = ReplayOpenWorkers()
+
+    def operation():
+        return ReplayIOOperation("directory_scan", time.perf_counter(), threading.get_ident(), threading.get_native_id())
+
+    try:
+        path.rename(tmp_path / "original")
+        path.mkdir()
+        (path / "replacement").touch()
+
+        entries = dict(workers.scan_directory(path, Path(f"/proc/self/fd/{pinned_fd}"), operation()))
+        assert set(entries) == {"file.txt", "alias"}
+        assert entries["file.txt"].st_size == len("archive output")
+        assert stat.S_ISLNK(entries["alias"].st_mode)
+        pid = workers._idle[0][1].pid
+
+        with pytest.raises(FileNotFoundError):
+            workers.scan_directory(path / "missing", None, operation())
+        assert set(dict(workers.scan_directory(path, None, operation()))) == {"replacement"}
+        assert workers._idle[0][1].pid == pid
+    finally:
+        workers.close()
+        os.close(pinned_fd)
