@@ -59,6 +59,7 @@
 #plugin-settings .plugin-card-label .plugin-choice-icon :is(svg, img) { width: 27px; height: 27px; }
 #plugin-settings .plugin-choice-description { margin: 0 0 10px; font: inherit; font-size: 13px; color: var(--settings-muted); max-width: 620px; }
 .plugin-settings-links { display: flex; gap: 18px; font-size: 11px; }
+#plugin-settings .plugin-card-main a.button { margin-top: 10px; color: var(--settings-text); text-decoration: none; }
 
 .plugin-config-grid { container: plugin-fields / inline-size; background: var(--body-bg, #fff); border: 1px solid var(--hairline-color, #e4e7ec); border-radius: 10px; overflow: hidden; }
 .plugin-config-field { display: grid; grid-template-columns: minmax(140px, 1fr) minmax(160px, 1.1fr); column-gap: 26px; padding: 18px; position: relative; }
@@ -148,7 +149,7 @@
 .config-window-auto { background: linear-gradient(90deg, #fff 50%, #2e313b 50%); }
 #plugin-settings .config-editor-toolbar button:hover { background: var(--darkened-bg, #f8f9fb); border-color: var(--body-quiet-color, #667085); }
 @media (max-width: 700px) {
-    #plugin-settings [role="tab"], #plugin-settings .config-editor-toolbar button { min-height: 44px; }
+    #plugin-settings [role="tab"], #plugin-settings .config-editor-toolbar button, #plugin-settings .plugin-card-main a.button { min-height: 44px; }
     #plugin-settings .plugin-settings-search input { min-height: 44px; }
     #plugin-settings .plugin-config-control input:not([type="checkbox"]):not([type="range"]),
     #plugin-settings .plugin-config-control select { min-height: 44px; font-size: 16px; }
