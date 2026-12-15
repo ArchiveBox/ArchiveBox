@@ -1,0 +1,16 @@
+archivebox/templates/static/add.js
+  h_923c208e183a7b 861-862,1004
+archivebox/tests/test_admin_upload.py
+  h_923c208e183a7b 245-270,275-280
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "d30e194ccbf672f42b8aae315d08b2bd09956e57",
+  "prompts": {},
+  "humans": {
+    "h_923c208e183a7b": {
+      "author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}

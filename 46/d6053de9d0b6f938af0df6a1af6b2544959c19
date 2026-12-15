@@ -1,0 +1,22 @@
+archivebox/crawls/models.py
+  h_923c208e183a7b 914-973,982,1010
+archivebox/services/snapshot_service.py
+  h_923c208e183a7b 56,204
+archivebox/tests/test_postgres_backend.py
+  h_923c208e183a7b 389-424
+archivebox/tests/test_snapshot_service.py
+  h_923c208e183a7b 45-136
+archivebox/workers/runner.py
+  h_923c208e183a7b 1666-1670
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "46d6053de9d0b6f938af0df6a1af6b2544959c19",
+  "prompts": {},
+  "humans": {
+    "h_923c208e183a7b": {
+      "author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}

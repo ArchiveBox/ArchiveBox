@@ -1,0 +1,16 @@
+.github/workflows/screenshots.yml
+  h_923c208e183a7b 701,705,710
+bin/screenshot_gallery_helpers.py
+  h_923c208e183a7b 1763-1775,1778,1870,1887-1889
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "5e8acaf0a8cbe6dbbb3e6a885f42ba118590e196",
+  "prompts": {},
+  "humans": {
+    "h_923c208e183a7b": {
+      "author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
