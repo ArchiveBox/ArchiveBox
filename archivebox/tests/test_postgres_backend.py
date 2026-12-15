@@ -386,3 +386,39 @@ def test_sqlite_remains_the_default(tmp_path):
     assert isinstance(result.stdout, str)
     assert result.returncode == 0, f"Init failed: {result.stderr}"
     assert (tmp_path / "index.sqlite3").exists(), "sqlite file should be created by default"
+
+
+def test_capture_limit_verification_on_postgres(pg_server, tmp_path):
+    env = pg_cli_env(pg_server, unique_dbname())
+    setup = run_archivebox_cmd(["init", "--quick"], cwd=tmp_path, env=env, timeout=120)
+    assert setup.returncode == 0, setup.stderr + setup.stdout
+    result = run_archivebox_cmd(
+        [
+            "manage",
+            "shell",
+            "-c",
+            """
+from django.contrib.auth import get_user_model
+from django.utils import timezone
+from archivebox.core.models import ArchiveResult, Snapshot
+from archivebox.crawls.models import Crawl
+user = get_user_model().objects.create_user(username='caps-control')
+crawl = Crawl.objects.create(urls='https://capture.invalid/db', created_by=user, config={'CRAWL_MAX_SIZE':100,'CRAWL_TIMEOUT':0})
+sealed = Snapshot.objects.create(url='https://capture.invalid/stored',crawl=crawl, status='sealed', retry_at=None, output_size=10)
+running = Snapshot.objects.create(url=crawl.urls,crawl=crawl, status='started', retry_at=timezone.now())
+for n in range(2):
+    ArchiveResult.objects.create(snapshot=running, plugin='screenshot', hook_name=str(n), status='succeeded',output_files={'same.png':{'size':80}},output_size=80)
+assert crawl._crawl_output_size_from_results() == 90
+assert crawl.limit_stop_reason(verify_output_size=True) == ''
+ArchiveResult.objects.create(snapshot=running, plugin='screenshot', hook_name='third',status='succeeded',output_files={'different.png':{'size':30}},output_size=30)
+assert crawl._crawl_output_size_from_results() == 120
+assert crawl.limit_stop_reason(verify_output_size=True) == 'crawl_max_size'
+print('CAP_SQL_POSTGRES_OK')
+""",
+        ],
+        cwd=tmp_path,
+        env=env,
+        check=True,
+        timeout=45,
+    )
+    assert "CAP_SQL_POSTGRES_OK" in result.stdout

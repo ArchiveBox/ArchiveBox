@@ -1663,10 +1663,11 @@ class CrawlRunner:
             )
             # All remaining URLs share the crawl budget, including explicitly
             # submitted roots. abx-dl only enforces the current snapshot's size.
-            if await sync_to_async(snapshot["_snapshot"].crawl.limit_stop_reason, thread_sensitive=True)(config=config) in (
-                "crawl_max_size",
-                "crawl_timeout",
-            ):
+            limit_stop_reason = await sync_to_async(snapshot["_snapshot"].crawl.limit_stop_reason, thread_sensitive=True)(
+                config=config,
+                verify_output_size=True,
+            )
+            if limit_stop_reason in ("crawl_max_size", "crawl_timeout"):
                 await sync_to_async(self.seal_snapshot_due_to_limit, thread_sensitive=True)(snapshot_id)
                 return
             derived_config = normalize_runtime_config(self.derived_config)

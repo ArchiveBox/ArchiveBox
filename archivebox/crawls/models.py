@@ -911,6 +911,66 @@ class Crawl(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelWith
         cls.objects.bulk_create([crawl])
         return crawl
 
+    def _crawl_output_size_from_results(self) -> int:
+        from itertools import groupby
+
+        from archivebox.core.models import ArchiveResult, Snapshot
+
+        # Active captures add per-hook deltas before their manifests have
+        # been reconciled. A temporary double count must not seal queued URLs.
+        # Keep the normal budget check cheap; this runs only at a size crossing.
+        total = self.snapshot_set.order_by().values("crawl_id").annotate(total=models.Sum("output_size")).values("total")
+        rows = (
+            type(self)
+            .objects.filter(pk=self.pk)
+            .alias(
+                unreconciled=models.FilteredRelation(
+                    "snapshot_set",
+                    condition=Q(snapshot_set__output_size__gt=0)
+                    & ~Q(snapshot_set__status=Snapshot.StatusChoices.SEALED, snapshot_set__retry_at__isnull=True),
+                ),
+                result=models.FilteredRelation(
+                    "unreconciled__archiveresult",
+                    condition=Q(unreconciled__archiveresult__output_size__gt=0),
+                ),
+            )
+            .annotate(crawl_output_size=models.Subquery(total))
+            .values_list(
+                "unreconciled__pk",
+                "unreconciled__output_size",
+                "crawl_output_size",
+                "result__pk",
+                "result__modified_at",
+                "result__plugin",
+                "result__output_files",
+                "result__output_size",
+            )
+            .order_by("unreconciled__pk", "result__pk")
+            .iterator()
+        )
+        # Read membership, the stored aggregate, and candidate manifests from
+        # one database snapshot; another worker may finish during this check.
+        size = correction = 0
+        for snapshot_id, group in groupby(rows, key=lambda row: row[0]):
+            recorded = []
+            snapshot_size = 0
+            for _, snapshot_size, crawl_output_size, result_id, modified_at, plugin, output_files, output_size in group:
+                size = crawl_output_size or 0
+                if result_id is not None:
+                    recorded.append(
+                        ArchiveResult(
+                            pk=result_id,
+                            modified_at=modified_at,
+                            plugin=plugin,
+                            output_files=output_files,
+                            output_size=output_size,
+                        ),
+                    )
+            if snapshot_id is not None and recorded:
+                files, unattributed = ArchiveResult.recorded_output_sizes(recorded)
+                correction += sum(files.values()) + unattributed - snapshot_size
+        return size + correction
+
     def limit_stop_reason(
         self,
         *,
@@ -919,6 +979,7 @@ class Crawl(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelWith
         num_snapshots: int | None = None,
         first_snapshot_at: datetime | None = None,
         total_output_size: int | None = None,
+        verify_output_size: bool = False,
     ) -> str:
         from abx_dl.limits import parse_filesize_to_bytes
 
@@ -946,7 +1007,7 @@ class Crawl(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelWith
         if max_size:
             if total_output_size is None:
                 total_output_size = self.snapshot_set.aggregate(total=models.Sum("output_size"))["total"] or 0
-            if total_output_size >= max_size:
+            if total_output_size >= max_size and (not verify_output_size or self._crawl_output_size_from_results() >= max_size):
                 return "crawl_max_size"
 
         max_urls = int(self._config_value(config, "CRAWL_MAX_URLS", 0) or 0)
