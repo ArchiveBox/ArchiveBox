@@ -804,7 +804,7 @@ user, _ = get_user_model().objects.get_or_create(username='sentry-acceptance')
 for enabled in [False, True]:
     persona = Persona.objects.create(name=f'sentry-{enabled}', config={'SENTRY_ENABLED': enabled})
     crawl = Crawl.objects.create(urls='', created_by=user, persona=persona, config={'PLUGINS': 'wget'})
-    runner = CrawlRunner(crawl, show_progress=False, wait_for_resources=False)
+    runner = CrawlRunner(crawl, show_progress=False)
     asyncio.run(runner.run())
     # Monitoring is machine-owned; stale persona flags cannot change it.
     assert runner.base_config.SENTRY_ENABLED is True
