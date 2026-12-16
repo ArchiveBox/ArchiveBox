@@ -24,11 +24,9 @@ def _format_binary_abspath(
     personas_dir: Path,
     home: Path,
 ) -> str:
-    path = Path(abspath).expanduser()
-    try:
-        normalized = path.resolve(strict=False)
-    except Exception:
-        normalized = path
+    # Display the selected launcher. Resolving its symlink can hide the
+    # configured command behind a package's cli.js or a venv interpreter.
+    normalized = Path(abspath).expanduser().absolute()
 
     candidate_bases: tuple[tuple[Path, str], ...] = (
         (pwd, "./"),
@@ -38,8 +36,6 @@ def _format_binary_abspath(
     )
 
     for base, prefix in candidate_bases:
-        if not prefix:
-            continue
         for candidate in (base, base.resolve(strict=False)):
             try:
                 relative = normalized.relative_to(candidate)
@@ -187,27 +183,6 @@ def version(
     else:
         requested_names = {name for name in (binaries or ()) if name}
 
-    def binary_is_requested(logical_name: str, actual_name: str, display_name: str) -> bool:
-        return not requested_names or bool({logical_name, actual_name, display_name} & requested_names)
-
-    def plugin_may_have_requested_binary(plugin) -> bool:
-        if not requested_names:
-            return True
-        aliases = {plugin.name}
-        for required_binary in plugin.config.required_binaries:
-            raw_name = str(required_binary.name)
-            aliases.add(raw_name)
-            template_match = re.fullmatch(r"\{([A-Za-z_][A-Za-z0-9_]*)\}", raw_name)
-            if template_match:
-                config_key = template_match.group(1)
-                aliases.add(config_key)
-                aliases.add(config_key.removesuffix("_BINARY"))
-                default = plugin.config.properties.get(config_key, {}).get("default")
-                if default:
-                    aliases.add(str(default))
-        normalized_aliases = {alias.lower() for alias in aliases}
-        return bool({name.lower() for name in requested_names} & normalized_aliases)
-
     if not in_data_dir:
         PANEL_TEXT = "\n".join(
             (
@@ -277,15 +252,33 @@ def version(
             prnt()
             prnt("", f"[yellow]Warning: Could not query collection machine config; resolving through abxpkg: {e}[/yellow]")
 
+    requested_lower = {name.lower() for name in requested_names}
+
+    def binary_aliases(plugin, raw_name: str) -> set[str]:
+        # A schema default and its setting still identify the same dependency
+        # when a package manager supplies a differently named launcher.
+        aliases = {raw_name.lower()}
+        if match := re.fullmatch(r"\{([A-Za-z_][A-Za-z0-9_]*)\}", raw_name):
+            key = match.group(1)
+            aliases.update((key.lower(), key.removesuffix("_BINARY").lower()))
+            if default := plugin.config.properties.get(key, {}).get("default"):
+                aliases.add(str(default).lower())
+            if configured := runtime_config.get(key):
+                aliases.update((str(configured).lower(), Path(str(configured)).name.lower()))
+        return aliases
+
     declared_binary_specs: dict[str, dict[str, object]] = {}
     binary_records_by_plugin: dict[str, list[dict[str, object]]] = {}
     for plugin_name, plugin in plugins.items():
-        if not plugin_may_have_requested_binary(plugin):
-            continue
-        plugin_requested = plugin_name.lower() in {name.lower() for name in requested_names}
+        plugin_requested = not requested_names or plugin_name.lower() in requested_lower
+        requirements = plugin.config.required_binaries
+        if not plugin_requested:
+            requirements = [spec for spec in requirements if binary_aliases(plugin, str(spec.name)) & requested_lower]
+            if not requirements:
+                continue
         binary_records = get_required_binary_requests(
             plugin,
-            plugin.config.required_binaries,
+            requirements,
             overrides=runtime_config,
             derived_overrides=derived_config,
             run_output_dir=CONSTANTS.DATA_DIR,
@@ -295,15 +288,6 @@ def version(
         # a config file changed while dependency resolution was running.
         binary_records_by_plugin[plugin_name] = binary_records
         for binary_record in binary_records:
-            actual_name = str(binary_record["name"])
-            logical_name = (
-                Path(actual_name).expanduser().name
-                if ("/" in actual_name or "\\" in actual_name or actual_name.startswith("~"))
-                else actual_name
-            )
-            display_name = logical_name
-            if not plugin_requested and not binary_is_requested(logical_name, actual_name, display_name):
-                continue
             # Resolve through abxpkg, never the DB's last-known installation row.
             # Its cache validates current paths, permissions, package fingerprints
             # and runtime options. Forcing cold resolution here rehashed every
@@ -333,9 +317,8 @@ def version(
     any_available = False
     compact_paths = console.is_terminal
     for plugin_name, plugin in plugins.items():
-        if not plugin_may_have_requested_binary(plugin):
+        if plugin_name not in binary_records_by_plugin:
             continue
-        plugin_requested = plugin_name.lower() in {name.lower() for name in requested_names}
         plugin_enabled = plugin_name in enabled_plugin_names
         disabled_by = ", ".join(
             f"{dependency.enabled_key}=False"
@@ -348,17 +331,7 @@ def version(
             disabled_by = "search backend configuration"
         binary_records = binary_records_by_plugin[plugin_name]
         for binary_record in binary_records:
-            binary_record["no_cache"] = no_cache
-            actual_name = str(binary_record["name"])
-            logical_name = (
-                Path(actual_name).expanduser().name
-                if ("/" in actual_name or "\\" in actual_name or actual_name.startswith("~"))
-                else actual_name
-            )
-            display_name = logical_name
-            if not plugin_requested and not binary_is_requested(logical_name, actual_name, display_name):
-                continue
-
+            display_name = Path(str(binary_record["name"])).name
             loaded = loaded_binaries[json.dumps(binary_record, sort_keys=True, default=str)]
             abspath = loaded.abspath if loaded is not None else ""
             version_str = str(loaded.version or "unknown") if loaded is not None else "unknown"
@@ -445,7 +418,7 @@ def version(
     elif not any_available:
         prnt("", "[grey53]No binaries detected. Run [green]archivebox install[/green] to detect dependencies.[/grey53]")
 
-    if not binaries:
+    if not requested_names:
         # Show code and data locations
         prnt()
         prnt("[deep_sky_blue3][i] Code locations:[/deep_sky_blue3]")

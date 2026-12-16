@@ -107,6 +107,21 @@ def test_version_terminal_keeps_plugin_paths_visible_without_probe_errors(tmp_pa
         os.close(master)
 
 
+@pytest.mark.parametrize("selector", ["GIT_BINARY", "private-git"])
+def test_version_selects_configured_binary_by_setting(tmp_path, selector):
+    # Package managers may provide a renamed launcher outside PATH.
+    git = shutil.which("git")
+    assert git
+    launcher = tmp_path / "private-git"
+    launcher.symlink_to(git)
+    env = cli_env(PLUGINS="git", GIT_BINARY=str(launcher), ABXPKG_LIB_DIR=str(tmp_path / "lib"), COLUMNS="500")
+    result = run_archivebox_cmd(["version", f"--binaries={selector}"], cwd=tmp_path, env=env)
+    assert result.returncode == 0, result.stderr
+    assert isinstance(result.stdout, str)
+    assert "✅" in result.stdout
+    assert str(launcher) in result.stdout
+
+
 def test_version_verifies_plugin_binary_instead_of_database_record(tmp_path):
     data_dir = tmp_path / "collection"
     data_dir.mkdir()
