@@ -25,6 +25,10 @@ env:
 
 jobs:
   discover-tests:
+    permissions:
+      actions: read
+      contents: read
+      id-token: write
     name: Discover every test
     # Discovery stays hosted so an offline local pool cannot block routing.
     runs-on: ubuntu-26.04
@@ -44,6 +48,18 @@ jobs:
         with:
           submodules: true
           fetch-depth: 1
+
+      - name: Set up archivebox-proxy
+        if: >-
+          github.repository == 'ArchiveBox/ArchiveBox' && (github.ref_name == 'dev' || github.ref_name == 'main') &&
+          (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+        uses: ArchiveBox/monorepo/.github/actions/setup-archivebox-proxy@f91164d859e94809c97b1df8d0d45bac01fb89d3
+        with:
+          proxy: ${{ vars[runner.environment == 'self-hosted' && 'ARCHIVEBOX_PROXY_LAN_URL' || 'ARCHIVEBOX_PROXY_TAILNET_URL'] }}
+          ca: ${{ vars.ARCHIVEBOX_PROXY_CA }}
+          tailscale-tags: ${{ vars.ARCHIVEBOX_PROXY_TAILSCALE_TAGS }}
+          tailscale-client-id: ${{ vars[github.ref_name == 'dev' && 'ARCHIVEBOX_PROXY_TAILSCALE_CLIENT_ID_DEV' || 'ARCHIVEBOX_PROXY_TAILSCALE_CLIENT_ID'] }}
+          tailscale-audience: ${{ vars[github.ref_name == 'dev' && 'ARCHIVEBOX_PROXY_TAILSCALE_AUDIENCE_DEV' || 'ARCHIVEBOX_PROXY_TAILSCALE_AUDIENCE'] }}
 
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
@@ -137,7 +153,9 @@ jobs:
           CI_RUNNER_ENVIRONMENT: ${{ runner.environment }}
           CI_TEST_MAX_WORKERS: ${{ matrix.test.max_workers }}
         run: |
-          workers=2
+          # Several self-hosted runners share one machine. Parallelize across
+          # batches there so concurrent browsers and crawls fit in memory.
+          workers=1
           if [[ "$CI_RUNNER_ENVIRONMENT" == github-hosted ]]; then
             workers="$(nproc)"
           fi
