@@ -457,3 +457,108 @@ def test_metadata_indexed_matches_obey_scope_and_boolean_operators(crawl, django
         assert set(search.sql_queryset(ranked=True, settled=True).values_list("pk", flat=True)) == {s.pk for s in all_hits}
     search = SnapshotSearch(Snapshot.objects.filter(pk=tagged.pk), "meta:quartz", public=True)
     assert list(search.indexed_witnesses(search.indexed_bounds[0])) == [tagged.pk]
+
+
+@pytest.mark.parametrize("field", ["plugins:pdf", "filetype:pdf"])
+def test_ordered_stream_continues_past_sparse_related_matches(crawl, field):
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
+    from archivebox.core.models import ArchiveResult
+    from archivebox.misc.paginators import iter_snapshot_page
+    from archivebox.search.interpreter import SnapshotSearch
+
+    rows = Snapshot.objects.bulk_create(
+        Snapshot(
+            crawl=crawl,
+            url=f"https://arxiv.org/abs/2401.{i:05}",
+            timestamp=str(1905000000 + i),
+            title="Omit" if i % 9 == 0 else "Paper",
+            config={"PERMISSIONS": "public" if i % 7 else "private"},
+        )
+        for i in range(300)
+    )
+    ArchiveResult.objects.bulk_create(
+        ArchiveResult(snapshot=row, plugin="pdf", status="succeeded", output_files={"paper.pdf": {"size": 123}})
+        for i, row in enumerate(rows)
+        if i < 180 or i == 299
+    )
+    base = Snapshot.objects.values_list("pk", flat=True)
+    scope = base.filter(permissions="public").order_by("-created_at", "-pk")
+    query = SnapshotSearch(scope, f"({field} OR title:unmatched) AND ~title:Omit").sql_queryset()
+    expected = list(query[:22])
+    assert len(expected) == 22 and expected[0] == rows[-1].pk
+    with CaptureQueriesContext(connection) as queries:
+        page = list(iter_snapshot_page(query, base_queryset=base, start=0, size=11, chunk_size=1))
+    assert page == expected[:11]
+    assert list(iter_snapshot_page(query, base_queryset=base, start=11, size=11, chunk_size=1)) == expected[11:]
+    if connection.vendor == "sqlite":
+        with connection.cursor() as cursor:
+            cursor.execute("EXPLAIN QUERY PLAN " + queries[-1]["sql"])
+            plan = [r[-1] for r in cursor.fetchall()]
+        assert "USE TEMP B-TREE FOR ORDER BY" not in plan, plan
+
+
+def test_indexed_search_proofs_compose_with_other_operators(crawl):
+    from archivebox.search.interpreter import SnapshotSearch
+
+    first = Snapshot.objects.create(crawl=crawl, url="https://arxiv.org/", title="Research publications")
+    second = Snapshot.objects.create(crawl=crawl, url="https://www.nature.com/", title="New research")
+    third = Snapshot.objects.create(crawl=crawl, url="https://www.science.org/", title="Research news")
+    second.save_tags(["pocket"])
+    third.save_tags(["pocket"])
+    scope = Snapshot.objects.exclude(pk=third.pk).order_by()
+    for expr, early in [
+        ("title:research", {first.pk}),
+        ("title:research OR tags:pocket", {first.pk, second.pk}),
+        ("title:research AND ~tags:pocket", {first.pk}),
+        ("(title:research OR tags:pocket) AND ~domain:arxiv.org", {second.pk}),
+    ]:
+        search = SnapshotSearch(scope, expr, streaming=True)
+        proof = search.indexed_bounds[0]
+        assert proof and set(search.indexed_witnesses(proof)) == early
+        expected = set(search.sql_queryset().values_list("pk", flat=True))
+        assert early <= expected
+        assert set(search.stream()) == expected
+
+
+@pytest.mark.parametrize("query", ["title:research", "tags:pocket", "(title:research OR tags:pocket) AND ~domain:github.com"])
+def test_streamed_index_match_is_reconciled_with_the_scoped_page(admin_client, crawl, query):
+    import json
+    from archivebox.search.views import streamed_page_ids
+
+    folder = Folder.objects.create(name="Papers")
+    early = Snapshot.objects.create(crawl=crawl, folder=folder, url="https://arxiv.org/", title="Research publications")
+    early.save_tags(["pocket"])
+    late = Snapshot.objects.create(crawl=crawl, folder=folder, url="https://www.nature.com/", title="New research")
+    late.save_tags(["pocket notes"])
+    outside = Snapshot.objects.create(crawl=crawl, url="https://www.science.org/", title="Research news")
+    outside.save_tags(["pocket"])
+    path = "/admin/core/snapshot/grid/"
+    params = {"q": query, "folder": str(folder.pk)}
+    response = admin_client.get(
+        "/admin/core/snapshot/search-stream/",
+        {**params, "search_url": path + "?" + urlencode(params)},
+        headers={"X-ArchiveBox-Search-Page": "first", "X-ArchiveBox-Search-Fragments": "1"},
+        HTTP_HOST=ADMIN_TEST_HOST,
+    )
+    assert response.status_code == 200
+
+    async def consume():
+        return [json.loads(line.split(b" ", 1)[1]) async for line in response.streaming_content if line.startswith((b"first ", b"rows "))]
+
+    fragments = async_to_sync(consume)()
+    assert early.pk.hex in fragments[0]["html"] and late.pk.hex not in fragments[0]["html"]
+    assert all(outside.pk.hex not in fragment["html"] for fragment in fragments)
+    assert fragments[-1]["count"] == 2
+    current = admin_client.get(
+        path,
+        params,
+        HTTP_HOST=ADMIN_TEST_HOST,
+        headers={
+            "X-ArchiveBox-Search-Page": response["X-ArchiveBox-Search-Page"],
+            "X-ArchiveBox-Search-Generation": response["X-ArchiveBox-Search-Generation"],
+        },
+    )
+    assert streamed_page_ids(current.wsgi_request) == [late.pk, early.pk]
+    assert [row.pk for row in current.context["cl"].result_list] == [late.pk, early.pk]

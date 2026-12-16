@@ -678,7 +678,11 @@ def tags_predicate(term, *, exact=False):
     if not all(parts):
         raise ValueError("Empty list item")
     match_case = has_uppercase(term.value)
-    predicates = (Q(name=part) if exact else substring("name", part, match_case=match_case) for part in parts)
+    if exact:
+        # The small index probe always starts from names. Expose the IN
+        # directly so SQLite can seek the snapshot PK for each assignment.
+        return reduce(and_, (Q(pk__in=tag_assignments_matching(Q(name=part)).values("snapshot_id")) for part in parts))
+    predicates = (substring("name", part, match_case=match_case) for part in parts)
     return reduce(and_, (snapshots_with_matching_tags(predicate) for predicate in predicates))
 
 
@@ -746,16 +750,14 @@ def sql_leaf(term, db, *, rules=None, stack=(), public=False):
     if f in {"status", "title", "url"}:
         return substring(f, v)
     if f == "owner":
-        owner = substring("crawl__created_by__username", v)
-        if connections[db].vendor == "sqlite":
-            from django.contrib.auth import get_user_model
+        from django.contrib.auth import get_user_model
+        from archivebox.crawls.models import Crawl
 
-            # SQLite can otherwise walk every snapshot and evaluate the other
-            # branches before joining its crawl to a matching owner. The
-            # independent EXISTS checks the small username index once.
-            users = get_user_model().objects.using(db).filter(substring("username", v))
-            owner = Q(Exists(users)) & owner
-        return owner
+        # Match each username once. Keep both joins inside SQL so an OR
+        # with an unrelated term never forces every snapshot through them.
+        users = get_user_model().objects.filter(substring("username", v)).order_by()
+        crawls = Crawl.objects.filter(created_by_id__in=users.values("pk")).order_by()
+        return Q(Exists(users)) & Q(crawl_id__in=crawls.values("pk"))
     if f in {"after", "before", "bookmarked"}:
         formats = {4: "%Y", 7: "%Y-%m", 10: "%Y-%m-%d"}
         if len(v) not in formats:

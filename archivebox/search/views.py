@@ -81,6 +81,8 @@ def sql_page_key(request, url, token):
 
 
 def streamed_page_ids(request):
+    if preview := getattr(request, "_archivebox_search_preview", None):
+        return [preview]
     token = request.headers.get("X-ArchiveBox-Search-Page")
     if token and len(token) == 32:
         state = search_state(request, sql_page_key(request, request.get_full_path(), token))
@@ -472,7 +474,7 @@ def snapshot_search_stream_response(
     requested_sort = bool(list_request and "o" in QueryDict(urlsplit(list_request[1]).query))
     page_size = config.SNAPSHOTS_PER_PAGE
 
-    def render_fragment(phase, cursor, sql_page=None):
+    def render_fragment(phase, cursor, sql_page=None, indexed_match=None):
         # Use the normal list renderer for these same authorized results.
         # A second HTTP request would compete with this stream's own slot.
         from django.urls import resolve, reverse
@@ -483,6 +485,7 @@ def snapshot_search_stream_response(
         if target.path not in allowed:
             return None
         fragment = copy(request)
+        fragment._archivebox_search_preview = indexed_match
         if sql_page is not None:
             # Only this in-process render shares the producer's page and count.
             # Subsequent navigation (including other sorts) reruns live SQL.
@@ -601,6 +604,15 @@ def snapshot_search_stream_response(
                 if page_query is not None:
                     from archivebox.misc.paginators import iter_snapshot_page
 
+                    if stream_fragments and search and search.indexed_evidence:
+                        # The index can prove a match before we know its final
+                        # position. Keep that preview out of the ordered page,
+                        # its cache, and the pagination cursor's result count.
+                        search.stop_event = stop_event
+                        quick, _ = search.indexed_bounds
+                        if isinstance(quick, Q) and quick != search.complete_sql_predicate:
+                            if match := next(search.indexed_witnesses(quick), None):
+                                emit(match)
                     iterator = iter_snapshot_page(
                         page_query.values_list("pk", flat=True),
                         base_queryset=base_queryset.model.objects.using(base_queryset.db).values_list("pk", flat=True),
@@ -675,6 +687,7 @@ def snapshot_search_stream_response(
             last_work, work_sent_at = None, 0
             while True:
                 done = False
+                indexed_match = None
                 # Publish the first row on its own before batching the rest,
                 # even when a fast producer already filled the queue.
                 for item in await asyncio.to_thread(next_batch, 1 if not last_sent else queue.maxsize):
@@ -682,6 +695,8 @@ def snapshot_search_stream_response(
                         raise item
                     if item is None:
                         done = True
+                    elif isinstance(item, UUID):
+                        indexed_match = item
                     elif isinstance(item, int):
                         total = item
                     else:
@@ -692,7 +707,7 @@ def snapshot_search_stream_response(
                 fragment_due = False
                 if stream_fragments:
                     added = len(ids) - fragment_count
-                    needs_preview = not fragment_count and bool(ids) and not done
+                    needs_preview = not fragment_at and bool(ids or indexed_match) and not done
                     page_ready = bool(ids) and fragment_count < page_size + 1 <= len(ids)
                     revised_sort_page = not requested_sort or fragment_count < page_size or added >= page_size
                     needs_rows = not page_filled and bool(added) and revised_sort_page and (page_ready or now - fragment_at >= 0.3)
@@ -716,7 +731,13 @@ def snapshot_search_stream_response(
                             yield 'work {"phase":"rendering"}\n'
                         preview = needs_preview
                         sql_page = (ids, count) if done and ordered_page and ranked_query is not None else None
-                        if fragment := await asyncio.to_thread(render_fragment, "preview" if preview else "rows", cursor, sql_page):
+                        if fragment := await asyncio.to_thread(
+                            render_fragment,
+                            "preview" if preview else "rows",
+                            cursor,
+                            sql_page,
+                            indexed_match,
+                        ):
                             cursor = fragment["headers"].get("X-ArchiveBox-Search-Rows", "start")
                             page_filled = "X-ArchiveBox-Search-Page-Filled" in fragment["headers"]
                             fragment_count, fragment_at = len(ids), time.monotonic()
@@ -724,7 +745,11 @@ def snapshot_search_stream_response(
                             yield (
                                 kind
                                 + " "
-                                + json.dumps({"count": count, "done": done, **fragment}, ensure_ascii=False, separators=(",", ":"))
+                                + json.dumps(
+                                    {"count": 1 if indexed_match else count, "done": done, **fragment},
+                                    ensure_ascii=False,
+                                    separators=(",", ":"),
+                                )
                                 + "\n"
                             )
                         else:

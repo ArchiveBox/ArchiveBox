@@ -56,6 +56,22 @@ def snapshot_page(queryset, *, base_queryset, start, size, count=None):
     return list(iter_snapshot_page(queryset, base_queryset=base_queryset, start=start, size=size, count=count))
 
 
+def has_correlated_lookup(expression):
+    # Only per-row subqueries pay the cost of visiting every related record
+    # before a sort. Independent IN queries can seek their own sparse matches.
+    if isinstance(expression, Exists):
+        return bool(expression.query.get_external_cols())
+    if getattr(expression, "subquery", False):
+        return False
+    if hasattr(expression, "get_cost_expressions"):
+        children = expression.get_cost_expressions()
+    elif hasattr(expression, "get_source_expressions"):
+        children = expression.get_source_expressions()
+    else:
+        return False
+    return any(has_correlated_lookup(child) for child in children)
+
+
 def iter_snapshot_page(queryset, *, base_queryset, start, size, count=None, chunk_size=128):
     """Read a page plus lookahead, probing the existing order index first.
 
@@ -109,6 +125,14 @@ def iter_snapshot_page(queryset, *, base_queryset, start, size, count=None, chun
             stops = (min(16, size), size, initial_limit, min(total * 16, 8000), min(total * 24, 8000))
         candidate = queryset.filter(pk=OuterRef("pk"))
         candidate.query._archivebox_candidate_row = True
+        if connections[queryset.db].vendor == "sqlite" and has_correlated_lookup(queryset.query.where):
+            # A selective-looking equality can displace the order index. A
+            # full filtered sort then runs every correlated lookup before it
+            # yields anything. Walk the order index and test the entire scoped
+            # expression by PK, stopping as soon as this page is complete.
+            ordered = base_queryset.filter(Exists(candidate)).order_by(*ordering)
+            yield from ordered[start : start + size].iterator(chunk_size=chunk_size)
+            return
         lower = 0
         for upper in dict.fromkeys(stops):
             # With enough matches in the initial window, the next few index

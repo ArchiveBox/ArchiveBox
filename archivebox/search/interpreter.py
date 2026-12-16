@@ -10,7 +10,7 @@ import time
 import threading
 from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import ExitStack, contextmanager, nullcontext
+from contextlib import ExitStack, closing, contextmanager, nullcontext
 from contextvars import copy_context
 from functools import cached_property
 from itertools import batched, chain, islice
@@ -19,7 +19,7 @@ from queue import Empty, Full, Queue
 from subprocess import SubprocessError
 
 from django.db import DatabaseError, connections
-from django.core.exceptions import FieldDoesNotExist, ValidationError
+from django.core.exceptions import EmptyResultSet, FieldDoesNotExist, ValidationError
 from django.db.models import Case, Exists, OuterRef, Q, QuerySet, Value, When
 from django.db.models.lookups import In
 from django.db.models.sql import Query
@@ -450,12 +450,12 @@ class SnapshotSearch:
                 # Keep the complete predicate for other spellings and overlaps.
                 self.indexed_evidence[term] = tags_predicate(term, exact=True)
                 continue
-            if term.field not in {"meta", "url", "word", "literal", "linkedfrom", "linksto"}:
+            if term.field in {"meta", "title", "owner"}:
+                self.indexed_evidence[term] = self.metadata_hints(term, public=public)
+                continue
+            if term.field not in {"url", "word", "literal", "linkedfrom", "linksto"}:
                 continue
             hint = url_substring_hint(term.value, scope.db)
-            if term.field == "meta":
-                self.indexed_evidence[term] = self.metadata_hints(term.value, hint, public=public)
-                continue
             if hint is not None:
                 self.url_hints[term] = hint
             if term.field in {"url", "word", "literal"}:
@@ -585,11 +585,13 @@ class SnapshotSearch:
             return self.scope.model._base_manager.using(self.scope.db).filter(Exists(permitted))
         return self.scope
 
-    def metadata_hints(self, value, url_hint, *, public):
+    def metadata_hints(self, term, *, public):
         # These are sufficient matches for the existing meta predicate, never
         # restrictions on it. Substrings, other casing and JSON still follow.
         # In particular a domain key alone cannot prove a literal URL match.
+        value = term.value
         hints = Q()
+        url_hint = url_substring_hint(value, self.scope.db) if term.field == "meta" else None
         if url_hint is not None:
             if "://" not in value:
                 # Separate schemes preserve URL-index order with LIMIT. An
@@ -601,24 +603,25 @@ class SnapshotSearch:
         # SQLite's BINARY indexes cannot seek a case-insensitive LIKE. Probe
         # literal prefixes including the common capitalized title spelling.
         spellings = (value, value.capitalize()) if value.isascii() and value.islower() else (value,)
-        for prefix in dict.fromkeys(spellings):
-            if prefix.isascii() and connections[self.scope.db].vendor == "sqlite":
-                hints |= Q(title__gte=prefix, title__lt=url_prefix_upper_bound(prefix))
-            else:
-                hints |= Q(title__startswith=prefix) & substring("title", value)
+        if term.field in {"meta", "title"}:
+            for prefix in dict.fromkeys(spellings):
+                if prefix.isascii() and connections[self.scope.db].vendor == "sqlite":
+                    hints |= Q(title__gte=prefix, title__lt=url_prefix_upper_bound(prefix))
+                else:
+                    hints |= Q(title__startswith=prefix) & substring("title", value)
 
-        # Use the assignment index directly. A comma in meta is literal,
-        # unlike a comma-separated tags operator.
-        tags = tag_assignments_matching(Q(name__in=spellings))
-        hints |= Q(pk__in=tags.values("snapshot_id"))
-        if not public:
+        if term.field == "meta":
+            # A comma in meta is literal, unlike a comma-separated tags operator.
+            tags = tag_assignments_matching(Q(name__in=spellings))
+            hints |= Q(pk__in=tags.values("snapshot_id"))
+        if term.field == "owner" or (term.field == "meta" and not public):
             from django.contrib.auth import get_user_model
             from archivebox.crawls.models import Crawl
 
             users = get_user_model().objects.filter(username__in=spellings).order_by()
             crawls = Crawl.objects.filter(created_by_id__in=users.values("pk")).order_by()
             hints |= Q(crawl_id__in=crawls.values("pk"))
-        if value.isascii() and value.isalnum():
+        if term.field == "meta" and value.isascii() and value.isalnum():
             domains = self.scope.model.objects.using(self.scope.db).filter(reversed_domain__icontains=value)
             hints |= Q(reversed_domain__in=domains.order_by().values("reversed_domain").distinct()) & substring("url", value)
         return hints
@@ -627,14 +630,19 @@ class SnapshotSearch:
     def indexed_bounds(self):
         direct = {term: q for term, q in self.sql.items() if term.field != "tags" and indexed_predicate(self.scope.model, q)}
         quick, narrow = sql_bounds(self.tree, direct, self.indexed_evidence)
-        if quick is False and self.indexed_evidence:
-            # An unindexed sibling (url:... AND title:..., for example) can
-            # still be checked cheaply against a bounded page of candidates.
+        if self.indexed_evidence and (quick is False or getattr(self.tree, "op", None) == "and"):
+            # A hit on any indexed operand can seed an AND. Requiring a
+            # prefix hit on every term loses early matches where a sibling
+            # only matches as a substring. Check the whole expression instead.
             certain, _ = sql_bounds(self.tree, self.sql, self.evidence)
             hints = [self.indexed_evidence[t] for t in positive_terms(self.tree) if t in self.indexed_evidence]
             if hints and isinstance(certain, Q):
-                candidates = self.witnesses(Q(*hints, _connector=Q.OR), indexed=True)[:PAGE_SIZE]
-                quick = Q(pk__in=candidates) & certain
+                # A combined OR can discard all the individual indexes.
+                # Bound each seek before checking the remaining expression.
+                candidates = [
+                    Q(pk__in=self.witnesses(wave, indexed=True)[:PAGE_SIZE]) for wave in self.indexed_waves(Q(*hints, _connector=Q.OR))
+                ]
+                quick = Q(*candidates, _connector=Q.OR) & certain
         return quick, narrow
 
     @cached_property
@@ -1026,6 +1034,44 @@ class SnapshotSearch:
             cursor = page[-1].pk
         self.partial = True
 
+    def sqlite_scope_records(self, lookup, scope, term, environment):
+        from django.db.backends.sqlite3.base import SQLiteCursorWrapper
+
+        # Compile the authorized queryset here. Providers receive a bound
+        # subquery, never SQL supplied by the browser or a collection of IDs.
+        try:
+            sql, params = scope.query.get_compiler(using=scope.db).as_sql()
+        except EmptyResultSet:
+            return
+        if not self.active():
+            return
+        with self.phase("queue"):
+            while not EXTERNAL_SLOTS.acquire(timeout=0.1):
+                if not self.active() or time.monotonic() >= self.deadline:
+                    return
+        try:
+            # Use the backend's functions and collations for nested operators.
+            # Close this physical connection instead of returning an attached
+            # database or a query-specific score function to the shared pool.
+            reader = connections[scope.db].copy()
+            with closing(reader.get_new_connection(reader.get_connection_params())) as db:
+                db.execute("PRAGMA query_only=ON")
+                db.set_progress_handler(lambda: int(not self.active() or time.monotonic() >= self.deadline), 5000)
+                with closing(db.cursor(factory=SQLiteCursorWrapper)) as cursor:
+                    sql = cursor.convert_query(sql)
+                with self.phase("provider", self.operator_terms[term].name):
+                    yield from lookup(
+                        term.value,
+                        connection=db,
+                        sql=sql,
+                        params=params,
+                        environ=environment,
+                        timeout=max(0, self.deadline - time.monotonic()),
+                        limit=OPERATOR_RESULT_LIMIT,
+                    )
+        finally:
+            EXTERNAL_SLOTS.release()
+
     def operator_hits(self):
         # Only exact database filters can narrow a ranked provider's input.
         # An unverified or bounded provider result cannot prove NOT or widen
@@ -1045,28 +1091,39 @@ class SnapshotSearch:
             return
         scope = self.scope if filters is True else self.scope.filter(sql_bounds(filters, self.sql)[1])
         self.deadline = time.monotonic() + MAX_SECONDS
-        with self.phase("sql"):
-            ids = list(scope.order_by().values_list("pk", flat=True).distinct()[: OPERATOR_SCOPE_LIMIT + 1])
-        if len(ids) > OPERATOR_SCOPE_LIMIT:
-            raise ValueError(f"Narrow the search to {OPERATOR_SCOPE_LIMIT} snapshots or fewer to use this operator")
-        if not ids or not self.active():
-            return
-        command = get_plugin_catalog().command(backend.name, "search_scope")
-        if not command:
-            raise ValueError("This plugin search operator is unavailable")
-        candidates = {pk.hex: pk for pk in ids}
-        results = {}
-        request = {"ids": list(candidates), "query": term.value, "limit": OPERATOR_RESULT_LIMIT}
-        # Use the same collection root as the snapshot hooks that build the index.
         environment = {**self.env, "DATA_DIR": str(CONSTANTS.DATA_DIR)}
-        records = self.command_records(command, request, env=environment, deadline_bound=True)
+        authorized = scope.order_by().values_list("pk", flat=True).distinct()
+        db = connections[scope.db]
+        lookup = getattr(get_plugin_app(backend.name), "search_scope_sqlite", None)
+        candidates = None
+        if lookup and db.vendor == "sqlite" and not db.in_atomic_block:
+            records = self.sqlite_scope_records(lookup, authorized, term, environment)
+        else:
+            # A separate connection cannot see uncommitted writes. Keep the
+            # command protocol for those transactions and standalone providers.
+            command = get_plugin_catalog().command(backend.name, "search_scope")
+            if not command:
+                raise ValueError("This plugin search operator is unavailable")
+            with self.phase("sql"):
+                candidates = dict.fromkeys(pk.hex for pk in authorized[: OPERATOR_SCOPE_LIMIT + 1].iterator())
+            if len(candidates) > OPERATOR_SCOPE_LIMIT:
+                raise ValueError(f"Narrow the search to {OPERATOR_SCOPE_LIMIT} snapshots or fewer to use this operator")
+            if not candidates or not self.active():
+                return
+            request = {"ids": list(candidates), "query": term.value, "limit": OPERATOR_RESULT_LIMIT}
+            records = self.command_records(command, request, env=environment, deadline_bound=True)
+        from archivebox.search.views import normalize_search_result_id
+
+        results = {}
         try:
             for record in records:
                 if not isinstance(record, dict) or not isinstance(record.get("id"), str):
                     continue
-                pk = record["id"]
+                pk = normalize_search_result_id(record["id"])
+                if pk is None:
+                    continue
                 score = record.get("score")
-                if pk in candidates and (type(score) is int or (type(score) is float and math.isfinite(score))):
+                if (candidates is None or pk in candidates) and (type(score) is int or (type(score) is float and math.isfinite(score))):
                     results[pk] = max(results.get(pk, -math.inf), score)
                     if len(results) == OPERATOR_RESULT_LIMIT:
                         break
