@@ -295,7 +295,7 @@ def _stop_older_supervisord_processes(*, current_pid: int, current_started_at: f
         try:
             if proc.create_time() >= current_started_at:
                 continue
-            logger.info(f"[🦸‍♂️] Stopping older supervisord process (pid={proc.pid})...")
+            logger.info(f"[*] Stopping older supervisord process (pid={proc.pid})...")
             children = proc.children(recursive=True)
             proc.terminate()
             for child in children:
@@ -692,7 +692,7 @@ def sync_supervisord_workers(supervisor, workers: list[tuple[dict[str, str], boo
 
     procs_by_name = {}
     for worker_name, (_worker, lazy) in desired.items():
-        logger.info(f"[🦸‍♂️] Supervisord syncing subprocess worker: {worker_name}...")
+        logger.info(f"[*] Supervisord syncing subprocess worker: {worker_name}...")
         for _ in range(25):
             proc = get_worker(supervisor, worker_name)
             if proc is None:
@@ -740,14 +740,14 @@ def get_existing_supervisord_process(*, quiet: bool = False, waiting_for_startup
         if current_state["statename"] == "RUNNING":
             pid = server.supervisor.getPID()
             if not quiet:
-                logger.info(f"[🦸‍♂️] Supervisord connected (pid={pid}) via unix://{pretty_path(SOCK_FILE, color=False)}.")
+                logger.info(f"[*] Supervisord connected (pid={pid}) via unix://{pretty_path(SOCK_FILE, color=False)}.")
             return server.supervisor
     except FileNotFoundError:
         return None
     except Fault as err:
         if err.faultCode == 6 and "SHUTDOWN_STATE" in str(err):
             if not quiet:
-                logger.info(f"[🦸‍♂️] Supervisord is already shutting down via unix://{pretty_path(SOCK_FILE, color=False)}.")
+                logger.info(f"[*] Supervisord is already shutting down via unix://{pretty_path(SOCK_FILE, color=False)}.")
             return None
         if not quiet:
             logger.exception(f"Error connecting to existing supervisord: {err!s}")
@@ -823,7 +823,7 @@ def stop_existing_supervisord_process():
         if owner_proc.ppid() > 1:
             continue
         try:
-            logger.info(f"[🦸‍♂️] Stopping older ArchiveBox runtime owner (pid={owner_proc.pid})...")
+            logger.info(f"[*] Stopping older ArchiveBox runtime owner (pid={owner_proc.pid})...")
             owner_proc.terminate()
             try:
                 owner_proc.wait(timeout=min(stop_grace_seconds, 5))
@@ -877,7 +877,7 @@ def stop_existing_supervisord_process():
         # First try to stop via the global proc reference
         if _supervisord_proc and _supervisord_proc.poll() is None:
             try:
-                logger.info(f"[🦸‍♂️] Stopping supervisord process (pid={_supervisord_proc.pid})...")
+                logger.info(f"[*] Stopping supervisord process (pid={_supervisord_proc.pid})...")
                 try:
                     psutil_proc = psutil.Process(_supervisord_proc.pid)
                     children = psutil_proc.children(recursive=True)
@@ -905,7 +905,7 @@ def stop_existing_supervisord_process():
 
         for process, proc in live_supervisord:
             try:
-                logger.info(f"[🦸‍♂️] Stopping older supervisord process (pid={proc.pid})...")
+                logger.info(f"[*] Stopping older supervisord process (pid={proc.pid})...")
                 children = proc.children(recursive=True)
                 if not supervisor_shutdown_requested or supervisor is None or proc.pid != supervisor_pid:
                     proc.terminate()
@@ -943,7 +943,7 @@ def stop_own_supervisord_process(*, record_exit: bool = True):
 
     stopped_pid = _supervisord_proc.pid
     try:
-        logger.info(f"[🦸‍♂️] Stopping supervisord process (pid={stopped_pid})...")
+        logger.info(f"[*] Stopping supervisord process (pid={stopped_pid})...")
         try:
             psutil_proc = psutil.Process(stopped_pid)
             children = psutil_proc.children(recursive=True)
@@ -1015,7 +1015,7 @@ def start_new_supervisord_process(daemonize=False):
     PID_FILE = SOCK_FILE.parent / PID_FILE_NAME
     stop_grace_seconds = configured_stopwaitsecs(tuple(_desired_supervisord_workers.values()))
 
-    logger.info(f"[🦸‍♂️] Supervisord starting{' in background' if daemonize else ''}...")
+    logger.info(f"[*] Supervisord starting{' in background' if daemonize else ''}...")
     pretty_log_path = pretty_path(LOG_FILE, color=False)
     logger.info(f"    > Writing supervisord logs to: {pretty_log_path}")
     logger.info(f"    > Writing task worker logs to: {pretty_log_path.replace('supervisord.log', 'worker_*.log')}")
