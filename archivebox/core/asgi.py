@@ -7,11 +7,17 @@ For more information on this file, see
 https://docs.djangoproject.com/en/stable/howto/deployment/asgi/
 """
 
+from copy import deepcopy
 from io import BytesIO
 
-from django.core.handlers.asgi import ASGIHandler, ASGIRequest
+from asgiref.sync import sync_to_async
+from django.core import signals
+from django.core.exceptions import RequestAborted
+from django.core.handlers.asgi import ASGIHandler, ASGIRequest, get_script_prefix
+from django.core.handlers.base import BaseHandler
 from django.core.handlers.exception import convert_exception_to_response
 from django.middleware.security import SecurityMiddleware
+from django.urls import set_script_prefix
 from django.conf import settings
 
 from archivebox.config.django import setup_django
@@ -27,6 +33,50 @@ setup_django(check_db=True)
 
 
 class ArchiveBoxASGIHandler(ASGIHandler):
+    async def __call__(self, scope, receive, send):
+        if "archivebox.card_response" not in scope:
+            return await super().__call__(scope, receive, send)
+
+        # Card GETs use synchronous middleware and views. Run signals,
+        # database work and cleanup on the same reused thread. Starting a
+        # new thread per iframe dominates the cost of small cards.
+        try:
+            body = await self.read_body(receive)
+        except RequestAborted:
+            return
+        response = await self._render_card(scope, body)
+        try:
+            await self.send_response(response, send)
+        finally:
+            if response.streaming:
+                await sync_to_async(response.close)()
+
+    @sync_to_async
+    def _render_card(self, scope, body):
+        with body:
+            set_script_prefix(get_script_prefix(scope))
+            signals.request_started.send(sender=type(self), scope=scope)
+            request, response = self.create_request(scope, body)
+            try:
+                if request is not None:
+                    batch = scope["archivebox.card_batch"]
+                    if "machine" in batch:
+                        request._archivebox_config_machine = deepcopy(batch["machine"])
+                    response = card_handler.get_response(request)
+                    capture_card(request, response)
+                    if scope["archivebox.card_response"] and "machine" not in batch:
+                        batch["machine"] = request._archivebox_config_machine
+                return response
+            finally:
+                if response is not None:
+                    response._handler_class = type(self)
+                    # A buffered response owns its bytes after close. Finish
+                    # cleanup even if the caller disconnects during the render.
+                    if not response.streaming:
+                        response.close()
+                else:
+                    signals.request_finished.send(sender=type(self))
+
     async def handle(self, scope, receive, send):
         close = None
 
@@ -47,7 +97,6 @@ class ArchiveBoxASGIHandler(ASGIHandler):
 
     async def run_get_response(self, request):
         response = await super().run_get_response(request)
-        capture_card(request, response)
         defer = request.scope.get(DEFER_BUFFERED_RESPONSE)
         if defer is not None:
             if response.streaming:
@@ -83,6 +132,8 @@ class ArchiveBoxASGIHandler(ASGIHandler):
         return request, error
 
 
+card_handler = BaseHandler()
+card_handler.load_middleware()
 django_handler = ArchiveBoxASGIHandler()
 django_application = ReplayPhaseObserver(CardCache(django_handler))
 liveness_response = convert_exception_to_response(SecurityMiddleware(HealthCheckView.as_view()))

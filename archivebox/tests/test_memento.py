@@ -1,3 +1,4 @@
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 import gzip
@@ -73,6 +74,11 @@ def test_card_config_is_request_local_and_follows_committed_edits(client, captur
     second = fetch(client, url)
     assert second.status_code == 200
     assert second.wsgi_request.archivebox_config.FOOTER_INFO == "first"
+    second.wsgi_request.archivebox_config.CHROME_ARGS.append("--request-local")
+    second.wsgi_request.archivebox_config.SOCIALACCOUNT_PROVIDERS["local"] = {"scope": ["read"]}
+    unchanged = fetch(client, url).wsgi_request.archivebox_config
+    assert "--request-local" not in unchanged.CHROME_ARGS
+    assert "local" not in unchanged.SOCIALACCOUNT_PROVIDERS
     Machine.objects.filter(pk=machine.pk).update(config={**machine.config, "FOOTER_INFO": "second"})
     third = fetch(client, url)
     assert third.status_code == 200
@@ -675,6 +681,13 @@ def test_public_card_cache_through_uvicorn(initialized_archive, archivebox_daemo
             status="succeeded",
             output_files={"singlefile.html": {"size": 100}},
         )
+        other = ArchiveResult.objects.create(
+            snapshot=snapshot,
+            plugin="screenshot",
+            hook_name="on_Snapshot__51_screenshot",
+            status="succeeded",
+            output_files={"screenshot.png": {"size": 100}},
+        )
         host = get_snapshot_host(str(snapshot.pk), overrides={"BASE_URL": base})
     server = archivebox_daemon_server(
         BASE_URL=base,
@@ -710,6 +723,25 @@ def test_public_card_cache_through_uvicorn(initialized_archive, archivebox_daemo
         assert "card_cache" in repeated.headers["Server-Timing"] and repeated.content == original.content
         wrong_host = client.get(url, headers={"Host": "snap-000000000000.archivebox.localhost"}, timeout=5)
         assert wrong_host.status_code == 404
+
+        # A page requests different documents from the same host together.
+        # Compare all of them to the regular Django path and include an ID
+        # that doesn't belong to this snapshot in the same burst.
+        image_url = f"http://127.0.0.1:{server.port}/_card/{other.pk}"
+        image = client.get(image_url, headers={**headers, "Cache-Control": "no-cache"}, timeout=5)
+        assert image.status_code == 200 and b"screenshot.png" in image.content
+        paths = (url, image_url, f"http://127.0.0.1:{server.port}/_card/{snapshot.pk}") * 3
+        with ThreadPoolExecutor(max_workers=len(paths)) as pool:
+            futures = [pool.submit(requests.get, f"{path}?_abx_rev={i}", headers=headers, timeout=5) for i, path in enumerate(paths)]
+            for path, future in zip(paths, futures, strict=True):
+                response = future.result()
+                if path not in (url, image_url):
+                    assert response.status_code == 404
+                    continue
+                expected = first if path == url else image
+                assert response.status_code == 200 and response.content == expected.content
+                for name in ("Link", "Content-Security-Policy", "Cache-Control", "Content-Length"):
+                    assert response.headers[name] == expected.headers[name]
 
         # A separate writer can replace or revoke output without updating modified_at.
         with use_archivebox_db(initialized_archive):
