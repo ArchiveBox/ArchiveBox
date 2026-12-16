@@ -2,9 +2,13 @@
 
 import argparse
 import hashlib
+import json
 import logging
+import os
+import stat
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from itertools import batched, chain
 from pathlib import Path
 
@@ -28,6 +32,11 @@ def storage_worker():
     }
 
 
+def fingerprint(info):
+    # ctime catches same-size edits even when a subprocess restores mtime.
+    return [info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns]
+
+
 def local_outputs(root, base, *, since=0):
     from archivebox.storage.backends import valid_name
 
@@ -41,35 +50,73 @@ def local_outputs(root, base, *, since=0):
         for filename in files:
             path = directory / filename
             name = path.relative_to(base).as_posix()
-            if not valid_name(name) or filename.startswith(".archivebox-") or path.is_symlink() or not path.is_file():
+            if not valid_name(name) or filename.startswith(".archivebox-"):
                 continue
-            # ctime also detects in-place edits that preserve mtime and size.
-            if path.stat().st_ctime_ns >= since:
-                yield name
+            info = path.lstat()
+            if stat.S_ISREG(info.st_mode) and info.st_ctime_ns >= since:
+                yield name, info
 
 
-def upload_file(storage, name):
+def compare_remote(remote, name, source):
+    if hasattr(remote, "sha256"):
+        digest = remote.sha256(name)
+    else:
+        with remote.open(name, "rb") as saved:
+            digest = hashlib.file_digest(saved, "sha256").digest()
+    if digest != hashlib.file_digest(source, "sha256").digest():
+        raise FileExistsError(name)
+
+
+def upload_file(storage, name, expected):
     from django.core.files import File
 
     remote = storage.remote
     path = Path(storage.path(name))
     # A local miss here must never re-upload the remote fallback.
-    before = path.stat()
-    with File(path.open("rb"), name=name) as source:
+    with path.open("rb") as source:
+        if fingerprint(os.fstat(source.fileno())) != expected:
+            raise OSError(f"Changed before upload: {name}")
         if remote.exists(name):
-            # Prior runs can have uploaded a prefix before being interrupted.
-            # Never replace an existing, different archive object on retry.
-            with remote.open(name, "rb") as saved:
-                if hashlib.file_digest(saved, "sha256").digest() != hashlib.file_digest(source, "sha256").digest():
-                    raise FileExistsError(name)
-        elif remote.save(name, source) != name or remote.size(name) != before.st_size:
+            compare_remote(remote, name, source)
+        elif remote.save(name, File(source, name=name)) != name or remote.size(name) != expected[2]:
             raise OSError(f"Unable to verify upload: {name}")
-    after = path.stat()
-    if before.st_ino != after.st_ino or before.st_ctime_ns != after.st_ctime_ns:
+    if fingerprint(path.lstat()) != expected:
         raise OSError(f"Changed during upload: {name}")
 
 
-def upload_capture(capture, storage, since=0):
+def checkpoint_path(storage, capture):
+    from archivebox.config.constants import CONSTANTS
+
+    remote = storage.remote
+    # Changing buckets, prefixes or collection paths must invalidate progress.
+    target = [str(type(remote)), str(capture.pk), str(capture.output_dir)]
+    target.extend(str(getattr(remote, key, "")) for key in ("endpoint_url", "region_name", "bucket_name", "location"))
+    key = hashlib.sha256(json.dumps(target).encode()).hexdigest()
+    return CONSTANTS.CACHE_DIR / "storage" / key[:2] / f"{key}.json"
+
+
+def read_checkpoint(path):
+    try:
+        data = json.loads(path.read_bytes())
+        return data if isinstance(data, dict) else {}
+    except (FileNotFoundError, ValueError):
+        # Sealed rows and actual files are sufficient to reconstruct progress.
+        return {}
+
+
+def save_checkpoint(path, completed):
+    from atomicwrites import atomic_write
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with atomic_write(path, overwrite=True, encoding="utf-8") as stream:
+        json.dump(completed, stream, separators=(",", ":"))
+
+
+# Reuse connections across captures. Only the supervising thread touches the ORM.
+_uploads = ThreadPoolExecutor(max_workers=4, thread_name_prefix="archive-upload")
+
+
+def upload_capture(capture, storage, since=0, *, resume=False, candidates=None):
     from abx_dl.output_files import guess_mimetype
     from archivebox.core.models import ArchiveResult, Snapshot
     from archivebox.storage.inventory import register_snapshots
@@ -82,26 +129,55 @@ def upload_capture(capture, storage, since=0):
     first = next(paths, None)
     if first is None:
         return
-    # A page can take time to drain. Recheck the lease before touching
-    # files in case maintenance restarted between the query and this job.
-    if not settled(type(capture)).filter(pk=capture.pk).exists():
-        return
-    if isinstance(capture, Snapshot):
-        register_snapshots([capture], ArchiveResult, File, capture._state.db)
-        known = set(File.objects.filter(snapshot=capture).values_list("path", flat=True))
-    for batch in batched(chain((first,), paths), 256):
+    checkpoint = checkpoint_path(storage, capture)
+    completed = read_checkpoint(checkpoint)
+    known = None
+    failure = None
+    total = last_used = 0
+    for batch in batched(chain((first,), paths), 64):
+        pending = {}
+        for name, info in batch:
+            signature = fingerprint(info)
+            if candidates is not None and isinstance(capture, Snapshot) and info.st_nlink == 1:
+                relative = (Path(storage.location) / name).relative_to(root)
+                if len(relative.parts) > 1 and relative.parts[0] != "hashes":
+                    total += info.st_size
+                    last_used = max(last_used, info.st_atime, info.st_mtime, info.st_ctime)
+            if not resume or completed.get(name) != signature:
+                pending[name] = signature
+        if not pending:
+            continue
+        # A page can take time to drain. A plugin rerun may now hold the lease.
+        if not settled(type(capture)).filter(pk=capture.pk).exists():
+            return
         if isinstance(capture, Snapshot):
-            # Subprocesses can publish receipts after hashes.json. Reuse this
-            # walk rather than adding a second recursive manifest scan.
+            if known is None:
+                register_snapshots([capture], ArchiveResult, File, capture._state.db)
+                known = set(File.objects.filter(snapshot=capture).values_list("path", flat=True))
             File.objects.bulk_create(
                 [
-                    File(snapshot=capture, path=name, size=Path(storage.path(name)).stat().st_size, mimetype=guess_mimetype(name))
-                    for name in batch
+                    File(snapshot=capture, path=name, size=signature[2], mimetype=guess_mimetype(name))
+                    for name, signature in pending.items()
                     if name not in known
                 ],
             )
-        for name in batch:
-            upload_file(storage, name)
+        jobs = {_uploads.submit(upload_file, storage, name, signature): name for name, signature in pending.items()}
+        # Drain the batch even on a conflict. Otherwise retries redo successful
+        # siblings and a failed task can race the next pass for the same key.
+        for job in as_completed(jobs):
+            name = jobs[job]
+            try:
+                job.result()
+            except Exception as exc:
+                completed.pop(name, None)
+                failure = failure or exc
+            else:
+                completed[name] = pending[name]
+        save_checkpoint(checkpoint, completed)
+    if failure:
+        raise failure
+    if total and candidates is not None:
+        candidates.append((last_used, capture.pk, total, checkpoint))
 
 
 def settled(model):
@@ -160,10 +236,95 @@ def sealed_captures(since):
             remaining = rows.filter(pk__lt=page[-1].pk)
 
 
-def reconcile(storage, verified, *, since=None):
+def remove_verified(path, info):
+    from uuid import uuid4
+
+    # A producer can replace a pathname between lstat and unlink. Move the
+    # entry aside atomically and check which inode we actually obtained.
+    # Rename changes ctime, so compare the remaining identity fields.
+    staged = path.with_name(f".archivebox-{uuid4().hex}")
+    path.rename(staged)
+    current = staged.lstat()
+    if fingerprint(current)[:-1] != fingerprint(info)[:-1] or current.st_nlink != 1:
+        # Never overwrite a second concurrent write. If the path has already
+        # been reused, leave the displaced file intact for manual recovery.
+        try:
+            os.link(staged, path, follow_symlinks=False)
+        except OSError:
+            logger.exception("Retained concurrent write to %s at %s", path, staged)
+            return False
+        staged.unlink()
+        return False
+    staged.unlink()
+    return True
+
+
+def trim_snapshot(storage, pk, checkpoint, excess, cutoff):
+    from archivebox.core.models import Snapshot
+    from archivebox.storage.models import File
+
+    rows = settled(Snapshot).filter(pk=pk)
+    snapshot = rows.first()
+    if snapshot is None or checkpoint_path(storage, snapshot) != checkpoint:
+        return 0
+    root = snapshot.output_dir
+    resolved_root = root.resolve()
+    if resolved_root != Path(storage.location).resolve() / root.relative_to(storage.location):
+        return 0
+    completed = read_checkpoint(checkpoint)
+    # Walk trusted catalog rows, never paths supplied by a cache file. Keep
+    # manifests, crawl metadata, hardlinks and uncatalogued outputs local.
+    outputs = File.objects.filter(snapshot=snapshot, archiveresult__snapshot=snapshot).values_list("path", "size")
+    freed = 0
+    for name, size in outputs:
+        if not size or name not in completed:
+            continue
+        path = Path(storage.path(name))
+        if not path.is_relative_to(root) or path.resolve() != resolved_root / path.relative_to(root):
+            continue
+        relative = path.relative_to(root)
+        if len(relative.parts) < 2 or relative.parts[0] == "hashes":
+            continue
+        try:
+            info = path.lstat()
+        except FileNotFoundError:
+            continue
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_size != size:
+            continue
+        if max(info.st_atime, info.st_mtime, info.st_ctime) > cutoff or fingerprint(info) != completed[name]:
+            continue
+        # A checkpoint is only an upload hint. Before releasing local bytes,
+        # independently read the current object and verify the entire content.
+        with path.open("rb") as source:
+            if fingerprint(os.fstat(source.fileno())) != completed[name]:
+                continue
+            try:
+                compare_remote(storage.remote, name, source)
+            except (FileNotFoundError, FileExistsError):
+                # Let the next pass repair an absent object or report a
+                # conflict. Neither case permits reclaiming the local copy.
+                completed.pop(name)
+                save_checkpoint(checkpoint, completed)
+                raise
+            if not rows.exists():
+                break
+            if not outputs.filter(path=name, size=size).exists():
+                continue
+            if fingerprint(path.lstat()) != completed[name]:
+                continue
+            if not remove_verified(path, info):
+                continue
+        freed += size
+        if freed >= excess:
+            break
+    return freed
+
+
+def reconcile(storage, verified, *, since=None, max_bytes=0, min_age=300):
     from django.utils import timezone
 
     started = timezone.now()
+    candidates = [] if max_bytes > 0 and since is None else None
     next_poll = time.monotonic() + 2
     for capture in sealed_captures(since):
         # A restart can mean hours of old work. Give new seals priority
@@ -171,15 +332,30 @@ def reconcile(storage, verified, *, since=None):
         if since is None and time.monotonic() >= next_poll:
             started = reconcile(storage, verified, since=started)
             next_poll = time.monotonic() + 2
-        key = (type(capture), capture.pk)
+        key = (storage.remote, type(capture), capture.pk)
         try:
             before = time.time_ns()
-            upload_capture(capture, storage, verified.get(key, 0))
+            # Only a complete pass can establish the cache size. On such a
+            # pass the same stat supplies both upload and eviction decisions.
+            upload_capture(capture, storage, 0 if candidates is not None else verified.get(key, 0), resume=True, candidates=candidates)
             verified[key] = before
         except Exception:
             # A single conflict must not strand the next sealed capture.
             # The next reconciliation retries without advancing this key.
             logger.exception("Upload failed for %s %s", type(capture).__name__, capture.pk)
+    if candidates:
+        excess = sum(size for _, _, size, _ in candidates) - max_bytes
+        cutoff = started.timestamp() - min_age
+        for last_used, pk, _, checkpoint in sorted(candidates):
+            if excess <= 0 or last_used > cutoff:
+                break
+            if time.monotonic() >= next_poll:
+                started = reconcile(storage, verified, since=started)
+                next_poll = time.monotonic() + 2
+            try:
+                excess -= trim_snapshot(storage, pk, checkpoint, excess, cutoff)
+            except Exception:
+                logger.exception("Keeping local snapshot outputs after verification failed for %s", pk)
     return started
 
 
@@ -191,15 +367,14 @@ def run():
     if not CONFIG.ARCHIVE_S3_UPLOAD or not CONFIG.ARCHIVE_S3_BUCKET_NAME:
         return
     storage = archive_storage()
-    # The sealed rows are the durable queue. Losing these in-memory hints
-    # simply rechecks local files against the bucket on restart.
+    # In-memory timestamps avoid opening checkpoints for unchanged captures.
     verified = {}
     since = None
     next_scan = 0
     while True:
         full = time.monotonic() >= next_scan
         close_old_connections()
-        since = reconcile(storage, verified, since=None if full else since)
+        since = reconcile(storage, verified, since=None if full else since, max_bytes=CONFIG.ARCHIVE_S3_CACHE_MAX_BYTES)
         if full:
             next_scan = time.monotonic() + 180
         time.sleep(2)

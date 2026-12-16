@@ -1,9 +1,11 @@
 """S3 keys for an existing archive mounted with rclone --links."""
 
+import hashlib
 import posixpath
 from functools import lru_cache
 from contextlib import closing
 from pathlib import PurePosixPath
+from typing import Any
 from uuid import UUID
 
 from botocore.exceptions import ClientError
@@ -36,6 +38,26 @@ def linked_snapshot(root, target):
 
 
 class ArchiveS3Storage(S3Storage):
+    bucket_name: str
+
+    @property
+    def bucket(self):
+        # Django-storages caches one Bucket across threads, but boto3 resources
+        # belong to their creating thread. Use its thread-local connection.
+        connection: Any = self.connection
+        return connection.Bucket(self.bucket_name)
+
+    def sha256(self, name):
+        # A verification pass must not spool an entire video to local disk.
+        def fetch(key):
+            return self.bucket.Object(self._normalize_name(key)).get()["Body"]
+
+        digest = hashlib.sha256()
+        with closing(self._read(name, fetch)) as body:
+            for chunk in body.iter_chunks(chunk_size=1024 * 1024):
+                digest.update(chunk)
+        return digest.digest()
+
     def read_link(self, key):
         try:
             response = self.bucket.Object(key + ".rclonelink").get(Range="bytes=0-4095")

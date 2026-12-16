@@ -145,7 +145,7 @@ def _resolve_contained_path(root: Path, path: Path, *, resolved: Path | None = N
                 for part in parts:
                     current /= part
                     try:
-                        is_link = stat.S_ISLNK(current.lstat().st_mode)
+                        is_link = stat.S_ISLNK(os.lstat(current).st_mode)
                     except (FileNotFoundError, NotADirectoryError):
                         # No descendant of a missing/non-directory component can
                         # be a symlink. Preserve the lexical path for the normal
@@ -220,15 +220,34 @@ def _open_archive_path(
         if not fullpath.exists():
             from archivebox.storage.replay import recorded_output
 
-            info = recorded_output(
-                snapshot,
-                root,
-                rel_path,
-                fetch=request.method == "GET" and not request.GET.get("files") and request.path.rstrip("/").endswith("/" + rel_path),
-            )
-            if info is not None:
-                yield fullpath, rel_path, root, None, info
-                return
+            match = recorded_output(request, snapshot, root, rel_path, case_sensitive=case_sensitive)
+            if match is not None:
+                rel_path, info = match
+                fullpath = Path(safe_join(root, rel_path))
+                if not fullpath.exists():
+                    yield fullpath, rel_path, root, None, info
+                    return
+            elif (
+                request.method == "GET"
+                and rel_path
+                and not request.GET.get("files")
+                and request.path.rstrip("/").endswith("/" + rel_path)
+                and root in snapshot.storage_path_candidates()
+                and not any(part.startswith(".") for part in rel_path.split("/"))
+            ):
+                # A DB-only import can lack receipts and plugin aliases. Try
+                # local case variants before fetching an explicit unlisted GET.
+                from archivebox.storage.backends import archive_storage
+
+                local_match = None
+                if not case_sensitive:
+                    with suppress(FileNotFoundError):
+                        local_match = _casefold_archive_path(root, rel_path)
+                if local_match:
+                    fullpath, rel_path = local_match
+                else:
+                    storage = archive_storage()
+                    storage.restore(fullpath.relative_to(storage.location).as_posix(), recorded=False)
     with ExitStack() as handles:
         with measure_replay_phase(request if measure_output_lookup else None, "output_lookup"):
             if hasattr(os, "O_PATH"):
@@ -591,9 +610,6 @@ def _render_directory_index(
     # pathname here would repeat metadata lookups across remote ancestors.
     snapshot = request.__dict__.get("archivebox_snapshot") if request is not None else None
     remote = snapshot is not None and "archive_remote" in settings.STORAGES
-    if remote:
-        from archivebox.storage.replay import directory_entries
-
     if not remote or fullpath.is_dir():
         with measure_replay_io(request, "directory_scan"):
             if pinned_directory is None and fullpath != document_root:
@@ -612,7 +628,9 @@ def _render_directory_index(
                         continue
                     visible_entries.append((entry_path, stat_result))
     if remote:
-        visible_entries.extend(directory_entries(snapshot, fullpath, visible_entries))
+        from archivebox.storage.replay import directory_entries
+
+        visible_entries.extend(directory_entries(request, snapshot, fullpath, visible_entries))
     visible_entries.sort(key=lambda item: (not stat.S_ISDIR(item[1].st_mode), item[0].name.lower()))
     directory_sizes: dict[str, int] = {}
     snapshot = request.__dict__.get("archivebox_snapshot") if request is not None and request.GET.get("files") else None
@@ -1851,10 +1869,16 @@ def _serve_static_response(
     # HEAD must not open the payload: a FUSE open can start remote downloads,
     # and ASGI consumes a streaming iterator even when no wire body is needed.
     remote_stream = pinned is None and request.method != "HEAD" and statobj.st_size and not enrich_document and not fullpath.is_file()
+    # Cache small complete reads only when a worker is configured to reclaim
+    # them. Media seeks must never turn into full-object downloads.
+    if remote_stream and request.method == "GET" and "HTTP_RANGE" not in request.META:
+        remote_stream = statobj.st_size > min(settings.ARCHIVE_S3_CACHE_MAX_BYTES, 8 * 1024 * 1024)
+    remote_reader = None
     if remote_stream:
         from archivebox.storage.replay import RemoteFileReader
 
-        ranged_file = RemoteFileReader(fullpath)
+        remote_reader = RemoteFileReader(fullpath)
+        ranged_file = remote_reader
         stream = ranged_file.stream() if _is_asgi_request(request) else ranged_file
     else:
         source = open_source()
@@ -1862,7 +1886,7 @@ def _serve_static_response(
         stream = _stream_ranged_file_async(ranged_file) if ranged_file is not None and _is_asgi_request(request) else ranged_file
     response = (
         HttpResponse(content_type=content_type)
-        if ranged_file is None
+        if stream is None
         else StreamingHttpResponse(
             stream,
             content_type=content_type,
@@ -1921,8 +1945,8 @@ def _serve_static_response(
                 response["Content-Range"] = f"bytes {start}-{stop - 1}/{size}"
                 response["Content-Length"] = stop - start
                 response.status_code = 206
-        if remote_stream:
-            ranged_file.open()
+        if remote_reader is not None:
+            remote_reader.open()
         if is_archive_replay and ranged_file is not None and response.is_async and response.status_code == 200:
             # Only this reader owns a regular full-file body bounded by Content-Length.
             response._archivebox_fixed_length_file_stream = True

@@ -277,3 +277,141 @@ def test_cloud_replay_uses_catalog_for_range_head_and_directory(snapshot, client
     output.unlink()
     restore_snapshot(snapshot)
     assert output.read_bytes() == original
+
+
+def test_restart_skips_completed_files_after_partial_failure(snapshot, settings, tmp_path, caplog):
+    from archivebox.storage.workers import reconcile
+
+    bucket = tmp_path / "bucket"
+    settings.STORAGES = {
+        **settings.STORAGES,
+        "archive_remote": {"BACKEND": "django.core.files.storage.FileSystemStorage", "OPTIONS": {"location": bucket}},
+    }
+    storage = storages["archive"]
+    root = snapshot.output_dir / "wget"
+    root.mkdir(parents=True, exist_ok=True)
+    remote = bucket / root.relative_to(CONSTANTS.ARCHIVE_DIR)
+    remote.mkdir(parents=True)
+    (root / "one").write_bytes(b"new")
+    (remote / "one").write_bytes(b"old")
+    (root / "two").write_bytes(b"two")
+    assert snapshot.seal()
+    reconcile(storage, {})
+    assert "FileExistsError" in caplog.text
+    assert (remote / "one").read_bytes() == b"old"
+    assert (remote / "two").read_bytes() == b"two"
+    (remote / "one").unlink()
+    # Previously completed objects can be offline during a restart.
+    (remote / "two").rename(remote / "saved")
+    (remote / "two").mkdir()
+    caplog.clear()
+    reconcile(storage, {})
+    assert "Upload failed" not in caplog.text
+    assert (remote / "one").read_bytes() == b"new"
+    (root / "two").write_bytes(b"new")
+    reconcile(storage, {})
+    assert "Upload failed" in caplog.text
+
+
+def test_cache_only_reclaims_verified_sealed_outputs(snapshot, settings, tmp_path, client):
+    from archivebox.core.routes_util import get_snapshot_host
+    from archivebox.storage.workers import reconcile
+
+    bucket = tmp_path / "bucket"
+    settings.STORAGES = {
+        **settings.STORAGES,
+        "archive_remote": {"BACKEND": "django.core.files.storage.FileSystemStorage", "OPTIONS": {"location": bucket}},
+    }
+    storage = storages["archive"]
+    snapshot.config = {"PERMISSIONS": "public"}
+    snapshot.save(update_fields=["config"])
+    original = (Path(__file__).parents[2] / "publicsite/assets/social-card.png").read_bytes()
+    output = snapshot.output_dir / "screenshot/Preview.png"
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_bytes(original)
+    ArchiveResult.objects.create(
+        snapshot=snapshot,
+        plugin="screenshot",
+        status="succeeded",
+        output_files={"Preview.png": {"size": len(original)}},
+    )
+    assert snapshot.seal()
+    reconcile(storage, {})
+    remote = bucket / output.relative_to(CONSTANTS.ARCHIVE_DIR)
+    assert remote.read_bytes() == output.read_bytes() == original
+    reconcile(storage, {}, max_bytes=1)
+    assert output.exists()
+    remote.unlink()
+    reconcile(storage, {}, max_bytes=1, min_age=0)
+    assert output.read_bytes() == original and not remote.exists()
+    reconcile(storage, {})
+    assert remote.read_bytes() == original
+    remote.write_bytes(original[::-1])
+    reconcile(storage, {}, max_bytes=1, min_age=0)
+    assert output.read_bytes() == original
+    remote.write_bytes(original)
+    snapshot.config = {**snapshot.config, "RETRY_PLUGINS": ["screenshot"]}
+    snapshot.save(update_fields=["config"])
+    reconcile(storage, {}, max_bytes=1, min_age=0)
+    assert output.exists()
+    del snapshot.config["RETRY_PLUGINS"]
+    snapshot.save(update_fields=["config"])
+    reconcile(storage, {}, max_bytes=1, min_age=0)
+    assert not output.exists()
+    settings.ARCHIVE_S3_CACHE_MAX_BYTES = len(original) * 2
+    host = get_snapshot_host(str(snapshot.id))
+    url = "/SCREENSHOT/preview.png?raw=1"
+    response = client.head(url, HTTP_HOST=host)
+    assert response.status_code == 200 and int(response["Content-Length"]) == len(original)
+    response = client.get(url, HTTP_HOST=host, HTTP_RANGE="bytes=12-33")
+    assert response.status_code == 206 and b"".join(response.streaming_content) == original[12:34]
+    assert not output.exists()
+    response = client.get(url, HTTP_HOST=host)
+    assert response.status_code == 200 and b"".join(response.streaming_content) == original
+    assert output.read_bytes() == original
+
+
+def test_eviction_keeps_a_concurrent_replacement(tmp_path):
+    from archivebox.storage.workers import remove_verified
+
+    output = tmp_path / "title.txt"
+    output.write_bytes(b"old")
+    before = output.lstat()
+    replacement = tmp_path / "replacement"
+    replacement.write_bytes(b"new")
+    replacement.replace(output)
+    assert not remove_verified(output, before)
+    assert output.read_bytes() == b"new"
+    assert list(tmp_path.iterdir()) == [output]
+
+
+def test_replay_reuses_catalog_for_fallbacks_and_directory(snapshot, settings, tmp_path, django_assert_num_queries):
+    from django.test import RequestFactory
+    from archivebox.storage.replay import directory_entries, recorded_output
+
+    settings.STORAGES = {
+        **settings.STORAGES,
+        "archive_remote": {"BACKEND": "django.core.files.storage.FileSystemStorage", "OPTIONS": {"location": tmp_path / "bucket"}},
+    }
+    root = snapshot.output_dir
+    prefix = root.relative_to(CONSTANTS.ARCHIVE_DIR).as_posix()
+    File.objects.bulk_create(
+        [
+            File(snapshot=snapshot, path=f"{prefix}/wget/Café.html", size=11),
+            File(snapshot=snapshot, path=f"{prefix}/wget/CAFÉ.html", size=23),
+        ],
+    )
+    request = RequestFactory().head("/wget/")
+    with django_assert_num_queries(2):
+        assert recorded_output(request, snapshot, root, "wget/missing.html") is None
+    with django_assert_num_queries(0):
+        assert recorded_output(request, snapshot, root, "WGET/café.HTML", case_sensitive=True) is None
+        folded = recorded_output(request, snapshot, root, "WGET/café.HTML")
+        exact = recorded_output(request, snapshot, root, "wget/Café.html")
+        directory = recorded_output(request, snapshot, root, "WGET")
+        assert folded and folded[0] == "wget/CAFÉ.html"
+        assert exact and exact[1].st_size == 11
+        assert directory and directory[0] == "wget"
+        entries = {path.name: info.st_size for path, info in directory_entries(request, snapshot, root / "wget", [])}
+    assert entries == {"Café.html": 11, "CAFÉ.html": 23}
+    assert not (tmp_path / "bucket").exists()

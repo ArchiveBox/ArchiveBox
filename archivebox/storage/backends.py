@@ -2,6 +2,7 @@ import os
 import tempfile
 from pathlib import Path
 from threading import BoundedSemaphore
+from typing import cast
 
 from django.conf import settings
 from django.core.exceptions import SuspiciousFileOperation
@@ -12,7 +13,7 @@ from archivebox.config.constants import CONSTANTS
 
 def archive_storage():
     # FileField migrations must not serialize a particular collection's local path.
-    return storages["archive"]
+    return cast(ArchiveStorage, storages["archive"])
 
 
 def valid_name(name):

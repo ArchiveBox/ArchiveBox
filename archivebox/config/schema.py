@@ -93,6 +93,8 @@ class StorageConfig(BaseConfigSet):
     ABXPKG_LIB_DIR: Path = Field(default=CONSTANTS.DEFAULT_ABXPKG_LIB_DIR, json_schema_extra={"scope": _SCOPE_CRAWL_EXECUTION})
 
     ARCHIVE_S3_UPLOAD: bool = False
+    # Target local output bytes after reconciliation. Zero retains all local files.
+    ARCHIVE_S3_CACHE_MAX_BYTES: int = Field(default=0, ge=0)
     ARCHIVE_S3_BUCKET_NAME: str = ""
     ARCHIVE_S3_LOCATION: str = ""
     ARCHIVE_S3_ENDPOINT_URL: str = ""

@@ -401,6 +401,7 @@ STORAGES = {
     # },
 }
 
+ARCHIVE_S3_CACHE_MAX_BYTES = CONFIG.ARCHIVE_S3_CACHE_MAX_BYTES if CONFIG.ARCHIVE_S3_UPLOAD else 0
 if CONFIG.ARCHIVE_S3_BUCKET_NAME:
     from botocore.config import Config as S3Config
 
