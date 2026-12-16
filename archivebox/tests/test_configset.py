@@ -288,6 +288,36 @@ def test_migrate_process_env_reuses_matching_values_between_pages():
         assert Process.objects.get(pk=row.pk).env == row.env
 
 
+def test_migrate_process_env_keeps_each_hooks_paths_and_typed_overrides():
+    from archivebox.machine.env_util import migrate_process_env
+    from archivebox.machine.models import PROCESS_STDOUT_FILE_KEY
+
+    machine = Process.current().machine
+    # A repeated hook, then a different setting with the same keys. The last
+    # row must still narrow the shared config for all the earlier copies.
+    environments = [
+        {
+            "PATH": "/usr/bin",
+            "TITLE_ENABLED": "True",
+            "SNAP_DIR": f"/data/snapshots/{i}",
+            PROCESS_STDOUT_FILE_KEY: f'/tmp/☃/hook "{i}".log',
+            "TIMEOUT": timeout,
+        }
+        for i, timeout in enumerate(["30", "30", "60", "30", {"seconds": False}, {"seconds": 0}])
+    ]
+    hooks = [Process.objects.create(machine=machine, status="exited", process_type="hook", env=env) for env in environments]
+    assert migrate_process_env() == len(hooks)
+    assert ConfigSet.objects.get().config == {"PATH": "/usr/bin", "TITLE_ENABLED": "True"}
+    for hook, expected in zip(hooks, environments, strict=True):
+        stored = Process.objects.get(pk=hook.pk)
+        assert stored.env == expected
+        assert Process.objects.values_list("env", flat=True).get(pk=hook.pk) == {
+            k: expected[k] for k in ("SNAP_DIR", PROCESS_STDOUT_FILE_KEY, "TIMEOUT")
+        }
+        if isinstance(expected["TIMEOUT"], dict):
+            assert stored.env["TIMEOUT"]["seconds"] is expected["TIMEOUT"]["seconds"]
+
+
 def test_migrate_process_env_updates_mixed_hooks_in_one_statement():
     from django.db import connection
     from django.test.utils import CaptureQueriesContext

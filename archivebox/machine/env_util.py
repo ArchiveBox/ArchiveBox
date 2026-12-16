@@ -52,8 +52,11 @@ def env_to_shell_exports(env: dict[str, Any] | None) -> str:
 def migrate_process_env(*, batch_size=500, wait_for_turn=None) -> int:
     """Move saved environments to ConfigSet without consulting today's config."""
     import time
+    from functools import lru_cache
 
     from django.db import connection, transaction
+    from pydantic import TypeAdapter, ValidationError
+
     from archivebox.config.common import is_sensitive_config_key
     from archivebox.machine.models import ConfigSet, Process, PROCESS_ENV_KEYS
     from archivebox.misc.db import sqlite_immediate_transaction_mode
@@ -66,8 +69,13 @@ def migrate_process_env(*, batch_size=500, wait_for_turn=None) -> int:
     # Four bind parameters per row. Respect the backend's statement limit.
     limit = connection.features.max_query_params or 65535
     page_size = max(1, min(batch_size, limit // 4))
+    # Most hook environments are string dictionaries with the same keys and
+    # values. Pydantic's JSON parser reuses those strings across rows. Older
+    # records can contain typed JSON, including nested numbers and booleans.
+    strings = TypeAdapter(dict[str, str])
     count = scanned = 0
     recent = {}
+    sensitive = lru_cache(maxsize=2048)(is_sensitive_config_key)
     last = None
     report_at = time.monotonic()
     while True:
@@ -93,10 +101,27 @@ def migrate_process_env(*, batch_size=500, wait_for_turn=None) -> int:
         # Mixing them drops the largest shared values from the intersection.
         # Grouping by every exported key would split even one-off overrides.
         groups = {}
+        identical = {}
         for pk, kind, raw in page:
             if not raw or raw == "{}":
                 continue
-            env = json.loads(raw)
+            try:
+                env = strings.validate_json(raw, strict=True)
+            except ValidationError:
+                env = json.loads(raw)
+                copies = [(pk, raw, {})]
+            else:
+                # Repeated hooks often differ only in paths and context. Use the
+                # key order to find a candidate, then compare every other value
+                # before reusing its split. Typed JSON must distinguish False/0.
+                inline = {k: env.pop(k) for k in PROCESS_ENV_KEYS if k in env}
+                layout = (kind, tuple(env))
+                seen = identical.get(layout)
+                if seen is not None and seen[0] == env:
+                    seen[1].append((pk, raw, inline))
+                    continue
+                copies = [(pk, raw, inline)]
+                identical[layout] = (env, copies)
             if not isinstance(env, dict):
                 raise RuntimeError(f"Invalid Process.env for {pk}")
             group = (kind, str(env.get("PATH", "")), "CHROME_ARGS" in env)
@@ -110,13 +135,13 @@ def migrate_process_env(*, batch_size=500, wait_for_turn=None) -> int:
                 }
                 if common:
                     groups[group] = (common, rows)
-                    rows.append((pk, raw, env))
+                    rows.append((env, copies))
                     continue
                 # Disjoint environments still need their own saved values.
                 groups[(kind, pk)] = groups.pop(group)
-            shared = {k: v for k, v in env.items() if k not in PROCESS_ENV_KEYS and not is_sensitive_config_key(k)}
+            shared = {k: v for k, v in env.items() if k not in PROCESS_ENV_KEYS and not sensitive(k)}
             if shared:
-                groups[group] = (shared, [(pk, raw, env)])
+                groups[group] = (shared, [(env, copies)])
         if not groups:
             continue
 
@@ -124,9 +149,10 @@ def migrate_process_env(*, batch_size=500, wait_for_turn=None) -> int:
         # text for a conditional update so a changed row rolls back the page.
         pending = []
         for shared, rows in groups.values():
-            values = [
-                (pk, json.dumps({k: v for k, v in env.items() if k not in shared}, separators=(",", ":")), raw) for pk, raw, env in rows
-            ]
+            values = []
+            for env, copies in rows:
+                overrides = {k: v for k, v in env.items() if k not in shared}
+                values.extend((pk, json.dumps(inline | overrides, separators=(",", ":")), raw) for pk, raw, inline in copies)
             pending.append((json.dumps(shared, sort_keys=True), shared, values))
 
         Process.current()
