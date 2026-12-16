@@ -72,18 +72,10 @@ PROCESS_ENV_KEYS = frozenset(
         PROCESS_STDOUT_FILE_KEY,
         PROCESS_STDERR_FILE_KEY,
         "DELETE_AFTER",
-        "CRAWL_DIR",
-        "TMP_DIR",
-        "ACTIVE_PERSONA",
-        "PERSONAS_DIR",
-        "COOKIES_FILE",
-        "AUTH_STORAGE_FILE",
         "ARCHIVEBOX_RULE_ID",
         "SNAP_DIR",
         "EXTRA_CONTEXT",
         "CACHE_CANDIDATES",
-        "PATH",
-        "PNPM_HOME",
     },
 )
 

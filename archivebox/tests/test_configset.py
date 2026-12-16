@@ -288,6 +288,39 @@ def test_migrate_process_env_reuses_matching_values_between_pages():
         assert Process.objects.get(pk=row.pk).env == row.env
 
 
+def test_migrate_process_env_updates_mixed_hooks_in_one_statement():
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+    from archivebox.machine.env_util import migrate_process_env
+
+    machine = Process.current().machine
+    hooks = [
+        Process(
+            machine=machine,
+            process_type="hook",
+            status="exited",
+            env={
+                "PATH": "/usr/local/bin:/usr/bin",
+                "SNAP_DIR": f"/data/archive/{i}",
+                **({"CHROME_ARGS": ["--headless"]} if i % 2 else {"TITLE_ENABLED": "True"}),
+            },
+        )
+        for i in range(500)
+    ]
+    Process.objects.bulk_create(hooks)
+    with CaptureQueriesContext(connection) as queries:
+        # The scan also sees the running writer.
+        assert migrate_process_env(batch_size=len(hooks) + 1) == len(hooks)
+    writes = [q["sql"] for q in queries if q["sql"].startswith("UPDATE machine_process SET")]
+    assert len(writes) == 1
+    assert "FROM (VALUES" in writes[0]
+    assert ConfigSet.objects.count() == 2
+    assert all("PATH" in config for config in ConfigSet.objects.values_list("config", flat=True))
+    for hook in hooks[:2]:
+        assert Process.objects.get(pk=hook.pk).env == hook.env
+        assert Process.objects.values_list("env", flat=True).get(pk=hook.pk) == {"SNAP_DIR": hook.env["SNAP_DIR"]}
+
+
 def test_process_search_inherits_config_and_excludes_removed_values(admin_client):
     from django.urls import reverse
     from archivebox.tests.conftest import ADMIN_TEST_HOST

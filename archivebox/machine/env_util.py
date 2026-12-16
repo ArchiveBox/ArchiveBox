@@ -49,105 +49,112 @@ def env_to_shell_exports(env: dict[str, Any] | None) -> str:
     )
 
 
-def migrate_process_env(*, batch_size=100, wait_for_turn=None) -> int:
+def migrate_process_env(*, batch_size=500, wait_for_turn=None) -> int:
     """Move saved environments to ConfigSet without consulting today's config."""
     import time
 
     from django.db import connection, transaction
-    from django.db.models import Case, JSONField, TextField, When
-    from django.db.models.functions import Cast
     from archivebox.config.common import is_sensitive_config_key
     from archivebox.machine.models import ConfigSet, Process, PROCESS_ENV_KEYS
     from archivebox.misc.db import sqlite_immediate_transaction_mode
 
-    # Bound reads by the primary key before testing status. Filtering the
-    # whole queryset by status can make SQLite sort millions of rows per page.
-    # Keep the exact database text for the compare-and-swap below, including
-    # old SQLite rows whose JSON whitespace differs from Django's encoder.
-    pending = Case(
-        When(status="exited", config_set_id__isnull=True, then=Cast("env", TextField())),
-        output_field=TextField(),
-    )
-    processes = Process.objects.order_by("pk").values_list("pk", "process_type", pending)
-    remaining = processes
-    pk_field = Process._meta.pk
-    env_field = Process._meta.get_field("env")
-    assert isinstance(env_field, JSONField)
+    # SQLite stores Process in rowid order. Walking the UUID index instead
+    # requires a second lookup for every row, even on a repeat migration.
+    sqlite = connection.vendor == "sqlite"
+    key = "rowid" if sqlite else "id"
+    table = "machine_process NOT INDEXED" if sqlite else "machine_process"
+    # Four bind parameters per row. Respect the backend's statement limit.
+    limit = connection.features.max_query_params or 65535
+    page_size = max(1, min(batch_size, limit // 4))
     count = scanned = 0
     recent = {}
+    last = None
     report_at = time.monotonic()
-    while page := list(remaining[: max(1, min(batch_size, 100))]):
-        remaining = processes.filter(pk__gt=page[-1][0])
+    while True:
+        with connection.cursor() as cursor:
+            where = f"WHERE {key} > %s" if last is not None else ""
+            cursor.execute(
+                f"SELECT {key}, process_type, CASE WHEN config_set_id IS NULL AND status = 'exited' "
+                f"THEN CAST(env AS text) END FROM {table} {where} ORDER BY {key} LIMIT %s",
+                [last, page_size] if last is not None else [page_size],
+            )
+            page = cursor.fetchall()
+        if not page:
+            return count
+        last = page[-1][0]
         if time.monotonic() >= report_at:
             if wait_for_turn:
                 wait_for_turn()
             print(f"[*] Process.env migrated {count:,} of {scanned:,} scanned", flush=True)
             report_at = time.monotonic() + 5
         scanned += len(page)
-        # Nearby hooks usually share most of their environment. Start a new
-        # group when nothing is shared, including for a single old Process.
-        groups = []
-        for pk, kind, raw in sorted(page, key=lambda row: row[1]):
+
+        # PATH separates tool installations, and only some hooks use Chrome.
+        # Mixing them drops the largest shared values from the intersection.
+        # Grouping by every exported key would split even one-off overrides.
+        groups = {}
+        for pk, kind, raw in page:
             if not raw or raw == "{}":
                 continue
             env = json.loads(raw)
             if not isinstance(env, dict):
                 raise RuntimeError(f"Invalid Process.env for {pk}")
-            shared = {}
-            if groups and groups[-1][0] == kind:
-                shared = {
+            group = (kind, str(env.get("PATH", "")), "CHROME_ARGS" in env)
+            if group in groups:
+                shared, rows = groups[group]
+                # Keep JSON types distinct, including false vs 0 and nested lists.
+                common = {
                     k: v
-                    for k, v in groups[-1][1].items()
+                    for k, v in shared.items()
                     if k in env and (env[k] == v if isinstance(v, str) else json.dumps(env[k]) == json.dumps(v))
                 }
-            if not shared:
-                shared = {k: v for k, v in env.items() if k not in PROCESS_ENV_KEYS and not is_sensitive_config_key(k)}
-                if not shared:
+                if common:
+                    groups[group] = (common, rows)
+                    rows.append((pk, raw, env))
                     continue
-                groups.append((kind, shared, []))
-            _, _, rows = groups[-1]
-            groups[-1] = (kind, shared, rows)
-            rows.append((pk, raw, env))
-
+                # Disjoint environments still need their own saved values.
+                groups[(kind, pk)] = groups.pop(group)
+            shared = {k: v for k, v in env.items() if k not in PROCESS_ENV_KEYS and not is_sensitive_config_key(k)}
+            if shared:
+                groups[group] = (shared, [(pk, raw, env)])
         if not groups:
             continue
-        # Register the writer before taking the SQLite write lock. Updating
-        # by id and original env keeps concurrent or resumed runs lossless.
-        Process.current()
-        for _, shared, rows in groups:
-            # Reuse shared values across page boundaries, while bounding memory
-            # independently of collection size. Never grow or edit a saved row.
-            key = json.dumps(shared, sort_keys=True)
-            updates = [
-                (
-                    env_field.get_db_prep_save({k: v for k, v in env.items() if k not in shared}, connection),
-                    pk_field.get_db_prep_value(pk, connection),
-                    raw,
-                )
-                for pk, raw, env in rows
+
+        # Prepare the overrides before taking the writer lock. Keep the original
+        # text for a conditional update so a changed row rolls back the page.
+        pending = []
+        for shared, rows in groups.values():
+            values = [
+                (pk, json.dumps({k: v for k, v in env.items() if k not in shared}, separators=(",", ":")), raw) for pk, raw, env in rows
             ]
-            with sqlite_immediate_transaction_mode(connection.alias), transaction.atomic(), connection.cursor() as cursor:
-                saved = recent.get(key)
-                if saved is None:
+            pending.append((json.dumps(shared, sort_keys=True), shared, values))
+
+        Process.current()
+        with sqlite_immediate_transaction_mode(connection.alias), transaction.atomic(), connection.cursor() as cursor:
+            params = []
+            for signature, shared, values in pending:
+                config_id = recent.get(signature)
+                if config_id is None:
                     saved = ConfigSet.objects.create(created_from_label="Process.env", config=shared)
-                config_id = saved._meta.pk.get_db_prep_value(saved.pk, connection)
-                cursor.executemany(
-                    "UPDATE machine_process SET config_set_id = %s, env = %s "
-                    "WHERE id = %s AND config_set_id IS NULL AND status = 'exited' AND CAST(env AS text) = %s",
-                    [(config_id, *params) for params in updates],
-                )
-                if cursor.rowcount != len(rows):
-                    raise RuntimeError("Process.env changed during migration. Run archivebox update --migrate-only again.")
-                # Verify the stored values before committing the batch. JSON
-                # comparison distinguishes booleans, numbers and nulls.
-                stored = Process.objects.filter(pk__in=[pk for pk, _, _ in rows], config_set=saved)
-                overrides = dict(stored.values_list("pk", "env"))
-                inherited = saved.get_config()
-                for pk, _, env in rows:
-                    if json.dumps(inherited | overrides[pk], sort_keys=True) != json.dumps(env, sort_keys=True):
-                        raise RuntimeError(f"Process.env mismatch for {pk}")
-            if len(recent) >= 128 and key not in recent:
-                recent.pop(next(iter(recent)))
-            recent[key] = saved
-            count += len(rows)
-    return count
+                    config_id = saved.pk.hex if sqlite else saved.pk
+                    if len(recent) >= 512:
+                        recent.pop(next(iter(recent)))
+                    recent[signature] = config_id
+                for pk, overrides, raw in values:
+                    params.extend((pk, config_id, overrides, raw))
+
+            # Both backends name unaliased VALUES columns column1, column2, ...
+            # UPDATE FROM writes the entire page in one statement regardless
+            # of how many distinct ConfigSets the hooks used.
+            size = len(params) // 4
+            placeholders = ",".join(["(%s,%s,%s,%s)"] * size)
+            overrides_sql = "v.column3" if sqlite else "v.column3::jsonb"
+            cursor.execute(
+                f"UPDATE machine_process SET config_set_id = v.column2, env = {overrides_sql} "
+                f"FROM (VALUES {placeholders}) AS v WHERE machine_process.{key} = v.column1 "
+                "AND config_set_id IS NULL AND status = 'exited' AND CAST(env AS text) = v.column4",
+                params,
+            )
+            if cursor.rowcount != size:
+                raise RuntimeError("Process.env changed during migration. Run archivebox update --migrate-only again.")
+            count += size

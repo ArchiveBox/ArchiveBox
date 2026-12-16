@@ -107,13 +107,18 @@ class ProcessService(BaseService):
         if self._crawl_config is None:
             return None, env
         # The executor exports strings and filters plugin settings. Keep the
-        # shared values exactly as exported for replay and admin search. Paths,
-        # Snapshot overrides and plugin-specific values stay on the Process.
+        # shared values exactly as exported for replay and admin search. PATH
+        # and Chrome arguments can repeat across thousands of hook executions.
         shared = {
             key: value
             for key, value in env.items()
             if key not in PROCESS_ENV_KEYS
-            and (key.endswith("_ENABLED") or key in GlobalConfig.model_fields or (key in os.environ and os.environ[key] == value))
+            and (
+                key.endswith("_ENABLED")
+                or key in GlobalConfig.model_fields
+                or key in {"PATH", "NODE_PATH", "CHROME_ARGS", "CHROME_ARGS_EXTRA"}
+                or (key in os.environ and os.environ[key] == value)
+            )
         }
         key = json.dumps(shared, sort_keys=True)
         if key not in self._env_configs:
