@@ -313,7 +313,7 @@ def test_restart_skips_completed_files_after_partial_failure(snapshot, settings,
     assert "Upload failed" in caplog.text
 
 
-def test_cache_only_reclaims_verified_sealed_outputs(snapshot, settings, tmp_path, client):
+def test_cache_reclaims_uploaded_sealed_outputs_without_remote_io(snapshot, settings, tmp_path, client):
     from archivebox.core.routes_util import get_snapshot_host
     from archivebox.storage.workers import reconcile
 
@@ -341,15 +341,13 @@ def test_cache_only_reclaims_verified_sealed_outputs(snapshot, settings, tmp_pat
     assert remote.read_bytes() == output.read_bytes() == original
     reconcile(storage, {}, max_bytes=1)
     assert output.exists()
-    remote.unlink()
-    reconcile(storage, {}, max_bytes=1, min_age=0)
-    assert output.read_bytes() == original and not remote.exists()
-    reconcile(storage, {})
-    assert remote.read_bytes() == original
-    remote.write_bytes(original[::-1])
-    reconcile(storage, {}, max_bytes=1, min_age=0)
-    assert output.read_bytes() == original
-    remote.write_bytes(original)
+    # Make the bucket unreachable after the upload. Completed files need
+    # neither a HEAD nor a GET to repeat the command or reclaim local space.
+    from archivebox.storage.workers import checkpoint_path, read_checkpoint, upload
+
+    offline = bucket.rename(tmp_path / "offline")
+    bucket.touch()
+    upload("snapshot", snapshot.pk)
     snapshot.config = {**snapshot.config, "RETRY_PLUGINS": ["screenshot"]}
     snapshot.save(update_fields=["config"])
     reconcile(storage, {}, max_bytes=1, min_age=0)
@@ -358,9 +356,10 @@ def test_cache_only_reclaims_verified_sealed_outputs(snapshot, settings, tmp_pat
     snapshot.save(update_fields=["config"])
     reconcile(storage, {}, max_bytes=1, min_age=0)
     assert not output.exists()
-    from archivebox.storage.workers import checkpoint_path, read_checkpoint
-
     assert "screenshot/Preview.png" not in read_checkpoint(checkpoint_path(storage, snapshot))
+    bucket.unlink()
+    offline.rename(bucket)
+    assert remote.read_bytes() == original
     settings.ARCHIVE_S3_CACHE_MAX_BYTES = len(original) * 2
     host = get_snapshot_host(str(snapshot.id))
     url = "/SCREENSHOT/preview.png?raw=1"
@@ -375,7 +374,7 @@ def test_cache_only_reclaims_verified_sealed_outputs(snapshot, settings, tmp_pat
 
 
 def test_eviction_keeps_a_concurrent_replacement(tmp_path):
-    from archivebox.storage.workers import remove_verified
+    from archivebox.storage.workers import remove_uploaded
 
     output = tmp_path / "title.txt"
     output.write_bytes(b"old")
@@ -383,7 +382,7 @@ def test_eviction_keeps_a_concurrent_replacement(tmp_path):
     replacement = tmp_path / "replacement"
     replacement.write_bytes(b"new")
     replacement.replace(output)
-    assert not remove_verified(output, before)
+    assert not remove_uploaded(output, before)
     assert output.read_bytes() == b"new"
     assert list(tmp_path.iterdir()) == [output]
 

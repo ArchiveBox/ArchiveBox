@@ -48,7 +48,7 @@ class ArchiveS3Storage(S3Storage):
         return connection.Bucket(self.bucket_name)
 
     def sha256(self, name):
-        # A verification pass must not spool an entire video to local disk.
+        # Compare an existing key without spooling a whole video to disk.
         def fetch(key):
             return self.bucket.Object(self._normalize_name(key)).get()["Body"]
 

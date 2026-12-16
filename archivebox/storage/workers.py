@@ -77,9 +77,13 @@ def upload_file(storage, name, expected):
         if fingerprint(os.fstat(source.fileno())) != expected:
             raise OSError(f"Changed before upload: {name}")
         if remote.exists(name):
+            # An untracked key could belong to a different capture. Never
+            # overwrite it or claim it as ours without matching the bytes.
             compare_remote(remote, name, source)
-        elif remote.save(name, File(source, name=name)) != name or remote.size(name) != expected[2]:
-            raise OSError(f"Unable to verify upload: {name}")
+        elif remote.save(name, File(source, name=name)) != name:
+            # A successful save acknowledges the upload. Only a renamed key
+            # would leave the catalog pointing at the wrong object.
+            raise OSError(f"Storage changed the archive key: {name}")
     if fingerprint(path.lstat()) != expected:
         raise OSError(f"Changed during upload: {name}")
 
@@ -119,7 +123,7 @@ def save_checkpoint(path, completed):
 _uploads = ThreadPoolExecutor(max_workers=4, thread_name_prefix="archive-upload")
 
 
-def upload_capture(capture, storage, since=0, *, resume=False, candidates=None):
+def upload_capture(capture, storage, since=0, *, candidates=None):
     from abx_dl.output_files import guess_mimetype
     from archivebox.core.models import ArchiveResult, Snapshot
     from archivebox.storage.inventory import register_snapshots
@@ -149,7 +153,7 @@ def upload_capture(capture, storage, since=0, *, resume=False, candidates=None):
                 if "/" in relative and not relative.startswith("hashes/"):
                     total += info.st_size
                     last_used = max(last_used, info.st_atime, info.st_mtime, info.st_ctime)
-            if not resume or completed.get(relative) != signature:
+            if completed.get(relative) != signature:
                 pending[name] = signature
         if not pending:
             continue
@@ -242,7 +246,7 @@ def sealed_captures(since):
             remaining = rows.filter(pk__lt=page[-1].pk)
 
 
-def remove_verified(path, info):
+def remove_uploaded(path, info):
     from uuid import uuid4
 
     # A producer can replace a pathname between lstat and unlink. Move the
@@ -301,27 +305,16 @@ def trim_snapshot(storage, pk, checkpoint, excess, cutoff):
             continue
         if max(info.st_atime, info.st_mtime, info.st_ctime) > cutoff or fingerprint(info) != completed[key]:
             continue
-        # A checkpoint is only an upload hint. Before releasing local bytes,
-        # independently read the current object and verify the entire content.
-        with path.open("rb") as source:
-            if fingerprint(os.fstat(source.fileno())) != completed[key]:
-                continue
-            try:
-                compare_remote(storage.remote, name, source)
-            except (FileNotFoundError, FileExistsError):
-                # Let the next pass repair an absent object or report a
-                # conflict. Neither case permits reclaiming the local copy.
-                completed.pop(key)
-                save_checkpoint(checkpoint, completed)
-                raise
-            if not rows.exists():
-                break
-            if not outputs.filter(path=name, size=size).exists():
-                continue
-            if fingerprint(path.lstat()) != completed[key]:
-                continue
-            if not remove_verified(path, info):
-                continue
+        # The upload already succeeded for this destination and fingerprint.
+        # Recheck only local state in case a rerun or writer took over.
+        if not rows.exists():
+            break
+        if not outputs.filter(path=name, size=size).exists():
+            continue
+        if fingerprint(path.lstat()) != completed[key]:
+            continue
+        if not remove_uploaded(path, info):
+            continue
         completed.pop(key)
         freed += size
         if freed >= excess:
@@ -350,7 +343,7 @@ def reconcile(storage, verified, *, since=None, max_bytes=0, min_age=300):
             before = time.time_ns()
             # Only a complete pass can establish the cache size. On such a
             # pass the same stat supplies both upload and eviction decisions.
-            upload_capture(capture, storage, 0 if candidates is not None else verified.get(key, 0), resume=True, candidates=candidates)
+            upload_capture(capture, storage, 0 if candidates is not None else verified.get(key, 0), candidates=candidates)
             verified[key] = before
         except Exception:
             # A single conflict must not strand the next sealed capture.
@@ -368,7 +361,7 @@ def reconcile(storage, verified, *, since=None, max_bytes=0, min_age=300):
             try:
                 excess -= trim_snapshot(storage, pk, checkpoint, excess, cutoff)
             except Exception:
-                logger.exception("Keeping local snapshot outputs after verification failed for %s", pk)
+                logger.exception("Unable to reclaim local outputs for %s", pk)
     return started
 
 
