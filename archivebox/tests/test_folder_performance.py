@@ -522,4 +522,13 @@ def test_sidebar_ordering_preserves_scope_and_uses_existing_indexes(admin_client
                     assert "COVERING INDEX" in plan, plan
                 else:
                     field = cl.queryset.query.order_by[0].lstrip("-")
-                    assert f"core_snapshot_{field}_" in plan, (plan, sql)
+                    if field == "status":
+                        # Either index supplies the leading status order. SQLite
+                        # can choose the composite one without doing extra work.
+                        assert "USING INDEX core_snapshot_status_" in plan or "USING INDEX snapshot_status_modified_idx" in plan, (
+                            plan,
+                            sql,
+                        )
+                        assert "USING COVERING INDEX core_snapshot_folder_id_" in plan, (plan, sql)
+                    else:
+                        assert f"core_snapshot_{field}_" in plan, (plan, sql)
