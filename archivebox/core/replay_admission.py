@@ -37,6 +37,8 @@ from archivebox.workers.request_activity import REPLAY_PREHEADER_DEADLINE
 _REPLAY_PREHEADER_TIMEOUT_SECONDS = 15.0
 _SLOW_STORAGE_WAIT_SECONDS = 1.0
 _STORAGE_WAIT_LOG_INTERVAL_SECONDS = 10.0
+_SLOW_ADMIN_HEADERS_SECONDS = 1.0
+_ADMIN_HEADERS_LOG_INTERVAL_SECONDS = 10.0
 DEFER_BUFFERED_RESPONSE = "archivebox.defer_buffered_response"
 MAX_DEFERRED_RESPONSE_BYTES = 64 * 1024
 _SAVE_API_ROUTES = {("POST", "/api/v1/cli/add"), ("GET", "/api/v1/personas/personas")}
@@ -89,8 +91,11 @@ def _has_save_authorization(scope, api):
 
 
 class _BufferedResponse:
-    def __init__(self, ordinary_full):
+    def __init__(self, ordinary_full, *, admin_started_at=None):
         self._ordinary_full = ordinary_full
+        self.admin_started_at = admin_started_at
+        self.admin_inner_headers_at = None
+        self.admin_headers_buffered = False
         self._pending = []
         self._context = None
         self._enabled = self._discarded = self._stream_end = False
@@ -113,6 +118,8 @@ class _BufferedResponse:
             if self._discarded:
                 return
             kind = message["type"]
+            if kind == "http.response.start" and self.admin_started_at is not None:
+                self.admin_inner_headers_at = time.monotonic()
             if kind == "http.response.start" and self._enabled and not self._stream_end:
                 # Small responses have to hold their headers to defer completion.
                 self._enabled = self._ordinary_full()
@@ -154,6 +161,7 @@ class _BufferedResponse:
                     await send(message)
                     return
                 if not self._pending and kind == "http.response.start" and not message.get("trailers"):
+                    self.admin_headers_buffered = True
                     self._pending.append(message)
                     # The transport logs the response when it is sent, after
                     # the request middleware has released its trace context.
@@ -214,6 +222,7 @@ class ReplayAdmission:
         self.save_active = False
         self.resource_sample = None
         self.last_storage_wait_log = float("-inf")
+        self.last_admin_headers_log = float("-inf")
         self.started_at = time.monotonic()
         # One bucket per second bounds accounting at 60 entries even during
         # overload. Count arrivals (including cached assets) and gate rejections,
@@ -613,9 +622,32 @@ class ReplayAdmission:
             if timeout_response is not None:
                 await timeout_response
 
+    def _observe_admin_headers(self, buffered, send):
+        async def observe(message):
+            inner_at = buffered.admin_inner_headers_at
+            if message["type"] != "http.response.start" or inner_at is None:
+                return await send(message)
+            outer_at = time.monotonic()
+            await send(message)
+            before_headers = outer_at - buffered.admin_started_at
+            if (
+                before_headers >= _SLOW_ADMIN_HEADERS_SECONDS
+                and outer_at - self.last_admin_headers_log >= _ADMIN_HEADERS_LOG_INTERVAL_SECONDS
+            ):
+                self.last_admin_headers_log = outer_at
+                logging.getLogger("uvicorn.error").info(
+                    "Slow HTTP headers family=admin ingress_to_inner_ms=%.1f inner_to_outer_ms=%.1f buffered=%s",
+                    (inner_at - buffered.admin_started_at) * 1000,
+                    (outer_at - inner_at) * 1000,
+                    buffered.admin_headers_buffered,
+                )
+
+        return observe
+
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http":
             return await self.application(scope, receive, send)
+        admin_started_at = time.monotonic() if scope["method"] in {"GET", "HEAD"} and scope["path"].startswith("/admin/") else None
         bucket = self._request_bucket()
         # Liveness is answered without opening a request body or consulting
         # collection state, so an active replay must not make the probe fail.
@@ -639,7 +671,9 @@ class ReplayAdmission:
             # A completed card can trigger its viewer and file requests before
             # Django releases the card's slot. At capacity, publish the bounded
             # response or final chunk after cleanup, regardless of worker size.
-            buffered = _BufferedResponse(self._ordinary_full)
+            buffered = _BufferedResponse(self._ordinary_full, admin_started_at=admin_started_at)
+            if admin_started_at is not None:
+                send = self._observe_admin_headers(buffered, send)
             self.active += 1
             try:
                 result = await self._serve_ordinary(scope, receive, send, buffered)
