@@ -1,5 +1,6 @@
-# ci-workers: 2
-# Independent Chrome and OpenCode stacks compete for the same hosted CPUs.
+# ci-workers: 1
+# Each case starts ArchiveBox, OpenCode and Chrome. Concurrent cold starts
+# can stall both browsers during navigation on the same runner.
 
 """Run plugin-owned host integration cases in the ArchiveBox CI matrix."""
 
