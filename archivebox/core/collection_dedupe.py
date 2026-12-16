@@ -22,6 +22,8 @@ from django.db.models import Q
 
 from archivebox.config.constants import CONSTANTS
 from archivebox.core.models import Snapshot
+from archivebox.core.permissions import permits_snapshot_link
+from archivebox.misc.archive_ownership import same_archive_owner
 from archivebox.plugins.discovery import get_snapshot_file_inventory
 
 
@@ -254,13 +256,21 @@ def snapshot_location(path):
 def permitted_shared_file(root, path, target):
     """Allow retained files between sealed snapshots in the same live access scope."""
     try:
+        if not same_archive_owner(CONSTANTS.USERS_DIR, root, target):
+            return False
         dst, dst_filter = snapshot_location(root)
         src, src_filter = snapshot_location(target)
         if not target.is_file():
             return False
         rows = Snapshot.objects.filter(dst_filter | src_filter, status="sealed", retry_at__isnull=True).select_related("crawl__created_by")
-        owners = {directory(row): scope(row) for row in rows}
-        if dst not in owners or owners[dst] != owners.get(src):
+        scopes = {directory(row): scope(row) for row in rows}
+        link_scope, target_scope = scopes.get(dst), scopes.get(src)
+        if (
+            link_scope is None
+            or target_scope is None
+            or link_scope != target_scope
+            or not permits_snapshot_link(link_scope[2], target_scope[2])
+        ):
             return False
         # Resolve aliases within the requested directory to their retained entry,
         # but never use a directory link to reach an unarchived file.

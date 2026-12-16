@@ -3830,6 +3830,7 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
         from django.db import connections
 
         from archivebox.config.common import parse_delete_after
+        from archivebox.misc.archive_ownership import same_archive_owner
 
         result = []
         deadline = monotonic() + 0.1
@@ -3869,6 +3870,7 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
             )
             seen = set()
             size = 0
+            current_path = self.get_storage_path_for_version(self.fs_version) if shared else None
             with ExitStack() as stack, db.cursor() as cursor:
                 if db.vendor == "sqlite":
                     raw = db.connection
@@ -3899,7 +3901,17 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
                         hint: dict[str, str | bool] = {"url": row.url, "snapdir": str(path), "created_at": row.created_at.isoformat()}
                         # A link outlives the cache entry. Never point it at a
                         # snapshot due for retry or automatic deletion.
-                        if shared and not row.delete_at and not row.crawl.delete_at and not row.retry_at:
+                        if (
+                            current_path is not None
+                            and not row.delete_at
+                            and not row.crawl.delete_at
+                            and not row.retry_at
+                            and same_archive_owner(
+                                CONSTANTS.USERS_DIR,
+                                current_path,
+                                CONSTANTS.DATA_DIR / path,
+                            )
+                        ):
                             hint["shared"] = True
                         if (
                             schedule_id
@@ -3976,6 +3988,8 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
         import os
         from pathlib import Path
 
+        from archivebox.misc.archive_ownership import archive_path_owner
+
         if crawl_dir is None:
             if not self.crawl_id:
                 return
@@ -3996,21 +4010,34 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
 
         link_path = Path(crawl_dir) / CONSTANTS.SNAPSHOTS_DIR_NAME / domain / compact_uuid(self.id).hex
         link_parent = link_path.parent
-        link_parent.mkdir(parents=True, exist_ok=True)
-
         target = Path(snapshot_dir) if snapshot_dir is not None else Path(self.output_dir)
-        if link_path.exists() or link_path.is_symlink():
-            if link_path.is_symlink():
-                if link_path.resolve() == target.resolve():
+        username = self.created_by.username
+        users = CONSTANTS.USERS_DIR
+
+        try:
+            resolved_users = users.resolve()
+            resolved_parent = link_parent.resolve()
+            resolved_target = target.resolve()
+            if archive_path_owner(users, link_parent) != username or archive_path_owner(resolved_users, resolved_parent) != username:
+                return
+            # Historical timestamp directories never carried a username. Keep the
+            # DB's exact historical location, not a link pretending to be that tree.
+            legacy = CONSTANTS.ARCHIVE_DIR / self.timestamp
+            if target == legacy and legacy in self.storage_path_candidates():
+                if resolved_target != CONSTANTS.ARCHIVE_DIR.resolve() / self.timestamp:
                     return
-                link_path.unlink(missing_ok=True)
-            else:
+            elif archive_path_owner(users, target) != username or archive_path_owner(resolved_users, resolved_target) != username:
                 return
 
-        rel_target = os.path.relpath(target, link_parent)
-        try:
-            link_path.symlink_to(rel_target, target_is_directory=True)
-        except OSError:
+            link_parent.mkdir(parents=True, exist_ok=True)
+            if link_path.is_symlink():
+                if link_path.resolve() == resolved_target:
+                    return
+                link_path.unlink(missing_ok=True)
+            elif link_path.exists():
+                return
+            link_path.symlink_to(os.path.relpath(resolved_target, resolved_parent), target_is_directory=True)
+        except (OSError, RuntimeError, ValueError):
             return
 
     def remove_legacy_archive_symlink(self) -> None:

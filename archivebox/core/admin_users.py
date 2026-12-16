@@ -1,9 +1,15 @@
 __package__ = "archivebox.core"
 
-from django.contrib import admin
+from django.contrib import admin, messages
+from django.contrib.admin.actions import delete_selected as preview_delete_selected
+from django.contrib.admin.exceptions import DisallowedModelAdminToField
+from django.contrib.admin.options import TO_FIELD_VAR
+from django.contrib.admin.utils import unquote
 from django.contrib.auth.admin import UserAdmin
 from django.contrib.auth import get_user_model
-from django.db import router
+from django.core.exceptions import PermissionDenied, ValidationError
+from django.shortcuts import redirect
+from django.http import HttpResponseBadRequest
 from django.db.models import Count
 from django.utils.html import format_html
 from django.utils.safestring import mark_safe
@@ -11,7 +17,7 @@ from django.template.loader import render_to_string
 from django.urls import reverse
 
 from archivebox.core.routes_util import build_snapshot_export_urls
-from archivebox.misc.db import sqlite_immediate_transaction_mode
+from archivebox.workers.archive_jobs import enqueue_archive_user_delete
 
 
 class CustomUserAdmin(UserAdmin):
@@ -27,19 +33,50 @@ class CustomUserAdmin(UserAdmin):
     # Extend fieldsets for change form only (not user creation)
     fieldsets = [*(UserAdmin.fieldsets or ()), ("Data", {"fields": readonly_fields})]
 
+    actions = ("delete_selected",)
+    delete_confirmation_template = "admin/auth/user/queue_deletion_confirmation.html"
+    delete_selected_confirmation_template = "admin/auth/user/queue_bulk_deletion_confirmation.html"
+
     def delete_view(self, request, object_id, extra_context=None):
         if request.method != "POST":
             return super().delete_view(request, object_id, extra_context)
+        to_field = request.POST.get(TO_FIELD_VAR, request.GET.get(TO_FIELD_VAR))
+        if to_field and not self.to_field_allowed(request, to_field):
+            raise DisallowedModelAdminToField("The field cannot be referenced.")
+        obj = self.get_object(request, unquote(object_id), to_field)
+        if not self.has_delete_permission(request, obj):
+            raise PermissionDenied
+        if obj is None:
+            return self._get_obj_does_not_exist_redirect(request, self.opts, object_id)
+        try:
+            process = enqueue_archive_user_delete(obj.pk, request.user.pk)
+        except ValidationError as error:
+            return HttpResponseBadRequest(error.messages[0])
+        self.message_user(request, "Account deletion queued. The worker will remove its archive data.", messages.SUCCESS)
+        if request.user.has_perm("machine.view_process"):
+            return redirect("admin:machine_process_change", process.pk)
+        return redirect("admin:auth_user_changelist")
 
-        # DELETE signals read webhook subscriptions before the collector's
-        # first update. A concurrent commit makes a deferred SQLite read
-        # snapshot unwritable, regardless of the busy timeout.
-        with sqlite_immediate_transaction_mode(router.db_for_write(self.model)):
-            return super().delete_view(request, object_id, extra_context)
+    @admin.action(permissions=["delete"], description="Delete selected users")
+    def delete_selected(self, request, queryset):
+        if not request.POST.get("post"):
+            return preview_delete_selected(self, request, queryset)
+        users = list(queryset)
+        if any(not self.has_delete_permission(request, user) for user in users):
+            raise PermissionDenied
+        try:
+            for user in users:
+                enqueue_archive_user_delete(user.pk, request.user.pk)
+        except ValidationError as error:
+            return HttpResponseBadRequest(error.messages[0])
+        self.message_user(request, f"Queued {len(users)} account deletions.", messages.SUCCESS)
+        return redirect("admin:auth_user_changelist")
 
-    def delete_queryset(self, request, queryset):
-        with sqlite_immediate_transaction_mode(router.db_for_write(self.model)):
-            return super().delete_queryset(request, queryset)
+    def get_deleted_objects(self, objs, request):
+        # Show the exact accounts without loading their entire archives for a
+        # confirmation. The worker checks related permissions and protection.
+        names = [str(user) for user in objs]
+        return names, {"users": len(names)}, set(), []
 
     def get_queryset(self, request):
         return super().get_queryset(request).annotate(snapshot_count=Count("crawl__snapshot_set", distinct=True))

@@ -54,6 +54,7 @@ from archivebox.config.common import (
     _plugin_enabled_config_keys,
 )
 from archivebox.base_models.models import PagedQuerySet
+from archivebox.misc.archive_ownership import same_archive_owner
 from archivebox.misc.db import run_db_optimize
 from archivebox.core.shutdown_util import foreground_shutdown_signals, raise_if_shutdown_requested
 from archivebox.plugins.discovery import current_process_attributes, get_plugin_catalog, plugin_operation, register_plugin_eventbus
@@ -117,6 +118,12 @@ def _shared_download(env: dict[str, str], path: Path) -> bool:
     try:
         from abx_plugins.plugins.base.download_cache import shared_file_metadata
     except ImportError:
+        return False
+    try:
+        users = CONSTANTS.USERS_DIR.resolve(strict=True)
+        if not same_archive_owner(users, path, path.resolve(strict=True)):
+            return False
+    except (OSError, RuntimeError, ValueError):
         return False
     return shared_file_metadata(path, env) is not None
 
@@ -2785,9 +2792,12 @@ def run_pending_crawls(
     def delete_in_background() -> None:
         from django.db import connections
 
+        from archivebox.workers.archive_jobs import run_next_archive_job
+
         try:
             with plugin_operation("Snapshot.delete_requested", operation_config, attributes=operation_attributes):
                 Snapshot.delete_requested(batch_size=100, drain=True)
+            run_next_archive_job()
         finally:
             connections.close_all()
 
@@ -2807,9 +2817,11 @@ def run_pending_crawls(
                     # At most one job can be doing filesystem I/O. A stuck mount
                     # must not block capture scheduling or runner shutdown; rows
                     # remain pending until cleanup succeeds, including on restart.
-                    if (deletion_thread is None or not deletion_thread.is_alive()) and Snapshot.objects.filter(
-                        status=Snapshot.DELETING_STATE,
-                    ).exists():
+                    from archivebox.workers.archive_jobs import pending_archive_jobs
+
+                    if (deletion_thread is None or not deletion_thread.is_alive()) and (
+                        Snapshot.objects.filter(status=Snapshot.DELETING_STATE).exists() or pending_archive_jobs().exists()
+                    ):
                         deletion_thread = threading.Thread(target=delete_in_background, name="snapshot-delete", daemon=True)
                         deletion_thread.start()
                 else:

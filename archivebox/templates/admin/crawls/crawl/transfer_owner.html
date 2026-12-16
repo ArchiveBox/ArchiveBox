@@ -1,0 +1,13 @@
+{% extends "admin/base_site.html" %}
+{% block content %}
+<p>Transfer this Crawl and its saved snapshots from <strong>{{ crawl.created_by }}</strong> to another user?</p>
+<p>The worker will move the files before it changes ownership.</p>
+<form method="post">
+  {% csrf_token %}
+  <input type="hidden" name="return_to_admin" value="1">
+  <label for="id_username">New owner's username</label>
+  <input id="id_username" name="username" required>
+  <button type="submit">Queue ownership transfer</button>
+  <a href="{% url 'admin:crawls_crawl_change' crawl.pk %}">Cancel</a>
+</form>
+{% endblock %}

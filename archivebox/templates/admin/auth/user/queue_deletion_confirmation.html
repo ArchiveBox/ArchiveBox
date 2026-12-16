@@ -1,0 +1,5 @@
+{% extends "admin/delete_confirmation.html" %}
+{% block content %}
+<p>The worker will check deletion permissions and remove this account's crawls, snapshots, and archive files.</p>
+{{ block.super }}
+{% endblock %}

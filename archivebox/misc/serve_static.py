@@ -197,6 +197,25 @@ def _use_replay_open_process(request, operation, fullpath):
     return is_fuse_path(fullpath)
 
 
+def _validate_archive_root(request, original: Path, resolved: Path) -> None:
+    if original == resolved:
+        return
+
+    from archivebox.config.constants import CONSTANTS
+    from archivebox.misc.archive_ownership import archive_path_owner
+
+    users = CONSTANTS.USERS_DIR
+    owner = archive_path_owner(users, original)
+    resolved_owner = archive_path_owner(users, resolved)
+    if owner is not None and owner != resolved_owner:
+        raise Http404("Archive output root is outside its user directory")
+    if snapshot := getattr(request, "archivebox_snapshot", None):
+        # A snapshot's root alias can only represent another layout of the same
+        # row. Same-owner snapshots can still have different permissions.
+        if resolved not in snapshot.storage_path_candidates():
+            raise Http404("Archive output root is not a layout of this snapshot")
+
+
 @contextmanager
 def _open_archive_path(
     document_root: str | Path,
@@ -238,18 +257,22 @@ def _open_archive_path(
                 pinned = Path(f"/proc/self/fd/{fd}")
                 with measure_replay_io(request, "validate_output_target"):
                     resolved = Path(os.readlink(pinned))
+                    original_root = root
                     if not rel_path:
                         root = resolved
                     elif not resolved.is_relative_to(root):
                         # Resolve a legacy root alias only when the opened inode differs
                         # from its lexical path. Ordinary roots need no separate lookup.
                         root = _resolve_existing_path(root) or root.resolve(strict=True)
+                    _validate_archive_root(request, original_root, root)
                     fullpath = _resolve_contained_path(root, fullpath, resolved=resolved)
                 with measure_replay_io(request, "output_inode_stat"):
                     info = os.fstat(fd)
             else:
                 with measure_replay_io(request, "validate_output_target"):
-                    root = root.resolve(strict=True)
+                    resolved_root = root.resolve(strict=True)
+                    _validate_archive_root(request, root, resolved_root)
+                    root = resolved_root
                     fullpath = Path(safe_join(root, rel_path))
                 try:
                     with measure_replay_io(request, "validate_output_target"):
