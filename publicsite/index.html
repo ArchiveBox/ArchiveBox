@@ -41,7 +41,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
   <link rel="stylesheet" href="./shadcn-theme.css">
-  <link rel="stylesheet" href="./styles.css?v=hero-video">
+  <link rel="stylesheet" href="./styles.css?v=hero-video-2">
   <script src="./install.js?v=quickstart-platforms-v2" defer></script>
   <script src="./platform-cta.js" defer></script>
   <script type="application/ld+json">
@@ -101,27 +101,13 @@
           <a href="https://github.com/ArchiveBox/ArchiveBox/wiki/Web-Archiving-Community">Community</a>
         </div>
       </div>
-      <div class="hero-panel" aria-label="ArchiveBox setup preview">
-        <video class="hero-video" src="./assets/archivebox.mp4" poster="./assets/archivebox.jpg" width="960" height="540" autoplay muted loop playsinline aria-label="ArchiveBox"></video>
+      <div class="hero-panel">
+        <video class="hero-video" src="./assets/archivebox.mp4?v=2" poster="./assets/archivebox.jpg" width="768" height="432" autoplay muted loop playsinline aria-label="ArchiveBox"></video>
         <a class="release-notice" href="https://docs.sweeting.me/s/archivebox-v0.9-announcement">
           <span aria-hidden="true">🎉</span>
           <strong>v0.9 is now released</strong>
           <span>What’s new <span aria-hidden="true">→</span></span>
         </a>
-        <div class="ab-terminal">
-          <div class="ab-terminal__bar">
-            <div class="ab-terminal__dots"><span class="ab-terminal__dot" aria-hidden="true">&nbsp;</span><span class="ab-terminal__dot" aria-hidden="true">&nbsp;</span><span class="ab-terminal__dot" aria-hidden="true">&nbsp;</span></div>
-          </div>
-          <div class="ab-terminal__body">
-<pre><span class="ab-dim"># Docker Compose is the recommended setup</span>
-<span class="ab-prompt">$</span> <span class="ab-cmd">mkdir -p ~/archivebox/data &amp;&amp; cd ~/archivebox</span>
-<span class="ab-prompt">$</span> <span class="ab-cmd">curl -fsSL 'https://docker-compose.archivebox.io' &gt; docker-compose.yml</span>
-<span class="ab-prompt">$</span> <span class="ab-cmd">docker compose up -d --wait</span>
-<span class="ab-out">-> initialized ./data/index.sqlite3</span>
-<span class="ab-ok">ok listening on http://127.0.0.1:5797</span>
-<span class="ab-prompt">$</span> <span class="ab-cursor" aria-hidden="true">&nbsp;</span></pre>
-          </div>
-        </div>
         <p class="device-caption">Browse and save from any device.<br>Free, self-hosted, 0 analytics.</p>
       </div>
     </section>

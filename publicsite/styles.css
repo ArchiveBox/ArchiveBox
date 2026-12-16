@@ -170,7 +170,7 @@ code {
 
 .hero {
   display: grid;
-  grid-template-columns: minmax(0, 1.08fr) minmax(340px, 0.74fr);
+  grid-template-columns: minmax(0, 0.93fr) minmax(0, 1.07fr);
   gap: 48px;
   align-items: center;
   min-height: calc(100vh - 76px);
@@ -180,6 +180,16 @@ code {
 .hero-copy {
   min-width: 0;
   max-width: 760px;
+}
+
+@media (min-width: 981px) {
+  .hero h1 {
+    font-size: min(5.25vw, 4.125rem);
+  }
+
+  .hero .hero-subline {
+    white-space: normal;
+  }
 }
 
 .release-notice {
@@ -319,8 +329,8 @@ h3 {
   color: var(--text);
 }
 
-.hero-platforms { gap: 8px; margin-bottom: 12px; }
-.hero-platforms .button { gap: 8px; padding: 0 12px; font-size: .85rem; }
+.hero-platforms { gap: 5px; margin-bottom: 12px; }
+.hero-platforms .button { gap: 5px; padding: 0 7px; font-size: .85rem; }
 .hero-platforms svg { width: 18px; height: 18px; fill: currentColor; }
 .hero-platforms .button.is-platform-match { background: #9b2854; color: #fff; border-color: #9b2854; }
 .hero-platforms .button.is-platform-match:hover { background: #782040; }
