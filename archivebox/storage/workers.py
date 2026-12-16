@@ -107,6 +107,9 @@ def read_checkpoint(path):
 def save_checkpoint(path, completed):
     from atomicwrites import atomic_write
 
+    if not completed:
+        path.unlink(missing_ok=True)
+        return
     path.parent.mkdir(parents=True, exist_ok=True)
     with atomic_write(path, overwrite=True, encoding="utf-8") as stream:
         json.dump(completed, stream, separators=(",", ":"))
@@ -130,6 +133,9 @@ def upload_capture(capture, storage, since=0, *, resume=False, candidates=None):
     if first is None:
         return
     checkpoint = checkpoint_path(storage, capture)
+    # A snapshot can contain thousands of keys with the same long prefix.
+    # Only the suffix is needed because each checkpoint covers one root.
+    prefix = root.relative_to(storage.location).as_posix() + "/"
     completed = read_checkpoint(checkpoint)
     known = None
     failure = None
@@ -138,12 +144,12 @@ def upload_capture(capture, storage, since=0, *, resume=False, candidates=None):
         pending = {}
         for name, info in batch:
             signature = fingerprint(info)
+            relative = name.removeprefix(prefix)
             if candidates is not None and isinstance(capture, Snapshot) and info.st_nlink == 1:
-                relative = (Path(storage.location) / name).relative_to(root)
-                if len(relative.parts) > 1 and relative.parts[0] != "hashes":
+                if "/" in relative and not relative.startswith("hashes/"):
                     total += info.st_size
                     last_used = max(last_used, info.st_atime, info.st_mtime, info.st_ctime)
-            if not resume or completed.get(name) != signature:
+            if not resume or completed.get(relative) != signature:
                 pending[name] = signature
         if not pending:
             continue
@@ -169,10 +175,10 @@ def upload_capture(capture, storage, since=0, *, resume=False, candidates=None):
             try:
                 job.result()
             except Exception as exc:
-                completed.pop(name, None)
+                completed.pop(name.removeprefix(prefix), None)
                 failure = failure or exc
             else:
-                completed[name] = pending[name]
+                completed[name.removeprefix(prefix)] = pending[name]
         save_checkpoint(checkpoint, completed)
     if failure:
         raise failure
@@ -275,9 +281,11 @@ def trim_snapshot(storage, pk, checkpoint, excess, cutoff):
     # Walk trusted catalog rows, never paths supplied by a cache file. Keep
     # manifests, crawl metadata, hardlinks and uncatalogued outputs local.
     outputs = File.objects.filter(snapshot=snapshot, archiveresult__snapshot=snapshot).values_list("path", "size")
+    prefix = root.relative_to(storage.location).as_posix() + "/"
     freed = 0
     for name, size in outputs:
-        if not size or name not in completed:
+        key = name.removeprefix(prefix)
+        if not size or key not in completed:
             continue
         path = Path(storage.path(name))
         if not path.is_relative_to(root) or path.resolve() != resolved_root / path.relative_to(root):
@@ -291,32 +299,37 @@ def trim_snapshot(storage, pk, checkpoint, excess, cutoff):
             continue
         if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_size != size:
             continue
-        if max(info.st_atime, info.st_mtime, info.st_ctime) > cutoff or fingerprint(info) != completed[name]:
+        if max(info.st_atime, info.st_mtime, info.st_ctime) > cutoff or fingerprint(info) != completed[key]:
             continue
         # A checkpoint is only an upload hint. Before releasing local bytes,
         # independently read the current object and verify the entire content.
         with path.open("rb") as source:
-            if fingerprint(os.fstat(source.fileno())) != completed[name]:
+            if fingerprint(os.fstat(source.fileno())) != completed[key]:
                 continue
             try:
                 compare_remote(storage.remote, name, source)
             except (FileNotFoundError, FileExistsError):
                 # Let the next pass repair an absent object or report a
                 # conflict. Neither case permits reclaiming the local copy.
-                completed.pop(name)
+                completed.pop(key)
                 save_checkpoint(checkpoint, completed)
                 raise
             if not rows.exists():
                 break
             if not outputs.filter(path=name, size=size).exists():
                 continue
-            if fingerprint(path.lstat()) != completed[name]:
+            if fingerprint(path.lstat()) != completed[key]:
                 continue
             if not remove_verified(path, info):
                 continue
+        completed.pop(key)
         freed += size
         if freed >= excess:
             break
+    # Progress only describes files still on disk. Avoid retaining a second
+    # inventory of every remote object after the working set shrinks.
+    if freed:
+        save_checkpoint(checkpoint, completed)
     return freed
 
 

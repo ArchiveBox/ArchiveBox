@@ -358,6 +358,9 @@ def test_cache_only_reclaims_verified_sealed_outputs(snapshot, settings, tmp_pat
     snapshot.save(update_fields=["config"])
     reconcile(storage, {}, max_bytes=1, min_age=0)
     assert not output.exists()
+    from archivebox.storage.workers import checkpoint_path, read_checkpoint
+
+    assert "screenshot/Preview.png" not in read_checkpoint(checkpoint_path(storage, snapshot))
     settings.ARCHIVE_S3_CACHE_MAX_BYTES = len(original) * 2
     host = get_snapshot_host(str(snapshot.id))
     url = "/SCREENSHOT/preview.png?raw=1"
