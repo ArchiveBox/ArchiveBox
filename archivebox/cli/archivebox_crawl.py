@@ -405,11 +405,11 @@ def delete_cmd(yes: bool, dry_run: bool):
     sys.exit(delete_crawls(yes=yes, dry_run=dry_run))
 
 
-@main.command("transfer-owner")
+@main.command("transfer-owner", hidden=True)
 @click.argument("crawl_id", type=click.UUID)
 @click.argument("expected_owner_id", type=click.IntRange(min=1))
 @click.argument("new_owner_id", type=click.IntRange(min=1))
-@click.option("--process-id", type=click.UUID, hidden=True)
+@click.option("--process-id", type=click.UUID, required=True, hidden=True)
 def transfer_owner_cmd(crawl_id, expected_owner_id, new_owner_id, process_id):
     """Move a completed Crawl to another collection user."""
     from django.core.exceptions import ObjectDoesNotExist, ValidationError
@@ -418,22 +418,20 @@ def transfer_owner_cmd(crawl_id, expected_owner_id, new_owner_id, process_id):
     from archivebox.workers.archive_jobs import TRANSFER_COMMAND as COMMAND, TRANSFER_WORKER_TYPE as WORKER_TYPE
     from archivebox.machine.models import Process
 
-    process = Process.objects.get(pk=process_id, worker_type=WORKER_TYPE) if process_id else None
+    process = Process.objects.get(pk=process_id, worker_type=WORKER_TYPE)
     expected = [*COMMAND, str(crawl_id), str(expected_owner_id), str(new_owner_id)]
-    if process and process.cmd not in (expected, [sys.executable, "-m", "archivebox", *expected, "--process-id", str(process.pk)]):
+    if process.cmd not in (expected, [sys.executable, "-m", "archivebox", *expected, "--process-id", str(process.pk)]):
         raise click.ClickException("The Process does not belong to this Crawl transfer.")
     code = 1
     try:
         transfer_inactive_crawl_owner(crawl_id, new_owner_id, expected_owner_id=expected_owner_id)
         code = 0
     except (ObjectDoesNotExist, ValidationError, OSError) as error:
-        if process:
-            Process.objects.filter(pk=process.pk).update(stderr=str(error))
+        Process.objects.filter(pk=process.pk).update(stderr=str(error))
         raise click.ClickException(str(error)) from error
     finally:
-        if process:
-            process.refresh_from_db()
-            process.mark_exited(exit_code=code)
+        process.refresh_from_db()
+        process.mark_exited(exit_code=code)
 
 
 if __name__ == "__main__":
