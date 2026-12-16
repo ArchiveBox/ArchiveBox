@@ -61,7 +61,11 @@ def archive_07(tmp_path):
 def test_migration_progress_in_terminal(archive_07):
     work_dir, db_path, original_data = archive_07
     env = cli_env(disable_extractors=True, SHOW_PROGRESS="True", TERM="xterm-256color")
-    for args, label in [(["init"], "core.0027"), (["update", "--migrate-only", "--limit=2"], "2/2 snapshots")]:
+    for args, label in [
+        (["init"], "core.0027"),
+        (["update", "--migrate-only", "--limit=2"], "2/2 snapshots"),
+        (["update", "--migrate-only", "--resume=0", "--batch-size=20"], "Process.env"),
+    ]:
         master, slave = pty.openpty()
         termios.tcsetwinsize(slave, (30, 80))
         output = bytearray()
@@ -84,6 +88,15 @@ def test_migration_progress_in_terminal(archive_07):
                 # 0042 uses a plain grouped QuerySet.iterator(). It reads
                 # one group per snapshot with no progress calls of its own.
                 assert f"core.0042 core_archiveresult {len(original_data['snapshots'])} rows" in text, text
+            elif "--limit=2" in args:
+                assert "Migrating Process.env" not in text
+            else:
+                # All processes are scanned, even those with empty or already
+                # migrated environments. Their IDs need not be consecutive.
+                with sqlite3.connect(db_path) as conn:
+                    count = conn.execute("SELECT count(*) FROM machine_process").fetchone()[0]
+                assert f"Process.env {count:,}/{count:,} rows" in text, text
+                assert "Process.env migrated" not in text
         finally:
             if process is not None and process.poll() is None:
                 process.terminate()

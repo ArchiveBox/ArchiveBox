@@ -1,6 +1,7 @@
 """Generated text and image previews size the selected frame from real content."""
 
 import hashlib
+import os
 import shutil
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -82,6 +83,12 @@ def test_text_and_image_preview_heights_follow_content(snapshot, live_server, br
 
 @pytest.mark.django_db(transaction=True)
 def test_file_browser_embeds_the_same_wacz_and_source_as_direct_file_links(snapshot, live_server, browser_runtime):
+    from abx_plugins import get_plugins_dir
+    from abx_plugins.plugins.base.testing import install_required_binary_from_config
+
+    # The WACZ viewer loads ui.js and its service worker from the installed
+    # extension. A fresh browser installation alone has neither asset.
+    install_required_binary_from_config(Path(get_plugins_dir()) / "archivewebpage", "archivewebpage", env=dict(os.environ))
     port = urlsplit(live_server.url).port
     machine = Machine.current()
     machine.config = {**machine.config, "BASE_URL": f"http://archivebox.localhost:{port}"}

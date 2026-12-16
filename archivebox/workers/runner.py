@@ -309,7 +309,7 @@ class CrawlRunner:
             env_filter=filter_crawl_env,
             interrupted_hook_prompt=self._prompt_in_foreground if interactive_interrupts else None,
         )
-        PersistedProcessService(self.bus)
+        self.persisted_process_service = PersistedProcessService(self.bus)
         self.binary_process_service = ArchiveBoxBinaryService(self.bus)
         BinaryService(self.bus)
         TagService(self.bus)
@@ -1140,6 +1140,7 @@ class CrawlRunner:
         # has no capture runtime to prepare; a large persona otherwise blocks
         # the collection scheduler just to be deleted during finalization.
         if snapshot_ids:
+            self.persisted_process_service.record_crawl_config(machine, self.persona, self.crawl)
             self.base_config.update(
                 self.runtime_persona.prepare_runtime_for_crawl(
                     self.crawl,
@@ -1360,6 +1361,9 @@ class CrawlRunner:
                         use_template=persona is not None,
                     ),
                 )
+                # Chrome identifies the isolated profile by its canonical
+                # directory. TMP_DIR may be a symlink (e.g. /tmp on macOS).
+                runtime_chrome_overrides["PERSONAS_DIR"] = str(Path(runtime_chrome_overrides["PERSONAS_DIR"]).resolve())
             else:
                 crawl_downloads_dir = crawl_local_root / "chrome_downloads"
                 if create_outputs:
@@ -2787,7 +2791,8 @@ def run_pending_crawls(
     if crawl_id is not None:
         operation_attributes["crawl.id"] = str(crawl_id)
     last_recovery_at = 0.0
-    last_retention_at = 0.0
+    # Poll on startup even when the machine has been up for less than one interval.
+    last_retention_at = float("-inf")
     last_retention_repair_at = 0.0
     retention_backfill_cursors: dict = {}
     deletion_thread: threading.Thread | None = None

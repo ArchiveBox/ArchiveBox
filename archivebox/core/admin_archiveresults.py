@@ -594,6 +594,7 @@ class ArchiveResultAdmin(BaseModelAdmin):
                 "snapshot__created_at",
                 "snapshot__url",
                 "process__env",
+                "process__config_set_id",
                 "process__pwd",
                 "process__url",
             ),
