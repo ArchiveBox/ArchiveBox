@@ -175,16 +175,28 @@ def test_live_progress_reports_finished_browser_while_snapshot_processing_contin
 
 @pytest.fixture
 def painted_http_server():
-    """Serve a complete static page so CDP stops emitting changed frames."""
+    """Serve a static page that can paint while an image keeps its load event pending."""
 
     request_started = Event()
+    pending_images = {f"/pending-image/{index}": Event() for index in (1, 2)}
+    release_images = Event()
 
     class PaintedBlockingHandler(BaseHTTPRequestHandler):
         def do_GET(self):
+            if self.path in pending_images:
+                pending_images[self.path].set()
+                release_images.wait()
+                self.send_response(204)
+                self.end_headers()
+                return
+
             body = b"""<!doctype html>
                 <html><head><title>Still frame</title></head>
                 <body style="background:#246;color:white"><h1>Visible page</h1></body></html>
             """
+            if self.path in ("/?capture=1", "/?capture=2"):
+                index = self.path[-1]
+                body = body.replace(b"</body>", f'<img src="/pending-image/{index}" alt=""></body>'.encode())
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.send_header("Content-Length", str(len(body)))
@@ -202,7 +214,10 @@ def painted_http_server():
     yield SimpleNamespace(
         url=f"http://127.0.0.1:{server.server_port}/",
         request_started=request_started,
+        pending_images=tuple(pending_images.values()),
+        release_images=release_images,
     )
+    release_images.set()
     server.shutdown()
     server.server_close()
     thread.join()
@@ -1112,7 +1127,7 @@ class TestLiveProgressView:
             "CRAWL_MAX_CONCURRENT_SNAPSHOTS": 2,
             "CHROME_TIMEOUT": 90,
             "CHROME_PAGELOAD_TIMEOUT": 90,
-            "CHROME_DELAY_AFTER_LOAD": 30,
+            "CHROME_WAIT_FOR": "load",
             "CHROME_SCREENCAST_KEEP": 0,
             "TIMEOUT": 90,
         }
@@ -1126,8 +1141,9 @@ class TestLiveProgressView:
             )
             for index in range(3)
         ]
-        # Three real captures allow the runner's initial solo warmup; if an
-        # earlier capture already taught its cost, the first pair can overlap.
+        # The first capture must finish even if the runner starts out serial.
+        # The remaining two hold their load events at the HTTP server so
+        # neither can finish while CI is still starting the other.
         frames = [
             get_config(snapshot=snapshot).TMP_DIR
             / "chrome_screencast"
@@ -1148,11 +1164,15 @@ class TestLiveProgressView:
         writers = []
         try:
             deadline = time.monotonic() + 90
-            while time.monotonic() < deadline and sum(frame.is_file() for frame in frames) < 2:
+            active = list(zip(snapshots[1:], frames[1:], strict=True))
+
+            def both_captures_are_waiting():
+                return all(event.is_set() for event in painted_http_server.pending_images) and all(frame.is_file() for _, frame in active)
+
+            while time.monotonic() < deadline and not both_captures_are_waiting():
                 assert not errors, errors
                 time.sleep(0.1)
-            active = [(snapshot, frame) for snapshot, frame in zip(snapshots, frames) if frame.is_file()]
-            assert len(active) == 2
+            assert both_captures_are_waiting()
             # Each producer atomically replaces latest.jpg. Pause both real
             # writers so the response and the later path read observe the same
             # frame, rather than two valid frames from one live capture.
@@ -1198,6 +1218,7 @@ class TestLiveProgressView:
                     except psutil.NoSuchProcess:
                         pass
             finally:
+                painted_http_server.release_images.set()
                 runner.join(timeout=120)
         assert not runner.is_alive()
         assert not errors, errors
