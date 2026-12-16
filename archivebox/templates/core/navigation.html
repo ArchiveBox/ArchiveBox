@@ -1,6 +1,9 @@
 {% load i18n static core_tags %}
 <nav id="user-tools" aria-label="Main navigation">
-    <a href="{% url 'add' %}" class="navbar-item navbar-add-link" aria-label="Add"><span aria-hidden="true">＋</span><span class="navbar-add-label">Add</span></a>
+    <a href="{% url 'add' %}" class="navbar-item navbar-add-link" aria-label="Add">
+        <svg aria-hidden="true" width="20" height="20" viewBox="0 0 20 20" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M10 3v14M3 10h14"/></svg>
+        <span class="navbar-add-label">Add</span>
+    </a>
     <a href="{% url 'Home' %}" class="navbar-item navbar-snapshots">Library</a>
     {% if user.is_authenticated %}
         <span class="navbar-separator" aria-hidden="true">|</span>

@@ -513,7 +513,7 @@ class TagAdmin(BaseModelAdmin):
         if count is None:
             count = tag.snapshot_set.count()
         return format_html(
-            '<a href="/admin/core/snapshot/?tags__id__exact={}">{} total</a>',
+            '<a href="/admin/core/snapshot/?tags__id__exact={}">{}</a>',
             tag.id,
             count,
         )

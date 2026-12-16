@@ -124,6 +124,16 @@ def test_tag_list_inline_create_and_native_actions_in_browser(live_server, admin
         left, right = field.bounding_box(), search.bounding_box()
         assert left["x"] + left["width"] < right["x"]
         assert abs(left["y"] + left["height"] / 2 - right["y"] - right["height"] / 2) <= 3
+        page.set_viewport_size({"width": 390, "height": 844})
+        # With no selection the counts used to reserve the right end of both rows.
+        for selector in (".search-input-wrap", ".results"):
+            assert page.locator(selector).bounding_box()["x"] == 0
+        filters = page.locator("#changelist-toolbar-filter-toggle").bounding_box()
+        assert filters["x"] + filters["width"] == 390
+        assert page.locator(".results").bounding_box()["width"] == 390
+        expect(page.locator("td.field-num_snapshots a").first).to_have_text("0")
+        expect(page.locator(".tag-list-create .tag-editor-container")).to_have_css("border-width", "0px")
+        page.set_viewport_size({"width": 1366, "height": 900})
         page.locator("#result_list tbody input.action-select").first.check()
         groups = page.locator(".tag-list-action-group")
         expect(groups).to_have_count(2)

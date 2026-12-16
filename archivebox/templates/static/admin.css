@@ -657,6 +657,16 @@ body.change-list:not(.model-snapshot) #changelist #changelist-form > .results {
 }
 @media (max-width: 430px) {
     #user-tools .navbar-add-label { display: none; }
+    #user-tools .navbar-add-link {
+        flex: 0 0 40px;
+        padding: 0;
+        border: 0;
+        border-radius: 50%;
+        background: #fff;
+        --header-link-color: var(--archivebox-accent, #a51c50);
+    }
+    #user-tools .navbar-add-link:is(:hover, :active) { background: #ffe5ef; }
+    #user-tools .navbar-add-link:focus-visible { outline-color: #fff; }
 }
 @media (max-width: 380px) {
     #user-tools:has(.library-tools) .navbar-admin { display: none; }
@@ -4626,7 +4636,27 @@ body.model-tag.change-list #content #changelist #toolbar .changelist-toolbar-row
     min-width: 0;
     box-sizing: border-box;
 }
-.model-tag.change-list .tag-list-create .tag-inline-input { min-height: 34px; }
+/* Only the input needs a border. The generic editor also wraps tag pills,
+   which the standalone creator never displays. */
+.model-tag.change-list .tag-list-create .tag-editor-container {
+    display: block;
+    min-height: 0;
+    padding: 0;
+    border: 0;
+    box-shadow: none;
+}
+.model-tag.change-list #content .tag-list-create .tag-inline-input {
+    display: block;
+    margin: 0;
+    min-height: 40px;
+    padding: 0 10px;
+    border: 1px solid #cbd5e1;
+    border-radius: 8px;
+}
+.model-tag.change-list #content .tag-list-create .tag-inline-input:focus { border-color: var(--archivebox-accent, #a51c50); }
+.model-tag.change-list #changelist { border-radius: 0; }
+.model-tag.change-list #result_list .field-name { min-width: 16ch; overflow-wrap: anywhere; }
+.model-tag.change-list #result_list .tag-inline-cell:has(.tag-inline-input[hidden]) { flex-wrap: nowrap; }
 .model-tag.change-list .tag-list-create-status:empty { display: none; }
 .model-tag.change-list .tag-list-create-status { color: var(--error-fg, #b42318); margin: 4px 0 0; }
 #content #changelist #changelist-form .actions .tag-list-action-group {
@@ -4648,10 +4678,36 @@ body.model-tag.change-list #content #changelist #toolbar .changelist-toolbar-row
     font: inherit;
 }
 @media (max-width: 767px) {
-    body.model-tag.change-list #content #changelist #toolbar .changelist-toolbar-row:has(.tag-list-create) {
-        grid-template-columns: minmax(0, 1fr) auto;
+    body.model-tag.change-list #content { padding-inline: 0; }
+    body.model-tag.change-list #result_list :is(th.action-checkbox-column, td.action-checkbox) {
+        min-width: 34px;
+        width: 34px;
+        padding-inline: 8px !important;
     }
-    .model-tag.change-list .tag-list-create { grid-column: 1 / -1; }
-    .model-tag.change-list .tag-list-create .tag-inline-input { min-height: 44px; }
+    .model-tag.change-list #result_list .tag-inline-cell { gap: 2px; }
+    .model-tag.change-list #result_list thead th {
+        padding: 6px 3px;
+        font-size: 12px;
+        letter-spacing: normal;
+        text-transform: none;
+        white-space: normal;
+    }
+    .model-tag.change-list #result_list thead th .text :is(span, a) { padding: 0; white-space: normal; }
+    .model-tag.change-list #result_list :is(.field-created_at, .field-created_by) { white-space: normal; font-size: 12px; }
+    .model-tag.change-list #result_list .field-created_at { min-width: 10.5ch; }
+    .model-tag.change-list #result_list :is(.field-num_snapshots, .column-num_snapshots .text) { text-align: center; }
+    /* Keep counts next to Add tag only. Selected rows already have a
+       separate action bar, and empty lists have no counts. */
+    body.model-tag.change-list #changelist .changelist-form-container > div:has(.tag-list-create):has(.actions-top .action-buttons[hidden]) {
+        grid-template-areas: "create counts" "search filters" "results results" "footer footer" !important;
+        & :is(#toolbar, .changelist-toolbar-row) { display: contents !important; }
+    }
+    .model-tag.change-list #changelist #toolbar .tag-list-create { grid-area: create; }
+    .model-tag.change-list #changelist #toolbar #changelist-search { grid-area: search; }
+    .model-tag.change-list #changelist #toolbar #changelist-toolbar-filter-toggle { grid-area: filters; width: 100%; }
+    body.model-tag.change-list #content #changelist #toolbar .changelist-toolbar-row:has(.tag-list-create) {
+        grid-template: "create create" "search filters" / minmax(0, 1fr) auto;
+    }
+    .model-tag.change-list #content .tag-list-create .tag-inline-input { min-height: 44px; }
     #content #changelist #changelist-form .actions .tag-list-action-group { flex-basis: 100%; }
 }
