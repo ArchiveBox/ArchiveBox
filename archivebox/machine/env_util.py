@@ -52,6 +52,7 @@ def env_to_shell_exports(env: dict[str, Any] | None) -> str:
 def migrate_process_env(*, batch_size=500, wait_for_turn=None) -> int:
     """Move saved environments to ConfigSet without consulting today's config."""
     import time
+    from contextlib import suppress
     from functools import lru_cache
 
     from django.db import connection, transaction
@@ -59,11 +60,22 @@ def migrate_process_env(*, batch_size=500, wait_for_turn=None) -> int:
 
     from archivebox.config.common import is_sensitive_config_key
     from archivebox.machine.models import ConfigSet, Process, PROCESS_ENV_KEYS
-    from archivebox.misc.db import sqlite_immediate_transaction_mode
+    from archivebox.misc.db import approximate_row_counts, sqlite_immediate_transaction_mode
+    from archivebox.misc.progress import current_progress
 
     # SQLite stores Process in rowid order. Walking the UUID index instead
     # requires a second lookup for every row, even on a repeat migration.
     sqlite = connection.vendor == "sqlite"
+    progress = current_progress.get()
+    if progress:
+        # Every row is scanned, including empty environments and resumed rows.
+        # SQLite counts the narrow covering index. Avoid a full PostgreSQL scan.
+        if sqlite:
+            with suppress(Exception):
+                progress.total = Process.objects.count()
+        else:
+            progress.total = approximate_row_counts(connection).get("machine_process")
+            progress.estimated = True
     key = "rowid" if sqlite else "id"
     table = "machine_process NOT INDEXED" if sqlite else "machine_process"
     # Four bind parameters per row. Respect the backend's statement limit.
@@ -79,6 +91,10 @@ def migrate_process_env(*, batch_size=500, wait_for_turn=None) -> int:
     last = None
     report_at = time.monotonic()
     while True:
+        # Advance only after committing or skipping the previous page. Never
+        # expose the page or its environment values to the display thread.
+        if progress:
+            progress.done = scanned
         with connection.cursor() as cursor:
             where = f"WHERE {key} > %s" if last is not None else ""
             cursor.execute(
@@ -88,12 +104,16 @@ def migrate_process_env(*, batch_size=500, wait_for_turn=None) -> int:
             )
             page = cursor.fetchall()
         if not page:
+            if progress:
+                progress.total = scanned
+                progress.estimated = False
             return count
         last = page[-1][0]
         if time.monotonic() >= report_at:
             if wait_for_turn:
                 wait_for_turn()
-            print(f"[*] Process.env migrated {count:,} of {scanned:,} scanned", flush=True)
+            if not progress:
+                print(f"[*] Process.env migrated {count:,} of {scanned:,} scanned", flush=True)
             report_at = time.monotonic() + 5
         scanned += len(page)
 
