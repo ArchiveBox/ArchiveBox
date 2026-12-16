@@ -1,5 +1,7 @@
 <script id="archivebox-preview-height">
 (() => {
+    // The containing directory already shows the filename in its toolbar.
+    if (window.name === 'file-preview') document.querySelector('.archivebox-text-preview-header')?.remove();
     if (parent === window || window.name !== 'preview') return;
     let previousHeight = 0;
     const reportHeight = () => {

@@ -275,6 +275,7 @@
         width: 100%;
         font: 12px/1.6 ui-monospace, monospace;
       }
+      #content:has(iframe) { padding: 0; }
       #content iframe {
         width: 100%;
         height: 100%;
@@ -633,8 +634,8 @@
           for (const file of files) {
             file.row ??= createRow(file);
             const entry = file.row.querySelector(".entry");
-            // Preserve native links for plugin viewers, documents and modified clicks.
-            if (!entry.href || file.open) entry.onclick = event => {
+            // Keep native navigation for directories and modified clicks.
+            if (!entry.href || file.preview) entry.onclick = event => {
               if (entry.href && (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey)) return;
               event.preventDefault();
               if (file.directory) browse(file.path + "/");
@@ -701,6 +702,16 @@
           byId("filename").title = file.path;
           byId("filename").textContent = file.name;
           const content = byId("content");
+          // Let staticfiles select and stream its normal viewer, including
+          // ranged formats larger than the in-memory limit for archive entries.
+          if (file.preview) {
+            const frame = el("iframe");
+            frame.name = "file-preview";
+            frame.title = file.path;
+            frame.src = file.preview;
+            content.append(frame);
+            return;
+          }
           content.append(el("span", "Loading…", "empty"));
           if (file.size > MAX_PREVIEW) {
             content.replaceChildren(
@@ -835,14 +846,7 @@
           const directory = row.classList.contains("folder");
           const url = row.querySelector("a.entry-download")?.href;
           const file = {row, name, path: name, size: Number(size), type, directory, url};
-          // On disk file:// cannot fetch sibling files. Keep the portable links.
-          if (row.hasAttribute("data-preview") && location.protocol !== "file:") {
-            file.open = async signal => {
-              const response = await fetch(url, {signal});
-              if (!response.ok) throw Error(response.statusText);
-              return response.body;
-            };
-          }
+          if (row.hasAttribute("data-preview")) file.preview = row.querySelector(".entry").href;
           return file;
         }));
         // The snapshot shell owns navigation when this browser is its preview.

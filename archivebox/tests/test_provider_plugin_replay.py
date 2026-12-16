@@ -224,7 +224,7 @@ def capture_and_replay(plugin, root, browser_runtime, *, headless=True):
                 ) as navigated:
                     preview.locator(".directory-link").filter(has_text=relative.name).click()
                 navigated.value.wait_for_load_state("load")
-                rendered = preview.locator("svg, img").first
+                rendered = preview.frame_locator("#content iframe").locator(".archivebox-image-preview img")
                 expect(rendered).to_be_visible()
                 assert rendered.evaluate(
                     "el => el.tagName.toLowerCase() === 'svg' ? el.getBoundingClientRect().width > 0 : el.complete && el.naturalWidth > 0",
@@ -234,10 +234,16 @@ def capture_and_replay(plugin, root, browser_runtime, *, headless=True):
                 expect(preview.locator("pre").filter(has_text=(output / selected["path"]).read_text().strip()[:60])).to_be_visible()
                 if selected["format"] == "md":
                     preview.locator(".directory-link").filter(has_text=relative.name).click()
-                    expect(preview.locator("body")).to_contain_text(manifest["title"])
+                    expect(preview.frame_locator("#content iframe").locator("body")).to_contain_text(manifest["title"])
             elif selected["format"] == "html":
                 preview.locator(".directory-link").filter(has_text=relative.name).click()
-                document = preview.frame_locator("#document")
+                source = preview.frame_locator("#content iframe").locator("pre.archivebox-text-preview")
+                expect(source).to_be_visible()
+                assert source.text_content() == (output / selected["path"]).read_text()
+                # The file viewer shows source. The document card renders the
+                # actual saved page, including its tables and page title.
+                card.locator('a[target="preview"]').first.click()
+                document = preview.frame_locator("#preview")
                 expect(document.get_by_role("table")).to_have_count(4)
                 expect(document.locator("body")).to_contain_text(manifest["title"])
             elif selected["format"] == "zip":

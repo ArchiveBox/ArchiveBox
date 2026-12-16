@@ -19,12 +19,13 @@
     const text = pre.textContent;
     const sample = text.slice(0, pre.classList.contains("entry-preview") ? 256 : 65536);
     const tokens = new RegExp([
-      /(?<comment>#[^\r\n]*|\/\/[^\r\n]*)/.source,
+      // Unquoted URLs and fragments are common in minified HTML.
+      /(?<comment>(?<!\S)(?:#|\/\/)[^\r\n]*)/.source,
       /(?<string>"(?:\\.|[^"\\\r\n])*"|'(?:\\.|[^'\\\r\n])*')/.source,
       /(?<key>\b\w+(?=[ \t]*[:=])|\$\w+)/.source,
       /(?<value>\b(?:\d+(?:\.\d+)?|true|false|null|True|False|None|INFO|DEBUG)\b)/.source,
-      /(?<keyword>\b(?:if|then|else|elif|fi|for|in|do|done|while|return|import|from|def|class|function|const|let|var|async|await|export|echo|WARN|WARNING|ERROR|FATAL)\b)/.source,
-      /(?<symbol>[()[\]{}=:;,]+)/.source,
+      /(?<keyword><\/?[a-zA-Z][\w:-]*|\b(?:if|then|else|elif|fi|for|in|do|done|while|return|import|from|def|class|function|const|let|var|async|await|export|echo|WARN|WARNING|ERROR|FATAL)\b)/.source,
+      /(?<symbol>[>()[\]{}=:;,]+)/.source,
     ].join("|"), "g");
     const fragment = document.createDocumentFragment();
     let start = 0, count = 0;

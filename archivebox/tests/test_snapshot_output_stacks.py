@@ -616,15 +616,22 @@ def test_responses_html_thumbnail_is_passive_until_selected(snapshot, live_serve
         page = browser.new_page()
         messages = []
         page.on("console", lambda msg: messages.append(msg.text))
-        page.goto(f"http://web.archivebox.localhost:{port}{snapshot.get_absolute_url()}/index.html#responses/content.html?preview=1")
+        shell = f"http://web.archivebox.localhost:{port}{snapshot.get_absolute_url()}/index.html#responses/content.html"
+        page.goto(shell)
+        main = page.frame_locator("#main-frame")
         card = page.locator('.output-stack-html iframe[title="responses_html preview"]')
         expect(card.content_frame.locator("h1")).to_have_text("ArchiveBox consolelog preview fixture")
+        expect(main.locator("pre.archivebox-text-preview")).to_have_text(FIXTURE.read_text())
         assert "archivebox-consolelog-preview-fixture" not in messages
-        stack = page.locator(".output-stack-html")
-        if stack.get_attribute("aria-expanded") == "false":
-            stack.click()
         page.get_by_role("link", name="Preview responses_html", exact=True).click(timeout=5000)
         expect(page.locator("#main-frame").content_frame.locator("h1")).to_have_text("ArchiveBox consolelog preview fixture")
+        assert messages.count("archivebox-consolelog-preview-fixture") == 1
+        # The gallery must retain its own address after a click and reload.
+        page.locator(".output-stack-embedded_media").click()
+        expect(page).to_have_url(shell + "?preview=1")
+        expect(main.locator("#gallery")).to_be_attached()
+        page.reload()
+        expect(main.locator("#gallery")).to_be_attached()
         assert messages.count("archivebox-consolelog-preview-fixture") == 1
         browser.close()
 
