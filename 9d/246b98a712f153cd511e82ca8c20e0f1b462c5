@@ -1,0 +1,24 @@
+archivebox/templates/core/public_index.html
+  s_8e36546bbe8b4a::t_856c917c160fa9 689,904
+archivebox/tests/test_public_search_browsing.py
+  s_8e36546bbe8b4a::t_fb55f3dfa30fe3 67,73
+archivebox/core/views.py
+  s_8e36546bbe8b4a::t_856c917c160fa9 1894-1896
+  s_8e36546bbe8b4a::t_0e9eb4ad6e4303 1882-1883,1897-1900,1998-2000
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "9d246b98a712f153cd511e82ca8c20e0f1b462c5",
+  "prompts": {},
+  "sessions": {
+    "s_8e36546bbe8b4a": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a272eb-850c-7f13-a6c4-6ee8531c7ac4",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
