@@ -1,0 +1,19 @@
+Upgrading.md
+  s_53684f69a960d9::t_114814a94f4a55 62-65
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "ec35d04e390bc21350011e237684cb2a823339c3",
+  "prompts": {},
+  "sessions": {
+    "s_53684f69a960d9": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27dd2-43bc-7d20-8231-11ffe9ce2234",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
