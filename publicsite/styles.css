@@ -463,37 +463,14 @@ h3 {
   }
 }
 
-.product-shot {
+.hero-video {
+  display: block;
+  min-width: 0;
   width: 100%;
   height: auto;
   border: 1px solid var(--line);
   border-radius: var(--radius);
   box-shadow: var(--shadow);
-}
-
-.device-showcase {
-  position: relative;
-  padding: 24px 58px 42px 0;
-}
-
-.device-desktop {
-  display: block;
-  transform: rotate(-2deg);
-}
-
-.device-phone {
-  position: absolute;
-  right: 16px;
-  bottom: 0;
-  width: 31%;
-  max-width: 170px;
-  transform: rotate(5deg);
-  filter: drop-shadow(0 12px 16px #21192126);
-}
-
-.device-phone img {
-  width: 100%;
-  height: auto;
 }
 
 .device-caption {
@@ -1616,6 +1593,17 @@ h3 {
 
   .hero {
     min-height: auto;
+    gap: 18px;
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  /* Keep the same video above the fold when the two columns stack. */
+  .hero-panel {
+    display: contents;
+  }
+
+  .hero-video {
+    grid-row: 1;
   }
 
   .install-copy {
