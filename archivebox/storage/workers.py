@@ -67,7 +67,7 @@ def compare_remote(remote, name, source):
         raise FileExistsError(name)
 
 
-def upload_file(storage, name, expected):
+def upload_file(storage, name, expected, existing):
     from django.core.files import File
 
     remote = storage.remote
@@ -76,14 +76,19 @@ def upload_file(storage, name, expected):
     with path.open("rb") as source:
         if fingerprint(os.fstat(source.fileno())) != expected:
             raise OSError(f"Changed before upload: {name}")
-        if remote.exists(name):
-            # An untracked key could belong to a different capture. Never
-            # overwrite it or claim it as ours without matching the bytes.
+        exists = name in existing if existing is not None else remote.exists(name)
+        if exists:
             compare_remote(remote, name, source)
-        elif remote.save(name, File(source, name=name)) != name:
-            # A successful save acknowledges the upload. Only a renamed key
-            # would leave the catalog pointing at the wrong object.
-            raise OSError(f"Storage changed the archive key: {name}")
+        else:
+            try:
+                saved = remote.save(name, File(source, name=name))
+            except FileExistsError:
+                # Conditional writes can fail after the SDK consumed the body.
+                source.seek(0)
+                compare_remote(remote, name, source)
+            else:
+                if saved != name:
+                    raise OSError(f"Storage changed the archive key: {name}")
     if fingerprint(path.lstat()) != expected:
         raise OSError(f"Changed during upload: {name}")
 
@@ -142,6 +147,7 @@ def upload_capture(capture, storage, since=0, *, candidates=None):
     prefix = root.relative_to(storage.location).as_posix() + "/"
     completed = read_checkpoint(checkpoint)
     known = None
+    existing = None
     failure = None
     total = last_used = 0
     for batch in batched(chain((first,), paths), 64):
@@ -171,7 +177,11 @@ def upload_capture(capture, storage, since=0, *, candidates=None):
                     if name not in known
                 ],
             )
-        jobs = {_uploads.submit(upload_file, storage, name, signature): name for name, signature in pending.items()}
+        # Pay for a listing only when this capture has pending uploads.
+        # Reuse even an empty result across all batches and upload threads.
+        if existing is None and hasattr(storage.remote, "existing_outputs"):
+            existing = storage.remote.existing_outputs(prefix)
+        jobs = {_uploads.submit(upload_file, storage, name, signature, existing): name for name, signature in pending.items()}
         # Drain the batch even on a conflict. Otherwise retries redo successful
         # siblings and a failed task can race the next pass for the same key.
         for job in as_completed(jobs):

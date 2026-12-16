@@ -40,6 +40,42 @@ def linked_snapshot(root, target):
 class ArchiveS3Storage(S3Storage):
     bucket_name: str
 
+    def _create_session(self):
+        session = super()._create_session()
+        # The managed transfer API rejects IfNoneMatch in ExtraArgs. Apply
+        # the condition before signing, only to operations publishing a key.
+        for operation in ("PutObject", "CompleteMultipartUpload"):
+            session.events.register(f"before-parameter-build.s3.{operation}", self._create_only)
+        return session
+
+    @staticmethod
+    def _create_only(params, **kwargs):
+        params["IfNoneMatch"] = "*"
+
+    def _save(self, name, content):
+        try:
+            return super()._save(name, content)
+        except ClientError as exc:
+            # Another writer may have won since the prefix listing. Let the
+            # worker compare that object, never retry an unconditional write.
+            if exc.response["ResponseMetadata"]["HTTPStatusCode"] == 412:
+                raise FileExistsError(name) from exc
+            raise
+
+    def existing_outputs(self, prefix):
+        # Some S3-compatible stores ignore conditional writes. A listing also
+        # protects rclone aliases, which occupy a different key than the PUT.
+        remote_prefix = self._normalize_name(prefix)
+        pages = self.bucket.meta.client.get_paginator("list_objects_v2").paginate(Bucket=self.bucket_name, Prefix=remote_prefix)
+        names = set()
+        for page in pages:
+            for obj in page.get("Contents", ()):
+                name = prefix + obj["Key"].removeprefix(remote_prefix)
+                names.add(name)
+                if name.endswith(".rclonelink"):
+                    names.add(name.removesuffix(".rclonelink"))
+        return names
+
     @property
     def bucket(self):
         # Django-storages caches one Bucket across threads, but boto3 resources

@@ -417,3 +417,33 @@ def test_replay_reuses_catalog_for_fallbacks_and_directory(snapshot, settings, t
         entries = {path.name: info.st_size for path, info in directory_entries(request, snapshot, root / "wget", [])}
     assert entries == {"Café.html": 11, "CAFÉ.html": 23}
     assert not (tmp_path / "bucket").exists()
+
+
+def test_s3_signs_create_only_on_object_publication(snapshot):
+    from secrets import token_hex
+    from urllib.parse import parse_qs, urlsplit
+
+    from botocore.config import Config
+    from archivebox.storage.s3 import ArchiveS3Storage
+
+    # Exercise the real SDK signing pipeline offline. Only the final multipart
+    # request publishes an object, so individual parts must remain retryable.
+    storage = ArchiveS3Storage(
+        bucket_name="archivebox",
+        region_name="us-east-1",
+        access_key=token_hex(12),
+        secret_key=token_hex(24),
+        client_config=Config(signature_version="s3v4"),
+    )
+    client = storage.bucket.meta.client
+    key = (snapshot.output_dir / "wget/index.html").relative_to(CONSTANTS.ARCHIVE_DIR).as_posix()
+    params = {"Bucket": storage.bucket_name, "Key": key}
+
+    def signed_headers(operation, **extra):
+        url = client.generate_presigned_url(operation, Params={**params, **extra})
+        return parse_qs(urlsplit(url).query)["X-Amz-SignedHeaders"][0].split(";")
+
+    assert "if-none-match" in signed_headers("put_object")
+    assert "if-none-match" in signed_headers("complete_multipart_upload", UploadId=token_hex())
+    assert "if-none-match" not in signed_headers("create_multipart_upload")
+    assert "if-none-match" not in signed_headers("upload_part", UploadId=token_hex(), PartNumber=1)
