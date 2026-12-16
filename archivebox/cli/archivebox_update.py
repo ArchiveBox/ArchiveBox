@@ -384,7 +384,7 @@ def update(
                 from archivebox.machine.env_util import migrate_process_env
 
                 print("[*] Migrating Process.env...")
-                with migration_progress("Process.env", unit="rows"):
+                with migration_progress("Process.env", database=True):
                     migrated = migrate_process_env(batch_size=batch_size, wait_for_turn=wait_for_turn)
                 print(f"[*] Migrated {migrated} process environments.")
             while True:
