@@ -1,0 +1,19 @@
+archivebox/importers/templates/importers/index.html
+  s_9f3f79960e7756::t_1642353629e641 10
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "f10c9083be26405563850fd729e7099fd0b78791",
+  "prompts": {},
+  "sessions": {
+    "s_9f3f79960e7756": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27dd8-7179-7d91-a4b7-d72a63724412",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
