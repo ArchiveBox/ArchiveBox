@@ -1,0 +1,14 @@
+archivebox/tests/test_ui_live_progress.py
+  h_923c208e183a7b 178,181-182,186-192,197-199,217-218,220,1130,1144-1146,1167-1172,1175,1221
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "c540349d038bc7de32a413656c139a935717781f",
+  "prompts": {},
+  "humans": {
+    "h_923c208e183a7b": {
+      "author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
