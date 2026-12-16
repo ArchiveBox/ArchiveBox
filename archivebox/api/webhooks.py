@@ -26,6 +26,19 @@ from archivebox.api.webhook_events import (
 logger = logging.getLogger(__name__)
 
 
+def serialize_webhook(instance):
+    from signal_webhooks.serializers import webhook_serializer
+
+    custom = getattr(instance, "webhook_data", None)
+    if callable(custom):
+        return custom()
+
+    # Django stores the current fields on the serializer while reading related
+    # rows. Concurrent hooks can clear or overwrite one another's payload if
+    # they share signal_webhooks' module-level serializer.
+    return type(webhook_serializer)().serialize([instance])
+
+
 def load_deferred_fields_for_delete_webhook(sender, instance, using, **kwargs) -> None:
     """Materialize deferred fields while DELETE webhook rows still exist.
 

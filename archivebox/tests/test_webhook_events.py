@@ -302,3 +302,33 @@ def test_process_heartbeat_does_not_read_or_emit_unsaved_status(tmp_path):
     payload = json.loads(records(hook).get().stdout)
     assert payload["id"] == str(process.pk)
     assert payload["status"] == "running" and payload["event"] == "STARTED"
+
+
+def test_concurrent_webhooks_keep_each_groups_permissions():
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    from django.contrib.auth.models import Group, Permission
+    from django.db import connections
+    from signal_webhooks.settings import webhook_settings
+
+    # Reading a many-to-many field can yield to a second webhook before
+    # Django has finished building the first object's fields.
+    groups = [Group.objects.create(name=name) for name in ("Readers", "Editors")]
+    permissions = list(Permission.objects.order_by("pk")[:2])
+    for group, permission in zip(groups, permissions, strict=True):
+        group.permissions.add(permission)
+    start = Barrier(len(groups))
+
+    def serialize(group):
+        try:
+            start.wait(timeout=10)
+            return webhook_settings.SERIALIZER(group)
+        finally:
+            connections.close_all()
+
+    with ThreadPoolExecutor(max_workers=len(groups)) as workers:
+        for group, permission, payload in zip(groups, permissions, workers.map(serialize, groups), strict=True):
+            assert payload["pk"] == group.pk
+            assert payload["fields"]["name"] == group.name
+            assert payload["fields"]["permissions"] == [permission.pk]
