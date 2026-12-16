@@ -124,8 +124,7 @@ def reindex_snapshots(
             if wait_for_turn:
                 wait_for_turn()
             backend = plugin_name.removeprefix("search_backend_")
-            with migration_progress(f"Finding missing {backend} indexes"):
-                batch = list(islice(remaining, batch_size))
+            batch = list(track(islice(remaining, batch_size), f"Queueing {backend}"))
             if not batch:
                 break
             snapshot_ids = {snapshot.id for snapshot in batch}
@@ -634,8 +633,8 @@ def drain_old_archive_dirs(resume_from: str | None = None, batch_size: int = 500
 
     # Compatibility timestamp projections are harmful in portable exports and
     # duplicate the obsolete 0.7.x-looking namespace without containing data.
-    all_entries = list(os.scandir(archive_dir))
-    for entry in all_entries:
+    all_entries = list(track(os.scandir(archive_dir), "Scanning archive", unit="entries"))
+    for entry in track(all_entries, "Checking", len(all_entries), "entries"):
         entry_path = Path(entry.path)
         if entry.is_symlink() and Snapshot.is_legacy_archive_dir(entry_path):
             try:

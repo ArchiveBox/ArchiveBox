@@ -3,6 +3,8 @@ import django.db.models.functions.comparison
 from django.db import migrations, models
 from django.db.models import Q
 
+from archivebox.misc.progress import migration_rows
+
 
 VALID_PERMISSIONS = {"public", "unlisted", "private"}
 BATCH_SIZE = 1000
@@ -26,7 +28,7 @@ def hydrate_snapshot_permissions(apps, schema_editor):
         .only("id", "config", "crawl__permissions")
         .iterator(chunk_size=BATCH_SIZE)
     )
-    for snapshot in snapshots:
+    for snapshot in migration_rows(snapshots, None, "snapshots"):
         config = dict(snapshot.config or {})
         config["PERMISSIONS"] = normalize_permissions(snapshot.crawl.permissions)
         snapshot.config = config

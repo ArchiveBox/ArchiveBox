@@ -5,6 +5,8 @@ import uuid
 from django.db import migrations
 from django.db.models import Q
 
+from archivebox.misc.progress import migration_rows
+
 
 VALID_PERMISSIONS = {"public", "unlisted", "private"}
 BATCH_SIZE = 1000
@@ -112,7 +114,8 @@ def hydrate_crawl_permissions(apps, schema_editor):
     batch = []
     missing_permissions = Q(permissions__isnull=True) | (Q(permissions__isnull=False) & ~Q(permissions__in=VALID_PERMISSIONS))
 
-    for crawl in Crawl.objects.filter(missing_permissions).select_related("persona").iterator(chunk_size=BATCH_SIZE):
+    rows = Crawl.objects.filter(missing_permissions).select_related("persona").iterator(chunk_size=BATCH_SIZE)
+    for crawl in migration_rows(rows, None, "crawls"):
         config = dict(crawl.config or {})
         resolved = dict(base_config)
         if crawl.persona_id:

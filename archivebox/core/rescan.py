@@ -274,7 +274,10 @@ def reconcile_known_snapshots(snapshots, wait_for_turn=None, *, repair_unattribu
 def rescan_snapshots(wait_for_turn=None, reverse=False, scan_legacy=None):
     stats = dict.fromkeys(("Imported", "Repaired", "Unchanged", "Skipped", "Errors"), 0)
     print("[*] Rescanning snapshot directories (O(N), orphans first; completed records are reused)...")
-    known = {str(pk) for pk in Snapshot.objects.values_list("pk", flat=True)}
+    # The set already retains all IDs. Stream them without also filling the
+    # QuerySet result cache before displaying the first count.
+    ids = Snapshot.objects.values_list("pk", flat=True).iterator(chunk_size=2000)
+    known = {str(pk) for pk in track(ids, "Reading")}
     # Two streaming passes avoid enumerating the entire archive before the
     # first import. Rows imported before interruption move to the second pass
     # next time; only one day's directory names are held in memory at a time.

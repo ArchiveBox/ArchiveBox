@@ -22,6 +22,7 @@ class MigrationProgress:
     def __init__(self, label: str, total: int | None = None, unit: str = ""):
         self.label = label
         self.total = total
+        self.estimated = False
         self.unit = unit
         self.done = 0
         self.started = monotonic()
@@ -70,11 +71,13 @@ class MigrationProgress:
             label, done, total, unit, started = self.sample()
             elapsed = monotonic() - started
             if (total or done) == 1:
-                unit = unit.removesuffix("s").replace("rows verified", "row verified")
-            if total:
-                label = f"{label} {done:,}/{total:,} {unit}"
+                unit = {"entries": "entry", "processes": "process", "rows verified": "row verified"}.get(unit, unit.removesuffix("s"))
+            # An optimizer estimate may be stale. Keep counting past it
+            # without claiming completion or showing a negative ETA.
+            if total and not (self.estimated and done >= total):
+                label = f"{label} {done:,}/{'~' if self.estimated else ''}{total:,} {unit}"
                 percent = min(100, 100 * done / total)
-                text = f"{int(percent):3}%"
+                text = f"~{int(percent):2}%" if self.estimated else f"{int(percent):3}%"
                 if 250 <= done < total:
                     remaining = elapsed * (total - done) / done
                     eta = str(timedelta(seconds=max(1, round(remaining)))).removeprefix("0:")
@@ -84,7 +87,7 @@ class MigrationProgress:
                     label += f" {done:,} {unit}"
                 # A single statement can run indefinitely. Never claim it
                 # finished (or impose a deadline) based on time alone.
-                if done >= 250 and unit in {"rows", "snapshots", "folders", "rows verified"} and elapsed > 0:
+                if done >= 250 and unit and unit != "VM steps" and elapsed > 0:
                     label += f"  {done / elapsed:,.0f}/s"
                 percent = 100 * elapsed / (elapsed + 10)
                 text = f"~{int(percent):2}%"
@@ -102,15 +105,20 @@ class DatabaseProgress(MigrationProgress):
     postgres_sample = None
 
     def sql(self, execute, sql, params, many, context):
-        # Row loops have their own, more accurate numerator and denominator.
-        if self.unit:
+        # A grouped query can spend minutes finding the first row. Keep its
+        # database signal until the Python loop has a count of its own.
+        if self.unit and self.done:
             return execute(sql, params, many, context)
         self.steps = 0
         self.statement = sql, monotonic()
         try:
             result = execute(sql, params, many, context)
             with suppress(Exception):
-                if sql[:12].lstrip().upper().startswith(("INSERT", "UPDATE", "DELETE")) and "django_migrations" not in sql[:60]:
+                if (
+                    not self.unit
+                    and sql[:12].lstrip().upper().startswith(("INSERT", "UPDATE", "DELETE"))
+                    and "django_migrations" not in sql[:60]
+                ):
                     self.done += max(0, context["cursor"].rowcount)
             return result
         finally:
@@ -123,10 +131,10 @@ class DatabaseProgress(MigrationProgress):
         return 0
 
     def sample(self):
-        if self.unit:
-            return super().sample()
         statement = self.statement
         if statement is None or monotonic() - statement[1] < 0.1:
+            if self.unit:
+                return super().sample()
             return self.label, self.done, None, "rows" if self.done else "", self.started
         sql, started = statement
         # Only display identifiers, never user values or a full SQL string.
