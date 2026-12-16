@@ -397,10 +397,10 @@ def positive_terms(node, negated=False):
         yield from positive_terms(child, negated != (node.op == "not"))
 
 
-def sql_snapshot_search(scope, query, *, public=False, ranked=False):
+def sql_snapshot_search(scope, query, *, public=False, ranked=False, settled=False):
     """Return a lazy metadata queryset, or defer external work and syntax errors to the stream."""
     try:
-        return SnapshotSearch(scope, query, public=public).sql_queryset(ranked=ranked)
+        return SnapshotSearch(scope, query, public=public).sql_queryset(ranked=ranked, settled=settled)
     except (ValueError, ValidationError):
         return None
 
@@ -616,19 +616,31 @@ class SnapshotSearch:
                 return possible & complete
         return complete
 
-    def sql_queryset(self, *, ranked=False):
+    def sql_queryset(self, *, ranked=False, settled=False):
         if isinstance(self.tree, bool):
             return self.scope if self.tree else self.scope.none()
-        # An unordered metadata search can publish URL and title matches
-        # before inspecting every config value. A column sort must page the
-        # entire predicate, including negation and Boolean combinations.
-        if ranked and isinstance(self.tree, Term) and self.tree.field == "meta":
+        if len(self.sql) != len(self.terms):
             return None
-        if ranked and any(t.field in {"meta", "url"} for t in self.indexed_evidence) and isinstance(self.indexed_bounds[0], Q):
-            return None
-        if len(self.sql) == len(self.terms):
-            return self.scope.filter(self.complete_sql_predicate)
-        return None
+        standalone_meta = isinstance(self.tree, Term) and self.tree.field == "meta"
+        if ranked and (
+            standalone_meta or (any(t.field in {"meta", "url"} for t in self.indexed_evidence) and isinstance(self.indexed_bounds[0], Q))
+        ):
+            # Let the stream paint the first ranked page. Subsequent pages
+            # use the same priority predicates in SQL, never the UUIDs of
+            # every matching row. Explicit sorts need no relevance expression.
+            if not settled:
+                return None
+            priorities = [self.indexed_bounds[0]]
+            if standalone_meta:
+                priorities.append(sql_bounds(self.tree, self.sql, max_cost=(0, math.inf, math.inf))[0])
+            waves = [
+                When(q, then=Value(i)) for i, q in enumerate(priorities) if isinstance(q, Q) and q and q != self.complete_sql_predicate
+            ]
+            matches = self.scope.filter(self.complete_sql_predicate)
+            if waves:
+                return matches.alias(search_rank=Case(*waves, default=Value(len(priorities)))).order_by("search_rank", "pk")
+            return matches.order_by("pk")
+        return self.scope.filter(self.complete_sql_predicate)
 
     def disk_budget_available(self):
         return self.streaming or all(self.usage[name] < maximum for name, maximum in DISK_LIMITS.items())

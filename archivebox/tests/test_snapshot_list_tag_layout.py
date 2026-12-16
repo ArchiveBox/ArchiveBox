@@ -388,3 +388,42 @@ def test_snapshot_list_layout_is_stable_from_first_paint(browser_runtime, live_s
             asset_paths,
         )
         browser.close()
+
+
+@pytest.mark.usefixtures("configured_single_domain_admin")
+def test_nested_folder_has_no_horizontal_overflow_while_loading(browser_runtime, live_server, admin_user, crawl):
+    from archivebox.core.models import Folder, Snapshot
+
+    parent = Folder.objects.create(name="Bookmarks")
+    Folder.objects.create(name="Research", parent=parent)
+    for n in range(12):
+        Snapshot.objects.create(
+            crawl=crawl,
+            folder=parent,
+            status="sealed",
+            title="Long article title to exercise the snapshot column sizing " * 3,
+            url=f"https://news.ycombinator.com/item?id={1000 + n}",
+        )
+    with sync_playwright() as p:
+        browser = p.chromium.launch(executable_path=str(browser_runtime["chrome_binary"]), args=browser_runtime["chrome_args"])
+        page = browser.new_page(viewport={"width": 1440, "height": 1000})
+        page.goto(f"{live_server.url}/admin/login/")
+        page.locator("#id_username").fill(admin_user.username)
+        page.locator("#id_password").fill("testpassword")
+        page.locator('input[type="submit"]').click()
+        page.wait_for_url("**/admin/")
+        url = f"{live_server.url}/admin/core/snapshot/?folder={parent.pk}"
+        page.goto(url, wait_until="domcontentloaded")
+        expect(page.locator(".snapshot-library:not(.sidebar-hidden)")).to_be_visible()
+        page.locator(".folder-mobile-toggle").click()
+        expect(page.locator(".snapshot-library.sidebar-hidden")).to_be_visible()
+        page.goto(f"{live_server.url}/admin/core/snapshot/grid/?folder={parent.pk}", wait_until="domcontentloaded")
+        expect(page.locator(".snapshot-library.sidebar-hidden")).to_be_visible()
+        page.locator(".folder-sidebar-reopen").click()
+        expect(page.locator(".snapshot-library:not(.sidebar-hidden)")).to_be_visible()
+        page.goto(url, wait_until="domcontentloaded")
+        expect(page.locator(".snapshot-library:not(.sidebar-hidden)")).to_be_visible()
+        # Sample before the transient page-loading indicator disappears.
+        expect(page.locator("#progress")).to_be_attached()
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        browser.close()

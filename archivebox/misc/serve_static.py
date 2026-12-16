@@ -36,7 +36,15 @@ from archivebox.config.common import get_config
 from archivebox.core.context_processors import get_static_cache_key
 from archivebox.core.replay_timing import REPLAY_PREHEADER_CANCELLED, measure_replay_io, measure_replay_phase
 from archivebox.misc.logging_util import printable_filesize
-from archivebox.misc.replay_open import REPLAY_OPEN_FILES, ReplayOpenCancelled, is_fuse_path
+from archivebox.misc.replay_open import (
+    REPLAY_CASEFOLD_PATH,
+    REPLAY_OPEN_FILES,
+    REPLAY_SCAN_DIRECTORY,
+    ReplayOpenCancelled,
+    casefold_archive_path,
+    is_fuse_path,
+    scan_directory_entries,
+)
 from abx_plugins.plugins.base.html import Resources
 from abx_plugins.plugins.base.django import RangedFileReader, _is_asgi_request, _stream_ranged_file_async
 from archivebox.plugins.discovery import (
@@ -107,14 +115,18 @@ def _hash_for_path(document_root: Path, rel_path: str) -> str | None:
     return file_map.get(rel_path, {}).get("hash")
 
 
-def _resolve_existing_path(path: Path) -> Path | None:
+def _resolve_existing_path(path: Path, *, request=None, operation=None) -> Path | None:
     # Linux can resolve an existing path in one kernel lookup. Path.resolve()
     # instead lstats every ancestor, turning each range request into repeated
     # FUSE metadata calls. O_PATH never opens a device/FIFO for reading.
     if not hasattr(os, "O_PATH"):
         return None
     try:
-        fd = os.open(path, os.O_PATH | os.O_CLOEXEC)
+        flags = os.O_PATH | os.O_CLOEXEC
+        if _use_replay_open_process(request, operation, path):
+            fd = request.scope[REPLAY_OPEN_FILES](path, flags, operation)
+        else:
+            fd = os.open(path, flags)
     except (FileNotFoundError, NotADirectoryError):
         return None
     try:
@@ -127,14 +139,14 @@ def _resolve_existing_path(path: Path) -> Path | None:
         os.close(fd)
 
 
-def _resolve_contained_path(root: Path, path: Path, *, resolved: Path | None = None) -> Path:
+def _resolve_contained_path(root: Path, path: Path, *, resolved: Path | None = None, request=None, operation=None) -> Path:
     """Resolve links before reading outputs, including during an active capture."""
     # Capture tools can create links before post-processing cleans them up, so
     # enforce containment at read time. Callers pass a canonical root to avoid
     # resolving its ancestors again for every directory entry. Allow links
     # within that root: plugins legitimately share captured response files.
     try:
-        resolved = resolved if resolved is not None else _resolve_existing_path(path)
+        resolved = resolved if resolved is not None else _resolve_existing_path(path, request=request, operation=operation)
         if resolved is None:
             try:
                 parts = path.relative_to(root).parts
@@ -177,35 +189,6 @@ def _resolve_contained_path(root: Path, path: Path, *, resolved: Path | None = N
     return resolved
 
 
-def _casefold_archive_path(root: Path, rel_path: str) -> tuple[Path, str]:
-    """Find differently-cased names only after the direct open failed."""
-    relative = Path(rel_path)
-    if not relative.parts:
-        raise FileNotFoundError(root)
-    parent = root / relative.parent
-    try:
-        entries = os.scandir(parent)
-    except (FileNotFoundError, NotADirectoryError):
-        if relative.parent == Path("."):
-            raise
-        parent, _relative_parent = _casefold_archive_path(root, relative.parent.as_posix())
-        entries = os.scandir(parent)
-    # Usually only the leaf is missing. Open its parent directly instead of
-    # listing every ancestor (a snapshot can contain thousands of directories).
-    name = None
-    with entries:
-        for entry in entries:
-            if entry.name == relative.name:
-                name = entry.name
-                break
-            if name is None and entry.name.casefold() == relative.name.casefold():
-                name = entry.name
-    if name is None:
-        raise FileNotFoundError(parent / relative.name)
-    path = parent / name
-    return path, path.relative_to(root).as_posix()
-
-
 def _use_replay_open_process(request, operation, fullpath):
     if operation is None or not getattr(request, "archivebox_replay_preheader_deadline", False):
         return False
@@ -233,22 +216,24 @@ def _open_archive_path(
         with measure_replay_phase(request if measure_output_lookup else None, "output_lookup"):
             if hasattr(os, "O_PATH"):
                 flags = os.O_PATH | os.O_CLOEXEC
-                try:
-                    with measure_replay_io(request, "output_path_open") as operation:
-                        if _use_replay_open_process(request, operation, fullpath):
-                            fd = request.scope[REPLAY_OPEN_FILES](fullpath, flags, operation)
-                        else:
+                with measure_replay_io(request, "output_path_open") as operation:
+                    isolated = _use_replay_open_process(request, operation, fullpath)
+                    if isolated and not case_sensitive and rel_path:
+                        fullpath, rel_path, fd = request.scope[REPLAY_CASEFOLD_PATH](root, rel_path, flags, operation)
+                    elif isolated:
+                        fd = request.scope[REPLAY_OPEN_FILES](fullpath, flags, operation)
+                    else:
+                        try:
                             fd = os.open(fullpath, flags)
-                except (FileNotFoundError, NotADirectoryError):
-                    if case_sensitive:
-                        raise
+                        except (FileNotFoundError, NotADirectoryError):
+                            if case_sensitive:
+                                raise
+                            fd = None
+                if fd is None:
                     with measure_replay_io(request, "casefold_lookup"):
-                        fullpath, rel_path = _casefold_archive_path(root, rel_path)
-                    with measure_replay_io(request, "output_path_open") as operation:
-                        if _use_replay_open_process(request, operation, fullpath):
-                            fd = request.scope[REPLAY_OPEN_FILES](fullpath, flags, operation)
-                        else:
-                            fd = os.open(fullpath, flags)
+                        fullpath, rel_path = casefold_archive_path(root, rel_path)
+                    with measure_replay_io(request, "output_path_open"):
+                        fd = os.open(fullpath, flags)
                 handles.callback(os.close, fd)
                 pinned = Path(f"/proc/self/fd/{fd}")
                 with measure_replay_io(request, "validate_output_target"):
@@ -275,7 +260,7 @@ def _open_archive_path(
                     if case_sensitive:
                         raise
                     with measure_replay_io(request, "casefold_lookup"):
-                        fullpath, rel_path = _casefold_archive_path(root, rel_path)
+                        fullpath, rel_path = casefold_archive_path(root, rel_path)
                     with measure_replay_io(request, "validate_output_target"):
                         fullpath = _resolve_contained_path(root, fullpath)
                     with measure_replay_io(request, "output_inode_stat"):
@@ -596,22 +581,24 @@ def _render_directory_index(
     visible_entries = []
     # Walk the already validated inode when available. Reopening the archive
     # pathname here would repeat metadata lookups across remote ancestors.
-    with measure_replay_io(request, "directory_scan"):
+    with measure_replay_io(request, "directory_scan") as operation:
         if pinned_directory is None and fullpath != document_root:
-            fullpath = _resolve_contained_path(document_root, fullpath)
-        with os.scandir(pinned_directory or fullpath) as directory:
-            for entry in directory:
-                if entry.name.startswith("."):
-                    continue
-                entry_path = fullpath / entry.name
-                try:
-                    stat_result = entry.stat(follow_symlinks=False)
-                    if stat.S_ISLNK(stat_result.st_mode):
-                        resolved = _resolve_contained_path(document_root, entry_path)
-                        stat_result = resolved.stat()
-                except (Http404, OSError):
-                    continue
-                visible_entries.append((entry_path, stat_result))
+            fullpath = _resolve_contained_path(document_root, fullpath, request=request, operation=operation)
+        if _use_replay_open_process(request, operation, fullpath):
+            directory_entries = request.scope[REPLAY_SCAN_DIRECTORY](fullpath, pinned_directory, operation)
+        else:
+            directory_entries = scan_directory_entries(pinned_directory or fullpath)
+        for name, stat_result in directory_entries:
+            entry_path = fullpath / name
+            try:
+                if stat.S_ISLNK(stat_result.st_mode):
+                    # Link targets still need the same containment check as
+                    # direct replay; the worker only stats the link itself.
+                    resolved = _resolve_contained_path(document_root, entry_path, request=request, operation=operation)
+                    stat_result = resolved.stat()
+            except (Http404, OSError):
+                continue
+            visible_entries.append((entry_path, stat_result))
     visible_entries.sort(key=lambda item: (not stat.S_ISDIR(item[1].st_mode), item[0].name.lower()))
     directory_sizes: dict[str, int] = {}
     snapshot = request.__dict__.get("archivebox_snapshot") if request is not None and request.GET.get("files") else None

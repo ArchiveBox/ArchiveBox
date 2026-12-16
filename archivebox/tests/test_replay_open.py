@@ -1,4 +1,5 @@
 import os
+import stat
 import sys
 import threading
 import time
@@ -8,7 +9,70 @@ from pathlib import Path
 import pytest
 
 from archivebox.core.replay_timing import ReplayIOOperation
-from archivebox.misc.replay_open import ReplayOpenCancelled, ReplayOpenWorkers, is_fuse_path, select_output_root
+from archivebox.misc.replay_open import ReplayOpenCancelled, ReplayOpenWorkers, casefold_archive_path, is_fuse_path, select_output_root
+
+
+def test_archive_casefold_preserves_resolved_relative_path(tmp_path):
+    parent = tmp_path / "SubDirectory"
+    parent.mkdir()
+    file = parent / "Index.HTML"
+    file.write_bytes(b"archive output")
+    requested = "SubDirectory/index.html"
+    expected = (file, "SubDirectory/Index.HTML")
+    assert casefold_archive_path(tmp_path, requested) == expected
+    with pytest.raises(FileNotFoundError):
+        casefold_archive_path(tmp_path, "SubDirectory/missing")
+
+    if sys.platform != "linux":
+        return
+
+    workers = ReplayOpenWorkers()
+
+    def operation():
+        return ReplayIOOperation("casefold_lookup", time.perf_counter(), threading.get_ident(), threading.get_native_id())
+
+    flags = os.O_PATH | os.O_CLOEXEC
+
+    def check_open(relative):
+        matched, matched_relative, fd = workers.casefold(tmp_path, relative, flags, operation())
+        try:
+            assert (matched, matched_relative) == expected
+            assert not os.get_inheritable(fd)
+            assert Path(f"/proc/self/fd/{fd}").read_bytes() == b"archive output"
+        finally:
+            os.close(fd)
+
+    try:
+        check_open("subdirectory/index.html")
+        pid = workers._idle[0][1].pid
+        with pytest.raises(FileNotFoundError):
+            workers.casefold(tmp_path, "subdirectory/missing", flags, operation())
+        check_open(requested)
+        check_open("SubDirectory/Index.HTML")
+        assert workers._idle[0][1].pid == pid
+    finally:
+        workers.close()
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="Linux O_PATH lookup")
+def test_exact_casefold_open_does_not_list_parent(tmp_path, monkeypatch):
+    from archivebox.misc import replay_open
+
+    parent = tmp_path / "outputs"
+    parent.mkdir()
+    (parent / "Note.txt").write_bytes(b"output")
+
+    def unexpected_scan(*args, **kwargs):
+        pytest.fail("the exact filename does not require a directory listing")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(replay_open.os, "scandir", unexpected_scan)
+        relative, fd = replay_open._open_casefold_archive_path(tmp_path, "outputs/Note.txt", os.O_PATH | os.O_CLOEXEC)
+    try:
+        assert relative == "outputs/Note.txt"
+        assert Path(f"/proc/self/fd/{fd}").read_bytes() == b"output"
+    finally:
+        os.close(fd)
 
 
 def test_owned_replay_file_worker_reuses_and_cancels_one_lookup(tmp_path):
@@ -114,3 +178,36 @@ def test_parallel_replay_opens_reuse_processes_between_bursts(tmp_path):
                 assert {process.pid for _, process in workers._idle} == pids
     finally:
         workers.close()
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="Requires Linux O_PATH descriptors")
+def test_owned_directory_scan_uses_pinned_directory_and_reuses_worker(tmp_path):
+    path = tmp_path / "output"
+    path.mkdir()
+    (path / "file.txt").write_text("archive output")
+    (path / "alias").symlink_to("file.txt")
+    (path / ".hidden").touch()
+    pinned_fd = os.open(path, os.O_PATH | os.O_DIRECTORY)
+    workers = ReplayOpenWorkers()
+
+    def operation():
+        return ReplayIOOperation("directory_scan", time.perf_counter(), threading.get_ident(), threading.get_native_id())
+
+    try:
+        path.rename(tmp_path / "original")
+        path.mkdir()
+        (path / "replacement").touch()
+
+        entries = dict(workers.scan_directory(path, Path(f"/proc/self/fd/{pinned_fd}"), operation()))
+        assert set(entries) == {"file.txt", "alias"}
+        assert entries["file.txt"].st_size == len("archive output")
+        assert stat.S_ISLNK(entries["alias"].st_mode)
+        pid = workers._idle[0][1].pid
+
+        with pytest.raises(FileNotFoundError):
+            workers.scan_directory(path / "missing", None, operation())
+        assert set(dict(workers.scan_directory(path, None, operation()))) == {"replacement"}
+        assert workers._idle[0][1].pid == pid
+    finally:
+        workers.close()
+        os.close(pinned_fd)

@@ -72,10 +72,13 @@ def _enclosures(request, snapshot):
             # validate and resolve every captured asset to find a few bundles.
             raw_files = result.output_files
             if isinstance(raw_files, dict):
-                candidates = {key: value for key, value in raw_files.items() if _archive_type(str(key))}
-                if not candidates:
-                    continue
-                files = result._normalize_output_files(candidates)
+                # Only paths and root_relative affect enclosure links. Keep
+                # OutputManifest's lexical order without MIME detection and
+                # model validation for every card on the same snapshot.
+                files = {
+                    key: raw_files[key] if isinstance(raw_files[key], dict) else {}
+                    for key in sorted(key for key in raw_files if _archive_type(key))
+                }
             else:
                 files = result.output_file_map()
             for key in files:

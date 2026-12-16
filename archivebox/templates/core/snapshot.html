@@ -1417,6 +1417,9 @@
                     if (!doc || !doc.body || !doc.images || doc.images.length !== 1) {
                         return
                     }
+                    // HTML cards own their image crop. Only raw image thumbnails
+                    // need the same centering as the full preview.
+                    if (frame.id !== 'main-frame' && !doc.contentType.startsWith('image/')) return
                     const img = doc.images[0]
                     doc.documentElement.style.height = '100%'
                     doc.body.style.height = '100%'

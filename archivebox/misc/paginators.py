@@ -27,7 +27,11 @@ class AcceleratedPaginator(Paginator):
 
 
 def field_has_index(field):
-    return field.db_index or field.unique or any(index.fields[:1] == [field.name] for index in field.model._meta.indexes)
+    return (
+        field.db_index
+        or field.unique
+        or any(index.fields_orders and index.fields_orders[0][0] == field.name for index in field.model._meta.indexes)
+    )
 
 
 def indexed_order_field(queryset):

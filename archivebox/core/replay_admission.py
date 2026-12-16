@@ -24,7 +24,13 @@ from archivebox.core.replay_timing import (
     replay_io_sample,
     replay_io_syscall,
 )
-from archivebox.misc.replay_open import REPLAY_OPEN_FILES, REPLAY_SELECT_OUTPUT_ROOT, ReplayOpenWorkers
+from archivebox.misc.replay_open import (
+    REPLAY_CASEFOLD_PATH,
+    REPLAY_OPEN_FILES,
+    REPLAY_SCAN_DIRECTORY,
+    REPLAY_SELECT_OUTPUT_ROOT,
+    ReplayOpenWorkers,
+)
 from archivebox.workers.request_activity import REPLAY_PREHEADER_DEADLINE
 
 
@@ -591,6 +597,8 @@ class ReplayAdmission:
                     REPLAY_PREHEADER_CANCELLED: lambda: timeout_at is not None or client_disconnected,
                     REPLAY_PREHEADER_OPERATION: current_operation,
                     REPLAY_OPEN_FILES: self._replay_open_workers.open,
+                    REPLAY_CASEFOLD_PATH: self._replay_open_workers.casefold,
+                    REPLAY_SCAN_DIRECTORY: self._replay_open_workers.scan_directory,
                     REPLAY_SELECT_OUTPUT_ROOT: self._replay_open_workers.select_root,
                 },
                 receive_for_replay,

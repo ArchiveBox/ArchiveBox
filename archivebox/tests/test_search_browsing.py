@@ -39,7 +39,9 @@ def test_next_page_uses_confirmed_rows_while_search_is_running(admin_client, cra
         Snapshot(crawl=crawl, url=f"https://en.wikipedia.org/wiki/Topic_{i}", timestamp=str(1900000000 + i)) for i in range(650)
     )
     path = "/admin/core/snapshot/"
-    params = {"q": "meta:wikipedia", "search_mode": "query"}
+    # A mixed file/metadata search still publishes incremental matches.
+    # Pure metadata now reads a single page and one SQL count.
+    params = {"q": "meta:wikipedia OR linksto:wikipedia", "search_mode": "query"}
     search_url = path + "?" + urlencode(params)
     response = admin_client.get(path + "search-stream/", {**params, "search_url": search_url}, HTTP_HOST=ADMIN_TEST_HOST)
     assert response.status_code == 200
@@ -145,14 +147,15 @@ def test_superseded_meta_search_cannot_overwrite_replacement(admin_client, crawl
 
 
 @pytest.mark.parametrize("size", [60, 1200])
-def test_completed_meta_search_sort_and_page_reuse(admin_client, crawl, size):
+@pytest.mark.parametrize("mode", ["meta", "query"])
+def test_completed_meta_search_sort_and_page_reuse(admin_client, crawl, size, mode):
     snapshots = Snapshot.objects.bulk_create(
         [
             Snapshot(url=f"https://www.amazon.com/{i:03}", title=f"Title {size - 1 - i:05}", timestamp=str(1900000000 + i), crawl=crawl)
             for i in range(size)
         ],
     )
-    params = {"q": "amazon.com", "search_mode": "meta"}
+    params = {"q": "amazon.com" if mode == "meta" else "meta:amazon.com OR linksto:amazon.com", "search_mode": mode}
     path = complete_search(admin_client, params)
     first = admin_client.get(path, params, HTTP_HOST=ADMIN_TEST_HOST)
     assert first.context["cl"].search_stream_complete
@@ -164,7 +167,7 @@ def test_completed_meta_search_sort_and_page_reuse(admin_client, crawl, size):
     assert len(second.context["cl"].result_list) == min(size - 50, 50)
     assert {s.pk for s in first.context["cl"].result_list}.isdisjoint(s.pk for s in second.context["cl"].result_list)
     assert set(first.context["cl"].queryset.values_list("pk", flat=True)) == {s.pk for s in snapshots}
-    if size == 1200:
+    if size == 1200 and mode == "query":
         # Both membership and ordering must stay bounded on the full
         # select-across queryset, even outside the optimized page reader.
         _, bindings = first.context["cl"].queryset.values_list("pk", flat=True).query.sql_with_params()
@@ -257,7 +260,8 @@ def test_cached_search_does_not_display_results_moved_out_of_folder(admin_client
         assert [row.title for row in changelist.result_list] == sorted(row.title for row in rows if row.pk != moved.pk)[:50]
 
 
-def test_settled_search_sorts_across_smart_folder_pages_and_views(admin_client, crawl):
+@pytest.mark.parametrize("query", ["meta:Quasarpaper", "meta:Quasarpaper OR linksto:Quasarpaper"])
+def test_settled_search_sorts_across_smart_folder_pages_and_views(admin_client, crawl, query):
     from django.db import connection
     from django.test.utils import CaptureQueriesContext
 
@@ -288,7 +292,7 @@ def test_settled_search_sorts_across_smart_folder_pages_and_views(admin_client, 
     # reorder all the confirmed hits without changing the limited folder.
     members = [i for i in range(len(rows)) if i % 17][-700:]
     hits = [i for i in members if i % 11 and i % 13]
-    params = {"q": "meta:Quasarpaper", "folder": str(folder.pk), "tag": str(tag.pk), "folder_label": folder.name, "tag_label": tag.name}
+    params = {"q": query, "folder": str(folder.pk), "tag": str(tag.pk), "folder_label": folder.name, "tag_label": tag.name}
     path = complete_search(admin_client, params)
     keys = {
         1: lambda i: rows[i].permissions,
@@ -310,5 +314,40 @@ def test_settled_search_sorts_across_smart_folder_pages_and_views(admin_client, 
                 cl = response.context["cl"]
                 assert cl.search_stream_complete and cl.result_count_exact and cl.result_count == len(hits)
                 assert [row.pk for row in cl.result_list] == [rows[i].pk for i in expected[50:100]], (order, view)
-                assert all(hasattr(row, "search_rank") for row in cl.result_list)
-                assert not any("Quasarpaper" in query["sql"] for query in queries), "Sorting must reuse settled membership"
+                if "linksto:" in query:
+                    assert all(hasattr(row, "search_rank") for row in cl.result_list)
+                    assert not any("Quasarpaper" in q["sql"] for q in queries), "Sorting must reuse settled file results"
+                else:
+                    # SQL-backed searches must retain the predicate instead
+                    # of using a frozen list of IDs from the stream.
+                    assert any("Quasarpaper" in q["sql"] for q in queries)
+                    assert all(rows[hits[-1]].pk.hex not in q["sql"] for q in queries if "Quasarpaper" in q["sql"])
+
+
+@pytest.mark.parametrize("params", [{"q": "meta:Research"}, {"q": "Research", "search_mode": "meta"}])
+def test_sql_search_stream_and_sorted_pages_never_transfer_the_match_set(admin_client, crawl, params):
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
+    rows = Snapshot.objects.bulk_create(
+        Snapshot(crawl=crawl, url=f"https://arxiv.org/abs/2401.{i:05}", title=f"Research {1200 - i:04}", timestamp=str(1905300000 + i))
+        for i in range(1200)
+    )
+    path = complete_search(admin_client, params)
+    with CaptureQueriesContext(connection) as queries:
+        response = admin_client.get(path + "grid/", {**params, "o": "4", "p": 2}, HTTP_HOST=ADMIN_TEST_HOST)
+    cl = response.context["cl"]
+    state = search_state(response.wsgi_request, get_admin_search_cache_key(response.wsgi_request))
+    assert len(state["ids"]) <= cl.list_per_page + 1
+    assert cl.result_count_exact and cl.result_count == len(rows)
+    assert [s.pk for s in cl.result_list] == [s.pk for s in reversed(rows)][50:100]
+    # An off-page hit must never be a parameter, even inside a packed array.
+    assert all(rows[500].pk.hex not in q["sql"] for q in queries)
+    assert not hasattr(response.wsgi_request, "_archivebox_search_ranks")
+    # A live predicate covers new matches and select-across without waiting
+    # for a replacement stream or refreshing a cached list of identifiers.
+    last = Snapshot.objects.create(crawl=crawl, url="https://arxiv.org/abs/2402.10000", title="Research 0000")
+    first = admin_client.get(path, {**params, "o": "4"}, HTTP_HOST=ADMIN_TEST_HOST).context["cl"]
+    assert first.result_list[0].pk == last.pk
+    assert first.result_count == len(rows) + 1
+    assert first.queryset.filter(pk=last.pk).exists()

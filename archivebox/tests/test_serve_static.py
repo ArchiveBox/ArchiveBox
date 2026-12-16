@@ -376,6 +376,40 @@ def test_directory_index_omits_escaping_and_broken_symlinks(tmp_path):
         assert b'href="' + name not in response.content
 
 
+def test_directory_index_resolves_shared_output_with_request_owned_open(tmp_path, monkeypatch):
+    import os
+
+    from archivebox.core.replay_timing import REPLAY_PREHEADER_CANCELLED, REPLAY_PREHEADER_OPERATION
+    from archivebox.misc import serve_static
+    from archivebox.misc.replay_open import REPLAY_OPEN_FILES
+
+    if not hasattr(os, "O_PATH"):
+        pytest.skip("Linux FUSE lookup requires O_PATH")
+    root = tmp_path.resolve()
+    (root / "note.txt").write_text("shared captured output")
+    alias = root / "alias.txt"
+    alias.symlink_to("note.txt")
+    observed = []
+    request = RequestFactory().get("/?files=1")
+    request.archivebox_replay_preheader_deadline = True
+
+    def open_file(path, flags, operation):
+        observed.append((path, operation.phase))
+        return os.open(path, flags)
+
+    request.scope = {
+        REPLAY_OPEN_FILES: open_file,
+        REPLAY_PREHEADER_CANCELLED: lambda: False,
+        REPLAY_PREHEADER_OPERATION: [None],
+    }
+    monkeypatch.setattr(serve_static, "is_fuse_path", lambda path: path == alias)
+    response = serve_static._render_directory_index(request, "", root, root)
+
+    assert response.status_code == 200
+    assert b"alias.txt" in response.content
+    assert observed == [(alias, "directory_scan")]
+
+
 @pytest.mark.parametrize("byte_range", [None, "bytes=2-5"])
 @pytest.mark.parametrize("path", ["alias.txt", "linked/note.txt", "LINKED/NOTE.TXT"])
 def test_replay_preserves_in_snapshot_symlinks(tmp_path, path, byte_range):
@@ -1066,7 +1100,7 @@ def test_directory_index_reads_each_entry_metadata_once(tmp_path, relative):
     import sys
     from collections import Counter
 
-    from archivebox.misc.serve_static import _render_directory_index
+    from archivebox.misc.replay_open import scan_directory_entries
 
     root = tmp_path.resolve()
     listing = root / relative
@@ -1084,7 +1118,7 @@ def test_directory_index_reads_each_entry_metadata_once(tmp_path, relative):
     native_resolution = hasattr(os, "O_PATH") and fd_directory.is_dir()
 
     def observe_stat(code, offset, callee, arg0):
-        if code is _render_directory_index.__code__ and callee is os.scandir:
+        if code is scan_directory_entries.__code__ and callee is os.scandir:
             scan_path = Path(arg0)
             via_fd = scan_path.parent == fd_directory
             scans.append((Path(os.readlink(scan_path)) if via_fd else scan_path, via_fd))
@@ -1092,7 +1126,7 @@ def test_directory_index_reads_each_entry_metadata_once(tmp_path, relative):
             opened_paths.append(arg0)
         if callee in (os.stat, os.lstat):
             path = Path(arg0) if isinstance(arg0, (str, bytes, os.PathLike)) else None
-        elif code is _render_directory_index.__code__ and callee is os.DirEntry.stat:
+        elif code is scan_directory_entries.__code__ and callee is os.DirEntry.stat:
             path = listing / arg0.name
         else:
             return

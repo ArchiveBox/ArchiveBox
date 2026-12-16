@@ -1155,6 +1155,29 @@ def snapshot_results(snapshot, plugins: str):
 
 
 @register.simple_tag
+def manifest_sources(captures, plugins: str, include_mime: bool = True) -> str:
+    """Serialize the saved files used by a card's JavaScript source list."""
+    from django.utils.html import escapejs
+
+    # Django resolves several template variables and filters per file. Walk
+    # the selected manifests once and keep the same escaping and record order.
+    names = set(plugins.split(","))
+    sources = []
+    for capture in captures:
+        if capture.plugin not in names or not isinstance(capture.output_files, dict):
+            continue
+        plugin = escapejs(capture.plugin)
+        for path, info in capture.output_files.items():
+            if not isinstance(info, dict):
+                info = {}
+            root = "true" if info.get("root_relative") else "false"
+            mime = f"mime:'{escapejs(info.get('mimetype', ''))}'," if include_mime else ""
+            size = _coerce_output_file_size(info.get("size")) or 0
+            sources.append(f"{{path:'{escapejs(path)}',plugin:'{plugin}',root:{root},{mime}size:{size}}},")
+    return mark_safe("".join(sources))
+
+
+@register.simple_tag
 def manifest_file_count(captures, plugin: str, exclude_parts: str = "", exclude_prefixes: str = "", exclude_names: str = "") -> int:
     """Count distinct valid plugin-relative paths from already-loaded manifests."""
     excluded_parts = set(filter(None, exclude_parts.split(",")))

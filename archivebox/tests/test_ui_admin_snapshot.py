@@ -8,7 +8,7 @@ import shutil
 import warnings
 import zipfile
 from pathlib import Path
-from threading import Thread
+from threading import Event, Thread
 from urllib.parse import urlsplit
 
 import pytest
@@ -247,11 +247,13 @@ def real_parse_projection(snapshot, cached_abxpkg_lib_dir):
 
 
 @pytest.fixture
-def running_wget_projection(snapshot, blocking_http_server):
+def running_wget_projection(snapshot, blocking_http_server, monkeypatch):
+    from django.db import transaction
     from django.utils import timezone
 
     from archivebox.core.models import ArchiveResult, Snapshot
     from archivebox.crawls.models import Crawl
+    from archivebox.services import archive_result_service
     from archivebox.workers.runner import run_due_snapshot
 
     now = timezone.now()
@@ -265,6 +267,15 @@ def running_wget_projection(snapshot, blocking_http_server):
     )
     snapshot.refresh_from_db()
     errors = []
+    result_started = Event()
+    save_result = archive_result_service.mark_archiveresult_started
+
+    def observe_result(event, *, snapshot_id, process_id):
+        save_result(event, snapshot_id=snapshot_id, process_id=process_id)
+        if str(snapshot_id) == str(snapshot.pk) and event.plugin_name == "wget":
+            transaction.on_commit(result_started.set)
+
+    monkeypatch.setattr(archive_result_service, "mark_archiveresult_started", observe_result)
 
     def run_snapshot():
         try:
@@ -276,14 +287,20 @@ def running_wget_projection(snapshot, blocking_http_server):
 
     runner = Thread(target=run_snapshot, name="archivebox-test-admin-wget-runner")
     runner.start()
-    blocking_http_server.request_started.wait()
-    assert errors == []
-    result = ArchiveResult.objects.get(snapshot=snapshot, plugin="wget")
-    assert result.status == ArchiveResult.StatusChoices.STARTED
-    yield result
-    blocking_http_server.release_response.set()
-    runner.join()
-    assert errors == []
+    try:
+        assert blocking_http_server.request_started.wait(timeout=20), "wget did not reach the local origin"
+        assert errors == []
+        # The child can reach HTTP before the asynchronous ProcessStarted
+        # handler commits the running ArchiveResult.
+        assert result_started.wait(timeout=10), "running wget result was not committed"
+        result = ArchiveResult.objects.get(snapshot=snapshot, plugin="wget")
+        assert result.status == ArchiveResult.StatusChoices.STARTED
+        yield result
+    finally:
+        blocking_http_server.release_response.set()
+        runner.join(timeout=30)
+        assert not runner.is_alive(), "wget runner did not exit after releasing the origin"
+        assert errors == []
 
 
 @pytest.fixture

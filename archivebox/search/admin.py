@@ -13,7 +13,7 @@ from archivebox.search.config import (
     get_search_mode_options,
 )
 from archivebox.search.query import MAX_SEARCH_RANK_IDS, filter_search_ids, query_search_index, url_search_q
-from archivebox.search.views import get_cached_admin_search_state, ranked_page_ids
+from archivebox.search.views import get_cached_admin_search_state, metadata_queryset, ranked_page_ids
 
 
 class CachedSearchRank(Expression):
@@ -113,20 +113,25 @@ class SearchResultsAdminMixin(admin.ModelAdmin):
             request._archivebox_search_complete = True
             return queryset.filter(url_search_q(search_term)), False
         if queryset.model._meta.label_lower == "core.snapshot" and request.GET.get("_embedded") != "crawl":
-            # An explicit ordering can make a previously streamed metadata
-            # expression SQL-only. Reuse the completed hits before choosing
-            # that plan, or every header click re-scans the collection.
-            state = get_cached_admin_search_state(request) if "o" in request.GET else None
-            if search_mode == "query" and not (state and state.get("done")):
+            state = get_cached_admin_search_state(request)
+            settled = bool(state and state.get("done"))
+            ranked = "o" not in request.GET
+            filtered = None
+            if search_mode == "query":
                 from archivebox.search.interpreter import sql_snapshot_search
 
-                filtered = sql_snapshot_search(queryset, search_term, ranked="o" not in request.GET)
-                if filtered is not None:
-                    request._archivebox_search_complete = True
-                    return filtered, False
-            if "o" not in request.GET:
-                state = get_cached_admin_search_state(request)
-            request._archivebox_search_complete = bool(state and state.get("done"))
+                filtered = sql_snapshot_search(queryset, search_term, ranked=ranked, settled=settled)
+            elif search_mode == "meta" and settled:
+                filtered = metadata_queryset(queryset, search_term, ranked=ranked)
+            if filtered is not None:
+                request._archivebox_search_complete = True
+                if settled:
+                    # The producer only supplied a preview. Membership, order
+                    # and actions use the live predicate across the full scope.
+                    request._archivebox_search_sql = True
+                    request._archivebox_search_rank_scope = queryset
+                return filtered, False
+            request._archivebox_search_complete = settled
             if state is not None:
                 cached_ids = state.get("ids") or []
                 if not cached_ids:

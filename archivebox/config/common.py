@@ -794,8 +794,12 @@ def get_config_with_sources(*, machine: Any = None) -> dict[str, dict[str, Any]]
     }
 
 
+_last_request_config: tuple[tuple[str, str], Any] | None = None
+
+
 def get_request_config(request: Any, *, resolve_plugins: bool = False) -> archivebox.config.common.ArchiveBoxBaseConfig:
     """Return the per-request ArchiveBox config, upgrading to plugin resolution if needed."""
+    global _last_request_config
     request_state = request.__dict__
     request_config = request_state.get("archivebox_config")
     request_config_resolves_plugins = bool(request_state.get("_archivebox_config_resolves_plugins", False))
@@ -817,12 +821,23 @@ def get_request_config(request: Any, *, resolve_plugins: bool = False) -> archiv
             # The next request reads fresh DB state, independent of the file mirror.
             request._archivebox_config_machine = machine
         machine = request._archivebox_config_machine
-        request_config = get_config(
-            base_config=settings.CONFIG,
-            machine=machine,
-            include_machine=machine is not None,
-            resolve_plugins=resolve_plugins,
-        )
+        # Every card still reads the committed Machine row. Avoid revalidating
+        # the same settings hundreds of times during a replay, without sharing
+        # mutable lists or host-specific policy between requests. Plugin
+        # resolution has additional inputs and must run independently.
+        key = None if resolve_plugins else (settings.CONFIG.model_dump_json(), json.dumps(machine.config if machine else None))
+        cached = _last_request_config
+        if cached is not None and key == cached[0]:
+            request_config = cached[1].model_copy(deep=True)
+        else:
+            request_config = get_config(
+                base_config=settings.CONFIG,
+                machine=machine,
+                include_machine=machine is not None,
+                resolve_plugins=resolve_plugins,
+            )
+            if key is not None:
+                _last_request_config = (key, request_config.model_copy(deep=True))
         # First-run host checks still need the configured mode after the host
         # below resolves "auto" into its effective replay policy.
         request._archivebox_config_security_mode = request_config.SERVER_SECURITY_MODE

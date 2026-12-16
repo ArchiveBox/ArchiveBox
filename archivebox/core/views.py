@@ -132,7 +132,7 @@ from archivebox.search.config import (
     get_search_mode_options,
 )
 from archivebox.search.query import url_search_q
-from archivebox.search.views import get_cached_public_search_state, ranked_page_ids, search_row_cursor, streamed_page_ids
+from archivebox.search.views import get_cached_public_search_state, metadata_queryset, ranked_page_ids, search_row_cursor, streamed_page_ids
 
 
 @never_cache
@@ -170,7 +170,7 @@ def _files_index_target(snapshot: Snapshot, archivefile: str | None) -> str:
     return target
 
 
-def _find_snapshot_by_ref(snapshot_ref: str, *, request: HttpRequest | None = None) -> Snapshot | None:
+def _find_snapshot_by_ref(snapshot_ref: str, *, request: HttpRequest | None = None, card: bool = False) -> Snapshot | None:
     lookup = get_snapshot_lookup_key(snapshot_ref)
     if not lookup:
         return None
@@ -181,6 +181,21 @@ def _find_snapshot_by_ref(snapshot_ref: str, *, request: HttpRequest | None = No
     snapshots = Snapshot.objects.select_related("crawl", "crawl__created_by").defer("crawl__urls", "crawl__config", "crawl__notes")
 
     if len(lookup) == 12 and "-" not in lookup:
+        if card:
+            # Cards need the live permission and canonical URL, not the user's
+            # authentication fields or the full crawl and snapshot metadata.
+            snapshots = snapshots.only(
+                "id",
+                "permissions",
+                "url",
+                "timestamp",
+                "fs_version",
+                "bookmarked_at",
+                "created_at",
+                "downloaded_at",
+                "output_size",
+                "crawl__created_by__username",
+            )
         # Every cold thumbnail/replay host must seek, not scan all snapshot IDs.
         # Read the live row so permission changes and new collisions apply now.
         return snapshots.filter(id__suffix=lookup).order_by("-created_at", "-downloaded_at").first()
@@ -1116,11 +1131,21 @@ def _plugin_card_document_response(request: HttpRequest, snapshot: Snapshot, res
         result_pk = UUID(result_id)
     except (TypeError, ValueError):
         raise Http404 from None
-    result = snapshot.archiveresult_set.filter(pk=result_pk).first()
-    if result is None:
-        raise Http404
-    # The preview URL and media list share this request-local result.
-    result._render_output_file_map = result.output_file_map()
+    # A unique lookup doesn't need the reverse manager's default ordering.
+    # Reuse the authorized parent when the template traverses result.snapshot.
+    try:
+        result = ArchiveResult.objects.get(pk=result_pk, snapshot_id=snapshot.pk)
+    except ArchiveResult.DoesNotExist:
+        raise Http404 from None
+    result.snapshot = snapshot
+    # Both embed_path and the media list only need saved paths, sizes and
+    # root_relative. Avoid reconstructing every OutputFile and recomputing
+    # MIME totals for a manifest already in the current mapping format.
+    files = result.output_files
+    if isinstance(files, dict) and all(isinstance(info, dict) for info in files.values()):
+        result._render_output_file_map = dict(sorted(files.items()))
+    else:
+        result._render_output_file_map = result.output_file_map()
 
     # There is exactly one plugin card template. The stack cover and expanded
     # tray point at this same document; only their containing card width differs.
@@ -1625,7 +1650,7 @@ class SnapshotHostView(View):
         if path not in {"_auth", "progress.json"}:
             mark_replay_phase(request, "replay_route")
         request_config = get_request_config(request)
-        snapshot = _find_snapshot_by_ref(snapshot_id, request=request)
+        snapshot = _find_snapshot_by_ref(snapshot_id, request=request, card=path.startswith("_card/"))
 
         if not snapshot:
             raise Http404
@@ -1787,6 +1812,13 @@ class PublicIndexView(ListView):
             mode = get_search_mode(self.request.GET.get("search_mode") or "query", config=self.request.archivebox_config)
             direct = mode == "url" or self.public_search_uses_sql
             requested = self.kwargs.get(self.page_kwarg) or self.request.GET.get(self.page_kwarg) or "1"
+            if (sql_page := getattr(self.request, "_archivebox_sql_page", None)) is not None and not self.selected_folder:
+                ids, total = sql_page
+                paginator = self.get_paginator(range(total), page_size)
+                page = paginator.page(1)
+                rows = {obj.pk.hex: obj for obj in queryset.filter(pk__in=ids[:page_size]).order_by()}
+                page.object_list = [rows[pk] for pk in ids[:page_size] if pk in rows]
+                return paginator, page, page.object_list, page.has_other_pages()
             if self.search_fragment == "preview" and str(requested) == "1" and hasattr(self, "public_rank_scope"):
                 # A first paint needs one visible row and one lookahead. The
                 # full refresh reconciles totals and paging. COUNT or in_bulk
@@ -1989,7 +2021,7 @@ class PublicIndexView(ListView):
             snapshot._public_list_icon_paths = summary.succeeded_paths(list_icon_plugins)
             snapshot._is_archived_cached = bool(snapshot.downloaded_at or snapshot.status == Snapshot.StatusChoices.SEALED)
         context["object_list"] = snapshots
-        if self.search_fragment and hasattr(self, "public_rank_scope"):
+        if self.search_fragment and (hasattr(self, "public_rank_scope") or (public_search_state and not self.selected_folder)):
             # The provider appends IDs in discovery order. Once page one and
             # its lookahead exist, later hits only change the displayed count.
             # A Smart Folder's explicit ordering can still insert earlier rows.
@@ -2059,6 +2091,14 @@ class PublicIndexView(ListView):
 
         cached_state = get_cached_public_search_state(self.request)
         self.public_search_state = cached_state
+        if cached_state is not None and cached_state.get("done") and search_mode in {"query", "meta"}:
+            folder_sort = self.selected_folder and any(f.is_smart and str(f.pk) == self.selected_folder for f in self.folder_tree)
+            if search_mode == "meta":
+                filtered = metadata_queryset(qs, query, ranked=not folder_sort)
+            else:
+                filtered = sql_snapshot_search(qs, query, public=True, ranked=not folder_sort, settled=True)
+            if filtered is not None:
+                return filtered.order_by(*self.ordering, "pk") if folder_sort else filtered
         if cached_state is not None:
             cached_ids = cached_state.get("ids") or []
             if not cached_ids:
@@ -2106,7 +2146,7 @@ class PublicIndexView(ListView):
             if getattr(self, "preview_has_more", False):
                 response["X-ArchiveBox-Search-More-Rows"] = "1"
             if self.search_fragment and (state := self.__dict__.get("public_search_state")) is not None:
-                response["X-ArchiveBox-Search-Count"] = str(len(state["ids"]))
+                response["X-ArchiveBox-Search-Count"] = str(state.get("count", len(state["ids"])))
             if getattr(self, "first_ranked_page_filled", False):
                 response["X-ArchiveBox-Search-Page-Filled"] = "1"
             return response

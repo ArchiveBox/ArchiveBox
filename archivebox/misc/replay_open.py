@@ -15,13 +15,18 @@ from pathlib import Path
 # and process managers on every cold FUSE open competes with the web worker.
 if __name__ != "__main__":
     import subprocess
+    from collections import namedtuple
     import threading
     from concurrent.futures import Future
     from queue import Empty, SimpleQueue
 
+    DirectoryEntryStat = namedtuple("DirectoryEntryStat", "st_mode st_size st_mtime")
+
 _PR_SET_PDEATHSIG = 1
 _WORKER_SCRIPT = Path(__file__).absolute()
+REPLAY_CASEFOLD_PATH = "archivebox.replay_casefold_path"
 REPLAY_OPEN_FILES = "archivebox.replay_open_files"
+REPLAY_SCAN_DIRECTORY = "archivebox.replay_scan_directory"
 REPLAY_SELECT_OUTPUT_ROOT = "archivebox.replay_select_output_root"
 
 
@@ -58,6 +63,73 @@ def select_output_root(paths):
     if legacy.is_symlink():
         return legacy.resolve()
     return legacy if legacy.exists() else paths[0]
+
+
+def casefold_archive_path(root: Path, rel_path: str) -> tuple[Path, str]:
+    """Find differently-cased names only after the direct open failed."""
+    relative = Path(rel_path)
+    if not relative.parts:
+        raise FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT), root)
+    parent = root / relative.parent
+    try:
+        entries = os.scandir(parent)
+    except (FileNotFoundError, NotADirectoryError):
+        if relative.parent == Path("."):
+            raise
+        parent, _relative_parent = casefold_archive_path(root, relative.parent.as_posix())
+        entries = os.scandir(parent)
+    # Usually only the leaf is missing. Open its parent directly instead of
+    # listing every ancestor (a snapshot can contain thousands of directories).
+    with entries:
+        name = _casefold_entry_name(entries, relative.name)
+    if name is None:
+        raise FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT), parent / relative.name)
+    path = parent / name
+    return path, path.relative_to(root).as_posix()
+
+
+def _casefold_entry_name(entries, requested):
+    folded = requested.casefold()
+    candidate = None
+    for entry in entries:
+        if entry.name == requested:
+            return requested
+        if candidate is None and entry.name.casefold() == folded:
+            candidate = entry.name
+    return candidate
+
+
+def _open_casefold_archive_path(root, relative, flags):
+    relative = Path(relative)
+    if not relative.parts:
+        raise FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT), root)
+    parent = root / relative.parent
+    directory_flags = os.O_PATH | os.O_DIRECTORY | os.O_CLOEXEC
+    try:
+        directory = os.open(parent, directory_flags)
+    except (FileNotFoundError, NotADirectoryError):
+        if relative.parent == Path("."):
+            raise
+        parent, _ = casefold_archive_path(root, relative.parent.as_posix())
+        directory = os.open(parent, directory_flags)
+    try:
+        try:
+            fd = os.open(relative.name, flags, dir_fd=directory)
+        except (FileNotFoundError, NotADirectoryError):
+            # A miss must not repeat its ancestor lookups before scanning.
+            # O_PATH keeps exact opens possible in search-only directories.
+            listing = os.open(".", os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC, dir_fd=directory)
+            try:
+                with os.scandir(listing) as entries:
+                    name = _casefold_entry_name(entries, relative.name)
+            finally:
+                os.close(listing)
+            if name is None:
+                raise FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT), parent / relative.name)
+            return (parent / name).relative_to(root).as_posix(), os.open(name, flags, dir_fd=directory)
+        return (parent / relative.name).relative_to(root).as_posix(), fd
+    finally:
+        os.close(directory)
 
 
 class ReplayOpenWorkers:
@@ -159,9 +231,33 @@ class ReplayOpenWorkers:
         return self._exchange(b"F" + struct.pack("!I", flags) + os.fsencode(path), path, operation)
 
     def select_root(self, paths, operation):
-        return self._exchange(b"R" + b"\0".join(map(os.fsencode, paths)), paths[0], operation)
+        root = Path(os.fsdecode(self._exchange(b"R" + b"\0".join(map(os.fsencode, paths)), paths[0], operation)))
+        if not root.is_absolute():
+            raise OSError(errno.EIO, "Archive root must be absolute", paths[0])
+        return root
 
-    def _exchange(self, request, path, operation):
+    def casefold(self, root, relative, flags, operation):
+        request = b"C" + struct.pack("!I", flags) + os.fsencode(root) + b"\0" + os.fsencode(relative)
+        encoded, fd = self._exchange(request, root / relative, operation)
+        try:
+            matched = Path(os.fsdecode(encoded))
+            if matched.is_absolute() or not matched.parts or ".." in matched.parts:
+                raise OSError(errno.EIO, "Invalid archive path response", root)
+            return root / matched, matched.as_posix(), fd
+        except BaseException:
+            os.close(fd)
+            raise
+
+    def scan_directory(self, path, pinned_directory, operation):
+        import json
+
+        # Keep the already validated directory pinned across the handoff.
+        pinned_fd = int(pinned_directory.name) if pinned_directory is not None else None
+        result_fd = self._exchange(b"D" + os.fsencode(path), path, operation, send_fd=pinned_fd)
+        with os.fdopen(result_fd, "r", encoding="ascii") as records:
+            return [(name, DirectoryEntryStat(mode, size, mtime)) for name, mode, size, mtime in map(json.loads, records)]
+
+    def _exchange(self, request, path, operation, *, send_fd=None):
         receiver, process = self._acquire()
         descriptors = array.array("i")
         reusable = False
@@ -169,10 +265,14 @@ class ReplayOpenWorkers:
             operation.attach_process(process)
             if operation.cancelled:
                 raise ReplayOpenCancelled
-            switching_root = request[:1] == b"R"
-            receiver.send(request)
+            returns_path = request[:1] in {b"R", b"C"}
+            if send_fd is None:
+                receiver.send(request)
+            else:
+                rights = array.array("i", [send_fd])
+                receiver.sendmsg([request], [(socket.SOL_SOCKET, socket.SCM_RIGHTS, rights)])
             payload, control, message_flags, _ = receiver.recvmsg(
-                65540 if switching_root else 4,
+                65540 if returns_path else 4,
                 socket.CMSG_SPACE(descriptors.itemsize),
                 socket.MSG_CMSG_CLOEXEC,
             )
@@ -187,14 +287,14 @@ class ReplayOpenWorkers:
             if result and len(payload) == 4 and not descriptors:
                 reusable = True
                 raise OSError(result, os.strerror(result), path)
-            if switching_root:
-                if result or len(payload) == 4 or descriptors or b"\0" in payload[4:]:
-                    raise OSError(errno.EIO, "Invalid archive root response", path)
-                root = Path(os.fsdecode(payload[4:]))
-                if not root.is_absolute():
-                    raise OSError(errno.EIO, "Archive root must be absolute", path)
+            if returns_path:
+                has_fd = request[:1] == b"C"
+                if result or len(payload) == 4 or len(descriptors) != int(has_fd) or b"\0" in payload[4:]:
+                    raise OSError(errno.EIO, "Invalid archive path response", path)
                 reusable = True
-                return root
+                if has_fd:
+                    return payload[4:], descriptors.pop()
+                return payload[4:]
             if result or len(payload) != 4 or len(descriptors) != 1:
                 raise OSError(errno.EIO, "Invalid archive file lookup response", path)
             reusable = True
@@ -210,6 +310,43 @@ class ReplayOpenWorkers:
             self._release(receiver, process, reusable)
 
 
+def scan_directory_entries(source):
+    with os.scandir(source) as directory:
+        for entry in directory:
+            if entry.name.startswith("."):
+                continue
+            try:
+                yield entry.name, entry.stat(follow_symlinks=False)
+            except OSError:
+                continue
+
+
+def _collect_directory_entries(path, pinned_fd):
+    import json
+
+    # A directory can exceed the socket's packet size. Return a descriptor
+    # to the results, not one IPC call for every remote metadata lookup.
+    fd = os.memfd_create("archivebox-replay-directory", os.MFD_CLOEXEC)
+    try:
+        source = f"/proc/self/fd/{pinned_fd}" if pinned_fd is not None else os.fsdecode(path)
+        with os.fdopen(fd, "w", encoding="ascii", closefd=False) as out:
+            for name, info in scan_directory_entries(source):
+                out.write(json.dumps((name, info.st_mode, info.st_size, info.st_mtime)) + "\n")
+        os.lseek(fd, 0, os.SEEK_SET)
+        return fd
+    except BaseException:
+        os.close(fd)
+        raise
+
+
+def _send_lookup_descriptor(channel, fd, payload=b""):
+    try:
+        rights = array.array("i", [fd])
+        channel.sendmsg([bytes(4), payload], [(socket.SOL_SOCKET, socket.SCM_RIGHTS, rights)])
+    finally:
+        os.close(fd)
+
+
 def _serve_lookup_channel(channel_fd, parent_pid):
     # EOF cannot interrupt a child blocked in open(2) if its web worker dies.
     libc = ctypes.CDLL(None, use_errno=True)
@@ -219,7 +356,28 @@ def _serve_lookup_channel(channel_fd, parent_pid):
         raise SystemExit(1)
     with socket.socket(fileno=channel_fd) as channel:
         while True:
-            request, _, flags, _ = channel.recvmsg(65541)
+            received = array.array("i")
+            request, control, flags, _ = channel.recvmsg(
+                65541,
+                socket.CMSG_SPACE(received.itemsize),
+                socket.MSG_CMSG_CLOEXEC,
+            )
+            for level, kind, data in control:
+                if (level, kind) == (socket.SOL_SOCKET, socket.SCM_RIGHTS):
+                    received.frombytes(data[: len(data) - len(data) % received.itemsize])
+            if received or request[:1] == b"D":
+                try:
+                    if request[:1] != b"D" or len(received) > 1 or flags & (socket.MSG_CTRUNC | socket.MSG_TRUNC):
+                        raise OSError(errno.EINVAL, "Invalid archive directory request")
+                    fd = _collect_directory_entries(request[1:], received[0] if received else None)
+                except OSError as exc:
+                    channel.send(struct.pack("!I", exc.errno or errno.EIO))
+                else:
+                    _send_lookup_descriptor(channel, fd)
+                finally:
+                    for fd in received:
+                        os.close(fd)
+                continue
             if not request:
                 return
             if flags & socket.MSG_TRUNC:
@@ -234,6 +392,16 @@ def _serve_lookup_channel(channel_fd, parent_pid):
                 else:
                     channel.send(bytes(4) + os.fsencode(root))
                 continue
+            if request[:1] == b"C":
+                (mode,) = struct.unpack_from("!I", request, 1)
+                root, _, relative = request[5:].partition(b"\0")
+                try:
+                    matched, fd = _open_casefold_archive_path(Path(os.fsdecode(root)), os.fsdecode(relative), mode)
+                except OSError as exc:
+                    channel.send(struct.pack("!I", exc.errno or errno.EIO))
+                else:
+                    _send_lookup_descriptor(channel, fd, os.fsencode(matched))
+                continue
             if request[:1] != b"F":
                 channel.send(struct.pack("!I", errno.EINVAL))
                 continue
@@ -243,11 +411,7 @@ def _serve_lookup_channel(channel_fd, parent_pid):
             except OSError as exc:
                 channel.send(struct.pack("!I", exc.errno or errno.EIO))
             else:
-                try:
-                    rights = array.array("i", [fd])
-                    channel.sendmsg([bytes(4)], [(socket.SOL_SOCKET, socket.SCM_RIGHTS, rights)])
-                finally:
-                    os.close(fd)
+                _send_lookup_descriptor(channel, fd)
 
 
 if __name__ == "__main__":

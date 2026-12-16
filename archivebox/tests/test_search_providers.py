@@ -175,6 +175,25 @@ def test_meta_search_matches_json_values_and_shared_crawls(crawl):
         assert not matches("Study")
 
 
+def test_metadata_skips_impossible_scalar_casts_without_losing_numeric_matches(crawl):
+    from django.db import connection
+
+    snap = Snapshot.objects.create(
+        id=UUID("abcdef00-1234-1234-1234-123456789abc"),
+        crawl=crawl,
+        url="https://github.com/sqlite/sqlite",
+        output_size=58794361,
+    )
+    scope = Snapshot.objects.filter(crawl=crawl)
+    for term in ("github", "abcdef00", "58794361", snap.created_at.strftime("%Y-%m-%d")):
+        assert list(SnapshotSearch(scope, "meta:" + term).queryset()) == [snap]
+    if connection.vendor == "sqlite":
+        sql = str(SnapshotSearch(scope, "meta:github").queryset().values("pk").order_by().query)
+        assert 'CAST("core_snapshot"."output_size" AS text)' not in sql
+        assert 'CAST("core_snapshot"."created_at" AS text)' not in sql
+        assert 'CAST("core_snapshot"."id" AS text)' not in sql
+
+
 def test_absent_json_substrings_do_not_visit_unrelated_entries(crawl):
     from django.db import connection
     from archivebox.search.language import ConfigContains, recorded_path_contains

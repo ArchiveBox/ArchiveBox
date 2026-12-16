@@ -13,7 +13,7 @@ from urllib.parse import parse_qs, urlsplit
 import pytest
 from abx_plugins import get_plugins_dir
 from playwright.sync_api import sync_playwright
-from django.core.signals import request_started
+from django.core.handlers.wsgi import WSGIHandler
 
 from archivebox.core.models import ArchiveResult
 from archivebox.core.context_processors import get_static_cache_key
@@ -113,7 +113,7 @@ def test_replay_cache_policy_uses_hash_result_without_manifest_reads(snapshot, c
 
 @pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize("hash_state", ["missing", "failed", "malformed", "complete", "broken_manifest"])
-def test_repeat_replay_reuses_archived_payloads(snapshot, live_server, browser_runtime, hash_state):
+def test_repeat_replay_reuses_archived_payloads(snapshot, live_server, browser_runtime, hash_state, monkeypatch):
     resolve_abxpkg_binary_env(browser_runtime["lib_dir"], deps_from=Path(get_plugins_dir()) / "archivewebpage/config.json")
     port = urlsplit(live_server.url).port
     machine = Machine.current()
@@ -161,13 +161,16 @@ def test_repeat_replay_reuses_archived_payloads(snapshot, live_server, browser_r
     url = build_snapshot_url(str(snapshot.id), "archivewebpage/archivewebpage.wacz") + "?preview=1"
     path = "archivewebpage/archivewebpage.wacz"
     detail_url = build_snapshot_url(str(snapshot.id), "index.html") + f"#{path}"
-    worker_requests = []
+    worker_responses = []
+    get_response = WSGIHandler.get_response
 
-    def record_worker_request(sender, environ, **kwargs):
-        if environ["PATH_INFO"].endswith("/replay/sw-index.js"):
-            worker_requests.append(environ["QUERY_STRING"])
+    def record_worker_response(handler, request):
+        response = get_response(handler, request)
+        if request.path_info.endswith("/replay/sw-index.js"):
+            worker_responses.append((request.META["QUERY_STRING"], response.status_code, len(response.content)))
+        return response
 
-    request_started.connect(record_worker_request)
+    monkeypatch.setattr(WSGIHandler, "get_response", record_worker_response)
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(
             executable_path=str(browser_runtime["chrome_binary"]),
@@ -183,7 +186,7 @@ def test_repeat_replay_reuses_archived_payloads(snapshot, live_server, browser_r
             page = context.new_page()
             for attempt in range(2):
                 ranges.clear()
-                worker_requests.clear()
+                worker_responses.clear()
                 if attempt:
                     page.reload(wait_until="load")
                 else:
@@ -194,12 +197,13 @@ def test_repeat_replay_reuses_archived_payloads(snapshot, live_server, browser_r
                 # Valid ZIP metadata versions the replay even when the optional
                 # hashes result is absent, failed, or malformed.
                 if attempt:
-                    # Registration options must agree with the embedded UI.
-                    # Otherwise each side changes updateViaCache and downloads
-                    # the unchanged worker before the replay can start.
-                    assert worker_requests == ["serveIndex=1"], worker_requests
+                    # Chromium can revalidate from both the preview and the
+                    # embedded viewer. Neither should download the same script.
+                    assert worker_responses
+                    assert set(worker_responses) == {("serveIndex=1", 304, 0)}, worker_responses
                     assert not ranges, f"Repeat replay fetched WACZ bytes again: {ranges}"
                 else:
+                    assert any(query == "serveIndex=1" and status == 200 and size > 0 for query, status, size in worker_responses)
                     assert ranges, "An uncached replay must load real archived response bytes"
                     # This complete archive fits within one bounded range read;
                     # dependent iframe resources should reuse those same bytes.
@@ -220,5 +224,4 @@ def test_repeat_replay_reuses_archived_payloads(snapshot, live_server, browser_r
             link.click()
             assert page.evaluate("location.hash") == f"#{path}"
         finally:
-            request_started.disconnect(record_worker_request)
             browser.close()

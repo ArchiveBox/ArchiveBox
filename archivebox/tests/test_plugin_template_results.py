@@ -14,6 +14,20 @@ from archivebox.core.models import ArchiveResult
 pytestmark = pytest.mark.django_db
 
 
+def test_manifest_sources_preserves_escaped_paths_and_capture_order(snapshot):
+    paths = ["all/a'b</script>.png", "all/雪.png"]
+    result = ArchiveResult.objects.create(
+        snapshot=snapshot,
+        plugin="responses",
+        output_files={path: {"mimetype": "image/png", "root_relative": True, "size": 123} for path in paths},
+    )
+    other = ArchiveResult.objects.create(snapshot=snapshot, plugin="git", output_files={"skip": {}})
+    context = Context({"captures": [result, other]})
+    sources = Template("{% load core_tags %}{% manifest_sources captures 'responses,wget' %}").render(context)
+    assert sources == "".join(f"{{path:'{escapejs(path)}',plugin:'responses',root:true,mime:'image/png',size:123}}," for path in paths)
+    assert "</script>" not in sources
+
+
 @pytest.mark.parametrize("plugin", ["dom", "wget", "singlefile", "readability", "defuddle"])
 @pytest.mark.parametrize("static", [False, True])
 def test_only_scriptless_live_cards_select_passive_thumbnail(snapshot, plugin, static):

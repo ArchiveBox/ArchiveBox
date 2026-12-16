@@ -1126,6 +1126,54 @@ def test_opening_files_from_queued_snapshot_stops_detached_progress_monitor(snap
 
 
 @pytest.mark.django_db(transaction=True)
+def test_archivewebpage_screenshot_fills_card_on_snapshot_origin(snapshot, live_server, browser_runtime):
+    from urllib.parse import urlsplit
+    from playwright.sync_api import sync_playwright
+    from archivebox.machine.models import Machine
+
+    port = urlsplit(live_server.url).port
+    machine = Machine.current()
+    machine.config = {
+        **machine.config,
+        "BASE_URL": f"http://archivebox.localhost:{port}",
+        "SERVER_SECURITY_MODE": "safe-onedomain-nojsreplay",
+    }
+    machine.save(update_fields=["config"])
+    snapshot.permissions = "public"
+    snapshot.status = snapshot.StatusChoices.SEALED
+    snapshot.save(update_fields=["permissions", "status"])
+    for plugin, filename, source, mime in (
+        ("archivewebpage", "archivewebpage.wacz", FIXTURE.parent / "memento/iframetest.wacz", "application/wacz"),
+        ("screenshot", "screenshot.png", IMAGE_FIXTURE, "image/png"),
+    ):
+        path = Path(snapshot.output_dir) / plugin / filename
+        path.parent.mkdir(parents=True)
+        shutil.copyfile(source, path)
+        ArchiveResult.objects.create(
+            snapshot=snapshot,
+            plugin=plugin,
+            status=ArchiveResult.StatusChoices.SUCCEEDED,
+            output_str=filename,
+            output_files={filename: {"size": path.stat().st_size, "mimetype": mime}},
+            output_size=path.stat().st_size,
+        )
+
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(executable_path=str(browser_runtime["chrome_binary"]), args=browser_runtime["chrome_args"])
+        page = browser.new_page(viewport={"width": 1280, "height": 900})
+        # Only a same-origin snapshot page can change the image inside the card on load.
+        page.goto(f"http://archivebox.localhost:{port}{snapshot.get_absolute_url()}/index.html#screenshot/screenshot.png")
+        page.locator(".output-stack-html").click()
+        for container in (".stack-cover", ".stack-tray"):
+            frame = page.locator(f'{container} iframe[title="archivewebpage card"]')
+            image = frame.content_frame.locator("img.screenshot-thumbnail")
+            image.evaluate("img => img.decode()")
+            assert image.evaluate("img => getComputedStyle(img).objectFit") == "cover"
+            assert image.bounding_box()["height"] == pytest.approx(frame.bounding_box()["height"], abs=1)
+        browser.close()
+
+
+@pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize("width", [390, 1920])
 def test_stack_cover_and_expanded_card_load_same_document(snapshot, live_server, browser_runtime, width):
     from urllib.parse import urlsplit
