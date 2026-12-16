@@ -1,12 +1,12 @@
 __package__ = "archivebox.machine"
 
 import json
+import logging
 import re
 import shlex
 from typing import Any
 
 
-SENSITIVE_ENV_KEY_PARTS = ("KEY", "TOKEN", "SECRET")
 SHELL_ENV_KEY_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
 
@@ -21,8 +21,11 @@ def stringify_env_value(value: Any) -> str:
 
 
 def is_redacted_env_key(key: str) -> bool:
-    upper_key = str(key or "").upper()
-    return any(part in upper_key for part in SENSITIVE_ENV_KEY_PARTS)
+    from archivebox.config.common import is_sensitive_config_key
+
+    # Old rows can still contain passwords and plugin credentials inline.
+    # Preserve the broader KEY exclusion used by shell exports as well.
+    return "KEY" in str(key or "").upper() or is_sensitive_config_key(key)
 
 
 def redact_env(env: dict[str, Any] | None) -> dict[str, Any]:
@@ -74,7 +77,7 @@ def migrate_process_env(*, batch_size=500, wait_for_turn=None) -> int:
     # values. Pydantic's JSON parser reuses those strings across rows. Older
     # records can contain typed JSON, including nested numbers and booleans.
     strings = TypeAdapter(dict[str, str])
-    count = scanned = 0
+    count = scanned = skipped = 0
     recent = {}
     sensitive = lru_cache(maxsize=2048)(is_sensitive_config_key)
     last = None
@@ -89,6 +92,8 @@ def migrate_process_env(*, batch_size=500, wait_for_turn=None) -> int:
             )
             page = cursor.fetchall()
         if not page:
+            if skipped:
+                logging.getLogger(__name__).warning("Left %d non-object Process.env values unchanged.", skipped)
             return count
         last = page[-1][0]
         if time.monotonic() >= report_at:
@@ -125,7 +130,10 @@ def migrate_process_env(*, batch_size=500, wait_for_turn=None) -> int:
                 copies = [(pk, raw, inline)]
                 identical[layout] = (env, copies)
             if not isinstance(env, dict):
-                raise RuntimeError(f"Invalid Process.env for {pk}")
+                # JSONField accepts scalars and arrays. Keep them verbatim so
+                # one old row cannot block the remaining pages on every retry.
+                skipped += 1
+                continue
             group = (kind, str(env.get("PATH", "")), "CHROME_ARGS" in env)
             if group in groups:
                 shared, rows = groups[group]

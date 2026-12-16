@@ -165,7 +165,28 @@ def test_migrate_process_env_preserves_history_and_repeated_runs():
     assert list(rows.values_list("config_set_id", flat=True)) == [config_set.pk] * len(hooks)
 
 
-def test_process_env_admin_search_and_replay(admin_client, snapshot):
+def test_migrate_process_env_keeps_non_object_json_and_continues(caplog):
+    from archivebox.machine.env_util import migrate_process_env
+
+    machine = Process.current().machine
+    legacy = Process.objects.create(machine=machine, status="exited")
+    Process.objects.filter(pk=legacy.pk).update(env=["legacy-value"])
+    env = {"LANG": "日本語", "ADMIN_PASSWORD": "private-value"}
+    hook = Process.objects.create(machine=machine, status="exited", env=env)
+    assert migrate_process_env() == 1
+    assert "Left 1 non-object Process.env" in caplog.text and "legacy-value" not in caplog.text
+    legacy.refresh_from_db()
+    assert legacy.env == ["legacy-value"]
+    assert legacy.config_set_id is None
+    assert legacy.get_process_env_value("DELETE_AFTER") is None
+    hook.refresh_from_db()
+    assert hook.config_set_id is not None
+    assert hook.config_set.config == {"LANG": "日本語"}
+    assert hook.env == env
+    assert migrate_process_env() == 0
+
+
+def test_process_env_admin_search_and_replay(admin_client, snapshot, django_user_model):
     from django.urls import reverse
     from archivebox.core.models import ArchiveResult
     from archivebox.tests.conftest import ADMIN_TEST_HOST
@@ -176,7 +197,7 @@ def test_process_env_admin_search_and_replay(admin_client, snapshot):
         process_type="hook",
         status="exited",
         config_set=shared,
-        env={"TITLE_TIMEOUT": "31"},
+        env={"TITLE_TIMEOUT": "31", "ADMIN_PASSWORD": "private-value"},
     )
     result = ArchiveResult.objects.create(snapshot=snapshot, process=hook, plugin="title")
     response = admin_client.get(reverse("admin:machine_process_changelist"), {"q": "SharedAgent"}, HTTP_HOST=ADMIN_TEST_HOST)
@@ -188,10 +209,25 @@ def test_process_env_admin_search_and_replay(admin_client, snapshot):
     assert detail.status_code == 200
     assert b"USER_AGENT=SharedAgent" in detail.content
     assert b"TITLE_TIMEOUT=31" in detail.content
+    assert b"private-value" not in detail.content
     command = admin_client.get(reverse("admin:core_archiveresult_replay_command", args=[result.pk]), HTTP_HOST=ADMIN_TEST_HOST)
     assert command.status_code == 200
     assert "USER_AGENT=SharedAgent" in command.json()["command"]
     assert "TITLE_TIMEOUT=31" in command.json()["command"]
+    assert b"private-value" not in command.content
+
+    admin_client.logout()
+    for user in (
+        None,
+        django_user_model.objects.create_user(username="reader"),
+        django_user_model.objects.create_user(username="staff", is_staff=True),
+    ):
+        if user:
+            admin_client.force_login(user)
+        for view, pk in (("machine_process_change", hook.pk), ("core_archiveresult_replay_command", result.pk)):
+            response = admin_client.get(reverse(f"admin:{view}", args=[pk]), HTTP_HOST=ADMIN_TEST_HOST)
+            assert response.status_code in (302, 403)
+            assert b"SharedAgent" not in response.content
 
 
 def test_process_env_changes_do_not_change_other_hooks():

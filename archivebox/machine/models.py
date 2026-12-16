@@ -1349,9 +1349,8 @@ class Process(ModelWithDeleteAfter, models.Model):
         # Importer recovery, log paths and retention only need inline keys.
         # Reading the resolved env here would fetch a deferred config_set_id
         # for every owner, even when checking an ordinary running process.
-        if key in PROCESS_ENV_KEYS and "env" in vars(self):
-            return vars(self)["env"].get(key)
-        return self.env.get(key)
+        env = vars(self)["env"] if key in PROCESS_ENV_KEYS and "env" in vars(self) else self.env
+        return env.get(key) if isinstance(env, dict) else None
 
     def get_delete_after_config_value(self):
         value = self.get_process_env_value("DELETE_AFTER")
