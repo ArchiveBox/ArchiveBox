@@ -325,6 +325,18 @@ def test_rescan_resumes_after_real_interrupt_in_requested_order(initialized_arch
         assert list(Snapshot.objects.order_by("id" if reverse else "-id").values_list("pk", "created_at", "crawl_id")) == expected
 
 
+def test_update_records_rejected_migration_exit_code(initialized_archive):
+    from archivebox.machine.models import Process
+
+    result = run_archivebox_cmd(["update", "--migrate-only", "--rescan", "--resume", "0"], cwd=initialized_archive)
+    assert result.returncode == 2
+    assert "--rescan cannot be combined with --resume" in result.stderr
+    with use_archivebox_db(initialized_archive):
+        command = Process.objects.get(process_type=Process.TypeChoices.UPDATE)
+        assert command.status == Process.StatusChoices.EXITED
+        assert command.exit_code == result.returncode
+
+
 def test_update_runs_successfully_on_empty_archive(initialized_archive):
     """Test that update runs without error on empty archive."""
     result = run_archivebox_cmd(

@@ -368,7 +368,9 @@ def update(
         ),
     )
     touched_snapshot_ids: set[str] = set()
-    exit_code = 0
+    # A database error can escape mid-batch. Record success only after the
+    # command finishes, so a failed migration isn't reported as successful.
+    exit_code = 1
 
     try:
         if rescan and (resume or continuous):
@@ -583,12 +585,18 @@ def update(
         print("[yellow]Hint: resume this idempotent update with:[/yellow]")
         print(f"    [green]{shlex.join(resume_cmd)}[/green]")
         raise SystemExit(exit_code)
-    except SystemExit as err:
-        if isinstance(err.code, int):
-            exit_code = err.code
-        elif err.code:
-            exit_code = 1
+    except (click.ClickException, click.exceptions.Exit) as err:
+        exit_code = err.exit_code
         raise
+    except ValueError:
+        # main() presents invalid filter values as Click parameter errors.
+        exit_code = click.BadParameter.exit_code
+        raise
+    except SystemExit as err:
+        exit_code = err.code if isinstance(err.code, int) else int(err.code is not None)
+        raise
+    else:
+        exit_code = 0
     finally:
         command.mark_exited(exit_code=exit_code)
         if stop_daemon_stack:
