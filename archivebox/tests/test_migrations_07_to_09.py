@@ -85,6 +85,9 @@ def test_migration_progress_in_terminal(archive_07):
             if args == ["init"]:
                 count = len(original_data["archiveresults"])
                 assert f"{count}/{count} ArchiveResults" in text, text
+                # 0042 uses a plain grouped QuerySet.iterator(). It reads
+                # one group per snapshot with no progress calls of its own.
+                assert f"core.0042 core_archiveresult {len(original_data['snapshots'])} rows" in text, text
             elif "--limit=2" in args:
                 assert "Migrating Process.env" not in text
             else:

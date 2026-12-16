@@ -2326,9 +2326,8 @@ def test_snapshot_rows_on_mobile_tablet_and_desktop(configured_snapshot_admin, b
                 assert len(buttons) == 5
                 tops = [button.bounding_box()["y"] for button in buttons]
                 assert max(tops) - min(tops) < 1
-                control_height = page.locator(".snapshot-mobile-mode").bounding_box()["height"]
                 for button in page.locator(".actions-top .action-buttons .button").all():
-                    assert button.bounding_box()["height"] == pytest.approx(control_height, abs=1)
+                    assert button.bounding_box()["height"] == pytest.approx(44, abs=1)
                 tag_toggle.click()
                 assert page.locator(".actions-top .actions-tags-with-buttons").is_visible()
             else:

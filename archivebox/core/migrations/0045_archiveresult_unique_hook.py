@@ -1,7 +1,5 @@
 from django.db import migrations, models
 
-from archivebox.misc.progress import migration_rows
-
 
 def deduplicate_archiveresults_per_hook(apps, schema_editor):
     """Give historical duplicate rows unique hook identities.
@@ -16,7 +14,7 @@ def deduplicate_archiveresults_per_hook(apps, schema_editor):
     duplicate_groups = (
         ArchiveResult.objects.values("snapshot_id", "plugin", "hook_name").annotate(count=models.Count("id")).filter(count__gt=1)
     )
-    for group in migration_rows(duplicate_groups.iterator(chunk_size=200), None, "groups"):
+    for group in duplicate_groups.iterator(chunk_size=200):
         lookup = {
             "snapshot_id": group["snapshot_id"],
             "plugin": group["plugin"],
