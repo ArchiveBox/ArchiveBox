@@ -64,11 +64,13 @@ def test_public_date_search_paginates_without_stream_cache(client, crawl):
         return [html.tostring(row, with_tail=False) for row in doc.xpath('//table[@id="table-bookmarks"]/tbody/tr')]
 
     full_rows = table_rows(first)
+    assert b'id="folder-sidebar"' in first.content
     for phase, expected in (("preview", full_rows[:1]), ("rows", full_rows)):
         fragment = client.get("/public/", params, HTTP_HOST=HOST, HTTP_X_ARCHIVEBOX_SEARCH_FRAGMENT=phase)
         assert table_rows(fragment) == expected
         assert b'class="public-pagination"' in fragment.content and b"data-export-format" in fragment.content
         assert b'id="changelist-search"' not in fragment.content and b"<head>" not in fragment.content
+        assert b'id="folder-sidebar"' not in fragment.content
         assert fragment.has_header("X-ArchiveBox-Search-More-Rows") == (phase == "preview")
         assert "X-ArchiveBox-Search-Fragment" in fragment["Vary"]
 

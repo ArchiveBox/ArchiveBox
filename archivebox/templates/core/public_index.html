@@ -686,7 +686,7 @@
 {% block body %}
     {% partialdef search-results inline %}
     <div class="snapshot-library public-library">
-        {% if not search_retained %}{% include "core/folder_sidebar.html" %}{% endif %}
+        {% if not search_fragment %}{% include "core/folder_sidebar.html" %}{% endif %}
     <div id="content-main" class="public-snapshot-list">
         <div class="public-snapshot-toolbar">
             {% if not search_fragment %}
@@ -901,7 +901,7 @@
                     const doc = searchFragment(html)
                     if (controller.signal.aborted) return
                     if (!exportsUpdated) {
-                        window.archiveboxRefreshLibraryExportLinks?.(doc)
+                        window.archiveboxRefreshLibraryExportLinks?.(doc, listUrl.searchParams)
                         exportsUpdated = true
                     }
                     if (!doc.querySelector('.public-snapshot-count .archivebox-search-stream-status')) {

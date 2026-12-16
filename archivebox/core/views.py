@@ -1883,12 +1883,8 @@ class PublicIndexView(ListView):
         except (ValueError, TypeError) as err:
             raise Http404(f"Invalid page ({page_number}): {err}") from err
 
-        streamed_ids = streamed_page_ids(self.request) if query else None
-        if streamed_ids is not None:
-            # Recheck visibility and active filters while hydrating this wave.
-            by_id = {snap.pk: snap for snap in queryset.filter(pk__in=streamed_ids).order_by()}
-            snapshots = [by_id[pk] for pk in streamed_ids if pk in by_id]
-        elif self.public_search_uses_sql:
+        page_ids = streamed_page_ids(self.request) if query else None
+        if page_ids is None and self.public_search_uses_sql:
             # Reuse the chronological index probe for broad metadata matches.
             # SQLite can otherwise choose the visibility index and sort all
             # qualifying rows for the first page. Fetch display fields afterward.
@@ -1899,7 +1895,13 @@ class PublicIndexView(ListView):
                 start=start,
                 size=page_size + 1,
             )
-            by_id = {snapshot.pk: snapshot for snapshot in queryset.filter(pk__in=page_ids).order_by()}
+        if page_ids is not None:
+            # Recheck visibility and the complete expression on just these
+            # rows. Rebuilding all matching tag assignments delays even a
+            # one-row preview for a common tag.
+            hydration = queryset.filter(pk__in=page_ids).order_by()
+            hydration.query._archivebox_candidate_row = True
+            by_id = {snapshot.pk: snapshot for snapshot in hydration}
             snapshots = [by_id[pk] for pk in page_ids if pk in by_id]
         elif query:
             # URL searches need only the requested rows and one lookahead;
@@ -1997,7 +1999,9 @@ class PublicIndexView(ListView):
             self.retained_rows, self.row_cursor = search_row_cursor(snapshots, previous)
             context["search_retained"] = self.retained_rows
             snapshots = snapshots[self.retained_rows :]
-        if not context.get("search_retained"):
+        # Search replaces the table and footer. The live sidebar keeps its
+        # own pagination and updates its links from the submitted URL.
+        if not self.search_fragment or (settings.CUSTOM_TEMPLATES_ENABLED and not context.get("search_retained")):
             context.update(sidebar_context(self.request, public=True, folder_tree=context["folder_tree"]))
         if not self.search_fragment:
             context["search_placeholder"] = sidebar_search_placeholder(
