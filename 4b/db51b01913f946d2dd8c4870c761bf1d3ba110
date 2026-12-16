@@ -1,0 +1,37 @@
+archivebox/core/templates/static/directory_index.html
+  s_0bec82fa9a1897::t_f730dc3814ebf4 279,516,695-717,719,723-725,741-742,780,782,792,866-868,886,909-913
+archivebox/core/templates/static/highlight.html
+  s_0bec82fa9a1897::t_5ebadd43c0811e 2,52
+archivebox/core/templates/static/marked.umd.min.js
+  s_0bec82fa9a1897::t_ac70845a9406bf 1-126
+archivebox/core/templates/static/preview_mode.html
+  s_0bec82fa9a1897::t_9f9db3ba6e41a0 1-101
+archivebox/core/templatetags/core_tags.py
+  s_0bec82fa9a1897::t_cbfbc2d71ce5bd 467,471,473,514,1360-1363,1365,1445-1467
+archivebox/misc/serve_static.py
+  s_0bec82fa9a1897::t_fed21259ce00b0 673-674,784,787-800,802,819-823,825-827,853-854,1647-1651
+archivebox/templates/core/snapshot.html
+  s_0bec82fa9a1897::t_12d3d6cf7733e7 1835,1837-1841,2044-2060
+archivebox/templates/includes/preview_height.html
+  s_0bec82fa9a1897::t_908badf3583d0b 4,8-14
+archivebox/tests/test_serve_static.py
+  s_0bec82fa9a1897::t_2a434d6a999609 754,1314-1347
+archivebox/tests/test_zip_preview.py
+  s_0bec82fa9a1897::t_69633c3e0340d6 368-374,380-449
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "4bdb51b01913f946d2dd8c4870c761bf1d3ba110",
+  "prompts": {},
+  "sessions": {
+    "s_0bec82fa9a1897": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a272e8-7d04-7193-bf17-fe291ad7d68c",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
