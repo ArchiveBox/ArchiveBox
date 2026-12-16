@@ -22,7 +22,6 @@ class MigrationProgress:
     def __init__(self, label: str, total: int | None = None, unit: str = ""):
         self.label = label
         self.total = total
-        self.estimated = False
         self.unit = unit
         self.done = 0
         self.started = monotonic()
@@ -68,6 +67,7 @@ class MigrationProgress:
 
     def render(self):
         with suppress(Exception):
+            self.estimated = False
             label, done, total, unit, started = self.sample()
             elapsed = monotonic() - started
             if (total or done) == 1:
@@ -89,7 +89,7 @@ class MigrationProgress:
                 # finished (or impose a deadline) based on time alone.
                 if done >= 250 and unit and unit != "VM steps" and elapsed > 0:
                     label += f"  {done / elapsed:,.0f}/s"
-                percent = 100 * elapsed / (elapsed + 10)
+                percent = 99 if total else 100 * elapsed / (elapsed + 10)
                 text = f"~{int(percent):2}%"
             if self.bar.finished and percent < 100:
                 self.bar.reset(self.task)
@@ -97,18 +97,99 @@ class MigrationProgress:
         return self.bar
 
 
+class _ReadRows:
+    """Count rows delivered by a cursor, without retaining any row values."""
+
+    def __init__(self, progress, table, cursor, page_key, full_table):
+        self.progress = progress
+        self.table = table
+        self.factory = cursor.row_factory
+        self.page_key = page_key
+        self.full_table = full_table
+        self.done = 0
+        self.started = monotonic()
+        self.total = progress.estimates.get(table) if full_table else None
+        self.estimated = bool(self.total)
+        previous = progress.read
+        if page_key and previous and previous.page_key == page_key and not full_table:
+            self.done = previous.done
+            self.started = previous.started
+            self.total = previous.total
+            self.estimated = previous.estimated
+            # Only the second page proves this is a scan rather than a
+            # one-off LIMIT. Count once if SQLite can use a covering index.
+            if previous.full_table and self.factory is None:
+                query = f'SELECT COUNT(*) FROM "{table}"'
+                with suppress(Exception):
+                    plan = cursor.connection.execute("EXPLAIN QUERY PLAN " + query).fetchone()
+                    if plan and "COVERING INDEX" in plan[-1]:
+                        self.total = cursor.connection.execute(query).fetchone()[0]
+                        self.estimated = False
+
+    def __call__(self, cursor, row=None):
+        # SQLite passes the assembled tuple. Psycopg asks once for a row
+        # maker and supplies sequences of values to it as it fetches.
+        if row is None:
+            return self.postgres_row
+        self.advance()
+        return row
+
+    def postgres_row(self, values):
+        self.advance()
+        return tuple(values)
+
+    def advance(self):
+        self.done += 1
+        # A point lookup inside a backfill must not replace the outer scan.
+        if self.progress.read is not self and (self.done >= 2 or (self.page_key and not self.progress.read)):
+            self.progress.read = self
+
+
 class DatabaseProgress(MigrationProgress):
-    """Sample the statement in flight, never execute SQL on its connection."""
+    """Observe reads and writes on the migration thread. Rendering never runs SQL."""
 
     statement = None
     steps = 0
     postgres_sample = None
+    read = None
+    migration = False
+
+    def observe_cursor(self, sql, cursor, vendor):
+        # Attach only to this query's default cursor. Reusing a cursor for
+        # another statement must not count RETURNING rows or stack callbacks.
+        if isinstance(cursor.row_factory, _ReadRows):
+            cursor.row_factory = cursor.row_factory.factory
+        if self.unit or not sql[:20].lstrip().upper().startswith("SELECT"):
+            return
+        match = re.search(r'\bFROM\s+"?(\w+)"?', sql[:4096], re.I)
+        if not match:
+            return
+        table = match[1]
+        if table.startswith(("sqlite_", "pg_", "django_")):
+            return
+        if vendor == "postgresql":
+            from psycopg.rows import tuple_row
+
+            if cursor.row_factory is not tuple_row:
+                return
+        elif vendor != "sqlite" or cursor.row_factory is not None:
+            return
+        tail = sql[match.end() :].upper()
+        # A foreground ownership check can read from the very table being
+        # migrated. Only combine pages with the same projection and ordering.
+        if re.search(r"\bLIMIT 1\s*$", tail):
+            return
+        _, ordered, order = tail.rpartition(" ORDER BY ")
+        page_key = hash((sql[: match.end()], order.partition(" LIMIT ")[0])) if ordered and " LIMIT " in order else None
+        full_table = not re.search(r"\b(?:WHERE|JOIN|GROUP BY|UNION|OFFSET)\b", tail)
+        cursor.row_factory = _ReadRows(self, table, cursor, page_key, full_table)
 
     def sql(self, execute, sql, params, many, context):
-        # A grouped query can spend minutes finding the first row. Keep its
-        # database signal until the Python loop has a count of its own.
+        # An explicitly counted migration doesn't need another row callback.
         if self.unit and self.done:
             return execute(sql, params, many, context)
+        with suppress(Exception):
+            self.observe_cursor(sql, context["cursor"].cursor, context["connection"].vendor)
         self.steps = 0
         self.statement = sql, monotonic()
         try:
@@ -135,6 +216,10 @@ class DatabaseProgress(MigrationProgress):
         if statement is None or monotonic() - statement[1] < 0.1:
             if self.unit:
                 return super().sample()
+            if read := self.read:
+                label = f"{self.label} {read.table}" if self.migration else self.label
+                self.estimated = read.estimated
+                return label, read.done, read.total, "rows", read.started
             return self.label, self.done, None, "rows" if self.done else "", self.started
         sql, started = statement
         # Only display identifiers, never user values or a full SQL string.
@@ -199,8 +284,11 @@ class DatabaseProgress(MigrationProgress):
 
     @contextmanager
     def observe(self, connection):
+        from archivebox.misc.db import approximate_row_counts
+
         with ExitStack() as stack:
             if self.live:
+                self.estimates = approximate_row_counts(connection)
                 with suppress(Exception):
                     raw = connection.connection
                     if connection.vendor == "sqlite":
@@ -245,7 +333,15 @@ def migration_progress(label, total=None, unit="", *, database=False):
                     handler.addFilter(show_log)
         token = current_progress.set(progress if progress.live else None)
         try:
-            yield progress
+            with ExitStack() as stack:
+                if isinstance(progress, DatabaseProgress) and progress.live:
+                    from django.db import connection
+
+                    stack.enter_context(progress.observe(connection))
+                yield progress
+                if isinstance(progress, DatabaseProgress) and progress.read and not progress.migration:
+                    progress.read.total = progress.read.done
+                    progress.read.estimated = False
         finally:
             current_progress.reset(token)
     finally:

@@ -15,7 +15,7 @@ import fcntl
 import os
 import time
 from collections.abc import Callable
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from sqlite3 import OperationalError as SQLiteOperationalError
 
 from archivebox.config import CONSTANTS
@@ -742,7 +742,6 @@ def apply_migrations(
     """Apply pending Django migrations"""
     from django.core.management import call_command
     from django.core.management.commands.migrate import Command
-    from django.db import connection
     from archivebox.misc.progress import migration_progress
 
     with migration_lock(stdout=stderr or stdout):
@@ -759,14 +758,19 @@ def apply_migrations(
         # Do not replay a whole migration run on an arbitrary lock error.
         # Django records completed migrations; the next explicit run resumes.
 
-        with migration_progress("Applying migrations", database=True) as progress, progress.observe(connection):
+        with migration_progress("Applying migrations", database=True) as progress:
 
             class Migrate(Command):
                 def migration_progress_callback(self, action, migration=None, fake=False):
                     if action == "apply_start" and migration is not None:
+                        progress.read = None
+                        progress.migration = True
                         progress.label = f"{migration.app_label}.{migration.name.split('_')[0]}"
                         progress.done = 0
                         progress.started = time.monotonic()
+                    elif action == "apply_success" and progress.read and progress.live:
+                        with suppress(Exception):
+                            progress.live.refresh()
                     super().migration_progress_callback(action, migration, fake)
 
             call_command(

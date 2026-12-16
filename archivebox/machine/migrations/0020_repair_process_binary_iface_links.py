@@ -1,8 +1,6 @@
 from django.db import migrations
 from django.utils import timezone
 
-from archivebox.misc.progress import migration_rows
-
 
 def _ensure_placeholder_iface(NetworkInterface, machine_id, hostname):
     iface = NetworkInterface.objects.filter(machine_id=machine_id).order_by("-modified_at", "-created_at").first()
@@ -36,8 +34,7 @@ def repair_process_iface_links(apps, schema_editor):
     iface_by_machine = {}
 
     qs = Process.objects.filter(machine_id__isnull=False, iface_id__isnull=True)
-    rows = qs.only("id", "machine_id").iterator(chunk_size=500)
-    for process in migration_rows(rows, None, "processes"):
+    for process in qs.only("id", "machine_id").iterator(chunk_size=500):
         iface = iface_by_machine.get(process.machine_id)
         if iface is None:
             machine = machines.get(process.machine_id)

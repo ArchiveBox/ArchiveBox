@@ -5,8 +5,6 @@ import uuid
 from django.db import migrations
 from django.db.models import Q
 
-from archivebox.misc.progress import migration_rows
-
 
 VALID_PERMISSIONS = {"public", "unlisted", "private"}
 BATCH_SIZE = 1000
@@ -109,8 +107,7 @@ def hydrate_persona_permissions(apps, schema_editor):
     batch = []
     missing_permissions = Q(permissions__isnull=True) | (Q(permissions__isnull=False) & ~Q(permissions__in=VALID_PERMISSIONS))
 
-    rows = Persona.objects.filter(missing_permissions).iterator(chunk_size=BATCH_SIZE)
-    for persona in migration_rows(rows, None, "personas"):
+    for persona in Persona.objects.filter(missing_permissions).iterator(chunk_size=BATCH_SIZE):
         config = dict(persona.config or {})
         resolved = dict(base_config)
         resolved.update(config)

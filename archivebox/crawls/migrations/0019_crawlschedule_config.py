@@ -1,14 +1,11 @@
 from django.db import migrations, models
 
-from archivebox.misc.progress import migration_rows
-
 
 def copy_template_config_to_schedule(apps, schema_editor):
     CrawlSchedule = apps.get_model("crawls", "CrawlSchedule")
     db_alias = schema_editor.connection.alias
 
-    rows = CrawlSchedule.objects.using(db_alias).select_related("template").iterator(chunk_size=200)
-    for schedule in migration_rows(rows, None, "schedules"):
+    for schedule in CrawlSchedule.objects.using(db_alias).select_related("template").iterator(chunk_size=200):
         template_config = dict(schedule.template.config or {}) if schedule.template_id else {}
         CrawlSchedule.objects.using(db_alias).filter(pk=schedule.pk).update(config=template_config)
 
