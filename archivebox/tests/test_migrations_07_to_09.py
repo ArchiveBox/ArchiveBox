@@ -8,15 +8,20 @@ Migration tests from 0.7.x to 0.9.x.
 """
 
 import json
+import os
+import pty
 import re
+import select
 import sqlite3
+import termios
+import time
 import zipfile
 from uuid import UUID
 
 import pytest
 import requests
 
-from .conftest import cli_env, create_admin_and_token, start_archivebox_server, stop_archivebox_process
+from .conftest import cli_env, create_admin_and_token, run_archivebox_cmd, start_archivebox_server, stop_archivebox_process
 
 from .migrations_helpers import (
     SCHEMA_0_7,
@@ -53,12 +58,46 @@ def archive_07(tmp_path):
     return tmp_path, db_path, original_data
 
 
+def test_migration_progress_in_terminal(archive_07):
+    work_dir, db_path, original_data = archive_07
+    env = cli_env(disable_extractors=True, SHOW_PROGRESS="True", TERM="xterm-256color")
+    for args, label in [(["init"], "core.0027"), (["update", "--migrate-only", "--limit=2"], "2/2 snapshots")]:
+        master, slave = pty.openpty()
+        termios.tcsetwinsize(slave, (30, 80))
+        output = bytearray()
+        process = None
+        try:
+            process = run_archivebox_cmd(args, cwd=work_dir, env=env, stdout=slave, stderr=slave, wait=False)
+            deadline = time.monotonic() + 60
+            while time.monotonic() < deadline:
+                if select.select([master], [], [], 0.1)[0]:
+                    output.extend(os.read(master, 65536))
+                elif process.poll() is not None:
+                    break
+            text = output.decode(errors="replace")
+            assert process.poll() == 0, text
+            assert "\x1b[2K" in text and label in text, text
+            assert text.count("\x1b[?25l") == text.count("\x1b[?25h") > 0
+            if args == ["init"]:
+                count = len(original_data["archiveresults"])
+                assert f"{count}/{count} ArchiveResults" in text, text
+        finally:
+            if process is not None and process.poll() is None:
+                process.terminate()
+                process.wait(timeout=10)
+            os.close(slave)
+            os.close(master)
+    ok, msg = verify_snapshot_count(db_path, len(original_data["snapshots"]))
+    assert ok, msg
+
+
 def test_migration_preserves_snapshot_count(archive_07):
     """Migration should preserve all snapshots."""
     work_dir, db_path, original_data = archive_07
     expected_count = len(original_data["snapshots"])
 
-    result = run_archivebox_migration_cmd(work_dir, ["init"], timeout=45)
+    result = run_archivebox_migration_cmd(work_dir, ["init"], timeout=45, env={"SHOW_PROGRESS": "True"})
+    assert "\x1b[?25l" not in result.stdout + result.stderr
     assert result.returncode == 0, f"Init failed: {result.stderr}"
 
     ok, msg = verify_snapshot_count(db_path, expected_count)

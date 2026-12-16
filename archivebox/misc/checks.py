@@ -5,7 +5,7 @@ import signal
 import sys
 import time
 import threading
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from pathlib import Path
 
 from rich import print
@@ -43,6 +43,12 @@ def _exit_on_migration_interrupt():
     previous_handlers = {sig: signal.getsignal(sig) for sig in handled_signals}
 
     def handle_shutdown(_signum, _frame):
+        with suppress(Exception):
+            # os._exit bypasses Rich's cleanup even when apply_migrations
+            # would normally restore the cursor in a finally block.
+            stream = sys.stderr if sys.stderr.isatty() else sys.stdout
+            if stream.isatty():
+                os.write(stream.fileno(), b"\r\x1b[2K\x1b[?25h")
         try:
             os.write(sys.stderr.fileno(), _migration_interrupt_message().encode())
         except Exception:

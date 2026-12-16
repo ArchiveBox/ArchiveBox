@@ -5,6 +5,7 @@ from django.db import migrations
 import json
 from pathlib import Path
 from archivebox.uuid_compat import uuid7
+from archivebox.misc.progress import current_progress, migration_rows
 
 
 PROGRESS_EVERY = 10000
@@ -322,7 +323,7 @@ def copy_archiveresult_data_to_process(apps, schema_editor):
             yield from batch
 
     migrated_count = 0
-    for row in pending_rows():
+    for row in migration_rows(pending_rows(), result_count, "ArchiveResults"):
         ar_id, snapshot_id, plugin, cmd_raw, pwd, cmd_version, status, start_ts, end_ts, created_at = row
 
         # Parse cmd field
@@ -374,7 +375,7 @@ def copy_archiveresult_data_to_process(apps, schema_editor):
             raise RuntimeError(f"ArchiveResult {ar_id} was not linked to Process {process_id}")
 
         migrated_count += 1
-        if migrated_count % PROGRESS_EVERY == 0:
+        if migrated_count % PROGRESS_EVERY == 0 and not current_progress.get():
             print(f"      migrated {migrated_count}/{result_count} ArchiveResults...")
 
     cursor.execute("""
@@ -384,7 +385,11 @@ def copy_archiveresult_data_to_process(apps, schema_editor):
         LEFT JOIN machine_process AS process ON process.id = ar.process_id
         LEFT JOIN machine_binary AS binary ON binary.id = process.binary_id
     """)
-    for ar_id, cmd_raw, pwd, cmd_version, process_id, process_cmd_raw, process_pwd, binary_version in cursor:
+    for ar_id, cmd_raw, pwd, cmd_version, process_id, process_cmd_raw, process_pwd, binary_version in migration_rows(
+        cursor,
+        None,
+        "rows verified",
+    ):
         if not process_id:
             raise RuntimeError(f"ArchiveResult {ar_id} is not linked to a Process")
         if parse_cmd_field(process_cmd_raw) != parse_cmd_field(cmd_raw) or process_pwd != (pwd or ""):

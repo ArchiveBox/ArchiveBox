@@ -56,6 +56,7 @@ from archivebox.config.common import (
 from archivebox.base_models.models import PagedQuerySet
 from archivebox.misc.archive_ownership import same_archive_owner
 from archivebox.misc.db import run_db_optimize
+from archivebox.misc.progress import current_progress
 from archivebox.core.shutdown_util import foreground_shutdown_signals, raise_if_shutdown_requested
 from archivebox.plugins.discovery import current_process_attributes, get_plugin_catalog, plugin_operation, register_plugin_eventbus
 from archivebox.plugins.selection import parse_plugin_selection
@@ -1798,6 +1799,10 @@ class CrawlRunner:
                 if not completed_snapshot.error:
                     await emitted_snapshot_event.event_results_list()
                 projected = True
+                # Count terminal projections, including failed attempts. The
+                # reindex summary separately verifies which hooks succeeded.
+                if not self.show_progress and (progress := current_progress.get()):
+                    progress.done += 1
                 if self.execution_interrupted():
                     return
                 # Explicit plugin maintenance used the same cleanup phase and
