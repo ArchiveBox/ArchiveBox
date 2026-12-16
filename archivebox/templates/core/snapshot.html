@@ -1832,10 +1832,13 @@
                     // A bare file hash has no card to supply its viewer URL.
                     // Use the directory link's file preview, bypassing plugin
                     // galleries while keeping explicit replay and raw URLs intact.
-                    if (!matchingLink && path.includes('/') && !path.endsWith('/') && !selectedPreviewHash.includes('?')) {
+                    if (!matchingLink && path && !path.endsWith('/') && (path.includes('/') || /\.(md|markdown|html?)$/i.test(path))) {
                         const file = new URL(target, window.location.href)
-                        file.search = '?preview=1&raw=1'
-                        target = file.href
+                        if (!file.search || [...file.searchParams.keys()].every(key => key === 'view')) {
+                            file.searchParams.set('preview', '1')
+                            file.searchParams.set('raw', '1')
+                            target = file.href
+                        }
                     }
                     {% endif %}
                     activateCardPreview(card, matchingLink, false, target)
@@ -2038,7 +2041,23 @@
             })
             window.addEventListener('message', (event) => {
                 const frame = document.getElementById('main-frame')
-                if (event.source !== frame?.contentWindow || event.data?.type !== 'archivebox-directory-navigate') return
+                if (event.source !== frame?.contentWindow) return
+                if (event.data?.type === 'archivebox-preview-mode') {
+                    // Reflect only the selected file and mode. The shell owns
+                    // the replay origin and path, and need not reload its frame.
+                    if (event.origin !== new URL(snapshotBaseUrl, location.href).origin) return
+                    const target = new URL(frame.src)
+                    const {mode, path} = event.data
+                    if (mode === 'source' || mode === 'preview') target.searchParams.set('view', mode)
+                    else target.searchParams.delete('view')
+                    if (typeof path === 'string') target.searchParams.set('file', path)
+                    else target.searchParams.delete('file')
+                    const destination = new URL(location.href)
+                    destination.hash = getPreviewHashValueFromHref(target.href, false, false)
+                    history.replaceState(history.state, '', destination)
+                    return
+                }
+                if (event.data?.type !== 'archivebox-directory-navigate') return
                 // Plugin previews can redirect their manifest to the file browser.
                 // frame.src retains the original URL after that navigation; validate
                 // the actual sender and destination below instead of that attribute.
