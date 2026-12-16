@@ -3,6 +3,7 @@ from threading import Thread
 from datetime import datetime, timezone
 from concurrent.futures import ThreadPoolExecutor
 import json
+import time
 
 import pytest
 
@@ -36,6 +37,17 @@ def test_parse_date_normalizes_datetime_and_string_identically(value):
         parsed = parse_date(source)
         assert parsed == expected
         assert parsed.tzinfo is timezone.utc
+
+
+@pytest.mark.skipif(not hasattr(time, "tzset"), reason="requires time.tzset")
+def test_parse_date_human_readable_string_ignores_local_timezone(monkeypatch):
+    monkeypatch.setenv("TZ", "Asia/Kolkata")
+    time.tzset()
+    try:
+        assert parse_date("March 5 2021 10:00") == datetime(2021, 3, 5, 10, tzinfo=timezone.utc)
+    finally:
+        monkeypatch.undo()
+        time.tzset()
 
 
 class _ExampleHandler(BaseHTTPRequestHandler):
