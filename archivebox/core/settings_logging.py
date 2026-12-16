@@ -12,17 +12,21 @@ from archivebox.misc.logging import STDERR
 from archivebox.misc.monkey_patches import SENSITIVE_QUERY_PARAM_RE
 
 
-IGNORABLE_URL_PATTERNS = [
-    re.compile(r"/.*/?apple-touch-icon.*\.png"),
-    re.compile(r"/.*/?favicon\.ico"),
-    re.compile(r"/.*/?robots\.txt"),
-    re.compile(r"/.*/?.*\.(css|js)\.map"),
-    re.compile(r"/.*/?.*\.(css|js)\.map"),
-    re.compile(r"/static/.*"),
-    re.compile(r"/admin/jsi18n/"),
-    re.compile(r"/health/"),
-    re.compile(r"/progress\.json(?:\?.*)?"),
-]
+# Both access log handlers see every request. Compile the same alternatives
+# once, instead of rebuilding a pair of expressions per URL per handler.
+IGNORABLE_URL_PATTERNS = (
+    r"/.*/?apple-touch-icon.*\.png",
+    r"/.*/?favicon\.ico",
+    r"/.*/?robots\.txt",
+    r"/.*/?.*\.(css|js)\.map",
+    r"/static/.*",
+    r"/admin/jsi18n/",
+    r"/health/",
+    r"/progress\.json(?:\?.*)?",
+)
+_IGNORABLE_URL = "(?:" + "|".join(IGNORABLE_URL_PATTERNS) + ")"
+_IGNORABLE_GET = re.compile(f'"GET {_IGNORABLE_URL} HTTP/.*" (2..|30.|404) .+$', re.I | re.M)
+_IGNORABLE_404 = re.compile(f"Not Found: {_IGNORABLE_URL}", re.I | re.M)
 
 
 class NoisyRequestsFilter(logging.Filter):
@@ -36,23 +40,7 @@ class NoisyRequestsFilter(logging.Filter):
             logline = f'"{method} {path} HTTP/{version}" {status} 0'
         else:
             logline = record.getMessage()
-        # '"GET /api/v1/docs HTTP/1.1" 200 1023'
-        # '"GET /static/admin/js/SelectFilter2.js HTTP/1.1" 200 15502'
-        # '"GET /static/admin/js/SelectBox.js HTTP/1.1" 304 0'
-        # '"GET /admin/jsi18n/ HTTP/1.1" 200 3352'
-        # '"GET /admin/api/apitoken/0191bbf8-fd5e-0b8c-83a8-0f32f048a0af/change/ HTTP/1.1" 200 28778'
-
-        # ignore harmless 404s for the patterns in IGNORABLE_URL_PATTERNS
-        for pattern in IGNORABLE_URL_PATTERNS:
-            ignorable_GET_request = re.compile(f'"GET {pattern.pattern} HTTP/.*" (2..|30.|404) .+$', re.I | re.M)
-            if ignorable_GET_request.match(logline):
-                return False
-
-            ignorable_404_pattern = re.compile(f"Not Found: {pattern.pattern}", re.I | re.M)
-            if ignorable_404_pattern.match(logline):
-                return False
-
-        return True
+        return not (_IGNORABLE_GET.match(logline) or _IGNORABLE_404.match(logline))
 
 
 class DaphneCloseTimeoutFilter(logging.Filter):

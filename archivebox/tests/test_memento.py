@@ -657,3 +657,70 @@ def test_timemap_projects_paths_and_preserves_legacy_manifests(captures, archive
     selected = " ".join(query["sql"].split(" FROM ")[0] for query in queries)
     for unwanted in ['"output_str"', '"output_json"', '"password"', '"urls"', '"config"']:
         assert unwanted not in selected
+
+
+@pytest.mark.django_db(transaction=True)
+def test_public_card_cache_through_uvicorn(initialized_archive, archivebox_daemon_server):
+    from archivebox.core.routes_util import get_snapshot_host
+    from archivebox.tests.test_orm_helpers import use_archivebox_db
+
+    base = "http://archivebox.localhost"
+    with use_archivebox_db(initialized_archive):
+        crawl = Crawl.objects.create(urls="https://news.ycombinator.com/", status="sealed", retry_at=None)
+        snapshot = Snapshot.objects.create(crawl=crawl, url=crawl.urls, status="sealed", retry_at=None, config={"PERMISSIONS": "public"})
+        result = ArchiveResult.objects.create(
+            snapshot=snapshot,
+            plugin="singlefile",
+            hook_name="on_Snapshot__50_singlefile",
+            status="succeeded",
+            output_files={"singlefile.html": {"size": 100}},
+        )
+        host = get_snapshot_host(str(snapshot.pk), overrides={"BASE_URL": base})
+    server = archivebox_daemon_server(
+        BASE_URL=base,
+        ALLOWED_HOSTS="*",
+        SERVER_SECURITY_MODE="safe-subdomains-fullreplay",
+        WEB_CONCURRENCY="1",
+        SEARCH_BACKEND_ENGINE="sqlite",
+    )
+    server.wait_for_workers(("worker_uvicorn",))
+    url = f"http://127.0.0.1:{server.port}/_card/{result.pk}"
+    headers = {"Host": host}
+    with requests.Session() as client:
+        first = client.get(url, headers=headers, timeout=5)
+        assert first.status_code == 200 and b"singlefile.html" in first.content
+        second = client.get(url, headers=headers, timeout=5)
+        assert "card_cache" in second.headers["Server-Timing"]
+        assert second.content == first.content
+        for name in ("Content-Security-Policy", "Cache-Control", "Vary", "Link", "Referrer-Policy", "Content-Length"):
+            assert first.headers[name] == second.headers[name]
+        thumbnail = client.get(url + "?_abx_thumbnail=1", headers=headers, timeout=5)
+        assert thumbnail.status_code == 200 and thumbnail.content != first.content
+        for extra in ({"Cookie": "sessionid=unused"}, {"Cache-Control": "no-cache"}, {"User-Agent": "Googlebot"}):
+            response = client.get(url, headers={**headers, **extra}, timeout=5)
+            assert "card_cache" not in response.headers.get("Server-Timing", "")
+
+        # Browser frames include a build revision. Reuse only the exact variant,
+        # including the snapshot host and the crawler's User-Agent.
+        revision = url + "?_abx_rev=123.456-abc"
+        proxy = {**headers, "CF-Warp-Tag-Id": "1", "X-Forwarded-Proto": "https"}
+        original = client.get(revision, headers={**proxy, "CF-Ray": "a"}, timeout=5)
+        assert original.status_code == 200 and "card_cache" not in original.headers["Server-Timing"]
+        repeated = client.get(revision, headers={**proxy, "CF-Ray": "b"}, timeout=5)
+        assert "card_cache" in repeated.headers["Server-Timing"] and repeated.content == original.content
+        wrong_host = client.get(url, headers={"Host": "snap-000000000000.archivebox.localhost"}, timeout=5)
+        assert wrong_host.status_code == 404
+
+        # A separate writer can replace or revoke output without updating modified_at.
+        with use_archivebox_db(initialized_archive):
+            ArchiveResult.objects.filter(pk=result.pk).update(
+                output_str="replacement.html",
+                output_files={"replacement.html": {"size": 20}},
+            )
+        changed = client.get(url, headers=headers, timeout=5)
+        assert b"replacement.html" in changed.content and b"replacement.html" not in first.content
+        with use_archivebox_db(initialized_archive):
+            Snapshot.objects.filter(pk=snapshot.pk).update(config={"PERMISSIONS": "private"})
+        denied = client.get(url, headers=headers, timeout=5, allow_redirects=False)
+        assert denied.status_code == 302 and "/replay-auth/" in denied.headers["Location"]
+        assert b"replacement.html" not in denied.content

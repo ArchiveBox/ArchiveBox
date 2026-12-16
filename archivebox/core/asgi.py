@@ -15,6 +15,7 @@ from django.middleware.security import SecurityMiddleware
 from django.conf import settings
 
 from archivebox.config.django import setup_django
+from archivebox.core.card_cache import CardCache, capture_card
 from archivebox.core.health import HealthCheckView, is_liveness_request
 from archivebox.core.installed_replay_assets import REQUEST_CONFIG_MACHINE
 from archivebox.core.replay_admission import DEFER_BUFFERED_RESPONSE, MAX_DEFERRED_RESPONSE_BYTES, ReplayAdmission
@@ -46,6 +47,7 @@ class ArchiveBoxASGIHandler(ASGIHandler):
 
     async def run_get_response(self, request):
         response = await super().run_get_response(request)
+        capture_card(request, response)
         defer = request.scope.get(DEFER_BUFFERED_RESPONSE)
         if defer is not None:
             if response.streaming:
@@ -82,7 +84,7 @@ class ArchiveBoxASGIHandler(ASGIHandler):
 
 
 django_handler = ArchiveBoxASGIHandler()
-django_application = ReplayPhaseObserver(django_handler)
+django_application = ReplayPhaseObserver(CardCache(django_handler))
 liveness_response = convert_exception_to_response(SecurityMiddleware(HealthCheckView.as_view()))
 
 
