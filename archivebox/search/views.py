@@ -23,12 +23,11 @@ from django.http import HttpResponse, HttpResponseBadRequest, HttpResponseForbid
 from archivebox.search.progress import SearchProgress
 from archivebox.search.config import get_search_mode, get_search_mode_base
 from archivebox.misc.util import equivalent_urls
-from archivebox.search.language import url_prefix_upper_bound
+from archivebox.search.language import sql_predicate_cost, url_prefix_upper_bound
 from archivebox.search.query import MAX_SEARCH_RANK_IDS, crawl_config_values_search_wave, iter_query_search_ids, url_search_q
 
 
 SEARCH_RESULT_CACHE_TTL = 60
-URL_PREFIX_SEARCH_LIMIT = 500
 
 
 def search_state(request, key):
@@ -213,41 +212,76 @@ def url_prefix_predicate(prefix, db):
     return Q(url__startswith=prefix)
 
 
-def iter_meta_search_ids(query, queryset):
-    """Yield metadata search matches from a filtered Snapshot queryset."""
+def iter_ranked_ids(waves, ordering, *, limit=None, stop_event=None, parallel=False):
+    # ORDER BY CASE must evaluate every rank before returning even one ID.
+    # Each wave can overlap every preceding row, so each needs at most the
+    # same page and lookahead. No collection-sized ID list crosses into Python.
+    waves = tuple(waves)
+
+    def rows(wave):
+        scope, predicate = wave
+        return scope.filter(predicate).order_by(*ordering).values_list("pk", flat=True)[:limit]
+
+    def matches():
+        from archivebox.search.interpreter import prefetch_sql
+
+        # A new connection has a cold SQLite page cache. Overlap independent
+        # scalar and JSON scans only after the indexed seeks fall short. A
+        # separate reader cannot see the caller's uncommitted rows.
+        scope, _ = waves[-1]
+        if not parallel or not limit or len(waves) < 2 or connections[scope.db].in_atomic_block:
+            for wave in waves:
+                yield from rows(wave).iterator(chunk_size=1)
+            return
+        for wave in waves[:-2]:
+            yield from rows(wave).iterator(chunk_size=1)
+        ready = threading.Event()
+        with prefetch_sql(rows(waves[-1]), stop_event, ready) as read:
+            yield from rows(waves[-2]).iterator(chunk_size=1)
+            while True:
+                ready.clear()
+                batch = read()
+                if batch is None:
+                    return
+                if batch:
+                    yield from batch
+                else:
+                    ready.wait()
+
     seen = set()
+    for pk in matches():
+        if pk not in seen:
+            seen.add(pk)
+            yield pk
+            if len(seen) == limit:
+                return
 
-    def unseen_ids(ids):
-        # The URL index yields strings while ORM waves yield UUIDs. Both can
-        # find the same snapshot and the first matching wave determines rank.
-        for pk in ids:
-            snapshot_id = normalize_search_result_id(pk)
-            if snapshot_id and snapshot_id not in seen:
-                seen.add(snapshot_id)
-                yield pk
 
+def iter_meta_search_ids(query, queryset, *, limit=None, stop_event=None):
+    """Yield the same URL, scalar and JSON ranks as the settled Meta page."""
+    waves = ((queryset, wave) for wave in metadata_waves(query, queryset, prefixes=True))
+    yield from iter_ranked_ids(waves, ("url", "pk"), limit=limit, stop_event=stop_event, parallel=True)
+
+
+def metadata_waves(query, queryset, *, prefixes=False):
+    from archivebox.core.models import SnapshotTag, Tag
+
+    if prefixes:
+        for spelling in equivalent_urls(query):
+            for prefix in iter_url_search_prefixes(spelling):
+                predicate = url_prefix_predicate(prefix, queryset.db)
+                # Adding/removing www can yield a URL that does not contain
+                # the submitted string. Such a hint needs the full predicate
+                # to prove membership before it can be displayed.
+                if spelling not in prefix and (not spelling.isascii() or spelling.lower() not in prefix):
+                    predicate &= Q(*metadata_waves(query, queryset), _connector=Q.OR)
+                yield predicate
     try:
         snapshot_id = UUID(query)
     except ValueError:
-        snapshot_id = None
-    if snapshot_id:
-        yield from unseen_ids(queryset.filter(pk=snapshot_id).values_list("pk", flat=True))
-
-    # A URL query may be spelled as IRI (/über) or URI (/%C3%BCber), and the
-    # snapshot stored in the other spelling; prefix-scan each of them.
-    for url_query in equivalent_urls(query):
-        for prefix in iter_url_search_prefixes(url_query):
-            # Keep visibility in the same statement. No intermediate list
-            # of prefix hits needs to cross the database boundary and back.
-            urls = queryset.filter(url_prefix_predicate(prefix, queryset.db)).order_by("url").values_list("pk", flat=True)
-            yield from unseen_ids(urls[:URL_PREFIX_SEARCH_LIMIT].iterator(chunk_size=1))
-
-    for wave in metadata_waves(query, queryset):
-        yield from unseen_ids(queryset.filter(wave).values_list("pk", flat=True).distinct().iterator(chunk_size=1))
-
-
-def metadata_waves(query, queryset):
-    from archivebox.core.models import SnapshotTag, Tag
+        pass
+    else:
+        yield Q(pk=snapshot_id)
 
     yield Q(timestamp__startswith=query) | Q(title__istartswith=query)
     yield url_search_q(query)
@@ -271,18 +305,10 @@ def metadata_waves(query, queryset):
 
 def metadata_queryset(queryset, query, *, ranked):
     """Keep metadata scope and priority in SQL, including legacy Meta searches."""
-    waves = list(metadata_waves(query, queryset))
-    try:
-        waves.insert(0, Q(pk=UUID(query)))
-    except ValueError:
-        pass
-    matches = queryset.filter(Q(*waves, _connector=Q.OR))
+    matches = queryset.filter(Q(*metadata_waves(query, queryset), _connector=Q.OR))
     if not ranked:
         return matches
-    # A prefix also matches the URL substring predicate. It only needs to
-    # affect ordering, never membership or the exact count.
-    prefixes = [url_prefix_predicate(p, queryset.db) for spelling in equivalent_urls(query) for p in iter_url_search_prefixes(spelling)]
-    priorities = prefixes + waves[:-1]
+    priorities = list(metadata_waves(query, queryset, prefixes=True))[:-1]
     rank = Case(*(When(wave, then=Value(i)) for i, wave in enumerate(priorities)), default=Value(len(priorities)))
     return matches.alias(search_rank=rank).order_by("search_rank", "url", "pk")
 
@@ -583,12 +609,21 @@ def snapshot_search_stream_response(
                         chunk_size=1,
                     )
                 elif ranked_query is not None:
-                    # The legacy numeric stream publishes URL prefix matches
-                    # as they arrive. Limit it to the same page as the UI.
-                    if search_mode == "meta" and not stream_fragments and not requested_sort:
-                        iterator = iter_meta_search_ids(query, base_queryset.order_by())
-                    else:
+                    if requested_sort:
+                        # An explicit column order can promote a late match.
+                        # Only the ordered query can certify its first row.
                         iterator = ranked_query.values_list("pk", flat=True)[: page_size + 1].iterator(chunk_size=1)
+                    elif search is None:
+                        iterator = iter_meta_search_ids(query, base_queryset, limit=page_size + 1, stop_event=stop_event)
+                    else:
+                        waves = (*search.sql_priorities, (base_queryset, search.complete_sql_predicate))
+                        iterator = iter_ranked_ids(
+                            waves,
+                            search.sql_ordering,
+                            limit=page_size + 1,
+                            stop_event=stop_event,
+                            parallel=bool(sql_predicate_cost(search.complete_sql_predicate)[0]),
+                        )
                 elif search is not None:
                     search.stop_event = stop_event
                     iterator = search.stream()
@@ -601,7 +636,7 @@ def snapshot_search_stream_response(
                         stop_event=stop_event,
                         progress=progress,
                     )
-                if progress and (page_query is not None or search_mode in {"url", "meta"}):
+                if progress and (page_query is not None or ranked_query is not None):
                     iterator = progress.reading(iterator, "sql")
                 for snapshot_id in iterator:
                     if stop_event.is_set():

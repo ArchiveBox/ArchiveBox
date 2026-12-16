@@ -1,10 +1,17 @@
 <script id="archivebox-preview-height">
 (() => {
     // The containing directory already shows the filename in its toolbar.
-    if (window.name === 'file-preview') document.querySelector('.archivebox-text-preview-header')?.remove();
+    if (window.name === 'file-preview') document.querySelector('.archivebox-text-preview-header')?.style.setProperty('display', 'none');
     if (parent === window || window.name !== 'preview') return;
     let previousHeight = 0;
     const reportHeight = () => {
+        // The rendered document owns a viewport. Feeding its viewport height
+        // back to the snapshot shell would grow the frame on each resize.
+        if (document.querySelector('body > iframe.document-preview')) {
+            previousHeight = 0;
+            parent.postMessage({type: 'archivebox-preview-height', bounded: true}, '*');
+            return;
+        }
         // These generated viewers use natural body height, independent of the
         // iframe viewport, so growing the frame cannot feed back into sizing.
         const height = Math.ceil(document.body.getBoundingClientRect().height);

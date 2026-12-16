@@ -281,6 +281,7 @@ def list_snapshots(
     export_format: str | None = None,
     output: Path | None = None,
     export_query: str | None = None,
+    reindex: bool = False,
     **kwargs,
 ) -> int:
     """
@@ -294,6 +295,18 @@ def list_snapshots(
     from django.core.exceptions import SuspiciousOperation, ValidationError
 
     output_formats = sum(bool(output_format) for output_format in (csv, as_json, as_html, export_format))
+    if reindex:
+        from archivebox.cli.archivebox_update import main as update
+
+        if output_formats or with_headers or output is not None or export_query is not None:
+            raise click.UsageError("Choose either --reindex or list output options.")
+        # Only snapshot filters remain in kwargs. Invoke the same command so
+        # runner ownership, interruption and partial failures behave identically.
+        ctx = click.get_current_context()
+        assert ctx is not None
+        ctx.invoke(update, index_only=True, **kwargs)
+        return 0
+
     if output_formats > 1:
         rprint("[red]Choose only one output format: --format, --csv, --json, or --html[/red]", file=sys.stderr)
         return 2

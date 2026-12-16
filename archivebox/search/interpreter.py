@@ -27,6 +27,7 @@ from django.db.models.sql.where import WhereNode
 
 from archivebox.config.common import get_config
 from archivebox.config.constants import CONSTANTS
+from archivebox.core.tag_util import tag_assignments_matching
 from archivebox.plugins.discovery import get_plugin_app, get_plugin_catalog
 from archivebox.search.backends import get_backend, normalize_search_backend_name, search_backend_command_env
 from archivebox.search.language import (
@@ -48,6 +49,7 @@ from archivebox.search.language import (
     substring,
     tags_predicate,
     text_metadata,
+    url_prefix_upper_bound,
     url_substring_hint,
 )
 
@@ -451,20 +453,12 @@ class SnapshotSearch:
             if term.field not in {"meta", "url", "word", "literal", "linkedfrom", "linksto"}:
                 continue
             hint = url_substring_hint(term.value, scope.db)
-            if term.field == "meta" and term.value.isascii() and term.value.isalnum():
-                # Walk the narrow hostname index, then look up snapshots for
-                # the matching hosts. A label can occur anywhere in a domain.
-                domains = (
-                    scope.model.objects.using(scope.db)
-                    .filter(reversed_domain__icontains=term.value)
-                    .order_by()
-                    .values("reversed_domain")
-                    .distinct()
-                )
-                hint = Q(reversed_domain__in=domains)
+            if term.field == "meta":
+                self.indexed_evidence[term] = self.metadata_hints(term.value, hint, public=public)
+                continue
             if hint is not None:
                 self.url_hints[term] = hint
-            if term.field in {"meta", "url", "word", "literal"}:
+            if term.field in {"url", "word", "literal"}:
                 if hint is not None:
                     self.indexed_evidence[term] = hint & substring("url", term.value)
                 continue
@@ -591,6 +585,44 @@ class SnapshotSearch:
             return self.scope.model._base_manager.using(self.scope.db).filter(Exists(permitted))
         return self.scope
 
+    def metadata_hints(self, value, url_hint, *, public):
+        # These are sufficient matches for the existing meta predicate, never
+        # restrictions on it. Substrings, other casing and JSON still follow.
+        # In particular a domain key alone cannot prove a literal URL match.
+        hints = Q()
+        if url_hint is not None:
+            if "://" not in value:
+                # Separate schemes preserve URL-index order with LIMIT. An
+                # OR over both can require sorting every matching URL.
+                for scheme in ("https://", "http://"):
+                    hints |= url_substring_hint(scheme + value, self.scope.db) & substring("url", value)
+            if "://" in value or "." in value:
+                hints |= url_hint & substring("url", value)
+        # SQLite's BINARY indexes cannot seek a case-insensitive LIKE. Probe
+        # literal prefixes including the common capitalized title spelling.
+        spellings = (value, value.capitalize()) if value.isascii() and value.islower() else (value,)
+        for prefix in dict.fromkeys(spellings):
+            if prefix.isascii() and connections[self.scope.db].vendor == "sqlite":
+                hints |= Q(title__gte=prefix, title__lt=url_prefix_upper_bound(prefix))
+            else:
+                hints |= Q(title__startswith=prefix) & substring("title", value)
+
+        # Use the assignment index directly. A comma in meta is literal,
+        # unlike a comma-separated tags operator.
+        tags = tag_assignments_matching(Q(name__in=spellings))
+        hints |= Q(pk__in=tags.values("snapshot_id"))
+        if not public:
+            from django.contrib.auth import get_user_model
+            from archivebox.crawls.models import Crawl
+
+            users = get_user_model().objects.filter(username__in=spellings).order_by()
+            crawls = Crawl.objects.filter(created_by_id__in=users.values("pk")).order_by()
+            hints |= Q(crawl_id__in=crawls.values("pk"))
+        if value.isascii() and value.isalnum():
+            domains = self.scope.model.objects.using(self.scope.db).filter(reversed_domain__icontains=value)
+            hints |= Q(reversed_domain__in=domains.order_by().values("reversed_domain").distinct()) & substring("url", value)
+        return hints
+
     @cached_property
     def indexed_bounds(self):
         direct = {term: q for term, q in self.sql.items() if term.field != "tags" and indexed_predicate(self.scope.model, q)}
@@ -616,6 +648,26 @@ class SnapshotSearch:
                 return possible & complete
         return complete
 
+    @property
+    def sql_ordering(self):
+        # A URL range can start yielding immediately in index order. The
+        # primary key breaks ties between captures of the same URL.
+        return ("url", "pk") if isinstance(self.tree, Term) and self.tree.field == "meta" else ("pk",)
+
+    @cached_property
+    def sql_priorities(self):
+        # Both the streamed prefix and later SQL pages must agree on the
+        # first sufficient proof for each row, including Boolean queries.
+        quick = self.indexed_bounds[0]
+        priorities = []
+        if isinstance(quick, Q) and quick and quick != self.complete_sql_predicate:
+            priorities.extend((self.index_probe_scope, wave) for wave in self.indexed_waves(quick))
+        if isinstance(self.tree, Term) and self.tree.field == "meta":
+            scalar, _ = sql_bounds(self.tree, self.sql, max_cost=(0, math.inf, math.inf))
+            if isinstance(scalar, Q) and scalar and scalar != self.complete_sql_predicate:
+                priorities.append((self.scope, scalar))
+        return priorities
+
     def sql_queryset(self, *, ranked=False, settled=False):
         if isinstance(self.tree, bool):
             return self.scope if self.tree else self.scope.none()
@@ -630,16 +682,11 @@ class SnapshotSearch:
             # every matching row. Explicit sorts need no relevance expression.
             if not settled:
                 return None
-            priorities = [self.indexed_bounds[0]]
-            if standalone_meta:
-                priorities.append(sql_bounds(self.tree, self.sql, max_cost=(0, math.inf, math.inf))[0])
-            waves = [
-                When(q, then=Value(i)) for i, q in enumerate(priorities) if isinstance(q, Q) and q and q != self.complete_sql_predicate
-            ]
             matches = self.scope.filter(self.complete_sql_predicate)
-            if waves:
-                return matches.alias(search_rank=Case(*waves, default=Value(len(priorities)))).order_by("search_rank", "pk")
-            return matches.order_by("pk")
+            if self.sql_priorities:
+                waves = [When(q, then=Value(i)) for i, (_, q) in enumerate(self.sql_priorities)]
+                return matches.alias(search_rank=Case(*waves, default=Value(len(waves)))).order_by("search_rank", *self.sql_ordering)
+            return matches.order_by(*self.sql_ordering)
         return self.scope.filter(self.complete_sql_predicate)
 
     def disk_budget_available(self):
@@ -1499,7 +1546,7 @@ class SnapshotSearch:
         scope = self.index_probe_scope if indexed else self.scope
         return scope.filter(predicate).order_by().values_list("pk", flat=True)
 
-    def indexed_witnesses(self, predicate):
+    def indexed_waves(self, predicate):
         # SQLite can turn A OR B into a full snapshot scan even when both
         # alternatives have an index. Each outer disjunct is a sufficient
         # proof; keep AND and negated groups together. Seek direct keys before
@@ -1508,6 +1555,10 @@ class SnapshotSearch:
         if predicate.connector == Q.OR and not predicate.negated:
             waves = [Q(child) for child in predicate.children]
             waves.sort(key=lambda wave: any(isinstance(value, QuerySet) for value in wave.flatten()))
+        return waves
+
+    def indexed_witnesses(self, predicate):
+        waves = self.indexed_waves(predicate)
         seen = set()
         # A second page can be requested while the remaining SQL is running.
         # Keep the exclusion list bounded for the exhaustive pass below.

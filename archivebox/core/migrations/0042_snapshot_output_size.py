@@ -3,13 +3,15 @@
 from django.db import migrations, models
 from django.db.models import Sum
 
+from archivebox.misc.progress import migration_rows
+
 
 def backfill_snapshot_output_size(apps, schema_editor):
     Snapshot = apps.get_model("core", "Snapshot")
     ArchiveResult = apps.get_model("core", "ArchiveResult")
     batch = []
     rows = ArchiveResult.objects.values("snapshot_id").annotate(total_size=Sum("output_size")).order_by()
-    for row in rows.iterator(chunk_size=2000):
+    for row in migration_rows(rows.iterator(chunk_size=2000), None, "snapshots"):
         batch.append(Snapshot(id=row["snapshot_id"], output_size=row["total_size"] or 0))
         if len(batch) >= 2000:
             Snapshot.objects.bulk_update(batch, ["output_size"], batch_size=2000)

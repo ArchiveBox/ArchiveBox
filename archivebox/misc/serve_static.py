@@ -680,7 +680,8 @@ def _render_directory_index(
                 "url": url,
                 "preview_kind": preview_kind,
                 "preview": preview,
-                "inline_preview": preview and entry.suffix.lower() not in {".zip", ".pdf"},
+                "inline_preview": (preview and entry.suffix.lower() not in {".zip", ".pdf"})
+                or bool(preview_path and preview_path.endswith("-source.html")),
                 "preview_url": quote(os.path.relpath(document_root / preview_path, fullpath), safe="/") if preview_path else "",
                 "mimetype": "Directory" if is_dir else mime,
                 "size_bytes": (directory_size or 0) if is_dir else stat_result.st_size,
@@ -790,12 +791,25 @@ def _looks_like_markdown(text: str) -> bool:
     return md_markers >= 6
 
 
-def _render_text_preview_document(text: str, title: str) -> str:
+def _render_text_preview_document(text: str, title: str, *, download_url: str = "?raw=1", passive_preview: bool = False) -> str:
     escaped_title = html.escape(title)
     escaped_text = html.escape(text)
-    highlight = loader.render_to_string("static/highlight.html")
+    suffix = Path(title).suffix.lower()
+    plain = suffix == ".txt"
+    highlight = "" if plain else loader.render_to_string("static/highlight.html")
+    controls = ""
+    if suffix in {".md", ".markdown", ".html", ".htm"}:
+        controls = loader.render_to_string("static/preview_mode.html", {"standalone": True, "markdown": suffix in {".md", ".markdown"}})
+        icon = loader.render_to_string("static/download_icon.html")
+        controls += f'<a href="{html.escape(download_url)}" download="{escaped_title}" aria-label="Download" style="color:inherit;display:flex">{icon}</a>'
+    body = f'<pre class="archivebox-text-preview">\n{escaped_text}</pre>'
+    if passive_preview and controls:
+        # One-domain replay blocks viewer JS as well as captured scripts.
+        # Use normal links and keep the existing replay CSP on both documents.
+        rendered = _render_markdown_document(text) if suffix in {".md", ".markdown"} else text
+        body = f'<iframe class="document-preview" sandbox="" title="{escaped_title}" srcdoc="{html.escape(rendered)}"></iframe>'
     return f"""<!doctype html>
-<html lang="en">
+<html lang="en" class="{"plain" if plain else ""}">
 <head>
 {loader.render_to_string("core/typography.html")}
     <meta charset="utf-8">
@@ -812,7 +826,15 @@ def _render_text_preview_document(text: str, title: str) -> str:
             color: #f3f3f3;
             font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
         }}
+        html.plain, .plain body, .plain .archivebox-text-preview, .plain .archivebox-text-preview-header {{
+            color-scheme: light;
+            background: white;
+            color: black;
+        }}
         .archivebox-text-preview-header {{
+            display: flex;
+            align-items: center;
+            gap: 12px;
             overflow-wrap: anywhere;
             position: sticky;
             top: 0;
@@ -838,9 +860,8 @@ def _render_text_preview_document(text: str, title: str) -> str:
     </style>
 </head>
 <body>
-    <div class="archivebox-text-preview-header">{escaped_title}</div>
-    <pre class="archivebox-text-preview">
-{escaped_text}</pre>
+    <div class="archivebox-text-preview-header"><span style="flex:1;min-width:0">{escaped_title}</span>{controls}</div>
+    {body}
 {highlight}
 {loader.render_to_string("includes/preview_height.html")}
 </body>
@@ -1633,7 +1654,11 @@ def _serve_static_response(
             decoded = source.decode(charset, errors="replace")
             if unknown_source and re.search(r"[\x00-\x08\x0e-\x1a\x1c-\x1f]", decoded):
                 decoded = "Preview unavailable for this file type. Use Download."
-        wrapped = _render_text_preview_document(decoded, display_path.name)
+        wrapped = _render_text_preview_document(
+            decoded,
+            display_path.name,
+            passive_preview=is_archive_replay and config.SHOULD_NEUTER_RISKY_REPLAY and request.GET.get("view") == "preview",
+        )
         response = HttpResponse(wrapped, content_type="text/html; charset=utf-8")
         _set_transformed_response_headers(response, fullpath, statobj, None, cache_policy)
         return _apply_archive_replay_headers(

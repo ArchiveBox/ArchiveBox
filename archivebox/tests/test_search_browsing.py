@@ -334,6 +334,9 @@ def test_sql_search_stream_and_sorted_pages_never_transfer_the_match_set(admin_c
         for i in range(1200)
     )
     path = complete_search(admin_client, params)
+    first = admin_client.get(path, params, HTTP_HOST=ADMIN_TEST_HOST)
+    state = search_state(first.wsgi_request, get_admin_search_cache_key(first.wsgi_request))
+    assert state["ids"][:50] == [row.pk.hex for row in first.context["cl"].result_list]
     with CaptureQueriesContext(connection) as queries:
         response = admin_client.get(path + "grid/", {**params, "o": "4", "p": 2}, HTTP_HOST=ADMIN_TEST_HOST)
     cl = response.context["cl"]
@@ -351,3 +354,106 @@ def test_sql_search_stream_and_sorted_pages_never_transfer_the_match_set(admin_c
     assert first.result_list[0].pk == last.pk
     assert first.result_count == len(rows) + 1
     assert first.queryset.filter(pk=last.pk).exists()
+
+
+@pytest.mark.parametrize("mode", ["query", "meta"])
+def test_ranked_page_renders_while_metadata_scan_is_pending(admin_client, crawl, mode):
+    import json
+
+    from archivebox.crawls.models import Crawl
+
+    early = Snapshot.objects.create(crawl=crawl, url="https://github.com/ArchiveBox/ArchiveBox", title="ArchiveBox")
+    later_crawl = Crawl.objects.create(urls="https://archivebox.io/", created_by=crawl.created_by, config={"source": "github.com"})
+    later = Snapshot.objects.create(crawl=later_crawl, url="https://archivebox.io/", title="Documentation")
+    path = "/admin/core/snapshot/"
+    params = {"q": "meta:github.com" if mode == "query" else "github.com", "search_mode": mode}
+    blocked = threading.Event()
+    release = threading.Event()
+    concurrent = threading.Event()
+
+    # Hold the real JSON scan at the database boundary. A heartbeat or an
+    # early match count alone doesn't mean the browser can display any rows.
+    def wait_for_preview(execute, sql, params, many, context):
+        if "json_tree" in sql:
+            blocked.set()
+            assert release.wait(10)
+        elif '"notes"' in sql and '"core_snapshot"' in sql and mode == "query":
+            # Both SELECTs must be live before either finishes. Serial
+            # fallback would still render the URL but stall sparse searches.
+            assert blocked.wait(3)
+            concurrent.set()
+        return execute(sql, params, many, context)
+
+    def observe_connection(sender, connection, **kwargs):
+        if threading.current_thread().name.startswith(("admin-snapshot-search-stream", "search-sql")):
+            connection.execute_wrappers.append(wait_for_preview)
+
+    response = admin_client.get(
+        path + "search-stream/",
+        {**params, "search_url": path + "?" + urlencode(params)},
+        headers={"X-ArchiveBox-Search-Page": "first", "X-ArchiveBox-Search-Fragments": "1"},
+        HTTP_HOST=ADMIN_TEST_HOST,
+    )
+    assert response.status_code == 200
+
+    async def consume():
+        stream = response._iterator
+        try:
+            async with asyncio.timeout(5):
+                async for line in stream:
+                    if line.startswith(b"first "):
+                        preview = json.loads(line[6:])
+                        assert not preview["done"] and preview["count"] == 1
+                        assert early.pk.hex in preview["html"] and later.pk.hex not in preview["html"]
+                        break
+                else:
+                    pytest.fail("Search finished before publishing a preview")
+                assert await asyncio.to_thread(blocked.wait, 3)
+                if mode == "query":
+                    assert await asyncio.to_thread(concurrent.wait, 3)
+            release.set()
+            rows = [json.loads(line[5:]) async for line in stream if line.startswith(b"rows ")]
+            assert rows[-1]["done"] and rows[-1]["count"] == 2
+            assert any(later.pk.hex in row["html"] for row in rows)
+        finally:
+            release.set()
+            await stream.aclose()
+
+    connection_created.connect(observe_connection)
+    try:
+        async_to_sync(consume)()
+    finally:
+        connection_created.disconnect(observe_connection)
+    settled = admin_client.get(path, params, HTTP_HOST=ADMIN_TEST_HOST).context["cl"]
+    assert [row.pk for row in settled.result_list] == [early.pk, later.pk]
+
+
+def test_metadata_indexed_matches_obey_scope_and_boolean_operators(crawl, django_user_model):
+    from archivebox.core.models import Tag
+    from archivebox.crawls.models import Crawl
+    from archivebox.search.interpreter import SnapshotSearch
+
+    owner = django_user_model.objects.create_user(username="quartz")
+    source = Crawl.objects.create(urls="https://archive.org/", created_by=owner)
+    host = Snapshot.objects.create(crawl=crawl, url="https://quartz-scheduler.org/")
+    title = Snapshot.objects.create(crawl=crawl, url="https://www.mindat.org/min-3337.html", title="Quartz crystal")
+    tagged = Snapshot.objects.create(crawl=crawl, url="https://www.usgs.gov/")
+    tag = Tag.objects.create(name="quartz")
+    tagged.tags.add(tag)
+    title.tags.add(tag)
+    owned = Snapshot.objects.create(crawl=source, url="https://archive.org/")
+    late = Snapshot.objects.create(crawl=crawl, url="https://archivebox.io/", config={"material": "quartz"})
+    scope = Snapshot.objects.exclude(url="https://www.usgs.gov/").order_by()
+    for expression, public, early, all_hits in (
+        ("meta:quartz", False, [host, title, owned], [host, title, owned, late]),
+        ("meta:quartz", True, [host, title], [host, title]),
+        ("meta:quartz AND ~title:crystal", False, [host, owned], [host, owned, late]),
+        ("meta:Quartz", False, [title], [title]),
+    ):
+        search = SnapshotSearch(scope, expression, public=public, streaming=True)
+        quick, _ = search.indexed_bounds
+        assert set(search.indexed_witnesses(quick)) == {s.pk for s in early}
+        assert set(search.stream()) == {s.pk for s in all_hits}
+        assert set(search.sql_queryset(ranked=True, settled=True).values_list("pk", flat=True)) == {s.pk for s in all_hits}
+    search = SnapshotSearch(Snapshot.objects.filter(pk=tagged.pk), "meta:quartz", public=True)
+    assert list(search.indexed_witnesses(search.indexed_bounds[0])) == [tagged.pk]

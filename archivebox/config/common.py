@@ -794,7 +794,7 @@ def get_config_with_sources(*, machine: Any = None) -> dict[str, dict[str, Any]]
     }
 
 
-_last_request_config: tuple[tuple[str, str], Any] | None = None
+_last_request_config: tuple[tuple[str, str], Any, dict[str, Any]] | None = None
 
 
 def get_request_config(request: Any, *, resolve_plugins: bool = False) -> archivebox.config.common.ArchiveBoxBaseConfig:
@@ -828,7 +828,10 @@ def get_request_config(request: Any, *, resolve_plugins: bool = False) -> archiv
         key = None if resolve_plugins else (settings.CONFIG.model_dump_json(), json.dumps(machine.config if machine else None))
         cached = _last_request_config
         if cached is not None and key == cached[0]:
-            request_config = cached[1].model_copy(deep=True)
+            # Pydantic already copies the field dictionary. Only descend into
+            # mutable values, not hundreds of scalar settings and field names.
+            request_config = cached[1].model_copy()
+            vars(request_config).update(copy.deepcopy(cached[2]))
         else:
             request_config = get_config(
                 base_config=settings.CONFIG,
@@ -837,7 +840,9 @@ def get_request_config(request: Any, *, resolve_plugins: bool = False) -> archiv
                 resolve_plugins=resolve_plugins,
             )
             if key is not None:
-                _last_request_config = (key, request_config.model_copy(deep=True))
+                template = request_config.model_copy(deep=True)
+                mutable = {k: v for k, v in vars(template).items() if type(v) not in (str, int, bool, float, type(None))}
+                _last_request_config = (key, template, mutable)
         # First-run host checks still need the configured mode after the host
         # below resolves "auto" into its effective replay policy.
         request._archivebox_config_security_mode = request_config.SERVER_SECURITY_MODE

@@ -365,8 +365,85 @@ def test_git_repository_fits_listing_and_readme(snapshot, live_server, browser_r
         exported = destination / snapshot.static_archive_path
         assert (exported / "git/common.sh").read_bytes() == script.read_bytes()
         page.goto((exported / "git/index.html").as_uri())
+        page.get_by_role("link", name="README.md", exact=True).click()
+        source_viewer = page.frame_locator("#content iframe")
+        expect(source_viewer.locator("pre.archivebox-text-preview")).to_have_text(readme.read_text())
+        page.get_by_role("button", name="Preview", exact=True).click()
+        expect(source_viewer.frame_locator(".document-preview").locator("body")).to_contain_text("ArchiveBox")
+        page.get_by_role("button", name="Source", exact=True).click()
+        expect(source_viewer.locator("pre.archivebox-text-preview")).to_be_visible()
         page.get_by_role("link", name="common.sh", exact=True).click()
         expect(page).to_have_title("common.sh")
         expect(page.locator(".archivebox-text-preview .syntax-comment").first).to_have_text("#!/usr/bin/env bash")
         assert page.locator("pre").text_content() == script.read_text()
+        browser.close()
+
+
+@pytest.mark.django_db(transaction=True)
+def test_document_modes_share_urls_and_keep_text_plain(snapshot, live_server, browser_runtime):
+    from archivebox.core.routes_util import get_snapshot_host
+    from archivebox.machine.models import Machine
+
+    port = urlsplit(live_server.url).port
+    machine = Machine.current()
+    machine.config = {**machine.config, "BASE_URL": f"http://archivebox.localhost:{port}"}
+    machine.save(update_fields=["config"])
+    snapshot.permissions = "public"
+    snapshot.save(update_fields=["permissions"])
+    folder = snapshot.output_dir / "staticfile"
+    folder.mkdir(parents=True)
+    files = {
+        "notes & links.md": "# ArchiveBox\n\nA **saved** article.",
+        "article.html": '<h1>ArchiveBox</h1><script>document.querySelector("h1").remove()</script>',
+        "summary.TXT": '# Title\n{"count": 123}',
+    }
+    with zipfile.ZipFile(folder / "docs.zip", "w", zipfile.ZIP_DEFLATED) as archive:
+        for name, text in files.items():
+            (folder / name).write_text(text)
+            archive.write(folder / name, "docs/" + name)
+    host = get_snapshot_host(str(snapshot.id)).split(":")[0]
+    base = f"http://{host}:{port}/staticfile/"
+
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(
+            executable_path=str(browser_runtime["chrome_binary"]),
+            args=[*browser_runtime["chrome_args"], f"--host-resolver-rules=MAP {host} 127.0.0.1"],
+        )
+        page = browser.new_page()
+        page.set_default_timeout(5000)
+        for kind in ("file", "directory", "zip"):
+            for name, text in files.items():
+                if kind == "file":
+                    page.goto(base + name + "?preview=1&raw=1")
+                else:
+                    page.goto(base + ("?files=1" if kind == "directory" else "docs.zip?preview=1"))
+                    if kind == "zip":
+                        page.get_by_role("button", name="docs/", exact=True).click()
+                    page.locator(".entry-name").and_(page.get_by_text(name, exact=True)).click()
+                viewer = page.frame_locator("#content iframe") if kind == "directory" else page
+                source = viewer.locator("#content pre" if kind == "zip" else ".archivebox-text-preview")
+                expect(source).to_have_text(text)
+                preview = page.get_by_role("button", name="Preview", exact=True)
+                if name.endswith(".TXT"):
+                    expect(preview).to_have_count(0)
+                    expect(source.locator("span")).to_have_count(0)
+                    expect(source).to_have_css("color", "rgb(0, 0, 0)")
+                    expect(source).to_have_css("background-color", "rgb(255, 255, 255)")
+                    continue
+                expect(source.locator("span").first).to_be_visible()
+                preview.click()
+                rendered = viewer.frame_locator("iframe.document-preview")
+                expect(rendered.locator("h1")).to_have_text("ArchiveBox")
+                if name.endswith(".md"):
+                    expect(rendered.locator("strong")).to_have_text("saved")
+                assert "view=preview" in page.url
+                page.reload()
+                expect(rendered.locator("h1")).to_have_text("ArchiveBox")
+                with page.expect_download() as download:
+                    page.get_by_role("link" if kind == "file" else "button", name="Download", exact=True).click()
+                assert download.value.path().read_bytes() == text.encode()
+                page.get_by_role("button", name="Source", exact=True).click()
+                expect(source).to_have_text(text)
+                assert source.text_content() == text
+                assert "view=source" in page.url
         browser.close()

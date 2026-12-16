@@ -6,6 +6,7 @@ import os
 import posixpath
 import time
 from contextlib import closing
+from copy import deepcopy
 from functools import cached_property, reduce
 from pathlib import Path
 from typing import ClassVar, cast
@@ -1181,7 +1182,18 @@ def _plugin_card_document_response(request: HttpRequest, snapshot: Snapshot, res
     response.headers["Content-Security-Policy"] = _trusted_snapshot_frame_csp(request)
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["Referrer-Policy"] = "no-referrer"
-    return add_memento_headers(request, snapshot, response)
+    # All cards reference the same original, timestamp and set of enclosing
+    # archives. Scanning every manifest again costs more than many cards.
+    batch = getattr(request, "scope", {}).get("archivebox.card_batch")
+    if batch is None or "snapshot" not in batch:
+        return add_memento_headers(request, snapshot, response)
+    if "memento" not in batch:
+        add_memento_headers(request, snapshot, response)
+        batch["memento"] = {k: response[k] for k in ("Link", "Memento-Datetime") if k in response}
+    else:
+        for name, value in batch["memento"].items():
+            response[name] = value
+    return response
 
 
 def _has_original_domain_replay_cookie(request: HttpRequest, domain: str) -> bool:
@@ -1654,7 +1666,11 @@ class SnapshotHostView(View):
         if path not in {"_auth", "progress.json"}:
             mark_replay_phase(request, "replay_route")
         request_config = get_request_config(request)
-        snapshot = _find_snapshot_by_ref(snapshot_id, request=request, card=path.startswith("_card/"))
+        batch = getattr(request, "scope", {}).get("archivebox.card_batch")
+        if batch is not None and "snapshot" in batch:
+            snapshot = deepcopy(batch["snapshot"])
+        else:
+            snapshot = _find_snapshot_by_ref(snapshot_id, request=request, card=path.startswith("_card/"))
 
         if not snapshot:
             raise Http404
@@ -1670,6 +1686,15 @@ class SnapshotHostView(View):
                 target = f"{target}?{request.META['QUERY_STRING']}"
             return add_memento_headers(request, snapshot, redirect(target))
 
+        # Store only the narrow public projection, before attaching any
+        # request-specific config. Each card still checks access and ownership.
+        if (
+            batch is not None
+            and "snapshot" not in batch
+            and snapshot.permissions == PERMISSIONS_PUBLIC
+            and not request_config.REVERSE_PROXY_WHITELIST
+        ):
+            batch["snapshot"] = deepcopy(snapshot)
         return _serve_snapshot_replay(request, snapshot, path)
 
 

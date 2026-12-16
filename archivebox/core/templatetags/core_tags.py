@@ -464,12 +464,13 @@ def _build_snapshot_preview_url(
     return f"{url}{separator}preview=1"
 
 
-def _render_text_preview(plugin: str, icon_html: str, snippet: str) -> str:
+def _render_text_preview(plugin: str, icon_html: str, snippet: str, *, plain: bool = False) -> str:
     plugin_attr = escape(plugin or "")
     plugin_label = escape(plugin or "")
     escaped = escape(snippet)
+    plain_class = " plain" if plain else ""
     return (
-        f'<div class="thumbnail-text" data-plugin="{plugin_attr}">'
+        f'<div class="thumbnail-text{plain_class}" data-plugin="{plugin_attr}">'
         f'<div class="thumbnail-text-header">'
         f'<span class="thumbnail-compact-icon">{icon_html}</span>'
         f'<span class="thumbnail-text-title">{plugin_label}</span>'
@@ -510,7 +511,7 @@ def _render_text_file_preview(snapshot_dir: str | Path | None, raw_output_path: 
             return None
         lines = text.splitlines()[:6]
         snippet = "\n".join(lines)
-        return _render_text_preview(plugin, icon_html, snippet)
+        return _render_text_preview(plugin, icon_html, snippet, plain=relative.suffix.lower() == ".txt")
     except (OSError, UnicodeDecodeError, ValueError):
         return None
 
@@ -1356,8 +1357,12 @@ def write_static_plugin_previews(context, *, player_files: dict[str, str] | None
             # A plugin viewer can contain the existing portable file viewer for
             # its primary output. Keep that URL available to its cards, too.
             context.setdefault("STATIC_FILE_PREVIEW_PATHS", {})[path] = previews[path]
-        previews[path] = name
+        if kind == "source":
+            directory_previews[path] = name
+        else:
+            previews[path] = name
 
+    directory_previews = {}
     preview_directories = set()
     full_paths = set()
     files = {}
@@ -1437,7 +1442,29 @@ def write_static_plugin_previews(context, *, player_files: dict[str, str] | None
     for folder in sorted(preview_directories):
         index = folder / "index.html"
         if not index.exists():
-            response = _render_directory_index(None, folder.relative_to(directory).as_posix(), folder, directory, static_previews=previews)
+            # file:// cannot fetch sibling source bytes. Give folder links a
+            # portable viewer while keeping the rendered README/card targets.
+            for source in folder.iterdir():
+                if (
+                    source.suffix.lower() not in {".md", ".markdown", ".html", ".htm"}
+                    or not source.is_file()
+                    or source.stat().st_size > 10 * 1024 * 1024
+                ):
+                    continue
+                path = source.relative_to(directory).as_posix()
+                output_url = "../" + quote(path, safe=_STATIC_URL_SAFE)
+                save(
+                    path,
+                    _render_text_preview_document(source.read_text(errors="replace"), source.name, download_url=output_url),
+                    "source",
+                )
+            response = _render_directory_index(
+                None,
+                folder.relative_to(directory).as_posix(),
+                folder,
+                directory,
+                static_previews=previews | directory_previews,
+            )
             from django.templatetags.static import static
 
             stylesheet = Path(context["STATIC_EXPORT_ROOT"]) / "_archivebox/ui/typography.css"

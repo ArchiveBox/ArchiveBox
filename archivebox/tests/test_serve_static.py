@@ -785,7 +785,7 @@ def test_raw_html_preview_shows_escaped_source_in_text_viewer(tmp_path: Path):
 
     inventory = ScriptInventory()
     inventory.feed(response.content.decode())
-    assert inventory.scripts == [{"id": "archivebox-highlight"}, {"id": "archivebox-preview-height"}]
+    assert inventory.scripts == [{"id": "archivebox-preview-mode"}, {"id": "archivebox-highlight"}, {"id": "archivebox-preview-height"}]
     assert html.escape(source.read_text()) in response.content.decode()
 
 
@@ -1345,3 +1345,37 @@ def test_directory_zip_head_keeps_headers_without_generating_zip(tmp_path, use_a
     with zipfile.ZipFile(io.BytesIO(collect(get))) as archive:
         assert archive.namelist() == ["download/capture.txt"]
         assert archive.read("download/capture.txt") == payload
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize(
+    "mode",
+    ["auto", "safe-subdomains-fullreplay", "safe-onedomain-nojsreplay", "unsafe-onedomain-noadmin", "danger-onedomain-fullreplay"],
+)
+def test_document_mode_keeps_replay_policy(snapshot, client, mode):
+    from urllib.parse import urlsplit
+    from archivebox.core.routes_util import build_snapshot_url
+    from archivebox.machine.models import Machine
+
+    machine = Machine.current()
+    machine.config = {**machine.config, "BASE_URL": "http://archivebox.localhost:5797", "SERVER_SECURITY_MODE": mode}
+    machine.save(update_fields=["config"])
+    snapshot.permissions = "public"
+    snapshot.save(update_fields=["permissions"])
+    folder = snapshot.output_dir / "staticfile"
+    folder.mkdir(parents=True)
+    for filename in ("content.html", "content.md"):
+        original = (Path(__file__).parent / "fixtures/consolelog_preview.html").read_bytes()
+        (folder / filename).write_bytes(original)
+        url = urlsplit(build_snapshot_url(str(snapshot.id), f"staticfile/{filename}"))
+        for view in ("source", "preview"):
+            response = client.get(f"{url.path}?preview=1&raw=1&view={view}", HTTP_HOST=url.netloc)
+            assert response.status_code == 200
+            assert b"archivebox-preview-mode" in response.content
+            assert b"<script>\n        console.log" not in response.content
+            if mode == "safe-onedomain-nojsreplay":
+                assert "script-src 'none'" in response["Content-Security-Policy"]
+                if view == "preview":
+                    assert b'class="document-preview" sandbox=""' in response.content
+        raw = client.get(f"{url.path}?raw=1", HTTP_HOST=url.netloc)
+        assert b"".join(raw.streaming_content) == original

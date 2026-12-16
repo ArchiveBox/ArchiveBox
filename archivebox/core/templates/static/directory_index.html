@@ -276,6 +276,7 @@
         font: 12px/1.6 ui-monospace, monospace;
       }
       #content:has(iframe) { padding: 0; }
+      #content pre.plain, pre.entry-preview.plain { background: white; color: black; }
       #content iframe {
         width: 100%;
         height: 100%;
@@ -512,6 +513,7 @@
       <section id="preview" aria-label="File preview" hidden>
         <div class="preview-head">
           <span id="filename"></span>
+          {% include "static/preview_mode.html" %}
           <button id="download" aria-label="Download" title="Download">
             {% include "static/download_icon.html" %}
           </button>
@@ -690,10 +692,37 @@
           const text = new TextDecoder(encoding).decode(bytes);
           return /[\x00-\x08\x0e-\x1a\x1c-\x1f]/.test(text) ? null : text;
         }
+        function displayMode(mode) {
+          const content = byId("content");
+          if (selected.preview) {
+            const url = new URL(selected.preview);
+            if (url.protocol === "file:") url.hash = "view=" + mode;
+            else url.searchParams.set("view", mode);
+            content.querySelector("iframe").src = url.href;
+          } else if (content.querySelector("pre")) {
+            showDocument(content.querySelector("pre"), selected.name, mode);
+          }
+        }
+        modeButtons.onclick = event => {
+          const mode = event.target.dataset.view;
+          if (!mode || !selected) return;
+          event.preventDefault();
+          setView(mode, selected.path);
+          displayMode(mode);
+        };
+        function restoreFile() {
+          const file = files.find(file => !file.directory && file.path === viewParams.get("file") && isDocument(file.name));
+          if (file) openFile(file);
+          return Boolean(file);
+        }
         async function openFile(file) {
+          if (selected && viewParams.has("file") && selected !== file) setView(null);
           clearPreview();
           selected?.row.classList.remove("selected");
           selected = file;
+          const mode = viewParams.get("view") === "preview" ? "preview" : "source";
+          modeButtons.hidden = !isDocument(file.name);
+          selectView(mode);
           file.row.classList.add("selected");
           controller = new AbortController();
           const signal = controller.signal;
@@ -708,8 +737,9 @@
             const frame = el("iframe");
             frame.name = "file-preview";
             frame.title = file.path;
-            frame.src = file.preview;
             content.append(frame);
+            if (!modeButtons.hidden) displayMode(mode);
+            else frame.src = file.preview;
             return;
           }
           content.append(el("span", "Loading…", "empty"));
@@ -747,8 +777,9 @@
               content.append(
                 text === null
                   ? el("span", "Preview unavailable for this file type. Use Download.", "empty")
-                  : highlightCode(el("pre", text))
+                  : /\.txt$/i.test(file.name) ? el("pre", text, "plain") : highlightCode(el("pre", text))
               );
+              if (!modeButtons.hidden) displayMode(viewParams.get("view"));
             }
           } catch (error) {
             if (!signal.aborted) {
@@ -758,6 +789,7 @@
           }
         }
         function closePreview() {
+          if (selected && viewParams.has("file")) setView(null);
           clearPreview();
           selected?.row.classList.remove("selected");
           selected = null;
@@ -831,7 +863,9 @@
         indexZip({url: raw.href, size: Number(document.body.dataset.size)})
           .then(list => {
             listDirectory = list;
-            browse("");
+            const path = viewParams.get("file") || "";
+            browse(path.slice(0, path.lastIndexOf("/") + 1));
+            if (restoreFile()) return;
             if (repository && !zipView.endsWith("-tree")) {
               const readmes = files.filter(file => !file.directory && rootReadme.test(file.path));
               const readme = readmes.find(file => file.path === "README.md") ||
@@ -849,6 +883,7 @@
           if (row.hasAttribute("data-preview")) file.preview = row.querySelector(".entry").href;
           return file;
         }));
+        restoreFile();
         // The snapshot shell owns navigation when this browser is its preview.
         // Downloads and modified clicks retain their ordinary link behavior.
         document.addEventListener("click", (event) => {
@@ -871,7 +906,11 @@
             previews.unobserve(preview);
             fetch(preview.dataset.url)
               .then((response) => { if (!response.ok) throw new Error("Unavailable"); return response.text(); })
-              .then(text => { preview.textContent = text.slice(0, 12000); highlightCode(preview); })
+              .then(text => {
+                preview.textContent = text.slice(0, 12000);
+                if (/\.txt$/i.test(preview.closest("tr").dataset.name)) preview.classList.add("plain");
+                else highlightCode(preview);
+              })
               .catch(() => { preview.textContent = "📄"; });
           }
         }, {rootMargin: "100px"});

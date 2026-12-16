@@ -20,8 +20,8 @@ from archivebox.tests.test_orm_helpers import use_archivebox_db
 pytestmark = pytest.mark.django_db(transaction=True)
 
 
-@pytest.mark.parametrize("smart", [False, True])
-def test_update_folder_filter_scopes_maintenance_and_search(initialized_archive, smart, free_tcp_port_factory):
+@pytest.mark.parametrize("smart,command", [(False, "update"), (True, "update"), (False, "search"), (True, "list")])
+def test_update_folder_filter_scopes_maintenance_and_search(initialized_archive, smart, command, free_tcp_port_factory):
     env = cli_env(disable_extractors=True, SEARCH_BACKEND_SONIC_PORT=str(free_tcp_port_factory()))
     selected_url = "https://example.com/selected-folder"
     excluded_url = "https://example.com/other-folder"
@@ -47,7 +47,9 @@ def test_update_folder_filter_scopes_maintenance_and_search(initialized_archive,
     migrated = run_archivebox_cmd([*args, "--migrate-only"], env=env, check=True)
     assert "Found 1 matching snapshots" in migrated.stdout
     search_env = {**env, "PLUGINS": "search_backend_sqlite", "SEARCH_BACKEND_ENGINE": "sqlite"}
-    run_archivebox_cmd([*args, "--index-only"], env=search_env, check=True)
+    index_args = [*args, "--index-only"] if command == "update" else [command, "--reindex", "--folder-id", folder_id]
+    result = run_archivebox_cmd(index_args, env=search_env, check=True)
+    assert "Search Reindex Complete" in result.stdout
     with sqlite3.connect(initialized_archive / "search.sqlite3") as conn:
         assert conn.execute("SELECT snapshot_id FROM search_index WHERE search_index MATCH 'foldermaintenanceuniquetext'").fetchall() == [
             (str(selected_id),),

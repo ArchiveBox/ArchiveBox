@@ -49,7 +49,8 @@ def _key(scope):
     headers = scope["headers"]
     if len(headers) > 48 or any(name not in _HEADERS for name, _ in headers) or sum(len(v) for _, v in headers) > 8192:
         return None
-    if not any(name == b"host" and value.startswith(b"snap-") for name, value in headers):
+    hosts = [value for name, value in headers if name == b"host"]
+    if len(hosts) != 1 or not re.match(rb"snap-[0-9a-f]{12}\.", hosts[0]):
         return None
     # Cloudflare assigns a fresh request ID on every fetch. Preserve all
     # representation inputs, including host, proxy scheme and crawler identity.
@@ -64,6 +65,7 @@ class CardCache:
         self.application = application
         self.entries = OrderedDict()
         self.pending = {}
+        self.batch_key = self.batch = None
         self.reader = ThreadPoolExecutor(max_workers=1, thread_name_prefix="card-cache")
         self.connection = self.identity = self.check = None
         self.generation = 0
@@ -137,9 +139,15 @@ class CardCache:
         if len(self.pending) >= 128:
             return await self.application(scope, receive, send)
         self.pending[key] = asyncio.Event()
+        # The cards in one page have different result IDs and revisions, but
+        # share the same snapshot and Memento links. Reuse those reads only
+        # across overlapping GETs with identical origin, headers and DB version.
+        batch_key = (version, scope["scheme"], key[-1])
+        if self.batch_key != batch_key:
+            self.batch_key, self.batch = batch_key, {}
         captured = []
         try:
-            await self.application({**scope, "archivebox.card_response": captured}, receive, send)
+            await self.application({**scope, "archivebox.card_response": captured, "archivebox.card_batch": self.batch}, receive, send)
             if captured:
                 # Record the version *before* authorization. A commit during
                 # rendering makes the entry unusable even to waiting clients.
@@ -148,6 +156,8 @@ class CardCache:
                     self.entries.popitem(last=False)
         finally:
             self.pending.pop(key).set()
+            if not self.pending:
+                self.batch_key = self.batch = None
 
 
 def capture_card(request, response):

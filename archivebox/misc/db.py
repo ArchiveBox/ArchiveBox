@@ -741,6 +741,9 @@ def apply_migrations(
 ) -> list[str]:
     """Apply pending Django migrations"""
     from django.core.management import call_command
+    from django.core.management.commands.migrate import Command
+    from django.db import connection
+    from archivebox.misc.progress import migration_progress
 
     with migration_lock(stdout=stderr or stdout):
         # A completed original chain still needs Django's replacement record.
@@ -755,7 +758,25 @@ def apply_migrations(
         output = stdout if stdout is not None else StringIO()
         # Do not replay a whole migration run on an arbitrary lock error.
         # Django records completed migrations; the next explicit run resumes.
-        call_command("migrate", interactive=False, database="default", stdout=output, stderr=stderr, verbosity=verbosity)
+
+        with migration_progress("Applying migrations", database=True) as progress, progress.observe(connection):
+
+            class Migrate(Command):
+                def migration_progress_callback(self, action, migration=None, fake=False):
+                    if action == "apply_start" and migration is not None:
+                        progress.label = f"{migration.app_label}.{migration.name.split('_')[0]}"
+                        progress.done = 0
+                        progress.started = time.monotonic()
+                    super().migration_progress_callback(action, migration, fake)
+
+            call_command(
+                Migrate() if progress.live else "migrate",
+                interactive=False,
+                database="default",
+                stdout=output,
+                stderr=stderr,
+                verbosity=0 if progress.live else verbosity,
+            )
         if isinstance(output, StringIO):
             return [line.strip() for line in output.getvalue().splitlines() if line.strip()]
         return []
