@@ -109,17 +109,18 @@ class ProcessService(BaseService):
         # The executor exports strings and filters plugin settings. Keep the
         # shared values exactly as exported for replay and admin search. PATH
         # and Chrome arguments can repeat across thousands of hook executions.
-        # The live runner also creates separate profile directories per snapshot.
-        # Keep those paths inline so each profile doesn't duplicate the shared config.
+        # In snapshot isolation, profile and cookie paths include the snapshot
+        # ID. A different path per snapshot would duplicate the whole ConfigSet.
+        snapshot_id = Path(env["SNAP_DIR"]).name if env.get("SNAP_DIR") else ""
         shared = {
             key: value
             for key, value in env.items()
             if key not in PROCESS_ENV_KEYS
-            and key not in {"PERSONAS_DIR", "ACTIVE_PERSONA", "COOKIES_FILE", "AUTH_STORAGE_FILE", "TMP_DIR", "CRAWL_DIR"}
+            and not (snapshot_id and isinstance(value, str) and snapshot_id in value)
             and (
                 key.endswith("_ENABLED")
                 or key in GlobalConfig.model_fields
-                or key in {"PATH", "NODE_PATH", "CHROME_ARGS", "CHROME_ARGS_EXTRA"}
+                or key in {"PATH", "NODE_PATH", "CHROME_ARGS", "CHROME_ARGS_EXTRA", "ACTIVE_PERSONA", "AUTH_STORAGE_FILE"}
                 or (key in os.environ and os.environ[key] == value)
             )
         }
