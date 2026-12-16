@@ -13,7 +13,11 @@ from abx_plugins.plugins.opencode.archivebox.browser_1_cases import (
 
 
 @pytest.fixture(autouse=True)
-def http_workers(opencode_archive_config):
+def opencode_server_environment(opencode_archive_config):
     # Keep a second worker for navigation while streams are open, without
     # four workers probing the same OpenCode server during startup.
     opencode_archive_config.env["WEB_CONCURRENCY"] = "2"
+    # Use the installed OpenCode release and its bundled provider catalog.
+    # Each navigation case has a fresh home and would refresh both on startup.
+    opencode_archive_config.env["OPENCODE_DISABLE_AUTOUPDATE"] = "true"
+    opencode_archive_config.env["OPENCODE_DISABLE_MODELS_FETCH"] = "true"
