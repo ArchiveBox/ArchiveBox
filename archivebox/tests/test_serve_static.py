@@ -370,8 +370,8 @@ def test_directory_index_omits_escaping_and_broken_symlinks(tmp_path):
     (root / "loop").symlink_to("loop")
     response = serve_static_with_byterange_support(RequestFactory().get("/?files=1"), "", document_root=root, show_indexes=True)
     assert response.status_code == 200
-    assert b'href="note.txt"' in response.content
-    assert b'href="alias.txt"' in response.content
+    assert b'href="note.txt?preview=1&amp;raw=1"' in response.content
+    assert b'href="alias.txt?preview=1&amp;raw=1"' in response.content
     for name in (b"outside", b"broken", b"loop"):
         assert b'href="' + name not in response.content
 
@@ -726,7 +726,7 @@ def test_path_routed_directory_index_keeps_file_browsing_context(tmp_path: Path)
     nested_html = nested_response.content.decode()
     assert 'href="../?files=1"' in nested_html
     assert 'href="/snapshot/snapshot-id/"' in nested_html
-    assert 'href="archivewebpage.wacz"' in nested_html
+    assert 'href="archivewebpage.wacz?preview=1&amp;raw=1"' in nested_html
 
 
 def test_directory_preview_requests_content_fit_without_changing_saved_html(tmp_path: Path):
@@ -785,8 +785,32 @@ def test_raw_html_preview_shows_escaped_source_in_text_viewer(tmp_path: Path):
 
     inventory = ScriptInventory()
     inventory.feed(response.content.decode())
-    assert inventory.scripts == [{"id": "archivebox-preview-height"}]
+    assert inventory.scripts == [{"id": "archivebox-highlight"}, {"id": "archivebox-preview-height"}]
     assert html.escape(source.read_text()) in response.content.decode()
+
+
+def test_preview_of_oversize_html_source_never_executes_the_file(tmp_path):
+    source = tmp_path / "page.html"
+    with source.open("wb") as saved:
+        saved.write(b"<script>document.title='saved page'</script>")
+        saved.truncate(10 * 1024 * 1024 + 1)
+    request = RequestFactory().get("/page.html?preview=1&raw=1")
+    response = serve_static_with_byterange_support(request, source.name, document_root=tmp_path)
+    assert b"too large to preview" in response.content
+    assert b"document.title=" not in response.content
+
+
+def test_extensionless_file_preview_and_range_use_the_same_saved_bytes(tmp_path):
+    source = tmp_path / "LICENSE"
+    original = "Copyright © 2026".encode("utf-16")
+    source.write_bytes(original)
+    request = RequestFactory().get("/LICENSE?preview=1")
+    response = serve_static_with_byterange_support(request, source.name, document_root=tmp_path)
+    assert "Copyright © 2026" in response.content.decode()
+    request = RequestFactory().get("/LICENSE?preview=1&raw=1", HTTP_RANGE="bytes=0-5")
+    response = serve_static_with_byterange_support(request, source.name, document_root=tmp_path)
+    assert response.status_code == 206
+    assert b"".join(response.streaming_content) == original[:6]
 
 
 @pytest.mark.parametrize("byte_range", [None, "bytes=2-25"])
@@ -1151,7 +1175,7 @@ def test_directory_index_reads_each_entry_metadata_once(tmp_path, relative):
         sys.monitoring.free_tool_id(tool_id)
     assert response.status_code == 200
     for path in paths:
-        target = f"{path.name}/?files=1" if path == folder else path.name
+        target = f"{path.name}/?files=1" if path == folder else f"{path.name}?preview=1&amp;raw=1"
         assert f'href="{target}"'.encode() in response.content
     assert scans == [(listing, native_resolution)], scans
     assert opened_paths == ([listing] if native_resolution else []), opened_paths
@@ -1193,7 +1217,7 @@ def test_directory_index_resolves_document_root_once(tmp_path, linked_root):
         sys.monitoring.register_callback(tool_id, sys.monitoring.events.CALL, None)
         sys.monitoring.free_tool_id(tool_id)
     assert response.status_code == 200
-    assert b'href="note.txt"' in response.content
+    assert b'href="note.txt?preview=1&amp;raw=1"' in response.content
     native_resolution = hasattr(os, "O_PATH") and Path("/proc/self/fd").is_dir()
     assert len(root_lookups) == (0 if native_resolution else 1), root_lookups
 

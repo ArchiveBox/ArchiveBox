@@ -654,6 +654,14 @@ class SnapshotAdminForm(forms.ModelForm):
             )
             self.initial["permissions_config"] = get_snapshot_permissions(self.instance)
 
+    def clean_crawl(self):
+        crawl = self.cleaned_data["crawl"]
+        original_crawl_id = self.instance.crawl_id
+        if not self.instance._state.adding and original_crawl_id != crawl.pk:
+            if not Crawl.objects.filter(pk=original_crawl_id, created_by_id=crawl.created_by_id).exists():
+                raise ValidationError("Choose a Crawl with the same owner, or transfer ownership from the Crawl page.")
+        return crawl
+
     def save(self, commit=True):
         instance = super().save(commit=False)
         permissions = self.cleaned_data["permissions_config"]

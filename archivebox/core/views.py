@@ -1054,6 +1054,10 @@ def _plugin_full_preview_response(
                 document_root = select_root(candidates, operation)
             else:
                 document_root = snapshot.output_dir
+            if document_root not in candidates:
+                from archivebox.misc.serve_static import _validate_archive_root
+
+                _validate_archive_root(request, candidates[0], document_root)
         _resolve_archive_path(document_root, rel_path, request=request)
 
     raw_query = request.GET.copy()

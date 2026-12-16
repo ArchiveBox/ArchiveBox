@@ -90,6 +90,7 @@ def test_folder_and_zip_share_source_previews(snapshot, live_server, browser_run
     root = snapshot.output_dir / "staticfile"
     root.mkdir(parents=True)
     files = {
+        "page.html": '<a href=https://archivebox.io/#features>ArchiveBox</a><span class="label">Saved</span>',
         "config.json": '{"title": "</pre><script>bad()</script>", "count": 42}',
         "events.jsonl": '{"ok": true}\n{"ok": false}\n',
         "a.sh": '#!/bin/sh\necho "$HOME"\n',
@@ -120,9 +121,17 @@ def test_folder_and_zip_share_source_previews(snapshot, live_server, browser_run
             page.get_by_role("searchbox", name="Filter files").clear()
             for name, text in files.items():
                 page.locator(".entry-name").and_(page.get_by_text(name, exact=True)).click()
-                pre = page.locator("#content pre")
+                # The directory embeds the server viewer. ZIP members have
+                # no HTTP URL and use the same highlighter on decoded text.
+                pre = (
+                    page.frame_locator("#content iframe").locator("pre.archivebox-text-preview")
+                    if path == "?files=1"
+                    else page.locator("#content pre")
+                )
                 expect(pre).to_have_text(text)
                 assert pre.text_content() == text
+                if name == "page.html":
+                    assert pre.locator(".syntax-keyword").all_text_contents() == ["<a", "</a", "<span", "</span"]
                 assert pre.locator("span").count() > 0
                 assert not pre.locator("script").count()
             with page.expect_download() as saved:

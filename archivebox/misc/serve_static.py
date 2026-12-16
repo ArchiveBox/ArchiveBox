@@ -197,6 +197,25 @@ def _use_replay_open_process(request, operation, fullpath):
     return is_fuse_path(fullpath)
 
 
+def _validate_archive_root(request, original: Path, resolved: Path) -> None:
+    if original == resolved:
+        return
+
+    from archivebox.config.constants import CONSTANTS
+    from archivebox.misc.archive_ownership import archive_path_owner
+
+    users = CONSTANTS.USERS_DIR
+    owner = archive_path_owner(users, original)
+    resolved_owner = archive_path_owner(users, resolved)
+    if owner is not None and owner != resolved_owner:
+        raise Http404("Archive output root is outside its user directory")
+    if snapshot := getattr(request, "archivebox_snapshot", None):
+        # A snapshot's root alias can only represent another layout of the same
+        # row. Same-owner snapshots can still have different permissions.
+        if resolved not in snapshot.storage_path_candidates():
+            raise Http404("Archive output root is not a layout of this snapshot")
+
+
 @contextmanager
 def _open_archive_path(
     document_root: str | Path,
@@ -238,18 +257,22 @@ def _open_archive_path(
                 pinned = Path(f"/proc/self/fd/{fd}")
                 with measure_replay_io(request, "validate_output_target"):
                     resolved = Path(os.readlink(pinned))
+                    original_root = root
                     if not rel_path:
                         root = resolved
                     elif not resolved.is_relative_to(root):
                         # Resolve a legacy root alias only when the opened inode differs
                         # from its lexical path. Ordinary roots need no separate lookup.
                         root = _resolve_existing_path(root) or root.resolve(strict=True)
+                    _validate_archive_root(request, original_root, root)
                     fullpath = _resolve_contained_path(root, fullpath, resolved=resolved)
                 with measure_replay_io(request, "output_inode_stat"):
                     info = os.fstat(fd)
             else:
                 with measure_replay_io(request, "validate_output_target"):
-                    root = root.resolve(strict=True)
+                    resolved_root = root.resolve(strict=True)
+                    _validate_archive_root(request, root, resolved_root)
+                    root = resolved_root
                     fullpath = Path(safe_join(root, rel_path))
                 try:
                     with measure_replay_io(request, "validate_output_target"):
@@ -648,19 +671,16 @@ def _render_directory_index(
             ):
                 preview_kind = "text"
         preview_path = (static_previews or {}).get(entry.relative_to(document_root).as_posix())
-        suffix = entry.suffix.lower()
-        code = suffix in CODE_PREVIEW_EXTS
-        # Keep specialized viewers and rendered documents on their own links.
-        # Unrecognized binary types can still contain extensionless source text.
-        viewer = suffix in get_file_preview_providers() or suffix == ".zip" or mime.startswith("image/")
-        inline = code or mime in {"text/plain", "application/octet-stream"}
+        # The file URL owns the viewer. ZIPs navigate like folders and native
+        # PDF viewers need the snapshot shell to remove its ancestor sandbox.
+        preview = not is_dir and static_previews is None
         entries.append(
             {
                 "name": url,
                 "url": url,
                 "preview_kind": preview_kind,
-                "preview": not is_dir and static_previews is None and (viewer or code),
-                "inline_preview": not is_dir and not viewer and inline,
+                "preview": preview,
+                "inline_preview": preview and entry.suffix.lower() not in {".zip", ".pdf"},
                 "preview_url": quote(os.path.relpath(document_root / preview_path, fullpath), safe="/") if preview_path else "",
                 "mimetype": "Directory" if is_dir else mime,
                 "size_bytes": (directory_size or 0) if is_dir else stat_result.st_size,
@@ -773,7 +793,7 @@ def _looks_like_markdown(text: str) -> bool:
 def _render_text_preview_document(text: str, title: str) -> str:
     escaped_title = html.escape(title)
     escaped_text = html.escape(text)
-    highlight = loader.render_to_string("static/highlight.html") if title.lower().endswith(CODE_PREVIEW_EXTS) else ""
+    highlight = loader.render_to_string("static/highlight.html")
     return f"""<!doctype html>
 <html lang="en">
 <head>
@@ -793,6 +813,7 @@ def _render_text_preview_document(text: str, title: str) -> str:
             font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
         }}
         .archivebox-text-preview-header {{
+            overflow-wrap: anywhere;
             position: sticky;
             top: 0;
             z-index: 1;
@@ -1468,7 +1489,6 @@ def _serve_static_response(
         and (is_text_like or display_path.suffix.lower() in CODE_PREVIEW_EXTS)
         and (bool(request.GET.get("raw")) or not content_type.startswith("text/html"))
         and not content_type.startswith("image/svg+xml")
-        and not (request.META.get("HTTP_RANGE") and preview_provider)
     )
     preview_as_image_html = bool(request.GET.get("preview")) and not thumbnail and content_type.startswith("image/")
     # Respect the If-Modified-Since header for non-markdown responses.
@@ -1541,27 +1561,6 @@ def _serve_static_response(
             config=config,
         )
 
-    # Wrap text-like outputs in HTML when explicitly requested for iframe previewing.
-    if preview_as_text_html:
-        try:
-            max_preview_size = 10 * 1024 * 1024
-            if statobj.st_size <= max_preview_size:
-                decoded = read_source().decode("utf-8", errors="replace")
-                wrapped = _render_text_preview_document(decoded, display_path.name)
-                response = HttpResponse(wrapped, content_type="text/html; charset=utf-8")
-                _set_transformed_response_headers(response, fullpath, statobj, encoding, cache_policy)
-                return _apply_archive_replay_headers(
-                    response,
-                    fullpath=fullpath,
-                    display_path=display_path,
-                    content_type="text/html; charset=utf-8",
-                    is_archive_replay=is_archive_replay,
-                    original_url=getattr(request, "archivebox_snapshot_url", ""),
-                    config=config,
-                )
-        except (OSError, UnicodeDecodeError, ValueError):
-            pass
-
     if preview_as_image_html:
         try:
             preview_query = request.GET.copy()
@@ -1584,7 +1583,7 @@ def _serve_static_response(
         except (OSError, ValueError):
             pass
 
-    if request.GET.get("preview") and not thumbnail and not preview_provider:
+    if request.GET.get("preview") and not thumbnail and not preview_provider and not preview_as_text_html:
         try:
             raw_query = request.GET.copy()
             raw_query.pop("preview", None)
@@ -1596,7 +1595,7 @@ def _serve_static_response(
                 raw_output_path,
                 source_path=display_path,
                 replay_base=urljoin(request.path, posixpath.relpath("replay", posixpath.dirname(rel_path) or ".") + "/"),
-                fallback_url=request.archivebox_snapshot_url or "",
+                fallback_url=getattr(request, "archivebox_snapshot_url", "") or "",
                 last_modified=http_date(statobj.st_mtime),
                 # The hook may reuse this source validator as a replay cache key,
                 # but it does not identify the generated viewer HTML itself.
@@ -1620,6 +1619,32 @@ def _serve_static_response(
                 )
         except (OSError, RuntimeError, ValueError):
             pass
+
+    # Let replay providers claim opaque formats (e.g. WACZ) before inspecting
+    # unknown files for extensionless text. Range requests always need bytes.
+    unknown_source = content_type == "application/octet-stream" and request.GET.get("preview") and not thumbnail and not encoding
+    if (preview_as_text_html or unknown_source) and not request.META.get("HTTP_RANGE"):
+        # An oversized HTML source must never fall through to executable HTML.
+        if statobj.st_size > 10 * 1024 * 1024:
+            decoded = "File is too large to preview. Use Download."
+        else:
+            source = read_source()
+            charset = "utf-16" if source.startswith((b"\xff\xfe", b"\xfe\xff")) else "utf-8"
+            decoded = source.decode(charset, errors="replace")
+            if unknown_source and re.search(r"[\x00-\x08\x0e-\x1a\x1c-\x1f]", decoded):
+                decoded = "Preview unavailable for this file type. Use Download."
+        wrapped = _render_text_preview_document(decoded, display_path.name)
+        response = HttpResponse(wrapped, content_type="text/html; charset=utf-8")
+        _set_transformed_response_headers(response, fullpath, statobj, None, cache_policy)
+        return _apply_archive_replay_headers(
+            response,
+            fullpath=fullpath,
+            display_path=display_path,
+            content_type="text/html; charset=utf-8",
+            is_archive_replay=is_archive_replay,
+            original_url=getattr(request, "archivebox_snapshot_url", ""),
+            config=config,
+        )
 
     if (
         request.GET.get("preview")

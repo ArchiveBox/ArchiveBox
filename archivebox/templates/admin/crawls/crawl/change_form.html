@@ -42,6 +42,9 @@
         <button type="submit" class="ab-btn ab-btn-warning" title="Pause this crawl">⏸ Pause</button>
       </form>
     {% endif %}
+    {% if request.user.is_superuser and original.status == "sealed" and not original.retry_at %}
+      <a href="{% url 'admin:crawls_crawl_transfer_owner' original.pk %}" class="ab-btn">Transfer ownership</a>
+    {% endif %}
     {% if original.status == "sealed" or original.is_paused %}
       <form method="post" action="{% url 'admin:crawls_crawl_changelist' %}" class="ab-btn-form">
         {% csrf_token %}

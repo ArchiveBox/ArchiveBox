@@ -48,14 +48,17 @@ class TestUserAdmin:
 
 @pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize("bulk", [False, True])
-def test_user_delete_reserves_sqlite_writer_before_webhook_lookup(tmp_path, client, bulk):
+def test_user_delete_reserves_sqlite_writer_before_webhook_lookup(tmp_path, client, hermetic_lib_dir, bulk):
     import sqlite3
     from contextlib import closing
 
     from django.contrib.auth import get_user_model
+    from django.core.management import call_command
     from django.db import connection
 
     from archivebox.core.models import Folder
+    from archivebox.machine.models import Process
+    from archivebox.workers.archive_jobs import DELETE_WORKER_TYPE
     from archivebox.tests.test_orm_helpers import use_archivebox_db
 
     if connection.vendor != "sqlite":
@@ -73,6 +76,7 @@ def test_user_delete_reserves_sqlite_writer_before_webhook_lookup(tmp_path, clie
         target = users.create_user(username="deletion-target")
         folder = Folder.objects.create(name="retained", created_by=target)
         client.force_login(admin)
+        Process.current()
         blocked = []
 
         def concurrent_capture(execute, sql, params, many, context):
@@ -87,20 +91,183 @@ def test_user_delete_reserves_sqlite_writer_before_webhook_lookup(tmp_path, clie
             return result
 
         previous_mode = connection.transaction_mode
-        with connection.execute_wrapper(concurrent_capture):
-            if bulk:
-                response = client.post(
-                    reverse("admin:auth_user_changelist"),
-                    {"action": "delete_selected", "_selected_action": target.pk, "post": "yes"},
-                    HTTP_HOST=ADMIN_TEST_HOST,
-                )
-            else:
-                response = client.post(reverse("admin:auth_user_delete", args=[target.pk]), {"post": "yes"}, HTTP_HOST=ADMIN_TEST_HOST)
-
+        if bulk:
+            response = client.post(
+                reverse("admin:auth_user_changelist"),
+                {"action": "delete_selected", "_selected_action": target.pk, "post": "yes"},
+                HTTP_HOST=ADMIN_TEST_HOST,
+            )
+        else:
+            response = client.post(reverse("admin:auth_user_delete", args=[target.pk]), {"post": "yes"}, HTTP_HOST=ADMIN_TEST_HOST)
         assert response.status_code == 302
+        assert users.filter(pk=target.pk).exists()
+        job = Process.objects.get(worker_type=DELETE_WORKER_TYPE)
+        assert job.status == Process.StatusChoices.QUEUED
+
+        with connection.execute_wrapper(concurrent_capture):
+            call_command("delete_archive_user", target.pk, admin.pk, process_id=job.pk)
         assert blocked == ["SQLITE_BUSY"]
         assert not users.filter(pk=target.pk).exists()
         folder.refresh_from_db()
         assert folder.created_by_id is None
         assert connection.transaction_mode == previous_mode
         independent.execute("insert into unrelated_capture_write values(1)")
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("bulk", [False, True])
+@pytest.mark.parametrize("legacy", [False, True])
+def test_user_admin_deletes_owned_archive_data(client, admin_user, django_user_model, recursive_test_site, hermetic_lib_dir, bulk, legacy):
+    from urllib.request import urlopen
+
+    from django.contrib.auth.models import Permission
+    from django.core.management import call_command
+    from django.core.management.base import CommandError
+
+    from archivebox.config import CONSTANTS
+    from archivebox.core.models import Snapshot
+    from archivebox.crawls.models import Crawl
+    from archivebox.machine.models import Process
+    from archivebox.workers.archive_jobs import DELETE_WORKER_TYPE
+
+    target = django_user_model.objects.create_user(username="archive-delete-target")
+    other = django_user_model.objects.create_user(username="archive-delete-other")
+    client.force_login(admin_user)
+    url = recursive_test_site["root_url"]
+    with urlopen(url, timeout=5) as response:
+        assert response.status == 200
+        page = response.read()
+    assert page
+
+    def make_capture(owner, historical=False):
+        crawl = Crawl.objects.create(created_by=owner, urls=url)
+        if historical:
+            _, physical_crawl_dir = crawl.output_dir_candidates
+            physical_crawl_dir.mkdir(parents=True)
+            assert crawl.migrate_legacy_output_dir()
+            assert crawl.output_dir.resolve() == physical_crawl_dir
+        else:
+            physical_crawl_dir = crawl.output_dir
+        snapshot = Snapshot.objects.create(crawl=crawl, url=url, fs_version=Snapshot._fs_current_version())
+        output = snapshot.output_dir
+        assert output.is_relative_to(CONSTANTS.USERS_DIR / owner.username)
+        output.mkdir(parents=True)
+        (output / "index.html").write_bytes(page)
+        snapshot.ensure_crawl_symlink()
+        links = [path for path in crawl.output_dir.rglob("*") if path.is_symlink()]
+        assert len(links) == 1
+        assert links[0].resolve() == output
+        (physical_crawl_dir / "urls.txt").write_text(url + "\n", encoding="utf-8")
+        return crawl, snapshot, output, links[0], physical_crawl_dir
+
+    crawl, snapshot, output, link, physical_crawl_dir = make_capture(target, historical=legacy)
+    other_crawl, other_snapshot, other_output, other_link, _ = make_capture(other)
+    Process.current()
+    if not bulk and not legacy:
+        staff = django_user_model.objects.create_user(username="archive-delete-staff", is_staff=True)
+        staff.user_permissions.add(Permission.objects.get(content_type__app_label="auth", codename="delete_user"))
+        client.force_login(staff)
+        queued = client.post(reverse("admin:auth_user_delete", args=[target.pk]), {"post": "yes"}, HTTP_HOST=ADMIN_TEST_HOST)
+        assert queued.status_code == 302
+        denied = Process.objects.get(worker_type=DELETE_WORKER_TYPE)
+        with pytest.raises(CommandError, match="Missing permission"):
+            call_command("delete_archive_user", target.pk, staff.pk, process_id=denied.pk)
+        denied.refresh_from_db()
+        assert denied.exit_code == 1
+        assert django_user_model.objects.filter(pk=target.pk).exists()
+        assert (output / "index.html").read_bytes() == page
+        departing = django_user_model.objects.create_superuser(username="departing-admin")
+        client.force_login(departing)
+        client.post(reverse("admin:auth_user_delete", args=[target.pk]), {"post": "yes"}, HTTP_HOST=ADMIN_TEST_HOST)
+        delayed = Process.objects.get(worker_type=DELETE_WORKER_TYPE, status=Process.StatusChoices.QUEUED)
+        client.force_login(admin_user)
+        client.post(reverse("admin:auth_user_delete", args=[departing.pk]), {"post": "yes"}, HTTP_HOST=ADMIN_TEST_HOST)
+        retiring = Process.objects.filter(worker_type=DELETE_WORKER_TYPE, status=Process.StatusChoices.QUEUED).exclude(pk=delayed.pk).get()
+        call_command("delete_archive_user", departing.pk, admin_user.pk, process_id=retiring.pk)
+        assert not django_user_model.objects.filter(pk=departing.pk).exists()
+        with pytest.raises(CommandError, match="no longer an active administrator"):
+            call_command("delete_archive_user", target.pk, departing.pk, process_id=delayed.pk)
+        assert not django_user_model.objects.filter(pk=departing.pk).exists()
+        assert django_user_model.objects.filter(pk=target.pk).exists()
+        assert (output / "index.html").read_bytes() == page
+
+    if bulk:
+        response = client.post(
+            reverse("admin:auth_user_changelist"),
+            {"action": "delete_selected", "_selected_action": target.pk, "post": "yes"},
+            HTTP_HOST=ADMIN_TEST_HOST,
+        )
+    else:
+        response = client.post(reverse("admin:auth_user_delete", args=[target.pk]), {"post": "yes"}, HTTP_HOST=ADMIN_TEST_HOST)
+
+    assert response.status_code == 302
+    assert django_user_model.objects.filter(pk=target.pk).exists()
+    assert (output / "index.html").read_bytes() == page
+    assert physical_crawl_dir.exists()
+    assert link.resolve() == output
+    job = Process.objects.get(worker_type=DELETE_WORKER_TYPE, status=Process.StatusChoices.QUEUED)
+    if not bulk and not legacy:
+        duplicate = client.post(reverse("admin:auth_user_delete", args=[target.pk]), {"post": "yes"}, HTTP_HOST=ADMIN_TEST_HOST)
+        assert duplicate.status_code == 302
+        delayed_target = (
+            Process.objects.filter(worker_type=DELETE_WORKER_TYPE, status=Process.StatusChoices.QUEUED).exclude(pk=job.pk).get()
+        )
+    from django.db import connection
+
+    wrote_after_removal = []
+
+    def inspect_final_write(execute, sql, params, many, context):
+        if connection.in_atomic_block and sql.startswith("INSERT INTO") and '"django_admin_log"' in sql:
+            # Account cleanup owns these files; it must not also schedule
+            # them on the normal Snapshot deletion queue.
+            snapshot_status = Snapshot.objects.filter(pk=snapshot.pk).values_list("status", flat=True).get()
+            crawl_status = Crawl.objects.filter(pk=crawl.pk).values_list("status", flat=True).get()
+            wrote_after_removal.append(
+                (not output.exists() and not physical_crawl_dir.exists(), snapshot_status, crawl_status),
+            )
+        return execute(sql, params, many, context)
+
+    with connection.execute_wrapper(inspect_final_write):
+        call_command("delete_archive_user", target.pk, admin_user.pk, process_id=job.pk)
+    assert wrote_after_removal == [(True, Snapshot.StatusChoices.QUEUED, Crawl.StatusChoices.PAUSED)]
+    if not bulk and not legacy:
+        with pytest.raises(CommandError, match="selected user no longer exists"):
+            call_command("delete_archive_user", target.pk, admin_user.pk, process_id=delayed_target.pk)
+    job.refresh_from_db()
+    assert job.status == Process.StatusChoices.EXITED and job.exit_code == 0
+    assert not django_user_model.objects.filter(pk=target.pk).exists()
+    assert not Crawl.objects.filter(pk=crawl.pk).exists()
+    assert not Snapshot.objects.filter(pk=snapshot.pk).exists()
+    assert not output.exists()
+    assert not crawl.output_dir.exists()
+    assert not crawl.output_dir.is_symlink()
+    assert not physical_crawl_dir.exists()
+    assert not link.is_symlink()
+    assert Crawl.objects.filter(pk=other_crawl.pk).exists()
+    assert Snapshot.objects.filter(pk=other_snapshot.pk).exists()
+    assert other_link.resolve() == other_output
+    assert (other_output / "index.html").read_bytes() == page
+
+
+@pytest.mark.django_db(transaction=True)
+def test_worker_can_delete_the_account_that_queued_its_own_deletion(client, admin_user, hermetic_lib_dir):
+    from django.contrib.auth import get_user_model
+    from django.core.management import call_command
+
+    from archivebox.machine.models import Process
+    from archivebox.workers.archive_jobs import DELETE_WORKER_TYPE
+
+    Process.current()
+    client.force_login(admin_user)
+    url = reverse("admin:auth_user_delete", args=[admin_user.pk])
+    confirmation = client.get(url, HTTP_HOST=ADMIN_TEST_HOST)
+    assert confirmation.status_code == 200
+    assert b"The worker will check deletion permissions" in confirmation.content
+    queued = client.post(url, {"post": "yes"}, HTTP_HOST=ADMIN_TEST_HOST)
+    assert queued.status_code == 302
+    assert get_user_model().objects.filter(pk=admin_user.pk).exists()
+    job = Process.objects.get(worker_type=DELETE_WORKER_TYPE, status=Process.StatusChoices.QUEUED)
+    call_command("delete_archive_user", admin_user.pk, admin_user.pk, process_id=job.pk)
+    assert not get_user_model().objects.filter(pk=admin_user.pk).exists()
+    job.refresh_from_db()
+    assert job.status == Process.StatusChoices.EXITED and job.exit_code == 0

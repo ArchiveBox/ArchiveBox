@@ -69,7 +69,8 @@ def test_model_directory_preview_orbit_download_and_saved_sidecars(snapshot, liv
         page.on("request", lambda request: requests.append(request.url))
         page.goto(base + "?files=1")
         page.locator(".directory-link").filter(has_text=f"Box.{extension}").click()
-        canvas = page.locator("#model")
+        pane = page.frame_locator("#content iframe")
+        canvas = pane.locator("#model")
         expect(canvas).to_have_attribute("data-state", "ready")
         expect(canvas).to_have_attribute("data-triangles", "12")
         expect(canvas).to_have_attribute("data-rendered-triangles", "12")
@@ -82,7 +83,7 @@ def test_model_directory_preview_orbit_download_and_saved_sidecars(snapshot, liv
         assert before != after_orbit
         page.mouse.wheel(0, -200)
         assert canvas.screenshot() != after_orbit
-        page.get_by_role("button", name="Reset view").click()
+        pane.get_by_role("button", name="Reset view").click()
         assert canvas.screenshot() == before
         with page.expect_download() as downloaded:
             page.get_by_role("link", name=f"Download Box.{extension}", exact=True).click()
@@ -92,7 +93,7 @@ def test_model_directory_preview_orbit_download_and_saved_sidecars(snapshot, liv
             assert raw.status_code == 200 and raw.content == original
             ranged = session.get(base + f"Box.{extension}?preview=1&raw=1", headers={"Range": "bytes=0-83"})
             assert ranged.status_code == 206 and ranged.content == original[:84]
-        cached_range = page.evaluate("""async () => {
+        cached_range = canvas.evaluate("""async () => {
             const response = await fetch(location.href, {headers: {Range: 'bytes=0-83'}});
             return {status: response.status, bytes: Array.from(new Uint8Array(await response.arrayBuffer()))};
         }""")
@@ -105,6 +106,7 @@ def test_model_directory_preview_orbit_download_and_saved_sidecars(snapshot, liv
             requests.clear()
             page.goto(f"http://127.0.0.1:{server.server_port}/{snapshot.static_archive_path}/staticfile/models/")
             page.locator(".directory-link").filter(has_text=f"Box.{extension}").click()
+            canvas = page.locator("#model")
             expect(canvas).to_have_attribute("data-state", "ready")
             expect(canvas).to_have_attribute("data-rendered-triangles", "12")
             page.goto(f"http://127.0.0.1:{server.server_port}/{snapshot.static_archive_path}/legacy/unindexed/")

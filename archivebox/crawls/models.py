@@ -571,6 +571,11 @@ class Crawl(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelWith
         # migrate_legacy_output_dir(), so nothing else needs to look for them.
         return self.output_dir_candidates[0]
 
+    def output_paths_for_delete(self) -> tuple[Path, ...]:
+        # The compact name can be an alias; unlinking it alone leaves the
+        # historical crawl's files. Enumerate both names without following it.
+        return self.output_dir_candidates
+
     def migrate_legacy_output_dir(self) -> bool:
         """Expose a legacy crawl under its canonical name without moving its tree.
 
@@ -578,11 +583,24 @@ class Crawl(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelWith
         maintenance must not relocate unrelated captures in a historical crawl.
         Both names have the same parent, so existing relative links stay valid.
         """
+        from archivebox.config.constants import CONSTANTS
+        from archivebox.misc.archive_ownership import archive_path_owner
+
         output_dir, hyphen_dir = self.output_dir_candidates
         # is_dir() first: it is the only check made for an already-canonical crawl.
         if not hyphen_dir.is_dir() or hyphen_dir.is_symlink() or output_dir.exists():
             return False
-        output_dir.symlink_to(hyphen_dir.name, target_is_directory=True)
+        try:
+            users = CONSTANTS.USERS_DIR
+            username = self.created_by.username
+            if (
+                archive_path_owner(users, output_dir) != username
+                or archive_path_owner(users.resolve(), hyphen_dir.resolve(strict=True)) != username
+            ):
+                return False
+            output_dir.symlink_to(hyphen_dir.name, target_is_directory=True)
+        except (OSError, RuntimeError, ValueError):
+            return False
         return True
 
     def get_urls_list(self) -> list[str]:

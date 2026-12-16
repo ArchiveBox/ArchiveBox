@@ -1500,6 +1500,13 @@
             // un-sandbox iframes showing pdfs (required to display pdf viewer)
             document.querySelectorAll('iframe').forEach((frame) => attachPreviewFrameHandlers(frame))
 
+            // A gallery and a rendered document can share a filename. Keep
+            // their distinct query strings so the bare hash opens the file.
+            const sharedOutputPaths = new Set(Array.from(
+                document.querySelectorAll('.thumb-card[data-preview-url*="?card="]'),
+                card => new URL(card.dataset.previewUrl, location.href).pathname,
+            ))
+
             function getPreviewHashValueFromHref(href, normalize=false, stripPreview=true) {
                 if (href == './') {
                     return 'all'
@@ -1522,7 +1529,7 @@
                         path = path.replace(/^\/+/, '')
                     }
                     const searchParams = new URLSearchParams(url.search || '')
-                    if (stripPreview) searchParams.delete('preview')
+                    if (stripPreview && !sharedOutputPaths.has(url.pathname)) searchParams.delete('preview')
                     // Shared snapshot hashes identify an output, not the
                     // deployment that happened to render its current link.
                     searchParams.delete('_abx_rev')
@@ -1819,8 +1826,18 @@
                     const path = selectedPreviewHash.split(/[?#]/)[0].replace(/^\/+/, '')
                     const card = matchingLink?.closest('.thumb-card') || [...document.querySelectorAll('.thumb-card[data-output-path]')].find(card =>
                         path === card.dataset.outputPath || path.startsWith(`${card.dataset.outputPath.split('/')[0]}/`))
-                    const target = matchingLink ? matchingLink.getAttribute('href') :
+                    let target = matchingLink ? matchingLink.getAttribute('href') :
                         selectedPreviewHash === 'all' ? snapshotFilesUrl : resolvePreviewUrl(selectedPreviewHash)
+                    {% if not STATIC_EXPORT %}
+                    // A bare file hash has no card to supply its viewer URL.
+                    // Use the directory link's file preview, bypassing plugin
+                    // galleries while keeping explicit replay and raw URLs intact.
+                    if (!matchingLink && path.includes('/') && !path.endsWith('/') && !selectedPreviewHash.includes('?')) {
+                        const file = new URL(target, window.location.href)
+                        file.search = '?preview=1&raw=1'
+                        target = file.href
+                    }
+                    {% endif %}
                     activateCardPreview(card, matchingLink, false, target)
                     if (revealStack) showSnapshotHeader()
                     document.dispatchEvent(new CustomEvent('snapshot-preview-selected', {detail: {card, discover: !card, revealStack: Boolean(revealStack)}}))
