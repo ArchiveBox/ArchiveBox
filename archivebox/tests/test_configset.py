@@ -316,9 +316,10 @@ def test_migrate_process_env_updates_mixed_hooks_in_one_statement():
     assert "FROM (VALUES" in writes[0]
     assert ConfigSet.objects.count() == 2
     assert all("PATH" in config for config in ConfigSet.objects.values_list("config", flat=True))
-    for hook in hooks[:2]:
-        assert Process.objects.get(pk=hook.pk).env == hook.env
-        assert Process.objects.values_list("env", flat=True).get(pk=hook.pk) == {"SNAP_DIR": hook.env["SNAP_DIR"]}
+    expected = {hook.pk: hook.env for hook in hooks}
+    migrated = Process.objects.filter(pk__in=expected)
+    assert dict(migrated.values_list("pk", "env")) == {pk: {"SNAP_DIR": env["SNAP_DIR"]} for pk, env in expected.items()}
+    assert {hook.pk: hook.env for hook in migrated.select_related("config_set")} == expected
 
 
 def test_process_search_inherits_config_and_excludes_removed_values(admin_client):
