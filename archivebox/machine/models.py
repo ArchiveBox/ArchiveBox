@@ -2730,6 +2730,8 @@ class Process(ModelWithDeleteAfter, models.Model):
         """
         cleaned = 0
 
+        from archivebox.workers.archive_jobs import WORKER_TYPES
+
         # Select active IDs through the existing status index first. Combining
         # type/status directly let SQLite prefer the historical type index and
         # scan 350k processes to return zero workers (blocking writes for 12s).
@@ -2746,6 +2748,12 @@ class Process(ModelWithDeleteAfter, models.Model):
                     exit_code=proc.exit_code if proc.exit_code is not None else _default_exit_code_for_unowned_process(proc.process_type),
                 )
                 cleaned += 1
+                continue
+
+            # Transfers and account deletions own their exit status. Marking a
+            # live job as orphaned can admit a second writer to the same files
+            # while the first is still moving or removing them.
+            if proc.process_type == cls.TypeChoices.WORKER and proc.worker_type in WORKER_TYPES:
                 continue
 
             # A supervised server can outlive a killed runner. Its surviving
