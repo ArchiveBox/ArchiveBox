@@ -215,18 +215,11 @@ def assert_dir_can_contain_unix_sockets(dir_path: Path) -> bool:
     from archivebox.misc.logging_util import pretty_path
 
     try:
-        socket_path = str(dir_path / ".test_socket.sock")
-        s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        try:
-            os.remove(socket_path)
-        except OSError:
-            pass
-        s.bind(socket_path)
-        s.close()
-        try:
-            os.remove(socket_path)
-        except OSError:
-            pass
+        # Concurrent commands can check the same directory. Reserve a private
+        # name without extending the pathname beyond the supervisor socket.
+        with tempfile.TemporaryDirectory(prefix=".s", dir=dir_path) as probe_dir:
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as probe:
+                probe.bind(str(Path(probe_dir) / "s"))
     except Exception as e:
         raise Exception(f"ArchiveBox failed to create a test UNIX socket file in {pretty_path(dir_path, color=False)}") from e
 

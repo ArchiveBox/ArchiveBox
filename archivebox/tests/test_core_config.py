@@ -350,3 +350,37 @@ def test_atomic_write_preserves_permissions_without_plugin_resolution(tmp_path):
     finally:
         sys.setprofile(previous)
     assert not resolutions
+
+
+def test_unix_socket_capability_probe_preserves_another_process_socket():
+    import socket
+    import tempfile
+
+    from archivebox.config.paths import tmp_dir_socket_path_is_short_enough
+    from archivebox.tests.conftest import run_python_cwd
+
+    with tempfile.TemporaryDirectory(prefix="abx-", dir="/tmp") as directory:
+        path = Path(directory)
+        assert tmp_dir_socket_path_is_short_enough(path)
+        existing = path / ".test_socket.sock"
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener:
+            listener.settimeout(3)
+            listener.bind(str(existing))
+            listener.listen(1)
+            stdout, stderr, code = run_python_cwd(
+                """
+from pathlib import Path
+from archivebox.config.paths import assert_dir_can_contain_unix_sockets
+assert assert_dir_can_contain_unix_sockets(Path.cwd())
+""",
+                path,
+            )
+            assert code == 0, stdout + stderr
+            assert list(path.iterdir()) == [existing]
+
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
+                client.settimeout(3)
+                client.connect(str(existing))
+                with listener.accept()[0] as connection:
+                    client.sendall(b"ok")
+                    assert connection.recv(2) == b"ok"
