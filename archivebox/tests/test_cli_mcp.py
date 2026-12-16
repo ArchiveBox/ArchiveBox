@@ -60,7 +60,7 @@ def test_mcp_exposes_eight_focused_tools():
     assert all("outputSchema" in tool for tool in tools)
 
     crawl_schema = tools_by_name["crawl"]["inputSchema"]
-    assert crawl_schema["properties"]["action"]["enum"] == ["create", "delete", "list", "update"]
+    assert crawl_schema["properties"]["action"]["enum"] == ["create", "delete", "list", "transfer-owner", "update"]
     assert crawl_schema["properties"]["urls"]["type"] == "array"
     assert crawl_schema["properties"]["records"]["type"] == "array"
     assert tools_by_name["search"]["annotations"]["readOnlyHint"] is True
@@ -150,7 +150,7 @@ def test_mcp_invalid_action_is_a_protocol_error():
     )
 
     assert response["error"]["code"] == -32602
-    assert "Choose one of: create, delete, list, update" in response["error"]["message"]
+    assert "Choose one of: create, delete, list, transfer-owner, update" in response["error"]["message"]
 
 
 def test_mcp_shell_runs_python_through_archivebox_shell(initialized_archive):

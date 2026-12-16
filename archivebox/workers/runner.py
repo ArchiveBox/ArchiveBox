@@ -2786,7 +2786,8 @@ def run_pending_crawls(
     if crawl_id is not None:
         operation_attributes["crawl.id"] = str(crawl_id)
     last_recovery_at = 0.0
-    last_retention_at = 0.0
+    # Poll on startup even when the machine has been up for less than one interval.
+    last_retention_at = float("-inf")
     last_retention_repair_at = 0.0
     retention_backfill_cursors: dict = {}
     deletion_thread: threading.Thread | None = None
