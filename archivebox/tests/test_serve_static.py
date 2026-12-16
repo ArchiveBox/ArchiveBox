@@ -51,6 +51,47 @@ def test_replay_opens_legacy_output_without_existence_preflights(snapshot, hyphe
     assert preflights == []
 
 
+@pytest.mark.django_db
+@pytest.mark.parametrize("folder", ["wget/github.githubassets.com/assets", "responses/all"])
+def test_missing_replay_asset_stays_in_its_capture_directory(snapshot, folder):
+    import sys
+    from urllib.parse import urlsplit
+
+    from django.test import Client
+
+    from archivebox.core.routes_util import build_snapshot_url
+    from archivebox.misc.serve_static import _open_archive_path
+
+    snapshot.fs_version = "0.9.0"
+    snapshot.permissions = "public"
+    snapshot.save(update_fields=["fs_version", "permissions"])
+    root = snapshot.storage_path_candidates()[0]
+    directory = root / folder
+    directory.mkdir(parents=True, exist_ok=True)
+    asset = directory / "chunk.js"
+    url = urlsplit(build_snapshot_url(str(snapshot.id), f"{folder}/chunk.js"))
+    attempts = []
+
+    def observe(frame, event, arg):
+        if event == "call" and frame.f_code is _open_archive_path.__wrapped__.__code__:
+            attempts.append(Path(frame.f_locals["document_root"]) / frame.f_locals["rel_path"])
+
+    client = Client()
+    previous = sys.getprofile()
+    sys.setprofile(observe)
+    try:
+        assert client.get(url.path, HTTP_HOST=url.netloc).status_code == 404
+    finally:
+        sys.setprofile(previous)
+    assert attempts == [asset]
+    # Captures can still be in progress. The next request must see new files.
+    asset.write_bytes(b"window.loaded = true;")
+    response = client.get(url.path + "?raw=1", HTTP_HOST=url.netloc, HTTP_RANGE="bytes=0-5")
+    assert response.status_code == 206
+    assert b"".join(response.streaming_content) == b"window"
+    response.close()
+
+
 @pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize("fs_version", ["0.7.0", "0.8.0", "0.8.5"])
 def test_replay_searches_the_same_timestamp_directory_only_once(snapshot, fs_version):

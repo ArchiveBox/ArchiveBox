@@ -99,6 +99,8 @@ from archivebox.misc.serve_static import (
     FAVICON_CACHE_CONTROL,
     _resolve_archive_path,
     _resolve_contained_path,
+    _resolve_existing_path,
+    _validate_archive_root,
     serve_static_with_byterange_support,
 )
 from archivebox.misc.util import (
@@ -118,6 +120,7 @@ from archivebox.plugins.discovery import (
     plugin_has_custom_full_response,
     serve_plugin_replay_asset,
     get_snapshot_role_paths,
+    get_plugin_presentation_modules,
     get_plugin_replay_roots,
 )
 from archivebox.plugins.forms import build_required_binary_url_lookup, get_plugin_config_binary_urls
@@ -1056,8 +1059,6 @@ def _plugin_full_preview_response(
             else:
                 document_root = snapshot.output_dir
             if document_root not in candidates:
-                from archivebox.misc.serve_static import _validate_archive_root
-
                 _validate_archive_root(request, candidates[0], document_root)
         _resolve_archive_path(document_root, rel_path, request=request)
 
@@ -1484,11 +1485,46 @@ def _build_snapshot_replay_response(request: HttpRequest, snapshot: Snapshot, pa
             except Http404:
                 continue
 
-    for snapshot_root in roots:
-        for replay_root in get_plugin_replay_roots(snapshot_root, snapshot.url, check_exists=False):
-            response = _serve_replay_path(request, snapshot_root, replay_root, rel_path, show_indexes)
-            if response is not None:
-                return response
+        # A missing file doesn't imply a missing snapshot. Only fall back to
+        # older layouts if this layout is absent, as for Snapshot.output_dir.
+        # Probe after a miss so ordinary replay needs just the file open.
+        with measure_replay_io(request, "output_root_lookup") as operation:
+            if hasattr(os, "O_PATH"):
+                found = _resolve_existing_path(snapshot_root, request=request, operation=operation)
+            else:
+                found = snapshot_root.resolve() if snapshot_root.is_dir() else None
+        if found is not None:
+            _validate_archive_root(request, snapshot_root, found)
+            break
+    else:
+        raise Http404
+
+    if not (show_indexes or request.GET.get("raw")):
+        for module in get_plugin_presentation_modules():
+            lookup = getattr(module, "replay_asset_path", None)
+            if lookup is None:
+                continue
+            with measure_replay_io(request, "replay_asset_lookup"):
+                asset = lookup(found, rel_path)
+            if asset and asset != rel_path:
+                response = serve_static_with_byterange_support(
+                    request,
+                    asset,
+                    document_root=snapshot_root,
+                    is_archive_replay=True,
+                )
+                return add_memento_headers(request, snapshot, response, path=asset, primary=False)
+
+    # Original URL fallbacks apply to /assets/main.js. A provider-qualified
+    # /wget/cdn.example.org/main.js already names its archive location.
+    replay_roots = tuple(get_plugin_replay_roots(snapshot_root, snapshot.url, check_exists=False))
+    prefix = rel_path.partition("/")[0]
+    if any(root.relative_to(snapshot_root).parts[0] == prefix for root in replay_roots):
+        raise Http404
+    for replay_root in replay_roots:
+        response = _serve_replay_path(request, snapshot_root, replay_root, rel_path, show_indexes)
+        if response is not None:
+            return response
 
     raise Http404
 

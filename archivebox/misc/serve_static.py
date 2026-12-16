@@ -40,6 +40,7 @@ from archivebox.misc.replay_open import (
     REPLAY_CASEFOLD_PATH,
     REPLAY_OPEN_FILES,
     REPLAY_SCAN_DIRECTORY,
+    DirectoryEntryStat,
     ReplayOpenCancelled,
     casefold_archive_path,
     is_fuse_path,
@@ -615,10 +616,13 @@ def _render_directory_index(
             entry_path = fullpath / name
             try:
                 if stat.S_ISLNK(stat_result.st_mode):
-                    # Link targets still need the same containment check as
-                    # direct replay; the worker only stats the link itself.
-                    resolved = _resolve_contained_path(document_root, entry_path, request=request, operation=operation)
-                    stat_result = resolved.stat()
+                    if isinstance(stat_result, DirectoryEntryStat):
+                        resolved, *metadata = stat_result.target
+                        _resolve_contained_path(document_root, entry_path, resolved=Path(resolved))
+                        stat_result = DirectoryEntryStat(*metadata)
+                    else:
+                        resolved = _resolve_contained_path(document_root, entry_path, request=request, operation=operation)
+                        stat_result = resolved.stat()
             except (Http404, OSError):
                 continue
             visible_entries.append((entry_path, stat_result))

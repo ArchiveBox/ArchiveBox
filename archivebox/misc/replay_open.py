@@ -20,7 +20,7 @@ if __name__ != "__main__":
     from concurrent.futures import Future
     from queue import Empty, SimpleQueue
 
-    DirectoryEntryStat = namedtuple("DirectoryEntryStat", "st_mode st_size st_mtime")
+    DirectoryEntryStat = namedtuple("DirectoryEntryStat", "st_mode st_size st_mtime target", defaults=(None,))
 
 _PR_SET_PDEATHSIG = 1
 _WORKER_SCRIPT = Path(__file__).absolute()
@@ -255,7 +255,7 @@ class ReplayOpenWorkers:
         pinned_fd = int(pinned_directory.name) if pinned_directory is not None else None
         result_fd = self._exchange(b"D" + os.fsencode(path), path, operation, send_fd=pinned_fd)
         with os.fdopen(result_fd, "r", encoding="ascii") as records:
-            return [(name, DirectoryEntryStat(mode, size, mtime)) for name, mode, size, mtime in map(json.loads, records)]
+            return [(name, DirectoryEntryStat(*fields)) for name, *fields in map(json.loads, records)]
 
     def _exchange(self, request, path, operation, *, send_fd=None):
         receiver, process = self._acquire()
@@ -323,15 +323,43 @@ def scan_directory_entries(source):
 
 def _collect_directory_entries(path, pinned_fd):
     import json
+    import stat
+    from concurrent.futures import ThreadPoolExecutor
+    from itertools import batched
+
+    source = f"/proc/self/fd/{pinned_fd}" if pinned_fd is not None else os.fsdecode(path)
+
+    def describe(entry):
+        name, info = entry
+        record = (name, info.st_mode, info.st_size, info.st_mtime)
+        if not stat.S_ISLNK(info.st_mode):
+            return record
+        # Read the target path and metadata from the same pinned inode. The
+        # caller still enforces the snapshot boundary before displaying either.
+        try:
+            target = os.open(os.path.join(source, name), os.O_PATH | os.O_CLOEXEC)
+            try:
+                resolved = os.readlink(f"/proc/self/fd/{target}")
+                result = os.fstat(target)
+                return (*record, (resolved, result.st_mode, result.st_size, result.st_mtime))
+            finally:
+                os.close(target)
+        except OSError:
+            return None
 
     # A directory can exceed the socket's packet size. Return a descriptor
     # to the results, not one IPC call for every remote metadata lookup.
     fd = os.memfd_create("archivebox-replay-directory", os.MFD_CLOEXEC)
     try:
-        source = f"/proc/self/fd/{pinned_fd}" if pinned_fd is not None else os.fsdecode(path)
-        with os.fdopen(fd, "w", encoding="ascii", closefd=False) as out:
-            for name, info in scan_directory_entries(source):
-                out.write(json.dumps((name, info.st_mode, info.st_size, info.st_mtime)) + "\n")
+        # Response directories can have hundreds of remote aliases. Overlap
+        # those reads inside the cancellable scan instead of making a separate
+        # round trip from the web worker for every link. Bound outstanding work.
+        with os.fdopen(fd, "w", encoding="ascii", closefd=False) as out, ThreadPoolExecutor(max_workers=16) as pool:
+            for batch in batched(scan_directory_entries(source), 64):
+                parallel = any(stat.S_ISLNK(info.st_mode) for _, info in batch)
+                for record in (pool.map if parallel else map)(describe, batch):
+                    if record is not None:
+                        out.write(json.dumps(record) + "\n")
         os.lseek(fd, 0, os.SEEK_SET)
         return fd
     except BaseException:

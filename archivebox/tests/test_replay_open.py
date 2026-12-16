@@ -202,6 +202,9 @@ def test_owned_directory_scan_uses_pinned_directory_and_reuses_worker(tmp_path):
         assert set(entries) == {"file.txt", "alias"}
         assert entries["file.txt"].st_size == len("archive output")
         assert stat.S_ISLNK(entries["alias"].st_mode)
+        resolved, mode, size, _ = entries["alias"].target
+        assert Path(resolved) == tmp_path.resolve() / "original/file.txt"
+        assert stat.S_ISREG(mode) and size == len("archive output")
         pid = workers._idle[0][1].pid
 
         with pytest.raises(FileNotFoundError):
