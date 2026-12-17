@@ -611,7 +611,7 @@ class ConfigContains(Func):
 FILETYPE_EXTENSIONS = {
     "video": CONSTANTS.VIDEO_FILE_EXTS,
     "audio": frozenset(
-        {".mp3", ".m4a", ".aac", ".ogg", ".oga", ".opus", ".wav", ".flac", ".alac", ".aiff", ".wma", ".mka", ".ac3", ".eac3", ".dts"}
+        {".mp3", ".m4a", ".aac", ".ogg", ".oga", ".opus", ".wav", ".flac", ".alac", ".aiff", ".wma", ".mka", ".ac3", ".eac3", ".dts"},
     ),
 }
 
