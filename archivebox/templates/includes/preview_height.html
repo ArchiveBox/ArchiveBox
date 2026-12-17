@@ -7,7 +7,7 @@
     const reportHeight = () => {
         // The rendered document owns a viewport. Feeding its viewport height
         // back to the snapshot shell would grow the frame on each resize.
-        if (document.querySelector('body > iframe.document-preview')) {
+        if (document.querySelector('body > iframe.document-preview, main > .listing > .directory-list')) {
             previousHeight = 0;
             parent.postMessage({type: 'archivebox-preview-height', bounded: true}, '*');
             return;

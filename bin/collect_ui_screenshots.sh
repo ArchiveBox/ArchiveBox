@@ -498,7 +498,7 @@ add_supplementary_template_capture() {
         fi
 
         capture_mode="$(uv run --no-cache --project "$REPO_DIR" python -c \
-            'import json,sys; recipe=json.load(open(sys.argv[1]))["overrides"][sys.argv[2]]; text=recipe.get("wait_for_text", ""); print("wait-preview-text:" + text if text else "")' \
+            'import json,sys; recipe=json.load(open(sys.argv[1]))["overrides"][sys.argv[2]]; text=recipe.get("wait_for_text", ""); mode="model:" if recipe.get("output_ready", {}).get("positive_attribute") == "data-rendered-triangles" else "wait-preview-text:"; print(mode + text if text else "")' \
             "$PLUGIN_SCREENSHOT_PLAN" "$supplementary_plugin")"
         recipe_url="$(uv run --no-cache --project "$REPO_DIR" python -c 'import json,sys; print(json.load(open(sys.argv[1]))["overrides"][sys.argv[2]]["url"])' "$PLUGIN_SCREENSHOT_PLAN" "$supplementary_plugin")"
         if [[ "$source_url" == "$recipe_url" ]]; then
@@ -637,6 +637,10 @@ while [[ "$capture_index" -lt "${#VIEWS[@]}" ]]; do
     [[ "$capture_mode" != "model" ]] || export SCREENSHOT_WAIT_FOR_MODEL=1
     preview_wait_for_text=""
     [[ "$capture_mode" != wait-preview-text:* ]] || preview_wait_for_text="${capture_mode#wait-preview-text:}"
+    if [[ "$capture_mode" == model:* ]]; then
+        export SCREENSHOT_WAIT_FOR_MODEL=1
+        preview_wait_for_text="${capture_mode#model:}"
+    fi
     export SCREENSHOT_LIBRARY_MENU=""
     [[ "$capture_mode" != "view-export-menu" ]] || export SCREENSHOT_LIBRARY_MENU=view-export
     [[ "$capture_mode" != "folder-search" ]] || export SCREENSHOT_LIBRARY_MENU=search

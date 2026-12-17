@@ -177,6 +177,7 @@
         width: 44px;
         padding: 0 8px;
       }
+      #fullscreen:not([hidden]),
       .entry-download,
       .preview-head button {
         display: grid;
@@ -189,6 +190,7 @@
         color: var(--muted);
         flex: none;
       }
+      #fullscreen:hover,
       .entry-download:hover,
       .preview-head button:hover {
         color: var(--blue);
@@ -515,6 +517,9 @@
         <div class="preview-head">
           <span id="filename"></span>
           {% include "static/preview_mode.html" %}
+          <a id="fullscreen" target="_blank" rel="noopener" aria-label="{% translate "Open fullscreen preview" %}" title="{% translate "Open fullscreen preview" %}" hidden>
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 9V3h6m6 0h6v6m0 6v6h-6m-6 0H3v-6"/></svg>
+          </a>
           <button id="download" aria-label="Download" title="Download">
             {% include "static/download_icon.html" %}
           </button>
@@ -539,7 +544,7 @@
         const compact = ["repository-card", "repository-card-tree"].includes(zipView);
         const repository = compact || ["repository", "repository-tree"].includes(zipView);
         if (repository) document.body.dataset.zipView = compact ? "repository-card" : zipView;
-        if (parent !== window && ((!archivePath && window.name === "preview") || (repository && !compact && window.name === "repository")))
+        if (parent !== window && repository && !compact && window.name === "repository")
           document.documentElement.classList.add("embedded");
         const rootReadme = /^(readme(?:\.(?:md|markdown|rst|txt))?)$/i;
         const MAX_PREVIEW = compact ? 64 * 1024 : 16 * 1024 * 1024;
@@ -706,6 +711,7 @@
             const url = new URL(selected.preview);
             if (url.protocol === "file:") url.hash = "view=" + mode;
             else url.searchParams.set("view", mode);
+            byId("fullscreen").href = url.href;
             content.querySelector("iframe").src = url.href;
           } else if (content.querySelector("pre")) {
             showDocument(content.querySelector("pre"), selected.name, mode);
@@ -743,6 +749,12 @@
           const signal = controller.signal;
           byId("error").textContent = "";
           byId("preview").hidden = false;
+          // ZIP entries can have no standalone URL. Keep the link in sync
+          // with the selected viewer while Download always reads the original.
+          const fullscreen = byId("fullscreen");
+          fullscreen.hidden = !file.preview;
+          if (file.preview) fullscreen.href = file.preview;
+          else fullscreen.removeAttribute("href");
           byId("filename").title = file.path;
           byId("filename").textContent = file.name;
           const content = byId("content");
