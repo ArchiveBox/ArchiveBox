@@ -12,8 +12,7 @@ from storages.backends.ftp import FTPStorage, FTPStorageException
 # must never turn into an arbitrary Python import at server startup.
 BACKENDS = {
     "local": ("Local filesystem", ""),
-    "b2": ("Backblaze B2", "archivebox.storage.s3.ArchiveS3Storage"),
-    "s3": ("Amazon S3 or compatible", "archivebox.storage.s3.ArchiveS3Storage"),
+    "s3": ("S3-compatible storage", "archivebox.storage.s3.ArchiveS3Storage"),
     "azure": ("Azure Blob Storage", "storages.backends.azure_storage.AzureStorage"),
     "gcloud": ("Google Cloud Storage", "archivebox.storage.connection.google_storage"),
     "dropbox": ("Dropbox", "storages.backends.dropbox.DropboxStorage"),

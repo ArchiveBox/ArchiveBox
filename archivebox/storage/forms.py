@@ -23,15 +23,18 @@ class ConnectionForm(forms.Form):
         def password(label):
             return text(label=label, strip=False, widget=forms.PasswordInput)
 
-        if provider in ("b2", "s3", "gcloud", "libcloud"):
+        if provider in ("s3", "gcloud", "libcloud"):
             fields["bucket_name"] = text(label="Bucket")
-        if provider in ("b2", "s3"):
-            b2 = provider == "b2"
-            fields["endpoint_url"] = forms.URLField(label="S3 endpoint", required=b2)
-            if not b2:
-                fields["region_name"] = text(label="Region", required=False)
-            fields["access_key"] = password("Key ID" if b2 else "Access key ID")
-            fields["secret_key"] = password("Application key" if b2 else "Secret access key")
+        if provider == "s3":
+            fields["endpoint_url"] = text(label="Endpoint URL", required=False)
+            fields["region_name"] = text(label="Region", required=False)
+            fields["addressing_style"] = forms.ChoiceField(
+                label="Bucket addressing",
+                choices=[("auto", "Automatic"), ("path", "Path style"), ("virtual", "Virtual hosted")],
+                required=False,
+            )
+            fields["access_key"] = password("Access key ID")
+            fields["secret_key"] = password("Secret access key")
         elif provider == "azure":
             fields["azure_container"] = text(label="Container")
             fields["account_name"] = text(label="Storage account")
@@ -61,11 +64,25 @@ class ConnectionForm(forms.Form):
 
     def clean_endpoint_url(self):
         value = self.cleaned_data["endpoint_url"]
-        url = urlsplit(value)
-        if value and (
-            url.username or url.query or url.fragment or url.scheme != "https" and url.hostname not in ("localhost", "127.0.0.1", "::1")
-        ):
-            raise forms.ValidationError("Enter an HTTPS endpoint.")
+        if not value:
+            return value
+        # Django URLField rejects single-label DNS names such as the service
+        # name on a Compose network. Require an explicit HTTP(S) origin.
+        try:
+            url = urlsplit(value)
+            if (
+                url.scheme not in ("https", "http")
+                or not url.hostname
+                or url.port == 0
+                or url.username is not None
+                or url.query
+                or url.fragment
+                or "\\" in value
+                or any(c.isspace() for c in value)
+            ):
+                raise ValueError
+        except ValueError:
+            raise forms.ValidationError("Enter an endpoint URL starting with https:// or http://.") from None
         return value.rstrip("/")
 
     def clean_location(self):
@@ -95,12 +112,13 @@ class ConnectionForm(forms.Form):
             raise forms.ValidationError("Install archivebox[storage] to use this provider.")
         if self.errors:
             return data
-        if self.provider == "b2":
+        if self.provider == "s3" and data["endpoint_url"] and not data["region_name"]:
+            # Many regional endpoints follow s3.<region>.<domain>. Respect
+            # explicit regions, including "auto", and leave other hosts alone.
             host = urlsplit(data["endpoint_url"]).hostname or ""
-            if not host.startswith("s3.") or not host.endswith(".backblazeb2.com"):
-                self.add_error("endpoint_url", "Enter the S3 endpoint shown in your Backblaze bucket settings.")
-                return data
-            data["region_name"] = host.removeprefix("s3.").removesuffix(".backblazeb2.com")
+            parts = host.split(".")
+            if len(parts) >= 4 and parts[0] == "s3" and "-" in parts[1]:
+                data["region_name"] = parts[1]
         if self.provider == "gcloud":
             import json
             from google.oauth2.service_account import Credentials

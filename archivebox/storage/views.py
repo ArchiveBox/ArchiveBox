@@ -51,7 +51,8 @@ def configure(request):
         "storage/index.html",
         {
             **archivebox_admin.each_context(request),
-            "title": BACKENDS[provider][0],
+            "title": "Storage",
+            "provider_name": BACKENDS[provider][0],
             "provider": provider,
             "form": form,
         },

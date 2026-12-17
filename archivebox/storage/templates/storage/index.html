@@ -5,7 +5,7 @@
 .storage {max-width: 580px; margin: 14px auto; color: var(--body-fg)}
 .storage h1 {font-size: 22px; font-weight: 600; color: inherit}
 .storage form {border: 1px solid var(--hairline-color); border-radius: 10px; padding: 24px; background: var(--body-bg)}
-.storage form .field {gap: 0; margin: 0 0 12px}
+.storage form .storage-field {display: block; gap: 0 !important; margin: 0 0 12px}
 .storage label {display: block; min-height: 0; height: auto; line-height: 1.4; padding: 0; margin: 0 0 5px; font-weight: 500}
 .storage input:not([type=checkbox]), .storage select {box-sizing: border-box; width: 100%; height: 36px; padding: 6px 10px; margin: 0; border: 1px solid var(--border-color); border-radius: 5px}
 .storage .actions {padding: 0;display: flex; gap: 16px; align-items: center; margin-top: 20px}
@@ -18,6 +18,7 @@
   <h1>{{ title }}</h1>
   {% if provider %}
   <form method="post" autocomplete="off">{% csrf_token %}
+    <p class="summary">Provider · <strong>{{ provider_name }}</strong> &nbsp; <a href="{% url 'storage:index' %}">Change</a></p>
     {% if provider == 'local' %}<p>Keep captures on the local filesystem and stop remote uploads.</p>{% endif %}
   {% else %}
   <form method="get" action="{% url 'storage:configure' %}">
@@ -25,7 +26,7 @@
   {% endif %}
     {{ form.non_field_errors }}
     {% for field in form %}
-      <div class="field">{{ field.errors }}
+      <div class="storage-field">{{ field.errors }}
       {% if field.field.widget.input_type == "checkbox" %}<label>{{ field }} {{ field.label }}</label>
       {% else %}{{ field.label_tag }}{{ field }}{% endif %}
       </div>

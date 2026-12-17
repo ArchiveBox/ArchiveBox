@@ -101,7 +101,7 @@ def test_storage_setup(admin_client, settings):
     assert admin_client.get(url, **host).status_code == 200
     for provider in BACKENDS:
         assert admin_client.get(f"{url}configure/?provider={provider}", **host).status_code == 200
-    configure = f"{url}configure/?provider=b2"
+    configure = f"{url}configure/?provider=s3"
     data = dict(
         bucket_name="archive",
         location="/captures/",
@@ -125,6 +125,22 @@ def test_storage_setup(admin_client, settings):
     assert remote.secret_key == data["secret_key"]
     for page in (url, configure):
         assert data["secret_key"].encode() not in admin_client.get(page, **host).content
+    for endpoint, region in [
+        ("http://minio:9000", "us-east-1"),
+        ("http://192.168.1.10:9000", "us-east-1"),
+        ("https://account.r2.cloudflarestorage.com", "auto"),
+    ]:
+        response = admin_client.post(
+            configure,
+            {**data, "endpoint_url": endpoint, "region_name": region, "addressing_style": "path"},
+            **host,
+        )
+        assert response.status_code == 302
+        machine.refresh_from_db()
+        config = storage_settings([machine.config], settings.SECRET_KEY)
+        remote = storages.create_storage(config["remote"])
+        assert remote.endpoint_url == endpoint and remote.region_name == region
+        assert remote.client_config.s3["addressing_style"] == "path"
     assert admin_client.post(f"{url}configure/?provider=local", {}, **host).status_code == 302
     machine.refresh_from_db()
     assert "remote" not in storage_settings([machine.config], settings.SECRET_KEY)

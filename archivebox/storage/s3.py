@@ -50,6 +50,7 @@ class ArchiveS3Storage(S3Storage):
         options.setdefault(
             "client_config",
             Config(
+                s3={"addressing_style": options.get("addressing_style", "auto")},
                 connect_timeout=3,
                 read_timeout=20,
                 retries={"total_max_attempts": 2},
