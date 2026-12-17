@@ -26,6 +26,7 @@ from __future__ import annotations
 import json
 from collections import Counter
 from dataclasses import dataclass, field
+from operator import attrgetter
 from typing import TYPE_CHECKING, Any
 
 from django.db import connection
@@ -385,7 +386,6 @@ def load_snapshot_list_results(
         # converters cost more than the rest of the page's row handling,
         # and most manifests are never decoded (see ListResult.embed_path).
         Cast("id", output_field=CharField()),
-        Cast("snapshot_id", output_field=CharField()),
         plugin,
         "status",
         size,
@@ -468,34 +468,36 @@ def load_snapshot_list_results(
             # entire raw manifests before CASE can discard them. Drive one
             # aggregate per displayed PK instead, within the same SQL statement.
             batch = results.values(_group=Value(1)).annotate(rows=packed).values("rows")
-            groups = Snapshot.objects.filter(pk__in=snapshots_by_hex).order_by().values_list(Subquery(batch), flat=True)
+            groups = Snapshot.objects.filter(pk__in=snapshots_by_hex).order_by().values_list("pk", Subquery(batch))
         else:
-            groups = results.values("snapshot_id").annotate(rows=packed).values_list("rows", flat=True)
-        batches = groups.iterator(chunk_size=1)
-        rows = (row for batch in batches for row in batch)
+            groups = results.values("snapshot_id").annotate(rows=packed).values_list("snapshot_id", "rows")
+        # The outer group already identifies the snapshot. Avoid encoding,
+        # decoding and normalizing the same UUID once per hook (often 80+).
+        batches = ((pk.hex, batch) for pk, batch in groups.iterator(chunk_size=1))
     else:
-        rows = results.values_list(*columns)
-    for result_id, snapshot_id, plugin, status, output_size, output_str, output_files_json, has_saved_output in rows:
-        # PostgreSQL renders uuid as text with dashes; SQLite stores bare hex.
-        summary = summaries[snapshot_id.replace("-", "")]
-        if not plugin:
-            summary.unnamed_status_counts[status] += 1
-            continue
-        summary.results.append(
-            ListResult(
-                result_id.replace("-", ""),
-                snapshot_id.replace("-", ""),
-                plugin,
-                status,
-                output_size or 0,
-                output_str,
-                output_files_json,
-                has_saved_output,
-            ),
-        )
+        batches = ((pk.hex, (row,)) for pk, *row in results.values_list("snapshot_id", *columns))
+    for snapshot_id, batch in batches:
+        summary = summaries[snapshot_id]
+        for result_id, plugin, status, output_size, output_str, output_files_json, has_saved_output in batch:
+            if not plugin:
+                summary.unnamed_status_counts[status] += 1
+                continue
+            # PostgreSQL renders uuid as text with dashes; SQLite stores bare hex.
+            summary.results.append(
+                ListResult(
+                    result_id.replace("-", "") if "-" in result_id else result_id,
+                    snapshot_id,
+                    plugin,
+                    status,
+                    output_size or 0,
+                    output_str,
+                    output_files_json,
+                    has_saved_output,
+                ),
+            )
 
     for snapshot_hex, summary in summaries.items():
-        summary.results.sort(key=lambda result: (result.plugin, result.id))
+        summary.results.sort(key=attrgetter("plugin", "id"))
         plugin_counts = Counter(result.plugin for result in summary.results)
         for result in summary.results:
             # A single hook uses the stored size and caches its resolved link.

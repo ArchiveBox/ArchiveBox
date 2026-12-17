@@ -461,11 +461,13 @@ def _manifests_shipped(captured_queries):
         if connection.vendor == "sqlite":
             # The optimized transfer batches real rows per snapshot. Check the
             # complete batches, including unchanged manifest projection rules.
-            batches = [json.loads(row[0]) for row in rows]
-            assert all(batch and len({row[1] for row in batch}) == 1 for batch in batches)
-            rows = [row for batch in batches for row in batch]
-            assert len(batches) == len({row[1] for row in rows})
-        # values_list order: id, snapshot_id, plugin, status, output_size, output_str, output_files
+            batches = [(snapshot_id, json.loads(batch)) for snapshot_id, batch in rows]
+            assert len(batches) == len({snapshot_id for snapshot_id, _ in batches})
+            assert all(batch and all(len(row) == 7 for row in batch) for _, batch in batches)
+            rows = [(snapshot_id, *row) for snapshot_id, batch in batches for row in batch]
+            owners = ArchiveResult.objects.filter(pk__in=[row[1] for row in rows]).values_list("id", "snapshot_id")
+            assert {row[1]: row[0] for row in rows} == {pk.hex: owner.hex for pk, owner in owners}
+        # values_list order: snapshot_id, id, plugin, status, output_size, output_str, output_files
         return {(row[2], row[3]): row[6] for row in rows}
 
 

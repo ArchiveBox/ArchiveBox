@@ -408,6 +408,38 @@ def test_smart_folder_pagination_without_reloading_rows(admin_client, crawl, pag
     }
 
 
+def test_filtered_snapshot_cells_match_django_without_per_cell_field_discovery(admin_client, paginated_snapshots):
+    import cProfile
+    import pstats
+
+    from django.contrib.admin.templatetags.admin_list import results
+    from archivebox.core.models import Folder
+
+    folder = Folder.objects.create(name="Titles & URLs", rules={"field": "title", "lookup": "icontains", "value": "capture"})
+    params = {"folder": str(folder.pk), "folder_label": folder.name, "p": "2", "o": "-2"}
+    with cProfile.Profile() as profile:
+        response = admin_client.get("/admin/core/snapshot/", params, HTTP_HOST=ADMIN_TEST_HOST)
+    assert response.status_code == 200
+    cl = response.context["cl"]
+    native = list(results(cl))
+    assert len(native) == 50
+    assert all(str(cell).encode() in response.content for row in native for cell in row)
+    assert "_changelist_filters=" in "".join(native[0])
+    calls = sum(stats[0] for (_, _, name), stats in pstats.Stats(profile).stats.items() if name == "lookup_field")
+    assert calls < len(native)
+
+
+def test_switching_folders_reuses_toolbar_token_in_one_query(admin_client):
+    from archivebox.core.models import Folder
+
+    for permissions in ("public", "private"):
+        folder = Folder.objects.create(name=permissions, rules={"field": "permissions", "lookup": "exact", "value": permissions})
+        with CaptureQueriesContext(connection) as queries:
+            response = admin_client.get("/admin/core/snapshot/", {"folder": str(folder.pk)}, HTTP_HOST=ADMIN_TEST_HOST)
+        assert response.status_code == 200
+        assert sum('FROM "api_apitoken"' in q["sql"] for q in queries) == 1
+
+
 def test_live_smart_folder_totals_in_list_grid_and_public(live_server, browser_runtime, admin_user, crawl, paginated_snapshots):
     from playwright.sync_api import expect, sync_playwright
     from archivebox.core.models import Folder, Snapshot
