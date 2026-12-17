@@ -179,7 +179,7 @@ def _claim_crawl(key, process):
         return bool(
             Process.objects.filter(pk=process.pk, status=Process.StatusChoices.RUNNING)
             .exclude(env__has_key="CRAWL_ID")
-            .update(env={**process.env, "CRAWL_ID": key}, retry_at=Now() + timedelta(seconds=ACTIVE_STATE_LEASE_SECONDS))
+            .update(env={**process.env, "CRAWL_ID": key}, retry_at=Now() + timedelta(seconds=ACTIVE_STATE_LEASE_SECONDS)),
         )
 
 
