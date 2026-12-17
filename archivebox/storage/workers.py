@@ -7,7 +7,6 @@ import logging
 import os
 import stat
 import sys
-import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import ExitStack, contextmanager
@@ -203,12 +202,7 @@ def active_upload(key):
 
 @contextmanager
 def upload_claim(capture):
-    from archivebox.misc.db import sqlite_immediate_transaction_mode, uses_crawl_claims
-
-    if not uses_crawl_claims():
-        yield threading.Event()
-        return
-
+    from archivebox.misc.db import notify_storage_upload, sqlite_immediate_transaction_mode
     from django.db import transaction
     from django.db.models.functions import Now
     from archivebox.crawls.locks import renew_process_claim
@@ -216,7 +210,8 @@ def upload_claim(capture):
     from archivebox.workers.models import ACTIVE_STATE_LEASE_SECONDS
 
     # Uploads must not occupy the crawler's lease while the bucket is slow.
-    # Serialize only the claim on the shared row, before reading the catalog.
+    # Even a single SQLite collection can run a manual upload alongside the
+    # worker. Reserve the writer only for the claim, never during object I/O.
     key = f"{capture._meta.label_lower}:{capture.pk}"
     process = Process.current()
     running = Process.objects.filter(status=Process.StatusChoices.RUNNING)
@@ -238,13 +233,7 @@ def upload_claim(capture):
                 raise RuntimeError(f"Lost upload claim for {key}")
     finally:
         owner.update(env=previous, retry_at=retry_at)
-        from django.db import connection
-
-        if connection.vendor == "postgresql":
-            # Wake cold readers on other machines only after releasing the
-            # lease. No object bytes or path names travel through PostgreSQL.
-            with connection.cursor() as cursor:
-                cursor.execute("SELECT pg_notify(%s, '')", [f"storage_{capture.pk.hex}"])
+        notify_storage_upload(capture.pk)
 
 
 def upload_capture(capture, storage, since=0, *, candidates=None):

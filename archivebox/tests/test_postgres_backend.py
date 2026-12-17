@@ -696,18 +696,26 @@ assert Process.objects.get(process_type="hook", env__icontains="False").pk == ho
     run_archivebox_cmd(["manage", "shell", "-c", verify], cwd=tmp_path, env=env, check=True)
 
 
-def test_postgres_storage_workers_share_upload_claims(pg_server, tmp_path):
+@pytest.mark.parametrize("engine", ["sqlite", "postgres"])
+def test_storage_workers_share_upload_claims(request, tmp_path, engine):
     dbname = unique_dbname()
     nodes = []
     for machine in ("cabbage", "lime", "lemon"):
         data = tmp_path / machine
         data.mkdir()
-        env = pg_cli_env(pg_server, dbname, ARCHIVEBOX_MACHINE_ID=machine)
+        if engine == "postgres":
+            env = pg_cli_env(request.getfixturevalue("pg_server"), dbname, ARCHIVEBOX_MACHINE_ID=machine)
+        else:
+            # Three processes on one host share a local SQLite database but
+            # keep separate archive roots, like the PostgreSQL workers.
+            env = cli_env(ARCHIVEBOX_DATABASE_ENGINE="sqlite", ARCHIVEBOX_MACHINE_ID=machine)
+            if nodes:
+                (data / "index.sqlite3").symlink_to(nodes[0][0] / "index.sqlite3")
         result = run_archivebox_cmd(["init", "--quick"], cwd=data, env=env, timeout=300)
         assert result.returncode == 0, result.stderr
         nodes.append((data, env))
 
-    # Each node has its own writable local archive. Only PostgreSQL and the
+    # Each node has its own writable local archive. Only the database and the
     # remote destination are shared. Keep one uploader active while a peer
     # tries the same snapshot, then publish from the third node.
     common = f"""
@@ -719,6 +727,7 @@ from django.conf import settings
 from django.test import override_settings
 from django.db import connection
 from pathlib import Path
+assert connection.vendor == {"postgresql" if engine == "postgres" else "sqlite"!r}
 bucket = Path({str(tmp_path / "bucket")!r})
 backend = dict(BACKEND="django.core.files.storage.FileSystemStorage", OPTIONS=dict(location=bucket))
 override_settings(ARCHIVE_S3_UPLOAD=True, STORAGES=dict(settings.STORAGES, archive_remote=backend)).enable()

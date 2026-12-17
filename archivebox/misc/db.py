@@ -15,7 +15,7 @@ import fcntl
 import os
 import time
 from collections.abc import Callable
-from contextlib import contextmanager, suppress
+from contextlib import closing, contextmanager, suppress
 from sqlite3 import OperationalError as SQLiteOperationalError
 
 from archivebox.config import CONSTANTS
@@ -74,6 +74,52 @@ def uses_crawl_claims() -> bool:
     return is_postgres() or bool(os.environ.get("ARCHIVEBOX_MACHINE_ID", "").strip())
 
 
+def notify_storage_upload(pk) -> None:
+    """Wake readers after the upload claim has been released."""
+    from django.db import connection
+
+    if connection.vendor == "postgresql":
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT pg_notify(%s, '')", [f"storage_{pk.hex}"])
+
+
+def wait_for_storage_upload(pk, active: Callable[[], bool], *, recent: bool) -> None:
+    """Wait briefly for publication without holding a transaction or polling S3."""
+    from django.db import connection
+
+    if connection.vendor == "postgresql":
+        # Subscribe before checking the claim again so we cannot miss its release.
+        channel = f"storage_{pk.hex}"
+        with connection.cursor() as cursor:
+            cursor.execute(f"LISTEN {channel}")
+            try:
+                if recent or active():
+                    with closing(connection.connection.notifies(timeout=2, stop_after=1)) as notifications:
+                        next(notifications, None)
+            finally:
+                cursor.execute(f"UNLISTEN {channel}")
+        return
+
+    # SQLite's data_version changes when another connection commits. Only
+    # query Process after a change, and close the cursor before sleeping.
+    def version():
+        with connection.cursor() as cursor:
+            cursor.execute("PRAGMA data_version")
+            return cursor.fetchone()[0]
+
+    previous = version()
+    if not recent and not active():
+        return
+    deadline = time.monotonic() + 2
+    while (remaining := deadline - time.monotonic()) > 0:
+        time.sleep(min(0.1, remaining))
+        current = version()
+        if current != previous:
+            if not active():
+                return
+            previous = current
+
+
 def postgres_db_params() -> dict[str, str]:
     """Postgres connection params from config (NAME/USER/PASSWORD/HOST/PORT)."""
     from archivebox.config.common import get_config
@@ -129,7 +175,6 @@ def load_db_secret(config) -> str | None:
     import json
     import logging
     import sqlite3
-    from contextlib import closing
 
     try:
         if os.environ.get("SECRET_KEY"):

@@ -7,7 +7,6 @@ from itertools import batched
 
 from django.conf import settings
 from django.core import signing
-from django.db import connections
 from django.db.models import Q
 from django.utils import timezone
 
@@ -55,11 +54,11 @@ def queue_deletion(sender, instance, using, origin, **kwargs):
         payload = [destination(), capture._meta.label_lower, str(capture.pk), plugin, names]
         return [signing.dumps(payload, salt=worker_type, compress=True)]
 
-    if connections[using].vendor == "postgresql":
+    peers = list(Machine.objects.using(using).exclude(pk=machine.pk).values_list("pk", flat=True))
+    if peers:
         # The deleting machine already removes its own outputs. Queue one job
         # per peer, including offline machines, even for unuploaded snapshots.
         # Only the machine with that local filesystem can finish its job.
-        peers = Machine.objects.using(using).exclude(pk=machine.pk).values_list("pk", flat=True)
         paths = (root / plugin for root in roots) if plugin else capture.output_paths_for_delete()
         names = [path.relative_to(CONSTANTS.ARCHIVE_DIR).as_posix() for path in paths]
         cmd = command("storage-delete-local", names)
@@ -117,7 +116,7 @@ def drain_deletions(storage):
             paths = {}
             if local:
                 # Pin the entries for this attempt only. A rescan can import
-                # a directory while this job is waiting for PostgreSQL.
+                # a directory while this job is waiting for the database.
                 root = CONSTANTS.ARCHIVE_DIR.resolve()
                 for name in names:
                     path = root / name

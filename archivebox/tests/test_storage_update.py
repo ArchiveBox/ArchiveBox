@@ -257,3 +257,26 @@ def test_local_cleanup_preserves_restored_archive(snapshot, bucket, settings, tm
     assert remote.exists() == pending
     reconcile(storage, {})
     assert title.read_text() == snapshot.url
+
+
+@pytest.mark.django_db(transaction=True)
+def test_active_upload_defers_deletion_on_default_database(snapshot, bucket, settings):
+    from archivebox.machine.models import Process
+    from archivebox.storage.cleanup import drain_deletions
+    from archivebox.storage.workers import active_upload, upload, upload_claim
+
+    settings.ARCHIVE_S3_UPLOAD = True
+    local = snapshot.output_dir / "title/title.txt"
+    local.parent.mkdir(parents=True, exist_ok=True)
+    local.write_text(snapshot.url)
+    assert snapshot.seal()
+    upload("snapshot", snapshot.pk)
+    remote = bucket / local.relative_to(CONSTANTS.ARCHIVE_DIR)
+    key = f"core.snapshot:{snapshot.pk}"
+    with upload_claim(snapshot):
+        assert active_upload(key)
+        snapshot.delete()
+        drain_deletions(storages["archive"])
+        assert remote.read_text() == snapshot.url
+    assert not active_upload(key)
+    assert Process.objects.filter(worker_type="storage-delete", status="queued").exists()

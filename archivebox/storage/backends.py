@@ -1,6 +1,5 @@
 import os
 import tempfile
-from contextlib import closing
 from datetime import timedelta
 from functools import cache
 from pathlib import Path
@@ -38,10 +37,11 @@ def read_remote(name, open_file):
     except FileNotFoundError:
         from django.db import connection
 
-        if connection.vendor != "postgresql" or not connection.get_autocommit():
+        if not connection.get_autocommit():
             raise
         from archivebox.core.collection_dedupe import snapshot_location
         from archivebox.core.models import Snapshot
+        from archivebox.misc.db import wait_for_storage_upload
         from archivebox.storage.workers import active_upload
         from django.utils import timezone
 
@@ -56,17 +56,8 @@ def read_remote(name, open_file):
         recent = settings.ARCHIVE_S3_UPLOAD and snapshot.modified_at > timezone.now() - timedelta(seconds=5)
         if not recent and not active_upload(key):
             raise
-        # Only a remote miss can wait. Subscribe before rechecking the claim
-        # to cover an upload finishing between the failed GET and LISTEN.
-        channel = f"storage_{snapshot.pk.hex}"
-        with connection.cursor() as cursor:
-            cursor.execute(f"LISTEN {channel}")
-            try:
-                if recent or active_upload(key):
-                    with closing(connection.connection.notifies(timeout=2, stop_after=1)) as notifications:
-                        next(notifications, None)
-            finally:
-                cursor.execute(f"UNLISTEN {channel}")
+        # Only a cold miss can wait. Local opens never touch the database.
+        wait_for_storage_upload(snapshot.pk, lambda: active_upload(key), recent=recent)
         if active_upload(key):
             raise UploadPending(name) from None
         return open_file()
