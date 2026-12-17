@@ -44,8 +44,11 @@ def test_view_toggle_preserves_search_while_response_is_in_flight(live_server, b
         editor.fill(query)
         editor.press("Enter")
         destination = "grid" if initial_view == "list" else "list"
-        page.get_by_role("button", name=f"Switch to {destination} view", exact=True).click()
+        view = page.get_by_role("combobox", name="Snapshot view", exact=True)
+        expect(view).to_have_value(initial_view)
+        view.select_option(destination)
         page.wait_for_url(lambda url: urlsplit(url).path != path)
+        expect(view).to_have_value(destination)
         parameters = parse_qs(urlsplit(page.url).query)
         assert parameters["q"] == [query]
         assert parameters["status__exact"] == ["sealed"]

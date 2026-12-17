@@ -1,28 +1,19 @@
-{% load i18n static search_field %}
+{% load i18n static search_field core_tags %}
 {% if cl.search_fields %}
 <div id="toolbar">
 <h2 id="changelist-search-form" class="visually-hidden">{% blocktranslate with name=cl.opts.verbose_name_plural %}Search {{ name }}{% endblocktranslate %}</h2>
 <div class="changelist-toolbar-row">
 {% if cl.opts.model_name == 'snapshot' and not cl.embedded_changelist %}
-    {% if cl.snapshot_is_grid_view %}
-      <button
-        type="button"
-        class="button snapshot-view-icon-toggle"
-        id="snapshot-view-toggle"
-        aria-label="{% translate 'Switch to list view' %}"
-        title="{% translate 'Switch to list view' %}"
-        onclick="return selectSnapshotListView(event)"
-      ><span class="snapshot-view-icon snapshot-view-icon-list" aria-hidden="true"><span></span><span></span><span></span></span></button>
-    {% else %}
-      <button
-        type="button"
-        class="button snapshot-view-icon-toggle"
-        id="snapshot-view-toggle"
-        aria-label="{% translate 'Switch to grid view' %}"
-        title="{% translate 'Switch to grid view' %}"
-        onclick="return selectSnapshotGridView(event)"
-      ><span class="snapshot-view-icon snapshot-view-icon-grid" aria-hidden="true"><span></span><span></span><span></span><span></span></span></button>
-    {% endif %}
+    <span class="button snapshot-view-icon-toggle">
+      {% if cl.snapshot_view_plugin %}
+        {{ cl.snapshot_view_icon }}
+      {% elif cl.snapshot_is_grid_view %}
+        <span class="snapshot-view-icon snapshot-view-icon-grid" aria-hidden="true"><span></span><span></span><span></span><span></span></span>
+      {% else %}
+        <span class="snapshot-view-icon snapshot-view-icon-list" aria-hidden="true"><span></span><span></span><span></span></span>
+      {% endif %}
+      {% include "admin/core/snapshot/view_select.html" with select_id="snapshot-view-toggle" %}
+    </span>
     {% include "core/folder_context.html" with admin_sidebar=True %}
 {% endif %}
 {% if cl.inline_tag_create %}<div class="tag-list-create">{{ cl.inline_tag_create }}</div>{% endif %}

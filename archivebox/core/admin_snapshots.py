@@ -49,7 +49,13 @@ from archivebox.core.exports import SIDEBAR_LABEL_PARAMS
 from archivebox.core.tag_util import get_or_create_tag
 from archivebox.core.templatetags.core_tags import snapshot_thumbnail, snapshot_url_text
 from archivebox.plugins.hooks import discover_hooks
-from archivebox.plugins.discovery import BUILTIN_PLUGINS_DIR, get_plugin_catalog, get_plugin_icon, get_plugin_icon_asset
+from archivebox.plugins.discovery import (
+    BUILTIN_PLUGINS_DIR,
+    get_plugin_catalog,
+    get_plugin_icon,
+    get_plugin_icon_asset,
+    get_snapshot_list_views,
+)
 from archivebox.plugins.output_groups import (
     OUTPUT_GROUPS,
     display_plugin_name,
@@ -252,6 +258,7 @@ class SnapshotResultHealthListFilter(admin.SimpleListFilter):
 class SnapshotChangeList(SearchResultsChangeList):
     def get_filters_params(self, params=None):
         lookup_params = super().get_filters_params(params)
+        lookup_params.pop("view", None)
         lookup_params.pop("sidebar", None)
         lookup_params.pop("sidebar_sort", None)
         lookup_params.pop("site_scope", None)
@@ -261,13 +268,21 @@ class SnapshotChangeList(SearchResultsChangeList):
         return lookup_params
 
     def __init__(self, request, *args, **kwargs):
+        self.embedded_changelist = request.GET.get("_embedded") == "crawl"
+        self.snapshot_views = {} if self.embedded_changelist else get_snapshot_list_views()
+        # Only a declared collection view can replace the rows for this request.
+        mode = request.GET.get("view")
+        self.snapshot_view_plugin = mode if self.snapshot_views.get(mode, {}).get("plugin") else None
+        self.snapshot_view_icon = self.snapshot_views.get(mode, {}).get("icon", "")
         # Django loads the result page inside ChangeList.__init__. Choose the
         # grid projection before it fetches the table's file-icon metadata.
         resolver_name = request.resolver_match.url_name
-        self.embedded_changelist = request.GET.get("_embedded") == "crawl"
-        self.snapshot_is_grid_view = not self.embedded_changelist and (
-            resolver_name == "grid" or request.path.rstrip("/").endswith("/grid")
+        self.snapshot_is_grid_view = (
+            not self.embedded_changelist
+            and not self.snapshot_view_plugin
+            and (resolver_name == "grid" or request.path.rstrip("/").endswith("/grid"))
         )
+        self.snapshot_view = self.snapshot_view_plugin or ("grid" if self.snapshot_is_grid_view else "list")
         super().__init__(request, *args, **kwargs)
 
     def _attach_archiveresult_summaries(self, snapshots):
@@ -534,7 +549,7 @@ class SnapshotChangeList(SearchResultsChangeList):
 
         self.snapshot_page_key = None
         self.snapshot_cached_rows = None
-        if not self.query and not self.show_all and not self.is_popup and size <= 100:
+        if not self.snapshot_view_plugin and not self.query and not self.show_all and not self.is_popup and size <= 100:
             self.snapshot_page_key = snapshot_list_key(request, queryset_ids.db, start, size, self.list_display, query=queryset_ids.query)
         cached = read_snapshot_list(self.snapshot_page_key)
 
@@ -669,7 +684,8 @@ class SnapshotChangeList(SearchResultsChangeList):
                 return
         else:
             self.snapshot_page_key = None
-        self._attach_archiveresult_summaries(self.result_list[self.retained_rows :])
+        if not self.snapshot_view_plugin:
+            self._attach_archiveresult_summaries(self.result_list[self.retained_rows :])
 
 
 class SnapshotAdminForm(forms.ModelForm):
@@ -998,6 +1014,14 @@ class SnapshotAdmin(SearchResultsAdminMixin, ConfigEditorMixin, BaseModelAdmin):
         self.request = request
         saved_list_per_page = self.list_per_page
         embedded_changelist = request.GET.get("_embedded") == "crawl"
+        if not embedded_changelist and request.method == "GET" and "q" not in request.GET:
+            view = get_snapshot_list_views().get(request.GET.get("view", ""), {})
+            if default_query := view.get("query"):
+                query = request.GET.copy()
+                query["q"] = default_query
+                query.pop("search_mode", None)
+                query.pop("p", None)
+                return redirect(f"{request.path}?{query.urlencode()}")
         if embedded_changelist:
             try:
                 requested_per_page = int(request.GET.get("per_page", "200"))

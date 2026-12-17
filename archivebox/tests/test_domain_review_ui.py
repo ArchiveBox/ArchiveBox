@@ -57,12 +57,16 @@ def test_domain_counts_match_before_and_after_pagination(live_server, browser_ru
             assert query["domain"] == ["*.claude.ai"]
             assert query["q"] == ["domain:claude.ai"]
             assert query["p"] == ["2"] and "o" in query
-            page.get_by_role("button", name="Switch to grid view", exact=True).click()
-            expect(page.get_by_role("button", name="Switch to list view", exact=True)).to_be_visible()
+            view = page.get_by_role("combobox", name="Snapshot view", exact=True)
+            expect(view).to_have_value("list")
+            view.select_option("grid")
+            expect(page.locator(".cards .card")).to_have_count(29)
+            expect(view).to_have_value("grid")
             assert parse_qs(urlsplit(page.url).query) == query
             expect(page_count).to_have_text("79")
-            page.get_by_role("button", name="Switch to list view", exact=True).click()
-            expect(page.get_by_role("button", name="Switch to grid view", exact=True)).to_be_visible()
+            view.select_option("list")
+            expect(page.locator("#result_list")).to_be_visible()
+            expect(view).to_have_value("list")
             assert parse_qs(urlsplit(page.url).query) == query
             expect(page.locator("#result_list input.action-select")).to_have_count(29)
         finally:

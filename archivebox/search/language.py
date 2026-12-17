@@ -9,13 +9,14 @@ from functools import lru_cache, reduce
 from operator import and_, or_
 
 from django.db import connections
-from django.db.models import BinaryField, BooleanField, Case, Exists, Func, OuterRef, Q, QuerySet, TextField, Value, When
+from django.db.models import BinaryField, BooleanField, Case, Exists, Func, JSONField, OuterRef, Q, QuerySet, TextField, Value, When
 from django.db.models.expressions import RawSQL
 from django.db.models.functions import Cast, Coalesce, Length, Lower, StrIndex
 from django.db.models.lookups import Exact, GreaterThan, IContains, IRegex, Regex
 from django.db.models.sql import Query
 from django.db.models.sql.where import WhereNode
 
+from archivebox.config import CONSTANTS
 from archivebox.core.models import ArchiveResult, Snapshot, SnapshotQuerySet
 from archivebox.core.tag_util import tag_assignments_matching
 
@@ -52,7 +53,7 @@ OPERATORS = {
     "before": ("calendar", "Bookmarked before a date"),
     "bookmarked": ("calendar", "Bookmarked in a year, month or day"),
     "status": ("check", "Snapshot state"),
-    "filetype": ("file", "Saved file extension contains this text"),
+    "filetype": ("file", "Saved file type or extension"),
     "permissions": ("lock", "Snapshot visibility"),
     "title": ("type", "Title contains this text"),
     "meta": ("database", "Search database metadata"),
@@ -605,6 +606,56 @@ class ConfigContains(Func):
         return f"EXISTS ({sql})", (*lhs_params, *rhs_params)
 
 
+# Named file types are native search predicates. A collection view can request
+# the same subset of each manifest without knowing which plugin saved a file.
+FILETYPE_EXTENSIONS = {
+    "video": CONSTANTS.VIDEO_FILE_EXTS,
+    "audio": frozenset(
+        {".mp3", ".m4a", ".aac", ".ogg", ".oga", ".opus", ".wav", ".flac", ".alac", ".aiff", ".wma", ".mka", ".ac3", ".eac3", ".dts"}
+    ),
+}
+
+
+class MatchingOutputFiles(Func):
+    """Test for matching output or return the matching manifest entries."""
+
+    sql_cost = (1, 0, 0)
+
+    def __init__(self, filetype, *, exists=False):
+        self.filetype = filetype
+        self.exists = exists
+        super().__init__("output_files", output_field=BooleanField() if exists else JSONField())
+
+    def as_sql(self, compiler, connection, **extra_context):
+        column, params = compiler.compile(self.source_expressions[0])
+        # A response manifest can have thousands of paths. Stop at the first
+        # match for search and transfer just the requested files for rendering.
+        if connection.vendor == "postgresql":
+            entries = f"jsonb_each(CASE WHEN jsonb_typeof({column}) = 'object' THEN {column} ELSE '{{}}'::jsonb END)"
+            params = (*params, *params)
+            aggregate = "jsonb_object_agg(f.key, f.value)"
+            valid = "jsonb_typeof(f.value) = 'object'"
+            size, mime = "f.value ->> 'size'", "f.value ->> 'mimetype'"
+            match = "f.key ~* %s"
+        else:
+            entries = f"json_each({column})"
+            aggregate = "json_group_object(f.key, json(f.value))"
+            valid = "typeof(f.key) = 'text' AND f.type = 'object'"
+            size, mime = "json_extract(f.value, '$.size')", "json_extract(f.value, '$.mimetype')"
+            match = "f.key REGEXP %s"
+        # MIME types cover extensionless responses. Older captures may have
+        # only filenames. Keep absent sizes distinct from known empty files.
+        extensions = FILETYPE_EXTENSIONS.get(self.filetype, (f".{self.filetype}",))
+        pattern = "|".join(map(re.escape, sorted(extensions)))
+        predicate = f"""CASE WHEN {valid} THEN
+            COALESCE(CAST({size} AS TEXT), '1') <> '0'
+            AND (lower({mime}) LIKE %s OR {match})
+            ELSE FALSE END"""
+        select = "1" if self.exists else aggregate
+        sql = f"(SELECT {select} FROM {entries} AS f WHERE {predicate})"
+        return ("EXISTS " + sql if self.exists else sql), (*params, f"{self.filetype}/%", rf"(?i)(?:{pattern})\Z")
+
+
 class OutputPathExists(Func):
     """Apply a text predicate to recorded paths, which are JSON keys, never metadata values."""
 
@@ -800,11 +851,15 @@ def sql_leaf(term, db, *, rules=None, stack=(), public=False):
                     for s in parts
                 ),
             )
+        grouped = Q()
+        for filetype in FILETYPE_EXTENSIONS.keys() & set(parts):
+            grouped |= Q(Exists(results.filter(MatchingOutputFiles(filetype, exists=True))))
+        parts = [part for part in parts if part not in FILETYPE_EXTENSIONS]
         # Recorded paths include directories and compound filenames. Anchor
         # the match to the last extension so e.g. report.pdf.html is HTML.
         extensions = [part for part in parts if "." not in part and "/" not in part]
         if not extensions:
-            return Q(pk__in=[])
+            return grouped | Q(pk__in=[])
         pattern = rf"\.[^./]*(?:{'|'.join(map(re.escape, extensions))})[^./]*\Z"
         lookup = Regex if match_case else IRegex
         path = RawSQL("j.key", (), output_field=TextField())
@@ -817,7 +872,7 @@ def sql_leaf(term, db, *, rules=None, stack=(), public=False):
             possible = reduce(or_, (Q(IContains(path, part)) for part in extensions))
             unicode_path = Q(GreaterThan(Length(Cast(path, BinaryField())), Length(path)))
             keys = (possible | unicode_path) & keys
-        return Q(Exists(results.filter(OutputPathExists("output_files", keys, needles=extensions, match_case=match_case))))
+        return grouped | Q(Exists(results.filter(OutputPathExists("output_files", keys, needles=extensions, match_case=match_case))))
     if f == "meta":
         fields = (
             "url",

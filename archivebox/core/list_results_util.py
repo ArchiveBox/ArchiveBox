@@ -196,6 +196,30 @@ class _HasSavedOutput(Func):
         return self._sql(compiler, "jsonb_each", "jsonb_typeof(files.value) = 'object'")
 
 
+def snapshot_output_files(snapshots, *, filetype=None):
+    """Batch saved output metadata for the authorized page, in display order."""
+    from archivebox.search.language import MatchingOutputFiles
+
+    snapshots = list(snapshots)
+    files = {snapshot.pk: {} for snapshot in snapshots}
+    manifest = MatchingOutputFiles(filetype) if filetype else "output_files"
+    results = ArchiveResult.objects.filter(snapshot_id__in=files).order_by().values_list("snapshot_id", "plugin", manifest)
+    for snapshot_id, plugin, outputs in results:
+        if not isinstance(outputs, dict):
+            continue
+        for path, metadata in outputs.items():
+            if not isinstance(metadata, dict) or str(metadata.get("size")) == "0":
+                continue
+            if resolved := ArchiveResult._resolve_output_file_path(plugin, path, outputs):
+                size = ArchiveResult._coerce_output_file_size(metadata.get("size"))
+                # Multiple hooks may reference the same snapshot-relative file.
+                if resolved not in files[snapshot_id] or files[snapshot_id][resolved].get("size", 0) < size:
+                    # An unknown size can still be played. Preserve the distinction
+                    # from a confirmed zero-byte body through card selection.
+                    files[snapshot_id][resolved] = {**metadata, "size": size} if "size" in metadata else metadata
+    return [(snapshot, files[snapshot.pk]) for snapshot in snapshots]
+
+
 def favicon_results():
     """Fetch only the archived outputs eligible to be favicons."""
     return (

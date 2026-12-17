@@ -16,7 +16,7 @@ from archivebox.config.common import get_request_config
 from archivebox.core.domain_grouping import domain_authority_from_key
 from archivebox.core.models import ArchiveResult, Folder, Snapshot
 from archivebox.core.permissions import discoverable_snapshots_queryset, is_admin_user
-from archivebox.search.language import ALIASES, literal_pattern, substring
+from archivebox.search.language import ALIASES, FILETYPE_EXTENSIONS, literal_pattern, substring
 
 
 def snapshot_plugin_choices():
@@ -108,7 +108,7 @@ def suggestions(request):
         today = date.today()
         values = [str(today), str(today - timedelta(days=1)), today.strftime("%Y-%m"), str(today.year), str(today.year - 1)]
     elif key == "filetype":
-        values = ["html", "png", "pdf", "jpg", "mp4", "webp", "json", "txt", "warc", "gz"]
+        values = ["html", "png", "pdf", "jpg", *FILETYPE_EXTENSIONS, "mp4", "webp", "json", "txt", "warc", "gz"]
     else:
         values = []
     return JsonResponse({"values": [v for v in values if v and (key == "domain" or literal_pattern(prefix).search(v))]})

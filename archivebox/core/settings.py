@@ -18,7 +18,7 @@ from archivebox.config.django import CONFIG
 from archivebox.config.constants import CONSTANTS
 from archivebox.core.routes_util import get_admin_base_url, get_api_base_url, get_base_url, normalize_base_url
 from archivebox.core.sqlite_backend import sqlite_page_cache_init_command
-from archivebox.plugins.discovery import get_plugin_apps
+from archivebox.plugins.discovery import get_plugin_apps, get_plugin_catalog
 
 # DATABASE_ENGINE config selects the backend (sqlite by default); the
 # sqlite-vs-postgres helpers live in archivebox.misc.db.
@@ -245,6 +245,7 @@ CUSTOM_TEMPLATES_ENABLED = os.path.isdir(CONSTANTS.CUSTOM_TEMPLATES_DIR) and os.
 STATICFILES_DIRS = [
     *([str(CONSTANTS.CUSTOM_TEMPLATES_DIR / "static")] if CUSTOM_TEMPLATES_ENABLED else []),
     str(PACKAGE_DIR / TEMPLATES_DIR_NAME / "static"),
+    *(str(plugin.path / "static") for plugin in get_plugin_catalog().values() if (plugin.path / "static" / plugin.name).is_dir()),
 ]
 
 TEMPLATE_DIRS = [

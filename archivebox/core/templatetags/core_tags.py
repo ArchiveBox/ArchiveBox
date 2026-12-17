@@ -232,6 +232,34 @@ def plugin_ui(context, plugin: str, slot: str | None = None):
     return mark_safe("".join(fragments))
 
 
+@register.simple_tag(takes_context=True)
+def snapshot_list(context, page):
+    """Render only the selected mode. Streamed pages supply just the new rows."""
+    cl = context["cl"]
+    mode = cl.snapshot_views[cl.snapshot_view]
+    source = mode["template"].read_text()
+    compiled = _compiled_plugin_template(template.Engine.get_default(), source)
+    with context.push(page=page, streaming=page is not cl):
+        return mark_safe(compiled.render(context))
+
+
+@register.simple_tag(takes_context=True)
+def snapshot_files(context, page, *, filetype=None, order_by="path", per_snapshot=None):
+    """Batch metadata once, retaining native search order and deterministic ties."""
+    from archivebox.core.list_results_util import snapshot_output_files
+    from archivebox.plugins.cards import file_references
+
+    key = order_by.removeprefix("-")
+    if key not in ("path", "size"):
+        raise ValueError("Order snapshot files by path or size")
+    selected = []
+    for snapshot, files in snapshot_output_files(page.result_list, filetype=filetype):
+        candidates = sorted(file_references(snapshot, files, context), key=lambda item: item["path"])
+        candidates.sort(key=lambda item: item[key], reverse=order_by.startswith("-"))
+        selected.extend({**item, "snapshot": snapshot} for item in candidates[:per_snapshot])
+    return selected
+
+
 _TEXT_PREVIEW_EXTS = CODE_PREVIEW_EXTS + (".txt", ".csv", ".tsv", ".md")
 _IMAGE_PREVIEW_EXTS = (".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".ico", ".avif")
 _STATIC_URL_SAFE = "/@-._~!$&'()*+,;="

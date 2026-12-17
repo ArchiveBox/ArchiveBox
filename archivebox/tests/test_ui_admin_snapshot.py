@@ -9,7 +9,7 @@ import warnings
 import zipfile
 from pathlib import Path
 from threading import Event, Thread
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from django.contrib.auth.models import AnonymousUser
@@ -1685,16 +1685,37 @@ class TestAdminSnapshotListView:
         assert "research" in body
 
     def test_view_mode_switcher_present(self, client, admin_user):
-        """Test that view mode switcher is present."""
+        """The same native control works with or without installed list views."""
+        from lxml.html import fromstring
+
+        from archivebox.plugins.discovery import get_snapshot_list_views
+
         client.force_login(admin_user)
         url = reverse("admin:core_snapshot_changelist")
         response = client.get(url, HTTP_HOST=ADMIN_TEST_HOST)
 
         assert response.status_code == 200
-        # Check for visible snapshot actions-bar controls
-        assert b"snapshot-view-toggle" in response.content
-        assert b"Grid" in response.content
+        document = fromstring(response.content)
+        (switcher,) = document.xpath('//select[@id="snapshot-view-toggle"]')
+        assert switcher.value == "list"
+        views = get_snapshot_list_views()
+        assert switcher.xpath("option/@value") == list(views)
+        assert switcher.xpath("option/text()") == [view["title"] for view in views.values()]
         assert reverse("admin:grid").encode() in response.content
+
+        assert list(views)[:2] == ["list", "grid"]
+        for name, mode in views.items():
+            if not mode["plugin"]:
+                continue
+            query = mode["query"]
+            assert switcher.xpath("option[@value=$name]/@data-query", name=name) == [query]
+            view = client.get(url, {"view": name}, HTTP_HOST=ADMIN_TEST_HOST)
+            if query:
+                assert view.status_code == 302
+                assert parse_qs(urlsplit(view.url).query) == {"view": [name], "q": [query]}
+                view = client.get(view.url, HTTP_HOST=ADMIN_TEST_HOST)
+            assert view.status_code == 200
+            assert fromstring(view.content).get_element_by_id("snapshot-view-toggle").value == name
 
     def test_change_view_renders_real_redo_failed_action(self, client, admin_user, snapshot):
         client.force_login(admin_user)

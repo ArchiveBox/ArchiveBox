@@ -802,6 +802,44 @@ DEFAULT_TEMPLATES = {
 }
 
 
+@lru_cache(maxsize=1)
+def get_snapshot_list_views() -> dict[str, dict[str, Any]]:
+    """Each snapshot_list/<mode>/index.html owns one dropdown entry."""
+    modes = {}
+    builtin = Path(__file__).parents[1] / "templates/snapshot_list"
+    folders = [(None, path.parent) for path in builtin.glob("*/index.html")]
+    for name, folder in [*folders, *template_directories("snapshot_list", "index.html")]:
+        if folder.name in modes:
+            raise ValueError(f"Duplicate snapshot_list entry: {modes[folder.name]['template']} and {folder}")
+        query = folder / "query.txt"
+        icon = folder / "icon.svg"
+        modes[folder.name] = {
+            "plugin": name,
+            "title": folder.name.replace("_", " ").title(),
+            "query": query.read_text().strip() if query.is_file() else "",
+            "icon": mark_safe(icon.read_text().strip()) if icon.is_file() else "",
+            "template": folder / "index.html",
+        }
+    return dict(sorted(modes.items(), key=lambda pair: (pair[0] not in ("list", "grid"), pair[0] != "list", pair[0])))
+
+
+def template_directories(section, filename):
+    """A directory identifies a view independently of its distribution package."""
+    seen = {}
+    for name, plugin in get_plugin_catalog().items():
+        root = plugin.path / "templates" / section
+        for path in sorted(root.glob(f"*/{filename}")):
+            folder = path.parent
+            if not path.is_file() or not path.resolve().is_relative_to(plugin.path.resolve()):
+                raise ValueError(f"Invalid plugin template {path}")
+            if not re.fullmatch("[a-z0-9_-]+", folder.name):
+                raise ValueError(f"Invalid {section} name: {folder.name}")
+            if folder.name in seen:
+                raise ValueError(f"Duplicate {section} entry: {seen[folder.name]} and {folder}")
+            seen[folder.name] = folder
+            yield name, folder
+
+
 @lru_cache(maxsize=2048)
 def get_plugin_template(plugin: str, template_name: str, fallback: bool = True) -> str | None:
     """

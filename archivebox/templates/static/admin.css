@@ -2894,7 +2894,25 @@ body.model-snapshot.change-list #changelist-form > .results {
     align-items: start;
 }
 
+/* The native select owns the whole hit target and keyboard interaction. */
+.model-snapshot.change-list #toolbar #snapshot-view-toggle {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    min-width: 0;
+    height: 100%;
+    margin: 0;
+    opacity: 0;
+    cursor: pointer;
+}
+
+.model-snapshot.change-list #toolbar .snapshot-view-icon-toggle:focus-within {
+    outline: 2px solid var(--archivebox-accent);
+}
+
 .model-snapshot.change-list #toolbar .snapshot-view-icon-toggle {
+    position: relative;
+    color: #64748b;
     display: inline-flex;
     width: 36px;
     min-width: 36px;

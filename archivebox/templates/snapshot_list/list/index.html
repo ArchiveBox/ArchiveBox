@@ -1,0 +1,8 @@
+{% load admin_list core_tags %}
+{% if streaming and not page.result_list %}
+  <table id="result_list"><tbody></tbody></table>
+{% elif not streaming %}
+  {% snapshot_result_list page %}
+{% else %}
+  {% result_list page %}
+{% endif %}
