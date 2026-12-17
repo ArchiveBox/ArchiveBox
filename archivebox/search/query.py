@@ -1,6 +1,7 @@
 __package__ = "archivebox.search"
 
 import json
+import time
 from copy import copy
 from subprocess import CalledProcessError
 from types import SimpleNamespace
@@ -419,7 +420,7 @@ def iter_query_search_ids(
     from archivebox.plugins.discovery import get_plugin_app, get_plugin_catalog
     from archivebox.config.constants import CONSTANTS
     from abx_dl.execution import iter_plugin_command
-    from contextlib import redirect_stdout
+    from contextlib import closing, redirect_stdout
     import sys
 
     try:
@@ -432,9 +433,25 @@ def iter_query_search_ids(
         command_env = search_backend_command_env(config=config)
         # A provider can stream its own results in the web worker. The caller
         # still applies the live collection scope before exposing a match.
-        native = getattr(get_plugin_app(backend.name), "search_content_ids", None) if stop_event is not None else None
+        app = get_plugin_app(backend.name) if stop_event is not None else None
+        native = getattr(app, "search_content_ids", None)
         if native is not None:
             ids = native(query, environ=command_env, timeout=limit, stop_event=stop_event)
+        elif (pages := getattr(app, "search_word_pages", None)) and len(query.split()) == 1:
+            # Sonic can answer a single word directly. Avoid starting a Python
+            # process before the first hit and stop fetching pages on disconnect.
+            def word_ids():
+                deadline = time.monotonic() + limit
+                with closing(pages(query, environ=command_env, timeout=limit)) as results:
+                    while not stop_event.is_set():
+                        if time.monotonic() >= deadline:
+                            raise TimeoutError(f"{backend.name} search exceeded {limit}s")
+                        page = next(results, None)
+                        if page is None:
+                            return
+                        yield from page
+
+            ids = word_ids()
         else:
             ids = iter_plugin_command(
                 command,
