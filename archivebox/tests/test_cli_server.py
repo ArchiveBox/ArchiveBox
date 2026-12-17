@@ -560,6 +560,39 @@ def test_uvicorn_worker_sizes_processes_and_preserves_override(workers):
         assert int(result.stdout.strip()) <= max(1, math.ceil(ResourceAdmission().cpu_capacity()))
 
 
+def test_python_workers_inherit_launcher_site_packages(tmp_path):
+    import site
+
+    from archivebox.workers.supervisord_util import SERVER_WORKER, SUPERVISORD_PARENT_WATCHDOG_WORKER, _worker_environment_value
+
+    # Packaged entry points can add dependencies after interpreter startup.
+    # Exercise a fresh interpreter from a collection outside the project.
+    packages = tmp_path / "lib" / "site-packages"
+    packages.parent.mkdir()
+    packages.symlink_to(Path(__file__).resolve().parents[2], target_is_directory=True)
+    site.addsitedir(str(packages))
+    try:
+        workers = [
+            SERVER_WORKER("127.0.0.1", "5797"),
+            SUPERVISORD_PARENT_WATCHDOG_WORKER(owner_pid=1, owner_started_at=1, supervisord_pid=2, supervisord_started_at=2),
+        ]
+    finally:
+        sys.path.remove(str(packages))
+
+    for worker in workers:
+        pythonpath = _worker_environment_value(worker, "PYTHONPATH")
+        assert pythonpath and str(packages) in pythonpath.split(os.pathsep)
+        result = subprocess.run(
+            [sys.executable, "-c", "import archivebox; print(archivebox.__file__)"],
+            cwd=tmp_path,
+            env={**os.environ, "PYTHONPATH": pythonpath},
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        assert Path(result.stdout.strip()).samefile(packages / "archivebox" / "__init__.py")
+
+
 def test_uvicorn_worker_uses_callers_python_runtime(tmp_path):
     from archivebox.workers.supervisord_util import SERVER_WORKER, _worker_environment_value
 

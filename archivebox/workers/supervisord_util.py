@@ -8,6 +8,7 @@ import os
 import shlex
 import shutil
 import signal
+import site
 import socket
 import subprocess
 import sys
@@ -160,6 +161,23 @@ def archivebox_worker_environment(command: list[str], **extra: str) -> str:
     stale_bin = str(Path(inherited_venv) / "bin") if inherited_venv else None
     paths = [str(binary_dir)]
     paths.extend(path for path in os.environ.get("PATH", "").split(os.pathsep) if path and path != str(binary_dir) and path != stale_bin)
+    if command[0] == sys.executable:
+        # These workers bypass the CLI launcher. Carry over dependencies it
+        # added with site.addsitedir(), without exporting the collection or
+        # replacing the interpreter's own site-packages.
+        standard = {*site.getsitepackages(), site.getusersitepackages()}
+        inherited = os.environ.get("PYTHONPATH")
+        packages = inherited.split(os.pathsep) if inherited else []
+        for entry in sys.path:
+            if (
+                entry.endswith(("/site-packages", "/dist-packages"))
+                and os.path.isabs(entry)
+                and entry not in standard
+                and entry not in packages
+            ):
+                packages.append(entry)
+        if packages:
+            extra["PYTHONPATH"] = os.pathsep.join(packages)
     values = {
         "PATH": os.pathsep.join(paths),
         "VIRTUAL_ENV": str(venv_dir) if (venv_dir / "pyvenv.cfg").is_file() else "",
@@ -370,6 +388,7 @@ def SUPERVISORD_PARENT_WATCHDOG_WORKER(
     watchdog_script = Path(__file__).with_name("supervisord_parent_watchdog.py")
     return {
         "name": "worker_supervisord_parent_watchdog",
+        "environment": archivebox_worker_environment([sys.executable]),
         "command": _shell_join(
             [
                 sys.executable,
