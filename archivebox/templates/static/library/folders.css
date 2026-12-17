@@ -337,7 +337,23 @@ body.model-snapshot.change-list .snapshot-library #changelist #changelist-form>.
 .snapshot-library .cards .card[draggable=true] .card-title .title-text{user-select:none}
 .snapshot-library #result_list .field-tags_inline .tag-pills-inline{max-height:70px;overflow:auto;scrollbar-width:thin}.snapshot-library #result_list .field-preview_icon img{max-height:76px!important;object-fit:cover;object-position:top}.snapshot-library #result_list .field-tags_inline{max-width:240px}
 .snapshot-library #result_list .tag-pills-inline.library-tags-expanded{max-height:none}.library-tags-toggle{border:0;background:none;color:var(--archivebox-accent,#a51c50);padding:4px 0;font-size:9px;cursor:pointer}.library-tags-toggle[hidden]{display:none}
-.library-empty{padding:24px;text-align:center}.library-empty h2{font-size:16px;font-weight:600}.library-empty p{font-size:12px;color:var(--body-quiet-color)}.library-empty a{font-size:12px;color:var(--archivebox-accent)!important}
+/* Django gives results the full grid width, so padding must fit inside it. */
+.library-empty {
+  box-sizing: border-box;
+  padding: 24px;
+  text-align: center;
+}
+.snapshot-library .library-empty h2 {
+  width: fit-content;
+  margin: 0 auto 12px;
+  padding: 6px 14px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--archivebox-accent) 9%, white);
+  color: var(--archivebox-accent);
+  font-size: 14px;
+  font-weight: 600;
+}
+.library-empty p{font-size:12px;color:var(--body-quiet-color)}.library-empty a{font-size:12px;color:var(--archivebox-accent)!important}
 .folder-sidebar-reopen{display:inline-flex;align-items:center;gap:6px;flex:none;padding:5px 8px;min-height:30px;border:1px solid var(--hairline-color,#ddd);border-radius:6px;background:var(--body-bg,#fff);color:var(--body-quiet-color,#667085);font:inherit;font-size:12px;cursor:pointer}
 .folder-sidebar-reopen[hidden]{display:none!important}.folder-sidebar-reopen:hover{border-color:var(--archivebox-accent);color:var(--archivebox-accent)}
 .folder-sidebar-reopen svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
