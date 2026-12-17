@@ -99,6 +99,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+storage = ["django-storages[azure,dropbox,google,libcloud,sftp]>=1.14.6"]
 sonic = [
     # sonic client lib now included by default, sonic group is now a no-op:
     # "sonic-client>=1.0.0",
@@ -126,7 +127,7 @@ debug = [
     "django-autotyping>=0.5.1",
 ]
 all = [
-    "archivebox[sonic,ldap,debug,allauth,saml]"
+    "archivebox[sonic,ldap,debug,allauth,saml,storage]"
 ]
 
 [dependency-groups]

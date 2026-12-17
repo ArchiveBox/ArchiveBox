@@ -155,7 +155,7 @@ def upload(kind, pk):
 
     storage = archive_storage()
     if storage.remote is None:
-        raise ImproperlyConfigured("Set ARCHIVE_S3_BUCKET_NAME before uploading")
+        raise ImproperlyConfigured("Configure remote storage in /admin/storage/ before uploading")
     capture = settled({"crawl": Crawl, "snapshot": Snapshot}[kind]).get(pk=pk)
     if kind == "crawl":
         if capture.snapshot_set.exclude(pk__in=settled(Snapshot).values("pk")).exists():
@@ -232,10 +232,10 @@ def reconcile(storage, verified, *, since=None, retry=None):
 
 def run():
     from django.db import close_old_connections
-    from archivebox.config.django import CONFIG
+    from django.conf import settings
     from archivebox.storage.backends import archive_storage
 
-    if not CONFIG.ARCHIVE_S3_UPLOAD or not CONFIG.ARCHIVE_S3_BUCKET_NAME:
+    if not settings.ARCHIVE_STORAGE_UPLOAD or "archive_remote" not in settings.STORAGES:
         return
     storage = archive_storage()
     # The sealed rows are the durable queue. Losing these in-memory hints

@@ -254,6 +254,7 @@ def update(
     Use --rescan to discover orphan directories and repair known snapshots.
     With filters, --rescan repairs only the selected snapshots.
 
+    Use --storage backfill to register local files and manifests in batches.
     Use --storage rescan to catalog remote files for selected sealed snapshots.
     Use --storage restore to fetch missing files, --storage upload to publish
     local files, or --storage dedupe to restore and deduplicate local files.
@@ -1049,8 +1050,8 @@ def print_index_stats(stats: dict[str, Any]) -> None:
 @click.option("--continuous", is_flag=True, help="Run continuously as background worker")
 @click.option(
     "--storage",
-    type=click.Choice(["rescan", "restore", "upload", "dedupe", "migrate"]),
-    help="Maintain remote storage for selected sealed snapshots",
+    type=click.Choice(["backfill", "rescan", "restore", "upload", "dedupe", "migrate"]),
+    help="Maintain the file catalog and remote storage for selected sealed snapshots",
 )
 @click.option("--index-only", is_flag=True, help="Backfill available search indexes from existing archived content")
 @click.option("--migrate-only", is_flag=True, help="Migrate snapshot directories and, when unfiltered, saved process environments")

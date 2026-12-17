@@ -8,7 +8,8 @@ from django.db import connections, transaction
 from django.db.models import F
 
 from archivebox.config.constants import CONSTANTS
-from archivebox.core.models import ArchiveResult
+from archivebox.core.models import ArchiveResult, Snapshot
+from archivebox.misc.db import sqlite_immediate_transaction_mode
 from archivebox.plugins.discovery import get_snapshot_file_inventory
 from archivebox.uuid_compat import uuid7
 
@@ -102,27 +103,41 @@ def register_snapshots(snapshots, result_model, file_model, using):
 
     # Keep archive I/O outside transactions, even on a cold remote mount.
     for batch in batched(missing(), 1000):
-        connection = connections[using]
-        if connection.vendor != "sqlite":
-            manager.bulk_create([file_model(**fields) for fields in batch])
-            continue
-        # Collections with millions of outputs spend most of an SQLite import
-        # constructing FieldFile descriptors. These are already stored names,
-        # so bind the same values directly without allocating model instances.
-        rows = [
-            (
-                uuid7().hex,
-                item["path"],
-                item["mimetype"],
-                item["size"],
-                item["snapshot_id"].hex,
-                item["archiveresult_id"].hex if item["archiveresult_id"] else None,
-            )
-            for item in batch
-        ]
-        with transaction.atomic(using=using), connection.cursor() as cursor:
-            cursor.executemany(
-                "INSERT INTO storage_file (id, path, mimetype, size, snapshot_id, archiveresult_id) VALUES (%s,%s,%s,%s,%s,%s)",
-                rows,
-            )
+        # The CLI and an uploader can discover the same files while either
+        # is walking the archive. Recheck under a short, ordered DB lock.
+        ids = {item["snapshot_id"] for item in batch}
+        with sqlite_immediate_transaction_mode(using), transaction.atomic(using=using):
+            live = set(Snapshot.objects.using(using).select_for_update().filter(pk__in=ids).order_by("pk").values_list("pk", flat=True))
+            paths = {item["path"] for item in batch}
+            present = set(manager.filter(snapshot_id__in=live, path__in=paths).values_list("snapshot_id", "path"))
+            fresh = [item for item in batch if item["snapshot_id"] in live and (item["snapshot_id"], item["path"]) not in present]
+            registered.update(pk for pk, _ in present)
+            if fresh:
+                insert_files(manager, file_model, using, fresh)
     return registered
+
+
+def insert_files(manager, file_model, using, batch):
+    connection = connections[using]
+    if connection.vendor != "sqlite":
+        manager.bulk_create([file_model(**fields) for fields in batch])
+        return
+    # Collections with millions of outputs spend most of an SQLite import
+    # constructing FieldFile descriptors. These are already stored names,
+    # so bind the same values directly without allocating model instances.
+    rows = [
+        (
+            uuid7().hex,
+            item["path"],
+            item["mimetype"],
+            item["size"],
+            item["snapshot_id"].hex,
+            item["archiveresult_id"].hex if item["archiveresult_id"] else None,
+        )
+        for item in batch
+    ]
+    with connection.cursor() as cursor:
+        cursor.executemany(
+            "INSERT INTO storage_file (id, path, mimetype, size, snapshot_id, archiveresult_id) VALUES (%s,%s,%s,%s,%s,%s)",
+            rows,
+        )

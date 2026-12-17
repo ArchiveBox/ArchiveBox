@@ -71,12 +71,20 @@ def test_backfill_preserves_files_and_is_restartable(snapshot, version):
     )
     ArchiveResult.objects.create(snapshot=snapshot, plugin="title", status="succeeded", output_files=["legacy.txt"])
 
-    def migrate():
+    from archivebox.storage.maintenance import update_storage
+
+    selected = type(snapshot).objects.filter(pk=snapshot.pk)
+    selected.update(status="sealed", retry_at=None)
+
+    def backfill():
+        before = set(File.objects.values_list("id", flat=True))
         MigrationExecutor(connection).migrate([("storage", "0001_initial")])
         MigrationExecutor(connection).migrate([("storage", "0002_register_snapshot_files")])
+        assert set(File.objects.values_list("id", flat=True)) == before
+        update_storage(selected, "backfill", batch_size=1)
         return {Path(row.path.path).relative_to(root).as_posix(): row for row in File.objects.filter(snapshot=snapshot)}
 
-    files = migrate()
+    files = backfill()
     assert files.keys() == {"index.json", "wget/page.html", "wget/body.css", "title.txt", "assets/image.png", "title/legacy.txt"}
     assert files["wget/page.html"].archiveresult_id == result.id
     assert files["wget/page.html"].size == 13
@@ -84,7 +92,7 @@ def test_backfill_preserves_files_and_is_restartable(snapshot, version):
     assert files["assets/image.png"].mimetype == "image/png"
     assert files["assets/image.png"].archiveresult_id is None
     assert files["index.json"].size == 2
-    assert files == migrate()
+    assert files == backfill()
     assert (root / "alias").is_symlink()
     assert (root / "wget/unlisted").read_bytes() == b"no tree walk"
     assert not (root / "assets").exists()

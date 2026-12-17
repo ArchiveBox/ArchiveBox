@@ -53,10 +53,13 @@ def test_storage_update(snapshot, bucket):
 def test_storage_requires_explicit_backend(initialized_archive):
     from archivebox.tests.conftest import cli_env, run_archivebox_cmd
 
-    env = cli_env(ARCHIVE_S3_BUCKET_NAME="")
+    env = cli_env()
+    result = run_archivebox_cmd(["update", "--storage", "backfill", "--batch-size", "1", "--limit", "1"], env=env, cwd=initialized_archive)
+    assert result.returncode == 0, result.stderr
+    assert "Storage backfill completed" in result.stdout
     result = run_archivebox_cmd(["update", "--storage", "rescan", "--limit", "1"], env=env, cwd=initialized_archive)
     assert result.returncode != 0
-    assert isinstance(result.stderr, str) and "ARCHIVE_S3_BUCKET_NAME" in result.stderr
+    assert isinstance(result.stderr, str) and "/admin/storage/" in result.stderr
     result = run_archivebox_cmd(["update", "--storage", "upload", "--rescan"], env=env, cwd=initialized_archive)
     assert result.returncode != 0
     assert isinstance(result.stderr, str) and "Run --storage separately" in result.stderr
@@ -83,3 +86,45 @@ def test_storage_migrate_remote_legacy(snapshot, bucket):
         assert (snapshot.output_dir / "title/title.txt").read_text() == snapshot.url
         assert (bucket / current / "title/title.txt").read_bytes() == remote.read_bytes()
         assert File.objects.filter(snapshot=snapshot, path=str(current / "title/title.txt")).count() == 1
+
+
+@pytest.mark.django_db(transaction=True)
+def test_storage_setup(admin_client, settings):
+    from django.test import Client
+    from archivebox.machine.models import Machine
+    from archivebox.storage.connection import BACKENDS, TOKEN, storage_settings
+    from archivebox.tests.conftest import ADMIN_TEST_HOST
+
+    host = {"HTTP_HOST": ADMIN_TEST_HOST}
+    url = "/admin/storage/"
+    assert Client().get(url, **host).status_code == 302
+    assert admin_client.get(url, **host).status_code == 200
+    for provider in BACKENDS:
+        assert admin_client.get(f"{url}configure/?provider={provider}", **host).status_code == 200
+    configure = f"{url}configure/?provider=b2"
+    data = dict(
+        bucket_name="archive",
+        location="/captures/",
+        endpoint_url="https://s3.us-west-004.backblazeb2.com",
+        access_key="storage-key-id",
+        secret_key="storage-secret",
+        upload="on",
+    )
+    response = admin_client.post(configure, data, **host)
+    assert response.status_code == 302
+    machine = Machine.current()
+    machine.refresh_from_db()
+    assert TOKEN in machine.config
+    assert data["secret_key"] not in str(machine.config)
+    assert TOKEN not in CONSTANTS.CONFIG_FILE.read_text()
+    config = storage_settings([machine.config], settings.SECRET_KEY)
+    assert config["upload"]
+    remote = storages.create_storage(config["remote"])
+    assert remote.location == "captures"
+    assert remote.region_name == "us-west-004"
+    assert remote.secret_key == data["secret_key"]
+    for page in (url, configure):
+        assert data["secret_key"].encode() not in admin_client.get(page, **host).content
+    assert admin_client.post(f"{url}configure/?provider=local", {}, **host).status_code == 302
+    machine.refresh_from_db()
+    assert "remote" not in storage_settings([machine.config], settings.SECRET_KEY)

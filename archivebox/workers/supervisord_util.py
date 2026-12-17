@@ -1416,7 +1416,9 @@ def build_server_worker_plan(*, config, host: str, port: str, debug: bool, reloa
     from archivebox.plugins.services import plugin_service_workers
 
     services = plugin_service_workers(config, context="server", supervisor=supervisor)
-    if config.get("ARCHIVE_S3_BUCKET_NAME") and config.get("ARCHIVE_S3_UPLOAD"):
+    from django.conf import settings
+
+    if settings.ARCHIVE_STORAGE_UPLOAD and "archive_remote" in settings.STORAGES:
         from archivebox.storage.workers import storage_worker
 
         services = [*services, storage_worker()]
