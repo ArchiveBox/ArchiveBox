@@ -140,6 +140,15 @@ def register_files(batch, file_model, using):
         paths = {item["path"] for item in batch}
         present = set(rows.filter(path__in=paths).values_list("snapshot_id", "path")) if registered else set()
         fresh = [item for item in batch if (item["snapshot_id"], item["path"]) not in present]
+        # A plugin result can disappear independently of its snapshot.
+        # Check only owners of new rows in one query for the whole batch.
+        owners = {item["archiveresult_id"] for item in fresh if item["archiveresult_id"] is not None}
+        if owners:
+            live_owners = set(
+                ArchiveResult.objects.using(using).select_for_update().filter(pk__in=owners).order_by("pk").values_list("pk", flat=True),
+            )
+            if live_owners != owners:
+                fresh = [item for item in fresh if item["archiveresult_id"] is None or item["archiveresult_id"] in live_owners]
         if fresh:
             insert_files(manager, file_model, using, fresh)
     return registered

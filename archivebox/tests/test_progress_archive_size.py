@@ -1,3 +1,6 @@
+# ci-runner: hosted
+# Keep the initial live metrics request within the browser's render budget
+# while unrelated captures are blocking on shared archive storage.
 import re
 import time
 import json
