@@ -651,3 +651,19 @@ def test_parallel_capture_leaves_the_same_memory_reserve_as_http(monkeypatch):
     assert admission.additional_snapshot_slots(3, 0, observed) == 1
     protected = 2_325_680_128
     assert admission.additional_snapshot_slots(3, 2, observed, active_memory=active_memory) == 1
+
+
+def test_partial_io_stalls_block_parallel_starts_without_restarting_recovery():
+    admission = ResourceAdmission()
+    assert admission.concurrency_limit(4, pressure=False, now=0) == 2
+    assert admission.concurrency_limit(4, pressure=False, now=10) == 3
+    # Repeated checks during a long stall still allow at most one capture.
+    for now in range(12, 32, 2):
+        assert admission.concurrency_limit(4, pressure=True, partial_io=True, now=now) == 1
+    assert admission.concurrency_limit(4, pressure=False, now=32) == 2
+    assert admission.concurrency_limit(4, pressure=False, now=34) == 2
+    # A subsequent partial stall must not erase the full-pressure cooldown.
+    assert admission.concurrency_limit(4, pressure=True, now=35) == 1
+    assert admission.concurrency_limit(4, pressure=True, partial_io=True, now=37) == 1
+    assert admission.concurrency_limit(4, pressure=False, now=39) == 1
+    assert admission.concurrency_limit(4, pressure=False, now=45) == 2

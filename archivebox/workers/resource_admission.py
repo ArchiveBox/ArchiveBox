@@ -285,8 +285,13 @@ class ResourceAdmission:
         }
         return limit
 
-    def concurrency_limit(self, ceiling: int, *, pressure: bool, now: float) -> int:
-        if pressure:
+    def concurrency_limit(self, ceiling: int, *, pressure: bool, now: float, partial_io: bool = False) -> int:
+        if pressure and partial_io:
+            # One busy mount can stall every active task. Keep serial admission
+            # until a fresh PSI sample clears, without restarting the growth
+            # clock on each poll. A recent hard backoff still takes precedence.
+            self._concurrency = 1
+        elif pressure:
             self._concurrency = max(1, self._concurrency // 2)
             self._last_growth = now
         elif now - self._last_growth >= 10:
@@ -327,13 +332,13 @@ class ResourceAdmission:
         # A partial I/O stall permits one capture. Keep the actual sample for
         # diagnostics even when it only blocks the parallel slots.
         measured = self.resource_pressure()
-        pressure = snapshot_pressure(measured, active=active, io_full_percent=self._pressure_percent.get("io", 100))
+        io_full_percent = self._pressure_percent.get("io", 100)
+        pressure = snapshot_pressure(measured, active=active, io_full_percent=io_full_percent)
         headroom = self.memory_headroom(minimum_free=minimum_free)
         if pressure or headroom <= 0:
             reason = pressure or f"memory headroom {headroom} bytes"
-            self.concurrency_limit(configured, pressure=True, now=time.monotonic())
-            # Active captures also reset recovery; idle-only runner logging
-            # otherwise hides the measured reason for later serial admission.
+            partial_io = headroom > 0 and measured == "io stalls" and io_full_percent < IO_SATURATION_PERCENT
+            self.concurrency_limit(configured, pressure=True, now=time.monotonic(), partial_io=partial_io)
             logging.getLogger(__name__).warning(
                 "Capture admission deferred for crawl %s: %s (active=%s slots=0 adaptive=%s)",
                 crawl_id,
@@ -347,10 +352,8 @@ class ResourceAdmission:
             # hook trees. Even this warmup must wait for resource pressure to clear.
             return self.slots_for_headroom(configured, active, observed_cost, headroom), None
         previous_limit = self._concurrency
-        ceiling = self.concurrency_limit(configured, pressure=self._io_stalled, now=time.monotonic())
-        if self._io_stalled:
-            # A previously learned parallel limit must not admit a batch here.
-            ceiling = min(ceiling, 1)
+        # Only partial I/O pressure can reach here with a measured stall.
+        ceiling = self.concurrency_limit(configured, pressure=self._io_stalled, now=time.monotonic(), partial_io=self._io_stalled)
         slots = self.slots_for_headroom(ceiling, active, observed_cost, headroom, active_memory=active_memory)
         first_slot = int(active == 0)
         parallel_headroom = None
