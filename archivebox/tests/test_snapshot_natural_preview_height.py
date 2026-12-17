@@ -123,7 +123,15 @@ def test_file_browser_embeds_the_same_wacz_and_source_as_direct_file_links(snaps
             pane = main.frame_locator("#content iframe")
             page.goto(shell + "archivewebpage/?files=1")
             main.get_by_text("archivewebpage.wacz", exact=True).click()
+            # ReplayWeb.page mounts only after the service worker has accepted
+            # the WACZ index. Check its result, not just the outer iframe load.
+            pane.locator("#replay-root").wait_for(state="attached")
+            viewer = main.locator("#content iframe").element_handle().content_frame()
+            viewer.wait_for_function("window.archiveboxReplayReady || window.archiveboxReplayError")
+            assert not viewer.evaluate("window.archiveboxReplayError")
             expect(pane.locator("replay-web-page")).to_have_count(1)
+            replay = next(frame for frame in page.frames if "/replay/w/" in frame.url)
+            assert "Outside iframe" in replay.locator("body").inner_text()
             assert "preview=1" in main.locator("#content iframe").get_attribute("src")
             with page.expect_download() as download:
                 main.get_by_role("button", name="Download", exact=True).click()
