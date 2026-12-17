@@ -60,7 +60,7 @@ def test_replay_resolves_manifest_paths_without_constructing_path_objects(snapsh
 
 
 @pytest.mark.parametrize(("explicit_primary", "preview"), [(False, False), (True, False), (True, True)])
-def test_replay_reuses_normalized_large_manifest(snapshot, client, explicit_primary, preview):
+def test_replay_reuses_normalized_large_manifest(snapshot, client, django_assert_num_queries, explicit_primary, preview):
     snapshot.config = {"PERMISSIONS": "public"}
     snapshot.save(update_fields=["config"])
     output = snapshot.output_dir / "wget/assets/page.css"
@@ -98,12 +98,48 @@ def test_replay_reuses_normalized_large_manifest(snapshot, client, explicit_prim
     path, result, _fallbacks = _resolve_archiveresult_relpath(snapshot, "wget/assets/page.css", include_all_files=preview)
     assert path == "wget/assets/page.css"
     assert result is not None
-    if explicit_primary and not preview:
-        assert result.output_file_map() == {"index.html": files["index.html"], "assets/page.css": files["assets/page.css"]}
-        assert "output_files" in result.get_deferred_fields()
-        assert len(result._replay_primary_files) < 256
-    else:
-        assert result.output_file_map() == files
+    with django_assert_num_queries(0):
+        if explicit_primary and not preview:
+            assert result.output_file_map() == {"index.html": files["index.html"], "assets/page.css": files["assets/page.css"]}
+            assert "output_files" in result.get_deferred_fields()
+            assert len(result._replay_primary_files) < 256
+        else:
+            assert result.output_file_map() == files
+
+
+def test_replay_reuses_fallback_across_assets_until_manifest_changes(snapshot, client):
+    from django.utils import timezone
+
+    snapshot.config = {"PERMISSIONS": "public"}
+    snapshot.downloaded_at = timezone.now()
+    directory = snapshot.output_dir / "wget"
+    directory.mkdir(parents=True, exist_ok=True)
+    metadata = {"extension": "html", "mimetype": "text/html", "size": 10}
+    files = {f"docs/{i}.html": metadata for i in range(2000)}
+    for filename in ("index.html", "article.html"):
+        (directory / filename).write_text(filename)
+        files[filename] = metadata
+    snapshot.output_size = sum(path.stat().st_size for path in directory.iterdir())
+    snapshot.save(update_fields=["config", "downloaded_at", "output_size"])
+    result = ArchiveResult.objects.create(snapshot=snapshot, plugin="wget", status="succeeded", output_str="wget", output_files=files)
+
+    def read(filename):
+        response = client.get(f"/wget/{filename}", {"raw": "1"}, HTTP_HOST=get_snapshot_host(str(snapshot.id)))
+        assert response.status_code == 200
+        body = b"".join(response.streaming_content) if response.streaming else response.content
+        assert body == filename.encode()
+        return "Memento-Datetime" in response
+
+    with cProfile.Profile() as profile:
+        assert read("index.html")
+        assert not read("article.html")
+    calls = sum(values[0] for (_, _, name), values in pstats.Stats(profile).stats.items() if name == "_fallback_output_file_path")
+    assert calls == 1
+
+    # A bulk rewrite can leave both modified_at and the serialized length unchanged.
+    files["other.html"] = files.pop("index.html")
+    ArchiveResult.objects.filter(pk=result.pk).update(output_files=files)
+    assert read("article.html")
 
 
 @pytest.mark.parametrize("manifest_kind", ["mapping", "paths", "records", "json", "null", "scalar"])

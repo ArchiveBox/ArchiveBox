@@ -5845,10 +5845,30 @@ class ArchiveResult(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithNotes):
         except (TypeError, ValueError):
             return 0
 
+    @staticmethod
+    def _replay_file_map(output_files: Any) -> dict[str, dict[str, Any]]:
+        # Hooks already validated canonical metadata. Only older path lists and
+        # incomplete records need to construct a model for each captured asset.
+        if isinstance(output_files, dict) and all(
+            isinstance(metadata, dict)
+            and isinstance(metadata.get("extension"), str)
+            and isinstance(metadata.get("mimetype"), str)
+            and type(metadata.get("size")) is int
+            and "path" not in metadata
+            for metadata in output_files.values()
+        ):
+            return output_files
+        return ArchiveResult._normalize_output_files(output_files)
+
     def output_file_map(self) -> dict[str, dict[str, Any]]:
         # Views opt into this cache on their read-only, request-local rows.
         # Runner-owned results must still reflect metadata changed during a hook.
         if "_render_output_file_map" in self.__dict__:
+            return self._render_output_file_map
+        if "_replay_primary_files" in self.__dict__:
+            # A path-only lookup can defer decoding until metadata is requested.
+            # Reuse the same DB value, even if the result was rewritten since.
+            self._render_output_file_map = self._replay_file_map(json.loads(self._replay_primary_files))
             return self._render_output_file_map
         return self._normalize_output_files(self.output_files)
 
@@ -6088,6 +6108,10 @@ class ArchiveResult(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithNotes):
         return file_map
 
     def embed_path_db(self, output_file_map: dict[str, dict[str, Any]] | None = None) -> str | None:
+        # Replay resolves this on its read-only row for both hook ownership
+        # and Memento headers. An explicit map always takes precedence.
+        if output_file_map is None and "_render_embed_path" in self.__dict__:
+            return self._render_embed_path
         output_file_map = output_file_map if output_file_map is not None else self.output_file_map()
 
         output_str = "" if "output_str" in self.get_deferred_fields() else self.output_str

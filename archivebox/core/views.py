@@ -7,9 +7,9 @@ import posixpath
 import time
 from contextlib import closing
 from copy import deepcopy
-from functools import cached_property, reduce
+from functools import cached_property, lru_cache, reduce
 from pathlib import Path
-from typing import ClassVar, cast
+from typing import Any, ClassVar, cast
 from urllib.parse import quote, unquote, urlparse, urlsplit
 from uuid import UUID
 
@@ -26,8 +26,7 @@ from django.core import signing
 from django.core.exceptions import ValidationError
 from django.core.paginator import InvalidPage
 from django.db import connection
-from django.db.models import Case, F, Q, When
-from django.db.models.fields.json import HasKey, KeyTransform
+from django.db.models import Case, Q, When
 from django.http import Http404, HttpRequest, HttpResponse, HttpResponseForbidden, JsonResponse, QueryDict
 from django.shortcuts import redirect, render
 from django.utils.decorators import method_decorator
@@ -900,6 +899,18 @@ def _safe_archive_relpath(path: str) -> str | None:
     return cleaned
 
 
+@lru_cache(maxsize=4)
+def _replay_manifest_paths(plugin: str, output_str: str, manifest: str) -> tuple[dict[str, dict[str, Any]], str | None]:
+    # An asset burst shares a fallback selection, even when every URL differs.
+    # Key by the exact DB text: rewrites need not bump modified_at. Keep only
+    # the keys and the bit used by _resolve_output_file_path, never ORM rows.
+    files = ArchiveResult._replay_file_map(json.loads(manifest))
+    primary = ArchiveResult.resolve_embed_path(plugin, output_str, files)
+    root = {"root_relative": True}
+    relative: dict[str, Any] = {}
+    return {key: root if info.get("root_relative") else relative for key, info in files.items()}, primary
+
+
 def _resolve_archiveresult_relpath(
     snapshot: Snapshot,
     rel_path: str,
@@ -925,20 +936,13 @@ def _resolve_archiveresult_relpath(
     # own metadata. Include both requested keys to preserve legacy precedence.
     # Text outputs and rows without a declared primary still need the complete
     # manifest for the normal fallback selector.
-    # SQLite's Django key transform treats integer keys as array indices and
-    # cannot address quoted object keys on all supported SQLite versions.
+    # Older SQLite versions cannot address quoted object keys reliably.
     project_manifest = (
-        not include_all_files
-        and not plugin_output_is_text(plugin)
-        and not (connection.vendor == "sqlite" and ('"' in plugin_relpath or plugin_relpath.strip().lstrip("+-").isdigit()))
+        not include_all_files and not plugin_output_is_text(plugin) and not (connection.vendor == "sqlite" and '"' in plugin_relpath)
     )
     if project_manifest:
         results_query = results_query.annotate(
-            _replay_primary_files=_LinkManifest("output_files", "plugin", "output_str"),
-            _replay_requested_file=KeyTransform(plugin_relpath, "output_files"),
-            _replay_prefixed_file=KeyTransform(rel_path, "output_files"),
-            _replay_requested_present=HasKey(F("output_files"), plugin_relpath),
-            _replay_prefixed_present=HasKey(F("output_files"), rel_path),
+            _replay_primary_files=_LinkManifest("output_files", "plugin", "output_str", requested_paths=(plugin_relpath, rel_path)),
         )
     results = list(
         results_query.only("plugin", "output_str", *(() if project_manifest else ("output_files",))),
@@ -952,34 +956,14 @@ def _resolve_archiveresult_relpath(
     declared_paths: list[tuple[str, ArchiveResult]] = []
     historical_fallbacks: list[str] = []
     for result in results:
-        if project_manifest:
-            output_files = json.loads(result._replay_primary_files)
-            if isinstance(output_files, dict):
-                for key, metadata, present in (
-                    (plugin_relpath, result._replay_requested_file, result._replay_requested_present),
-                    (rel_path, result._replay_prefixed_file, result._replay_prefixed_present),
-                ):
-                    if present:
-                        output_files[key] = metadata
+        # Bound both the number and size of retained inputs. Preview plugins
+        # still get the complete, request-local metadata, as do oversized rows.
+        if project_manifest and 64 * 1024 <= len(result._replay_primary_files) <= 4 * 1024 * 1024 and len(result.output_str) <= 4096:
+            output_files, result._render_embed_path = _replay_manifest_paths(result.plugin, result.output_str, result._replay_primary_files)
+        elif project_manifest:
+            output_files = result.output_file_map()
         else:
-            output_files = result.output_files
-        # Canonical metadata was validated when the hook published it. Reading
-        # it must not construct/dump a Pydantic model for every captured asset.
-        # Keep normalization for older path lists and incomplete metadata.
-        if not (
-            isinstance(output_files, dict)
-            and all(
-                isinstance(metadata, dict)
-                and isinstance(metadata.get("extension"), str)
-                and isinstance(metadata.get("mimetype"), str)
-                and type(metadata.get("size")) is int
-                and "path" not in metadata
-                for metadata in output_files.values()
-            )
-        ):
-            output_files = ArchiveResult._normalize_output_files(output_files)
-        # Replay path selection and primary-output headers share this read-only row.
-        result._render_output_file_map = output_files
+            result._render_output_file_map = output_files = ArchiveResult._replay_file_map(result.output_files)
         for candidate in (plugin_relpath, rel_path):
             output_path = result.output_file_path(candidate, output_file_map=output_files)
             if output_path:
@@ -998,10 +982,11 @@ def _resolve_archiveresult_relpath(
         # Shared plugin directories can be declared by several lifecycle rows.
         # Use the row whose primary output is this path so its full viewer is
         # not rejected as an unrelated helper file from another hook.
-        primary_result = next(
-            (result for path, result in declared_paths if path == primary_path and result.embed_path() == primary_path),
-            primary_result,
-        )
+        # Both spellings can resolve to the same row. Only compare primary
+        # outputs when multiple rows actually claim the requested file.
+        owners = dict.fromkeys(result for path, result in declared_paths if path == primary_path)
+        if len(owners) > 1:
+            primary_result = next((result for result in owners if result.embed_path() == primary_path), primary_result)
         fallbacks = tuple(
             dict.fromkeys(
                 path for path in (*[path for path, _result in declared_paths[1:]], *historical_fallbacks) if path != primary_path

@@ -79,18 +79,34 @@ class _LinkManifest(Func):
         raw_path = "'$.' || json_quote(raw)"
         alternate = "substr(raw, length(prefix) + 1)"
         alternate_path = f"'$.' || json_quote({alternate})"
+        requested = self.extra.get("requested_paths", ())
+
+        def project(key, path):
+            if not requested:
+                return f"json_object({key}, json_extract({manifest}, {path}))"
+            # Only an explicit primary needs extra lookups. Keep present JSON
+            # nulls distinct from absent keys without scanning json_each().
+            return f"""(SELECT json_group_object(k, json_extract({manifest}, '$.' || json_quote(k)))
+                FROM (SELECT {key} AS k UNION ALL SELECT %s UNION ALL SELECT %s)
+                WHERE json_type({manifest}, '$.' || json_quote(k)) IS NOT NULL)"""
+
         sql = f"""(SELECT CASE
             WHEN substr(raw, 1, length(prefix)) = prefix
                 AND length(raw) > length(prefix)
                 AND instr('/' || raw || '/', '/../') = 0 THEN CASE
                 WHEN json_type({manifest}, {raw_path}) = 'object'
-                    THEN json_object(raw, json_extract({manifest}, {raw_path}))
+                    THEN {project("raw", raw_path)}
                 WHEN json_type({manifest}, {alternate_path}) = 'object'
-                    THEN json_object({alternate}, json_extract({manifest}, {alternate_path}))
+                    THEN {project(alternate, alternate_path)}
                 ELSE {manifest} END
             ELSE {manifest} END
             FROM (SELECT trim({output}, %s) AS raw, {plugin} || '/' AS prefix LIMIT 1)
         )"""
+        if requested:
+            # Replay reads the value directly. Avoid copying a full fallback
+            # manifest to clear the JSON subtype used only by packed list rows.
+            branch = [*manifest_params * 2, *requested, *manifest_params]
+            return sql, [*branch * 2, *manifest_params * 2, *output_params, self._whitespace, *plugin_params]
         # SQLite propagates json_object's JSON subtype through CASE. Clear it
         # before packing rows so the manifest stays undecoded text, just like
         # the full-manifest branches, rather than becoming a nested object.
@@ -101,18 +117,29 @@ class _LinkManifest(Func):
         plugin, plugin_params = compiler.compile(self.source_expressions[1])
         output, output_params = compiler.compile(self.source_expressions[2])
         alternate = "substr(raw, length(prefix) + 1)"
+        requested = self.extra.get("requested_paths", ())
+
+        def project(key):
+            if not requested:
+                return f"jsonb_build_object({key}, {manifest} -> {key})::text"
+            return f"""(SELECT jsonb_object_agg(k, {manifest} -> k)::text
+                FROM unnest(ARRAY[{key}, %s, %s]::text[]) AS keys(k) WHERE {manifest} ? k)"""
+
         sql = f"""(SELECT CASE
             WHEN left(raw, length(prefix)) = prefix
                 AND length(raw) > length(prefix)
                 AND strpos('/' || raw || '/', '/../') = 0 THEN CASE
                 WHEN jsonb_typeof({manifest} -> raw) = 'object'
-                    THEN jsonb_build_object(raw, {manifest} -> raw)::text
+                    THEN {project("raw")}
                 WHEN jsonb_typeof({manifest} -> {alternate}) = 'object'
-                    THEN jsonb_build_object({alternate}, {manifest} -> {alternate})::text
+                    THEN {project(alternate)}
                 ELSE {manifest}::text END
             ELSE {manifest}::text END
             FROM (SELECT btrim({output}, %s) AS raw, {plugin} || '/' AS prefix LIMIT 1) AS paths
         )"""
+        if requested:
+            branch = [*manifest_params * 2, *requested, *manifest_params]
+            return sql, [*branch * 2, *manifest_params * 2, *output_params, self._whitespace, *plugin_params]
         return sql, [*manifest_params * 6, *output_params, self._whitespace, *plugin_params]
 
 
