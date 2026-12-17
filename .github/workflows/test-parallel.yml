@@ -281,14 +281,27 @@ jobs:
         env:
           TEST_EXTRA: ${{ matrix.test.extra }}
           UV_CACHE_DIR: ${{ runner.temp }}/uv-cache
-          UV_NO_CACHE: ${{ steps.uv-cache.outcome == 'success' && '0' || '1' }}
+          UV_NO_CACHE: ${{ (runner.environment == 'self-hosted' || steps.uv-cache.outcome == 'success') && '0' || '1' }}
+          CI_RUNNER_ENVIRONMENT: ${{ runner.environment }}
+          CI_PYTHON: ${{ steps.python.outputs.python-version }}
         run: |
           set -Eeuo pipefail
           extra_args=()
           if [[ -n "$TEST_EXTRA" ]]; then
             extra_args=(--extra "$TEST_EXTRA")
           fi
+          # Checkout cleans .venv and the runner clears its temp directory. Keep
+          # one environment per worker and Python, and reconcile it on every job.
+          if [[ "$CI_RUNNER_ENVIRONMENT" == self-hosted ]]; then
+            root="${RUNNER_TOOL_CACHE:?}/uv/$GITHUB_REPOSITORY/$RUNNER_NAME"
+            export UV_CACHE_DIR="$root/cache"
+            export UV_PROJECT_ENVIRONMENT="$root/$CI_PYTHON"
+          fi
           uv sync --locked --no-default-groups --group test "${extra_args[@]}"
+          # Keep the override out of nested uv projects launched by tests.
+          if [[ "$CI_RUNNER_ENVIRONMENT" == self-hosted ]]; then
+            ln -sT "$UV_PROJECT_ENVIRONMENT" .venv
+          fi
 
       - name: Run ${{ matrix.test.name }}
         env:
