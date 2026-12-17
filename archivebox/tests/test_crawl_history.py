@@ -1,3 +1,6 @@
+# ci-runner: hosted
+# Both eight-page crawls must distinguish a stalled response from a healthy
+# local page within five seconds, even during concurrent browser jobs.
 """Completed captures belong in the database, not a crawl-long event history."""
 
 import asyncio
