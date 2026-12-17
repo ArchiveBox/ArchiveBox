@@ -9,6 +9,15 @@ from archivebox.workers import resource_admission as resources
 from archivebox.workers.resource_admission import ResourceAdmission, disk_backed_swap_free_bytes
 
 
+def test_idle_capture_can_progress_during_replay_io_without_admitting_parallel_work():
+    # A busy replay process shares io.pressure with the idle capture worker.
+    assert resources.snapshot_pressure("io stalls", active=0, io_full_percent=54.72) is None
+    assert resources.snapshot_pressure("io stalls", active=1, io_full_percent=54.72) == "io stalls"
+    assert resources.snapshot_pressure("io stalls", active=0, io_full_percent=90) == "io stalls"
+    for reason in ("memory stalls, io stalls", "cpu quota throttling", "memory headroom 0 bytes", "disk space"):
+        assert resources.snapshot_pressure(reason, active=0, io_full_percent=54.72) == reason
+
+
 def test_cpu_and_io_admission_uses_visible_cgroup_pressure():
     admission = ResourceAdmission()
     admission.resource_pressure()

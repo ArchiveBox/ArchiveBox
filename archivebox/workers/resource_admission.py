@@ -23,11 +23,22 @@ IDLE_SNAPSHOT_HEADROOM_BYTES = 2 * 1024**3
 # not indefinitely starve otherwise viable work on small hosts.
 MEMORY_FULL_STALL_PERCENT = 10.0
 IO_FULL_STALL_PERCENT = 10.0
+IO_SATURATION_PERCENT = 90.0
 # CPU has no system-wide "full" signal: use runnable work waiting for CPU.
 # Ordinary runnable competition is expected; defer new work when it occupies
 # at least half of both the recent interval and the rolling ten-second window.
 CPU_SOME_STALL_PERCENT = 50.0
 ZRAM_DEVICE_NAME = re.compile(r"zram\d+")
+
+
+def snapshot_pressure(reason: str | None, *, active: int, io_full_percent: float) -> str | None:
+    # Replay shares the capture cgroup. It can keep PSI above the parallel
+    # admission threshold indefinitely even when no snapshot is running.
+    # Use the HTTP saturation limit for one capture only. Mixed pressure,
+    # memory headroom and the cost of the last capture still block admission.
+    if reason == "io stalls" and active == 0 and io_full_percent < IO_SATURATION_PERCENT:
+        return None
+    return reason
 
 
 def snapshot_memory_requirement(observed_cost: int, *, active: bool) -> int:
@@ -244,7 +255,7 @@ class ResourceAdmission:
             reasons.append("app CPU stalls")
         if headroom <= 0:
             reasons.append("memory reserve reached")
-        if self._pressure_percent.get("io", 0) >= 90:
+        if self._pressure_percent.get("io", 0) >= IO_SATURATION_PERCENT:
             reasons.append("I/O stalls at least 90%")
         pressure = ", ".join(reasons) or None
         # The concurrency budget is a backstop only after measured saturation,
@@ -313,7 +324,7 @@ class ResourceAdmission:
         minimum_free: int = 0,
         active_memory: int | None = None,
     ) -> tuple[int, str | None]:
-        pressure = self.resource_pressure()
+        pressure = self.resource_pressure(active_snapshots=active)
         headroom = self.memory_headroom(minimum_free=minimum_free)
         if pressure or headroom <= 0:
             reason = pressure or f"memory headroom {headroom} bytes"
@@ -333,7 +344,10 @@ class ResourceAdmission:
             # hook trees. Even this warmup must wait for resource pressure to clear.
             return self.slots_for_headroom(configured, active, observed_cost, headroom), None
         previous_limit = self._concurrency
-        ceiling = self.concurrency_limit(configured, pressure=False, now=time.monotonic())
+        ceiling = self.concurrency_limit(configured, pressure=self._io_stalled, now=time.monotonic())
+        if self._io_stalled:
+            # A previously learned parallel limit must not admit a batch here.
+            ceiling = min(ceiling, 1)
         slots = self.slots_for_headroom(ceiling, active, observed_cost, headroom, active_memory=active_memory)
         first_slot = int(active == 0)
         parallel_headroom = None
@@ -543,7 +557,9 @@ class ResourceAdmission:
             and throttled_periods * period_usec / (elapsed * 1_000_000) * 100 >= CPU_SOME_STALL_PERCENT
         )
 
-    def resource_pressure(self, *, required_memory: int | None = None, minimum_free: int = 0) -> str | None:
+    def resource_pressure(
+        self, *, required_memory: int | None = None, minimum_free: int = 0, active_snapshots: int | None = None
+    ) -> str | None:
         # Check capacity on every admission, independently of cached PSI. An
         # idle runner still needs room for its last measured capture; allowing
         # one unconditionally can restart work into an already exhausted host.
@@ -552,8 +568,15 @@ class ResourceAdmission:
             if available <= 0 or available < required_memory:
                 return f"memory headroom {available} bytes below capture requirement {required_memory} bytes"
         now = time.monotonic()
-        if now - self._checked_at < RESOURCE_RECHECK_SECONDS:
-            return self._reason
+        if now - self._checked_at >= RESOURCE_RECHECK_SECONDS:
+            self._sample_pressure(now)
+        # Reuse the measurement, never the decision for a different number of
+        # active snapshots. HTTP and diagnostics still see the unfiltered sample.
+        if active_snapshots is not None:
+            return snapshot_pressure(self._reason, active=active_snapshots, io_full_percent=self._pressure_percent.get("io", 100))
+        return self._reason
+
+    def _sample_pressure(self, now: float) -> None:
         self._checked_at = now
         self._pressure_percent = {}
         self.io_stall_diagnostic = ""
@@ -642,7 +665,6 @@ class ResourceAdmission:
                 except (OSError, ValueError, KeyError, StopIteration):
                     continue
         self._reason = ", ".join(dict.fromkeys(reasons)) or None
-        return self._reason
 
 
 resource_admission = ResourceAdmission()

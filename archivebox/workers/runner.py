@@ -2089,6 +2089,7 @@ def defer_crawl_for_resources(
                 active=bool(excluded_snapshot_ids),
             )
         reason = resource_admission.resource_pressure(
+            active_snapshots=len(excluded_snapshot_ids),
             required_memory=required_memory,
             minimum_free=int(get_config(crawl=crawl, overrides=config_overrides)["MEMORY_MIN_FREE"]),
         )
