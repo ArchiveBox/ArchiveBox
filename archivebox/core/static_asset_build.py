@@ -24,7 +24,7 @@ def _asset_sources():
         or settings.USE_I18N
         or settings.LOCALE_PATHS
         or settings.FORMAT_MODULE_PATH
-        or list(settings.STATICFILES_DIRS) != [str(PACKAGE_DIR / "templates" / "static")]
+        or tuple(settings.STATICFILES_DIRS) != settings.BUILTIN_STATICFILES_DIRS
     ):
         return None
 
@@ -35,7 +35,7 @@ def _asset_sources():
     if type(filesystem) is not finders.FileSystemFinder or type(app_directories) is not finders.AppDirectoriesFinder:
         return None
     return {
-        "static_directory": str(Path(settings.STATICFILES_DIRS[0]).resolve()),
+        "static_directories": [str(Path(root).resolve()) for root in settings.STATICFILES_DIRS],
         "app_directories": [str(Path(storage.location).resolve()) for storage in app_directories.storages.values()],
         "language": settings.LANGUAGE_CODE,
     }

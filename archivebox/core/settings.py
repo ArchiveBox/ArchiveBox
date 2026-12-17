@@ -18,7 +18,7 @@ from archivebox.config.django import CONFIG
 from archivebox.config.constants import CONSTANTS
 from archivebox.core.routes_util import get_admin_base_url, get_api_base_url, get_base_url, normalize_base_url
 from archivebox.core.sqlite_backend import sqlite_page_cache_init_command
-from archivebox.plugins.discovery import get_plugin_apps, get_plugin_catalog
+from archivebox.plugins.discovery import BUILTIN_PLUGINS_DIR, get_plugin_apps, get_plugin_catalog
 
 # DATABASE_ENGINE config selects the backend (sqlite by default); the
 # sqlite-vs-postgres helpers live in archivebox.misc.db.
@@ -242,10 +242,19 @@ if ALLAUTH_ENABLED:
 STATIC_URL = "/static/"
 TEMPLATES_DIR_NAME = "templates"
 CUSTOM_TEMPLATES_ENABLED = os.path.isdir(CONSTANTS.CUSTOM_TEMPLATES_DIR) and os.access(CONSTANTS.CUSTOM_TEMPLATES_DIR, os.R_OK)
+# Only packaged plugins participate in the image's immutable asset build.
+# A collection can change its own plugin files without rebuilding the image.
+_PLUGIN_STATIC_DIRS = tuple(
+    plugin.path / "static" for plugin in get_plugin_catalog().values() if (plugin.path / "static" / plugin.name).is_dir()
+)
+BUILTIN_STATICFILES_DIRS = (
+    str(PACKAGE_DIR / TEMPLATES_DIR_NAME / "static"),
+    *(str(root) for root in _PLUGIN_STATIC_DIRS if root.resolve().is_relative_to(BUILTIN_PLUGINS_DIR)),
+)
 STATICFILES_DIRS = [
     *([str(CONSTANTS.CUSTOM_TEMPLATES_DIR / "static")] if CUSTOM_TEMPLATES_ENABLED else []),
     str(PACKAGE_DIR / TEMPLATES_DIR_NAME / "static"),
-    *(str(plugin.path / "static") for plugin in get_plugin_catalog().values() if (plugin.path / "static" / plugin.name).is_dir()),
+    *map(str, _PLUGIN_STATIC_DIRS),
 ]
 
 TEMPLATE_DIRS = [

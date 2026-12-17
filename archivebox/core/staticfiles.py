@@ -42,7 +42,7 @@ def _uses_staticfiles_sources(directories: list[str]) -> bool:
 
 
 def uses_default_staticfiles_sources() -> bool:
-    return _uses_staticfiles_sources([str(_BUILTIN_STATIC_ROOT)])
+    return _uses_staticfiles_sources(list(settings.BUILTIN_STATICFILES_DIRS))
 
 
 def _small_installed_file(source):
@@ -140,7 +140,7 @@ class StaticAssetCache:
         if custom_root is None:
             if not uses_default_staticfiles_sources():
                 return None
-        elif version is None or not _uses_staticfiles_sources([str(custom_root), str(_BUILTIN_STATIC_ROOT)]):
+        elif version is None or not _uses_staticfiles_sources([str(custom_root), *settings.BUILTIN_STATICFILES_DIRS]):
             return None
         try:
             match = resolve(scope["path"])
