@@ -39,7 +39,7 @@ def read_remote(name, open_file):
 
         if not connection.get_autocommit():
             raise
-        from archivebox.core.collection_dedupe import snapshot_location
+        from archivebox.misc.archive_ownership import snapshot_location
         from archivebox.core.models import Snapshot
         from archivebox.misc.db import wait_for_storage_upload
         from archivebox.storage.workers import active_upload
@@ -129,7 +129,7 @@ class ArchiveStorage(FileSystemStorage):
 
     def recorded(self, name):
         """Bound every metadata lookup to one snapshot, even on a cold disk."""
-        from archivebox.core.collection_dedupe import snapshot_location
+        from archivebox.misc.archive_ownership import snapshot_location
         from archivebox.core.models import Snapshot
         from .models import File
 
@@ -194,7 +194,7 @@ class ArchiveStorage(FileSystemStorage):
         path = Path(self.path(name))
         if path.is_file():
             return path
-        from archivebox.core.collection_dedupe import snapshot_location
+        from archivebox.misc.archive_ownership import snapshot_location
 
         # An intermediate symlink may point at another snapshot on the same
         # volume. A cold read must never populate that other capture.

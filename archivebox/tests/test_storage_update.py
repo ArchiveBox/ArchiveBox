@@ -386,3 +386,29 @@ def test_delete_before_backfill(snapshot, bucket, settings):
     drain_deletions(storages["archive"])
     assert not file.exists()
     assert unknown.is_file()
+
+
+@pytest.mark.django_db
+def test_storage_check_validates_without_saving(admin_client, django_user_model):
+    from django.test import Client
+    from archivebox.machine.models import Machine
+    from archivebox.storage.connection import TOKEN
+    from archivebox.tests.conftest import ADMIN_TEST_HOST
+
+    url = "/admin/storage/setup/check/?provider=s3"
+    host = {"HTTP_HOST": ADMIN_TEST_HOST}
+    assert Client().post(url, **host).status_code == 302
+    staff = Client()
+    staff.force_login(django_user_model.objects.create_user(username="storage-staff", is_staff=True))
+    assert staff.post(url, **host).status_code == 403
+    assert admin_client.get(url, **host).status_code == 405
+    secret = "private-storage-value"
+    response = admin_client.post(
+        url,
+        {"endpoint_url": "broken", "bucket_name": "archive", "access_key": secret, "secret_key": secret},
+        **host,
+    )
+    assert response.status_code == 400
+    assert response.json()["field"] == "endpoint_url"
+    assert secret.encode() not in response.content
+    assert not Machine.objects.filter(config__has_key=TOKEN).exists()

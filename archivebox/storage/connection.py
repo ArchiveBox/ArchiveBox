@@ -28,6 +28,10 @@ def cipher(secret):
     return Fernet(base64.urlsafe_b64encode(key))
 
 
+def remote_config(data):
+    return {"BACKEND": BACKENDS[data["provider"]][1], "OPTIONS": data["options"]}
+
+
 def storage_settings(configs, secret):
     tokens = [config[TOKEN] for config in configs if config.get(TOKEN)]
     if not tokens:
@@ -35,9 +39,9 @@ def storage_settings(configs, secret):
     try:
         (token,) = tokens
         data = json.loads(cipher(secret).decrypt(token.encode()))
-        backend = BACKENDS[data["provider"]][1]
-        if backend:
-            data["remote"] = {"BACKEND": backend, "OPTIONS": data.pop("options")}
+        if data["provider"] != "local":
+            data["remote"] = remote_config(data)
+            del data["options"]
         return data
     except (InvalidToken, KeyError, ValueError, TypeError, AttributeError):
         # A restored database may have a different signing key. Keep local
