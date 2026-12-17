@@ -54,15 +54,19 @@ def test_snapshot_file_navigation(snapshot, live_server, browser_runtime, surfac
         assert "Nested%20%253A%20%26%20caf%C3%A9/" in nested_url
         page.reload()
         expect(files.get_by_role("heading", name=f"ytdlp/{nested.name}/", level=1, exact=True)).to_be_visible()
+        frame = page.locator("#main-frame")
+        expect(frame).to_have_attribute("data-size-mode", "content")
         files.get_by_role("link", name="note.txt", exact=True).click()
         preview = files.get_by_role("region", name="File preview", exact=True)
         expect(preview).to_be_visible()
+        expect(frame).to_have_attribute("data-size-mode", "viewport")
         source = preview.frame_locator('iframe[name="file-preview"]').locator("pre.archivebox-text-preview")
         expect(source).to_be_visible()
         expect(source).to_have_text("saved folder content")
         expect(page).to_have_url(nested_url)
         preview.get_by_role("button", name="Close preview", exact=True).click()
         expect(preview).not_to_be_visible()
+        expect(frame).to_have_attribute("data-size-mode", "content")
         # An inline preview leaves history alone; a direct file URL still
         # restores the archived file on reload and the folder on Back.
         page.goto(f"{shell}#ytdlp/{quote(nested.name)}/note.txt")
