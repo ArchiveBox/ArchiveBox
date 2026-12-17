@@ -422,6 +422,17 @@ def migration_lock(stdout: TextIO | None = None):
     from archivebox.config.paths import get_or_create_working_tmp_dir
     from rich.console import Console
 
+    if is_postgres():
+        # Each server has a private tmp directory. Serialize Django migration
+        # plans in the target database so a second init rechecks the applied
+        # migrations after the first finishes. Closing this dedicated session
+        # releases the lock, including on failure. No crawl holds this lock.
+        with _psycopg_connect() as db:
+            db.autocommit = True
+            db.execute("SELECT pg_advisory_lock(hashtext('archivebox.migrate'))")
+            yield
+        return
+
     tmp_dir = get_or_create_working_tmp_dir(autofix=True, quiet=False)
     assert tmp_dir is not None
     lock_path = tmp_dir / "migrate.lock"

@@ -7,6 +7,7 @@ For more information on this file, see
 https://docs.djangoproject.com/en/stable/howto/deployment/asgi/
 """
 
+import os
 from copy import deepcopy
 from io import BytesIO
 
@@ -33,6 +34,14 @@ setup_django(check_db=True)
 
 
 class ArchiveBoxASGIHandler(ASGIHandler):
+    async def send_response(self, response, send):
+        # Include health and replay responses so operators can identify the
+        # serving node in the browser even when requests use one public host.
+        node = os.environ.get("ARCHIVEBOX_MACHINE_ID", "").strip()
+        if node and node.isascii() and node.isprintable():
+            response["X-ArchiveBox-Node"] = node
+        await super().send_response(response, send)
+
     async def __call__(self, scope, receive, send):
         if "archivebox.card_response" not in scope:
             return await super().__call__(scope, receive, send)
