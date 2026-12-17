@@ -1415,6 +1415,10 @@ def serve_static_with_byterange_support(
     except (FileNotFoundError, NotADirectoryError, PermissionError) as error:
         raise Http404("Archive output is unavailable") from error
     except OSError as error:
+        from archivebox.storage.backends import UploadPending
+
+        if isinstance(error, UploadPending):
+            return HttpResponse(status=503, headers={"Retry-After": "2", "Cache-Control": "no-store"})
         if error.errno == errno.ELOOP:
             raise Http404("Archive output is unavailable") from error
         raise

@@ -1,6 +1,8 @@
 import os
-from functools import cache
 import tempfile
+from contextlib import closing
+from datetime import timedelta
+from functools import cache
 from pathlib import Path
 from threading import BoundedSemaphore
 from typing import cast
@@ -26,6 +28,50 @@ def valid_name(name):
     )
 
 
+class UploadPending(OSError):
+    pass
+
+
+def read_remote(name, open_file):
+    try:
+        return open_file()
+    except FileNotFoundError:
+        from django.db import connection
+
+        if connection.vendor != "postgresql" or not connection.get_autocommit():
+            raise
+        from archivebox.core.collection_dedupe import snapshot_location
+        from archivebox.core.models import Snapshot
+        from archivebox.storage.workers import active_upload
+        from django.utils import timezone
+
+        try:
+            _, query = snapshot_location(CONSTANTS.ARCHIVE_DIR / name)
+        except ValueError as exc:
+            raise FileNotFoundError(name) from exc
+        snapshot = Snapshot.objects.filter(query, status="sealed").only("pk", "modified_at").first()
+        if snapshot is None:
+            raise
+        key = f"core.snapshot:{snapshot.pk}"
+        recent = settings.ARCHIVE_S3_UPLOAD and snapshot.modified_at > timezone.now() - timedelta(seconds=5)
+        if not recent and not active_upload(key):
+            raise
+        # Only a remote miss can wait. Subscribe before rechecking the claim
+        # to cover an upload finishing between the failed GET and LISTEN.
+        channel = f"storage_{snapshot.pk.hex}"
+        with connection.cursor() as cursor:
+            cursor.execute(f"LISTEN {channel}")
+            try:
+                if recent or active_upload(key):
+                    with closing(connection.connection.notifies(timeout=2, stop_after=1)) as notifications:
+                        next(notifications, None)
+            finally:
+                cursor.execute(f"UNLISTEN {channel}")
+        if active_upload(key):
+            raise UploadPending(name) from None
+        return open_file()
+
+
 @cache
 def local_storage(**options):
     # A FileField keeps the storage it received when Django loaded the model.
@@ -45,14 +91,15 @@ class ArchiveStorage(FileSystemStorage):
     def remote(self):
         return storages["archive_remote"] if "archive_remote" in settings.STORAGES else None
 
-    def generate_filename(self, filename):
+    def generate_filename(self, filename) -> str:
         # Django's default strips punctuation and rewrites spaces, which would
         # silently disconnect saved URLs from the existing objects in B2.
+        filename = str(filename)
         if not valid_name(filename):
             raise SuspiciousFileOperation(filename)
         return filename
 
-    def get_available_name(self, name, max_length=None):
+    def get_available_name(self, name, max_length=None) -> str:
         # Storage.save() also accepts names directly, bypassing FileField.
         # Reject overlong keys instead of truncating them onto another object.
         if max_length and len(name) > max_length:
@@ -69,9 +116,10 @@ class ArchiveStorage(FileSystemStorage):
         try:
             return super()._open(name, mode)
         except FileNotFoundError:
-            if mode not in ("r", "rb", "rt") or self.remote is None:
+            remote = self.remote
+            if mode not in ("r", "rb", "rt") or remote is None:
                 raise
-            return self.remote.open(name, mode)
+            return read_remote(name, lambda: remote.open(name, mode))
 
     def recorded(self, name):
         """Bound every metadata lookup to one snapshot, even on a cold disk."""
@@ -139,7 +187,10 @@ class ArchiveStorage(FileSystemStorage):
         with _downloads:
             if path.is_file():
                 return path
-            with self.remote.open(name, "rb") as remote:
+            backend = self.remote
+            if backend is None:
+                raise FileNotFoundError(name)
+            with read_remote(name, lambda: backend.open(name, "rb")) as remote:
                 path.parent.mkdir(parents=True, exist_ok=True)
                 with tempfile.NamedTemporaryFile(dir=path.parent, prefix=".archivebox-", delete=False) as tmp:
                     try:

@@ -9,7 +9,7 @@ from pathlib import Path
 
 from abx_plugins.plugins.base.django import RangedFileReader
 
-from .backends import archive_storage, valid_name
+from .backends import archive_storage, read_remote, valid_name
 
 
 @dataclass(frozen=True)
@@ -111,7 +111,7 @@ class RemoteFileReader(RangedFileReader):
         remote = archive_storage().remote
         open_range = getattr(remote, "open_range", None)
         if open_range is not None and self.stop > self.start:
-            self.body = _downloads.submit(open_range, self.name, self.start, self.stop).result()
+            self.body = read_remote(self.name, lambda: _downloads.submit(open_range, self.name, self.start, self.stop).result())
 
     def __iter__(self):
         if self.stop <= self.start:

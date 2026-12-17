@@ -759,6 +759,19 @@ try:
 except UploadBusy:
     assert not File.objects.filter(snapshot=snapshot).exists()
     assert not bucket.exists()
+    from archivebox.storage.backends import UploadPending, archive_storage
+    storage = archive_storage()
+    key = path.relative_to(storage.location).as_posix()
+    # Even during a competing publication this node's own bytes are usable.
+    with storage.open(key) as local:
+        assert local.read().decode() == snapshot.url
+    path.unlink()
+    try:
+        storage.open(key)
+    except UploadPending:
+        assert not connection.in_atomic_block
+    else:
+        raise AssertionError("A pending upload was treated as a permanent miss")
 else:
     raise AssertionError("A second worker acquired the active upload")
 """
@@ -779,3 +792,17 @@ assert (bucket / entry.path.name).read_text() == snapshot.url
     for data, env in reversed(nodes[1:]):
         result = run_archivebox_cmd(["manage", "shell", "-c", publish], cwd=data, env=env)
         assert result.returncode == 0, result.stderr
+
+    cold = (
+        common
+        + """
+from archivebox.storage.backends import archive_storage
+entry = File.objects.get(path__endswith="/title/title.txt")
+assert not Path(entry.path.path).exists()
+with archive_storage().open(entry.path.name) as remote:
+    assert remote.read().decode() == Snapshot.objects.get().url
+"""
+    )
+    data, env = nodes[0]
+    result = run_archivebox_cmd(["manage", "shell", "-c", cold], cwd=data, env=env)
+    assert result.returncode == 0, result.stderr

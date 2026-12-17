@@ -70,7 +70,64 @@ def compare_remote(remote, name, source):
         raise FileExistsError(name)
 
 
-def upload_file(storage, name, expected, existing):
+def prepare_rerun(snapshot):
+    from archivebox.storage.backends import archive_storage
+
+    # Only the machine preparing this rerun has this local marker. A stale
+    # cache on another node cannot claim the new ArchiveResult as its own.
+    marker = checkpoint_path(archive_storage(), snapshot).with_suffix(".rerun")
+    save_checkpoint(marker, {"started": time.time()})
+
+
+def rerun_outputs(snapshot, started, prefix):
+    from archivebox.config.constants import CONSTANTS
+
+    # The runner reuses ArchiveResult rows across attempts. A matching PK
+    # alone is insufficient proof that this file came from a successful run.
+    results = snapshot.archiveresult_set.filter(status="succeeded", start_ts__isnull=False, end_ts__isnull=False).order_by("end_ts")
+    outputs = {}
+    for result in results:
+        if result.start_ts.timestamp() < started:
+            continue
+        manifest = result.output_file_map()
+        for key, metadata in manifest.items():
+            name = result.output_file_path(key, manifest)
+            if name and not metadata.get("is_dir"):
+                outputs[prefix + name] = (result.pk, metadata.get("size"), result.start_ts.timestamp(), result.end_ts.timestamp())
+    # Sealing also rewrites the snapshot's own receipt outside the plugin
+    # directories. It has no ArchiveResult FK or declared size of its own.
+    if outputs:
+        outputs[prefix + CONSTANTS.JSONL_INDEX_FILENAME] = (None, None, started, time.time())
+    return outputs
+
+
+def replace_output(remote, name, source, existing, started):
+    from django.core.files import File
+    from django.core.files.storage import FileSystemStorage
+
+    if isinstance(remote, FileSystemStorage):
+        import shutil
+        from atomicwrites import atomic_write
+
+        path = Path(remote.path(name))
+        if path.is_symlink():
+            raise FileExistsError(name)
+        if path.stat().st_mtime > started:
+            # Recover a crash after publication but before the checkpoint.
+            return compare_remote(remote, name, source)
+        with atomic_write(path, mode="wb", overwrite=True) as target:
+            shutil.copyfileobj(source, target)
+        return
+    obj = existing.get(name) if existing else None
+    # Never replace a materialized rclone alias or an object that was
+    # published after this hook began. If-Match protects the LIST/PUT gap.
+    if not obj or not obj.get("ETag") or obj["LastModified"].timestamp() > started:
+        return compare_remote(remote, name, source)
+    if remote.replace(name, File(source, name=name), obj["ETag"]) != name:
+        raise OSError(f"Storage changed the archive key: {name}")
+
+
+def upload_file(storage, name, expected, existing, replacement=None):
     from django.core.files import File
 
     remote = storage.remote
@@ -80,7 +137,9 @@ def upload_file(storage, name, expected, existing):
         if fingerprint(os.fstat(source.fileno())) != expected:
             raise OSError(f"Changed before upload: {name}")
         exists = name in existing if existing is not None else remote.exists(name)
-        if exists:
+        if exists and replacement:
+            replace_output(remote, name, source, existing, replacement[2])
+        elif exists:
             compare_remote(remote, name, source)
         else:
             try:
@@ -135,6 +194,13 @@ class UploadBusy(RuntimeError):
     """Another worker is already publishing this capture."""
 
 
+def active_upload(key):
+    from django.db.models.functions import Now
+    from archivebox.machine.models import Process
+
+    return Process.objects.filter(status=Process.StatusChoices.RUNNING, env__STORAGE_UPLOAD=key, retry_at__gt=Now()).exists()
+
+
 @contextmanager
 def upload_claim(capture):
     from archivebox.misc.db import sqlite_immediate_transaction_mode, uses_crawl_claims
@@ -172,6 +238,13 @@ def upload_claim(capture):
                 raise RuntimeError(f"Lost upload claim for {key}")
     finally:
         owner.update(env=previous, retry_at=retry_at)
+        from django.db import connection
+
+        if connection.vendor == "postgresql":
+            # Wake cold readers on other machines only after releasing the
+            # lease. No object bytes or path names travel through PostgreSQL.
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT pg_notify(%s, '')", [f"storage_{capture.pk.hex}"])
 
 
 def upload_capture(capture, storage, since=0, *, candidates=None):
@@ -198,6 +271,8 @@ def _upload_capture(capture, storage, since, candidates, stack):
     prefix = root.relative_to(storage.location).as_posix() + "/"
     completed = read_checkpoint(checkpoint)
     known = None
+    marker = checkpoint.with_suffix(".rerun")
+    reruns = {}
     existing = None
     claim = None
     new = False
@@ -228,6 +303,8 @@ def _upload_capture(capture, storage, since, candidates, stack):
                 # Publish the catalog before any PUT. A crash, a late file or
                 # another host with no local checkpoint must reconcile that
                 # prefix. Legacy paths may already contain rclone aliases.
+                if started := read_checkpoint(marker).get("started"):
+                    reruns = rerun_outputs(capture, started, prefix)
                 registered = register_snapshots([capture], ArchiveResult, File, capture._state.db)
                 new = (
                     not completed
@@ -248,7 +325,13 @@ def _upload_capture(capture, storage, since, candidates, stack):
         # inventory for a first upload.
         if existing is None and hasattr(storage.remote, "existing_outputs"):
             existing = storage.remote.existing_outputs(prefix, new=new)
-        jobs = {_uploads.submit(upload_file, storage, name, signature, existing): name for name, signature in pending.items()}
+        replacements = {}
+        jobs = {}
+        for name, signature in pending.items():
+            result = reruns.get(name)
+            if result and (result[0] is None or result[1] == signature[2]) and result[2] <= signature[4] / 1e9 <= result[3]:
+                replacements[name] = result
+            jobs[_uploads.submit(upload_file, storage, name, signature, existing, replacements.get(name))] = name
         # Drain the batch even on a conflict. Otherwise retries redo successful
         # siblings and a failed task can race the next pass for the same key.
         for job in as_completed(jobs):
@@ -259,10 +342,14 @@ def _upload_capture(capture, storage, since, candidates, stack):
                 completed.pop(name.removeprefix(prefix), None)
                 failure = failure or exc
             else:
+                if name in replacements:
+                    File.objects.filter(snapshot=capture, path=name).update(archiveresult_id=replacements[name][0], size=pending[name][2])
                 completed[name.removeprefix(prefix)] = pending[name]
         save_checkpoint(checkpoint, completed)
     if failure:
         raise failure
+    if reruns:
+        marker.unlink(missing_ok=True)
     if total and candidates is not None:
         candidates.append((last_used, capture.pk, total, checkpoint))
 
@@ -449,6 +536,7 @@ def run():
     from django.db import close_old_connections
     from archivebox.config.django import CONFIG
     from archivebox.storage.backends import archive_storage
+    from archivebox.storage.cleanup import drain_deletions
 
     if not CONFIG.ARCHIVE_S3_UPLOAD or not CONFIG.ARCHIVE_S3_BUCKET_NAME:
         return
@@ -460,6 +548,7 @@ def run():
     while True:
         full = time.monotonic() >= next_scan
         close_old_connections()
+        drain_deletions(storage)
         since = reconcile(storage, verified, since=None if full else since, max_bytes=CONFIG.ARCHIVE_S3_CACHE_MAX_BYTES)
         if full:
             next_scan = time.monotonic() + 180

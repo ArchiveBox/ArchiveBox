@@ -45,6 +45,7 @@ def test_storage_update(snapshot, bucket):
     assert (local.parent / asset.name).read_bytes() == asset.read_bytes()
     assert not (local.parent / ".persona").exists()
     assert local.read_text() == snapshot.url.upper()
+    assert entry.path.name is not None
     assert storages["archive"].size(entry.path.name) == entry.size
 
 
@@ -55,7 +56,138 @@ def test_storage_requires_explicit_backend(initialized_archive):
     env = cli_env(ARCHIVE_S3_BUCKET_NAME="")
     result = run_archivebox_cmd(["update", "--storage", "rescan", "--limit", "1"], env=env, cwd=initialized_archive)
     assert result.returncode != 0
-    assert "ARCHIVE_S3_BUCKET_NAME" in result.stderr
+    assert isinstance(result.stderr, str) and "ARCHIVE_S3_BUCKET_NAME" in result.stderr
     result = run_archivebox_cmd(["update", "--storage", "upload", "--rescan"], env=env, cwd=initialized_archive)
     assert result.returncode != 0
-    assert "Run --storage separately" in result.stderr
+    assert isinstance(result.stderr, str) and "Run --storage separately" in result.stderr
+
+
+@pytest.mark.django_db
+def test_rerun_replaces_only_successful_declared_outputs(snapshot, bucket):
+    from django.utils import timezone
+    from archivebox.core.models import ArchiveResult
+    from archivebox.storage.workers import prepare_rerun, upload
+
+    path = snapshot.output_dir / "title/title.txt"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(snapshot.url)
+    result = ArchiveResult.objects.create(
+        snapshot=snapshot,
+        plugin="title",
+        status="succeeded",
+        output_files={"title.txt": {"size": path.stat().st_size}},
+    )
+    assert snapshot.seal()
+    upload("snapshot", snapshot.pk)
+    name = path.relative_to(CONSTANTS.ARCHIVE_DIR).as_posix()
+    remote = bucket / name
+    prepare_rerun(snapshot)
+    result.start_ts = timezone.now()
+    path.write_text(snapshot.url + snapshot.url)
+    result.end_ts = timezone.now()
+    result.output_files = {"title.txt": {"size": path.stat().st_size}}
+    result.status = "failed"
+    result.save()
+    with pytest.raises(FileExistsError):
+        upload("snapshot", snapshot.pk)
+    assert remote.read_text() == snapshot.url
+    result.status = "succeeded"
+    result.save()
+    upload("snapshot", snapshot.pk)
+    assert remote.read_text() == path.read_text()
+    assert File.objects.get(snapshot=snapshot, path=name).size == path.stat().st_size
+    path.write_text(snapshot.url.upper() * 2)
+    with pytest.raises(FileExistsError):
+        upload("snapshot", snapshot.pk)
+    assert remote.read_text() == snapshot.url * 2
+
+
+@pytest.mark.django_db(transaction=True)
+def test_storage_delete_queued_and_scoped(snapshot, bucket, settings):
+    from archivebox.storage.cleanup import drain_deletions
+    from archivebox.storage.workers import upload
+    from archivebox.machine.models import Process
+    from archivebox.core.models import ArchiveResult
+
+    settings.ARCHIVE_S3_DELETE = True
+    root = snapshot.output_dir
+    path = root / "title/title.txt"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(snapshot.url)
+    result = ArchiveResult.objects.create(
+        snapshot=snapshot,
+        plugin="title",
+        status="succeeded",
+        output_files={"title.txt": {"size": path.stat().st_size}},
+    )
+    other = root / "wget/index.html"
+    other.parent.mkdir(exist_ok=True)
+    other.write_text(snapshot.url)
+    assert snapshot.seal()
+    upload("snapshot", snapshot.pk)
+    remote = bucket / path.relative_to(CONSTANTS.ARCHIVE_DIR)
+    retained = bucket / other.relative_to(CONSTANTS.ARCHIVE_DIR)
+    unknown = retained.with_name("unregistered.html")
+    unknown.write_text(snapshot.url)
+    result.delete()
+    assert remote.exists()
+    drain_deletions(storages["archive"])
+    assert not remote.exists() and retained.exists()
+    assert not File.objects.filter(snapshot=snapshot, path__endswith="/title.txt").exists()
+    snapshot.delete()
+    assert retained.exists()
+    pending = Process.objects.filter(worker_type="storage-delete", status="queued")
+    assert pending.exists()
+    drain_deletions(storages["archive"])
+    assert not retained.exists() and unknown.exists()
+    assert not pending.exists()
+
+
+@pytest.mark.django_db(transaction=True)
+def test_storage_migrate_remote_legacy(snapshot, bucket):
+    from uuid import UUID
+
+    from archivebox.storage.maintenance import update_storage
+
+    assert snapshot.seal()
+    selected = type(snapshot).objects.filter(pk=snapshot.pk)
+    selected.update(fs_version="0.9.4")
+    current = snapshot.output_dir.relative_to(CONSTANTS.ARCHIVE_DIR)
+    legacy = current.with_name(str(UUID(str(snapshot.pk))))
+    remote = bucket / legacy / "title/title.txt"
+    remote.parent.mkdir(parents=True)
+    remote.write_text(snapshot.url)
+    for _ in range(2):
+        update_storage(selected, "migrate", batch_size=1)
+        snapshot.refresh_from_db()
+        assert not snapshot.fs_migration_needed
+        assert (snapshot.output_dir / "title/title.txt").read_text() == snapshot.url
+        assert (bucket / current / "title/title.txt").read_bytes() == remote.read_bytes()
+        assert File.objects.filter(snapshot=snapshot, path=str(current / "title/title.txt")).count() == 1
+
+
+@pytest.mark.django_db(transaction=True)
+def test_storage_delete_requires_original_destination(snapshot, bucket, settings):
+    from archivebox.machine.models import Process
+    from archivebox.storage.cleanup import drain_deletions
+    from archivebox.storage.workers import upload
+
+    settings.ARCHIVE_S3_DELETE = True
+    path = snapshot.output_dir / "title/title.txt"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(snapshot.url)
+    assert snapshot.seal()
+    upload("snapshot", snapshot.pk)
+    relative = path.relative_to(CONSTANTS.ARCHIVE_DIR)
+    snapshot.delete()
+    other = bucket.with_name("another-archive")
+    settings.STORAGES = {
+        **settings.STORAGES,
+        "archive_remote": {"BACKEND": "django.core.files.storage.FileSystemStorage", "OPTIONS": {"location": other}},
+    }
+    unrelated = other / relative
+    unrelated.parent.mkdir(parents=True)
+    unrelated.write_text(relative.name)
+    drain_deletions(storages["archive"])
+    assert unrelated.read_text() == relative.name and (bucket / relative).is_file()
+    assert Process.objects.filter(worker_type="storage-delete", status="queued").exists()
