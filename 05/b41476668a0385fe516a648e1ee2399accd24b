@@ -1,0 +1,41 @@
+Dockerfile
+  s_8e36546bbe8b4a::t_8a2b4ecf0f16af 237
+archivebox/core/admin_snapshots.py
+  s_8e36546bbe8b4a::t_aa7059184b5957 1033,1035
+archivebox/core/static_asset_build.py
+  s_8e36546bbe8b4a::t_c77dca231069a6 8,64-108,122
+archivebox/templates/admin/base.html
+  s_8e36546bbe8b4a::t_30a149c0fea9b2 18-20,23,38,47,62,99
+archivebox/templates/admin/change_list.html
+  s_8e36546bbe8b4a::t_4d556127feca6c 7
+archivebox/templates/admin/core/snapshot/change_list.html
+  s_8e36546bbe8b4a::t_60537fee2eb635 2,25-46,49-51,58-75,87,90,104,107-109,114
+archivebox/templates/core/base.html
+  s_8e36546bbe8b4a::t_1fd357d0554220 32
+archivebox/templates/core/public_index.html
+  s_8e36546bbe8b4a::t_804c76383c5b93 3,34-35
+archivebox/templates/core/record_picker_assets.html
+  s_8e36546bbe8b4a::t_407a5dc397d6fc 2
+archivebox/templates/static/library/folders.css
+  s_8e36546bbe8b4a::t_3955c9c647dce7 91-92,97-99,355-358,396,431
+archivebox/tests/test_snapshot_list_tag_layout.py
+  s_8e36546bbe8b4a::t_569994fb282025 172-209
+archivebox/tests/test_static_asset_build.py
+  s_8e36546bbe8b4a::t_23f0a9f01fe090 52-67
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "05b41476668a0385fe516a648e1ee2399accd24b",
+  "prompts": {},
+  "sessions": {
+    "s_8e36546bbe8b4a": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a272eb-850c-7f13-a6c4-6ee8531c7ac4",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
