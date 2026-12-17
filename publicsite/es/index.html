@@ -34,7 +34,7 @@
 <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&amp;display=swap" rel="stylesheet"/>
 <link href="../shadcn-theme.css" rel="stylesheet"/>
 <link href="../styles.css?v=videos-2" rel="stylesheet"/>
-<script defer="" src="../install.js?v=quickstart-platforms-v2"></script>
+<script defer="" src="../install.js?v=quickstart-platforms-v3"></script>
 <script defer="" src="../platform-cta.js"></script>
 <script src="../video.js" defer></script>
 <script type="application/ld+json">
@@ -270,11 +270,11 @@
 </div>
 </div>
 <div aria-labelledby="install-tab-linux" class="install-panel" id="install-linux">
-<figure class="install-art install-art--desktop"><div class="install-art-stage"><div class="install-desktop-base"><div class="install-art-tile"><img alt="" class="" loading="lazy" src="../assets/install/docker-desktop.png"/><span>Docker Desktop</span></div></div><a class="install-desktop-shot" href="https://electron.archivebox.io/screenshots/linux/archive.png"><img alt="ArchiveBox Desktop en Linux muestra su colección de páginas guardadas, capturadas desde la aplicación empaquetada en CI" class="" loading="lazy" src="https://electron.archivebox.io/screenshots/linux/archive.png"/></a></div><figcaption>Escritorio ArchiveBox · Aplicación Real Linux</figcaption></figure>
+<figure class="install-art install-art--desktop"><div class="install-art-stage"><div class="install-desktop-base"><div class="install-art-tile"><img alt="" class="" loading="lazy" src="../assets/install/archivebox-server.png"/><span>Servidor de ArchiveBox</span></div></div><a class="install-desktop-shot" href="https://electron.archivebox.io/screenshots/linux/archive.png"><img alt="ArchiveBox Desktop en Linux muestra su colección de páginas guardadas, capturadas desde la aplicación empaquetada en CI" class="" loading="lazy" src="https://electron.archivebox.io/screenshots/linux/archive.png"/></a></div><figcaption>Escritorio ArchiveBox · Aplicación Real Linux</figcaption></figure>
 <div class="command-card">
-<div class="step"><span>1</span><div><h4>Instalar el escritorio Docker</h4><p><a href="https://www.docker.com/products/docker-desktop/">Descargar Docker de escritorio</a> e inícielo en su computadora. Mantenga Docker en ejecución mientras usa ArchiveBox.</p></div></div>
-<div class="step"><span>2</span><div><h4>Descargar ArchiveBox para Linux</h4><div aria-label="Descargar ArchiveBox para Linux" class="desktop-downloads"><a class="desktop-download" href="https://github.com/ArchiveBox/electron-archivebox/releases/latest/download/ArchiveBox-Linux.deb"><span aria-hidden="true" class="platform-symbol">🐧</span><span><strong>Obtenga ArchiveBox para Linux</strong><small>.deb · Debian / Ubuntu</small></span><span aria-hidden="true" class="download-arrow">↓</span></a><a class="desktop-download" href="https://github.com/ArchiveBox/electron-archivebox/releases/latest/download/ArchiveBox-Linux.rpm"><span aria-hidden="true" class="platform-symbol">🐧</span><span><strong>Obtenga ArchiveBox para Linux</strong><small>.rpm · Fedora / RHEL</small></span><span aria-hidden="true" class="download-arrow">↓</span></a></div><p>Abra el instalador, inicie ArchiveBox y cree su cuenta de administrador. El primer lanzamiento prepara tu colección local.</p></div></div>
-<div class="step"><span>3</span><div><h4>Empezar a guardar</h4><p>Agregue una URL en la aplicación para archivar su primera página.</p><p><a href="https://electron.archivebox.io/">Guía de aplicaciones de escritorio ↗</a></p></div></div>
+<div class="step"><span>1</span><div><h4>Instala el servidor de ArchiveBox con <a href="#install-compose">Docker</a>, <a href="#apt">apt</a> o <a href="#pip-uv">pip / uv</a></h4><p>También puedes usar <a href="https://www.docker.com/products/docker-desktop/">Docker Desktop</a> o un servidor remoto.</p></div></div>
+<div class="step"><span>2</span><div><h4>Descarga ArchiveBox Desktop para Linux</h4><div aria-label="Descarga ArchiveBox Desktop para Linux" class="desktop-downloads"><a class="desktop-download" href="https://github.com/ArchiveBox/electron-archivebox/releases/latest/download/ArchiveBox-Linux.deb"><span aria-hidden="true" class="platform-symbol">🐧</span><span><strong>Debian / Ubuntu (.deb)</strong></span><span aria-hidden="true" class="download-arrow">↓</span></a><a class="desktop-download" href="https://github.com/ArchiveBox/electron-archivebox/releases/latest/download/ArchiveBox-Linux.rpm"><span aria-hidden="true" class="platform-symbol">🐧</span><span><strong>Fedora / RHEL (.rpm)</strong></span><span aria-hidden="true" class="download-arrow">↓</span></a></div></div></div>
+<div class="step"><span>3</span><div><h4>Empieza a guardar páginas</h4><p>Añade una URL en la aplicación para archivar tu primera página.</p><p><a href="https://electron.archivebox.io/">Guía de la aplicación de escritorio ↗</a></p></div></div>
 </div>
 </div>
 <div aria-labelledby="install-tab-compose" class="install-panel" id="install-compose">
@@ -299,7 +299,7 @@ docker run -d --name archivebox -v "$PWD:/data" -p 5797:5797 archivebox/archiveb
 </div>
 <div aria-labelledby="install-tab-uv" class="install-panel" id="install-uv">
 <figure class="install-art install-art--package"><div class="install-art-stage"><div class="install-package-card"><div class="install-art-tile"><img alt="" class="" loading="lazy" src="https://user-images.githubusercontent.com/511499/117447613-ba4c5d80-af0b-11eb-8f89-1d98e31b6a79.png"/><span>pip / uv</span></div><span aria-hidden="true" class="install-package-line"></span><div class="install-art-tile"><img alt="" class="" loading="lazy" src="../assets/install/archivebox-server.png"/><span>ArchiveBox</span></div></div><div class="install-art-chips"><span>HTML</span><span>PDF</span><span>PNG</span><span>WARC</span></div></div><figcaption>Paquete de Python</figcaption></figure>
-<div class="command-card">
+<div class="command-card" id="pip-uv">
 <div class="step"><span>1</span><div><h4>Instalar el paquete Python</h4><p><a href="https://docs.astral.sh/uv/getting-started/installation/">instalar ultravioleta</a> primero.</p><div class="ab-terminal ab-terminal--inline"><div class="ab-terminal__body"><pre><code>uv tool install --python 3.13 --prerelease explicit --upgrade 'archivebox&gt;=0.9.0rc0,&lt;0.10'
 archivebox version</code></pre></div></div></div></div>
 <div class="step"><span>2</span><div><h4>Crea una colección e inicia el servidor.</h4><div class="ab-terminal ab-terminal--inline"><div class="ab-terminal__body"><pre><code>mkdir -p ~/archivebox/data &amp;&amp; cd ~/archivebox/data
@@ -320,7 +320,7 @@ archivebox version</code></pre></div></div><p>Luego siga los pasos 2 y 3 anterio
 </div>
 <div aria-labelledby="install-tab-apt" class="install-panel" id="install-apt">
 <figure class="install-art install-art--package"><div class="install-art-stage"><div class="install-package-card"><div class="install-art-tile"><img alt="" class="" loading="lazy" src="https://user-images.githubusercontent.com/511499/117448075-49597580-af0c-11eb-91ba-f34fff10096b.png"/><span>apt</span></div><span aria-hidden="true" class="install-package-line"></span><div class="install-art-tile"><img alt="" class="" loading="lazy" src="../assets/install/archivebox-server.png"/><span>ArchiveBox</span></div></div><div class="install-art-chips"><span>HTML</span><span>PDF</span><span>PNG</span><span>WARC</span></div></div><figcaption>Ubuntu / Debian</figcaption></figure>
-<div class="command-card">
+<div class="command-card" id="apt">
 <div class="step"><span>1</span><div><h4>Agregue el repositorio e instale</h4><div class="ab-terminal ab-terminal--inline"><div class="ab-terminal__body"><pre><code>echo 'deb [trusted=yes] https://archivebox.github.io/debian-archivebox dev main' | sudo tee /etc/apt/sources.list.d/archivebox.list
 sudo apt update
 sudo apt install archivebox

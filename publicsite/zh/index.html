@@ -34,7 +34,7 @@
 <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&amp;display=swap" rel="stylesheet"/>
 <link href="../shadcn-theme.css" rel="stylesheet"/>
 <link href="../styles.css?v=videos-2" rel="stylesheet"/>
-<script defer="" src="../install.js?v=quickstart-platforms-v2"></script>
+<script defer="" src="../install.js?v=quickstart-platforms-v3"></script>
 <script defer="" src="../platform-cta.js"></script>
 <script src="../video.js" defer></script>
 <script type="application/ld+json">
@@ -270,11 +270,11 @@
 </div>
 </div>
 <div aria-labelledby="install-tab-linux" class="install-panel" id="install-linux">
-<figure class="install-art install-art--desktop"><div class="install-art-stage"><div class="install-desktop-base"><div class="install-art-tile"><img alt="" class="" loading="lazy" src="../assets/install/docker-desktop.png"/><span>Docker Desktop</span></div></div><a class="install-desktop-shot" href="https://electron.archivebox.io/screenshots/linux/archive.png"><img alt="Linux 上的 ArchiveBox Desktop 显示其保存的页面集合，从 CI 中的打包应用程序捕获" class="" loading="lazy" src="https://electron.archivebox.io/screenshots/linux/archive.png"/></a></div><figcaption>ArchiveBox 桌面 · 真正的 Linux 应用程序</figcaption></figure>
+<figure class="install-art install-art--desktop"><div class="install-art-stage"><div class="install-desktop-base"><div class="install-art-tile"><img alt="" class="" loading="lazy" src="../assets/install/archivebox-server.png"/><span>ArchiveBox 服务器</span></div></div><a class="install-desktop-shot" href="https://electron.archivebox.io/screenshots/linux/archive.png"><img alt="Linux 上的 ArchiveBox Desktop 显示其保存的页面集合，从 CI 中的打包应用程序捕获" class="" loading="lazy" src="https://electron.archivebox.io/screenshots/linux/archive.png"/></a></div><figcaption>ArchiveBox 桌面 · 真正的 Linux 应用程序</figcaption></figure>
 <div class="command-card">
-<div class="step"><span>1</span><div><h4>安装 Docker 桌面</h4><p><a href="https://www.docker.com/products/docker-desktop/">下载 Docker 桌面</a> 并在您的计算机上启动它。使用 ArchiveBox 时保持 Docker 运行。</p></div></div>
-<div class="step"><span>2</span><div><h4>下载 Linux 版 ArchiveBox</h4><div aria-label="下载 Linux 版 ArchiveBox" class="desktop-downloads"><a class="desktop-download" href="https://github.com/ArchiveBox/electron-archivebox/releases/latest/download/ArchiveBox-Linux.deb"><span aria-hidden="true" class="platform-symbol">🐧</span><span><strong>获取 Linux 版 ArchiveBox</strong><small>.deb · Debian / Ubuntu</small></span><span aria-hidden="true" class="download-arrow">↓</span></a><a class="desktop-download" href="https://github.com/ArchiveBox/electron-archivebox/releases/latest/download/ArchiveBox-Linux.rpm"><span aria-hidden="true" class="platform-symbol">🐧</span><span><strong>获取 Linux 版 ArchiveBox</strong><small>.rpm · Fedora / RHEL</small></span><span aria-hidden="true" class="download-arrow">↓</span></a></div><p>打开安装程序，启动 ArchiveBox，然后创建您的管理员帐户。第一次启动会准备您的本地收藏。</p></div></div>
-<div class="step"><span>3</span><div><h4>开始保存</h4><p>在应用程序中添加 URL 以存档您的首页。</p><p><a href="https://electron.archivebox.io/">桌面应用程序指南 ↗</a></p></div></div>
+<div class="step"><span>1</span><div><h4>通过 <a href="#install-compose">Docker</a>、<a href="#apt">apt</a> 或 <a href="#pip-uv">pip / uv</a> 安装 ArchiveBox 服务器</h4><p>也可以使用 <a href="https://www.docker.com/products/docker-desktop/">Docker Desktop</a> 或远程托管的服务器。</p></div></div>
+<div class="step"><span>2</span><div><h4>下载 Linux 版 ArchiveBox Desktop</h4><div aria-label="下载 Linux 版 ArchiveBox Desktop" class="desktop-downloads"><a class="desktop-download" href="https://github.com/ArchiveBox/electron-archivebox/releases/latest/download/ArchiveBox-Linux.deb"><span aria-hidden="true" class="platform-symbol">🐧</span><span><strong>Debian / Ubuntu (.deb)</strong></span><span aria-hidden="true" class="download-arrow">↓</span></a><a class="desktop-download" href="https://github.com/ArchiveBox/electron-archivebox/releases/latest/download/ArchiveBox-Linux.rpm"><span aria-hidden="true" class="platform-symbol">🐧</span><span><strong>Fedora / RHEL (.rpm)</strong></span><span aria-hidden="true" class="download-arrow">↓</span></a></div></div></div>
+<div class="step"><span>3</span><div><h4>开始保存</h4><p>在应用中添加网址，归档第一个网页。</p><p><a href="https://electron.archivebox.io/">桌面应用指南 ↗</a></p></div></div>
 </div>
 </div>
 <div aria-labelledby="install-tab-compose" class="install-panel" id="install-compose">
@@ -299,7 +299,7 @@ docker run -d --name archivebox -v "$PWD:/data" -p 5797:5797 archivebox/archiveb
 </div>
 <div aria-labelledby="install-tab-uv" class="install-panel" id="install-uv">
 <figure class="install-art install-art--package"><div class="install-art-stage"><div class="install-package-card"><div class="install-art-tile"><img alt="" class="" loading="lazy" src="https://user-images.githubusercontent.com/511499/117447613-ba4c5d80-af0b-11eb-8f89-1d98e31b6a79.png"/><span>pip / uv</span></div><span aria-hidden="true" class="install-package-line"></span><div class="install-art-tile"><img alt="" class="" loading="lazy" src="../assets/install/archivebox-server.png"/><span>ArchiveBox</span></div></div><div class="install-art-chips"><span>HTML</span><span>PDF</span><span>PNG</span><span>WARC</span></div></div><figcaption>Python包</figcaption></figure>
-<div class="command-card">
+<div class="command-card" id="pip-uv">
 <div class="step"><span>1</span><div><h4>安装Python包</h4><p><a href="https://docs.astral.sh/uv/getting-started/installation/">安装紫外线</a> 第一的。</p><div class="ab-terminal ab-terminal--inline"><div class="ab-terminal__body"><pre><code>uv tool install --python 3.13 --prerelease explicit --upgrade 'archivebox&gt;=0.9.0rc0,&lt;0.10'
 archivebox version</code></pre></div></div></div></div>
 <div class="step"><span>2</span><div><h4>创建集合并启动服务器</h4><div class="ab-terminal ab-terminal--inline"><div class="ab-terminal__body"><pre><code>mkdir -p ~/archivebox/data &amp;&amp; cd ~/archivebox/data
@@ -320,7 +320,7 @@ archivebox version</code></pre></div></div><p>然后按照上面的步骤 2 和 
 </div>
 <div aria-labelledby="install-tab-apt" class="install-panel" id="install-apt">
 <figure class="install-art install-art--package"><div class="install-art-stage"><div class="install-package-card"><div class="install-art-tile"><img alt="" class="" loading="lazy" src="https://user-images.githubusercontent.com/511499/117448075-49597580-af0c-11eb-91ba-f34fff10096b.png"/><span>apt</span></div><span aria-hidden="true" class="install-package-line"></span><div class="install-art-tile"><img alt="" class="" loading="lazy" src="../assets/install/archivebox-server.png"/><span>ArchiveBox</span></div></div><div class="install-art-chips"><span>HTML</span><span>PDF</span><span>PNG</span><span>WARC</span></div></div><figcaption>Ubuntu / Debian</figcaption></figure>
-<div class="command-card">
+<div class="command-card" id="apt">
 <div class="step"><span>1</span><div><h4>添加存储库并安装</h4><div class="ab-terminal ab-terminal--inline"><div class="ab-terminal__body"><pre><code>echo 'deb [trusted=yes] https://archivebox.github.io/debian-archivebox dev main' | sudo tee /etc/apt/sources.list.d/archivebox.list
 sudo apt update
 sudo apt install archivebox

@@ -50,4 +50,11 @@
   selectTab(0);
   selectHash();
   window.addEventListener('hashchange', selectHash);
+  // Switching tabs leaves the current URL alone. Following the same link
+  // again must reopen its panel even though the browser fires no hashchange.
+  document.addEventListener('click', event => {
+    if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+    const link = event.target.closest('a[href]');
+    if (location.hash && link?.href === location.href) selectHash();
+  });
 })();
