@@ -483,6 +483,35 @@ h3 {
   box-shadow: var(--shadow);
 }
 
+.video-playback {
+  display: block;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+.video-playback video {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.section.features-section {
+  padding-bottom: clamp(24px, 3vw, 44px);
+}
+
+.plugin-showcase {
+  width: min(660px, calc(100% - 32px));
+  margin: 0 auto;
+  /* Let the page grid show through the white space around the moving icons. */
+  mix-blend-mode: multiply;
+}
+
+.plugin-showcase + .section {
+  padding-top: clamp(24px, 3vw, 44px);
+}
+
 .device-caption {
   margin: 0;
   color: var(--muted-text);
@@ -823,11 +852,11 @@ h3 {
 }
 
 /* Let the footage reach the card edges without cropping the embedded text. */
-.audience-card .card-video {
+.audience-card .video-playback {
   width: calc(100% + 2 * var(--card-padding));
-  height: auto;
   margin: auto calc(-1 * var(--card-padding)) calc(-1 * var(--card-padding));
   border-radius: 0 0 var(--radius) var(--radius);
+  overflow: hidden;
 }
 
 .audience-card ul {

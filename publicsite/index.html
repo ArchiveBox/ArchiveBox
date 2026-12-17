@@ -41,9 +41,10 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
   <link rel="stylesheet" href="./shadcn-theme.css">
-  <link rel="stylesheet" href="./styles.css?v=evidence-1">
+  <link rel="stylesheet" href="./styles.css?v=videos-2">
   <script src="./install.js?v=quickstart-platforms-v2" defer></script>
   <script src="./platform-cta.js" defer></script>
+  <script src="./video.js" defer></script>
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
@@ -152,6 +153,13 @@
       </div>
     </section>
 
+    <button class="video-playback plugin-showcase" type="button" aria-label="Play or pause the ArchiveBox plugin showcase">
+      <video poster="./assets/plugins.jpg" width="1320" height="880" autoplay muted loop playsinline preload="none" loading="lazy">
+        <source src="./assets/plugins.webm" type='video/webm; codecs="av01.0.08M.08"'>
+        <source src="./assets/plugins.mp4" type="video/mp4">
+      </video>
+    </button>
+
     <section id="use-cases" class="section">
       <div class="section-heading">
         <p class="eyebrow">Who it is for</p>
@@ -181,9 +189,9 @@
             <li>Tag and review sources through the self-hosted web interface.</li>
             <li>Use ZK proofs with <a href="https://tlsnotary.archivebox.io/">TLSNotary</a> to prove content authenticity.</li>
           </ul>
-          <video class="card-video" poster="./assets/evidence.jpg" width="720" height="480" autoplay muted loop playsinline preload="none" loading="lazy" aria-label="Preserving digital evidence with hashes, timestamps and TLSNotary">
-            <source src="./assets/evidence.mp4" type="video/mp4" media="(prefers-reduced-motion: no-preference)">
-          </video>
+          <button class="video-playback" type="button" aria-label="Play or pause the video about preserving digital evidence">
+            <video class="card-video" src="./assets/evidence.mp4" poster="./assets/evidence.jpg" width="720" height="480" autoplay muted loop playsinline preload="none" loading="lazy"></video>
+          </button>
         </article>
         <article class="audience-card">
           <span class="card-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 5v16M12 5C9 2 5 2 2 3v16c3-1 7-1 10 2 3-3 7-3 10-2V3c-3-1-7-1-10 2Z"/></svg></span>

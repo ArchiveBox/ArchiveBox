@@ -33,9 +33,10 @@
 <link crossorigin="" href="https://fonts.gstatic.com" rel="preconnect"/>
 <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&amp;display=swap" rel="stylesheet"/>
 <link href="../shadcn-theme.css" rel="stylesheet"/>
-<link href="../styles.css?v=evidence-1" rel="stylesheet"/>
+<link href="../styles.css?v=videos-2" rel="stylesheet"/>
 <script defer="" src="../install.js?v=quickstart-platforms-v2"></script>
 <script defer="" src="../platform-cta.js"></script>
+<script src="../video.js" defer></script>
 <script type="application/ld+json">
   {
   "@context": "https://schema.org",
@@ -161,6 +162,13 @@
 </article>
 </div>
 </section>
+<button class="video-playback plugin-showcase" type="button" aria-label="تشغيل عرض إضافات ArchiveBox أو إيقافه مؤقتًا">
+  <video poster="../assets/plugins.jpg" width="1320" height="880" autoplay muted loop playsinline preload="none" loading="lazy">
+    <source src="../assets/plugins.webm" type='video/webm; codecs="av01.0.08M.08"'>
+    <source src="../assets/plugins.mp4" type="video/mp4">
+  </video>
+</button>
+
 <section class="section" id="use-cases">
 <div class="section-heading">
 <p class="eyebrow">لمن هو</p>
@@ -190,9 +198,9 @@
 <li>ضع علامة على المصادر واستعراضها من خلال واجهة الويب المستضافة ذاتيًا.</li>
 <li>استخدام ZK proofs مع <a href="https://tlsnotary.archivebox.io/">TLSNotary</a> لإثبات صحة المحتوى.</li>
 </ul>
-<video class="card-video" poster="../assets/evidence.jpg" width="720" height="480" autoplay muted loop playsinline preload="none" loading="lazy" aria-label="حفظ الأدلة الرقمية باستخدام التجزئة والطوابع الزمنية وTLSNotary">
-  <source src="../assets/evidence.mp4" type="video/mp4" media="(prefers-reduced-motion: no-preference)">
-</video>
+<button class="video-playback" type="button" aria-label="تشغيل فيديو حفظ الأدلة الرقمية أو إيقافه مؤقتًا">
+  <video class="card-video" src="../assets/evidence.mp4" poster="../assets/evidence.jpg" width="720" height="480" autoplay muted loop playsinline preload="none" loading="lazy"></video>
+</button>
 </article>
 <article class="audience-card">
 <span aria-hidden="true" class="card-icon"><svg viewbox="0 0 24 24"><path d="M12 5v16M12 5C9 2 5 2 2 3v16c3-1 7-1 10 2 3-3 7-3 10-2V3c-3-1-7-1-10 2Z"></path></svg></span>
