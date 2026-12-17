@@ -56,6 +56,28 @@ def test_add_filter_panel_tracks_native_textarea_resize(live_server, browser_run
             assert toolbar["y"] >= header["y"]
             assert toolbar["y"] + toolbar["height"] <= header["y"] + header["height"], f"Toolbar outside header at {width}px"
             assert toolbar["x"] + toolbar["width"] <= width
+            if width >= 768:
+                add = page.locator(".navbar-add-link")
+                add.hover()
+                edge = add.evaluate("el => getComputedStyle(el).borderTop")
+                assert edge == add.evaluate("el => getComputedStyle(el).borderBottom")
+                page.mouse.down()
+                try:
+                    expect(add).not_to_have_css("transform", "none")
+                finally:
+                    # Release outside Add so the editor keeps its contents.
+                    page.mouse.move(10, 200)
+                    page.mouse.up()
+                expect(add).to_have_css("transform", "none")
+        page.emulate_media(reduced_motion="reduce")
+        add.hover()
+        page.mouse.down()
+        try:
+            expect(add).to_have_css("transform", "none")
+            expect(add).not_to_have_css("box-shadow", "none")
+        finally:
+            page.mouse.move(10, 200)
+            page.mouse.up()
         editor.fill("\n".join(f"https://example.com/{i}" for i in range(101)))
         expect(page.locator("#detected-urls-summary")).to_have_text(">100 total")
         assert page.locator(".detected-url-item").count() == 100

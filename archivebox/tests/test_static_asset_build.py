@@ -49,3 +49,19 @@ def test_static_asset_build_excludes_different_finders(tmp_path, settings):
 
     settings.STATICFILES_FINDERS = ["django.contrib.staticfiles.finders.FileSystemFinder"]
     assert read_static_asset_build(manifest) is None
+
+
+def test_snapshot_list_assets_keep_relative_urls_and_order(tmp_path):
+    import re
+
+    from django.contrib.staticfiles import finders
+
+    write_static_asset_build(tmp_path / "static.json")
+    css = (tmp_path / "snapshot-list.css").read_text()
+    assert "@import" not in css
+    urls = re.findall(r"""url\(['"]?([^'")]+)""", css)
+    assert {"admin/img/search.svg", "admin/img/sorting-icons.svg", "fonts/open-sans/latin-normal.woff2"} <= set(urls)
+    assert all(finders.find(url) for url in urls)
+    assert css.index(".snapshot-library-page") < css.index('--font-family-primary: "Open Sans"')
+    js = (tmp_path / "snapshot-list.js").read_text()
+    assert js.index("window.archiveboxSearchField") < js.index("window.archiveboxLibraryLayout")

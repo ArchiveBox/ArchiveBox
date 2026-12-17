@@ -26,7 +26,10 @@ def source_for(user):
 
 def test_dry_run_initial_and_live_completed_fragment(admin_client, admin_user):
     source = source_for(admin_user)
-    run = ImporterRun.objects.create(source=source, action="preview", status="queued")
+    queued = admin_client.post(reverse("importers:action", args=[source.pk, "preview"]), HTTP_HOST=ADMIN_TEST_HOST)
+    assert queued.status_code == 302
+    run = source.runs.get(action=ImporterRun.Action.PREVIEW)
+    assert run.status == ImporterRun.Status.QUEUED and run.request["settings"] == source.settings
     counts = (Snapshot.objects.count(), Crawl.objects.count())
     page = admin_client.get(reverse("importers:run", args=[run.pk]), HTTP_HOST=ADMIN_TEST_HOST)
     assert page.status_code == 200

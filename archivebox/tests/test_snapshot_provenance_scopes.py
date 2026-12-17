@@ -174,3 +174,21 @@ def test_provenance_scopes_require_native_permissions(client, django_user_model,
     for key in ("persona", "crawl_schedule", "crawl"):
         assert client.get(path, {key: str(scopes[key].pk)}, HTTP_HOST=ADMIN_TEST_HOST).status_code == 200
     assert client.get(path, {"importer": str(scopes["importer"].pk)}, HTTP_HOST=ADMIN_TEST_HOST).status_code == 403
+
+
+def test_provenance_totals_on_first_page(admin_client, provenance_data, settings):
+    scopes, snapshots = provenance_data
+    settings.CONFIG = settings.CONFIG.model_copy(update={"SNAPSHOTS_PER_PAGE": 2})
+    for i, snapshot in enumerate(snapshots[1:3]):
+        Snapshot.objects.bulk_create(
+            [Snapshot(crawl=snapshot.crawl, url=f"https://lobste.rs/s/{i}/{n}", timestamp=str(1910600000 + i * 10 + n)) for n in range(4)],
+        )
+    for key, total in (("persona", 11), ("importer", 5), ("crawl_schedule", 6), ("crawl", 5)):
+        for route in ("admin:core_snapshot_changelist", "admin:grid"):
+            params = {key: str(scopes[key].pk), f"{key}_label": "Reading"}
+            response = admin_client.get(reverse(route), params, HTTP_HOST=ADMIN_TEST_HOST)
+            assert response.status_code == 200
+            cl = response.context["cl"]
+            assert len(cl.result_list) == 2
+            assert cl.result_count_exact and cl.result_count == total
+            assert cl.display_num_pages == (total + 1) // 2

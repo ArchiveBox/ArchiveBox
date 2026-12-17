@@ -37,7 +37,60 @@ window.archiveboxRefreshLibraryExportLinks = (doc, searchParams) => {
   });
 };
 
+// A lookahead lets expensive filters paint rows immediately. Ask once for
+// just the paginator, using the same URL, permissions and repeated filters.
+window.archiveboxLoadPagination = async () => {
+  const current = document.querySelector('[data-pagination-pending]');
+  if (!current) return;
+  current.removeAttribute('data-pagination-pending');
+  const url = location.pathname + location.search;
+  try {
+    const response = await fetch(url, {headers: {'X-ArchiveBox-Search-Fragment': 'pagination'}});
+    if (!response.ok || response.redirected) return;
+    const template = document.createElement('template');
+    template.innerHTML = await response.text();
+    // A streamed search may have replaced the results during the count.
+    if (!current.isConnected || location.pathname + location.search !== url) return;
+    const footer = template.content.firstElementChild;
+    if (current.matches('.public-pagination')) {
+      if (!footer?.matches('.public-pagination[data-total]')) return;
+      const {total, pages} = footer.dataset;
+      const set = (selector, text) => {
+        const element = document.querySelector(selector);
+        if (element) element.textContent = text;
+      };
+      set('[data-public-total]', ' of ' + total);
+      set('[data-public-pages]', ' of ' + pages);
+      set('[data-public-snapshots]', ' (' + total + ')');
+    } else {
+      const count = footer?.querySelector('[data-pagination-count]')?.textContent;
+      if (!footer?.matches('.snapshot-pagination[data-total]') || !count) return;
+      const summary = current.closest('form')?.querySelector('.action-summary');
+      if (summary) {
+        const total = summary.querySelector('.action-total-select');
+        if (total) total.textContent = count;
+        const value = footer.dataset.total;
+        Object.assign(summary.dataset, {countExact: 'true', countCached: 'false', displayCount: value, resultCount: value, fullResultCount: value});
+        // Refresh mobile selection labels without resetting Django's checkboxes.
+        summary.closest('form')?.dispatchEvent(new Event('change', {bubbles: true}));
+      }
+      // Keep keyboard focus and in-flight clicks on the existing controls
+      // when confirming an estimate changes only the displayed total.
+      const controls = current.querySelector('.snapshot-pagination-controls');
+      if (controls?.isEqualNode(footer.querySelector('.snapshot-pagination-controls'))) {
+        current.querySelector('.snapshot-pagination-summary').replaceWith(footer.querySelector('.snapshot-pagination-summary'));
+        current.dataset.total = footer.dataset.total;
+        return;
+      }
+    }
+    current.replaceWith(footer);
+  } catch {
+    // Leave the original Next/Previous links usable if the count fails.
+  }
+};
+
 document.addEventListener('DOMContentLoaded', () => {
+  window.archiveboxLoadPagination();
   const sidebar = document.querySelector('.folder-sidebar');
   const dialog = document.querySelector('#folder-dialog');
   const folderForm = dialog?.querySelector('form');
@@ -551,6 +604,9 @@ document.addEventListener('DOMContentLoaded', () => {
           }
           label.textContent = name;
           link.title = result.path_label;
+          const url = new URL(link.href);
+          url.searchParams.set('folder_label', result.name);
+          link.href = url.search;
           row.dataset.folderName = result.name;
           for (const command of row.querySelectorAll('.folder-edit')) command.dataset.name = result.name;
           const menu = button.closest('.folder-menu');
@@ -728,7 +784,10 @@ document.addEventListener('DOMContentLoaded', () => {
           const result = await response.json();
           if (!response.ok || !result.deleted) throw new Error(result.error || 'Could not delete folder.');
           const url = new URL(location.href);
-          if (url.searchParams.get('folder') === removal.dataset.folderId) url.searchParams.delete('folder');
+          if (url.searchParams.get('folder') === removal.dataset.folderId) {
+            url.searchParams.delete('folder');
+            url.searchParams.delete('folder_label');
+          }
           location.assign(url.href);
         } catch (error) { window.alert(error.message); await refreshRemoval(); }
       });
@@ -825,88 +884,15 @@ document.addEventListener('DOMContentLoaded', () => {
   const empty = sidebar.querySelector('.folder-search-empty');
   const more = sidebar.querySelector('.library-load-more');
   const loading = sidebar.querySelector('.library-load-status');
-  const folderPath = (sidebar.dataset.folderPath || '').split(',').filter(Boolean);
   more.dataset.cursor = sidebar.dataset.next || '';
   let sidebarQuery = search.value;
   let pageRequests = new AbortController();
   let searchTimer;
   const pendingPages = new Set();
   let loadError = '';
-  let rows = [...sidebar.querySelectorAll('.folder-row')];
-  let rowsById = new Map(rows.map(row => [row.dataset.folderId, row]));
-  const folderExpansionKey = folderMode ? 'archivebox.folder-expansion' : `archivebox.library-expansion.${sidebar.dataset.mode}`;
-  const folderExpansion = new Map();
-  const searchCollapsed = new Set();
-  try {
-    const saved = JSON.parse(localStorage.getItem(folderExpansionKey) || '{}');
-    (saved.expanded || []).forEach(id => folderExpansion.set(id, true));
-    (saved.collapsed || []).forEach(id => folderExpansion.set(id, false));
-  } catch (_) {}
-  const revealedFolders = new Set(folderPath.filter(id => folderExpansion.get(id) !== false));
-
-  function saveFolderExpansion() {
-    const expanded = [], collapsed = [];
-    for (const [id, open] of folderExpansion) (open ? expanded : collapsed).push(id);
-    try {localStorage.setItem(folderExpansionKey, JSON.stringify({expanded, collapsed}));} catch (_) {}
-  }
-  function isFolderExpanded(id) {
-    return sidebarQuery && folderMode ? !searchCollapsed.has(id) : revealedFolders.has(id) || folderExpansion.get(id) === true;
-  }
-
-  function initializeTreeRows() {
-    rows.forEach(row => {
-      if (row.dataset.treeInitialized) return;
-      row.dataset.treeInitialized = 'true';
-      if (row.hasAttribute('data-expanded')) revealedFolders.add(row.dataset.folderId);
-      const toggle = row.querySelector('.folder-toggle');
-      if (!toggle) return;
-      row.querySelector('.library-branch-label')?.addEventListener('click', () => toggle.click());
-      toggle.addEventListener('click', () => {
-        const id = row.dataset.folderId;
-        const open = !isFolderExpanded(id);
-        if (sidebarQuery && folderMode) {
-          if (open) searchCollapsed.delete(id);
-          else searchCollapsed.add(id);
-        } else {
-          revealedFolders.delete(id);
-          folderExpansion.set(id, open);
-          saveFolderExpansion();
-          if (open && !row.dataset.childrenLoaded) loadChildren(row);
-        }
-        renderTree();
-      });
-    });
-  }
-  initializeTreeRows();
-  function renderTree() {
-    if (!treeNavigation) return;
-    const loadedParents = sidebarQuery && folderMode ? new Set(rows.map(row => row.dataset.parentId)) : null;
-    rows.forEach(row => {
-      let parent = row.dataset.parentId;
-      let hidden = false;
-      while (parent) {
-        if (!isFolderExpanded(parent)) hidden = true;
-        parent = rowsById.get(parent)?.dataset.parentId;
-      }
-      row.hidden = hidden;
-      const toggle = row.querySelector('.folder-toggle');
-      if (toggle) {
-        const expanded = isFolderExpanded(row.dataset.folderId) && (!loadedParents || loadedParents.has(row.dataset.folderId));
-        const label = `${expanded ? 'Collapse' : 'Expand'} ${row.dataset.folderName}`;
-        toggle.setAttribute('aria-expanded', String(expanded));
-        row.querySelector('.library-branch-label')?.setAttribute('aria-expanded', String(expanded));
-        toggle.setAttribute('aria-label', label);
-        toggle.title = label;
-        if (expanded && !hidden && (!sidebarQuery || !folderMode) && !row.dataset.childrenRequested) loadChildren(row);
-      }
-    });
-    sidebar.querySelectorAll('.library-child-more').forEach(button => {
-      let parent = button.dataset.parent;
-      let hidden = false;
-      while (parent) {if (!isFolderExpanded(parent)) hidden = true; parent = rowsById.get(parent)?.dataset.parentId;}
-      button.hidden = hidden || !button.dataset.cursor;
-    });
-  }
+  const sidebarLayout = window.archiveboxLibraryLayout.initializeSidebar(sidebar);
+  const {rows, rowsById, folderExpansion, revealedFolders, searchCollapsed,
+    saveFolderExpansion, isFolderExpanded, renderTree, initializeTreeRows} = sidebarLayout;
   function refreshFolderTree(html, createdId, next) {
     if (sidebarQuery || searchTimer !== undefined) {
       searchSidebar();
@@ -927,8 +913,6 @@ document.addEventListener('DOMContentLoaded', () => {
 
   }
   function refreshRows() {
-    rows = [...tree.querySelectorAll('.folder-row')];
-    rowsById = new Map(rows.map(row => [row.dataset.folderId, row]));
     initializeTreeRows();
     initializeMenus(sidebar);
     if (sidebar.dataset.moveUrl && folderMode) {
@@ -1061,7 +1045,7 @@ document.addEventListener('DOMContentLoaded', () => {
     sidebarQuery = search.value.trim();
     searchCollapsed.clear();
     replaceTree(document.createDocumentFragment());
-    rows = [];
+    rows.length = 0;
     rowsById.clear();
     empty.hidden = true;
     loading.hidden = false;
@@ -1198,7 +1182,6 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   });
   const mobileToggle = sidebar.querySelector('.folder-mobile-toggle');
-  const sidebarLayout = window.archiveboxLibraryLayout.initializeSidebar(sidebar);
   const mobileViewport = sidebarLayout.viewport;
   let sidebarDwellTimer = null;
   function clearSidebarDwell() {
@@ -1233,6 +1216,8 @@ document.addEventListener('DOMContentLoaded', () => {
     showDesktopSidebar();
     mobileToggle.focus();
   });
+  // Any branches opened before the pager was available still need their children.
+  sidebarLayout.loadChildren = loadChildren;
   renderTree();
   // Public folders share navigation and exports, but have no move endpoint.
   if (!sidebar.dataset.moveUrl) return;

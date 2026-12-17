@@ -58,6 +58,19 @@ def consume(response):
     return async_to_sync(chunks)()
 
 
+def consume_url_search(browser, path, params, host):
+    stream_params = {**params, "search_url": path + "?" + urlencode(params)}
+    endpoint = path + "search-stream/"
+    # Plain URL searches already ran in the list query. Only the browser's
+    # first-page request needs the progressive response.
+    unused = browser.get(endpoint, stream_params, HTTP_HOST=host)
+    assert unused.status_code == 204
+    assert unused.content == b""
+    response = browser.get(endpoint, stream_params, HTTP_HOST=host, HTTP_X_ARCHIVEBOX_SEARCH_PAGE="first")
+    assert response["X-ArchiveBox-Search-Page"]
+    return consume(response)
+
+
 @pytest.mark.parametrize("surface", ["admin", "public"])
 def test_url_only_search_stream_and_pages(admin_client, client, url_rows, surface):
     Machine.from_json({"config": {"PUBLIC_INDEX": True, "SNAPSHOTS_PER_PAGE": 50}})
@@ -80,7 +93,9 @@ def test_url_only_search_stream_and_pages(admin_client, client, url_rows, surfac
     else:
         assert not initial.context["public_search_stream_pending"]
         assert len(initial.context["object_list"]) == 50
-    consume(browser.get(path + "search-stream/", {**params, "search_url": path + "?" + urlencode(params)}, HTTP_HOST=host))
+    streamed = consume_url_search(browser, path, params, host)
+    # The stream reads one extra row for Next; the list below retains all matches.
+    assert int(streamed.splitlines()[-1]) == min(len(expected), 50 + 1)
     first = browser.get(path, params, HTTP_HOST=host)
     assert first.status_code == 200
     if surface == "admin":
@@ -140,7 +155,7 @@ def test_url_only_equivalent_uri_iri_spellings(admin_client, client, crawl, quer
     results = response.context["cl"].result_list if surface == "admin" else response.context["object_list"]
     expected = {row.pk for row in matches}
     assert {row.pk for row in results} == expected
-    streamed = consume(browser.get(path + "search-stream/", {**params, "search_url": path + "?" + urlencode(params)}, HTTP_HOST=host))
+    streamed = consume_url_search(browser, path, params, host)
     assert streamed.splitlines()[-1].strip() == b"2"
     assert set(apply_snapshot_search(Snapshot.objects.all(), query, search_mode="url").values_list("pk", flat=True)) == expected
     assert set(query_search_index(query, search_mode="url").values_list("pk", flat=True)) == expected

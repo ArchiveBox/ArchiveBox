@@ -554,11 +554,11 @@ class ArchiveBoxBaseConfig(
             "DEFAULT_PERSONA",
             "EXTRA_CONTEXT",
             "PERSONAS_DIR",
+            "PLUGIN_CACHE_DIR",
             "SNAP_DIR",
         }
-        return frozenset(
-            key for key, scope in cls._scope_by_key().items() if scope == _SCOPE_CRAWL_EXECUTION and key in runtime_derived_keys
-        )
+        # Server ownership does not make a per-Snapshot value available to the base crawl.
+        return frozenset(runtime_derived_keys & cls._scope_by_key().keys())
 
     def _scoped_config(self, *, include_execution: bool) -> dict[str, Any]:
         # Hooks retain effective host values without treating them as crawl settings.

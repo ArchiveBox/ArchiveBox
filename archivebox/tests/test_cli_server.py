@@ -334,9 +334,7 @@ def test_server_port_probe_uses_address_family(host, family):
     ],
 )
 def test_server_serves_http_over_ipv6(initialized_archive, bind_source, flags, bind_host):
-    with socket.socket(socket.AF_INET6, socket.SOCK_STREAM) as listener:
-        listener.bind(("::1", 0))
-        port = listener.getsockname()[1]
+    port = get_free_port(bind_host=bind_host)
     bind_addr = f"[{bind_host}]:{port}"
     env = cli_env(live=True, BASE_URL="", BIND_ADDR=bind_addr if bind_source == "environment" else "127.0.0.1:5797")
     args = ["server", *flags] + ([bind_addr] if bind_source == "argument" else [])
@@ -562,6 +560,39 @@ def test_uvicorn_worker_sizes_processes_and_preserves_override(workers):
         assert int(result.stdout.strip()) <= max(1, math.ceil(ResourceAdmission().cpu_capacity()))
 
 
+def test_python_workers_inherit_launcher_site_packages(tmp_path):
+    import site
+
+    from archivebox.workers.supervisord_util import SERVER_WORKER, SUPERVISORD_PARENT_WATCHDOG_WORKER, _worker_environment_value
+
+    # Packaged entry points can add dependencies after interpreter startup.
+    # Exercise a fresh interpreter from a collection outside the project.
+    packages = tmp_path / "lib" / "site-packages"
+    packages.parent.mkdir()
+    packages.symlink_to(Path(__file__).resolve().parents[2], target_is_directory=True)
+    site.addsitedir(str(packages))
+    try:
+        workers = [
+            SERVER_WORKER("127.0.0.1", "5797"),
+            SUPERVISORD_PARENT_WATCHDOG_WORKER(owner_pid=1, owner_started_at=1, supervisord_pid=2, supervisord_started_at=2),
+        ]
+    finally:
+        sys.path.remove(str(packages))
+
+    for worker in workers:
+        pythonpath = _worker_environment_value(worker, "PYTHONPATH")
+        assert pythonpath and str(packages) in pythonpath.split(os.pathsep)
+        result = subprocess.run(
+            [sys.executable, "-c", "import archivebox; print(archivebox.__file__)"],
+            cwd=tmp_path,
+            env={**os.environ, "PYTHONPATH": pythonpath},
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        assert Path(result.stdout.strip()).samefile(packages / "archivebox" / "__init__.py")
+
+
 def test_uvicorn_worker_uses_callers_python_runtime(tmp_path):
     from archivebox.workers.supervisord_util import SERVER_WORKER, _worker_environment_value
 
@@ -752,9 +783,16 @@ def test_server_automatically_finishes_interrupted_capture_and_next_url(archiveb
     added = run_archivebox_cmd(["add", "--bg", "--plugins=wget", *urls], cwd=server.data_dir, env=server.env)
     assert added.returncode == 0, added.stderr or added.stdout
     try:
+        deadline = time.monotonic() + 30
         assert blocking_http_server.request_started.wait(30), "The real wget hook did not begin its request"
         with use_archivebox_db(server.data_dir):
-            original = ArchiveResult.objects.select_related("process__parent").get(snapshot__url=urls[0], plugin="wget")
+            # wget can reach the server before the ProcessStartedEvent handler
+            # commits the row. Both must be ready before we kill the runner.
+            original_results = ArchiveResult.objects.filter(snapshot__url=urls[0], plugin="wget")
+            while not original_results.exists():
+                assert time.monotonic() < deadline, "The running wget hook was not recorded"
+                time.sleep(0.05)
+            original = original_results.select_related("process__parent").get()
             assert original.status == ArchiveResult.StatusChoices.STARTED
             assert original.process.parent is not None
             assert original.process.parent.pid == old_runner_pid

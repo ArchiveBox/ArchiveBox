@@ -1,13 +1,13 @@
 {
   "name": "archivebox",
-  "version": "0.9.80rc67",
+  "version": "0.9.80rc238",
   "repository": "github:ArchiveBox/ArchiveBox",
   "license": "MIT",
   "dependencies": {
     "@postlight/parser": "^2.2.3",
     "readability-extractor": "github:ArchiveBox/readability-extractor",
     "single-file-cli": "^2.19.0",
-    "puppeteer": "^25.16.0",
-    "@puppeteer/browsers": "^3.2.6"
+    "puppeteer": "^26.2.0",
+    "@puppeteer/browsers": "^3.3.3"
   }
 }

@@ -4,8 +4,9 @@
         position: absolute;
         z-index: 1000;
         top: 0px;
-        left: -6px;
+        left: 0;
         width: 2%;
+        max-width: 100%;
         opacity: 1;
         height: 2px;
         background: #1a1a1a;
@@ -34,7 +35,7 @@
         clearInterval(progressInterval);
         const progress = document.getElementById('progress');
         if (!progress) return;
-        progress.style.width = '101%';
+        progress.style.width = '100%';
         window.setTimeout(() => progress.remove(), 600);
     };
     window.loadStart();

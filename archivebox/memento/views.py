@@ -6,9 +6,10 @@ TimeGate (URI-G) and TimeMap (URI-T), without capture hooks or new archive steps
 """
 
 from datetime import UTC, datetime
+from os.path import commonprefix
 from urllib.parse import quote
 
-from django.db.models import Prefetch
+from django.db.models import Prefetch, Q
 from django.http import Http404, HttpResponse
 from django.shortcuts import redirect
 from django.utils.cache import patch_vary_headers
@@ -58,17 +59,26 @@ def _enclosures(request, snapshot):
     if results is None:
         results = snapshot.__dict__.get("_prefetched_objects_cache", {}).get("archiveresult_set")
     if results is None:
-        results = snapshot.archiveresult_set.filter(status="succeeded").only("snapshot_id", "plugin", "status", "output_files")
+        # Every card and primary file sends these links. Reject manifests
+        # without even the shared .wa prefix before Django decodes their JSON.
+        # Keep escaped ASCII keys as candidates and verify exact paths below.
+        results = snapshot.archiveresult_set.filter(
+            Q(output_files__icontains=commonprefix(tuple(ARCHIVE_TYPES))) | Q(output_files__icontains=r"\u00"),
+            status="succeeded",
+        ).only("snapshot_id", "plugin", "status", "output_files")
     for result in results:
         if result.status == result.StatusChoices.SUCCEEDED:
             # A raw favicon/image response also adds Memento links. Do not
             # validate and resolve every captured asset to find a few bundles.
             raw_files = result.output_files
             if isinstance(raw_files, dict):
-                candidates = {key: value for key, value in raw_files.items() if _archive_type(str(key))}
-                if not candidates:
-                    continue
-                files = result._normalize_output_files(candidates)
+                # Only paths and root_relative affect enclosure links. Keep
+                # OutputManifest's lexical order without MIME detection and
+                # model validation for every card on the same snapshot.
+                files = {
+                    key: raw_files[key] if isinstance(raw_files[key], dict) else {}
+                    for key in sorted(key for key in raw_files if _archive_type(key))
+                }
             else:
                 files = result.output_file_map()
             for key in files:

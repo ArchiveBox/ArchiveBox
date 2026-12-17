@@ -1,0 +1,6 @@
+{% load i18n %}
+<select id="{{ select_id }}" aria-label="{% translate 'Snapshot view' %}" title="{% translate 'Snapshot view' %}" onchange="selectSnapshotView(this)">
+  {% for name, manifest in cl.snapshot_views.items %}
+    <option value="{{ name }}"{% if manifest.plugin %} data-query="{{ manifest.query }}"{% endif %}{% if cl.snapshot_view == name %} selected{% endif %}>{{ manifest.title }}</option>
+  {% endfor %}
+</select>

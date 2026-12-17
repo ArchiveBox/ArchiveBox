@@ -575,7 +575,7 @@ class ProcessAdmin(BaseModelAdmin):
             )
         )
 
-        # List rows never render log bodies. Keep search predicates intact,
+        # List rows never render environments or log bodies. Keep search predicates intact,
         # and leave detail/action querysets fully loaded for their consumers.
         if (
             request.method == "GET"
@@ -586,6 +586,7 @@ class ProcessAdmin(BaseModelAdmin):
             # indexes and sort millions of rows just to display the newest 100.
             # Fetch their labels after pagination so the time index can drive it.
             return queryset.defer(
+                "env",
                 "stdout",
                 "stderr",
                 "archiveresult__snapshot__crawl__urls",

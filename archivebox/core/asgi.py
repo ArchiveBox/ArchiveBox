@@ -7,15 +7,24 @@ For more information on this file, see
 https://docs.djangoproject.com/en/stable/howto/deployment/asgi/
 """
 
+import os
+from copy import deepcopy
 from io import BytesIO
 
-from django.core.handlers.asgi import ASGIHandler, ASGIRequest
+from asgiref.sync import sync_to_async
+from django.core import signals
+from django.core.exceptions import RequestAborted
+from django.core.handlers.asgi import ASGIHandler, ASGIRequest, get_script_prefix
+from django.core.handlers.base import BaseHandler
 from django.core.handlers.exception import convert_exception_to_response
 from django.middleware.security import SecurityMiddleware
+from django.urls import set_script_prefix
 from django.conf import settings
 
 from archivebox.config.django import setup_django
+from archivebox.core.card_cache import CardCache, capture_card
 from archivebox.core.health import HealthCheckView, is_liveness_request
+from archivebox.core.installed_replay_assets import REQUEST_CONFIG_MACHINE
 from archivebox.core.replay_admission import DEFER_BUFFERED_RESPONSE, MAX_DEFERRED_RESPONSE_BYTES, ReplayAdmission
 from archivebox.core.replay_timing import ReplayPhaseObserver
 from archivebox.workers.request_activity import RequestActivityObserver, bind_request_activity
@@ -25,6 +34,58 @@ setup_django(check_db=True)
 
 
 class ArchiveBoxASGIHandler(ASGIHandler):
+    async def send_response(self, response, send):
+        # Include health and replay responses so operators can identify the
+        # serving node in the browser even when requests use one public host.
+        node = os.environ.get("ARCHIVEBOX_MACHINE_ID", "").strip()
+        if node and node.isascii() and node.isprintable():
+            response["X-ArchiveBox-Node"] = node
+        await super().send_response(response, send)
+
+    async def __call__(self, scope, receive, send):
+        if "archivebox.card_response" not in scope:
+            return await super().__call__(scope, receive, send)
+
+        # Card GETs use synchronous middleware and views. Run signals,
+        # database work and cleanup on the same reused thread. Starting a
+        # new thread per iframe dominates the cost of small cards.
+        try:
+            body = await self.read_body(receive)
+        except RequestAborted:
+            return
+        response = await self._render_card(scope, body)
+        try:
+            await self.send_response(response, send)
+        finally:
+            if response.streaming:
+                await sync_to_async(response.close)()
+
+    @sync_to_async
+    def _render_card(self, scope, body):
+        with body:
+            set_script_prefix(get_script_prefix(scope))
+            signals.request_started.send(sender=type(self), scope=scope)
+            request, response = self.create_request(scope, body)
+            try:
+                if request is not None:
+                    batch = scope["archivebox.card_batch"]
+                    if "machine" in batch:
+                        request._archivebox_config_machine = deepcopy(batch["machine"])
+                    response = card_handler.get_response(request)
+                    capture_card(request, response)
+                    if scope["archivebox.card_response"] and "machine" not in batch:
+                        batch["machine"] = request._archivebox_config_machine
+                return response
+            finally:
+                if response is not None:
+                    response._handler_class = type(self)
+                    # A buffered response owns its bytes after close. Finish
+                    # cleanup even if the caller disconnects during the render.
+                    if not response.streaming:
+                        response.close()
+                else:
+                    signals.request_finished.send(sender=type(self))
+
     async def handle(self, scope, receive, send):
         close = None
 
@@ -74,12 +135,16 @@ class ArchiveBoxASGIHandler(ASGIHandler):
             scope = {**scope, "headers": [*scope.get("headers", []), (b"content-length", str(length).encode("ascii"))]}
         request, error = super().create_request(scope, body_file)
         if request is not None:
+            if REQUEST_CONFIG_MACHINE in scope:
+                request._archivebox_config_machine = scope[REQUEST_CONFIG_MACHINE]
             bind_request_activity(request)
         return request, error
 
 
+card_handler = BaseHandler()
+card_handler.load_middleware()
 django_handler = ArchiveBoxASGIHandler()
-django_application = ReplayPhaseObserver(django_handler)
+django_application = ReplayPhaseObserver(CardCache(django_handler))
 liveness_response = convert_exception_to_response(SecurityMiddleware(HealthCheckView.as_view()))
 
 

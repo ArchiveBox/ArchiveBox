@@ -1,5 +1,6 @@
 """Real progress polling workload and operational badge integration checks."""
 
+import gc
 import json
 import statistics
 import time
@@ -230,6 +231,9 @@ def test_large_crawl_cached_progress_workload(client, admin_user, crawl):
         time.sleep(0.02)
 
     await_metrics(admin_user)
+    # Collect cycles left by setup and earlier tests before starting the clock.
+    # Otherwise one poll can pay for a full collection of the worker's heap.
+    gc.collect()
     elapsed = {False: [], True: []}
     cpu = {False: [], True: []}
     query_count = 0

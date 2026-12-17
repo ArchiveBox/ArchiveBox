@@ -303,6 +303,10 @@ class ModelWithDeleteAfter(models.Model):
         return cls.objects.none()
 
     @classmethod
+    def expired_candidates(cls):
+        return cls.objects.filter(delete_at__isnull=False, delete_at__lte=timezone.now())
+
+    @classmethod
     def delete_expired(cls, *, batch_size: int = 100, backfill_missing: bool = True, backfill_cursors: dict | None = None) -> int:
         if backfill_missing:
             # Bound the scanned rows BEFORE evaluating JSON policy/parent
@@ -330,9 +334,7 @@ class ModelWithDeleteAfter(models.Model):
         # the status filter before SQLite has narrowed by delete_at can make the
         # runner scan the hot status index before it claims new work.
         due_pks = list(
-            cls.objects.filter(delete_at__isnull=False, delete_at__lte=timezone.now())
-            .order_by("delete_at", "pk")
-            .values_list("pk", flat=True)[:batch_size],
+            cls.expired_candidates().order_by("delete_at", "pk").values_list("pk", flat=True)[:batch_size],
         )
         if not due_pks:
             return 0

@@ -1172,11 +1172,15 @@ class TestPublicIndex:
 
                     admin = get_user_model().objects.get(username="apitestadmin")
                     if revocation == "user_deleted":
+                        from django.db import router
+
                         from archivebox.crawls.models import Crawl
+                        from archivebox.misc.db import sqlite_immediate_transaction_mode
 
                         owner = get_user_model().objects.create_user(username="retained-snapshot-owner")
                         Crawl.objects.filter(created_by=admin).update(created_by=owner)
-                        admin.delete()
+                        with sqlite_immediate_transaction_mode(router.db_for_write(type(admin), instance=admin)):
+                            admin.delete()
                     elif revocation == "user_inactive":
                         admin.is_active = False
                         admin.save(update_fields=["is_active"])

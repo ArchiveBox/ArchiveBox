@@ -16,19 +16,18 @@ from uuid import UUID, uuid4
 from django.core.cache import caches
 from django.core.exceptions import ValidationError
 from django.db import close_old_connections, connections
-from django.db.models import CharField, Q
+from django.db.models import Case, CharField, Q, Value, When
 from django.db.models.functions import Cast
 from django.http import HttpResponse, HttpResponseBadRequest, HttpResponseForbidden, QueryDict, StreamingHttpResponse
 
 from archivebox.search.progress import SearchProgress
 from archivebox.search.config import get_search_mode, get_search_mode_base
 from archivebox.misc.util import equivalent_urls
-from archivebox.search.language import url_prefix_upper_bound
-from archivebox.search.query import crawl_config_values_search_wave, iter_query_search_ids, url_search_q
+from archivebox.search.language import sql_predicate_cost, url_prefix_upper_bound
+from archivebox.search.query import MAX_SEARCH_RANK_IDS, crawl_config_values_search_wave, iter_query_search_ids, url_search_q
 
 
 SEARCH_RESULT_CACHE_TTL = 60
-URL_PREFIX_SEARCH_LIMIT = 500
 
 
 def search_state(request, key):
@@ -82,6 +81,8 @@ def sql_page_key(request, url, token):
 
 
 def streamed_page_ids(request):
+    if preview := getattr(request, "_archivebox_search_preview", None):
+        return [preview]
     token = request.headers.get("X-ArchiveBox-Search-Page")
     if token and len(token) == 32:
         state = search_state(request, sql_page_key(request, request.get_full_path(), token))
@@ -91,10 +92,13 @@ def streamed_page_ids(request):
 
 
 def get_admin_search_cache_key(request, url: str | None = None) -> str:
-    """Key membership by user, route and filters, not page or display ordering."""
+    """Keep the same authorized membership across Library layouts and sorts."""
+    from django.urls import reverse
+    from archivebox.core.exports import SIDEBAR_LABEL_PARAMS
+
     target = urlsplit(url or request.get_full_path())
     params = QueryDict(target.query, mutable=True)
-    for key in ("o", "p", "sidebar"):
+    for key in ("o", "p", "sidebar", "sidebar_sort", *SIDEBAR_LABEL_PARAMS):
         params.pop(key, None)
     # Preserve each key's value order: repeated values may be meaningful to
     # filters. Sorting keys only makes equivalent URL parameter order stable.
@@ -103,7 +107,7 @@ def get_admin_search_cache_key(request, url: str | None = None) -> str:
     payload = json.dumps(
         {
             "user": str(request.user.pk or "anon"),
-            "path": target.path,
+            "path": reverse("admin:core_snapshot_changelist") if target.path == reverse("admin:grid") else target.path,
             "params": sorted((key, params.getlist(key)) for key in params),
             "mode": get_search_mode(params.get("search_mode") or "query", config=request.archivebox_config),
         },
@@ -202,103 +206,113 @@ def iter_url_search_prefixes(query: str):
     yield from prefixes
 
 
-def iter_url_prefix_search_ids(prefix: str, queryset):
-    """Yield IDs for one URL prefix using the URL index, then apply caller filters."""
-    if not prefix:
-        return
-
-    model = queryset.model
-    db_alias = queryset.db
-    connection = connections[db_alias]
-    table = connection.ops.quote_name(model._meta.db_table)
-    pk_column = connection.ops.quote_name(model._meta.pk.column)
-    url_column = connection.ops.quote_name(model._meta.get_field("url").column)
-    raw_ids = []
-
-    if connection.vendor == "sqlite":
-        # Bytewise range comparison uses the plain url btree index directly.
-        where_clause = f"{url_column} >= %s AND {url_column} < %s"
-        where_params = [prefix, url_prefix_upper_bound(prefix)]
-    else:
-        # Range comparisons are collation-dependent on postgres (linguistic
-        # collations don't compare bytewise), so use LIKE with escaped
-        # wildcards instead — correct under any collation and able to use the
-        # url pattern-ops index.
-        from archivebox.search.query import escape_like_query
-
-        where_clause = f"{url_column} LIKE %s ESCAPE '\\'"
-        where_params = [f"{escape_like_query(prefix)}%"]
-
-    with connection.cursor() as cursor:
-        cursor.execute(
-            f"""
-            SELECT {pk_column}
-            FROM {table}
-            WHERE {where_clause}
-            ORDER BY {url_column}
-            LIMIT %s
-            """,
-            [*where_params, URL_PREFIX_SEARCH_LIMIT],
-        )
-        raw_ids = [str(row[0]).replace("-", "") for row in cursor.fetchall()]
-
-    if not raw_ids:
-        return
-
-    valid_ids = {pk.hex for pk in queryset.filter(pk__in=raw_ids).order_by().values_list("pk", flat=True)}
-    for snapshot_id in raw_ids:
-        if snapshot_id in valid_ids:
-            yield snapshot_id
+def url_prefix_predicate(prefix, db):
+    # A bytewise range uses SQLite's URL index. PostgreSQL collations need
+    # a prefix LIKE so comparison semantics agree with its pattern index.
+    if connections[db].vendor == "sqlite":
+        return Q(url__gte=prefix, url__lt=url_prefix_upper_bound(prefix))
+    return Q(url__startswith=prefix)
 
 
-def iter_meta_search_ids(query, queryset):
-    """Yield metadata search matches from a filtered Snapshot queryset."""
+def iter_ranked_ids(waves, ordering, *, limit=None, stop_event=None, parallel=False):
+    # ORDER BY CASE must evaluate every rank before returning even one ID.
+    # Each wave can overlap every preceding row, so each needs at most the
+    # same page and lookahead. No collection-sized ID list crosses into Python.
+    waves = tuple(waves)
+
+    def rows(wave):
+        scope, predicate = wave
+        return scope.filter(predicate).order_by(*ordering).values_list("pk", flat=True)[:limit]
+
+    def matches():
+        from archivebox.search.interpreter import prefetch_sql
+
+        # A new connection has a cold SQLite page cache. Overlap independent
+        # scalar and JSON scans only after the indexed seeks fall short. A
+        # separate reader cannot see the caller's uncommitted rows.
+        scope, _ = waves[-1]
+        if not parallel or not limit or len(waves) < 2 or connections[scope.db].in_atomic_block:
+            for wave in waves:
+                yield from rows(wave).iterator(chunk_size=1)
+            return
+        for wave in waves[:-2]:
+            yield from rows(wave).iterator(chunk_size=1)
+        ready = threading.Event()
+        with prefetch_sql(rows(waves[-1]), stop_event, ready) as read:
+            yield from rows(waves[-2]).iterator(chunk_size=1)
+            while True:
+                ready.clear()
+                batch = read()
+                if batch is None:
+                    return
+                if batch:
+                    yield from batch
+                else:
+                    ready.wait()
+
     seen = set()
+    for pk in matches():
+        if pk not in seen:
+            seen.add(pk)
+            yield pk
+            if len(seen) == limit:
+                return
 
-    def unseen_ids(ids):
-        # The URL index yields strings while ORM waves yield UUIDs. Both can
-        # find the same snapshot and the first matching wave determines rank.
-        for pk in ids:
-            snapshot_id = normalize_search_result_id(pk)
-            if snapshot_id and snapshot_id not in seen:
-                seen.add(snapshot_id)
-                yield pk
 
+def iter_meta_search_ids(query, queryset, *, limit=None, stop_event=None):
+    """Yield the same URL, scalar and JSON ranks as the settled Meta page."""
+    waves = ((queryset, wave) for wave in metadata_waves(query, queryset, prefixes=True))
+    yield from iter_ranked_ids(waves, ("url", "pk"), limit=limit, stop_event=stop_event, parallel=True)
+
+
+def metadata_waves(query, queryset, *, prefixes=False):
+    from archivebox.core.models import SnapshotTag, Tag
+
+    if prefixes:
+        for spelling in equivalent_urls(query):
+            for prefix in iter_url_search_prefixes(spelling):
+                predicate = url_prefix_predicate(prefix, queryset.db)
+                # Adding/removing www can yield a URL that does not contain
+                # the submitted string. Such a hint needs the full predicate
+                # to prove membership before it can be displayed.
+                if spelling not in prefix and (not spelling.isascii() or spelling.lower() not in prefix):
+                    predicate &= Q(*metadata_waves(query, queryset), _connector=Q.OR)
+                yield predicate
     try:
         snapshot_id = UUID(query)
     except ValueError:
-        snapshot_id = None
-    if snapshot_id:
-        yield from unseen_ids(queryset.filter(pk=snapshot_id).values_list("pk", flat=True))
+        pass
+    else:
+        yield Q(pk=snapshot_id)
 
-    # A URL query may be spelled as IRI (/über) or URI (/%C3%BCber), and the
-    # snapshot stored in the other spelling; prefix-scan each of them.
-    for url_query in equivalent_urls(query):
-        for prefix in iter_url_search_prefixes(url_query):
-            yield from unseen_ids(iter_url_prefix_search_ids(prefix, queryset))
-
-    def waves():
-        yield Q(timestamp__startswith=query) | Q(title__istartswith=query)
-        yield url_search_q(query)
-        yield Q(title__icontains=query)
-        if connections[queryset.db].vendor == "sqlite":
-            from archivebox.core.models import Tag
-
-            # Test each name once, then join matching assignments by tag ID.
-            # Older SQLite tables need a text RHS to use that index.
-            tags = Tag.objects.using(queryset.db).filter(name__icontains=query).order_by()
-            yield Q(tags__id__in=tags.values_list(Cast("pk", output_field=CharField()), flat=True))
-        else:
-            yield Q(tags__name__icontains=query)
-        yield Q(notes__icontains=query)
-        yield Q(crawl__notes__icontains=query) | Q(crawl__label__icontains=query) | Q(crawl__created_by__username=query)
-
-    for wave in waves():
-        yield from unseen_ids(queryset.filter(wave).values_list("pk", flat=True).distinct().iterator(chunk_size=500))
-
+    yield Q(timestamp__startswith=query) | Q(title__istartswith=query)
+    yield url_search_q(query)
+    yield Q(title__icontains=query)
+    # A membership subquery keeps a snapshot with several matching tags
+    # in exactly one position without joining or grouping the outer sort.
+    tags = Tag.objects.using(queryset.db).filter(name__icontains=query).order_by()
+    tag_ids = (
+        tags.values_list(Cast("pk", output_field=CharField()), flat=True)
+        if connections[queryset.db].vendor == "sqlite"
+        else tags.values("pk")
+    )
+    links = SnapshotTag.objects.using(queryset.db).filter(tag_id__in=tag_ids).order_by()
+    yield Q(pk__in=links.values("snapshot_id"))
+    yield Q(notes__icontains=query)
+    yield Q(crawl__notes__icontains=query) | Q(crawl__label__icontains=query) | Q(crawl__created_by__username=query)
     config_wave = crawl_config_values_search_wave(query, crawl_ids=queryset.order_by().values("crawl_id"))
     if config_wave is not None:
-        yield from unseen_ids(queryset.filter(config_wave).values_list("pk", flat=True).distinct().iterator(chunk_size=500))
+        yield config_wave
+
+
+def metadata_queryset(queryset, query, *, ranked):
+    """Keep metadata scope and priority in SQL, including legacy Meta searches."""
+    matches = queryset.filter(Q(*metadata_waves(query, queryset), _connector=Q.OR))
+    if not ranked:
+        return matches
+    priorities = list(metadata_waves(query, queryset, prefixes=True))[:-1]
+    rank = Case(*(When(wave, then=Value(i)) for i, wave in enumerate(priorities)), default=Value(len(priorities)))
+    return matches.alias(search_rank=rank).order_by("search_rank", "url", "pk")
 
 
 def normalize_search_result_id(snapshot_id) -> str | None:
@@ -342,7 +356,7 @@ def iter_filtered_search_result_ids(iterator, queryset, *, flush_max_delay=0.05)
             continue
         batch.append(snapshot_id)
         queued.add(snapshot_id)
-        if not seen or time.monotonic() - last_flush_at >= flush_max_delay:
+        if not seen or len(batch) >= MAX_SEARCH_RANK_IDS or time.monotonic() - last_flush_at >= flush_max_delay:
             yield from flush_batch()
     if batch:
         yield from flush_batch()
@@ -409,6 +423,7 @@ def snapshot_search_stream_response(
     progress = SearchProgress() if report_work == "2" else None
     search = None
     page_query = None
+    ranked_query = None
     page_token = None
     if search_mode == "query":
         from archivebox.search.interpreter import SnapshotSearch
@@ -428,7 +443,15 @@ def snapshot_search_stream_response(
         page_query = search.sql_queryset(
             ranked=not base_queryset.query.order_by if not ordered_page else "o" not in QueryDict(urlsplit(list_request[1]).query),
         )
-    elif search_mode == "url" and ordered_page:
+        if page_query is None:
+            ranked_query = search.sql_queryset(ranked=True, settled=True)
+    elif search_mode == "meta":
+        ranked_query = metadata_queryset(
+            base_queryset,
+            query,
+            ranked=not list_request or "o" not in QueryDict(urlsplit(list_request[1]).query),
+        )
+    elif search_mode == "url":
         page_query = base_queryset.filter(url_search_q(query.strip()))
 
     if page_query is not None:
@@ -437,7 +460,7 @@ def snapshot_search_stream_response(
         request, list_url = list_request
         page_token = uuid4().hex
         cache_key = sql_page_key(request, list_url, page_token)
-    elif search is not None or ordered_page:
+    elif ranked_query is None and (search is not None or ordered_page):
         # Membership is shared across column sorts. The changelist orders the
         # entire confirmed queryset, including hits found after the first page.
         base_queryset = base_queryset.order_by()
@@ -451,7 +474,7 @@ def snapshot_search_stream_response(
     requested_sort = bool(list_request and "o" in QueryDict(urlsplit(list_request[1]).query))
     page_size = config.SNAPSHOTS_PER_PAGE
 
-    def render_fragment(phase, cursor):
+    def render_fragment(phase, cursor, sql_page=None, indexed_match=None):
         # Use the normal list renderer for these same authorized results.
         # A second HTTP request would compete with this stream's own slot.
         from django.urls import resolve, reverse
@@ -462,6 +485,11 @@ def snapshot_search_stream_response(
         if target.path not in allowed:
             return None
         fragment = copy(request)
+        fragment._archivebox_search_preview = indexed_match
+        if sql_page is not None:
+            # Only this in-process render shares the producer's page and count.
+            # Subsequent navigation (including other sorts) reruns live SQL.
+            fragment._archivebox_sql_page = sql_page
         fragment.path = fragment.path_info = target.path
         fragment.GET = QueryDict(target.query)
         fragment.META = {
@@ -501,6 +529,7 @@ def snapshot_search_stream_response(
     async def snapshot_ids():
         seen = set()
         ids = []
+        total = None
         last_sent = 0
         last_sent_at = time.monotonic()
         stream_max_delay = 0.05
@@ -515,7 +544,10 @@ def snapshot_search_stream_response(
         def cache_results(done):
             nonlocal last_cached_at, cached_generation
             partial = bool(search and search.partial)
-            cache.set(state_key, {"ids": ids, "done": done, "partial": partial}, SEARCH_RESULT_CACHE_TTL)
+            state = {"ids": ids, "done": done, "partial": partial}
+            if total is not None:
+                state["count"] = total
+            cache.set(state_key, state, SEARCH_RESULT_CACHE_TTL)
             cached_generation = len(ids), done, partial
             last_cached_at = time.monotonic()
 
@@ -564,9 +596,23 @@ def snapshot_search_stream_response(
                     db.ensure_connection()
                     raw_sqlite = db.connection
                     raw_sqlite.set_progress_handler(stop_event.is_set, 10_000)
+                if ranked_query is not None and stream_fragments and not ordered_page:
+                    # A bookmarked later page is rendered directly from its
+                    # SQL slice. Don't fetch page one as a provisional result.
+                    emit(ranked_query.order_by().values("pk").count())
+                    return
                 if page_query is not None:
                     from archivebox.misc.paginators import iter_snapshot_page
 
+                    if stream_fragments and search and search.indexed_evidence:
+                        # The index can prove a match before we know its final
+                        # position. Keep that preview out of the ordered page,
+                        # its cache, and the pagination cursor's result count.
+                        search.stop_event = stop_event
+                        quick, _ = search.indexed_bounds
+                        if isinstance(quick, Q) and quick != search.complete_sql_predicate:
+                            if match := next(search.indexed_witnesses(quick), None):
+                                emit(match)
                     iterator = iter_snapshot_page(
                         page_query.values_list("pk", flat=True),
                         base_queryset=base_queryset.model.objects.using(base_queryset.db).values_list("pk", flat=True),
@@ -574,6 +620,22 @@ def snapshot_search_stream_response(
                         size=config.SNAPSHOTS_PER_PAGE + 1,
                         chunk_size=1,
                     )
+                elif ranked_query is not None:
+                    if requested_sort:
+                        # An explicit column order can promote a late match.
+                        # Only the ordered query can certify its first row.
+                        iterator = ranked_query.values_list("pk", flat=True)[: page_size + 1].iterator(chunk_size=1)
+                    elif search is None:
+                        iterator = iter_meta_search_ids(query, base_queryset, limit=page_size + 1, stop_event=stop_event)
+                    else:
+                        waves = (*search.sql_priorities, (base_queryset, search.complete_sql_predicate))
+                        iterator = iter_ranked_ids(
+                            waves,
+                            search.sql_ordering,
+                            limit=page_size + 1,
+                            stop_event=stop_event,
+                            parallel=bool(sql_predicate_cost(search.complete_sql_predicate)[0]),
+                        )
                 elif search is not None:
                     search.stop_event = stop_event
                     iterator = search.stream()
@@ -586,7 +648,7 @@ def snapshot_search_stream_response(
                         stop_event=stop_event,
                         progress=progress,
                     )
-                if progress and (page_query is not None or search_mode in {"url", "meta"}):
+                if progress and (page_query is not None or ranked_query is not None):
                     iterator = progress.reading(iterator, "sql")
                 for snapshot_id in iterator:
                     if stop_event.is_set():
@@ -595,7 +657,13 @@ def snapshot_search_stream_response(
                     if not snapshot_id or snapshot_id in seen:
                         continue
                     seen.add(snapshot_id)
+                    if progress and progress.first_result_trace is not None and len(seen) == 1:
+                        progress.mark_first_result("scoped_id_queued")
                     emit(snapshot_id)
+                    if ranked_query is not None and len(seen) == page_size + 1:
+                        # Only the scalar total can change after this page.
+                        emit(ranked_query.order_by().values("pk").count())
+                        break
             except BaseException as err:
                 emit(err)
             finally:
@@ -621,6 +689,7 @@ def snapshot_search_stream_response(
             last_work, work_sent_at = None, 0
             while True:
                 done = False
+                indexed_match = None
                 # Publish the first row on its own before batching the rest,
                 # even when a fast producer already filled the queue.
                 for item in await asyncio.to_thread(next_batch, 1 if not last_sent else queue.maxsize):
@@ -628,7 +697,13 @@ def snapshot_search_stream_response(
                         raise item
                     if item is None:
                         done = True
+                    elif isinstance(item, UUID):
+                        indexed_match = item
+                    elif isinstance(item, int):
+                        total = item
                     else:
+                        if progress and progress.first_result_trace is not None and not ids:
+                            progress.mark_first_result("scoped_id_dequeued")
                         ids.append(item)
                 now = time.monotonic()
                 if now - last_cached_at >= SEARCH_RESULT_CACHE_TTL / 2:
@@ -636,7 +711,7 @@ def snapshot_search_stream_response(
                 fragment_due = False
                 if stream_fragments:
                     added = len(ids) - fragment_count
-                    needs_preview = not fragment_count and bool(ids) and not done
+                    needs_preview = not fragment_at and bool(ids or indexed_match) and not done
                     page_ready = bool(ids) and fragment_count < page_size + 1 <= len(ids)
                     revised_sort_page = not requested_sort or fragment_count < page_size or added >= page_size
                     needs_rows = not page_filled and bool(added) and revised_sort_page and (page_ready or now - fragment_at >= 0.3)
@@ -647,10 +722,13 @@ def snapshot_search_stream_response(
                         await asyncio.to_thread(cache_results, done)
                     first_count = not last_sent and bool(ids)
                     count_line = None
-                    if len(ids) != last_sent:
-                        last_sent, last_sent_at = len(ids), now
+                    count = total if total is not None else len(ids)
+                    if count != last_sent:
+                        last_sent, last_sent_at = count, now
                         count_line = f"{last_sent}{stream_padding}\n"
                     if stream_fragments and count_line is not None:
+                        if progress and progress.first_result_trace is not None and first_count:
+                            progress.mark_first_result("first_count")
                         yield count_line
                     if fragment_due:
                         if done:
@@ -658,15 +736,28 @@ def snapshot_search_stream_response(
                             # needs to render and reach the browser.
                             yield 'work {"phase":"rendering"}\n'
                         preview = needs_preview
-                        if fragment := await asyncio.to_thread(render_fragment, "preview" if preview else "rows", cursor):
+                        sql_page = (ids, count) if done and ordered_page and ranked_query is not None else None
+                        if fragment := await asyncio.to_thread(
+                            render_fragment,
+                            "preview" if preview else "rows",
+                            cursor,
+                            sql_page,
+                            indexed_match,
+                        ):
                             cursor = fragment["headers"].get("X-ArchiveBox-Search-Rows", "start")
                             page_filled = "X-ArchiveBox-Search-Page-Filled" in fragment["headers"]
+                            if progress and progress.first_result_trace is not None and not fragment_at:
+                                progress.mark_first_result("first_html")
                             fragment_count, fragment_at = len(ids), time.monotonic()
                             kind = "first" if preview else "rows"
                             yield (
                                 kind
                                 + " "
-                                + json.dumps({"count": len(ids), "done": done, **fragment}, ensure_ascii=False, separators=(",", ":"))
+                                + json.dumps(
+                                    {"count": 1 if indexed_match else count, "done": done, **fragment},
+                                    ensure_ascii=False,
+                                    separators=(",", ":"),
+                                )
                                 + "\n"
                             )
                         else:
@@ -700,6 +791,8 @@ def snapshot_search_stream_response(
                     yield "\n"
         finally:
             stop_event.set()
+            if progress:
+                progress.print_first_result_trace()
 
     response = StreamingHttpResponse(snapshot_ids(), content_type="text/plain")
     response._archivebox_defer_stream_end = True

@@ -223,13 +223,15 @@
   }
 
   let finishInitialRows;
-  function startSnapshotRows(template) {
-    const form = template.closest('form');
-    const last = template.previousElementSibling;
+  function startSnapshotRows(boundary) {
+    const form = boundary.closest('form');
+    const last = boundary.previousElementSibling;
     // With filters open their sidebar below the table also participates in layout.
     if (!form || !last || !document.body.classList.contains('filters-collapsed')) return;
-    const probes = [...template.content.children];
-    template.before(template.content);
+    // Tables provide a template of width probes. Fixed-width grid cards
+    // can bind their counters immediately without probing the later cards.
+    const probes = boundary.content ? [...boundary.content.children] : [];
+    if (probes.length) boundary.before(boundary.content);
     try {
       initializeTags(form);
     } finally {
@@ -247,10 +249,12 @@
     ready.className = 'snapshot-library-ready';
     ready.hidden = true;
     form.closest('.snapshot-library').append(ready);
+    // The rest of the table can arrive after the new document is visible.
+    document.querySelector('link[rel="expect"][href="#snapshot-library-ready"]')?.remove();
     finishInitialRows = () => {
       const added = [];
       for (let row = last.nextElementSibling; row; row = row.nextElementSibling) {
-        if (row.matches('tr[data-snapshot-id]')) added.push(row);
+        if (row.matches('[data-snapshot-id]')) added.push(row);
       }
       // Finish the complete native table before the parser reveals its footer.
       initializeTags(form, added, true);
@@ -271,7 +275,28 @@
       sidebar.querySelector('.library-entry [aria-current=page]')?.textContent.trim() ||
       sidebar.querySelector('.library-root-link').textContent;
     const modeDestinationKey = 'archivebox.sidebar-mode-destination';
-    const state = {viewport, desktopHidden: false, mobileCollapsed: true, apply};
+    // Restore the tree before revealing its links. Waiting for DOMContentLoaded
+    // briefly exposes every collapsed child, moving the next click to another row.
+    const folderPath = (sidebar.dataset.folderPath || '').split(',').filter(Boolean);
+    const folderMode = mode === 'folders';
+    const search = sidebar.querySelector('.folder-search');
+    const rows = [];
+    const rowsById = new Map();
+    const folderExpansionKey = folderMode ? 'archivebox.folder-expansion' : `archivebox.library-expansion.${sidebar.dataset.mode}`;
+    const folderExpansion = new Map();
+    const searchCollapsed = new Set();
+    try {
+      const saved = JSON.parse(localStorage.getItem(folderExpansionKey) || '{}');
+      (saved.expanded || []).forEach(id => folderExpansion.set(id, true));
+      (saved.collapsed || []).forEach(id => folderExpansion.set(id, false));
+    } catch (_) {}
+    const revealedFolders = new Set(folderPath.filter(id => folderExpansion.get(id) !== false));
+
+    const state = {
+      viewport, desktopHidden: false, mobileCollapsed: true, apply,
+      rows, rowsById, folderExpansion, revealedFolders, searchCollapsed,
+      saveFolderExpansion, isFolderExpanded, renderTree, initializeTreeRows,
+    };
     try {state.desktopHidden = localStorage.getItem('archivebox.sidebar-hidden') === 'true';} catch (_) {}
     try {
       const destination = sessionStorage.getItem(modeDestinationKey);
@@ -311,12 +336,99 @@
       reopen.setAttribute('aria-label', `Show ${mode}`);
       reopen.hidden = narrow || !state.desktopHidden;
     }
+    function saveFolderExpansion() {
+      const expanded = [], collapsed = [];
+      for (const [id, open] of folderExpansion) (open ? expanded : collapsed).push(id);
+      try {localStorage.setItem(folderExpansionKey, JSON.stringify({expanded, collapsed}));} catch (_) {}
+    }
+    function isFolderExpanded(id) {
+      return folderMode && search.value.trim() ? !searchCollapsed.has(id) : revealedFolders.has(id) || folderExpansion.get(id) === true;
+    }
+
+    function initializeTreeRows() {
+      rows.length = 0;
+      rowsById.clear();
+      for (const row of sidebar.querySelectorAll('.folder-row')) {
+        rows.push(row);
+        rowsById.set(row.dataset.folderId, row);
+        // Consume the initial expansion once. Appending another page must
+        // preserve branches that the user has since collapsed.
+        if (row.hasAttribute('data-expanded')) {
+          revealedFolders.add(row.dataset.folderId);
+          row.removeAttribute('data-expanded');
+        }
+      }
+    }
+    // One handler also covers branches added later by search and pagination.
+    sidebar.addEventListener('click', event => {
+      const row = event.target.closest('.folder-toggle, .library-branch-label')?.closest('.folder-row');
+      if (!row || !row.querySelector('.folder-toggle')) return;
+      const id = row.dataset.folderId;
+      const open = !isFolderExpanded(id);
+      if (folderMode && search.value.trim()) {
+        if (open) searchCollapsed.delete(id);
+        else searchCollapsed.add(id);
+      } else {
+        revealedFolders.delete(id);
+        folderExpansion.set(id, open);
+        saveFolderExpansion();
+        if (open && !row.dataset.childrenLoaded) state.loadChildren?.(row);
+      }
+      renderTree();
+    });
+
+    function renderTree() {
+      if (!sidebar.hasAttribute('data-tree-navigation')) return;
+      const loadedParents = folderMode && search.value.trim() ? new Set(rows.map(row => row.dataset.parentId)) : null;
+      rows.forEach(row => {
+        let parent = row.dataset.parentId;
+        let hidden = false;
+        while (parent) {
+          if (!isFolderExpanded(parent)) hidden = true;
+          parent = rowsById.get(parent)?.dataset.parentId;
+        }
+        if (row.hidden !== hidden) row.hidden = hidden;
+        const toggle = row.querySelector('.folder-toggle');
+        if (toggle) {
+          const expanded = isFolderExpanded(row.dataset.folderId) && (!loadedParents || loadedParents.has(row.dataset.folderId));
+          const label = `${expanded ? 'Collapse' : 'Expand'} ${row.dataset.folderName}`;
+          if (toggle.getAttribute('aria-expanded') !== String(expanded)) {
+            toggle.setAttribute('aria-expanded', String(expanded));
+            row.querySelector('.library-branch-label')?.setAttribute('aria-expanded', String(expanded));
+            toggle.setAttribute('aria-label', label);
+            toggle.title = label;
+          }
+          if (expanded && !hidden && !loadedParents && !row.dataset.childrenRequested) state.loadChildren?.(row);
+        }
+      });
+      sidebar.querySelectorAll('.library-child-more').forEach(button => {
+        let parent = button.dataset.parent;
+        let hidden = false;
+        while (parent) {if (!isFolderExpanded(parent)) hidden = true; parent = rowsById.get(parent)?.dataset.parentId;}
+        button.hidden = hidden || !button.dataset.cursor;
+      });
+    }
+    initializeTreeRows();
+    renderTree();
     sidebars.set(sidebar, state);
     apply();
     return state;
   }
 
+  // The async preview loader may arrive after a second sidebar click. Observe
+  // native navigations here, before the first link can receive input.
+  let departure;
+  window.navigation?.addEventListener('navigate', event => {
+    if (event.destination.sameDocument || event.downloadRequest != null) return;
+    const target = new URL(event.destination.url);
+    if (target.origin === location.origin && target.pathname === location.pathname) departure = event.signal;
+  });
+  window.addEventListener('pageshow', event => {
+    if (event.persisted) departure = null;
+  });
+
   window.archiveboxLibraryLayout = {
+    get leaving() { return departure && !departure.aborted; },
     initializeTags,
     initializeSidebar,
     startSnapshotRows,

@@ -617,7 +617,23 @@ body.change-list:not(.model-snapshot) #changelist #changelist-form > .results {
 #user-tools .navbar-item > span[aria-hidden="true"] { display: inline-flex; align-items: center; justify-content: center; min-width: 16px; height: 16px; }
 #user-tools .navbar-item:hover, #user-tools details[open] > summary { background: #ffffff18; }
 #user-tools .navbar-item:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
-#user-tools .navbar-add-link { border: 1px solid #ffffff80; margin-right: auto; }
+/* Django removes the underline from hovered/focused links by zeroing their
+   bottom border. Keep all four sides of the Add button in those states. */
+#user-tools a.navbar-add-link {
+    border: 1px solid #ffffff80;
+    margin-right: auto;
+    transition: background-color 120ms ease, box-shadow 120ms ease, transform 150ms ease-out;
+}
+#user-tools .navbar-add-link:active {
+    background-color: #ffffff30;
+    box-shadow: inset 0 2px 4px #0003;
+    transform: translateY(1px) scale(.95);
+    transition-duration: 55ms;
+}
+@media (prefers-reduced-motion: reduce) {
+    #user-tools a.navbar-add-link { transition: none; }
+    #user-tools .navbar-add-link:active { transform: none; }
+}
 #user-tools .navbar-separator { opacity: .4; }
 #user-tools .navbar-spacer { width: 12px; }
 #user-tools .navbar-dropdown { position: relative; text-align: left; }
@@ -657,6 +673,16 @@ body.change-list:not(.model-snapshot) #changelist #changelist-form > .results {
 }
 @media (max-width: 430px) {
     #user-tools .navbar-add-label { display: none; }
+    #user-tools a.navbar-add-link {
+        flex: 0 0 40px;
+        padding: 0;
+        border: 0;
+        border-radius: 50%;
+        background: #fff;
+        --header-link-color: var(--archivebox-accent, #a51c50);
+    }
+    #user-tools .navbar-add-link:is(:hover, :active) { background: #ffe5ef; }
+    #user-tools .navbar-add-link:focus-visible { outline-color: #fff; }
 }
 @media (max-width: 380px) {
     #user-tools:has(.library-tools) .navbar-admin { display: none; }
@@ -2228,7 +2254,7 @@ tbody .output-link:hover {opacity: 1;}
         line-height: 0;
         padding-top: 0 !important;
     }
-    .model-snapshot.change-list #result_list tbody tr:has(.snapshot-status-sealed) {
+    .model-snapshot.change-list #result_list tbody tr:has(.snapshot-status-sealed:not(.snapshot-status-no-outputs)) {
         grid-template-areas:
             ". title preview preview"
             "check url preview preview"
@@ -2252,7 +2278,7 @@ tbody .output-link:hover {opacity: 1;}
     .model-snapshot.change-list #result_list tbody td.field-permissions_badge,
     .model-snapshot.change-list #result_list tbody td.field-files,
     .model-snapshot.change-list #result_list tbody td.field-size_with_stats,
-    .model-snapshot.change-list #result_list tbody td.field-status_with_progress:has(.snapshot-status-sealed) {
+    .model-snapshot.change-list #result_list tbody td.field-status_with_progress:has(.snapshot-status-sealed:not(.snapshot-status-no-outputs)) {
         display: none;
     }
     .model-snapshot.change-list #result_list tbody .field-created_at_display {
@@ -2372,6 +2398,10 @@ tbody .output-link:hover {opacity: 1;}
         border-radius: 0 !important;
         font: 11px/1.3 var(--font-family-primary) !important;
         text-transform: lowercase;
+    }
+    .model-snapshot.change-list #result_list tbody .snapshot-status-no-outputs {
+        margin-inline-start: 4px;
+        white-space: nowrap;
     }
     .model-snapshot.change-list #result_list tbody td.field-tags_inline .tag-editor-inline {
         padding: 0;
@@ -2864,7 +2894,25 @@ body.model-snapshot.change-list #changelist-form > .results {
     align-items: start;
 }
 
+/* The native select owns the whole hit target and keyboard interaction. */
+.model-snapshot.change-list #toolbar #snapshot-view-toggle {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    min-width: 0;
+    height: 100%;
+    margin: 0;
+    opacity: 0;
+    cursor: pointer;
+}
+
+.model-snapshot.change-list #toolbar .snapshot-view-icon-toggle:focus-within {
+    outline: 2px solid var(--archivebox-accent);
+}
+
 .model-snapshot.change-list #toolbar .snapshot-view-icon-toggle {
+    position: relative;
+    color: #64748b;
     display: inline-flex;
     width: 36px;
     min-width: 36px;
@@ -4556,7 +4604,7 @@ body.model-snapshot.change-list #content #changelist #changelist-form > .actions
         grid-template-columns: minmax(0, 1fr) max-content !important;
         grid-template-areas: "toolbar counts" "actions actions" "tags tags" "results results" "footer footer" !important;
     }
-    body.model-snapshot.change-list #content #changelist #changelist-form > .actions-top:has(.action-buttons:not([hidden])) :is(.actions-tags-with-buttons, .action-buttons) {
+    body.model-snapshot.change-list #content #changelist #changelist-form > .actions-top:has(.action-buttons:not([hidden])) .actions-tags-with-buttons {
         width: auto !important;
         margin: 4px 8px;
     }
@@ -4571,25 +4619,38 @@ body.model-snapshot.change-list #content #changelist #changelist-form > .actions
     body.model-snapshot #content #changelist #changelist-form .actions:not(:has(.action-tags-toggle[aria-expanded="true"])) .actions-tags-with-buttons {
         display: none !important;
     }
-    body.model-snapshot #content #changelist #changelist-form .actions .action-buttons {
+    body:is(.model-snapshot, .model-tag) #content #changelist #changelist-form .actions .action-buttons {
+        grid-area: actions;
         flex-wrap: nowrap;
-        justify-content: flex-start;
+        gap: 0;
+        width: 100%;
+        margin: 0 !important;
+        border-top: 1px solid var(--hairline-color, #e4e7ec);
     }
-    body.model-snapshot #content #changelist #changelist-form .actions .action-buttons > * {
-        /* Size wrapper-backed menus and standalone icon buttons identically. */
-        flex: 0 0 var(--library-control-size, 32px);
+    body:is(.model-snapshot, .model-tag) #content #changelist #changelist-form .actions .action-buttons > :not(.tag-list-action-group),
+    body.model-tag #content #changelist #changelist-form .tag-list-action-group > * {
+        /* Expand the real menu hit targets along with the visible icons. */
+        flex: 1 1 0;
         min-width: 0;
     }
-    body.model-snapshot #content #changelist #changelist-form .actions .action-buttons .button {
+    body:is(.model-snapshot, .model-tag) #content #changelist #changelist-form .actions .action-buttons .button {
         width: 100%;
-        height: var(--library-control-size, 32px) !important;
-        min-height: var(--library-control-size, 32px) !important;
+        min-width: 0;
+        height: 44px !important;
+        min-height: 44px !important;
+        border: 0;
+        border-radius: 0;
         font-size: 0 !important;
         gap: 0;
         justify-content: center;
-        padding: 6px !important;
+        /* Horizontal padding would make direct buttons wider than menu wrappers. */
+        padding: 0 !important;
     }
-    body.model-snapshot #content #changelist #changelist-form .actions .action-buttons .button > span {
+    body:is(.model-snapshot, .model-tag) #content #changelist #changelist-form .actions .action-buttons .admin-action-icon {
+        width: 19px;
+        height: 19px;
+    }
+    body:is(.model-snapshot, .model-tag) #content #changelist #changelist-form .actions .action-buttons .button > span {
         display: none;
     }
 
@@ -4622,7 +4683,27 @@ body.model-tag.change-list #content #changelist #toolbar .changelist-toolbar-row
     min-width: 0;
     box-sizing: border-box;
 }
-.model-tag.change-list .tag-list-create .tag-inline-input { min-height: 34px; }
+/* Only the input needs a border. The generic editor also wraps tag pills,
+   which the standalone creator never displays. */
+.model-tag.change-list .tag-list-create .tag-editor-container {
+    display: block;
+    min-height: 0;
+    padding: 0;
+    border: 0;
+    box-shadow: none;
+}
+.model-tag.change-list #content .tag-list-create .tag-inline-input {
+    display: block;
+    margin: 0;
+    min-height: 40px;
+    padding: 0 10px;
+    border: 1px solid #cbd5e1;
+    border-radius: 8px;
+}
+.model-tag.change-list #content .tag-list-create .tag-inline-input:focus { border-color: var(--archivebox-accent, #a51c50); }
+.model-tag.change-list #changelist { border-radius: 0; }
+.model-tag.change-list #result_list .field-name { min-width: 16ch; overflow-wrap: anywhere; }
+.model-tag.change-list #result_list .tag-inline-cell:has(.tag-inline-input[hidden]) { flex-wrap: nowrap; }
 .model-tag.change-list .tag-list-create-status:empty { display: none; }
 .model-tag.change-list .tag-list-create-status { color: var(--error-fg, #b42318); margin: 4px 0 0; }
 #content #changelist #changelist-form .actions .tag-list-action-group {
@@ -4644,10 +4725,139 @@ body.model-tag.change-list #content #changelist #toolbar .changelist-toolbar-row
     font: inherit;
 }
 @media (max-width: 767px) {
-    body.model-tag.change-list #content #changelist #toolbar .changelist-toolbar-row:has(.tag-list-create) {
-        grid-template-columns: minmax(0, 1fr) auto;
+    body.model-tag.change-list {
+        --font-family-primary: -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+        --tag-tint: var(--archivebox-accent, #a51c50);
+        --tag-field: #f2f2f7;
+        font-family: var(--font-family-primary);
+        accent-color: var(--tag-tint);
     }
-    .model-tag.change-list .tag-list-create { grid-column: 1 / -1; }
-    .model-tag.change-list .tag-list-create .tag-inline-input { min-height: 44px; }
-    #content #changelist #changelist-form .actions .tag-list-action-group { flex-basis: 100%; }
+    /* The native shell supplies its own back control and moves the breadcrumbs. */
+    html:not(.archivebox-native-app) body.model-tag.change-list {
+        & .breadcrumbs {
+            display: grid;
+            grid-template-columns: 1fr auto 1fr;
+            align-items: center;
+            min-height: 46px;
+            padding: 0 12px;
+            background: #fff;
+            font-size: 17px;
+            font-weight: 600;
+            letter-spacing: -.35px;
+            color: #1c1c1e;
+        }
+        & .breadcrumbs span[aria-hidden] { display: none; }
+        & .breadcrumbs a:first-child {
+            display: inline-flex;
+            align-items: center;
+            gap: 5px;
+            justify-self: start;
+            color: var(--tag-tint);
+            font-size: 16px;
+            font-weight: 400;
+            text-decoration: none !important;
+        }
+        & .breadcrumbs a:first-child::before {
+            content: "";
+            width: 9px;
+            height: 9px;
+            border: solid currentColor;
+            border-width: 0 0 2px 2px;
+            transform: rotate(45deg);
+        }
+    }
+    body.model-tag.change-list #content { padding: 4px 0 0; background: #fff; }
+    body.model-tag.change-list #content #changelist #toolbar { padding-inline: 4px; }
+    body.model-tag.change-list #changelist {
+        box-shadow: none;
+        & .changelist-form-container > div { gap: 8px !important; }
+        & .tag-list-create .tag-inline-input, & #toolbar .search-input-wrap, & #toolbar #changelist-toolbar-filter-toggle {
+            height: 44px;
+            border: 0;
+            border-radius: 12px;
+            background: var(--tag-field);
+        }
+        & .tag-list-create .tag-inline-input:focus, & #toolbar .search-input-wrap:focus-within {
+            box-shadow: inset 0 0 0 2px var(--tag-tint);
+        }
+        & .tag-list-create .tag-inline-input, & #toolbar #searchbar { font: 400 16px var(--font-family-primary); }
+        & .tag-list-create .tag-inline-input::placeholder, & #toolbar #searchbar::placeholder { color: #73737b; opacity: 1; }
+        & #toolbar .search-input-addon { background: transparent; border: 0; }
+        & #toolbar #searchbar { padding-left: 34px !important; }
+        & #toolbar #changelist-toolbar-filter-toggle {
+            padding: 0 10px;
+            gap: 5px;
+            color: #343438;
+            font: 500 14px var(--font-family-primary);
+        }
+        & #toolbar #changelist-toolbar-filter-toggle[aria-expanded="true"] { background: #fbedf3; color: var(--tag-tint); }
+        & #changelist-form .actions-top .action-summary a, & #result_list tbody td a { text-decoration: none; color: var(--tag-tint); }
+        & #result_list tbody .field-name a { color: #1c1c1e; font-weight: 600; letter-spacing: -.25px; }
+        & #result_list .field-num_snapshots a {
+            display: inline-block;
+            min-width: 28px;
+            padding: 4px 0;
+            background: #fbedf3;
+            border-radius: 16px;
+            font-weight: 600;
+        }
+        & #result_list tbody td { padding-block: 10px; color: #63636c; }
+        & #result_list tbody tr.selected { background: #fcf3f7; }
+        & #result_list tbody tr.selected td { background: inherit; }
+        & #result_list thead th, & #result_list thead th a { color: #65656d; font-weight: 500; background: #fafafa; }
+        & #result_list thead th { border-bottom: 1px solid #e5e5ea; }
+        & .paginator { text-align: center; color: #707078; border: 0; }
+        & #result_list input[type="checkbox"] { accent-color: var(--tag-tint); }
+    }
+    body.model-tag.change-list #result_list :is(th.action-checkbox-column, td.action-checkbox) {
+        min-width: 34px;
+        width: 34px;
+        padding-inline: 8px !important;
+    }
+    .model-tag.change-list #result_list .field-name { min-width: 120px; }
+    @media (min-width: 385px) {
+        .model-tag.change-list #result_list .column-created_by { white-space: nowrap; min-width: 64px; }
+    }
+    .model-tag.change-list #result_list .tag-inline-cell { gap: 2px; }
+    .model-tag.change-list #result_list thead th {
+        padding: 6px 3px;
+        font-size: 11.5px;
+        letter-spacing: -.1px;
+        text-transform: none;
+        white-space: normal;
+    }
+    .model-tag.change-list #result_list thead th .text :is(span, a) { padding: 0; white-space: normal; }
+    .model-tag.change-list #result_list :is(.field-created_at, .field-created_by) { white-space: normal; font-size: 12px; }
+    .model-tag.change-list #result_list .field-created_at { min-width: 10ch; }
+    .model-tag.change-list #result_list :is(.field-num_snapshots, .column-num_snapshots .text) { text-align: center; }
+    /* Share the toolbar grid with the action summary, so selecting a row
+       doesn't move the inputs or leave an empty line below the buttons. */
+    body.model-tag.change-list #content #changelist .changelist-form-container > div:has(.tag-list-create):has(.actions-top) {
+        grid-template-areas: "create counts" "search filters" "results results" "footer footer" !important;
+        &:has(.action-buttons:not([hidden])) {
+            grid-template-areas: "create counts" "search filters" "actions actions" "results results" "footer footer" !important;
+        }
+        & :is(#toolbar, .changelist-toolbar-row) { display: contents !important; }
+        & #changelist-form > .actions-top, & #changelist-form > .actions-top .actions-left { display: contents !important; }
+        & #changelist-form .action-summary { grid-area: counts; place-self: center; margin: 0 !important; padding-inline-end: 4px !important; }
+        & .tag-list-create { margin-inline-start: 4px; }
+        & #toolbar #changelist-search { padding-inline-start: 4px; }
+        & #toolbar #changelist-toolbar-filter-toggle { width: calc(100% - 4px); }
+    }
+    .model-tag.change-list #changelist #toolbar .tag-list-create { grid-area: create; }
+    .model-tag.change-list #changelist #toolbar #changelist-search { grid-area: search; }
+    .model-tag.change-list #changelist #toolbar #changelist-toolbar-filter-toggle { grid-area: filters; width: 100%; }
+    body.model-tag.change-list #content #changelist #toolbar .changelist-toolbar-row:has(.tag-list-create) {
+        grid-template: "create create" "search filters" / minmax(0, 1fr) auto;
+    }
+    .model-tag.change-list #content .tag-list-create .tag-inline-input { min-height: 44px; }
+    /* Flatten the two action groups into the same icon row as snapshots.
+       Only the inline merge editor needs a wider row. */
+    body.model-tag #content #changelist #changelist-form .actions .action-buttons {
+        & .tag-list-action-group { display: contents; }
+        &:has([data-tag-merge-editor]:not([hidden])) {
+            flex-wrap: wrap;
+            & .tag-merge-action { order: 1; flex: 1 0 100%; }
+        }
+    }
 }

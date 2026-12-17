@@ -1,12 +1,8 @@
 """Coordinate local foreground processes without pretending to provide a distributed lock.
 
-ArchiveBox wants one orchestrator per collection, but Process rows can only prove
-liveness for PIDs visible on the current machine/PID namespace. We therefore
-enforce one active runner per ``(Machine, DATA_DIR)`` locally, retire stale rows
-from sequential containers on that machine, and only warn about rows owned by a
-different machine. Foreign-machine rows must never block progress or be killed:
-multi-machine coordination belongs in the Crawl/Snapshot CAS claim layer, not in
-process takeover.
+Process rows can only prove PID liveness within the local namespace.
+Enforce one active runner per (Machine, DATA_DIR). Independent runners on
+other machines coordinate through per-crawl claims in crawls.locks.
 
 These helpers only hand local supervisord/runner ownership between CLI parents.
 They must not hold database transactions or filesystem locks while work runs.
@@ -17,6 +13,7 @@ from __future__ import annotations
 import time
 import sys
 from collections.abc import Callable
+from contextlib import contextmanager
 from pathlib import Path
 
 from django.db import IntegrityError
@@ -29,11 +26,17 @@ RUNNER_WAITING_WORKER_TYPE = "runner_waiting"
 RUNNER_GATE_WORKER_TYPES = (RUNNER_ACTIVE_WORKER_TYPE, RUNNER_WAITING_WORKER_TYPE, "")
 
 
-def current_command(process_type: str, *, data_dir: str | Path, url: str | None = None):
+def current_command(process_type: str, *, data_dir: str | Path, url: str | None = None, worker_type: str | None = None):
     from archivebox.machine.models import Process
 
     proc = Process.current()
-    proc.mark_running(process_type=process_type, pwd=str(data_dir), url=url, timeout=CONSTANTS.MAX_HOOK_RUNTIME_SECONDS)
+    proc.mark_running(
+        process_type=process_type,
+        pwd=str(data_dir),
+        url=url,
+        timeout=CONSTANTS.MAX_HOOK_RUNTIME_SECONDS,
+        **({"worker_type": worker_type} if worker_type is not None else {}),
+    )
     return proc
 
 
@@ -110,6 +113,72 @@ def command_owns_foreground_runner(command, *, data_dir: str | Path) -> bool:
     return bool(owner and owner.id == command.id)
 
 
+RUNTIME_STACK_STARTING = "start_server_workers"
+FOREGROUND_EXTRACTION = "extract"
+
+
+def runtime_stack_starting(*, data_dir: str | Path) -> bool:
+    owner = runtime_stack_owner(data_dir=data_dir)
+    return bool(owner and owner.worker_type == RUNTIME_STACK_STARTING)
+
+
+@contextmanager
+def foreground_extraction(command):
+    # Publish before checking leadership: takeover must see work already admitted,
+    # and an extraction starting after takeover must not use the old services.
+    previous_worker_type = command.worker_type
+    command.worker_type = FOREGROUND_EXTRACTION
+    command.save(update_fields=["worker_type"])
+    try:
+        yield
+    finally:
+        command.worker_type = previous_worker_type
+        command.save(update_fields=["worker_type"])
+
+
+def wait_for_foreground_extraction(*, data_dir: str | Path, timeout: float) -> None:
+    from archivebox.core.shutdown_util import raise_if_shutdown_requested
+    from archivebox.machine.models import Machine, Process
+
+    active = Process.objects.filter(
+        machine=Machine.current(),
+        process_type=Process.TypeChoices.UPDATE,
+        status=Process.StatusChoices.RUNNING,
+        worker_type=FOREGROUND_EXTRACTION,
+        pwd=str(data_dir),
+    ).defer("stdout", "stderr")
+    deadline = time.monotonic() + timeout
+    while any(process.is_running for process in active.iterator()):
+        raise_if_shutdown_requested()
+        if time.monotonic() >= deadline:
+            raise RuntimeError("Foreground extraction did not release plugin services before server takeover")
+        time.sleep(0.05)
+
+
+def remote_runner_active() -> bool:
+    """An offline collection operation also needs the other runners to stop."""
+    from datetime import timedelta
+
+    from django.db.models.functions import Now
+
+    from archivebox.machine.models import Machine, Process
+    from archivebox.misc.db import uses_crawl_claims
+    from archivebox.workers.models import ACTIVE_STATE_LEASE_SECONDS
+
+    # Only the owner can check its PID namespace. A crashed container may
+    # leave RUNNING rows behind, so require a recent database heartbeat.
+    return uses_crawl_claims() and (
+        Process.objects.filter(
+            process_type=Process.TypeChoices.ORCHESTRATOR,
+            worker_type=RUNNER_ACTIVE_WORKER_TYPE,
+            status=Process.StatusChoices.RUNNING,
+            modified_at__gt=Now() - timedelta(seconds=ACTIVE_STATE_LEASE_SECONDS),
+        )
+        .exclude(machine_id=Machine.current().pk)
+        .exists()
+    )
+
+
 def live_runner_processes(*, data_dir: str | Path):
     """Return locally verifiable runners and warn about unsupported overlap.
 
@@ -120,6 +189,7 @@ def live_runner_processes(*, data_dir: str | Path):
     unreachable row, and let the new container continue.
     """
     from archivebox.machine.models import Machine, Process
+    from archivebox.misc.db import uses_crawl_claims
 
     machine = Machine.current()
     Process.cleanup_stale_running(machine=machine)
@@ -129,7 +199,7 @@ def live_runner_processes(*, data_dir: str | Path):
         worker_type__in=RUNNER_GATE_WORKER_TYPES,
         pwd=str(data_dir),
     )
-    foreign_machine_exists = qs.exclude(machine=machine).exists()
+    foreign_machine_exists = not uses_crawl_claims() and qs.exclude(machine=machine).exists()
     qs = qs.filter(machine=machine)
     live = []
     foreign_namespace_ids = []
@@ -168,7 +238,7 @@ def enter_single_runner_gate(command, *, data_dir: str | Path, graceful_timeout:
     protected by a partial unique DB constraint scoped to (Machine, DATA_DIR).
     Older locally verifiable runners are terminated and fully waited out before
     promotion, so runner work never overlaps on one machine. Foreign machines
-    are intentionally outside this gate and only produce a warning above.
+    are intentionally outside this gate.
     """
     from archivebox.machine.models import Process
 
@@ -262,6 +332,7 @@ def standby_until_foreground_runner_needed(
     data_dir: str | Path,
     interval: float = 2.0,
     work_is_complete: Callable[[], bool] | None = None,
+    ready: Callable[[], bool] | None = None,
 ) -> dict[str, object]:
     from archivebox.workers.supervisord_util import reap_foreground_supervisord_process
 
@@ -270,7 +341,7 @@ def standby_until_foreground_runner_needed(
     while True:
         if work_is_complete is not None and work_is_complete():
             return {"resumed": announced, "previous_owner_pid": previous_owner_pid, "work_completed": True}
-        if command_owns_foreground_runner(command, data_dir=data_dir):
+        if command_owns_foreground_runner(command, data_dir=data_dir) and (ready is None or ready()):
             break
         reap_foreground_supervisord_process()
         if not announced:

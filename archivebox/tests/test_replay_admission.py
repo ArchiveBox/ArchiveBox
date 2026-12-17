@@ -2,8 +2,10 @@ import asyncio
 import gzip
 import json
 import logging
+import re
 import sys
 from datetime import timedelta
+from unittest import TestCase
 from urllib.parse import urlsplit
 
 import httpx
@@ -26,7 +28,25 @@ from archivebox.workers.resource_admission import ResourceAdmission
 pytestmark = pytest.mark.django_db(transaction=True)
 
 
-def test_idle_http_requests_are_not_evidence_of_cpu_overload(snapshot):
+def _after_response_message(application, observe):
+    async def observed_application(scope, receive, send):
+        async def observed_send(message):
+            await send(message)
+            observe(message)
+
+        return await application(scope, receive, observed_send)
+
+    return observed_application
+
+
+def test_idle_http_requests_are_not_evidence_of_cpu_overload(snapshot, monkeypatch):
+    from archivebox.workers import resource_admission as resources
+
+    # The requests are waiting on clients; unrelated host activity must not supply the pressure in this test.
+    admission = ResourceAdmission()
+    monkeypatch.setattr(admission, "resource_pressure", lambda: None)
+    monkeypatch.setattr(admission, "http_memory_headroom", lambda **_kwargs: 3 * 1024**3)
+    monkeypatch.setattr(resources, "resource_admission", admission)
     scope = replay_scope(snapshot)
 
     async def run():
@@ -211,7 +231,8 @@ def test_fixed_public_page_sends_last_chunk_after_releasing_its_slot(snapshot, i
         asyncio.run(run())
 
 
-def test_search_results_stream_stays_open_until_its_slot_is_released(snapshot, initialized_archive):
+@pytest.mark.parametrize("initial_limit", [2, 8, None])
+def test_search_results_stream_stays_open_until_its_slot_is_released(snapshot, initialized_archive, initial_limit):
     from threading import Event
     from urllib.parse import urlencode
 
@@ -255,7 +276,13 @@ def test_search_results_stream_stays_open_until_its_slot_is_released(snapshot, i
     }
 
     async def run():
-        app = ReplayAdmission(RequestActivityObserver(ArchiveBoxASGIHandler()), max_active=2)
+        def after_headers(message):
+            if message["type"] == "http.response.start":
+                app.max_active = 2
+
+        handler = _after_response_message(RequestActivityObserver(ArchiveBoxASGIHandler()), after_headers)
+        app = ReplayAdmission(handler, max_active=2)
+        app.max_active = initial_limit
         loop = asyncio.get_running_loop()
         entered_cleanup = asyncio.Event()
         finish_cleanup = Event()
@@ -273,7 +300,10 @@ def test_search_results_stream_stays_open_until_its_slot_is_released(snapshot, i
             parts = []
             while not client.output_queue.empty():
                 message = client.output_queue.get_nowait()
-                assert message["type"] == "http.response.body" and message.get("more_body") is True
+                assert message["type"] == "http.response.body"
+                if not message.get("more_body"):
+                    follow = await exchange(app, scope)
+                    pytest.fail(f"The response reached EOF during cleanup; the next request returned {follow[0]['status']}.")
                 parts.append(message["body"])
             lines = b"".join(parts).splitlines()
             assert [int(line.strip()) for line in lines if line.strip().isdigit()] == [0, 1]
@@ -321,16 +351,103 @@ def test_deferred_replay_headers_still_time_out_during_cleanup(snapshot, initial
 
         request_finished.connect(wait_during_cleanup, sender=ArchiveBoxASGIHandler)
         client = ApplicationCommunicator(app, scope)
-        try:
-            await client.send_input({"type": "http.request", "body": b"", "more_body": False})
-            await asyncio.wait_for(entered_cleanup.wait(), 5)
-            assert (await client.receive_output(timeout=3))["status"] == 504
-            assert (await client.receive_output())["type"] == "http.response.body"
-            assert app.active == 1
-        finally:
-            finish_cleanup.set()
-            request_finished.disconnect(wait_during_cleanup, sender=ArchiveBoxASGIHandler)
-            await client.wait(timeout=5)
+        with TestCase().assertLogs("uvicorn.error", level=logging.INFO) as logs:
+            try:
+                await client.send_input({"type": "http.request", "body": b"", "more_body": False})
+                await asyncio.wait_for(entered_cleanup.wait(), 5)
+                assert (await client.receive_output(timeout=3))["status"] == 504
+                assert (await client.receive_output())["type"] == "http.response.body"
+                assert app.active == 1
+            finally:
+                finish_cleanup.set()
+                request_finished.disconnect(wait_during_cleanup, sender=ArchiveBoxASGIHandler)
+                await client.wait(timeout=5)
+        assert _outside_timeout_boundary(logs.records)[0] == "buffered_headers"
+        assert app.active == 0 and client.output_queue.empty()
+
+    asyncio.run(run())
+
+
+def _outside_timeout_boundary(records):
+    messages = [record.getMessage() for record in records if record.getMessage().startswith("Replay preheader timeout")]
+    assert len(messages) == 1
+    match = re.fullmatch(
+        r"Replay preheader timeout outside a measured operation: stage=([a-z_]+) admission_to_replay_ms=([0-9.]+) callback_late_ms=([0-9.]+)",
+        messages[0],
+    )
+    assert match
+    return match[1], float(match[2]), float(match[3])
+
+
+@pytest.mark.parametrize("hold", ["replay_preheaders", "built_no_headers", "late_classification"])
+def test_preheader_timeout_reports_reached_replay_boundary(snapshot, initialized_archive, monkeypatch, hold):
+    from threading import Event
+
+    from django.core.signals import request_started
+
+    from archivebox.core import views
+    from archivebox.core.asgi import ArchiveBoxASGIHandler
+
+    monkeypatch.setattr("archivebox.core.replay_admission._REPLAY_PREHEADER_TIMEOUT_SECONDS", 1.0)
+    scope = replay_scope(snapshot)
+    original_build = views._build_snapshot_replay_response
+
+    async def run():
+        loop = asyncio.get_running_loop()
+        classification_waiting, build_waiting = asyncio.Event(), asyncio.Event()
+        release_classification, release_build = Event(), Event()
+        release_built = asyncio.Event()
+
+        def hold_before_classification(**_kwargs):
+            loop.call_soon_threadsafe(classification_waiting.set)
+            assert release_classification.wait(5)
+
+        def hold_during_build(*args, **kwargs):
+            loop.call_soon_threadsafe(build_waiting.set)
+            assert release_build.wait(5)
+            return original_build(*args, **kwargs)
+
+        class Handler(ArchiveBoxASGIHandler):
+            async def run_get_response(self, request):
+                response = await super().run_get_response(request)
+                if hold == "built_no_headers":
+                    build_waiting.set()
+                    await release_built.wait()
+                return response
+
+        if hold != "built_no_headers":
+            monkeypatch.setattr(views, "_build_snapshot_replay_response", hold_during_build)
+        if hold == "late_classification":
+            request_started.connect(hold_before_classification, sender=Handler)
+        app = ReplayAdmission(RequestActivityObserver(Handler()), max_active=2)
+        client = ApplicationCommunicator(app, scope)
+        with TestCase().assertLogs("uvicorn.error", level=logging.INFO) as logs:
+            try:
+                await client.send_input({"type": "http.request", "body": b"", "more_body": False})
+                if hold == "late_classification":
+                    await asyncio.wait_for(classification_waiting.wait(), 5)
+                    # The deadline clock is already running but not yet armed.
+                    # Schedule one release after it has expired, with the actual
+                    # request still blocked before replay classification.
+                    elapsed = asyncio.Event()
+                    loop.call_later(1.05, elapsed.set)
+                    await asyncio.wait_for(elapsed.wait(), 2)
+                    assert client.output_queue.empty()
+                    release_classification.set()
+                await asyncio.wait_for(build_waiting.wait(), 5)
+                assert (await client.receive_output(timeout=3))["status"] == 504
+                assert (await client.receive_output())["type"] == "http.response.body"
+                assert app.active == 1
+            finally:
+                release_classification.set()
+                release_build.set()
+                release_built.set()
+                request_started.disconnect(hold_before_classification, sender=Handler)
+                await client.wait(timeout=5)
+        stage, classification_ms, callback_late_ms = _outside_timeout_boundary(logs.records)
+        assert stage == ("built_no_headers" if hold == "built_no_headers" else "replay_preheaders")
+        assert (classification_ms >= 1000) == (hold == "late_classification")
+        assert callback_late_ms >= 0
         assert app.active == 0 and client.output_queue.empty()
 
     asyncio.run(run())
@@ -413,6 +530,185 @@ def test_cached_public_assets_remain_available_during_slow_replay(snapshot):
         headers = {name.lower(): value for name, value in original[0]["headers"]}
         conditional = {**asset, "headers": [*asset["headers"], (b"if-none-match", headers[b"etag"])]}
         assert (await exchange(app, conditional))[0]["status"] == 304
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("custom_templates", [False, True], ids=["stock", "custom-templates"])
+def test_cold_installed_assets_leave_the_ordinary_slot_free_at_the_ram_reserve(
+    snapshot,
+    admin_client,
+    tmp_path,
+    monkeypatch,
+    custom_templates,
+):
+    from django.test import override_settings
+
+    from archivebox.config.constants import CONSTANTS
+
+    template_root = tmp_path / "custom_templates"
+    static_dirs = list(settings.STATICFILES_DIRS)
+    custom_root = template_root / "static"
+    if custom_templates:
+        template_root.mkdir()
+        monkeypatch.setattr(CONSTANTS, "CUSTOM_TEMPLATES_DIR", template_root)
+        static_dirs.insert(0, str(custom_root))
+
+    admin_base = get_admin_base_url()
+    session_cookie = admin_client.cookies[settings.SESSION_COOKIE_NAME].value
+    scope = replay_scope(snapshot)
+    css_path = static("admin/css/login.css")
+    js_path = static("setup_wizard.js")
+    css = {**scope, "path": css_path, "raw_path": css_path.encode(), "query_string": b""}
+    script = {**css, "path": js_path, "raw_path": js_path.encode()}
+
+    async def run():
+        app = ReplayAdmission(ASGIHandler(), max_active=2)
+        resources = ResourceAdmission()
+        resources.http_limit(1, 0)
+        app.resource_sample = {**resources.http_sample, "memory_headroom_bytes": 0, "pressure_percent": {}, "_io_stalled": False}
+        send_started, finish_sending = asyncio.Event(), asyncio.Event()
+        incoming, outgoing = asyncio.Queue(), asyncio.Queue()
+
+        async def send(message):
+            if message["type"] == "http.response.start":
+                send_started.set()
+                await finish_sending.wait()
+            await outgoing.put(message)
+
+        await incoming.put({"type": "http.request", "body": b"", "more_body": False})
+        # Hold a real stylesheet response open to reproduce the request
+        # overlap that used to starve both the ordinary page and its assets.
+        delivering_stylesheet = asyncio.create_task(app(css, incoming.get, send))
+        try:
+            await asyncio.wait_for(send_started.wait(), 5)
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app),
+                base_url=admin_base,
+                cookies={settings.SESSION_COOKIE_NAME: session_cookie},
+            ) as admin:
+                personas = await admin.get("/admin/personas/persona/")
+                assert personas.status_code == 200
+                assert "personas/persona/add/" in personas.text.lower()
+                assert app.active == 0 and app.active_static == 1
+                js = await exchange(app, script)
+                assert js[0]["status"] == 200
+                assert b"archivebox-setup-wizard" in b"".join(response.get("body", b"") for response in js)
+                if custom_templates:
+                    # This worker must honor overrides created after its first
+                    # request, without admitting the writable file as installed.
+                    custom_root.mkdir()
+                    override = custom_root / "setup_wizard.js"
+                    override.write_bytes(b"// custom setup wizard\n")
+                    asset = app.application.cold_asset_path(script)
+                    assert asset is not None
+                    assert await app.application.installed_asset_scope(script, *asset) is None
+                    custom = await exchange(app, script)
+                    assert custom[0]["status"] == 200
+                    assert {key.lower(): value for key, value in custom[0]["headers"]}[b"cache-control"] == b"public, no-cache"
+                    assert b"".join(response.get("body", b"") for response in custom) == override.read_bytes()
+
+                    override.rename(override.with_suffix(".disabled"))
+                    restored = await exchange(app, script)
+                    assert restored[0]["status"] == 200
+                    assert {key.lower(): value for key, value in restored[0]["headers"]}[b"cache-control"] == b"public, no-cache"
+                    assert b"".join(response.get("body", b"") for response in restored) == b"".join(
+                        response.get("body", b"") for response in js
+                    )
+        finally:
+            finish_sending.set()
+            await asyncio.wait_for(delivering_stylesheet, 5)
+
+        assert (await outgoing.get())["status"] == 200
+        assert app.active == app.active_static == app.waiting_static == 0
+        assert not app.application.responses
+
+    with override_settings(CUSTOM_TEMPLATES_ENABLED=custom_templates, STATICFILES_DIRS=static_dirs):
+        asyncio.run(run())
+
+
+@pytest.mark.parametrize("current_io_stall_us", [0, 240_000], ids=["recovered", "still-blocked"])
+def test_static_admission_distinguishes_recovered_and_live_storage_stalls(
+    snapshot,
+    admin_client,
+    monkeypatch,
+    tmp_path,
+    current_io_stall_us,
+):
+    import time
+    from pathlib import Path
+    from types import SimpleNamespace
+
+    from archivebox.workers import resource_admission as resources
+
+    admission = ResourceAdmission()
+    leaf = tmp_path / "cgroup"
+    leaf.mkdir()
+    (leaf / "cpu.max").write_text("300000 100000\n")
+    psi = leaf / "io.pressure"
+    read_text = Path.read_text
+
+    def sample_file(path, *args, **kwargs):
+        if path == Path("/proc/meminfo"):
+            return "MemTotal: 65536000 kB\nMemAvailable: 6524808 kB\n"
+        if path.is_relative_to("/proc/pressure"):
+            raise FileNotFoundError(path)
+        return read_text(path, *args, **kwargs)
+
+    tick = time.monotonic()
+    monkeypatch.setattr(resources, "time", SimpleNamespace(monotonic=lambda: tick))
+    monkeypatch.setattr(resources, "cgroup_paths", lambda: [leaf])
+    monkeypatch.setattr(Path, "read_text", sample_file)
+    monkeypatch.setattr(admission, "observe_http_cpu", lambda *_: None)
+    # Replay the same rolling pressure after either an idle interval or
+    # 12% full-stall time. Only the latter should keep cold assets gated.
+    psi.write_text("full avg10=13.08 total=1000000\n")
+    assert admission.http_limit(2, 0) == 2
+    assert admission.io_stall_diagnostic
+    tick += 2
+    psi.write_text(f"full avg10=11.43 total={1000000 + current_io_stall_us}\n")
+    assert admission.http_limit(2, 0) == 2
+    assert admission.http_sample["memory_headroom_bytes"] == 0
+    assert bool(admission.io_stall_diagnostic) == bool(current_io_stall_us)
+
+    admin_base = get_admin_base_url()
+    session_name = settings.SESSION_COOKIE_NAME
+    session_cookie = admin_client.cookies[session_name].value
+    css_path = static("setup_wizard.css")
+    css = {**replay_scope(snapshot), "path": css_path, "raw_path": css_path.encode(), "query_string": b""}
+
+    async def run():
+        app = ReplayAdmission(ASGIHandler(), max_active=2)
+        app.resource_sample = admission.http_sample
+        start, end = asyncio.Event(), asyncio.Event()
+        requests = asyncio.Queue()
+        await requests.put({"type": "http.request", "body": b"", "more_body": False})
+
+        async def send(message):
+            if message["type"] == "http.response.start":
+                assert message["status"] == 200
+                start.set()
+                await end.wait()
+
+        css_response = asyncio.create_task(app(css, requests.get, send))
+        try:
+            await asyncio.wait_for(start.wait(), 5)
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app),
+                base_url=admin_base,
+                cookies={session_name: session_cookie},
+            ) as admin:
+                page = await admin.get("/add/")
+                if current_io_stall_us:
+                    assert app.active == 1 and app.active_static == 0
+                    assert page.status_code == 429
+                else:
+                    assert page.status_code == 200
+                    assert b"Upload" in page.content
+                    assert app.active == 0 and app.active_static == 1
+        finally:
+            end.set()
+            await asyncio.wait_for(css_response, 5)
 
     asyncio.run(run())
 
@@ -550,7 +846,8 @@ def test_replay_slot_stays_taken_until_the_real_file_stream_closes(snapshot):
 
 
 @pytest.mark.parametrize("bounded", (True, False))
-def test_real_range_delivery_respects_the_response_completion_bound(snapshot, initialized_archive, bounded):
+@pytest.mark.parametrize("occupied", (0, 5))
+def test_real_range_delivery_respects_the_response_completion_bound(snapshot, initialized_archive, bounded, occupied):
     from threading import Event
 
     from django.core.signals import request_finished
@@ -567,7 +864,13 @@ def test_real_range_delivery_respects_the_response_completion_bound(snapshot, in
     scope["headers"].append((b"range", f"bytes=0-{size - 1}".encode()))
 
     async def run():
-        app = ReplayAdmission(RequestActivityObserver(ArchiveBoxASGIHandler()), max_active=2)
+        app = ReplayAdmission(RequestActivityObserver(ArchiveBoxASGIHandler()), max_active=occupied + 2)
+        # Reproduce a busy worker with a single remaining ordinary slot.
+        siblings = [ApplicationCommunicator(app, scope) for _ in range(occupied)]
+        for sibling in siblings:
+            assert not sibling.future.done()
+        await asyncio.sleep(0)
+        assert app.active == occupied
         loop = asyncio.get_running_loop()
         cleanup = asyncio.Event()
         finish_cleanup = Event()
@@ -584,7 +887,7 @@ def test_real_range_delivery_respects_the_response_completion_bound(snapshot, in
             assert headers["status"] == 206
             assert {name.lower(): val for name, val in headers["headers"]}[b"content-length"] == str(size).encode()
             await asyncio.wait_for(cleanup.wait(), 5)
-            assert app.active == 1
+            assert app.active == occupied + 1
             messages = []
             while not client.output_queue.empty():
                 messages.append(client.output_queue.get_nowait())
@@ -596,6 +899,9 @@ def test_real_range_delivery_respects_the_response_completion_bound(snapshot, in
             finish_cleanup.set()
             request_finished.disconnect(hold_cleanup, sender=ArchiveBoxASGIHandler)
             await client.wait(timeout=5)
+            for sibling in siblings:
+                await sibling.send_input({"type": "http.disconnect"})
+            await asyncio.gather(*(sibling.wait(timeout=5) for sibling in siblings))
 
         assert app.active == 0
         while not client.output_queue.empty():
@@ -607,9 +913,21 @@ def test_real_range_delivery_respects_the_response_completion_bound(snapshot, in
     asyncio.run(run())
 
 
-@pytest.mark.parametrize("blocks", (0, 2))
-@pytest.mark.parametrize("source", ("replay", "importer_log", "crawl_file"))
-def test_full_file_sends_last_chunk_after_releasing_its_slot(snapshot, initialized_archive, admin_user, client, blocks, source):
+@pytest.mark.parametrize("initial_limit", (2, None))
+@pytest.mark.parametrize(
+    ("source", "blocks"),
+    [(source, blocks) for source in ("replay", "importer_log", "crawl_file") for blocks in (0, 2)]
+    + [("importer_icon", 0), ("importer_guide", 0)],
+)
+def test_full_file_sends_last_chunk_after_releasing_its_slot(
+    snapshot,
+    initialized_archive,
+    admin_user,
+    client,
+    blocks,
+    source,
+    initial_limit,
+):
     from threading import Event
 
     from django.core.signals import request_finished
@@ -649,6 +967,31 @@ def test_full_file_sends_last_chunk_after_releasing_its_slot(snapshot, initializ
                 (b"cookie", f"{settings.SESSION_COOKIE_NAME}={session}".encode()),
             ],
         )
+    elif source in ("importer_icon", "importer_guide"):
+        from archivebox.importers.catalog import get_importer
+        from archivebox.plugins.discovery import get_plugin_catalog
+
+        plugin, feed = "importer_rss", "feed"
+        definition = get_importer(plugin, feed)
+        if source == "importer_icon":
+            name = definition.icon
+            path = f"/admin/importers/icon/{plugin}/{feed}/"
+        else:
+            step, name = next((index, entry["image"]) for index, entry in enumerate(definition.setup) if entry.get("image"))
+            path = f"/admin/importers/guide/{plugin}/{feed}/{step}/"
+        data = (get_plugin_catalog()[plugin].path / name).read_bytes()
+        prefix_bytes = (len(data) - 1) // MAX_DEFERRED_RESPONSE_BYTES * MAX_DEFERRED_RESPONSE_BYTES
+        client.force_login(admin_user)
+        session = client.cookies[settings.SESSION_COOKIE_NAME].value
+        scope.update(
+            path=path,
+            raw_path=path.encode(),
+            query_string=b"",
+            headers=[
+                (b"host", urlsplit(get_admin_base_url()).netloc.encode()),
+                (b"cookie", f"{settings.SESSION_COOKIE_NAME}={session}".encode()),
+            ],
+        )
     elif source == "crawl_file":
         crawl = Crawl.objects.create(
             urls=snapshot.url,
@@ -671,7 +1014,20 @@ def test_full_file_sends_last_chunk_after_releasing_its_slot(snapshot, initializ
         (snapshot.output_dir / "payload.txt").write_bytes(data)
 
     async def run():
-        app = ReplayAdmission(RequestActivityObserver(ArchiveBoxASGIHandler()), max_active=2)
+        remaining_prefix = prefix_bytes
+
+        def after_prefix(message):
+            nonlocal remaining_prefix
+            if message["type"] == "http.response.start" and prefix_bytes == 0:
+                app.max_active = 2
+            elif message["type"] == "http.response.body" and remaining_prefix:
+                remaining_prefix -= len(message.get("body", b""))
+                if remaining_prefix == 0:
+                    app.max_active = 2
+
+        handler = _after_response_message(RequestActivityObserver(ArchiveBoxASGIHandler()), after_prefix)
+        app = ReplayAdmission(handler, max_active=2)
+        app.max_active = initial_limit
         loop = asyncio.get_running_loop()
         cleanup = asyncio.Event()
         finish_cleanup = Event()
@@ -705,11 +1061,67 @@ def test_full_file_sends_last_chunk_after_releasing_its_slot(snapshot, initializ
             following = await exchange(app, scope)
             assert following[0]["status"] == 200
             assert b"".join(message.get("body", b"") for message in following[1:]) == data
+            if source in ("importer_icon", "importer_guide"):
+                unauthenticated = {**scope, "headers": [(name, value) for name, value in scope["headers"] if name != b"cookie"]}
+                denied = (await exchange(app, unauthenticated))[0]
+                assert denied["status"] == 302
+                assert {name.lower(): value for name, value in denied["headers"]}[b"location"].startswith(b"/admin/login/")
             assert not (await client.receive_output()).get("more_body")
         finally:
             request_finished.disconnect(hold_cleanup, sender=ArchiveBoxASGIHandler)
             finish_cleanup.set()
             await client.wait(timeout=5)
+
+    asyncio.run(run())
+
+
+def test_private_fixed_replay_disconnects_during_deferred_delivery(snapshot, initialized_archive, admin_user, client):
+    from archivebox.core.asgi import ArchiveBoxASGIHandler
+    from archivebox.workers.request_activity import request_activity
+
+    scope = replay_scope(snapshot)
+    snapshot.config = {**snapshot.config, "PERMISSIONS": "private"}
+    snapshot.save(update_fields=["config"])
+    data = (snapshot.output_dir / "payload.txt").read_bytes()
+    client.force_login(admin_user)
+    session = client.cookies[settings.SESSION_COOKIE_NAME].value
+    authenticated = {**scope, "headers": [*scope["headers"], (b"cookie", f"{settings.SESSION_COOKIE_NAME}={session}".encode())]}
+
+    async def run():
+        app = ReplayAdmission(RequestActivityObserver(ArchiveBoxASGIHandler()), max_active=2)
+        incoming = asyncio.Queue()
+        sending, release = asyncio.Event(), asyncio.Event()
+        messages = []
+
+        async def send(message):
+            if message.get("body"):
+                sending.set()
+                await release.wait()
+            messages.append(message)
+
+        incoming.put_nowait({"type": "http.request", "body": b"", "more_body": False})
+        task = asyncio.create_task(app(authenticated, incoming.get, send))
+        try:
+            await asyncio.wait_for(sending.wait(), 5)
+            assert messages[0]["status"] == 200
+            assert {name.lower(): value for name, value in messages[0]["headers"]}[b"content-length"] == str(len(data)).encode()
+            assert app.active == sum(request_activity().values()) == 0
+
+            # The last bytes are already buffered. A stalled client must not
+            # hold admission or make its authorized response reusable by others.
+            denied = await exchange(app, scope)
+            assert denied[0]["status"] == 302
+            assert data not in b"".join(message.get("body", b"") for message in denied)
+            following = await exchange(app, authenticated)
+            assert following[0]["status"] == 200
+            assert b"".join(message.get("body", b"") for message in following) == data
+        finally:
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+
+        assert [message["type"] for message in messages] == ["http.response.start"]
+        assert app.active == sum(request_activity().values()) == 0
 
     asyncio.run(run())
 
@@ -1007,8 +1419,8 @@ def test_replay_callsite_distinguishes_live_legacy_snapshot_root_probes(snapshot
     from pathlib import Path
     from threading import get_ident
 
-    from archivebox.core.models import Snapshot
     from archivebox.core.replay_timing import replay_io_callsite
+    from archivebox.misc.replay_open import select_output_root
 
     snapshot.fs_version = "0.9.0"
     *_, legacy = snapshot.storage_path_candidates()
@@ -1021,7 +1433,7 @@ def test_replay_callsite_distinguishes_live_legacy_snapshot_root_probes(snapshot
     observed = []
 
     def observe(frame, event, _arg):
-        if event == "call" and frame.f_code in methods and frame.f_back.f_code is Snapshot.output_dir.fget.__code__:
+        if event == "call" and frame.f_code in methods and frame.f_back.f_code is select_output_root.__code__:
             observed.append((methods[frame.f_code], frame.f_back.f_lineno, replay_io_callsite(get_ident())))
 
     profile = sys.getprofile()
@@ -1184,8 +1596,8 @@ def test_replay_slow_sample_groups_real_lexical_paths_without_logging_them(snaps
 
     from django.test import override_settings
 
-    from archivebox.core.models import Snapshot
     from archivebox.core.replay_timing import replay_io_sample
+    from archivebox.misc.replay_open import select_output_root
     from archivebox.misc.serve_static import _open_archive_path
 
     snapshot.fs_version = "0.9.0"
@@ -1199,7 +1611,7 @@ def test_replay_slow_sample_groups_real_lexical_paths_without_logging_them(snaps
     samples = []
 
     def collect(frame, event, _arg):
-        if event == "call" and frame.f_code is candidate and frame.f_back.f_code is Snapshot.output_dir.fget.__code__:
+        if event == "call" and frame.f_code is candidate and frame.f_back.f_code is select_output_root.__code__:
             samples.append(replay_io_sample(get_ident(), include_parent_groups=True))
         elif event == "return" and frame.f_code is _open_archive_path.__wrapped__.__code__ and _arg is not None:
             samples.append(replay_io_sample(get_ident(), include_parent_groups=True))
@@ -1234,6 +1646,54 @@ def test_replay_slow_sample_groups_real_lexical_paths_without_logging_them(snaps
         for digest in (group.split(":", 1)[-1] for group in [*root, *first, *third])
     )
     assert not any(value in str(samples) for value in (str(current), str(snapshot.pk), "private-capture-name", "first.log"))
+
+
+def test_replay_slow_sample_distinguishes_directory_and_link_containment(tmp_path, settings):
+    from threading import get_ident
+
+    from django.test import RequestFactory
+
+    from archivebox.core.replay_timing import replay_io_sample
+    from archivebox.misc.serve_static import _render_directory_index, _resolve_contained_path, _resolve_existing_path
+
+    settings.REPLAY_PHASE_TIMING = True
+    root = tmp_path.resolve()
+    directory = root / "replay-directory"
+    directory.mkdir()
+    target = directory / "captured-output.txt"
+    target.write_text("captured bytes")
+    (directory / "contained-alias.txt").symlink_to(target.name)
+    observed = []
+
+    def collect(frame, event, _arg):
+        if event == "call" and frame.f_code is _resolve_existing_path.__code__:
+            index = frame.f_back.f_back
+            observed.append(
+                (
+                    frame.f_lineno,
+                    index.f_lineno if index.f_code is _render_directory_index.__code__ else None,
+                    replay_io_sample(get_ident(), include_parent_groups=True),
+                ),
+            )
+
+    previous = sys.getprofile()
+    sys.setprofile(collect)
+    try:
+        assert _resolve_contained_path(root, target) == target
+        page = _render_directory_index(RequestFactory().get("/nested/?files=1"), "nested", directory, root)
+    finally:
+        sys.setprofile(previous)
+
+    assert page.status_code == 200 and b"contained-alias.txt" in page.content
+    (ordinary_line, ordinary_caller, ordinary), (directory_line, directory_caller, directory_sample), (link_line, link_caller, link) = (
+        observed
+    )
+    assert ordinary_caller is None
+    assert directory_caller is not None and link_caller is not None and directory_caller != link_caller
+    assert ordinary == (f"_resolve_existing_path:{ordinary_line}", ())
+    assert directory_sample == (f"_resolve_existing_path:{directory_line} caller=_render_directory_index:{directory_caller}", ())
+    assert link == (f"_resolve_existing_path:{link_line} caller=_render_directory_index:{link_caller}", ())
+    assert all(str(root) not in name and "contained-alias" not in name for _, _, (name, _) in observed)
 
 
 def test_pending_source_open_log_names_blocked_read_syscall(snapshot, initialized_archive, caplog):
@@ -1325,3 +1785,105 @@ def test_replay_kernel_wait_omits_running_or_exited_thread():
     assert len(native_ids) == 1
     assert replay_io_kernel_wait(native_ids[0]) is None
     assert replay_io_kernel_wait(get_native_id()) is None
+
+
+@pytest.mark.parametrize(
+    ("wchan", "expected"),
+    [
+        (b"folio_wait_bit_common\n", "folio_wait"),
+        (b"request_wait_answer\n", "fuse"),
+        (b"d_alloc_parallel\n", "dentry_parallel"),
+        (b"folio_wait_bit_common_trampoline\n", None),
+        (b"0\n", None),
+    ],
+)
+def test_replay_kernel_wait_only_reports_allowlisted_labels(monkeypatch, wchan, expected):
+    from io import BytesIO
+    from types import SimpleNamespace
+
+    from archivebox.core import replay_timing
+
+    def read_wchan(path, mode, *, buffering):
+        assert (path, mode, buffering) == ("/proc/self/task/123/wchan", "rb", 0)
+        return BytesIO(wchan)
+
+    monkeypatch.setattr(replay_timing, "sys", SimpleNamespace(platform="linux"))
+    monkeypatch.setattr(replay_timing, "open", read_wchan, raising=False)
+    assert replay_timing.replay_io_kernel_wait(123) == expected
+
+
+def test_installed_replay_asset_does_not_take_an_ordinary_slot_or_skip_snapshot_auth(snapshot, initialized_archive, tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from django.test import override_settings
+
+    from archivebox.core import installed_replay_assets
+    from archivebox.core.asgi import ArchiveBoxASGIHandler
+
+    scope = replay_scope(snapshot)
+    library = tmp_path / "library"
+    binary = library / "cache/prepared.js.gz"
+    binary.parent.mkdir(parents=True)
+    wire = gzip.compress(b"const ownedReplayAsset = true;", mtime=0)
+    binary.write_bytes(wire)
+    response_headers = {
+        "Content-Type": "application/javascript",
+        "Content-Encoding": "gzip",
+        "Vary": "Accept-Encoding",
+        "Cache-Control": "public, no-cache",
+        "ETag": '"prepared-gzip"',
+        "Service-Worker-Allowed": "/",
+    }
+    provider = SimpleNamespace(
+        INSTALLED_REPLAY_ASSET_ROUTES=(("replay/prepared.js", b"serveIndex=1"),),
+        installed_replay_asset=lambda config, path: (binary, response_headers) if path == "replay/prepared.js" else None,
+    )
+    monkeypatch.setattr(installed_replay_assets, "get_installed_replay_asset_provider", lambda: provider)
+    path = "/replay/prepared.js"
+    request = {
+        **scope,
+        "path": path,
+        "raw_path": path.encode(),
+        "query_string": b"serveIndex=1",
+        "headers": [*scope["headers"], (b"accept-encoding", b"gzip")],
+    }
+
+    async def check_visibility(expected):
+        app = ReplayAdmission(ArchiveBoxASGIHandler(), max_active=2)
+        busy = ApplicationCommunicator(app, scope)
+        assert not busy.future.done()
+        await asyncio.sleep(0)
+        try:
+            assert app.active == 1
+            result = await exchange(app, request)
+            assert result[0]["status"] == expected
+            assert app.active == 1 and app.active_static == app.waiting_static == 0
+            if expected == 302:
+                assert b"service-worker-allowed" not in {name.lower() for name, _ in result[0]["headers"]}
+                return
+
+            assert b"".join(message.get("body", b"") for message in result) == wire
+            conditional = {**request, "headers": [*request["headers"], (b"if-none-match", b'"prepared-gzip"')]}
+            checked = await exchange(app, conditional)
+            assert checked[0]["status"] == 304
+            headers = {name.lower(): value for name, value in checked[0]["headers"]}
+            assert headers[b"service-worker-allowed"] == b"/" and b"accept-encoding" in headers[b"vary"].lower()
+            head = await exchange(app, {**request, "method": "HEAD"})
+            assert head[0]["status"] == 200 and not b"".join(message.get("body", b"") for message in head)
+            for unchanged in (
+                scope,
+                {**request, "query_string": b"serveIndex=0"},
+                {**request, "headers": [*scope["headers"], (b"accept-encoding", b"gzip;q=0")]},
+                {**request, "headers": [*request["headers"], (b"range", b"bytes=0-5")]},
+            ):
+                assert (await exchange(app, unchanged))[0]["status"] == 429
+            assert not app.application.responses
+        finally:
+            await busy.send_input({"type": "http.disconnect"})
+            await busy.wait(timeout=5)
+
+    with override_settings(CONFIG=settings.CONFIG.model_copy(update={"ABXPKG_LIB_DIR": library})):
+        asyncio.run(check_visibility(200))
+        snapshot.config = {**snapshot.config, "PERMISSIONS": "private"}
+        snapshot.save(update_fields=["config"])
+        asyncio.run(check_visibility(302))

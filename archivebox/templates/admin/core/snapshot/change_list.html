@@ -1,9 +1,94 @@
 {% extends "admin/change_list.html" %}{% load static %}
+{% block bodyclass %}{{ block.super }}{% if not embedded_changelist %} snapshot-library-page{% endif %}{% endblock %}
 {% block search_stream_head %}
 {% if not embedded_changelist %}
+{# Hold the outgoing Library frame without crossfading unrelated titles and thumbnails. #}
+<style>
+  @view-transition { navigation: auto; }
+  ::view-transition-group(root), ::view-transition-old(root), ::view-transition-new(root) { animation: none; }
+  /* The captured frame must never receive a click intended for a live link. */
+  ::view-transition { pointer-events: none; }
+  ::view-transition-old(root) { display: none; }
+</style>
+<script>
+  {
+    // Keep incremental painting on direct visits, reloads and other admin pages.
+    const libraryPaths = ['{% url "admin:core_snapshot_changelist" %}', '{% url "admin:grid" %}'];
+    const isLibrary = url => url && libraryPaths.includes(new URL(url).pathname);
+    // A captured frame cannot receive a second navigation. Only pair frames
+    // when the sidebar changes. List and grid share the same links.
+    const sameSidebar = url => {
+      const other = new URL(url);
+      return libraryPaths.includes(other.pathname) &&
+        other.searchParams.get('sidebar') === new URL(location.href).searchParams.get('sidebar');
+    };
+    // Chromium can still show the previous frame after committing the next
+    // document. A click then targets <html>, before any link exists to hit.
+    // Carry only the visible link bounds across this one navigation with the same sidebar.
+    const sidebarKey = 'archivebox.sidebar-links';
+    function saveLinks(from) {
+      const tree = document.querySelector('#folder-sidebar .folder-tree');
+      if (!tree?.checkVisibility({visibilityProperty: true}) || document.querySelector(':popover-open, :modal')) return;
+      const clip = tree.getBoundingClientRect();
+      if (!clip.width || !clip.height) return;
+      const links = [];
+      for (const link of tree.querySelectorAll('a.library-link[href]')) {
+        const {left, right, top, bottom} = link.getBoundingClientRect();
+        if (bottom <= clip.top || top >= clip.bottom || right <= clip.left || left >= clip.right) continue;
+        if (link.origin !== location.origin || link.pathname !== location.pathname || !link.search) continue;
+        // The hover actions overlap the link even when they are transparent.
+        const actions = link.parentElement.querySelector(':scope > .folder-row-actions');
+        const end = actions?.getBoundingClientRect().left || right;
+        links.push([Math.max(left, clip.left), Math.min(right, end, clip.right),
+                    Math.max(top, clip.top), Math.min(bottom, clip.bottom), link.search]);
+      }
+      try { sessionStorage.setItem(sidebarKey, JSON.stringify({from, links})); } catch {}
+    }
+    window.addEventListener('pageswap', event => {
+      const to = event.activation?.entry?.url;
+      if (event.activation?.navigationType === 'push' && event.activation.from && to && sameSidebar(to)) {
+        saveLinks(event.activation.from.key);
+      }
+      if (event.viewTransition && (!isLibrary(to) || sameSidebar(to))) {
+        event.viewTransition.skipTransition();
+      }
+    });
+    const activation = window.navigation?.activation;
+    if ('onpagereveal' in window && isLibrary(activation?.from?.url) && activation.navigationType !== 'reload') {
+      if (activation.navigationType === 'push' && sameSidebar(activation.from.url)) {
+        function earlyClick(event) {
+          if (event.target !== document.documentElement || !event.isTrusted || event.defaultPrevented ||
+              event.button || !event.detail || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+          try {
+            const saved = JSON.parse(sessionStorage.getItem(sidebarKey));
+            if (saved?.from !== activation.from.key) return;
+            const hit = saved.links.find(([left, right, top, bottom]) =>
+              event.clientX >= left && event.clientX < right && event.clientY >= top && event.clientY < bottom);
+            // Reuse the filter on the incoming path so a grid/list toggle sticks.
+            if (hit) location.search = hit[4];
+          } catch {}
+        }
+        document.addEventListener('click', earlyClick);
+        window.addEventListener('pagereveal', () => {
+          document.removeEventListener('click', earlyClick);
+          try { sessionStorage.removeItem(sidebarKey); } catch {}
+        }, {once: true});
+      }
+      const link = document.createElement('link');
+      link.rel = 'expect';
+      // The toolbar is stable before the result stream finishes. Reveal it
+      // with the sidebar so its links are immediately usable.
+      link.href = sameSidebar(activation.from.url) ? '#snapshot-library-toolbar-ready' : '#snapshot-library-ready';
+      link.setAttribute('blocking', 'render');
+      document.head.append(link);
+    }
+  }
+</script>
 <link rel="preload" as="font" type="font/woff2" href="{% static 'fonts/open-sans/latin-normal.woff2' %}" crossorigin>
+{% if not snapshot_list_assets %}
 <link rel="preload" as="style" href="{% static 'typography.css' %}">
 <link rel="preload" as="style" href="{% static 'fonts/open-sans/font.css' %}">
+{% endif %}
 {% url 'admin:core_snapshot_search_stream' as endpoint %}
 {% include 'includes/search_stream_head.html' with complete=cl.search_stream_complete mode=cl.search_mode %}
 {% endif %}
@@ -17,12 +102,16 @@
 <script src="{% static 'admin/js/actions.js' %}" defer></script>
 {% endif %}
 {% endblock %}
-{% block extrastyle %}{{ block.super }}<link rel="stylesheet" href="{% static 'library/folders.css' %}">{% endblock %}
+{% block extrastyle %}{{ block.super }}{% if not snapshot_list_assets %}<link rel="stylesheet" href="{% static 'library/folders.css' %}">{% endif %}{% endblock %}
 {% block extrahead %}
 {% if not embedded_changelist %}
+{% if snapshot_list_assets %}
+<script src="{% static 'snapshot-list.js' %}"></script>
+{% else %}
 <link rel="stylesheet" href="{% static 'search/field.css' %}">
 <script src="{% static 'search/field.js' %}"></script>
 <script src="{% static 'library/layout.js' %}"></script>
+{% endif %}
 {% endif %}
 {% if admin_timing_clean_url %}<script>history.replaceState(history.state, '', '{{ admin_timing_clean_url|escapejs }}' + location.hash);</script>{% endif %}
 {{ block.super }}
@@ -38,7 +127,7 @@
 {% endif %}
 {{ block.super }}
 {% if not embedded_changelist and not search_fragment %}
-<span class="snapshot-library-ready" hidden></span>
+<span id="snapshot-library-ready" class="snapshot-library-ready" hidden></span>
 </div>
 {% include "core/folder_dialog.html" with search_field_assets_in_head=True %}{% endif %}
 {% endblock %}

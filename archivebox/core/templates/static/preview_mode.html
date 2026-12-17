@@ -1,0 +1,113 @@
+{% load i18n %}
+<style>
+  .preview-mode {
+    display: inline-flex;
+    flex: none;
+    padding: 2px;
+    gap: 2px;
+    background: #f3f5f8;
+    border: 1px solid #dfe4eb;
+    border-radius: 6px;
+  }
+  .preview-mode[hidden] { display: none; }
+  .preview-mode a {
+    font: 500 12px/20px var(--font-family-primary);
+    padding: 0 8px;
+    border-radius: 4px;
+    color: #586782;
+    text-decoration: none;
+  }
+  .preview-mode a[aria-pressed=true] {
+    color: #1456b8;
+    background: white;
+    box-shadow: 0 1px 3px #22365026;
+  }
+  .preview-mode a:hover { color: #1456b8; }
+  body[data-zip-view="repository-card"] .preview-mode { display: none; }
+  iframe.document-preview { display: block; width: 100%; border: 0; background: white; }
+  body:has(> iframe.document-preview) { display: flex; flex-direction: column; height: 100vh; }
+  body > iframe.document-preview { flex: 1; min-height: 0; }
+</style>
+<div class="preview-mode" role="group" aria-label="{% translate 'File view' %}" {% if not standalone %}hidden{% endif %}>
+  <a role="button" data-view="preview" href="?preview=1&amp;raw=1&amp;view=preview">{% translate "Preview" %}</a>
+  <a role="button" data-view="source" href="?preview=1&amp;raw=1&amp;view=source">{% translate "Source" %}</a>
+</div>
+{% if output_path or markdown %}<script id="archivebox-marked">{% include "static/marked.umd.min.js" %}</script>{% endif %}
+<script id="archivebox-preview-mode">
+  // Both file URLs and ZIP members select a view without changing the download.
+  const modeButtons = document.querySelector(".preview-mode");
+  const isDocument = name => /\.(md|markdown|html?)$/i.test(name);
+  const viewParams = new URLSearchParams(location.protocol === "file:" ? location.hash.slice(1) : location.search);
+  function selectView(mode) {
+    for (const link of modeButtons.children) {
+      link.setAttribute("aria-pressed", link.dataset.view === mode);
+    }
+  }
+  function setView(mode, path) {
+    selectView(mode);
+    if (path) viewParams.set("file", path);
+    else viewParams.delete("file");
+    if (mode) viewParams.set("view", mode);
+    else viewParams.delete("view");
+    const url = new URL(location.href);
+    // Browsers permit fragment-only history changes on local exports.
+    if (url.protocol === "file:") url.hash = viewParams;
+    else url.search = viewParams;
+    history.replaceState(history.state, "", url);
+    if (window.name === "preview" && window !== parent)
+      parent.postMessage({type: "archivebox-preview-mode", mode, path}, "*");
+  }
+  async function showDocument(pre, name, mode, resolveImages) {
+    pre.hidden = mode === "preview";
+    if (pre.nextElementSibling?.matches("iframe.document-preview")) pre.nextElementSibling.remove();
+    if (!pre.hidden) return;
+    // Treat archived markup and Markdown output alike. Neither belongs in
+    // the viewer DOM or needs scripts, forms, nested frames or network access.
+    const frame = document.createElement("iframe");
+    frame.title = name;
+    frame.className = "document-preview";
+    frame.setAttribute("sandbox", "");
+    frame.referrerPolicy = "no-referrer";
+    const markdown = /\.(md|markdown)$/i.test(name);
+    const text = pre.textContent;
+    let body = markdown ? marked.parse(text) : text;
+    // Parse in an inert template. Attaching captured markup to the viewer
+    // would start requests before we could resolve the archived images.
+    if (resolveImages && /<img\b/i.test(body)) {
+      const template = document.createElement("template");
+      template.innerHTML = body;
+      // A second Source/Preview toggle can supersede a pending range read.
+      pre.after(frame);
+      await resolveImages(template);
+      if (!frame.isConnected) return;
+      body = template.innerHTML;
+    }
+    frame.srcdoc = `<!doctype html><meta charset="utf-8">
+      <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+      <style>body{margin:16px;overflow-wrap:anywhere}img{max-width:100%}pre{overflow:auto}</style>` +
+      (markdown ? '<style>body{font:15px/1.6 system-ui;color:#1f2328}pre{background:#f6f8fa;padding:12px}table{border-collapse:collapse}td,th{border:1px solid #dfe4eb;padding:5px 10px}</style>' : '') + body;
+    if (!frame.isConnected) pre.after(frame);
+  }
+  {% if standalone %}
+  document.addEventListener("DOMContentLoaded", () => {
+    const pre = document.querySelector("pre.archivebox-text-preview");
+    if (!pre) return;
+    function display(params) {
+      const mode = params.get("view") === "preview" ? "preview" : "source";
+      selectView(mode);
+      showDocument(pre, document.title, mode);
+    }
+    display(viewParams);
+    // Changing the mode in an exported folder updates the child fragment
+    // without reloading the file or firing DOMContentLoaded again.
+    if (location.protocol === "file:") window.addEventListener("hashchange", () => display(new URLSearchParams(location.hash.slice(1))));
+    modeButtons.onclick = event => {
+      const mode = event.target.dataset.view;
+      if (!mode || event.metaKey || event.ctrlKey || event.shiftKey) return;
+      event.preventDefault();
+      setView(mode);
+      showDocument(pre, document.title, mode);
+    };
+  });
+  {% endif %}
+</script>

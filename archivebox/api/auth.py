@@ -15,16 +15,12 @@ def get_or_create_api_token(user: User | None):
     from archivebox.api.models import APIToken
 
     if user and user.is_superuser:
-        api_tokens = APIToken.objects.filter(created_by_id=user.pk, expires__gt=timezone.now())
-        if api_tokens.exists():
-            # unexpired token exists, use it
-            api_token = api_tokens.last()
-        else:
-            # does not exist, create a new one
+        # Every admin page needs the token itself. The same SELECT also
+        # establishes whether one exists, without a race between two reads.
+        api_token = APIToken.objects.filter(created_by_id=user.pk, expires__gt=timezone.now()).last()
+        if api_token is None:
             api_token = APIToken.objects.create(created_by_id=user.pk, expires=timezone.now() + timedelta(days=120))
 
-        if api_token is None:
-            return None
         assert api_token.is_valid(), f"API token is not valid {api_token}"
 
         return api_token

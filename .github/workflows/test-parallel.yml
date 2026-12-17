@@ -25,15 +25,16 @@ env:
 
 jobs:
   discover-tests:
+    permissions:
+      actions: read
+      contents: read
+      id-token: write
     name: Discover every test
     # Discovery stays hosted so an offline local pool cannot block routing.
     runs-on: ubuntu-26.04
     outputs:
       tests: ${{ steps.discover.outputs.tests }}
       runner: ${{ steps.runner.outputs.use-runner || '["ubuntu-26.04"]' }}
-      source_pack_supported: ${{ steps.source-pack.outputs.supported }}
-      source_pack_id: ${{ steps.source-upload.outputs.artifact-id }}
-      source_pack_sha256: ${{ steps.source-pack.outputs.sha256 }}
 
     steps:
       - name: Select available CI capacity
@@ -48,42 +49,17 @@ jobs:
           submodules: true
           fetch-depth: 1
 
-      - name: Pack the exact shallow source for hosted tests
-        id: source-pack
-        run: |
-          set -Eeuo pipefail
-          [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]] || exit 1
-          unsupported() {
-            echo "supported=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          }
-          case "$GITHUB_REF" in
-            refs/heads/*|refs/pull/*) ;;
-            *) unsupported ;;
-          esac
-          [[ "$(git rev-parse --is-shallow-repository)" == true ]] || unsupported
-          [[ "$(cat "$(git rev-parse --git-path shallow)")" == "$GITHUB_SHA" ]] || unsupported
-          gitlinks="$(git ls-tree -r --format='%(objectmode)' "$GITHUB_SHA" | grep -c '^160000$' || [[ "$?" == 1 ]])"
-          lfs="$(git grep -l -F 'filter=lfs' "$GITHUB_SHA" -- .gitattributes ':(glob)**/.gitattributes' || [[ "$?" == 1 ]])"
-          if [[ "$gitlinks" != 0 || -n "$lfs" || -e .gitmodules || -e .lfsconfig ]]; then
-            unsupported
-          fi
-          # Transfer only objects reachable at this shallow boundary, never checkout credentials or workspace files.
-          printf '%s\n' "$GITHUB_SHA" | git pack-objects --stdout --revs > "$RUNNER_TEMP/test-source.pack"
-          digest="$(sha256sum "$RUNNER_TEMP/test-source.pack")"
-          echo "sha256=${digest%% *}" >> "$GITHUB_OUTPUT"
-          echo "supported=true" >> "$GITHUB_OUTPUT"
-
-      - name: Upload the shallow test source
-        id: source-upload
-        if: steps.source-pack.outputs.supported == 'true'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - name: Set up archivebox-proxy
+        if: >-
+          github.repository == 'ArchiveBox/ArchiveBox' && (github.ref_name == 'dev' || github.ref_name == 'main') &&
+          (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+        uses: ArchiveBox/monorepo/.github/actions/setup-archivebox-proxy@f91164d859e94809c97b1df8d0d45bac01fb89d3
         with:
-          name: test-source-${{ github.run_attempt }}-${{ github.sha }}
-          path: ${{ runner.temp }}/test-source.pack
-          if-no-files-found: error
-          compression-level: 0
-          retention-days: 30
+          proxy: ${{ vars[runner.environment == 'self-hosted' && 'ARCHIVEBOX_PROXY_LAN_URL' || 'ARCHIVEBOX_PROXY_TAILNET_URL'] }}
+          ca: ${{ vars.ARCHIVEBOX_PROXY_CA }}
+          tailscale-tags: ${{ vars.ARCHIVEBOX_PROXY_TAILSCALE_TAGS }}
+          tailscale-client-id: ${{ vars[github.ref_name == 'dev' && 'ARCHIVEBOX_PROXY_TAILSCALE_CLIENT_ID_DEV' || 'ARCHIVEBOX_PROXY_TAILSCALE_CLIENT_ID'] }}
+          tailscale-audience: ${{ vars[github.ref_name == 'dev' && 'ARCHIVEBOX_PROXY_TAILSCALE_AUDIENCE_DEV' || 'ARCHIVEBOX_PROXY_TAILSCALE_AUDIENCE'] }}
 
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
@@ -177,7 +153,9 @@ jobs:
           CI_RUNNER_ENVIRONMENT: ${{ runner.environment }}
           CI_TEST_MAX_WORKERS: ${{ matrix.test.max_workers }}
         run: |
-          workers=2
+          # Several self-hosted runners share one machine. Parallelize across
+          # batches there so concurrent browsers and crawls fit in memory.
+          workers=1
           if [[ "$CI_RUNNER_ENVIRONMENT" == github-hosted ]]; then
             workers="$(nproc)"
           fi
@@ -193,63 +171,9 @@ jobs:
           } >> "$GITHUB_ENV"
 
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        if: runner.environment != 'github-hosted' || needs.discover-tests.outputs.source_pack_supported == 'false'
         with:
           submodules: true
           fetch-depth: 1
-
-      - name: Check the discovery artifact reference
-        if: runner.environment == 'github-hosted' && needs.discover-tests.outputs.source_pack_supported != 'false'
-        env:
-          SOURCE_PACK_SUPPORTED: ${{ needs.discover-tests.outputs.source_pack_supported }}
-          SOURCE_PACK_ID: ${{ needs.discover-tests.outputs.source_pack_id }}
-          SOURCE_PACK_SHA256: ${{ needs.discover-tests.outputs.source_pack_sha256 }}
-        # A missing ID must not make download-artifact fetch all artifacts.
-        run: '[[ "$SOURCE_PACK_SUPPORTED" == true && "$SOURCE_PACK_ID" =~ ^[1-9][0-9]*$ && "$SOURCE_PACK_SHA256" =~ ^[0-9a-f]{64}$ ]]'
-
-      - name: Download the exact shallow test source
-        if: runner.environment == 'github-hosted' && needs.discover-tests.outputs.source_pack_supported == 'true'
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
-          # Failed-job reruns can reuse discovery from an earlier attempt.
-          artifact-ids: ${{ needs.discover-tests.outputs.source_pack_id }}
-          path: ${{ runner.temp }}/test-source
-          merge-multiple: true
-
-      - name: Restore the shallow Git checkout
-        if: runner.environment == 'github-hosted' && needs.discover-tests.outputs.source_pack_supported == 'true'
-        env:
-          SOURCE_PACK_SHA256: ${{ needs.discover-tests.outputs.source_pack_sha256 }}
-          GIT_LFS_SKIP_SMUDGE: '1'
-        run: |
-          set -Eeuo pipefail
-          [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ && ! -e .git ]]
-          pack="$RUNNER_TEMP/test-source/test-source.pack"
-          digest="$(sha256sum "$pack")"
-          [[ "${digest%% *}" == "$SOURCE_PACK_SHA256" ]] || exit 1
-          git init --quiet --template= --initial-branch=main
-          git config --local gc.auto 0
-          git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
-          printf '%s\n' "$GITHUB_SHA" > .git/shallow
-          git index-pack --stdin --strict < "$pack"
-          case "$GITHUB_REF" in
-            refs/heads/*)
-              branch="${GITHUB_REF#refs/heads/}"
-              remote_ref="refs/remotes/origin/$branch"
-              git update-ref "$remote_ref" "$GITHUB_SHA"
-              git checkout --quiet -B "$branch" "$remote_ref"
-              ;;
-            refs/pull/*)
-              remote_ref="refs/remotes/pull/${GITHUB_REF#refs/pull/}"
-              git update-ref "$remote_ref" "$GITHUB_SHA"
-              git checkout --quiet --detach "$remote_ref"
-              ;;
-            *) exit 1 ;;
-          esac
-          [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
-          [[ "$(git rev-parse --is-shallow-repository)" == true && "$(git rev-list --count HEAD)" == 1 ]]
-          status="$(git status --porcelain=v1 --untracked-files=all)"
-          [[ -z "$status" ]]
 
       - name: Use the standard Ubuntu archive on hosted Linux
         if: runner.os == 'Linux' && runner.environment == 'github-hosted'
@@ -279,7 +203,7 @@ jobs:
       # Self-hosted tool storage survives jobs. Normal abxpkg validation and
       # install locks allow reuse across files; cold-install tests use tmp_path.
       - name: Reuse persistent runner tools
-        if: runner.environment == 'self-hosted'
+        if: strategy.job-index != 0 && runner.environment == 'self-hosted'
         env:
           PERSISTENT_ABXPKG_LIB: ${{ runner.tool_cache }}/abxpkg/${{ github.repository }}/${{ steps.python.outputs.python-version }}
         run: |
@@ -303,7 +227,7 @@ jobs:
           PYTHON
 
       - name: Reuse validated runtime dependencies
-        if: runner.environment != 'self-hosted'
+        if: strategy.job-index != 0 && runner.environment == 'github-hosted'
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: ${{ runner.temp }}/archivebox-lib
@@ -339,14 +263,9 @@ jobs:
             --lib="$ABXPKG_LIB_DIR" \
             "${dependency_sources[@]}"
 
-      # Restore locked wheels across nearby releases so the hosted matrix does
-      # not request the same packages from the CI proxy in every shard.
+      # Run one clean install per matrix through the same CI proxy.
       - name: Cache Python wheels
-        id: uv-cache
-        if: >-
-          runner.environment == 'github-hosted' &&
-          github.repository == 'ArchiveBox/ArchiveBox' && (github.ref_name == 'dev' || github.ref_name == 'main') &&
-          (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+        if: strategy.job-index != 0 && runner.environment == 'github-hosted'
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: ${{ runner.temp }}/uv-cache
@@ -357,14 +276,27 @@ jobs:
         env:
           TEST_EXTRA: ${{ matrix.test.extra }}
           UV_CACHE_DIR: ${{ runner.temp }}/uv-cache
-          UV_NO_CACHE: ${{ steps.uv-cache.outcome == 'success' && '0' || '1' }}
+          UV_NO_CACHE: ${{ strategy.job-index == 0 && '1' || '0' }}
+          CI_RUNNER_ENVIRONMENT: ${{ runner.environment }}
+          CI_PYTHON: ${{ steps.python.outputs.python-version }}
         run: |
           set -Eeuo pipefail
           extra_args=()
           if [[ -n "$TEST_EXTRA" ]]; then
             extra_args=(--extra "$TEST_EXTRA")
           fi
+          # Checkout cleans .venv and the runner clears its temp directory. Keep
+          # one environment per worker and Python, and reconcile it on every job.
+          if [[ "$CI_RUNNER_ENVIRONMENT" == self-hosted && "$UV_NO_CACHE" == 0 ]]; then
+            root="${RUNNER_TOOL_CACHE:?}/uv/$GITHUB_REPOSITORY/$RUNNER_NAME"
+            export UV_CACHE_DIR="$root/cache"
+            export UV_PROJECT_ENVIRONMENT="$root/$CI_PYTHON"
+          fi
           uv sync --locked --no-default-groups --group test "${extra_args[@]}"
+          # Keep the override out of nested uv projects launched by tests.
+          if [[ "$CI_RUNNER_ENVIRONMENT" == self-hosted && "$UV_NO_CACHE" == 0 ]]; then
+            ln -sT "$UV_PROJECT_ENVIRONMENT" .venv
+          fi
 
       - name: Run ${{ matrix.test.name }}
         env:

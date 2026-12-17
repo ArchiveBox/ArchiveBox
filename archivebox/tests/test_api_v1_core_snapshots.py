@@ -87,6 +87,33 @@ def test_snapshot_list_filters_receipt_crawl_before_pagination(client, api_admin
     assert str(historical.pk).replace("-", "") not in found
 
 
+def test_snapshot_list_advertises_exact_id_queries_for_result_hydration(client, api_admin_user, api_headers):
+    from archivebox.core.models import ArchiveResult
+
+    crawl = Crawl.objects.create(urls="https://archivebox.io/screenshots/", created_by=api_admin_user)
+    snapshots = [
+        Snapshot.objects.create(url=f"https://archivebox.io/screenshots/?capture={index}", crawl=crawl, status=status)
+        for index, status in enumerate(("sealed", "paused", "sealed"))
+    ]
+    for snapshot in snapshots:
+        ArchiveResult.objects.create(snapshot=snapshot, plugin="screenshot", status="succeeded")
+
+    metadata = client.get("/api/v1/core/snapshots", {"status": "sealed"}, **api_headers)
+    assert metadata.status_code == 200, metadata.content
+    assert metadata.headers["X-ArchiveBox-Snapshot-ID-Query"] == "id__in"
+    ids = [str(snapshot.pk) for snapshot in snapshots[:2]]
+    hydrated = client.get(
+        "/api/v1/core/snapshots",
+        {"search_mode": "query", "search": "id__in:" + ",".join(ids), "with_archiveresults": "true", "limit": 2},
+        **api_headers,
+    )
+    assert hydrated.status_code == 200, hydrated.content
+    rows = {item["id"]: item for item in hydrated.json()["items"]}
+    assert set(rows) == set(ids)
+    assert [rows[snapshot_id]["status"] for snapshot_id in ids] == ["sealed", "paused"]
+    assert all([result["plugin"] for result in row["archiveresults"]] == ["screenshot"] for row in rows.values())
+
+
 def test_snapshot_delete_only_queues_cleanup(client, api_headers):
     created = client.post(
         "/api/v1/core/snapshots",
@@ -184,6 +211,8 @@ def test_snapshots_api_polls_status_and_modified_range_without_scanning_history(
             cursor.execute("EXPLAIN QUERY PLAN " + sql)
             plan = " ".join(str(row[-1]) for row in cursor.fetchall())
             assert "status=? AND modified_at>? AND modified_at<?" in plan, plan
+            assert "TEMP B-TREE" not in plan, plan
+            assert '"config"' not in sql and '"notes"' not in sql, sql
 
 
 def test_existing_snapshot_metadata_sync_does_not_wait_for_active_crawl(client, api_admin_user, api_headers):

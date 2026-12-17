@@ -519,7 +519,10 @@ def test_ci_collects_runtime_logs_without_following_snapshot_symlinks(tmp_path):
     assert not any(path.is_symlink() for path in output.rglob("*"))
 
 
-@pytest.mark.parametrize("runner,limit", [("github-hosted", 0), ("github-hosted", 1), ("self-hosted", 0), ("self-hosted", 1)])
+@pytest.mark.parametrize(
+    "runner,limit",
+    [("github-hosted", 0), ("github-hosted", 1), ("self-hosted", 0), ("self-hosted", 1), ("self-hosted", 2)],
+)
 def test_ci_applies_declared_worker_limit_without_changing_runtime_paths(tmp_path, runner, limit):
     workflow = yaml.safe_load((REPO_ROOT / ".github/workflows/test-parallel.yml").read_text())
     step = next(
@@ -538,7 +541,7 @@ def test_ci_applies_declared_worker_limit_without_changing_runtime_paths(tmp_pat
         check=True,
     )
     written = dict(line.split("=", 1) for line in env_file.read_text().splitlines())
-    available = int(subprocess.check_output(["nproc"], text=True)) if runner == "github-hosted" else 2
+    available = int(subprocess.check_output(["nproc"], text=True)) if runner == "github-hosted" else 1
     assert int(written["CI_TEST_WORKERS"]) == (min(available, limit) if limit else available)
     assert written["DATA_DIR"] == str(tmp_path / "archivebox-test-data")
     assert written["PERSONAS_DIR"] == str(tmp_path / "abx-personas")

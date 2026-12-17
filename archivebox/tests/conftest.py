@@ -18,6 +18,7 @@ import ctypes
 from urllib.parse import urlsplit
 from datetime import timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from ipaddress import IPv6Address
 from pathlib import Path
 from threading import Event, Thread
 from types import SimpleNamespace
@@ -436,6 +437,10 @@ def live_server(request):
     server.thread.static_handler = lambda application: application
     server.start()
     try:
+        # Chromium opens separate connections for each visible snapshot origin.
+        # Django's ten-slot listen queue can reset card requests before the
+        # test server even accepts them, especially on macOS.
+        server.thread.httpd.socket.listen(socket.SOMAXCONN)
         yield server
     finally:
         server.stop()
@@ -510,6 +515,7 @@ def isolate_test_runtime(tmp_path, wayback_server, settings):
         **settings.CACHES,
         "default": {**settings.CACHES["default"], "LOCATION": str(tmp_path / "default-cache")},
         "search_results": {**settings.CACHES["search_results"], "LOCATION": tmp_path / "tmp" / "search-results"},
+        "thumbnails": {**settings.CACHES["thumbnails"], "LOCATION": tmp_path / "tmp" / "thumbnails"},
         "progress": {**settings.CACHES["progress"], "LOCATION": tmp_path / "tmp" / "progress"},
     }
     wayback_server.clear()
@@ -740,9 +746,24 @@ def blocking_http_server():
 
     request_started = Event()
     release_response = Event()
+    request_socket: socket.socket | None = None
+
+    def request_peer_closed(timeout: float = 0.0) -> bool:
+        # The handler still owns this socket while the origin response is blocked.
+        connection = request_socket
+        assert connection is not None
+        readable, _, _ = select.select([connection], [], [], timeout)
+        if not readable:
+            return False
+        try:
+            return not connection.recv(1, socket.MSG_PEEK)
+        except ConnectionResetError:
+            return True
 
     class BlockingHandler(BaseHTTPRequestHandler):
         def do_GET(self):
+            nonlocal request_socket
+            request_socket = self.connection
             request_started.set()
             release_response.wait()
             body = b"<html><head><title>Barrier</title></head><body>released</body></html>"
@@ -762,6 +783,7 @@ def blocking_http_server():
         url=f"http://127.0.0.1:{server.server_port}/",
         request_started=request_started,
         release_response=release_response,
+        request_peer_closed=request_peer_closed,
     )
     release_response.set()
     server.shutdown()
@@ -1612,7 +1634,7 @@ def init_archive(cwd: Path) -> None:
     assert result.returncode == 0, result.stderr
 
 
-def get_free_port() -> int:
+def get_free_port(*, bind_host: str = "127.0.0.1") -> int:
     # After the probe closes, the kernel can reuse an ephemeral port for an
     # outgoing connection before our test server binds it. Reserve outside that
     # range and keep the atomic claim across pytest workers and subprocesses.
@@ -1625,12 +1647,18 @@ def get_free_port() -> int:
     after = range(max(first_port, ephemeral_last + 1), 65536)
     port_count = len(before) + len(after)
     start = secrets.randbelow(port_count) if port_count else 0
+    family = socket.AF_INET6 if ":" in bind_host else socket.AF_INET
+    # Wildcard IPv6 serves both families, so an IPv4 listener must also
+    # conflict with the allocation probe, just as it does with the server.
+    dual_stack = family == socket.AF_INET6 and IPv6Address(bind_host).is_unspecified
     for offset in range(port_count):
         index = (start + offset) % port_count
         port = before[index] if index < len(before) else after[index - len(before)]
-        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        with socket.socket(family, socket.SOCK_STREAM) as sock:
             try:
-                sock.bind(("127.0.0.1", port))
+                if dual_stack:
+                    sock.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 0)
+                sock.bind((bind_host, port))
             except OSError as error:
                 if error.errno in (errno.EADDRINUSE, errno.EACCES):
                     continue

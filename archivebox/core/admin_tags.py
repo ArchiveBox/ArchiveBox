@@ -240,6 +240,7 @@ class TagAdmin(BaseModelAdmin):
             for key in ("tag", "tags__id__exact"):
                 if filters.get(key) == str(tag_pk):
                     filters.pop(key)
+                    filters.pop("tag_label", None)
                     filters.pop("p", None)
             return HttpResponseRedirect(f"{path}?{filters.urlencode()}" if filters else path)
         if not self.has_change_permission(request) and self.has_view_permission(request):
@@ -512,7 +513,7 @@ class TagAdmin(BaseModelAdmin):
         if count is None:
             count = tag.snapshot_set.count()
         return format_html(
-            '<a href="/admin/core/snapshot/?tags__id__exact={}">{} total</a>',
+            '<a href="/admin/core/snapshot/?tags__id__exact={}">{}</a>',
             tag.id,
             count,
         )

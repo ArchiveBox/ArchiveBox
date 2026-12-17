@@ -6,9 +6,10 @@ import os
 import posixpath
 import time
 from contextlib import closing
-from functools import cached_property, reduce
+from copy import deepcopy
+from functools import cached_property, lru_cache, reduce
 from pathlib import Path
-from typing import ClassVar, cast
+from typing import Any, ClassVar, cast
 from urllib.parse import quote, unquote, urlparse, urlsplit
 from uuid import UUID
 
@@ -23,9 +24,9 @@ from django.contrib.sessions.models import Session
 from django.contrib.sessions.backends.db import SessionStore
 from django.core import signing
 from django.core.exceptions import ValidationError
+from django.core.paginator import InvalidPage
 from django.db import connection
-from django.db.models import Case, F, Q, When
-from django.db.models.fields.json import HasKey, KeyTransform
+from django.db.models import Case, Q, When
 from django.http import Http404, HttpRequest, HttpResponse, HttpResponseForbidden, JsonResponse, QueryDict
 from django.shortcuts import redirect, render
 from django.utils.decorators import method_decorator
@@ -50,6 +51,7 @@ from archivebox.config.common import (
     SENSITIVE_CONFIG_VALUE_REDACTED,
     UI_MANAGED_CONFIG_KEYS,
     _plugin_config_properties,
+    _plugin_enabled_input_names,
     find_config_default,
     find_config_section,
     find_config_source,
@@ -96,6 +98,8 @@ from archivebox.misc.serve_static import (
     FAVICON_CACHE_CONTROL,
     _resolve_archive_path,
     _resolve_contained_path,
+    _resolve_existing_path,
+    _validate_archive_root,
     serve_static_with_byterange_support,
 )
 from archivebox.misc.util import (
@@ -115,9 +119,11 @@ from archivebox.plugins.discovery import (
     plugin_has_custom_full_response,
     serve_plugin_replay_asset,
     get_snapshot_role_paths,
+    get_plugin_presentation_modules,
     get_plugin_replay_roots,
 )
 from archivebox.plugins.forms import build_required_binary_url_lookup, get_plugin_config_binary_urls
+from archivebox.plugins.selection import AllCapturePluginsDisabledError
 from archivebox.personas.models import Persona
 from archivebox.plugins.views import get_config_definition_link
 from archivebox.progressmonitor.views import live_progress_view
@@ -129,7 +135,7 @@ from archivebox.search.config import (
     get_search_mode_options,
 )
 from archivebox.search.query import url_search_q
-from archivebox.search.views import get_cached_public_search_state, ranked_page_ids, search_row_cursor, streamed_page_ids
+from archivebox.search.views import get_cached_public_search_state, metadata_queryset, ranked_page_ids, search_row_cursor, streamed_page_ids
 
 
 @never_cache
@@ -167,7 +173,7 @@ def _files_index_target(snapshot: Snapshot, archivefile: str | None) -> str:
     return target
 
 
-def _find_snapshot_by_ref(snapshot_ref: str, *, request: HttpRequest | None = None) -> Snapshot | None:
+def _find_snapshot_by_ref(snapshot_ref: str, *, request: HttpRequest | None = None, card: bool = False) -> Snapshot | None:
     lookup = get_snapshot_lookup_key(snapshot_ref)
     if not lookup:
         return None
@@ -178,6 +184,21 @@ def _find_snapshot_by_ref(snapshot_ref: str, *, request: HttpRequest | None = No
     snapshots = Snapshot.objects.select_related("crawl", "crawl__created_by").defer("crawl__urls", "crawl__config", "crawl__notes")
 
     if len(lookup) == 12 and "-" not in lookup:
+        if card:
+            # Cards need the live permission and canonical URL, not the user's
+            # authentication fields or the full crawl and snapshot metadata.
+            snapshots = snapshots.only(
+                "id",
+                "permissions",
+                "url",
+                "timestamp",
+                "fs_version",
+                "bookmarked_at",
+                "created_at",
+                "downloaded_at",
+                "output_size",
+                "crawl__created_by__username",
+            )
         # Every cold thumbnail/replay host must seek, not scan all snapshot IDs.
         # Read the live row so permission changes and new collisions apply now.
         return snapshots.filter(id__suffix=lookup).order_by("-created_at", "-downloaded_at").first()
@@ -880,6 +901,18 @@ def _safe_archive_relpath(path: str) -> str | None:
     return cleaned
 
 
+@lru_cache(maxsize=4)
+def _replay_manifest_paths(plugin: str, output_str: str, manifest: str) -> tuple[dict[str, dict[str, Any]], str | None]:
+    # An asset burst shares a fallback selection, even when every URL differs.
+    # Key by the exact DB text: rewrites need not bump modified_at. Keep only
+    # the keys and the bit used by _resolve_output_file_path, never ORM rows.
+    files = ArchiveResult._replay_file_map(json.loads(manifest))
+    primary = ArchiveResult.resolve_embed_path(plugin, output_str, files)
+    root = {"root_relative": True}
+    relative: dict[str, Any] = {}
+    return {key: root if info.get("root_relative") else relative for key, info in files.items()}, primary
+
+
 def _resolve_archiveresult_relpath(
     snapshot: Snapshot,
     rel_path: str,
@@ -905,20 +938,13 @@ def _resolve_archiveresult_relpath(
     # own metadata. Include both requested keys to preserve legacy precedence.
     # Text outputs and rows without a declared primary still need the complete
     # manifest for the normal fallback selector.
-    # SQLite's Django key transform treats integer keys as array indices and
-    # cannot address quoted object keys on all supported SQLite versions.
+    # Older SQLite versions cannot address quoted object keys reliably.
     project_manifest = (
-        not include_all_files
-        and not plugin_output_is_text(plugin)
-        and not (connection.vendor == "sqlite" and ('"' in plugin_relpath or plugin_relpath.strip().lstrip("+-").isdigit()))
+        not include_all_files and not plugin_output_is_text(plugin) and not (connection.vendor == "sqlite" and '"' in plugin_relpath)
     )
     if project_manifest:
         results_query = results_query.annotate(
-            _replay_primary_files=_LinkManifest("output_files", "plugin", "output_str"),
-            _replay_requested_file=KeyTransform(plugin_relpath, "output_files"),
-            _replay_prefixed_file=KeyTransform(rel_path, "output_files"),
-            _replay_requested_present=HasKey(F("output_files"), plugin_relpath),
-            _replay_prefixed_present=HasKey(F("output_files"), rel_path),
+            _replay_primary_files=_LinkManifest("output_files", "plugin", "output_str", requested_paths=(plugin_relpath, rel_path)),
         )
     results = list(
         results_query.only("plugin", "output_str", *(() if project_manifest else ("output_files",))),
@@ -932,34 +958,14 @@ def _resolve_archiveresult_relpath(
     declared_paths: list[tuple[str, ArchiveResult]] = []
     historical_fallbacks: list[str] = []
     for result in results:
-        if project_manifest:
-            output_files = json.loads(result._replay_primary_files)
-            if isinstance(output_files, dict):
-                for key, metadata, present in (
-                    (plugin_relpath, result._replay_requested_file, result._replay_requested_present),
-                    (rel_path, result._replay_prefixed_file, result._replay_prefixed_present),
-                ):
-                    if present:
-                        output_files[key] = metadata
+        # Bound both the number and size of retained inputs. Preview plugins
+        # still get the complete, request-local metadata, as do oversized rows.
+        if project_manifest and 64 * 1024 <= len(result._replay_primary_files) <= 4 * 1024 * 1024 and len(result.output_str) <= 4096:
+            output_files, result._render_embed_path = _replay_manifest_paths(result.plugin, result.output_str, result._replay_primary_files)
+        elif project_manifest:
+            output_files = result.output_file_map()
         else:
-            output_files = result.output_files
-        # Canonical metadata was validated when the hook published it. Reading
-        # it must not construct/dump a Pydantic model for every captured asset.
-        # Keep normalization for older path lists and incomplete metadata.
-        if not (
-            isinstance(output_files, dict)
-            and all(
-                isinstance(metadata, dict)
-                and isinstance(metadata.get("extension"), str)
-                and isinstance(metadata.get("mimetype"), str)
-                and type(metadata.get("size")) is int
-                and "path" not in metadata
-                for metadata in output_files.values()
-            )
-        ):
-            output_files = ArchiveResult._normalize_output_files(output_files)
-        # Replay path selection and primary-output headers share this read-only row.
-        result._render_output_file_map = output_files
+            result._render_output_file_map = output_files = ArchiveResult._replay_file_map(result.output_files)
         for candidate in (plugin_relpath, rel_path):
             output_path = result.output_file_path(candidate, output_file_map=output_files)
             if output_path:
@@ -978,10 +984,11 @@ def _resolve_archiveresult_relpath(
         # Shared plugin directories can be declared by several lifecycle rows.
         # Use the row whose primary output is this path so its full viewer is
         # not rejected as an unrelated helper file from another hook.
-        primary_result = next(
-            (result for path, result in declared_paths if path == primary_path and result.embed_path() == primary_path),
-            primary_result,
-        )
+        # Both spellings can resolve to the same row. Only compare primary
+        # outputs when multiple rows actually claim the requested file.
+        owners = dict.fromkeys(result for path, result in declared_paths if path == primary_path)
+        if len(owners) > 1:
+            primary_result = next((result for result in owners if result.embed_path() == primary_path), primary_result)
         fallbacks = tuple(
             dict.fromkeys(
                 path for path in (*[path for path, _result in declared_paths[1:]], *historical_fallbacks) if path != primary_path
@@ -999,9 +1006,6 @@ def _plugin_full_preview_response(
     result: ArchiveResult | None,
 ) -> HttpResponse | None:
     """Render an explicit plugin full template as a trusted preview wrapper."""
-    if request.GET.get("preview") in (None, "", "thumbnail") or request.GET.get("raw") or request.GET.get("files"):
-        return None
-
     path_parts = Path(rel_path).parts
     plugin = get_plugin_name(result.plugin) if result else (path_parts[0] if len(path_parts) > 1 else "")
     if not plugin:
@@ -1026,8 +1030,20 @@ def _plugin_full_preview_response(
     # Apply the same boundary here so a rendered preview cannot bypass the
     # containment check that protects raw and ranged file responses.
     with measure_replay_phase(request, "output_lookup"):
-        with measure_replay_io(request, "output_root_lookup"):
-            document_root = snapshot.output_dir
+        with measure_replay_io(request, "output_root_lookup") as operation:
+            from archivebox.core.replay_timing import REPLAY_PREHEADER_CANCELLED
+            from archivebox.misc.replay_open import REPLAY_SELECT_OUTPUT_ROOT, ReplayOpenCancelled, is_fuse_path
+
+            candidates = snapshot.storage_path_candidates()
+            select_root = getattr(request, "scope", {}).get(REPLAY_SELECT_OUTPUT_ROOT) if operation is not None else None
+            if select_root is not None and len(candidates) > 1 and any(is_fuse_path(path) for path in candidates):
+                if request.scope[REPLAY_PREHEADER_CANCELLED]():
+                    raise ReplayOpenCancelled
+                document_root = select_root(candidates, operation)
+            else:
+                document_root = snapshot.output_dir
+            if document_root not in candidates:
+                _validate_archive_root(request, candidates[0], document_root)
         _resolve_archive_path(document_root, rel_path, request=request)
 
     raw_query = request.GET.copy()
@@ -1105,11 +1121,21 @@ def _plugin_card_document_response(request: HttpRequest, snapshot: Snapshot, res
         result_pk = UUID(result_id)
     except (TypeError, ValueError):
         raise Http404 from None
-    result = snapshot.archiveresult_set.filter(pk=result_pk).first()
-    if result is None:
-        raise Http404
-    # The preview URL and media list share this request-local result.
-    result._render_output_file_map = result.output_file_map()
+    # A unique lookup doesn't need the reverse manager's default ordering.
+    # Reuse the authorized parent when the template traverses result.snapshot.
+    try:
+        result = ArchiveResult.objects.get(pk=result_pk, snapshot_id=snapshot.pk)
+    except ArchiveResult.DoesNotExist:
+        raise Http404 from None
+    result.snapshot = snapshot
+    # Both embed_path and the media list only need saved paths, sizes and
+    # root_relative. Avoid reconstructing every OutputFile and recomputing
+    # MIME totals for a manifest already in the current mapping format.
+    files = result.output_files
+    if isinstance(files, dict) and all(isinstance(info, dict) for info in files.values()):
+        result._render_output_file_map = dict(sorted(files.items()))
+    else:
+        result._render_output_file_map = result.output_file_map()
 
     # There is exactly one plugin card template. The stack cover and expanded
     # tray point at this same document; only their containing card width differs.
@@ -1141,7 +1167,18 @@ def _plugin_card_document_response(request: HttpRequest, snapshot: Snapshot, res
     response.headers["Content-Security-Policy"] = _trusted_snapshot_frame_csp(request)
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["Referrer-Policy"] = "no-referrer"
-    return add_memento_headers(request, snapshot, response)
+    # All cards reference the same original, timestamp and set of enclosing
+    # archives. Scanning every manifest again costs more than many cards.
+    batch = getattr(request, "scope", {}).get("archivebox.card_batch")
+    if batch is None or "snapshot" not in batch:
+        return add_memento_headers(request, snapshot, response)
+    if "memento" not in batch:
+        add_memento_headers(request, snapshot, response)
+        batch["memento"] = {k: response[k] for k in ("Link", "Memento-Datetime") if k in response}
+    else:
+        for name, value in batch["memento"].items():
+            response[name] = value
+    return response
 
 
 def _has_original_domain_replay_cookie(request: HttpRequest, domain: str) -> bool:
@@ -1310,7 +1347,16 @@ def _build_snapshot_replay_response(request: HttpRequest, snapshot: Snapshot, pa
         raise Http404
 
     if rel_path.startswith("replay/") or rel_path == "replay":
-        response = serve_plugin_replay_asset(rel_path, request_config, HttpResponse)
+        from archivebox.core.installed_replay_assets import INSTALLED_REPLAY_ASSET, represents_installed_replay_asset
+
+        installed = getattr(request, "scope", {}).get(INSTALLED_REPLAY_ASSET)
+        if installed is not None and installed.name != rel_path:
+            raise Http404
+        response = (
+            installed.metadata_response() if installed is not None else serve_plugin_replay_asset(rel_path, request_config, HttpResponse)
+        )
+        if response is not None and represents_installed_replay_asset(request):
+            patch_vary_headers(response, ("Accept-Encoding",))
         if response is not None:
             if response.get("Content-Type", "").startswith("text/html"):
                 from archivebox.plugins.discovery import add_replay_document_metadata
@@ -1326,8 +1372,9 @@ def _build_snapshot_replay_response(request: HttpRequest, snapshot: Snapshot, pa
                     for name, value in response.items():
                         if name.lower() not in {"content-type", "content-length"}:
                             conditional[name] = value
-                return conditional
-            return response
+                if conditional is not response:
+                    return conditional
+            return installed.stream_response(response) if installed is not None and request.method == "GET" else response
 
     if rel_path == "progress.json":
         # Host routing forwards every snap-* path to SnapshotHostView, so we forward
@@ -1367,10 +1414,15 @@ def _build_snapshot_replay_response(request: HttpRequest, snapshot: Snapshot, pa
     if rel_path is None:
         raise Http404
 
+    # Raw source previews and thumbnails are rendered by the file server.
+    # Only plugin templates can need metadata for other files in the capture.
+    plugin_preview_requested = (
+        request.GET.get("preview") not in (None, "", "thumbnail") and not request.GET.get("raw") and not request.GET.get("files")
+    )
     rel_path, archive_result, fallback_relpaths = _resolve_archiveresult_relpath(
         snapshot,
         rel_path,
-        include_all_files=bool(request.GET.get("preview")),
+        include_all_files=plugin_preview_requested,
     )
     # The completed hashes result is the seal marker. Its DB revision avoids
     # stat/read of hashes.json on every replay asset and WACZ range request.
@@ -1383,7 +1435,7 @@ def _build_snapshot_replay_response(request: HttpRequest, snapshot: Snapshot, pa
     )
     request.archivebox_output_revision = f"{hashes_result['id'].hex}-{hashes_result['modified_at'].isoformat()}" if has_hashes else ""
 
-    plugin_preview = _plugin_full_preview_response(request, snapshot, rel_path, archive_result)
+    plugin_preview = _plugin_full_preview_response(request, snapshot, rel_path, archive_result) if plugin_preview_requested else None
     # All replay pages identify their source; only the primary representation is a Memento.
     if plugin_preview is not None:
         return add_memento_headers(
@@ -1422,22 +1474,62 @@ def _build_snapshot_replay_response(request: HttpRequest, snapshot: Snapshot, pa
             except Http404:
                 continue
 
-    for snapshot_root in roots:
-        for replay_root in get_plugin_replay_roots(snapshot_root, snapshot.url, check_exists=False):
-            response = _serve_replay_path(request, snapshot_root, replay_root, rel_path, show_indexes)
-            if response is not None:
-                return response
+        # A missing file doesn't imply a missing snapshot. Only fall back to
+        # older layouts if this layout is absent, as for Snapshot.output_dir.
+        # Probe after a miss so ordinary replay needs just the file open.
+        with measure_replay_io(request, "output_root_lookup") as operation:
+            if hasattr(os, "O_PATH"):
+                found = _resolve_existing_path(snapshot_root, request=request, operation=operation)
+            else:
+                found = snapshot_root.resolve() if snapshot_root.is_dir() else None
+        if found is not None:
+            _validate_archive_root(request, snapshot_root, found)
+            break
+    else:
+        raise Http404
+
+    if not (show_indexes or request.GET.get("raw")):
+        for module in get_plugin_presentation_modules():
+            lookup = getattr(module, "replay_asset_path", None)
+            if lookup is None:
+                continue
+            with measure_replay_io(request, "replay_asset_lookup"):
+                asset = lookup(found, rel_path)
+            if asset and asset != rel_path:
+                response = serve_static_with_byterange_support(
+                    request,
+                    asset,
+                    document_root=snapshot_root,
+                    is_archive_replay=True,
+                )
+                return add_memento_headers(request, snapshot, response, path=asset, primary=False)
+
+    # Original URL fallbacks apply to /assets/main.js. A provider-qualified
+    # /wget/cdn.example.org/main.js already names its archive location.
+    replay_roots = tuple(get_plugin_replay_roots(snapshot_root, snapshot.url, check_exists=False))
+    prefix = rel_path.partition("/")[0]
+    if any(root.relative_to(snapshot_root).parts[0] == prefix for root in replay_roots):
+        raise Http404
+    for replay_root in replay_roots:
+        response = _serve_replay_path(request, snapshot_root, replay_root, rel_path, show_indexes)
+        if response is not None:
+            return response
 
     raise Http404
 
 
 def _serve_snapshot_replay(request: HttpRequest, snapshot: Snapshot, path: str = ""):
+    from archivebox.misc.replay_open import ReplayOpenCancelled
     from archivebox.workers.request_activity import mark_request_family
 
     mark_request_family(request, "snapshot_replay")
+    request.archivebox_replay_preheader_deadline = True
     mark_replay_phase(request, "replay_entry")
     started, cpu_started = time.perf_counter(), time.thread_time()
-    response = _build_snapshot_replay_response(request, snapshot, path)
+    try:
+        response = _build_snapshot_replay_response(request, snapshot, path)
+    except ReplayOpenCancelled:
+        return HttpResponse(status=504, headers={"Cache-Control": "no-store"})
     mark_replay_phase(request, "replay_built")
     # Response construction only, not body streaming or time queued before the
     # view. Thread CPU excludes other capture workers; wall time includes waits.
@@ -1599,7 +1691,11 @@ class SnapshotHostView(View):
         if path not in {"_auth", "progress.json"}:
             mark_replay_phase(request, "replay_route")
         request_config = get_request_config(request)
-        snapshot = _find_snapshot_by_ref(snapshot_id, request=request)
+        batch = getattr(request, "scope", {}).get("archivebox.card_batch")
+        if batch is not None and "snapshot" in batch:
+            snapshot = deepcopy(batch["snapshot"])
+        else:
+            snapshot = _find_snapshot_by_ref(snapshot_id, request=request, card=path.startswith("_card/"))
 
         if not snapshot:
             raise Http404
@@ -1615,6 +1711,15 @@ class SnapshotHostView(View):
                 target = f"{target}?{request.META['QUERY_STRING']}"
             return add_memento_headers(request, snapshot, redirect(target))
 
+        # Store only the narrow public projection, before attaching any
+        # request-specific config. Each card still checks access and ownership.
+        if (
+            batch is not None
+            and "snapshot" not in batch
+            and snapshot.permissions == PERMISSIONS_PUBLIC
+            and not request_config.REVERSE_PROXY_WHITELIST
+        ):
+            batch["snapshot"] = deepcopy(snapshot)
         return _serve_snapshot_replay(request, snapshot, path)
 
 
@@ -1761,6 +1866,13 @@ class PublicIndexView(ListView):
             mode = get_search_mode(self.request.GET.get("search_mode") or "query", config=self.request.archivebox_config)
             direct = mode == "url" or self.public_search_uses_sql
             requested = self.kwargs.get(self.page_kwarg) or self.request.GET.get(self.page_kwarg) or "1"
+            if (sql_page := getattr(self.request, "_archivebox_sql_page", None)) is not None and not self.selected_folder:
+                ids, total = sql_page
+                paginator = self.get_paginator(range(total), page_size)
+                page = paginator.page(1)
+                rows = {obj.pk.hex: obj for obj in queryset.filter(pk__in=ids[:page_size]).order_by()}
+                page.object_list = [rows[pk] for pk in ids[:page_size] if pk in rows]
+                return paginator, page, page.object_list, page.has_other_pages()
             if self.search_fragment == "preview" and str(requested) == "1" and hasattr(self, "public_rank_scope"):
                 # A first paint needs one visible row and one lookahead. The
                 # full refresh reconciles totals and paging. COUNT or in_bulk
@@ -1796,12 +1908,8 @@ class PublicIndexView(ListView):
         except (ValueError, TypeError) as err:
             raise Http404(f"Invalid page ({page_number}): {err}") from err
 
-        streamed_ids = streamed_page_ids(self.request) if query else None
-        if streamed_ids is not None:
-            # Recheck visibility and active filters while hydrating this wave.
-            by_id = {snap.pk: snap for snap in queryset.filter(pk__in=streamed_ids).order_by()}
-            snapshots = [by_id[pk] for pk in streamed_ids if pk in by_id]
-        elif self.public_search_uses_sql:
+        page_ids = streamed_page_ids(self.request) if query else None
+        if page_ids is None and self.public_search_uses_sql:
             # Reuse the chronological index probe for broad metadata matches.
             # SQLite can otherwise choose the visibility index and sort all
             # qualifying rows for the first page. Fetch display fields afterward.
@@ -1812,7 +1920,13 @@ class PublicIndexView(ListView):
                 start=start,
                 size=page_size + 1,
             )
-            by_id = {snapshot.pk: snapshot for snapshot in queryset.filter(pk__in=page_ids).order_by()}
+        if page_ids is not None:
+            # Recheck visibility and the complete expression on just these
+            # rows. Rebuilding all matching tag assignments delays even a
+            # one-row preview for a common tag.
+            hydration = queryset.filter(pk__in=page_ids).order_by()
+            hydration.query._archivebox_candidate_row = True
+            by_id = {snapshot.pk: snapshot for snapshot in hydration}
             snapshots = [by_id[pk] for pk in page_ids if pk in by_id]
         elif query:
             # URL searches need only the requested rows and one lookahead;
@@ -1910,7 +2024,9 @@ class PublicIndexView(ListView):
             self.retained_rows, self.row_cursor = search_row_cursor(snapshots, previous)
             context["search_retained"] = self.retained_rows
             snapshots = snapshots[self.retained_rows :]
-        if not context.get("search_retained"):
+        # Search replaces the table and footer. The live sidebar keeps its
+        # own pagination and updates its links from the submitted URL.
+        if not self.search_fragment or (settings.CUSTOM_TEMPLATES_ENABLED and not context.get("search_retained")):
             context.update(sidebar_context(self.request, public=True, folder_tree=context["folder_tree"]))
         if not self.search_fragment:
             context["search_placeholder"] = sidebar_search_placeholder(
@@ -1963,7 +2079,7 @@ class PublicIndexView(ListView):
             snapshot._public_list_icon_paths = summary.succeeded_paths(list_icon_plugins)
             snapshot._is_archived_cached = bool(snapshot.downloaded_at or snapshot.status == Snapshot.StatusChoices.SEALED)
         context["object_list"] = snapshots
-        if self.search_fragment and hasattr(self, "public_rank_scope"):
+        if self.search_fragment and (hasattr(self, "public_rank_scope") or (public_search_state and not self.selected_folder)):
             # The provider appends IDs in discovery order. Once page one and
             # its lookahead exist, later hits only change the displayed count.
             # A Smart Folder's explicit ordering can still insert earlier rows.
@@ -2033,14 +2149,25 @@ class PublicIndexView(ListView):
 
         cached_state = get_cached_public_search_state(self.request)
         self.public_search_state = cached_state
+        if cached_state is not None and cached_state.get("done") and search_mode in {"query", "meta"}:
+            folder_sort = self.selected_folder and any(f.is_smart and str(f.pk) == self.selected_folder for f in self.folder_tree)
+            if search_mode == "meta":
+                filtered = metadata_queryset(qs, query, ranked=not folder_sort)
+            else:
+                filtered = sql_snapshot_search(qs, query, public=True, ranked=not folder_sort, settled=True)
+            if filtered is not None:
+                return filtered.order_by(*self.ordering, "pk") if folder_sort else filtered
         if cached_state is not None:
             cached_ids = cached_state.get("ids") or []
             if not cached_ids:
                 return qs.none()
+            from archivebox.search.query import filter_search_ids
+
+            filtered = filter_search_ids(qs, cached_ids)
             if self.selected_folder and any(f.is_smart and str(f.pk) == self.selected_folder for f in self.folder_tree):
-                return qs.filter(pk__in=cached_ids).order_by(*self.ordering)
+                return filtered.order_by(*self.ordering)
             self.public_rank_scope = qs
-            return qs.filter(pk__in=cached_ids).order_by("pk")
+            return filtered.order_by("pk")
 
         return qs.none()
 
@@ -2049,8 +2176,24 @@ class PublicIndexView(ListView):
             return redirect("/admin/core/snapshot/")
         if get_request_config(self.request).PUBLIC_INDEX:
             phase = self.request.headers.get("X-ArchiveBox-Search-Fragment")
-            self.search_fragment = phase if phase in {"preview", "rows"} and self.request.GET.get("q") else None
-            response = super().get(*args, **kwargs)
+            if phase == "pagination":
+                # Count only the public queryset. Never reuse an admin count or
+                # hydrate rows and manifests again just to finish the footer.
+                queryset = self.get_queryset()
+                total = queryset.order_by().values("pk").count()
+                paginator = self.get_paginator(range(total), self.get_paginate_by(queryset))
+                try:
+                    page = paginator.page(self.request.GET.get(self.page_kwarg, 1))
+                except InvalidPage as exc:
+                    raise Http404 from exc
+                response = render(
+                    self.request,
+                    f"{self.template_name}#pagination",
+                    {"page_obj": page, "public_snapshot_count": paginator.count, "public_page_count": paginator.num_pages},
+                )
+            else:
+                self.search_fragment = phase if phase in {"preview", "rows"} and self.request.GET.get("q") else None
+                response = super().get(*args, **kwargs)
             patch_vary_headers(
                 response,
                 ("X-ArchiveBox-Search-Fragment", "X-ArchiveBox-Search-Rows", "X-ArchiveBox-Search-Generation", "X-ArchiveBox-Search-Page"),
@@ -2058,10 +2201,10 @@ class PublicIndexView(ListView):
             if hasattr(self, "row_cursor"):
                 response["X-ArchiveBox-Search-Rows"] = self.row_cursor
                 response["X-ArchiveBox-Search-Retained"] = str(self.retained_rows)
-            if self.preview_has_more:
+            if getattr(self, "preview_has_more", False):
                 response["X-ArchiveBox-Search-More-Rows"] = "1"
             if self.search_fragment and (state := self.__dict__.get("public_search_state")) is not None:
-                response["X-ArchiveBox-Search-Count"] = str(len(state["ids"]))
+                response["X-ArchiveBox-Search-Count"] = str(state.get("count", len(state["ids"])))
             if getattr(self, "first_ranked_page_filled", False):
                 response["X-ArchiveBox-Search-Page-Filled"] = "1"
             return response
@@ -2259,7 +2402,14 @@ class AddView(UserPassesTestMixin, FormView):
         raw_config = {}
         config_binary_urls = {}
         if can_override:
-            excluded_keys = host_config_keys() | UI_MANAGED_CONFIG_KEYS
+            # The picker already reflects these Persona settings. Copying its
+            # flags into the override editor can undo later picker changes.
+            picker_flags = {plugin.enabled_key for _, _, plugins in AddLinkForm.get_plugin_groups() for plugin in plugins}
+            excluded_keys = (
+                host_config_keys()
+                | UI_MANAGED_CONFIG_KEYS
+                | {name.upper() for key, names in _plugin_enabled_input_names() if key in picker_flags for name in names}
+            )
             raw_config = redact_sensitive_config(
                 {key: value for key, value in (persona.config or {}).items() if key.upper() not in excluded_keys},
             )
@@ -2489,7 +2639,11 @@ class AddView(UserPassesTestMixin, FormView):
         return crawl
 
     def form_valid(self, form):
-        crawl = self._create_crawl_from_form(form)
+        try:
+            crawl = self._create_crawl_from_form(form)
+        except AllCapturePluginsDisabledError as error:
+            form.add_error("config", str(error))
+            return self.form_invalid(form)
 
         urls = form.cleaned_data["url"]
         schedule = form.cleaned_data.get("schedule", "").strip()

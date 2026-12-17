@@ -1,9 +1,0 @@
-[Unit]
-Description=Check for a new ArchiveBox Live image
-
-[Timer]
-OnBootSec=2min
-OnUnitInactiveSec=5min
-
-[Install]
-WantedBy=timers.target

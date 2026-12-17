@@ -187,7 +187,7 @@ def add(
     # callers audit or resume imports without losing RSS/Netscape/JSON metadata
     # that is not representable as one plain URL per line.
     try:
-        crawl = Crawl.objects.create(
+        crawl = Crawl(
             urls=source_text,
             max_depth=depth,
             tags_str=tag,
@@ -199,6 +199,19 @@ def add(
             retry_at=None if index_only else timezone.now(),
             config=crawl_config,
         )
+        from archivebox.misc.db import sqlite_immediate_transaction_mode, uses_crawl_claims
+
+        if command is not None and uses_crawl_claims():
+            from django.db import transaction
+            from archivebox.crawls.locks import queue_crawl_on_machine
+
+            # The local takeover gate cannot stop a peer picking up a new
+            # foreground add while its supervised runner is starting.
+            with sqlite_immediate_transaction_mode("default"), transaction.atomic():
+                crawl.save(force_insert=True)
+                queue_crawl_on_machine(crawl.pk.hex, command.machine_id)
+        else:
+            crawl.save(force_insert=True)
         first_url = crawl.get_urls_list()[0] if crawl.get_urls_list() else ""
     except BaseException:
         if command is not None:

@@ -260,9 +260,18 @@ def test_add_archivewebpage_installs_required_chrome_dependency(initialized_arch
                 "output_files",
             ),
         )
-        process_rows = list(
-            Process.objects.order_by("process_type", "created_at").values_list("process_type", "status", "exit_code", "cmd", "env"),
-        )
+        # Read the environment that replay sees, including shared values.
+        process_rows = [
+            (process.process_type, process.status, process.exit_code, process.cmd, process.env)
+            for process in Process.objects.order_by("process_type", "created_at").only(
+                "process_type",
+                "status",
+                "exit_code",
+                "cmd",
+                "env",
+                "config_set_id",
+            )
+        ]
         snapshot_output_dirs = [snapshot.output_dir for snapshot in Snapshot.objects.order_by("created_at")]
 
     assert "chromium" in binaries

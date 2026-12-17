@@ -124,6 +124,25 @@ def test_tag_list_inline_create_and_native_actions_in_browser(live_server, admin
         left, right = field.bounding_box(), search.bounding_box()
         assert left["x"] + left["width"] < right["x"]
         assert abs(left["y"] + left["height"] / 2 - right["y"] - right["height"] / 2) <= 3
+        page.set_viewport_size({"width": 390, "height": 844})
+
+        def check_mobile_layout():
+            # Both toolbar layouts keep the same inset, while the table scrolls edge to edge.
+            assert field.bounding_box()["x"] == 4
+            search_box = page.locator(".search-input-wrap").bounding_box()
+            assert search_box["x"] == 4
+            filters = page.locator("#changelist-toolbar-filter-toggle").bounding_box()
+            assert filters["x"] + filters["width"] == 386
+            assert field.bounding_box()["height"] == search_box["height"] == filters["height"] == 44
+            assert filters["y"] == search_box["y"]
+            assert search_box["y"] - field.bounding_box()["y"] == 52
+            table = page.locator(".results").bounding_box()
+            assert table["x"] == 0 and table["width"] == 390
+
+        check_mobile_layout()
+        expect(page.locator("td.field-num_snapshots a").first).to_have_text("0")
+        expect(page.locator(".tag-list-create .tag-editor-container")).to_have_css("border-width", "0px")
+        page.set_viewport_size({"width": 1366, "height": 900})
         page.locator("#result_list tbody input.action-select").first.check()
         groups = page.locator(".tag-list-action-group")
         expect(groups).to_have_count(2)
@@ -139,9 +158,17 @@ def test_tag_list_inline_create_and_native_actions_in_browser(live_server, admin
             }))""")
         assert max(centers) - min(centers) <= 3
         page.set_viewport_size({"width": 390, "height": 844})
+        check_mobile_layout()
         mobile_controls = page.locator(".tag-list-action-group .button").evaluate_all("""buttons =>
             buttons.map(el => {const r = el.getBoundingClientRect();return [r.left, r.right, r.height, innerWidth];})""")
         assert all(0 <= x < end <= width and height >= 44 for x, end, height, width in mobile_controls)
+        for i, (left, right, _, width) in enumerate(mobile_controls):
+            assert abs(left - i * width / len(mobile_controls)) < 1
+            assert abs(right - (i + 1) * width / len(mobile_controls)) < 1
+        icons = page.locator(".tag-list-action-group .button .admin-action-icon").evaluate_all("""icons =>
+            icons.map(icon => {const r = icon.getBoundingClientRect(); return [r.y + r.height / 2, r.width];})""")
+        assert len(icons) == len(mobile_controls) == 6
+        assert all(width > 0 and abs(y - icons[0][0]) <= 1 for y, width in icons)
         field.fill("fixture")
         expect(page.locator('#tag_list_create_datalist option[value="fixture existing"]')).to_have_count(1)
         field.fill("fixture new tag")
@@ -244,7 +271,7 @@ def test_tag_sidebar_delete_preserves_library_location_and_clears_deleted_filter
     library = reverse("admin:core_snapshot_changelist")
     response = admin_client.post(
         reverse("admin:core_tag_delete", args=[tag.pk]),
-        {"return_to": f"{library}?sidebar=tags&tag={tag.pk}&q=keep&search_mode=meta"},
+        {"return_to": f"{library}?sidebar=tags&tag={tag.pk}&tag_label=Delete+from+sidebar&q=keep&search_mode=meta"},
         HTTP_HOST=ADMIN_TEST_HOST,
     )
     assert response.status_code == 302

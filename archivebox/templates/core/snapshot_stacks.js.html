@@ -55,7 +55,25 @@ function initializeOutputStacks() {
         else parent.insertBefore(node, before);
     }
     let active = null;
+    const deferredTrayThumbnails = new Map();
+    const loadedViewers = new WeakSet();
     const buttons = new Map();
+    function restoreTrayThumbnails() {
+        const frames = deferredTrayThumbnails.get(active);
+        if (!frames) return;
+        deferredTrayThumbnails.delete(active);
+        for (const [frame, source] of frames) frame.src = source;
+    }
+    trayCards.addEventListener('pointerdown', restoreTrayThumbnails);
+    trayCards.addEventListener('focusin', restoreTrayThumbnails);
+    document.addEventListener('load', ({target}) => {
+        if (!(target instanceof HTMLIFrameElement) || !['main-frame', 'replay-preload'].includes(target.id)) return;
+        const source = target.getAttribute('src');
+        if (!source || source === 'about:blank') return;
+        loadedViewers.add(target);
+        if (target.id === 'main-frame') restoreTrayThumbnails();
+    }, true);
+
     function collapse() {
         if (!active) return;
         active.cards.forEach(card => movePreviewNode(card, parked));
@@ -129,7 +147,7 @@ function initializeOutputStacks() {
             status.append(retry);
         }
     }
-    function expand(group) {
+    function expand(group, automatic=false) {
         if (active === group) { collapse(); return; }
         collapse();
         active = group;
@@ -138,6 +156,24 @@ function initializeOutputStacks() {
         if (!group.cards.length) {
             const empty = el('div', 'stack-empty', 'No captures');
             trayCards.append(empty);
+        }
+        const viewer = automatic && document.getElementById('main-frame');
+        if (viewer && !loadedViewers.has(viewer) && group.cards.length) {
+            if (!deferredTrayThumbnails.has(group)) {
+                const coverURLs = new Set([...buttons.get(group.id).querySelectorAll('.stack-cover iframe[src]')]
+                    .map(frame => frame.getAttribute('src')));
+                const duplicates = [...group.cards[0].querySelectorAll('iframe[src]')]
+                    .map(frame => [frame, frame.getAttribute('src')])
+                    .filter(([, source]) => coverURLs.has(source));
+                if (duplicates.length) {
+                    // The shelf already renders this card. Don't load the tray's
+                    // copy until the tray is used or the selected viewer has loaded.
+                    for (const [frame] of duplicates) frame.removeAttribute('src');
+                    deferredTrayThumbnails.set(group, duplicates);
+                }
+            }
+        } else {
+            restoreTrayThumbnails();
         }
         for (const card of group.cards) {
             movePreviewNode(card, trayCards);
@@ -216,7 +252,7 @@ function initializeOutputStacks() {
         if (!revealStack) return;
         const group = groups.find(group => group.cards.includes(card)) || (discover && groups.find(group => group.id === 'other'));
         if (!group || !buttons.has(group.id)) return;
-        if (active !== group) expand(group);
+        if (active !== group) expand(group, true);
         else if (discover) discoverOtherFiles(group);
     });
     close.addEventListener('click', () => {

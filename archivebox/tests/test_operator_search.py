@@ -55,6 +55,28 @@ def test_operator_membership(crawl):
     assert not SnapshotSearch(scope, "meta:LabNote", public=True).queryset().exists()
 
 
+def test_manifest_search_checks_each_required_plugin_once(crawl):
+    from django.db import connection
+
+    paper = Snapshot.objects.create(crawl=crawl, url="https://arxiv.org/pdf/1706.03762")
+    other = Snapshot.objects.create(crawl=crawl, url="https://arxiv.org/abs/1706.03762")
+    result = ArchiveResult.objects.create(snapshot=paper, plugin="screenshot", status="succeeded", output_files={"paper.PDF": {}})
+    ArchiveResult.objects.create(snapshot=other, plugin="screenshot", status="succeeded", output_files={"index.html": {"title": "PDF"}})
+    scope = Snapshot.objects.filter(crawl=crawl)
+    query = "plugins:screenshot AND filetype:pdf"
+    matches = SnapshotSearch(scope, query).sql_queryset().values_list("pk", flat=True)
+    assert list(matches) == [paper.pk]
+    sql, params = matches.query.sql_with_params()
+    assert sql.count('FROM "core_archiveresult"') == 2, sql
+    if connection.vendor == "sqlite":
+        # An escaped letter need not appear literally in the serialized key.
+        assert "%pdf%" in params and "GLOB" in sql
+        with connection.cursor() as cursor:
+            cursor.execute("UPDATE core_archiveresult SET output_files = %s WHERE id = %s", (r'{"paper.\u0050DF": {}}', result.pk.hex))
+    assert list(SnapshotSearch(scope, f"~({query})").stream()) == [other.pk]
+    assert set(SnapshotSearch(scope, f"({query}) OR filetype:html").stream()) == {paper.pk, other.pk}
+
+
 def test_domain_substrings_match_authorities_in_display_order(crawl):
     urls = [
         "https://NEWS.YCombinator.com/item",
@@ -138,6 +160,43 @@ def test_filetype_matches_literal_substrings_of_the_final_extension(crawl):
         # needle to ASCII. A native prefilter must preserve both directions.
         for query in ("filetype:link", "filetype:ıni"):
             assert list(SnapshotSearch(scope, query).stream()) == [report.pk], query
+
+
+def test_filetype_video_matches_video_outputs_across_plugins(crawl, django_assert_num_queries):
+    from archivebox.core.list_results_util import snapshot_output_files
+
+    movie = Snapshot.objects.create(crawl=crawl, url="https://media.w3.org/2010/05/bunny/trailer.mp4")
+    clip = Snapshot.objects.create(crawl=crawl, url="https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.webm")
+    stream = Snapshot.objects.create(crawl=crawl, url="https://media.w3.org/2010/05/sintel/trailer.webm")
+    other = Snapshot.objects.create(crawl=crawl, url="https://www.w3.org/TR/media-frags/")
+    ArchiveResult.objects.create(snapshot=movie, plugin="wget", output_files={"trailer.MP4": {"size": 120}})
+    ArchiveResult.objects.create(snapshot=movie, plugin="staticfile", output_files={"copy.mov": {"size": "40"}, "cover.png": {"size": 500}})
+    ArchiveResult.objects.create(snapshot=clip, plugin="staticfile", output_files={"flower #1.webm": {"size": 240, "root_relative": True}})
+    ArchiveResult.objects.create(snapshot=stream, plugin="wget", output_files={"sintel": {"mimetype": "video/webm"}})
+    ArchiveResult.objects.create(
+        snapshot=other,
+        plugin="wget",
+        output_files={"movie.mp4.part": {}, "clip.webm/index.html": {}, "notes.mp4a": {}, "audio.m4a": {}, "empty.mp4": {"size": 0}},
+    )
+    scope = Snapshot.objects.filter(pk__in=[movie.pk, clip.pk, stream.pk, other.pk])
+    videos = {movie.pk, clip.pk, stream.pk}
+    for query, expected in (
+        ("filetype:video", videos),
+        ("~filetype:video", {other.pk}),
+        ("filetype:video,html", videos | {other.pk}),
+    ):
+        search = SnapshotSearch(scope, query)
+        assert set(search.queryset().values_list("pk", flat=True)) == expected
+        assert set(search.stream()) == expected
+
+    # Only transfer the matching entries for this page, in the order supplied.
+    with django_assert_num_queries(1):
+        assert snapshot_output_files([stream, clip, movie, other], filetype="video") == [
+            (stream, {"wget/sintel": {"mimetype": "video/webm"}}),
+            (clip, {"flower #1.webm": {"size": 240, "root_relative": True}}),
+            (movie, {"wget/trailer.MP4": {"size": 120}, "staticfile/copy.mov": {"size": 40}}),
+            (other, {}),
+        ]
 
 
 def test_nested_sql_predicates_keep_membership_across_operand_orders(crawl):

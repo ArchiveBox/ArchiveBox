@@ -18,7 +18,7 @@ from archivebox.config.django import CONFIG
 from archivebox.config.constants import CONSTANTS
 from archivebox.core.routes_util import get_admin_base_url, get_api_base_url, get_base_url, normalize_base_url
 from archivebox.core.sqlite_backend import sqlite_page_cache_init_command
-from archivebox.plugins.discovery import get_plugin_apps
+from archivebox.plugins.discovery import BUILTIN_PLUGINS_DIR, get_plugin_apps, get_plugin_catalog
 
 # DATABASE_ENGINE config selects the backend (sqlite by default); the
 # sqlite-vs-postgres helpers live in archivebox.misc.db.
@@ -243,9 +243,19 @@ if ALLAUTH_ENABLED:
 STATIC_URL = "/static/"
 TEMPLATES_DIR_NAME = "templates"
 CUSTOM_TEMPLATES_ENABLED = os.path.isdir(CONSTANTS.CUSTOM_TEMPLATES_DIR) and os.access(CONSTANTS.CUSTOM_TEMPLATES_DIR, os.R_OK)
+# Only packaged plugins participate in the image's immutable asset build.
+# A collection can change its own plugin files without rebuilding the image.
+_PLUGIN_STATIC_DIRS = tuple(
+    plugin.path / "static" for plugin in get_plugin_catalog().values() if (plugin.path / "static" / plugin.name).is_dir()
+)
+BUILTIN_STATICFILES_DIRS = (
+    str(PACKAGE_DIR / TEMPLATES_DIR_NAME / "static"),
+    *(str(root) for root in _PLUGIN_STATIC_DIRS if root.resolve().is_relative_to(BUILTIN_PLUGINS_DIR)),
+)
 STATICFILES_DIRS = [
     *([str(CONSTANTS.CUSTOM_TEMPLATES_DIR / "static")] if CUSTOM_TEMPLATES_ENABLED else []),
     str(PACKAGE_DIR / TEMPLATES_DIR_NAME / "static"),
+    *map(str, _PLUGIN_STATIC_DIRS),
 ]
 
 TEMPLATE_DIRS = [
@@ -338,10 +348,12 @@ DATABASE_ROUTERS = []
 
 CACHES = {
     "default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"},
-    # Keep disposable JPEGs separate so scrolling cannot evict search results.
+    # A repeat visit can land on any HTTP worker. Share disposable JPEGs
+    # on local scratch without letting scrolling evict search results.
     "thumbnails": {
-        "BACKEND": "django.core.cache.backends.locmem.LocMemCache",
-        "LOCATION": "thumbnails",
+        "BACKEND": "django.core.cache.backends.filebased.FileBasedCache",
+        "LOCATION": CONFIG.TMP_DIR / "thumbnails",
+        "KEY_PREFIX": hashlib.sha256(str(CONSTANTS.DATA_DIR).encode()).hexdigest(),
         "OPTIONS": {"MAX_ENTRIES": 256},
     },
     # Collection totals must survive requests moving between HTTP workers.
@@ -518,6 +530,10 @@ if BASE_URL_IS_HTTPS or not CONFIG.BASE_URL:
 CSRF_COOKIE_SECURE = BASE_URL_IS_HTTPS
 SESSION_COOKIE_SECURE = BASE_URL_IS_HTTPS
 SESSION_COOKIE_HTTPONLY = True
+if is_postgres(CONFIG):
+    # Each node has its own local .archivebox_id. Session, CSRF and replay
+    # cookies must follow the shared collection through a load balancer.
+    CONSTANTS.COLLECTION_ID = hashlib.sha256(f"archivebox:{DATABASES['default']['NAME']}:{SECRET_KEY}".encode()).hexdigest()[:8]
 SESSION_COOKIE_NAME = f"archivebox_sessionid_{CONSTANTS.COLLECTION_ID}"
 CSRF_COOKIE_NAME = f"archivebox_csrftoken_{CONSTANTS.COLLECTION_ID}"
 # Auth cookies are intentionally scoped to the exact host that set them so

@@ -15,6 +15,7 @@ from django.utils.cache import get_conditional_response, set_response_etag
 from django.views.decorators.http import require_safe
 from django.views.i18n import JavaScriptCatalog
 
+from archivebox.config.constants import CONSTANTS
 from archivebox.core.context_processors import get_static_cache_key
 from archivebox.core.static_asset_build import PACKAGE_DIR
 
@@ -33,6 +34,15 @@ _UI_ASSET_MIMES = {
 }
 _INSTALLED_PACKAGE_ROOT = Path(get_path("purelib")).resolve()
 _VALIDATED_STATIC_SOURCE = "archivebox.static_asset_source"
+SKIP_ASSET_CACHE = "archivebox.skip_static_asset_cache"
+
+
+def _uses_staticfiles_sources(directories: list[str]) -> bool:
+    return list(settings.STATICFILES_DIRS) == directories and list(settings.STATICFILES_FINDERS) == global_settings.STATICFILES_FINDERS
+
+
+def uses_default_staticfiles_sources() -> bool:
+    return _uses_staticfiles_sources(list(settings.BUILTIN_STATICFILES_DIRS))
 
 
 def _small_installed_file(source):
@@ -66,6 +76,10 @@ class StaticAssetCache:
     def key(scope):
         if not StaticAssetCache._cacheable_request(scope) or not scope["path"].startswith("/static/v/"):
             return None
+        # An earlier response cannot prove that a mutable finder still
+        # resolves this path to the same file.
+        if settings.DEBUG or not uses_default_staticfiles_sources():
+            return None
         headers = dict(scope.get("headers", ()))
         # Host and proxy protocol preserve routing/security headers. The only
         # accepted Vary dimensions are included verbatim. Cookie/auth state is
@@ -82,7 +96,22 @@ class StaticAssetCache:
         # Conditional and range requests, uploads, and custom URL mounts must
         # keep ordinary admission. Do not do filesystem work for those paths.
         path = scope["path"]
-        if scope.get("root_path") or not StaticAssetCache._cacheable_request(scope):
+        if scope.get("root_path"):
+            return None
+        # A plugin may opt in one exact encoding/query. Preserve the request's
+        # validators for Django, but use the same bodyless admission probe.
+        if path.endswith(".js"):
+            from archivebox.core.installed_replay_assets import candidate_replay_asset
+
+            if candidate_replay_asset(scope):
+                probe = {
+                    **scope,
+                    "query_string": b"",
+                    "headers": [header for header in scope.get("headers", ()) if header[0] != b"if-none-match"],
+                }
+                if StaticAssetCache._cacheable_request(probe):
+                    return "installed-replay", None
+        if not StaticAssetCache._cacheable_request(scope):
             return None
         if path.startswith("/static/plugin-icons/") and path.endswith(".svg"):
             return None, None
@@ -98,15 +127,20 @@ class StaticAssetCache:
     @staticmethod
     @sync_to_async(thread_sensitive=False)
     def installed_asset_scope(scope, version, name):
+        if version == "installed-replay" and name is None:
+            from archivebox.core.installed_replay_assets import qualify_replay_asset
+
+            return qualify_replay_asset(scope, MAX_CACHED_ASSET_BYTES)
         from archivebox.misc.serve_static import serve_static
         from archivebox.plugins.discovery import get_plugin_catalog, get_plugin_icon_asset, get_replay_document_hooks
 
-        if (
-            settings.DEBUG
-            or settings.CUSTOM_TEMPLATES_ENABLED
-            or list(settings.STATICFILES_FINDERS) != global_settings.STATICFILES_FINDERS
-            or list(settings.STATICFILES_DIRS) != [str(_BUILTIN_STATIC_ROOT)]
-        ):
+        if settings.DEBUG:
+            return None
+        custom_root = CONSTANTS.CUSTOM_TEMPLATES_DIR / "static" if settings.CUSTOM_TEMPLATES_ENABLED else None
+        if custom_root is None:
+            if not uses_default_staticfiles_sources():
+                return None
+        elif version is None or not _uses_staticfiles_sources([str(custom_root), *settings.BUILTIN_STATICFILES_DIRS]):
             return None
         try:
             match = resolve(scope["path"])
@@ -124,16 +158,22 @@ class StaticAssetCache:
             content_type, _ = mimetypes.guess_type(name)
             if content_type not in _UI_ASSET_MIMES:
                 return None
-            if match.func is admin_js_catalog and not (settings.USE_I18N or settings.LOCALE_PATHS or settings.FORMAT_MODULE_PATH):
+            if match.func is admin_js_catalog:
                 # The stock catalog is part of the installed asset fingerprint.
                 # Localized or other dynamic media keep ordinary admission.
-                return scope
+                if custom_root is None and not (settings.USE_I18N or settings.LOCALE_PATHS or settings.FORMAT_MODULE_PATH):
+                    return scope
+                return None
             if match.func is not serve_static or match.kwargs != {"version": version, "path": name}:
                 return None
+            # A collection can add an override while this worker is running.
+            # Use the ordinary finder's precedence for each request.
             selected = finders.find(name)
             if not selected:
                 return None
             source = Path(selected)
+            if custom_root is not None and source.is_relative_to(custom_root):
+                return None
             if _small_installed_file(source) and not get_replay_document_hooks(source.name, content_type):
                 # Django still pins and serves the file through its ordinary
                 # view; no need to perform the same finder lookup again.
@@ -154,7 +194,7 @@ class StaticAssetCache:
 
     async def __call__(self, scope, receive, send):
         key = self.key(scope)
-        if key is None or scope["method"] != "GET":
+        if key is None or scope["method"] != "GET" or scope.get(SKIP_ASSET_CACHE):
             return await self.application(scope, receive, send)
         headers = None
         chunks = []

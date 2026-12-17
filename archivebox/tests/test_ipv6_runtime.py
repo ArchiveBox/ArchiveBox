@@ -127,7 +127,9 @@ def test_ipv6_admin_api_capture_and_replay(tmp_path, pinned_base_url):
                     wait=False,
                     start_new_session=True,
                 )
-            wait_for_log(collection / "logs/worker_uvicorn.log", "Uvicorn running on", timeout=30)
+            # The parent listens before its workers can serve the first request.
+            startup = wait_for_log(collection / "logs/worker_uvicorn.log", "Application startup complete.", timeout=30)
+            assert "Uvicorn running on" in startup
             return server
 
         process = start_server("server-first.log")

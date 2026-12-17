@@ -35,20 +35,21 @@ def test_domain_counts_match_before_and_after_pagination(live_server, browser_ru
             count = page.locator('.field-count a[href*="claude.ai"]')
             expect(count).to_have_text("79")
             count.click()
-            paginator = page.locator(".paginator").last
+            paginator = page.get_by_role("navigation", name="Snapshot pages", exact=True)
+            page_count = paginator.locator("[data-pagination-count]")
             # First paint may have only one page plus a lookahead until the count is available.
-            first_page_count = re.compile(r"(?:51\+|79) snapshots")
-            expect(paginator).to_contain_text(first_page_count)
+            first_page_count = re.compile(r"^(?:51\+|≈?79)$")
+            expect(page_count).to_have_text(first_page_count)
             expect(page.locator("#result_list input.action-select")).to_have_count(50)
             paginator.get_by_role("link", name="Next", exact=True).click()
-            expect(paginator).to_contain_text("79 snapshots")
+            expect(page_count).to_have_text("79")
             expect(paginator.get_by_role("link", name="Next", exact=True)).to_have_count(0)
             paginator.get_by_role("link", name="Previous", exact=True).click()
-            expect(paginator).to_contain_text(first_page_count)
+            expect(page_count).to_have_text(first_page_count)
             search = page.get_by_role("combobox", name="Search snapshots", exact=True)
             search.fill("domain:claude.ai")
             search.press("Enter")
-            expect(paginator).to_contain_text(first_page_count)
+            expect(page_count).to_have_text(first_page_count)
             page.locator("th.column-title_str .text a").click()
             paginator.get_by_role("link", name="Next", exact=True).click()
             expect(page.locator("#result_list input.action-select")).to_have_count(29)
@@ -56,12 +57,16 @@ def test_domain_counts_match_before_and_after_pagination(live_server, browser_ru
             assert query["domain"] == ["*.claude.ai"]
             assert query["q"] == ["domain:claude.ai"]
             assert query["p"] == ["2"] and "o" in query
-            page.get_by_role("button", name="Switch to grid view", exact=True).click()
-            expect(page.get_by_role("button", name="Switch to list view", exact=True)).to_be_visible()
+            view = page.get_by_role("combobox", name="Snapshot view", exact=True)
+            expect(view).to_have_value("list")
+            view.select_option("grid")
+            expect(page.locator(".cards .card")).to_have_count(29)
+            expect(view).to_have_value("grid")
             assert parse_qs(urlsplit(page.url).query) == query
-            expect(paginator).to_contain_text("79 snapshots")
-            page.get_by_role("button", name="Switch to list view", exact=True).click()
-            expect(page.get_by_role("button", name="Switch to grid view", exact=True)).to_be_visible()
+            expect(page_count).to_have_text("79")
+            view.select_option("list")
+            expect(page.locator("#result_list")).to_be_visible()
+            expect(view).to_have_value("list")
             assert parse_qs(urlsplit(page.url).query) == query
             expect(page.locator("#result_list input.action-select")).to_have_count(29)
         finally:

@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
 
+"""Search snapshots or backfill indexes with --reindex."""
+
 __package__ = "archivebox.cli"
 __command__ = "archivebox search"
 

@@ -66,6 +66,162 @@ def create_snapshot_tag_layout_rows(crawl):
     return few_tag
 
 
+@pytest.mark.usefixtures("configured_single_domain_admin")
+@pytest.mark.parametrize("path, selector", [("", "#result_list tbody tr"), ("grid/", ".cards .card")])
+def test_sidebar_navigation_reveals_the_new_rows_together(browser_runtime, live_server, admin_user, crawl, path, selector):
+    create_snapshot_tag_layout_rows(crawl)
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(executable_path=str(browser_runtime["chrome_binary"]), args=browser_runtime["chrome_args"])
+        page = browser.new_page(viewport={"width": 1440, "height": 900})
+        library = f"/admin/core/snapshot/{path}"
+        page.goto(f"{live_server.url}/admin/login/?next={library}")
+        page.locator("#id_username").fill(admin_user.username)
+        page.locator("#id_password").fill("testpassword")
+        page.locator('input[type="submit"]').click()
+        expect(page.locator(selector)).to_have_count(4)
+        # Split the real response across frames so the parser reaches the
+        # toolbar before it reaches the cards or the fitted table.
+        network = page.context.new_cdp_session(page)
+        network.send("Network.enable")
+        network.send(
+            "Network.emulateNetworkConditionsByRule",
+            {
+                "offline": False,
+                "matchedNetworkConditions": [
+                    {
+                        "urlPattern": f"{live_server.url}{library}?sidebar=tags",
+                        "latency": 0,
+                        "downloadThroughput": 64 * 1024,
+                        "uploadThroughput": -1,
+                    },
+                ],
+            },
+        )
+        # Observe the browser's actual document swap. A visible row after
+        # DOMContentLoaded alone would miss an intervening empty frame.
+        page.add_init_script("""addEventListener('pagereveal', event => {
+            window.reveal = {
+                transition: !!event.viewTransition,
+                visible: ['#toolbar', '#folder-sidebar', '#result_list tbody tr, .cards .card'].map(
+                    s => !!document.querySelector(s)?.checkVisibility({visibilityProperty: true})),
+            };
+        });""")
+        page.get_by_role("button", name="Choose sidebar view").click()
+        page.locator('[data-sidebar-mode-link="tags"]').click()
+        page.wait_for_url(f"{live_server.url}{library}?sidebar=tags")
+        expect(page.locator(selector)).to_have_count(4)
+        page.wait_for_function("!!window.reveal")
+        assert page.evaluate("window.reveal") == {"transition": True, "visible": [True, True, True]}
+        browser.close()
+
+
+@pytest.mark.usefixtures("configured_single_domain_admin")
+@pytest.mark.parametrize("path", ["", "grid/"])
+def test_switch_folder_while_results_are_arriving(browser_runtime, live_server, admin_user, crawl, path):
+    from archivebox.core.models import Folder, Snapshot
+
+    # A collapsed branch above the target must not move it during startup.
+    parent = Folder.objects.create(name="Articles")
+    Folder.objects.create(name="Notes", parent=parent)
+    first = Folder.objects.create(name="Reading")
+    second = Folder.objects.create(name="Bookmarks")
+    for n in range(20):
+        Snapshot.objects.create(crawl=crawl, folder=first, status="sealed", url=f"https://news.ycombinator.com/item?id={1000 + n}")
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(executable_path=str(browser_runtime["chrome_binary"]), args=browser_runtime["chrome_args"])
+        page = browser.new_page(viewport={"width": 1440, "height": 900})
+        library = f"/admin/core/snapshot/{path}"
+        page.goto(f"{live_server.url}/admin/login/?next={library}")
+        page.locator("#id_username").fill(admin_user.username)
+        page.locator("#id_password").fill("testpassword")
+        page.locator('input[type="submit"]').click()
+        reading = page.locator(f'.folder-row[data-folder-id="{first.pk}"] .folder-link')
+        bookmarks = page.locator(f'.folder-row[data-folder-id="{second.pk}"] .folder-link')
+        expect(reading).to_be_visible()
+        target = reading.evaluate("link => link.href")
+        destination = bookmarks.evaluate("link => link.href")
+        box = bookmarks.bounding_box()
+        # Throttle only the real first document. Waiting for Playwright's normal
+        # click actionability checks would miss the frozen interval entirely.
+        network = page.context.new_cdp_session(page)
+        network.send("Network.enable")
+        network.send(
+            "Network.emulateNetworkConditionsByRule",
+            {
+                "offline": False,
+                "matchedNetworkConditions": [
+                    {"urlPattern": target, "latency": 0, "downloadThroughput": 64 * 1024, "uploadThroughput": -1},
+                ],
+            },
+        )
+        page.add_init_script("""addEventListener('pagereveal', event => {
+            window.reveal = {
+                transition: !!event.viewTransition,
+                sidebar: !!document.querySelector('#folder-sidebar')?.checkVisibility({visibilityProperty: true}),
+                rows: !!document.querySelector('.snapshot-library-ready'),
+                collapsed: document.querySelector('.folder-row[data-parent-id]:not([data-parent-id=""])').hidden,
+            };
+        });""")
+        reading.click(no_wait_after=True)
+        page.wait_for_url(target, wait_until="commit")
+        page.wait_for_function("!!window.reveal")
+        assert page.evaluate("window.reveal") == {"transition": False, "sidebar": True, "rows": False, "collapsed": True}
+        page.mouse.click(box["x"] + 35, box["y"] + box["height"] / 2)
+        page.wait_for_url(destination)
+        expect(bookmarks).to_have_attribute("aria-current", "page")
+
+        # A second click can hit the incoming HTML element while the browser
+        # still displays the old document. Delay a real stylesheet so we can
+        # click at the old coordinate before there is a new link to hit.
+        stylesheet = page.locator(
+            'link[rel="stylesheet"][href$="/admin.css"], link[rel="stylesheet"][href$="/snapshot-list.css"]',
+        ).evaluate("link => link.href")
+        network.send("Network.setCacheDisabled", {"cacheDisabled": True})
+        network.send(
+            "Network.emulateNetworkConditionsByRule",
+            {
+                "offline": False,
+                "matchedNetworkConditions": [
+                    {
+                        "urlPattern": stylesheet,
+                        "latency": 800,
+                        "downloadThroughput": -1,
+                        "uploadThroughput": -1,
+                    },
+                ],
+            },
+        )
+        actions = bookmarks.locator("..").locator(".folder-row-actions").bounding_box()
+        with page.expect_request(stylesheet):
+            reading.click(no_wait_after=True)
+        page.wait_for_url(target, wait_until="commit")
+        assert page.evaluate("document.querySelector('#folder-sidebar') === null")
+        requests = []
+        page.on("request", lambda request: requests.append(request.url) if request.is_navigation_request() else None)
+        page.mouse.click(actions["x"] + actions["width"] / 2, actions["y"] + actions["height"] / 2)
+        page.keyboard.down("Shift")
+        page.mouse.click(box["x"] + 35, box["y"] + box["height"] / 2)
+        page.keyboard.up("Shift")
+        with page.expect_request(destination):
+            page.mouse.click(box["x"] + 35, box["y"] + box["height"] / 2)
+        page.wait_for_url(destination)
+        expect(bookmarks).to_have_attribute("aria-current", "page")
+        assert requests == [destination]
+
+        # Switching the layout keeps the same sidebar. A second click must
+        # select the requested folder in the new view without switching back.
+        other_view = "/admin/core/snapshot/" if path else "/admin/core/snapshot/grid/"
+        reading_box = reading.bounding_box()
+        with page.expect_request(stylesheet):
+            page.locator("#snapshot-view-toggle").select_option("list" if path else "grid", no_wait_after=True)
+        page.wait_for_url(destination.replace(library, other_view), wait_until="commit")
+        assert page.evaluate("document.querySelector('#folder-sidebar') === null")
+        page.mouse.click(reading_box["x"] + 35, reading_box["y"] + reading_box["height"] / 2)
+        page.wait_for_url(target.replace(library, other_view), timeout=5000)
+        expect(reading).to_have_attribute("aria-current", "page")
+        browser.close()
+
+
 def check_snapshot_list_tag_layout(browser, origin, admin_user, few_tag):
     page = browser.new_page(viewport={"width": 1920, "height": 1000})
     page.goto(f"{origin}/admin/login/")
@@ -338,4 +494,43 @@ def test_snapshot_list_layout_is_stable_from_first_paint(browser_runtime, live_s
             ))""",
             asset_paths,
         )
+        browser.close()
+
+
+@pytest.mark.usefixtures("configured_single_domain_admin")
+def test_nested_folder_has_no_horizontal_overflow_while_loading(browser_runtime, live_server, admin_user, crawl):
+    from archivebox.core.models import Folder, Snapshot
+
+    parent = Folder.objects.create(name="Bookmarks")
+    Folder.objects.create(name="Research", parent=parent)
+    for n in range(12):
+        Snapshot.objects.create(
+            crawl=crawl,
+            folder=parent,
+            status="sealed",
+            title="Long article title to exercise the snapshot column sizing " * 3,
+            url=f"https://news.ycombinator.com/item?id={1000 + n}",
+        )
+    with sync_playwright() as p:
+        browser = p.chromium.launch(executable_path=str(browser_runtime["chrome_binary"]), args=browser_runtime["chrome_args"])
+        page = browser.new_page(viewport={"width": 1440, "height": 1000})
+        page.goto(f"{live_server.url}/admin/login/")
+        page.locator("#id_username").fill(admin_user.username)
+        page.locator("#id_password").fill("testpassword")
+        page.locator('input[type="submit"]').click()
+        page.wait_for_url("**/admin/")
+        url = f"{live_server.url}/admin/core/snapshot/?folder={parent.pk}"
+        page.goto(url, wait_until="domcontentloaded")
+        expect(page.locator(".snapshot-library:not(.sidebar-hidden)")).to_be_visible()
+        page.locator(".folder-mobile-toggle").click()
+        expect(page.locator(".snapshot-library.sidebar-hidden")).to_be_visible()
+        page.goto(f"{live_server.url}/admin/core/snapshot/grid/?folder={parent.pk}", wait_until="domcontentloaded")
+        expect(page.locator(".snapshot-library.sidebar-hidden")).to_be_visible()
+        page.locator(".folder-sidebar-reopen").click()
+        expect(page.locator(".snapshot-library:not(.sidebar-hidden)")).to_be_visible()
+        page.goto(url, wait_until="domcontentloaded")
+        expect(page.locator(".snapshot-library:not(.sidebar-hidden)")).to_be_visible()
+        # Sample before the transient page-loading indicator disappears.
+        expect(page.locator("#progress")).to_be_attached()
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
         browser.close()

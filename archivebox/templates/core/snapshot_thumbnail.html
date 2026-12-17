@@ -12,7 +12,12 @@
   {% endif %}
   {% if card_result %}
   <span aria-hidden="true" inert style="position:absolute;inset:0;display:block;pointer-events:none;">
-    {% plugin_card card_result %}
+    {% if defer_preview %}
+      {% plugin_card card_result as card_html %}
+      <template data-public-snapshot-media>{{ card_html }}</template>{% if not search_fragment %}<noscript>{{ card_html }}</noscript>{% endif %}
+    {% else %}
+      {% plugin_card card_result %}
+    {% endif %}
   </span>
   {% endif %}
 </span>

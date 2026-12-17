@@ -1,12 +1,13 @@
 """Generated text and image previews size the selected frame from real content."""
 
 import hashlib
+import os
 import shutil
 from pathlib import Path
 from urllib.parse import urlsplit
 
 import pytest
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import expect, sync_playwright
 
 from archivebox.core.models import ArchiveResult
 from archivebox.machine.models import Machine
@@ -76,5 +77,74 @@ def test_text_and_image_preview_heights_follow_content(snapshot, live_server, br
             assert measured["tall.txt"] > measured["short.txt"]
             assert measured["tall.txt"] > 900
             assert {path.name: hashlib.sha256(path.read_bytes()).hexdigest() for path in root.iterdir()} == original
+        finally:
+            browser.close()
+
+
+@pytest.mark.django_db(transaction=True)
+def test_file_browser_embeds_the_same_wacz_and_source_as_direct_file_links(snapshot, live_server, browser_runtime):
+    from abx_plugins import get_plugins_dir
+    from abx_plugins.plugins.base.testing import install_required_binary_from_config
+
+    # The WACZ viewer loads ui.js and its service worker from the installed
+    # extension. A fresh browser installation alone has neither asset.
+    install_required_binary_from_config(Path(get_plugins_dir()) / "archivewebpage", "archivewebpage", env=dict(os.environ))
+    port = urlsplit(live_server.url).port
+    machine = Machine.current()
+    machine.config = {**machine.config, "BASE_URL": f"http://archivebox.localhost:{port}"}
+    machine.save(update_fields=["config"])
+    snapshot.permissions = "public"
+    snapshot.save(update_fields=["permissions"])
+    fixtures = Path(__file__).parent / "fixtures"
+    root = snapshot.output_dir
+    (root / "archivewebpage").mkdir(parents=True)
+    (root / "responses/all").mkdir(parents=True)
+    shutil.copyfile(fixtures / "memento/iframetest.wacz", root / "archivewebpage/archivewebpage.wacz")
+    source = fixtures / "consolelog_preview.html"
+    shutil.copyfile(source, root / "responses/all/page.html")
+    # A Responses gallery and the rendered HTML card can share this file.
+    # The bare path still identifies the saved source, independent of either card.
+    ArchiveResult.objects.create(
+        snapshot=snapshot,
+        plugin="responses",
+        status=ArchiveResult.StatusChoices.SUCCEEDED,
+        output_str="all/page.html",
+        output_files={"all/page.html": {"size": source.stat().st_size, "mimetype": "text/html"}},
+    )
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(
+            executable_path=str(browser_runtime["chrome_binary"]),
+            args=[*browser_runtime["chrome_args"], "--host-resolver-rules=MAP *.archivebox.localhost 127.0.0.1"],
+        )
+        try:
+            page = browser.new_page()
+            shell = f"http://web.archivebox.localhost:{port}{snapshot.get_absolute_url()}/index.html#"
+            main = page.frame_locator("#main-frame")
+            pane = main.frame_locator("#content iframe")
+            page.goto(shell + "archivewebpage/?files=1")
+            main.get_by_text("archivewebpage.wacz", exact=True).click()
+            # ReplayWeb.page mounts only after the service worker has accepted
+            # the WACZ index. Check its result, not just the outer iframe load.
+            pane.locator("#replay-root").wait_for(state="attached")
+            viewer = main.locator("#content iframe").element_handle().content_frame()
+            viewer.wait_for_function("window.archiveboxReplayReady || window.archiveboxReplayError")
+            assert not viewer.evaluate("window.archiveboxReplayError")
+            expect(pane.locator("replay-web-page")).to_have_count(1)
+            replay = next(frame for frame in page.frames if "/replay/w/" in frame.url)
+            assert "Outside iframe" in replay.locator("body").inner_text()
+            assert "preview=1" in main.locator("#content iframe").get_attribute("src")
+            with page.expect_download() as download:
+                main.get_by_role("button", name="Download", exact=True).click()
+            assert download.value.path().read_bytes() == (fixtures / "memento/iframetest.wacz").read_bytes()
+            page.goto(shell + "responses/all/?files=1")
+            main.get_by_text("page.html", exact=True).click()
+            pre = pane.locator("pre.archivebox-text-preview")
+            expect(pre.locator(".syntax-string").first).to_be_visible()
+            assert pre.text_content() == source.read_text()
+            assert not pre.locator("script").count()
+            markup = pre.inner_html()
+            page.goto(shell + "responses/all/page.html")
+            expect(main.locator("pre.archivebox-text-preview")).to_be_visible()
+            assert main.locator("pre.archivebox-text-preview").inner_html() == markup
         finally:
             browser.close()

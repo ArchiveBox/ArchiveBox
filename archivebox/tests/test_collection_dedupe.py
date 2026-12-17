@@ -121,3 +121,51 @@ def test_dedup_keeps_surviving_file_when_storage_cannot_share(admin_user, client
         assert b"".join(response.streaming_content) == b"retained"
     finally:
         response.close()
+
+
+@pytest.mark.django_db(transaction=True)
+def test_shared_download_replays_and_exports_without_original(admin_user, client, tmp_path):
+    import json
+    from pathlib import Path
+    from zipfile import ZipFile
+
+    from archivebox.core.models import ArchiveResult
+
+    image = (Path(__file__).parent / "fixtures/redirected-image/image.png").read_bytes()
+    url = "https://upload.wikimedia.org/wikipedia/commons/3/3f/Fronalpstock_big.jpg"
+    relative = "gallerydl/image.png"
+
+    def capture(previous=None):
+        crawl = Crawl.objects.create(created_by=admin_user, urls=url, config={"PLUGINS": "hashes", "PERMISSIONS": "public"})
+        snapshot = Snapshot.objects.create(crawl=crawl, url=url, config={"PERMISSIONS": "public"})
+        output = snapshot.output_dir / relative
+        output.parent.mkdir(parents=True)
+        if previous:
+            output.symlink_to(os.path.relpath(previous.output_dir / relative, output.parent))
+        else:
+            output.write_bytes(image)
+        asyncio.run(CrawlRunner(crawl).run())
+        snapshot.refresh_from_db()
+        assert snapshot.status == "sealed"
+        assert snapshot.hashes_index[relative]["hash"] == hashlib.sha256(image).hexdigest()
+        return snapshot
+
+    original = capture()
+    later = capture(original)
+    result = ArchiveResult.objects.create(snapshot=later, plugin="gallerydl", status="succeeded", output_str=relative)
+    result.update_output_metadata_from_filesystem(full_scan=True)
+    assert result.output_file_map()["image.png"]["size"] == len(image)
+    assert (later.output_dir / relative).is_symlink()
+    replay = urlsplit(build_snapshot_url(str(later.pk), relative))
+    response = client.get(replay.path, {"raw": "1"}, HTTP_HOST=replay.netloc, HTTP_RANGE="bytes=1-3")
+    assert response.status_code == 206
+    assert b"".join(response.streaming_content) == image[1:4]
+    destination = tmp_path / "portable"
+    call_command("site_export", query=f"id={later.pk}", format="html_zip", destination=str(destination))
+    with ZipFile(destination / "site.zip") as archive:
+        root = later.static_archive_path
+        assert f"{original.static_archive_path}/{relative}" not in archive.namelist()
+        assert archive.read(f"{root}/{relative}") == image
+        inventory = json.loads(archive.read(f"{root}/hashes/hashes.json"))
+        assert any(item["path"] == relative and item["hash"] == hashlib.sha256(image).hexdigest() for item in inventory["files"])
+        assert b"image.png" in archive.read(f"{root}/index.html")

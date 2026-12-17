@@ -261,12 +261,18 @@ def test_live_update_yields_to_server_then_reclaims_real_sqlite_indexing(tmp_pat
         wait_for_pid_to_disappear(server_runner_pid, timeout=20)
         wait_for_pid_to_disappear(server_sonic_pid, timeout=20)
 
+        from archivebox.core.models import Snapshot
+
         with use_archivebox_db(tmp_path):
-            indexed_results = list(
-                ArchiveResult.objects.filter(plugin="search_backend_sqlite").values_list("status", flat=True),
-            )
-        assert indexed_results
-        assert all(status in ArchiveResult.FINAL_STATES for status in indexed_results)
+            snapshot_ids = set(Snapshot.objects.filter(status=Snapshot.StatusChoices.SEALED).values_list("id", flat=True))
+            assert snapshot_ids
+            for backend in ("search_backend_sonic", "search_backend_sqlite"):
+                results = ArchiveResult.objects.filter(plugin=backend)
+                assert set(results.values_list("snapshot_id", flat=True)) == snapshot_ids
+                assert set(results.values_list("status", flat=True)) <= {
+                    ArchiveResult.StatusChoices.SUCCEEDED,
+                    ArchiveResult.StatusChoices.NORESULTS,
+                }
         assert_no_processes_for_data_dir(tmp_path, timeout=12)
     finally:
         if update_proc is not None:

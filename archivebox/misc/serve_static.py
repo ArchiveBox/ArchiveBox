@@ -34,8 +34,18 @@ from markdown import markdown
 
 from archivebox.config.common import get_config
 from archivebox.core.context_processors import get_static_cache_key
-from archivebox.core.replay_timing import measure_replay_io, measure_replay_phase
+from archivebox.core.replay_timing import REPLAY_PREHEADER_CANCELLED, measure_replay_io, measure_replay_phase
 from archivebox.misc.logging_util import printable_filesize
+from archivebox.misc.replay_open import (
+    REPLAY_CASEFOLD_PATH,
+    REPLAY_OPEN_FILES,
+    REPLAY_SCAN_DIRECTORY,
+    DirectoryEntryStat,
+    ReplayOpenCancelled,
+    casefold_archive_path,
+    is_fuse_path,
+    scan_directory_entries,
+)
 from abx_plugins.plugins.base.html import Resources
 from abx_plugins.plugins.base.django import RangedFileReader, _is_asgi_request, _stream_ranged_file_async
 from archivebox.plugins.discovery import (
@@ -48,6 +58,12 @@ from archivebox.plugins.discovery import (
 )
 
 DIRECTORY_PREVIEW_MAX_BYTES = 100 * 1024
+# Explicit preview requests can display source even when the OS maps its
+# suffix to application/octet-stream. Raw responses retain their original MIME.
+CODE_PREVIEW_EXTS = tuple(
+    ".json .jsonl .ndjson .log .conf .cfg .ini .env .toml .yaml .yml .xml .sh .bash .zsh .py .js .jsx .mjs .cjs .tsx .css "
+    ".sql .c .h .cpp .hpp .go .rs .rb .java .php .swift .kt .lua .pl .ps1 .diff .patch".split(),
+)
 FAVICON_CACHE_CONTROL = "public, max-age=31536000, s-maxage=31536000, immutable"
 TRANSFORMED_HTML_PREVIEW_STYLE = """<style id="archivebox-static-html-preview-style">
 html {
@@ -100,14 +116,18 @@ def _hash_for_path(document_root: Path, rel_path: str) -> str | None:
     return file_map.get(rel_path, {}).get("hash")
 
 
-def _resolve_existing_path(path: Path) -> Path | None:
+def _resolve_existing_path(path: Path, *, request=None, operation=None) -> Path | None:
     # Linux can resolve an existing path in one kernel lookup. Path.resolve()
     # instead lstats every ancestor, turning each range request into repeated
     # FUSE metadata calls. O_PATH never opens a device/FIFO for reading.
     if not hasattr(os, "O_PATH"):
         return None
     try:
-        fd = os.open(path, os.O_PATH | os.O_CLOEXEC)
+        flags = os.O_PATH | os.O_CLOEXEC
+        if _use_replay_open_process(request, operation, path):
+            fd = request.scope[REPLAY_OPEN_FILES](path, flags, operation)
+        else:
+            fd = os.open(path, flags)
     except (FileNotFoundError, NotADirectoryError):
         return None
     try:
@@ -120,14 +140,14 @@ def _resolve_existing_path(path: Path) -> Path | None:
         os.close(fd)
 
 
-def _resolve_contained_path(root: Path, path: Path, *, resolved: Path | None = None) -> Path:
+def _resolve_contained_path(root: Path, path: Path, *, resolved: Path | None = None, request=None, operation=None) -> Path:
     """Resolve links before reading outputs, including during an active capture."""
     # Capture tools can create links before post-processing cleans them up, so
     # enforce containment at read time. Callers pass a canonical root to avoid
     # resolving its ancestors again for every directory entry. Allow links
     # within that root: plugins legitimately share captured response files.
     try:
-        resolved = resolved if resolved is not None else _resolve_existing_path(path)
+        resolved = resolved if resolved is not None else _resolve_existing_path(path, request=request, operation=operation)
         if resolved is None:
             try:
                 parts = path.relative_to(root).parts
@@ -145,7 +165,7 @@ def _resolve_contained_path(root: Path, path: Path, *, resolved: Path | None = N
                 for part in parts:
                     current /= part
                     try:
-                        is_link = stat.S_ISLNK(current.lstat().st_mode)
+                        is_link = stat.S_ISLNK(os.lstat(current).st_mode)
                     except (FileNotFoundError, NotADirectoryError):
                         # No descendant of a missing/non-directory component can
                         # be a symlink. Preserve the lexical path for the normal
@@ -170,33 +190,31 @@ def _resolve_contained_path(root: Path, path: Path, *, resolved: Path | None = N
     return resolved
 
 
-def _casefold_archive_path(root: Path, rel_path: str) -> tuple[Path, str]:
-    """Find differently-cased names only after the direct open failed."""
-    relative = Path(rel_path)
-    if not relative.parts:
-        raise FileNotFoundError(root)
-    parent = root / relative.parent
-    try:
-        entries = os.scandir(parent)
-    except (FileNotFoundError, NotADirectoryError):
-        if relative.parent == Path("."):
-            raise
-        parent, _relative_parent = _casefold_archive_path(root, relative.parent.as_posix())
-        entries = os.scandir(parent)
-    # Usually only the leaf is missing. Open its parent directly instead of
-    # listing every ancestor (a snapshot can contain thousands of directories).
-    name = None
-    with entries:
-        for entry in entries:
-            if entry.name == relative.name:
-                name = entry.name
-                break
-            if name is None and entry.name.casefold() == relative.name.casefold():
-                name = entry.name
-    if name is None:
-        raise FileNotFoundError(parent / relative.name)
-    path = parent / name
-    return path, path.relative_to(root).as_posix()
+def _use_replay_open_process(request, operation, fullpath):
+    if operation is None or not getattr(request, "archivebox_replay_preheader_deadline", False):
+        return False
+    if request.scope[REPLAY_PREHEADER_CANCELLED]():
+        raise ReplayOpenCancelled
+    return is_fuse_path(fullpath)
+
+
+def _validate_archive_root(request, original: Path, resolved: Path) -> None:
+    if original == resolved:
+        return
+
+    from archivebox.config.constants import CONSTANTS
+    from archivebox.misc.archive_ownership import archive_path_owner
+
+    users = CONSTANTS.USERS_DIR
+    owner = archive_path_owner(users, original)
+    resolved_owner = archive_path_owner(users, resolved)
+    if owner is not None and owner != resolved_owner:
+        raise Http404("Archive output root is outside its user directory")
+    if snapshot := getattr(request, "archivebox_snapshot", None):
+        # A snapshot's root alias can only represent another layout of the same
+        # row. Same-owner snapshots can still have different permissions.
+        if resolved not in snapshot.storage_path_candidates():
+            raise Http404("Archive output root is not a layout of this snapshot")
 
 
 @contextmanager
@@ -232,32 +250,45 @@ def _open_archive_path(
     with ExitStack() as handles:
         with measure_replay_phase(request if measure_output_lookup else None, "output_lookup"):
             if hasattr(os, "O_PATH"):
-                try:
-                    with measure_replay_io(request, "output_path_open"):
-                        fd = os.open(fullpath, os.O_PATH | os.O_CLOEXEC)
-                except (FileNotFoundError, NotADirectoryError):
-                    if case_sensitive:
-                        raise
+                flags = os.O_PATH | os.O_CLOEXEC
+                with measure_replay_io(request, "output_path_open") as operation:
+                    isolated = _use_replay_open_process(request, operation, fullpath)
+                    if isolated and not case_sensitive and rel_path:
+                        fullpath, rel_path, fd = request.scope[REPLAY_CASEFOLD_PATH](root, rel_path, flags, operation)
+                    elif isolated:
+                        fd = request.scope[REPLAY_OPEN_FILES](fullpath, flags, operation)
+                    else:
+                        try:
+                            fd = os.open(fullpath, flags)
+                        except (FileNotFoundError, NotADirectoryError):
+                            if case_sensitive:
+                                raise
+                            fd = None
+                if fd is None:
                     with measure_replay_io(request, "casefold_lookup"):
-                        fullpath, rel_path = _casefold_archive_path(root, rel_path)
+                        fullpath, rel_path = casefold_archive_path(root, rel_path)
                     with measure_replay_io(request, "output_path_open"):
-                        fd = os.open(fullpath, os.O_PATH | os.O_CLOEXEC)
+                        fd = os.open(fullpath, flags)
                 handles.callback(os.close, fd)
                 pinned = Path(f"/proc/self/fd/{fd}")
                 with measure_replay_io(request, "validate_output_target"):
                     resolved = Path(os.readlink(pinned))
+                    original_root = root
                     if not rel_path:
                         root = resolved
                     elif not resolved.is_relative_to(root):
                         # Resolve a legacy root alias only when the opened inode differs
                         # from its lexical path. Ordinary roots need no separate lookup.
                         root = _resolve_existing_path(root) or root.resolve(strict=True)
+                    _validate_archive_root(request, original_root, root)
                     fullpath = _resolve_contained_path(root, fullpath, resolved=resolved)
                 with measure_replay_io(request, "output_inode_stat"):
                     info = os.fstat(fd)
             else:
                 with measure_replay_io(request, "validate_output_target"):
-                    root = root.resolve(strict=True)
+                    resolved_root = root.resolve(strict=True)
+                    _validate_archive_root(request, root, resolved_root)
+                    root = resolved_root
                     fullpath = Path(safe_join(root, rel_path))
                 try:
                     with measure_replay_io(request, "validate_output_target"):
@@ -268,7 +299,7 @@ def _open_archive_path(
                     if case_sensitive:
                         raise
                     with measure_replay_io(request, "casefold_lookup"):
-                        fullpath, rel_path = _casefold_archive_path(root, rel_path)
+                        fullpath, rel_path = casefold_archive_path(root, rel_path)
                     with measure_replay_io(request, "validate_output_target"):
                         fullpath = _resolve_contained_path(root, fullpath)
                     with measure_replay_io(request, "output_inode_stat"):
@@ -565,6 +596,16 @@ def _build_directory_zip_response(
     )
 
 
+def _file_type(name: str) -> tuple[str | None, str | None]:
+    # yt-dlp keeps a resumable prefix under the final name plus ".part".
+    # Only infer media types, never promote incomplete HTML or scripts.
+    if name.lower().endswith(".part"):
+        mime, encoding = mimetypes.guess_type(name[:-5])
+        if mime and mime.startswith(("video/", "audio/")) and not encoding:
+            return mime, None
+    return mimetypes.guess_type(name)
+
+
 def _render_directory_index(
     request,
     path: str,
@@ -591,27 +632,31 @@ def _render_directory_index(
     # pathname here would repeat metadata lookups across remote ancestors.
     snapshot = request.__dict__.get("archivebox_snapshot") if request is not None else None
     remote = snapshot is not None and "archive_remote" in settings.STORAGES
+    if not remote or fullpath.is_dir():
+        with measure_replay_io(request, "directory_scan") as operation:
+            if pinned_directory is None and fullpath != document_root:
+                fullpath = _resolve_contained_path(document_root, fullpath, request=request, operation=operation)
+            if _use_replay_open_process(request, operation, fullpath):
+                local_entries = request.scope[REPLAY_SCAN_DIRECTORY](fullpath, pinned_directory, operation)
+            else:
+                local_entries = scan_directory_entries(pinned_directory or fullpath)
+            for name, stat_result in local_entries:
+                entry_path = fullpath / name
+                try:
+                    if stat.S_ISLNK(stat_result.st_mode):
+                        if isinstance(stat_result, DirectoryEntryStat):
+                            resolved, *metadata = stat_result.target
+                            _resolve_contained_path(document_root, entry_path, resolved=Path(resolved))
+                            stat_result = DirectoryEntryStat(*metadata)
+                        else:
+                            resolved = _resolve_contained_path(document_root, entry_path, request=request, operation=operation)
+                            stat_result = resolved.stat()
+                except (Http404, OSError):
+                    continue
+                visible_entries.append((entry_path, stat_result))
     if remote:
         from archivebox.storage.replay import directory_entries
 
-    if not remote or fullpath.is_dir():
-        with measure_replay_io(request, "directory_scan"):
-            if pinned_directory is None and fullpath != document_root:
-                fullpath = _resolve_contained_path(document_root, fullpath)
-            with os.scandir(pinned_directory or fullpath) as directory:
-                for entry in directory:
-                    if entry.name.startswith("."):
-                        continue
-                    entry_path = fullpath / entry.name
-                    try:
-                        stat_result = entry.stat(follow_symlinks=False)
-                        if stat.S_ISLNK(stat_result.st_mode):
-                            resolved = _resolve_contained_path(document_root, entry_path)
-                            stat_result = resolved.stat()
-                    except (Http404, OSError):
-                        continue
-                    visible_entries.append((entry_path, stat_result))
-    if remote:
         visible_entries.extend(directory_entries(snapshot, fullpath, visible_entries))
     visible_entries.sort(key=lambda item: (not stat.S_ISDIR(item[1].st_mode), item[0].name.lower()))
     directory_sizes: dict[str, int] = {}
@@ -651,23 +696,28 @@ def _render_directory_index(
         file_list.append(url)
 
         preview_kind = ""
-        mime = mimetypes.guess_type(entry.name)[0] or "application/octet-stream"
+        mime = _file_type(entry.name)[0] or "application/octet-stream"
         if stat.S_ISREG(stat_result.st_mode) and stat_result.st_size < DIRECTORY_PREVIEW_MAX_BYTES:
             if mime.startswith("image/"):
                 preview_kind = "image"
             elif (
                 mime.startswith("text/")
                 or re.search(r"(?:^|[.+/-])(?:json|xml|javascript|ecmascript|yaml|toml|graphql|sql)(?:[.+/-]|$)", mime)
-                or entry.suffix.lower() in {".log", ".jsonl", ".toml"}
+                or entry.suffix.lower() in CODE_PREVIEW_EXTS
             ):
                 preview_kind = "text"
         preview_path = (static_previews or {}).get(entry.relative_to(document_root).as_posix())
+        # The file URL owns the viewer. ZIPs navigate like folders and native
+        # PDF viewers need the snapshot shell to remove its ancestor sandbox.
+        preview = not is_dir and static_previews is None
         entries.append(
             {
                 "name": url,
                 "url": url,
                 "preview_kind": preview_kind,
-                "plugin_preview": not is_dir and entry.suffix.lower() in get_file_preview_providers(),
+                "preview": preview,
+                "inline_preview": (preview and entry.suffix.lower() not in {".zip", ".pdf"})
+                or bool(preview_path and preview_path.endswith("-source.html")),
                 "preview_url": quote(os.path.relpath(document_root / preview_path, fullpath), safe="/") if preview_path else "",
                 "mimetype": "Directory" if is_dir else mime,
                 "size_bytes": (directory_size or 0) if is_dir else stat_result.st_size,
@@ -698,6 +748,10 @@ def _render_directory_index(
             snapshot_page_url = snapshot_page_url[: -len(path_suffix)]
     context = {
         "directory": f"{path}/",
+        # Only the owning plugin may enrich a grid with saved metadata.
+        # Never select templates using a client-supplied query parameter.
+        "directory_plugin": path.strip("/").split("/")[0] if snapshot else "",
+        "snapshot": snapshot,
         "file_list": file_list,
         "entries": entries,
         "zip_url": zip_url,
@@ -777,11 +831,25 @@ def _looks_like_markdown(text: str) -> bool:
     return md_markers >= 6
 
 
-def _render_text_preview_document(text: str, title: str) -> str:
+def _render_text_preview_document(text: str, title: str, *, download_url: str = "?raw=1", passive_preview: bool = False) -> str:
     escaped_title = html.escape(title)
     escaped_text = html.escape(text)
+    suffix = Path(title).suffix.lower()
+    plain = suffix == ".txt"
+    highlight = "" if plain else loader.render_to_string("static/highlight.html")
+    controls = ""
+    if suffix in {".md", ".markdown", ".html", ".htm"}:
+        controls = loader.render_to_string("static/preview_mode.html", {"standalone": True, "markdown": suffix in {".md", ".markdown"}})
+        icon = loader.render_to_string("static/download_icon.html")
+        controls += f'<a href="{html.escape(download_url)}" download="{escaped_title}" aria-label="Download" style="color:inherit;display:flex">{icon}</a>'
+    body = f'<pre class="archivebox-text-preview">\n{escaped_text}</pre>'
+    if passive_preview and controls:
+        # One-domain replay blocks viewer JS as well as captured scripts.
+        # Use normal links and keep the existing replay CSP on both documents.
+        rendered = _render_markdown_document(text) if suffix in {".md", ".markdown"} else text
+        body = f'<iframe class="document-preview" sandbox="" title="{escaped_title}" srcdoc="{html.escape(rendered)}"></iframe>'
     return f"""<!doctype html>
-<html lang="en">
+<html lang="en" class="{"plain" if plain else ""}">
 <head>
 {loader.render_to_string("core/typography.html")}
     <meta charset="utf-8">
@@ -798,7 +866,16 @@ def _render_text_preview_document(text: str, title: str) -> str:
             color: #f3f3f3;
             font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
         }}
+        html.plain, .plain body, .plain .archivebox-text-preview, .plain .archivebox-text-preview-header {{
+            color-scheme: light;
+            background: white;
+            color: black;
+        }}
         .archivebox-text-preview-header {{
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            overflow-wrap: anywhere;
             position: sticky;
             top: 0;
             z-index: 1;
@@ -823,8 +900,9 @@ def _render_text_preview_document(text: str, title: str) -> str:
     </style>
 </head>
 <body>
-    <div class="archivebox-text-preview-header">{escaped_title}</div>
-    <pre class="archivebox-text-preview">{escaped_text}</pre>
+    <div class="archivebox-text-preview-header"><span style="flex:1;min-width:0">{escaped_title}</span>{controls}</div>
+    {body}
+{highlight}
 {loader.render_to_string("includes/preview_height.html")}
 </body>
 </html>"""
@@ -1065,15 +1143,16 @@ def _rewrite_replay_document_for_request(
     if not document_root:
         return html_text, 0
     try:
-        return rewrite_plugin_replay_document(
-            html_text,
-            snapshot_root=document_root,
-            rel_path=html_rel_path,
-            content_type="text/html",
-            page_url=request.__dict__.get("archivebox_snapshot_url"),
-            replay_url=request.build_absolute_uri(),
-            source_text=source_html,
-        )
+        with measure_replay_io(request, "document_transform", storage=False):
+            return rewrite_plugin_replay_document(
+                html_text,
+                snapshot_root=document_root,
+                rel_path=html_rel_path,
+                content_type="text/html",
+                page_url=request.__dict__.get("archivebox_snapshot_url"),
+                replay_url=request.build_absolute_uri(),
+                source_text=source_html,
+            )
     except (OSError, ValueError, TypeError, RecursionError):
         # Saved plugin artifacts are optional and may be incomplete, malformed,
         # or removed concurrently. Image enrichment must not break file replay.
@@ -1226,10 +1305,13 @@ def screenshot_thumbnail(request, path, document_root):
                     # cover. Bound decoded pixels before loading or cropping.
                     if image.width <= 400 or image.width * image.height > 8_000_000:
                         return None
-                    # Landscape captures need no full-resolution copy. Passing
-                    # the original to thumbnail also allows JPEG decoder scaling.
-                    top = image.crop((0, 0, image.width, image.width)) if image.height > image.width else image
-                    top.thumbnail((400, 400), Image.Resampling.BILINEAR)
+                    # Resize from the visible box directly. A separate crop
+                    # copies a full-width square for every portrait screenshot.
+                    if image.height > image.width:
+                        top = image.resize((400, 400), Image.Resampling.BILINEAR, box=(0, 0, image.width, image.width), reducing_gap=2)
+                    else:
+                        image.thumbnail((400, 400), Image.Resampling.BILINEAR)
+                        top = image
                     output = BytesIO()
                     top.convert("RGB").save(output, "JPEG", quality=82)
                     data = output.getvalue()
@@ -1345,6 +1427,16 @@ def _serve_static_response(
     https://github.com/satchamo/django/commit/2ce75c5c4bee2a858c0214d136bfcd351fcde11d
     """
     assert document_root
+
+    def read_source(size: int = -1) -> bytes:
+        source = open_source()
+        if source is None:
+            return b""
+        # A buffered document read can wait for the remote object before
+        # there are any headers, even when opening its inode was fast.
+        with measure_replay_io(request, "source_read"):
+            return source.read(size)
+
     config = request.__dict__.get("archivebox_config")
     if config is None:
         config = get_config(resolve_plugins=False)
@@ -1401,7 +1493,12 @@ def _serve_static_response(
     rel_path = path
     # Available captured assets can change without changing the CSS source.
     # Raw/ranges keep stored bytes; HEAD must not fetch a cold payload.
-    content_type, encoding = mimetypes.guess_type(str(display_path))
+    content_type, encoding = _file_type(display_path.name)
+    if encoding and request.GET.get("raw") and not request.GET.get("preview"):
+        # A compressed archive is itself the requested file. Content-Encoding
+        # would decompress it in the browser and invalidate digests and ranges.
+        content_type = "application/gzip" if encoding == "gzip" else "application/octet-stream"
+        encoding = None
     enrich_document = bool(
         document_root
         and content_type != "text/html"
@@ -1448,8 +1545,7 @@ def _serve_static_response(
     # Captured favicons retain the conventional .ico filename even when a site
     # returns SVG. Browsers cannot decode SVG served as image/x-icon.
     if display_path.suffix.lower() == ".ico":
-        source = open_source()
-        icon_head = source.read(4096) if source is not None else b""
+        icon_head = read_source(4096)
         if re.search(rb"<svg(?:\s|>)", icon_head):
             content_type = "image/svg+xml"
     # yt-dlp description sidecars have no standard mimetypes mapping; serving
@@ -1473,10 +1569,9 @@ def _serve_static_response(
     preview_as_text_html = (
         bool(request.GET.get("preview"))
         and not thumbnail
-        and is_text_like
+        and (is_text_like or display_path.suffix.lower() in CODE_PREVIEW_EXTS)
         and (bool(request.GET.get("raw")) or not content_type.startswith("text/html"))
         and not content_type.startswith("image/svg+xml")
-        and not (request.META.get("HTTP_RANGE") and preview_provider)
     )
     preview_as_image_html = bool(request.GET.get("preview")) and not thumbnail and content_type.startswith("image/")
     # Respect the If-Modified-Since header for non-markdown responses.
@@ -1530,7 +1625,7 @@ def _serve_static_response(
         raw_query = request.GET.copy()
         raw_query.pop("preview", None)
         raw_query["raw"] = "1"
-        wrapped = loader.get_template("static/zip_index.html").render(
+        wrapped = loader.get_template("static/directory_index.html").render(
             {
                 "title": display_path.name,
                 "output_path": f"{request.path}?{raw_query.urlencode()}",
@@ -1548,28 +1643,6 @@ def _serve_static_response(
             original_url=getattr(request, "archivebox_snapshot_url", ""),
             config=config,
         )
-
-    # Wrap text-like outputs in HTML when explicitly requested for iframe previewing.
-    if preview_as_text_html:
-        try:
-            max_preview_size = 10 * 1024 * 1024
-            if statobj.st_size <= max_preview_size:
-                source = open_source()
-                decoded = source.read().decode("utf-8", errors="replace") if source is not None else ""
-                wrapped = _render_text_preview_document(decoded, display_path.name)
-                response = HttpResponse(wrapped, content_type="text/html; charset=utf-8")
-                _set_transformed_response_headers(response, fullpath, statobj, encoding, cache_policy)
-                return _apply_archive_replay_headers(
-                    response,
-                    fullpath=fullpath,
-                    display_path=display_path,
-                    content_type="text/html; charset=utf-8",
-                    is_archive_replay=is_archive_replay,
-                    original_url=getattr(request, "archivebox_snapshot_url", ""),
-                    config=config,
-                )
-        except (OSError, UnicodeDecodeError, ValueError):
-            pass
 
     if preview_as_image_html:
         try:
@@ -1593,7 +1666,7 @@ def _serve_static_response(
         except (OSError, ValueError):
             pass
 
-    if request.GET.get("preview") and not thumbnail and not preview_provider:
+    if request.GET.get("preview") and not thumbnail and not preview_provider and not preview_as_text_html:
         try:
             raw_query = request.GET.copy()
             raw_query.pop("preview", None)
@@ -1605,7 +1678,7 @@ def _serve_static_response(
                 raw_output_path,
                 source_path=display_path,
                 replay_base=urljoin(request.path, posixpath.relpath("replay", posixpath.dirname(rel_path) or ".") + "/"),
-                fallback_url=request.archivebox_snapshot_url or "",
+                fallback_url=getattr(request, "archivebox_snapshot_url", "") or "",
                 last_modified=http_date(statobj.st_mtime),
                 # The hook may reuse this source validator as a replay cache key,
                 # but it does not identify the generated viewer HTML itself.
@@ -1629,6 +1702,36 @@ def _serve_static_response(
                 )
         except (OSError, RuntimeError, ValueError):
             pass
+
+    # Let replay providers claim opaque formats (e.g. WACZ) before inspecting
+    # unknown files for extensionless text. Range requests always need bytes.
+    unknown_source = content_type == "application/octet-stream" and request.GET.get("preview") and not thumbnail and not encoding
+    if (preview_as_text_html or unknown_source) and not request.META.get("HTTP_RANGE"):
+        # An oversized HTML source must never fall through to executable HTML.
+        if statobj.st_size > 10 * 1024 * 1024:
+            decoded = "File is too large to preview. Use Download."
+        else:
+            source = read_source()
+            charset = "utf-16" if source.startswith((b"\xff\xfe", b"\xfe\xff")) else "utf-8"
+            decoded = source.decode(charset, errors="replace")
+            if unknown_source and re.search(r"[\x00-\x08\x0e-\x1a\x1c-\x1f]", decoded):
+                decoded = "Preview unavailable for this file type. Use Download."
+        wrapped = _render_text_preview_document(
+            decoded,
+            display_path.name,
+            passive_preview=is_archive_replay and config.SHOULD_NEUTER_RISKY_REPLAY and request.GET.get("view") == "preview",
+        )
+        response = HttpResponse(wrapped, content_type="text/html; charset=utf-8")
+        _set_transformed_response_headers(response, fullpath, statobj, None, cache_policy)
+        return _apply_archive_replay_headers(
+            response,
+            fullpath=fullpath,
+            display_path=display_path,
+            content_type="text/html; charset=utf-8",
+            is_archive_replay=is_archive_replay,
+            original_url=getattr(request, "archivebox_snapshot_url", ""),
+            config=config,
+        )
 
     if (
         request.GET.get("preview")
@@ -1659,15 +1762,16 @@ def _serve_static_response(
 
     if enrich_document and request.method != "HEAD":
         try:
-            source = open_source()
-            rewritten, count = rewrite_plugin_replay_document(
-                (source.read().decode("utf-8", errors="replace") if source is not None else ""),
-                snapshot_root=document_root,
-                rel_path=rel_path,
-                content_type=content_type,
-                page_url=request.__dict__.get("archivebox_snapshot_url"),
-                replay_url=request.build_absolute_uri(),
-            )
+            source_text = read_source().decode("utf-8", errors="replace")
+            with measure_replay_io(request, "document_transform", storage=False):
+                rewritten, count = rewrite_plugin_replay_document(
+                    source_text,
+                    snapshot_root=document_root,
+                    rel_path=rel_path,
+                    content_type=content_type,
+                    page_url=request.__dict__.get("archivebox_snapshot_url"),
+                    replay_url=request.build_absolute_uri(),
+                )
             if count:
                 response = HttpResponse(rewritten, content_type=content_type)
                 _set_transformed_response_headers(response, fullpath, statobj, encoding, cache_policy)
@@ -1708,8 +1812,7 @@ def _serve_static_response(
                         original_url=getattr(request, "archivebox_snapshot_url", ""),
                         config=config,
                     )
-                source = open_source()
-                raw = source.read() if source is not None else b""
+                raw = read_source()
                 decoded = raw.decode("utf-8", errors="replace")
                 source_html = decoded if content_type.startswith("text/html") else None
                 escaped_count = decoded.count("&lt;") + decoded.count("&gt;")
@@ -1910,7 +2013,10 @@ def _serve_static_response(
             # multipart byteranges)
             if ranges is not None and len(ranges) == 1:
                 start, stop = ranges[0]
-                if start >= size or stop <= start or stop > size:
+                # A bounded preview often reads past the end of a small file.
+                # A satisfiable range ends at EOF in that case (RFC 9110 §14.1.2).
+                stop = min(stop, size)
+                if start >= size or stop <= start:
                     # requested range not satisfiable
                     if ranged_file is not None:
                         ranged_file.close()
@@ -1963,7 +2069,7 @@ def serve_static(request, path, version=None, **kwargs):
     """
 
     normalized_path = posixpath.normpath(path).lstrip("/")
-    from archivebox.core.staticfiles import _VALIDATED_STATIC_SOURCE
+    from archivebox.core.staticfiles import _VALIDATED_STATIC_SOURCE, uses_default_staticfiles_sources
 
     qualified = getattr(request, "scope", {}).get(_VALIDATED_STATIC_SOURCE)
     absolute_path = qualified[1] if qualified and qualified[0] == normalized_path else finders.find(normalized_path)
@@ -1989,8 +2095,9 @@ def serve_static(request, path, version=None, **kwargs):
     if response.status_code in (200, 206, 304):
         response.headers["ETag"] = etag
         response.headers["Last-Modified"] = http_date(modified)
-        custom_asset = settings.CUSTOM_TEMPLATES_ENABLED and source.is_relative_to(settings.STATICFILES_DIRS[0])
-        immutable = version == cache_key and not request.GET and not settings.DEBUG and not custom_asset
+        # A new file in an earlier finder can shadow this asset without
+        # changing the URL, even if the current result is a built-in file.
+        immutable = version == cache_key and not request.GET and not settings.DEBUG and uses_default_staticfiles_sources()
         response.headers["Cache-Control"] = "public, max-age=31536000, immutable" if immutable else "public, no-cache"
     return response
 

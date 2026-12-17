@@ -1,8 +1,10 @@
 __package__ = "archivebox.search"
 
+import json
+
 from django.contrib import admin
 from django.contrib.admin.views.main import ChangeList
-from django.db.models import Case, Expression, IntegerField, Value, When
+from django.db.models import Case, Expression, F, IntegerField, Value, When
 
 from archivebox.search.config import (
     get_search_mode,
@@ -10,8 +12,8 @@ from archivebox.search.config import (
     get_search_mode_base,
     get_search_mode_options,
 )
-from archivebox.search.query import query_search_index, url_search_q
-from archivebox.search.views import get_cached_admin_search_state, ranked_page_ids
+from archivebox.search.query import MAX_SEARCH_RANK_IDS, filter_search_ids, query_search_index, url_search_q
+from archivebox.search.views import get_cached_admin_search_state, metadata_queryset, ranked_page_ids
 
 
 class CachedSearchRank(Expression):
@@ -22,6 +24,20 @@ class CachedSearchRank(Expression):
         self.ids = tuple(ids)
 
     def as_sql(self, compiler, connection):
+        if len(self.ids) > MAX_SEARCH_RANK_IDS:
+            # Bulk actions can consume the complete ranked queryset. Avoid
+            # generating two parameters and a WHEN branch per result there.
+            pk, _ = compiler.compile(F("pk").resolve_expression(compiler.query))
+            if connection.vendor == "sqlite":
+                # Materialize once so SQLite can look up the ordinal by UUID
+                # rather than parsing the entire array for each row.
+                hint = "MATERIALIZED" if connection.get_database_version() >= (3, 35) else ""
+                return (
+                    f"(WITH ranks AS {hint} (SELECT value, key FROM json_each(%s)) SELECT key FROM ranks WHERE value = {pk})",
+                    [json.dumps(self.ids)],
+                )
+            if connection.vendor == "postgresql":
+                return f"array_position(%s::uuid[], {pk}) - 1", [list(self.ids)]
         rank = Case(
             *(When(pk=snapshot_id, then=Value(index)) for index, snapshot_id in enumerate(self.ids)),
             output_field=self.output_field,
@@ -97,22 +113,32 @@ class SearchResultsAdminMixin(admin.ModelAdmin):
             request._archivebox_search_complete = True
             return queryset.filter(url_search_q(search_term)), False
         if queryset.model._meta.label_lower == "core.snapshot" and request.GET.get("_embedded") != "crawl":
+            state = get_cached_admin_search_state(request)
+            settled = bool(state and state.get("done"))
+            ranked = "o" not in request.GET
+            filtered = None
             if search_mode == "query":
                 from archivebox.search.interpreter import sql_snapshot_search
 
-                filtered = sql_snapshot_search(queryset, search_term, ranked="o" not in request.GET)
-                if filtered is not None:
-                    request._archivebox_search_complete = True
-                    return filtered, False
-            state = get_cached_admin_search_state(request)
-            request._archivebox_search_complete = bool(state and state.get("done"))
+                filtered = sql_snapshot_search(queryset, search_term, ranked=ranked, settled=settled)
+            elif search_mode == "meta" and settled:
+                filtered = metadata_queryset(queryset, search_term, ranked=ranked)
+            if filtered is not None:
+                request._archivebox_search_complete = True
+                if settled:
+                    # The producer only supplied a preview. Membership, order
+                    # and actions use the live predicate across the full scope.
+                    request._archivebox_search_sql = True
+                    request._archivebox_search_rank_scope = queryset
+                return filtered, False
+            request._archivebox_search_complete = settled
             if state is not None:
                 cached_ids = state.get("ids") or []
                 if not cached_ids:
                     return queryset.none(), False
                 request._archivebox_search_ranks = {snapshot_id: index for index, snapshot_id in enumerate(cached_ids)}
                 request._archivebox_search_rank_scope = queryset
-                ranked = queryset.filter(pk__in=cached_ids).alias(search_rank=CachedSearchRank(cached_ids))
+                ranked = filter_search_ids(queryset, cached_ids).alias(search_rank=CachedSearchRank(cached_ids))
                 return (ranked if "o" in request.GET else ranked.order_by("search_rank")), False
             return queryset.none(), False
 

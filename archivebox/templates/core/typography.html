@@ -1,2 +1,7 @@
 {% load static core_tags %}
+{% if not STATIC_EXPORT %}
+{# Discover the font and imported stylesheet together instead of waiting for two successive CSS parses on the replay origin. #}
+<link rel="preload" as="style" href="{% static 'fonts/open-sans/font.css' %}">
+<link rel="preload" as="font" type="font/woff2" href="{% static 'fonts/open-sans/latin-normal.woff2' %}" crossorigin>
+{% endif %}
 <link rel="stylesheet" href="{% if STATIC_EXPORT %}{% static_export_root_url %}_archivebox/ui/typography.css{% else %}{% static 'typography.css' %}{% endif %}">

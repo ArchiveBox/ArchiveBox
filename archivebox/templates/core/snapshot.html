@@ -264,6 +264,7 @@
             .header-tags .header-tags-more { flex: 0 0 auto; padding: 0 3px; font-size: 10px; }
             .header-tags [hidden] { display: none !important; }
             .header-tags > .header-tags-measuring > .tag-pill[hidden] { display: block !important; }
+            .header-top .header-tags > .header-tags-measuring > .tag-pill:only-child { flex-shrink: 0; }
             .header-tags .snapshot-variants-list { display: flex; flex-wrap: wrap; gap: 6px; width: 280px; }
             .header-top .header-tags .snapshot-variants-list .tag-pill { max-width: 100%; height: auto; white-space: normal; overflow-wrap: anywhere; }
             .header-top .header-tags .tag-pill { flex: 0 1 auto; min-width: 0; height: 20px; min-height: 20px; max-width: 160px; display: block; padding: 0 5px; border-color: var(--tag-border); border-radius: 5px; font-size: 10px; line-height: 18px; overflow: hidden; text-overflow: ellipsis; }
@@ -1239,7 +1240,11 @@
                 const base = new URL("{% snapshot_base_url snapshot %}", window.location.href)
                 if (url.origin === base.origin && url.pathname.startsWith(base.pathname.replace(/\/+$/, '') + '/')) {
                     {% if not STATIC_EXPORT %}
-                    if (/\.html?$/i.test(url.pathname) && !url.searchParams.has('preview')) url.searchParams.set('preview', '1')
+                    // A direct card can select the saved HTML itself. Adding
+                    // preview=1 would replace it with the plugin's gallery.
+                    if (/\.html?$/i.test(url.pathname) && !url.searchParams.has('preview') && !url.searchParams.has('card')) {
+                        url.searchParams.set('preview', '1')
+                    }
                     {% endif %}
                     url.searchParams.set('_abx_rev', `${revision}-{{ STATIC_CACHE_KEY|escapejs }}`)
                 }
@@ -1413,6 +1418,9 @@
                     if (!doc || !doc.body || !doc.images || doc.images.length !== 1) {
                         return
                     }
+                    // HTML cards own their image crop. Only raw image thumbnails
+                    // need the same centering as the full preview.
+                    if (frame.id !== 'main-frame' && !doc.contentType.startsWith('image/')) return
                     const img = doc.images[0]
                     doc.documentElement.style.height = '100%'
                     doc.body.style.height = '100%'
@@ -1493,6 +1501,13 @@
             // un-sandbox iframes showing pdfs (required to display pdf viewer)
             document.querySelectorAll('iframe').forEach((frame) => attachPreviewFrameHandlers(frame))
 
+            // A gallery and a rendered document can share a filename. Keep
+            // their distinct query strings so the bare hash opens the file.
+            const sharedOutputPaths = new Set(Array.from(
+                document.querySelectorAll('.thumb-card[data-preview-url*="?card="]'),
+                card => new URL(card.dataset.previewUrl, location.href).pathname,
+            ))
+
             function getPreviewHashValueFromHref(href, normalize=false, stripPreview=true) {
                 if (href == './') {
                     return 'all'
@@ -1515,7 +1530,7 @@
                         path = path.replace(/^\/+/, '')
                     }
                     const searchParams = new URLSearchParams(url.search || '')
-                    if (stripPreview) searchParams.delete('preview')
+                    if (stripPreview && !sharedOutputPaths.has(url.pathname)) searchParams.delete('preview')
                     // Shared snapshot hashes identify an output, not the
                     // deployment that happened to render its current link.
                     searchParams.delete('_abx_rev')
@@ -1812,8 +1827,21 @@
                     const path = selectedPreviewHash.split(/[?#]/)[0].replace(/^\/+/, '')
                     const card = matchingLink?.closest('.thumb-card') || [...document.querySelectorAll('.thumb-card[data-output-path]')].find(card =>
                         path === card.dataset.outputPath || path.startsWith(`${card.dataset.outputPath.split('/')[0]}/`))
-                    const target = matchingLink ? matchingLink.getAttribute('href') :
+                    let target = matchingLink ? matchingLink.getAttribute('href') :
                         selectedPreviewHash === 'all' ? snapshotFilesUrl : resolvePreviewUrl(selectedPreviewHash)
+                    {% if not STATIC_EXPORT %}
+                    // A bare file hash has no card to supply its viewer URL.
+                    // Use the directory link's file preview, bypassing plugin
+                    // galleries while keeping explicit replay and raw URLs intact.
+                    if (!matchingLink && path && !path.endsWith('/') && (path.includes('/') || /\.(md|markdown|html?)$/i.test(path))) {
+                        const file = new URL(target, window.location.href)
+                        if (!file.search || [...file.searchParams.keys()].every(key => key === 'view')) {
+                            file.searchParams.set('preview', '1')
+                            file.searchParams.set('raw', '1')
+                            target = file.href
+                        }
+                    }
+                    {% endif %}
                     activateCardPreview(card, matchingLink, false, target)
                     if (revealStack) showSnapshotHeader()
                     document.dispatchEvent(new CustomEvent('snapshot-preview-selected', {detail: {card, discover: !card, revealStack: Boolean(revealStack)}}))
@@ -1925,11 +1953,10 @@
                     // after the window grows and there is room for every tag.
                     summary.classList.add('header-tags-measuring')
                     const gap = parseFloat(style.columnGap) || 0
-                    const intrinsicWidths = pills.map(pill => {
-                        const css = getComputedStyle(pill)
-                        return Math.min(parseFloat(css.maxWidth) || Infinity,
-                            pill.scrollWidth + parseFloat(css.borderLeftWidth) + parseFloat(css.borderRightWidth))
-                    })
+                    // Keep fractional font widths through the fit calculation. Rounding
+                    // each pill separately can hide the last tag even on a wide screen.
+                    const widths = pills.map(pill => pill.getBoundingClientRect().width)
+                    const total = widths.reduce((sum, width) => sum + width, 0) + gap * (widths.length - 1)
                     summary.classList.remove('header-tags-measuring')
                     const rowGap = parseFloat(getComputedStyle(row).columnGap) || 0
                     const decorationWidth = [...separators].reduce((width, dot) => width + dot.getBoundingClientRect().width, 0)
@@ -1940,13 +1967,12 @@
                     titleRange.selectNodeContents(title)
                     const titleWidth = Math.ceil(titleRange.getBoundingClientRect().width)
                     if (getComputedStyle(row.closest('.header-url-content')).display === 'flex') {
-                        row.style.maxWidth = `${titleWidth + decorationWidth
-                            + intrinsicWidths.reduce((sum, width) => sum + width, 0) + gap * (pills.length - 1)}px`
+                        row.style.maxWidth = `${Math.ceil(titleWidth + decorationWidth + total)}px`
                     } else {
                         // The phone's separate metadata row keeps its full width.
                         row.style.removeProperty('max-width')
                     }
-                    const rowWidth = row.clientWidth
+                    const rowWidth = row.getBoundingClientRect().width
                     if (rowWidth === lastWidth && decorationWidth === lastDecorationWidth && !fontsReady) return
                     lastWidth = rowWidth
                     lastDecorationWidth = decorationWidth
@@ -1962,10 +1988,8 @@
                     summary.classList.add('header-tags-measuring')
                     counter.hidden = false
                     counter.textContent = `+${pills.length}`
-                    const available = summary.clientWidth
+                    const available = summary.getBoundingClientRect().width
                     const counterWidth = counter.getBoundingClientRect().width
-                    const widths = pills.map(pill => pill.getBoundingClientRect().width)
-                    const total = widths.reduce((sum, width) => sum + width, 0) + gap * (widths.length - 1)
                     let visible = widths.length
                     if (total > available) {
                         visible = 0
@@ -1992,7 +2016,11 @@
             window.addEventListener('message', (event) => {
                 const frame = document.getElementById('main-frame')
                 if (event.source !== frame?.contentWindow || event.data?.type !== 'archivebox-preview-height') return
-                if (event.origin !== new URL(snapshotBaseUrl, window.location.href).origin) return
+                // Chrome reports an opaque origin for local files. Restrict
+                // this exception to the selected, generated export viewer.
+                const localPreview = location.protocol === 'file:' && event.origin === 'null'
+                    && frame.src.startsWith(new URL('./_archivebox/', location.href).href)
+                if (!localPreview && event.origin !== new URL(snapshotBaseUrl, window.location.href).origin) return
                 if (event.data.bounded === true) {
                     frame.dataset.sizeMode = 'viewport'
                     frame.style.height = '80dvh'
@@ -2010,7 +2038,23 @@
             })
             window.addEventListener('message', (event) => {
                 const frame = document.getElementById('main-frame')
-                if (event.source !== frame?.contentWindow || event.data?.type !== 'archivebox-directory-navigate') return
+                if (event.source !== frame?.contentWindow) return
+                if (event.data?.type === 'archivebox-preview-mode') {
+                    // Reflect only the selected file and mode. The shell owns
+                    // the replay origin and path, and need not reload its frame.
+                    if (event.origin !== new URL(snapshotBaseUrl, location.href).origin) return
+                    const target = new URL(frame.src)
+                    const {mode, path} = event.data
+                    if (mode === 'source' || mode === 'preview') target.searchParams.set('view', mode)
+                    else target.searchParams.delete('view')
+                    if (typeof path === 'string') target.searchParams.set('file', path)
+                    else target.searchParams.delete('file')
+                    const destination = new URL(location.href)
+                    destination.hash = getPreviewHashValueFromHref(target.href, false, false)
+                    history.replaceState(history.state, '', destination)
+                    return
+                }
+                if (event.data?.type !== 'archivebox-directory-navigate') return
                 // Plugin previews can redirect their manifest to the file browser.
                 // frame.src retains the original URL after that navigation; validate
                 // the actual sender and destination below instead of that attribute.
@@ -2046,5 +2090,6 @@
             //     jQuery('.card a[target=preview]').attr('target', '_self')
             // }
         </script>
+        {% if STATIC_EXPORT %}{% include "static/highlight.html" %}{% endif %}
     </body>
 </html>

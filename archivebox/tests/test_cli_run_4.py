@@ -1,6 +1,8 @@
+# ci-runner: hosted
 # ci-workers: 1
-# These tests measure shared-browser reuse and admission within real captures;
-# concurrent independent collections can correctly force a resource deferral.
+# The overlap check needs memory for two Chrome captures above the HTTP
+# reserve. Other jobs on a shared host can force serial admission even with
+# only one pytest worker.
 """
 Tests for archivebox run CLI command.
 

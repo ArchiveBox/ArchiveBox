@@ -7,7 +7,8 @@ __command__ = "archivebox extract"
 
 import sys
 from collections import defaultdict
-from contextlib import redirect_stdout
+from collections.abc import Callable
+from contextlib import AbstractContextManager, nullcontext, redirect_stdout
 
 import rich_click as click
 
@@ -64,7 +65,14 @@ def _resolve_requests(records: list[dict], plugins: str) -> tuple[dict[str, set[
     return requested, missing
 
 
-def _run_snapshot_requests(requested: dict[str, set[str]], *, wait: bool, show_progress: bool) -> int:
+def _run_snapshot_requests(
+    requested: dict[str, set[str]],
+    *,
+    wait: bool,
+    show_progress: bool,
+    keep_running: Callable[[], bool] | None = None,
+    service_scope: AbstractContextManager[None] | None = None,
+) -> int:
     from django.utils import timezone
     from rich import print as rprint
 
@@ -84,11 +92,18 @@ def _run_snapshot_requests(requested: dict[str, set[str]], *, wait: bool, show_p
         if snapshot is not None and not plugin_names:
             plugin_names.update(get_enabled_plugins(config=get_config(crawl=snapshot.crawl, snapshot=snapshot)))
 
+    services = {}
     if wait:
-        from archivebox.plugins.services import ensure_plugin_services
+        from archivebox.plugins.services import ensure_plugin_services, get_plugin_services
 
+        if keep_running is not None and not keep_running():
+            return 0
+        config = get_config()
+        plugin_names = set().union(*requested.values())
+        if service_scope is not None:
+            services = get_plugin_services(config, context="command", plugin_names=plugin_names)
         with redirect_stdout(sys.stderr):
-            ensure_plugin_services(get_config(), plugin_names=set().union(*requested.values()), reason="snapshot extraction")
+            ensure_plugin_services(config, plugin_names=plugin_names, reason="snapshot extraction", keep_running=keep_running)
 
     # Explicit extraction resumes open/paused snapshots at the snapshot level.
     # Sealed snapshots stay sealed during targeted maintenance backfills.
@@ -124,13 +139,25 @@ def _run_snapshot_requests(requested: dict[str, set[str]], *, wait: bool, show_p
         if snapshot is not None:
             grouped[(str(snapshot.crawl_id), tuple(sorted(plugin_names)))].append(snapshot_id)
 
-    for (crawl_id, plugin_names), snapshot_ids in grouped.items():
-        run_crawl(
-            crawl_id,
-            snapshot_ids=sorted(snapshot_ids),
-            selected_plugins=list(plugin_names) or None,
-            show_progress=show_progress,
-        )
+    # A cold binprovider or Supervisor start must not delay a server taking
+    # ownership. Claim only the already-prepared services the hooks will use.
+    with service_scope if service_scope is not None else nullcontext():
+        if keep_running is not None and not keep_running():
+            return 0
+        for service in services.values():
+            ready = service.get("ready")
+            if ready and not ready():
+                if keep_running is not None and not keep_running():
+                    return 0
+                raise RuntimeError(f"{service['label']} service is not ready for snapshot extraction")
+        for (crawl_id, plugin_names), snapshot_ids in grouped.items():
+            run_crawl(
+                crawl_id,
+                snapshot_ids=sorted(snapshot_ids),
+                selected_plugins=list(plugin_names) or None,
+                show_progress=show_progress,
+                keep_running=keep_running,
+            )
     return 0
 
 
@@ -141,6 +168,8 @@ def run_plugins(
     wait: bool = True,
     emit_results: bool = True,
     show_progress: bool = True,
+    keep_running: Callable[[], bool] | None = None,
+    service_scope: AbstractContextManager[None] | None = None,
 ) -> int:
     """Execute selected plugins through the snapshot-level runner."""
     from rich import print as rprint
@@ -160,7 +189,13 @@ def run_plugins(
     if not requested:
         return 1
 
-    exit_code = _run_snapshot_requests(requested, wait=wait, show_progress=show_progress)
+    exit_code = _run_snapshot_requests(
+        requested,
+        wait=wait,
+        show_progress=show_progress,
+        keep_running=keep_running,
+        service_scope=service_scope,
+    )
     if exit_code or not emit_results:
         return exit_code
 

@@ -13,6 +13,12 @@ class MachineConfig(AppConfig):
     def ready(self):
         from abx_plugins.plugins.base.django import register_webhooks
         from archivebox.api.webhook_events import EVENTS
+        from django.db.models.signals import post_delete
+        from .models import ConfigSet
+
+        # A global delete receiver would disable bulk fast deletes on unrelated tables.
+        for source in ConfigSet.source_models:
+            post_delete.connect(ConfigSet.clear_created_from, sender=source)
 
         for model in ("Machine", "NetworkInterface", "Binary"):
             register_webhooks(self.get_model(model))

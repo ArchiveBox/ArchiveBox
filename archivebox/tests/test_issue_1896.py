@@ -9,12 +9,15 @@ from pathlib import Path
 import pytest
 
 from archivebox.config.configset import read_ini_config
+from archivebox.machine.models import Process
 from archivebox.tests.conftest import run_archivebox_cmd
+from archivebox.tests.test_orm_helpers import use_archivebox_db
 
 
 # Resolve shared Chrome through abxpkg before the bounded Persona crawl.
 @pytest.mark.usefixtures("browser_runtime")
 @pytest.mark.parametrize("persona_name", ["Default", "default"])
+@pytest.mark.django_db(transaction=True)
 def test_add_reuses_persona_ignoring_case(initialized_archive, httpserver, persona_name):
     """Either spelling reuses the same authenticated persona without moving files."""
     run_archivebox_cmd(["persona", "create", "Default", "default"], cwd=initialized_archive, check=True)
@@ -44,9 +47,12 @@ def test_add_reuses_persona_ignoring_case(initialized_archive, httpserver, perso
     with closing(sqlite3.connect(initialized_archive / "index.sqlite3")) as db:
         assert db.execute("SELECT name FROM personas_persona ORDER BY name").fetchall() == [("Default",)]
         assert db.execute("SELECT status FROM core_archiveresult WHERE plugin='dom'").fetchall() == [("succeeded",)]
-        hook_envs = db.execute("SELECT env FROM machine_process WHERE process_type='hook'").fetchall()
-        assert hook_envs
-        assert all(json.loads(row[0])["ACTIVE_PERSONA"] == "Default" for row in hook_envs)
+    with use_archivebox_db(initialized_archive):
+        hooks = Process.objects.filter(process_type=Process.TypeChoices.HOOK)
+        assert hooks
+        assert all(hook.env["ACTIVE_PERSONA"] == "Default" for hook in hooks)
+        # The persona name is shared across the crawl, even with isolated profiles.
+        assert all("ACTIVE_PERSONA" not in env for env in hooks.values_list("env", flat=True))
 
 
 @pytest.mark.usefixtures("browser_runtime")
@@ -93,6 +99,7 @@ def test_add_rejects_invalid_persona_auth_with_safe_diagnostic(initialized_archi
 @pytest.mark.usefixtures("browser_runtime")
 @pytest.mark.parametrize("cookie_file_exists", [True, False])
 @pytest.mark.parametrize("isolation", ["crawl", "snapshot"])
+@pytest.mark.django_db(transaction=True)
 def test_add_with_empty_autodiscovered_persona_auth(initialized_archive, httpserver, cookie_file_exists, isolation):
     """An empty auth placeholder must not block a crawl or hide Netscape cookies."""
     persona_dir = initialized_archive / "personas" / "Default"
@@ -122,12 +129,13 @@ def test_add_with_empty_autodiscovered_persona_auth(initialized_archive, httpser
     with closing(sqlite3.connect(initialized_archive / "index.sqlite3")) as db:
         assert db.execute("SELECT status FROM core_snapshot").fetchall() == [("sealed",)]
         assert db.execute("SELECT status FROM core_archiveresult WHERE plugin='dom'").fetchall() == [("succeeded",)]
-        hook_rows = db.execute("SELECT cmd, env, exit_code FROM machine_process WHERE process_type='hook'").fetchall()
-        assert hook_rows
-        for cmd, env, exit_code in hook_rows:
-            hook_env = json.loads(env)
+    with use_archivebox_db(initialized_archive):
+        hooks = Process.objects.filter(process_type=Process.TypeChoices.HOOK)
+        assert hooks
+        for hook in hooks:
+            hook_env = hook.env
             assert not hook_env.get("AUTH_STORAGE_FILE")
-            hook_name = Path(json.loads(cmd)[0]).name
+            hook_name = Path(hook.cmd[0]).name
             # CrawlSetup runs before the snapshot persona is prepared. Only
             # snapshot hooks receive the isolated copy; setup uses the template.
             if isolation == "snapshot" and hook_name.startswith("on_Snapshot__"):
@@ -145,12 +153,13 @@ def test_add_with_empty_autodiscovered_persona_auth(initialized_archive, httpser
                 expected_cookies = cookies_file
             assert hook_env["COOKIES_FILE"] == str(expected_cookies)
             # The crawl wait hook explicitly skips when each snapshot owns Chrome.
-            assert exit_code == (10 if isolation == "snapshot" and hook_name == "on_CrawlSetup__91_chrome_wait.js" else 0)
+            assert hook.exit_code == (10 if isolation == "snapshot" and hook_name == "on_CrawlSetup__91_chrome_wait.js" else 0)
 
 
 @pytest.mark.usefixtures("browser_runtime")
 @pytest.mark.parametrize("cookie_file_exists", [True, False])
 @pytest.mark.parametrize("absolute_path", [False, True], ids=["collection-relative", "absolute"])
+@pytest.mark.django_db(transaction=True)
 def test_add_with_collection_relative_cookies(initialized_archive, httpserver, cookie_file_exists, absolute_path):
     """Real hooks resolve relative paths against DATA_DIR and preserve absolute paths."""
     cookies_file = (
@@ -199,11 +208,13 @@ def test_add_with_collection_relative_cookies(initialized_archive, httpserver, c
     with closing(sqlite3.connect(initialized_archive / "index.sqlite3")) as db:
         assert db.execute("SELECT status FROM core_snapshot").fetchall() == [("sealed",)]
         assert db.execute("SELECT status FROM core_archiveresult WHERE plugin='dom'").fetchall() == [("succeeded",)]
-        hook_rows = db.execute("SELECT env, status, exit_code FROM machine_process WHERE process_type='hook'").fetchall()
-        assert hook_rows
-        for env, status, exit_code in hook_rows:
-            assert json.loads(env)["COOKIES_FILE"] == str(cookies_file)
-            assert (status, exit_code) == ("exited", 0)
+    with use_archivebox_db(initialized_archive):
+        hooks = Process.objects.filter(process_type=Process.TypeChoices.HOOK)
+        assert hooks
+        for hook in hooks:
+            assert hook.env["COOKIES_FILE"] == str(cookies_file)
+            assert (hook.status, hook.exit_code) == ("exited", 0)
+        assert all("COOKIES_FILE" not in env for env in hooks.values_list("env", flat=True))
 
 
 @pytest.mark.parametrize("enabled_key", ["USE_CHROME", "CHROME_ENABLED"])

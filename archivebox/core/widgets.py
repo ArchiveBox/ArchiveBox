@@ -764,7 +764,7 @@ class InlineTagEditorWidget(TagEditorWidget):
         if self.editable:
             input_html = (
                 f'<input type="text" id="{widget_id}_input" class="tag-inline-input-sm" list="{widget_id}_datalist" '
-                'placeholder="+" autocomplete="off" data-inline-tag-input="1" data-tag-suggestions="/api/v1/core/tags/autocomplete/">'
+                'placeholder="+" autocomplete="off" data-1p-ignore data-inline-tag-input="1" data-tag-suggestions="/api/v1/core/tags/autocomplete/">'
                 f'<datalist id="{widget_id}_datalist"></datalist>'
             )
 

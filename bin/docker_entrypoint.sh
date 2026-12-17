@@ -237,6 +237,21 @@ if ! paths_are_accessible dir "${collection_dirs[@]}"; then
     done
 fi
 ensure_file_owner "$DATA_DIR/index.sqlite3"
+# SQLite may have committed pages in journals left by the previous UID, including
+# files inherited from the image. Preserve those files and change only their owner.
+for journal_file in "$DATA_DIR/index.sqlite3"{-wal,-shm,-journal}; do
+    [[ -e "$journal_file" || -L "$journal_file" ]] || continue
+    if [[ -L "$journal_file" || ! -f "$journal_file" ]]; then
+        printf '[X] Error: SQLite journal must be a regular file, not a symlink: %s\n' "$journal_file" >&2
+        exit 3
+    fi
+    if ! paths_are_accessible file "$journal_file"; then
+        # chown_if_needed uses chown -h. Do not chmod journal paths because
+        # chmod follows a link if the file is replaced during startup.
+        chown_if_needed "$journal_file"
+        paths_are_accessible file "$journal_file" || permission_error "$journal_file"
+    fi
+done
 ensure_file_owner "$DATA_DIR/ArchiveBox.conf"
 ensure_file_owner "$DATA_DIR/logs/errors.log"
 ensure_file_owner "$CONFIG_DIR/config.env"

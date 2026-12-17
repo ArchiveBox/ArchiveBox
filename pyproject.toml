@@ -1,6 +1,6 @@
 [project]
 name = "archivebox"
-version = "0.9.80rc67"
+version = "0.9.80rc238"
 requires-python = ">=3.13"
 description = "Self-hosted internet archiving solution."
 authors = [{name = "Nick Sweeting", email = "pyproject.toml@archivebox.io"}]
@@ -40,13 +40,13 @@ classifiers = [
 dependencies = [
     ### Django libraries
     "setuptools>=84.1.0",   # for: django 5 on python >=3.12, distutils is no longer in stdlib but django 5.1 expects distutils (TODO: check if this can be removed eventually)
-    "django>=6.1.3",
+    "django>=6.1.4",
     "django-storages[s3]>=1.14.6",
     # Psycopg's binary extra already excludes PyPy. Express that split with the
     # same marker as Autobahn/cbor2 so uv does not combine incompatible PyPy and
     # CPython branches when resolving the universal lock (uv 0.13.5/0.13.6).
-    "psycopg[binary]>=3.2; platform_python_implementation != 'PyPy'",
-    "psycopg>=3.2; platform_python_implementation == 'PyPy'",  # PostgreSQL backend
+    "psycopg[binary,pool]>=3.2; platform_python_implementation != 'PyPy'",
+    "psycopg[pool]>=3.2; platform_python_implementation == 'PyPy'",  # PostgreSQL backend
     "uvicorn[standard]>=0.54.0",  # production ASGI transport with bounded send buffers
     "daphne>=4.2.1",  # retain ASGI runserver/WebSockets for --debug; removing its app makes runserver WSGI
     "autobahn>=26.10.1",  # Daphne WebSocket security floor: GHSA-pjh6-c8mg-3x7m
@@ -89,10 +89,10 @@ dependencies = [
     "tldextract>=5.4.0",    # offline bundled public suffix list for domain groups
     ### Extractor dependencies (runtime binaries resolved through abxpkg)
     ### Binary/Package Management
-    "abxbus==2.5.105",                 # direct imports only; version constrained by abx-dl -> abx-plugins
-    "abxpkg==1.13.208",                # direct imports only; version constrained by abx-dl -> abx-plugins
-    "abx-plugins[opencode]==1.14.30", # optional AI runtime clients are owned by the plugin
-    "abx-dl==1.14.13",       # shared ArchiveBox downloader package
+    "abxbus==2.5.109",                 # direct imports only; version constrained by abx-dl -> abx-plugins
+    "abxpkg==1.13.214",                # direct imports only; version constrained by abx-dl -> abx-plugins
+    "abx-plugins[opencode]==1.14.67", # optional AI runtime clients are owned by the plugin
+    "abx-dl==1.14.38",       # shared ArchiveBox downloader package
     ### UUID7 backport for Python <3.14
     "uuid7>=0.1.0; python_version < '3.14'",  # provides the uuid_extensions module on Python 3.13
     "browser-cookie3>=0.20.1",
@@ -372,7 +372,7 @@ Donate = "https://github.com/ArchiveBox/ArchiveBox/wiki/Donations"
 
 
 [tool.bumpver]
-current_version = "v0.9.80rc67"
+current_version = "v0.9.80rc238"
 version_pattern = "vMAJOR.MINOR.PATCH[PYTAGNUM]"
 commit_message = "bump version {old_version} -> {new_version}"
 tag_message = "{new_version}"

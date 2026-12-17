@@ -312,6 +312,7 @@ def test_list_help_lists_filter_options(initialized_archive):
     )
 
     assert result.returncode == 0
+    assert "--reindex" in result.stdout
     assert "--url__icontains" in result.stdout
     assert "--crawl-id" in result.stdout
     assert "--limit" in result.stdout
@@ -528,6 +529,7 @@ def test_search_command_help_lists_supported_filters(initialized_archive):
     result = run_archivebox_cmd(["search", "--help"], cwd=initialized_archive, default_cli_env=True, disable_extractors=True)
 
     assert result.returncode == 0
+    assert "--reindex" in result.stdout
     assert "--url__icontains" in result.stdout
     assert "--crawl-id" in result.stdout
     assert "--status" in result.stdout

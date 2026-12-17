@@ -264,6 +264,7 @@ def test_add_view_embeds_selected_persona_config_for_ui_hydration(client, admin_
         created_by=admin_user,
         config={
             "WGET_TIMEOUT": 88,
+            "SAVE_WGET": False,
             "CHROME_HEADLESS": False,
             "COOKIES_FILE": "/tmp/archivebox-private-cookies.txt",
             "TWOCAPTCHA_API_KEY": secret,
@@ -280,7 +281,11 @@ def test_add_view_embeds_selected_persona_config_for_ui_hydration(client, admin_
     alternate = client.get(reverse("add"), {"persona_config": "Private"}, HTTP_HOST=ADMIN_HOST)
     assert alternate.status_code == 200
     assert secret.encode() not in alternate.content
-    assert alternate.json()["effective_config"]["YTDLP_COOKIES_FILE"] == "/tmp/archivebox-private-cookies.txt"
+    alternate_config = alternate.json()
+    assert alternate_config["effective_config"]["YTDLP_COOKIES_FILE"] == "/tmp/archivebox-private-cookies.txt"
+    assert alternate_config["effective_config"]["WGET_ENABLED"] is False
+    assert "SAVE_WGET" not in alternate_config["config"]
+    assert alternate_config["config"]["WGET_TIMEOUT"] == 88
 
     document = fromstring(response.content)
     config = document.get_element_by_id("add-persona-config")
@@ -826,6 +831,54 @@ def test_add_view_selected_persona_wins_over_stale_config_override(client, admin
     assert runtime_config["COOKIES_FILE"] == str(private_cookies_file)
 
 
+@pytest.mark.django_db(transaction=True)
+def test_add_view_selection_wins_over_persona_enable_default(public_add_enabled, live_server, browser_runtime, admin_user):
+    from urllib.parse import urlsplit
+
+    from playwright.sync_api import expect, sync_playwright
+
+    port = urlsplit(live_server.url).port
+    public_add_enabled.config["BASE_URL"] = f"http://archivebox.localhost:{port}"
+    public_add_enabled.save(update_fields=["config"])
+    Persona.objects.filter(name="Default").update(config={"PLUGINS": "title", "WGET_ENABLED": False, "WGET_TIMEOUT": 77})
+    host = f"http://admin.archivebox.localhost:{port}"
+    url = "https://news.ycombinator.com/"
+
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(
+            executable_path=str(browser_runtime["chrome_binary"]),
+            args=[*browser_runtime["chrome_args"], "--host-resolver-rules=MAP *.archivebox.localhost 127.0.0.1"],
+        )
+        page = browser.new_page()
+        page.goto(f"{host}/admin/login/?next=/add/")
+        page.locator('[name="username"]').fill(admin_user.username)
+        page.locator('[name="password"]').fill("testpassword")
+        page.get_by_role("button", name="Log in", exact=True).click()
+        page.goto(f"{host}/add/")
+        wget = page.get_by_role("switch", name="Enable wget from sidebar", exact=True)
+        expect(wget).not_to_be_checked()
+        page.locator('[data-preset="clear-all"]').click()
+        wget.check()
+        expect(wget).to_be_checked()
+        prefilled = json.loads(page.locator('input[name="config"]').input_value())
+        page.get_by_role("textbox", name="URLs:", exact=True).fill(url)
+        with page.expect_response(
+            lambda response: (
+                response.request.is_navigation_request() and response.request.method == "POST" and response.url == f"{host}/add/"
+            ),
+        ) as submission:
+            page.get_by_role("button", name="Create Crawl and Start Archiving", exact=False).click()
+        assert submission.value.status == 302
+        browser.close()
+
+    crawl = Crawl.objects.get(urls=url)
+    assert "WGET_ENABLED" not in prefilled
+    assert prefilled["WGET_TIMEOUT"] == 77
+    assert crawl.config["PLUGINS"] == "wget"
+    assert get_config(crawl=crawl).WGET_ENABLED is True
+    assert get_config(crawl=crawl).WGET_TIMEOUT == 77
+
+
 def test_add_view_applies_plugin_config_overrides(client, admin_user):
     client.force_login(admin_user)
 
@@ -836,11 +889,10 @@ def test_add_view_applies_plugin_config_overrides(client, admin_user):
             "url": "https://example.com/plugin-config",
             "url_filters_only_new": "1",
             "main_plugins": ["wget"],
-            "plugin_config__wget__WGET_ENABLED": "false",
             "plugin_config__wget__WGET_TIMEOUT": "77",
             "plugin_config__wget__WGET_WARC_ENABLED": "false",
             "plugin_config__chrome__CHROME_BINARY": "/tmp/malicious-chrome",
-            "config": '{"NODE_BINARY": "/tmp/malicious-node", "WGET_ENABLED": false, "OPENCODE_ENABLED": true, "opencode_port": 4600, "PLUGINS": "pdf"}',
+            "config": '{"NODE_BINARY": "/tmp/malicious-node", "OPENCODE_ENABLED": true, "opencode_port": 4600, "PLUGINS": "pdf"}',
         },
         HTTP_HOST=ADMIN_HOST,
     )
@@ -850,12 +902,34 @@ def test_add_view_applies_plugin_config_overrides(client, admin_user):
     crawl = Crawl.objects.order_by("-created_at").first()
     assert crawl is not None
     assert crawl.config["PLUGINS"] == "wget"
+    assert get_config(crawl=crawl).WGET_ENABLED is True
     assert crawl.config["WGET_TIMEOUT"] == 77
     assert crawl.config["WGET_WARC_ENABLED"] is False
     assert "WGET_ENABLED" not in crawl.config
     assert "CHROME_BINARY" not in crawl.config
     assert "NODE_BINARY" not in crawl.config
     assert not {"OPENCODE_ENABLED", "OPENCODE_PORT"}.intersection(key.upper() for key in crawl.config)
+
+
+def test_add_view_rejects_explicitly_disabling_every_selected_plugin(client, admin_user):
+    client.force_login(admin_user)
+    url = "https://news.ycombinator.com/"
+    response = client.post(
+        reverse("add"),
+        data={
+            **ADD_FORM_DEFAULTS,
+            "url": url,
+            "main_plugins": ["wget"],
+            "config": json.dumps({"WGET_ENABLED": False}),
+        },
+        HTTP_HOST=ADMIN_HOST,
+    )
+    assert response.status_code == 200
+    form = response.context["form"]
+    assert form.errors == {"config": ["Plugin overrides disabled every selected capture plugin."]}
+    assert json.loads(form["config"].value()) == {"WGET_ENABLED": False}
+    assert fromstring(response.content).xpath('//details[@open]//*[@id="id_config"]')
+    assert not Crawl.objects.filter(urls=url).exists()
 
 
 @pytest.mark.parametrize("empty_filters", [False, True])

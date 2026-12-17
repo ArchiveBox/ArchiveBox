@@ -15,14 +15,22 @@ from asgiref.sync import sync_to_async
 
 from archivebox.core.health import is_liveness_request
 from archivebox.core.replay_timing import (
+    REPLAY_PREHEADER_BUILT,
+    REPLAY_PREHEADER_CANCELLED,
     REPLAY_PREHEADER_OPERATION,
     REPLAY_PREHEADER_TIMEOUT_AT,
     active_replay_http_span,
     record_replay_preheader_timeout,
-    replay_io_callsite,
     replay_io_kernel_wait,
     replay_io_sample,
     replay_io_syscall,
+)
+from archivebox.misc.replay_open import (
+    REPLAY_CASEFOLD_PATH,
+    REPLAY_OPEN_FILES,
+    REPLAY_SCAN_DIRECTORY,
+    REPLAY_SELECT_OUTPUT_ROOT,
+    ReplayOpenWorkers,
 )
 from archivebox.workers.request_activity import REPLAY_PREHEADER_DEADLINE
 
@@ -30,6 +38,8 @@ from archivebox.workers.request_activity import REPLAY_PREHEADER_DEADLINE
 _REPLAY_PREHEADER_TIMEOUT_SECONDS = 15.0
 _SLOW_STORAGE_WAIT_SECONDS = 1.0
 _STORAGE_WAIT_LOG_INTERVAL_SECONDS = 10.0
+_SLOW_ADMIN_HEADERS_SECONDS = 1.0
+_ADMIN_HEADERS_LOG_INTERVAL_SECONDS = 10.0
 DEFER_BUFFERED_RESPONSE = "archivebox.defer_buffered_response"
 MAX_DEFERRED_RESPONSE_BYTES = 64 * 1024
 _SAVE_API_ROUTES = {("POST", "/api/v1/cli/add"), ("GET", "/api/v1/personas/personas")}
@@ -82,8 +92,11 @@ def _has_save_authorization(scope, api):
 
 
 class _BufferedResponse:
-    def __init__(self, ordinary_limit):
-        self._ordinary_limit = ordinary_limit
+    def __init__(self, ordinary_full, *, admin_started_at=None):
+        self._ordinary_full = ordinary_full
+        self.admin_started_at = admin_started_at
+        self.admin_inner_headers_at = None
+        self.headers_buffered = False
         self._pending = []
         self._context = None
         self._enabled = self._discarded = self._stream_end = False
@@ -106,15 +119,16 @@ class _BufferedResponse:
             if self._discarded:
                 return
             kind = message["type"]
-            if kind == "http.response.start" and self._enabled:
-                # Resource sampling can reduce capacity after admission, while
-                # the view is still preparing a response the client can follow.
-                self._enabled = self._ordinary_limit() == 1
+            if kind == "http.response.start" and self.admin_started_at is not None:
+                self.admin_inner_headers_at = time.monotonic()
+            if kind == "http.response.start" and self._enabled and not self._stream_end:
+                # Small responses have to hold their headers to defer completion.
+                self._enabled = self._ordinary_full()
             if self._enabled:
                 if self._stream_end:
                     # Let callers read earlier chunks without waiting on cleanup,
-                    # but don't advertise completion while a follow-up would still
-                    # hit our occupied slot.
+                    # but check capacity at completion: resource sampling can
+                    # reduce the worker to one ordinary slot after headers.
                     if kind == "http.response.start":
                         if message.get("trailers"):
                             self._enabled = False
@@ -129,20 +143,26 @@ class _BufferedResponse:
                             self._remaining_body_bytes -= size
                             # Clients can finish at Content-Length's last byte,
                             # without waiting for Django's empty ASGI frame.
-                            if not final and 0 < size <= MAX_DEFERRED_RESPONSE_BYTES and self._remaining_body_bytes == 0:
+                            if (
+                                not final
+                                and 0 < size <= MAX_DEFERRED_RESPONSE_BYTES
+                                and self._remaining_body_bytes == 0
+                                and self._ordinary_full()
+                            ):
                                 self._pending.append(message)
                                 self._context = copy_context()
                                 return
                         if self._pending and (size or not final):
                             self._enabled = False
                             await self.flush(send)
-                        elif final and size <= MAX_DEFERRED_RESPONSE_BYTES:
+                        elif final and size <= MAX_DEFERRED_RESPONSE_BYTES and (self._pending or self._ordinary_full()):
                             self._pending.append(message)
                             self._context = copy_context()
                             return
                     await send(message)
                     return
                 if not self._pending and kind == "http.response.start" and not message.get("trailers"):
+                    self.headers_buffered = True
                     self._pending.append(message)
                     # The transport logs the response when it is sent, after
                     # the request middleware has released its trace context.
@@ -193,6 +213,8 @@ class ReplayAdmission:
     def __init__(self, application, max_active=None):
         from archivebox.core.staticfiles import StaticAssetCache
 
+        workers = max(1, int(os.environ.get("WEB_CONCURRENCY", "1")))
+        self._replay_open_workers = ReplayOpenWorkers(workers)
         self.application = StaticAssetCache(application)
         self.active = 0
         self.active_static = 0
@@ -201,6 +223,7 @@ class ReplayAdmission:
         self.save_active = False
         self.resource_sample = None
         self.last_storage_wait_log = float("-inf")
+        self.last_admin_headers_log = float("-inf")
         self.started_at = time.monotonic()
         # One bucket per second bounds accounting at 60 entries even during
         # overload. Count arrivals (including cached assets) and gate rejections,
@@ -209,8 +232,7 @@ class ReplayAdmission:
         if max_active is None:
             from archivebox.workers.resource_admission import resource_admission
 
-            workers = max(1, int(os.environ.get("WEB_CONCURRENCY", "1")))
-            max_active = resource_admission.http_limit(workers, self.active)
+            max_active = resource_admission.http_request_limit(workers, self.active)
             self.resource_sample = resource_admission.http_sample
             logging.getLogger("uvicorn.error").info("HTTP request limit: total=%s workers=%d", max_active, workers)
         self.max_active = max_active
@@ -242,6 +264,7 @@ class ReplayAdmission:
         if self.resource_sample is not None:
             resources = dict(self.resource_sample)
             memory_gaps = resources.pop("_memory_headroom_gaps", {})
+            resources.pop("_io_stalled")
             resources["sample_age_seconds"] = round(max(0, now - resources.pop("sampled_at")), 1)
         data = {
             "detail": reason,
@@ -326,14 +349,9 @@ class ReplayAdmission:
 <p>Please try again shortly.</p><h2>This web worker</h2><table>{table}</table></main></html>"""
         return body.encode(), b"text/html; charset=utf-8"
 
-    def _cold_static_headroom(self):
-        from archivebox.core.staticfiles import MAX_CACHED_ASSET_BYTES
-        from archivebox.workers.resource_admission import IO_FULL_STALL_PERCENT
-
-        return not self.resource_sample or (
-            self.resource_sample["memory_headroom_bytes"] >= 2 * MAX_CACHED_ASSET_BYTES
-            and self.resource_sample["pressure_percent"].get("io", 0) < IO_FULL_STALL_PERCENT
-        )
+    def _cold_static_io_available(self):
+        # A rolling PSI average can remain high after the disk has recovered.
+        return not self.resource_sample or not self.resource_sample["_io_stalled"]
 
     async def _claim_cold_static_slot(self, receive):
         first = await receive()
@@ -377,8 +395,64 @@ class ReplayAdmission:
         if qualification is not None and not qualification.cancelled():
             qualification.exception()
 
-    def _ordinary_limit(self):
-        return max(1, self.max_active - 1) if self.max_active is not None else None
+    async def _serve_installed_asset(self, scope, asset, receive, send):
+        from archivebox.core.staticfiles import MAX_CACHED_ASSET_BYTES, SKIP_ASSET_CACHE
+
+        # Qualification can reject an override or an unexpected request body.
+        # Only that bounded probe reads the first two frames; ordinary admission
+        # must still see the original request if it is not an installed asset.
+        inputs = deque()
+
+        async def take_input():
+            message = await receive()
+            inputs.append(message)
+            return message
+
+        async def ordinary_receive():
+            return inputs.popleft() if inputs else await receive()
+
+        self.waiting_static += 1
+        try:
+            claim = await self._claim_cold_static_slot(take_input)
+        finally:
+            self.waiting_static -= 1
+        if claim is None:
+            return True, None
+        asset_receive, pending = claim
+        if asset_receive is None:
+            return False, ordinary_receive
+
+        self.active_static += 1
+        qualification = None
+        try:
+            # Requests can queue behind another asset while I/O pressure grows.
+            if not self._cold_static_io_available():
+                return False, ordinary_receive
+            qualification = asyncio.create_task(self.application.installed_asset_scope(scope, *asset))
+            asset_scope = await asyncio.shield(qualification)
+            if pending.done():
+                return (True, None) if pending.result()["type"] == "http.disconnect" else (False, ordinary_receive)
+            if asset_scope is None:
+                return False, ordinary_receive
+            # The ordinary RAM reserve is not a requirement to read at most two
+            # small installed assets. Don't retain new cache bodies inside it.
+            if self.resource_sample and self.resource_sample["memory_headroom_bytes"] < 2 * MAX_CACHED_ASSET_BYTES:
+                asset_scope = {**asset_scope, SKIP_ASSET_CACHE: True}
+            await self.application(asset_scope, asset_receive, send)
+            return True, None
+        finally:
+            # A cancelled ASGI task cannot stop a finder already in a syscall.
+            if qualification is not None and not qualification.done():
+                qualification.add_done_callback(self._release_cold_static_slot)
+            else:
+                self._release_cold_static_slot()
+            pending.cancel()
+            await asyncio.gather(pending, return_exceptions=True)
+
+    def _ordinary_full(self):
+        if self.max_active is None:
+            return False
+        return self.active >= self.max_active or self.active - self.save_active >= max(1, self.max_active - 1)
 
     async def _serve_ordinary(self, scope, receive, send, buffered):
         scope = {**scope, DEFER_BUFFERED_RESPONSE: buffered.defer}
@@ -392,10 +466,41 @@ class ReplayAdmission:
         timer = storage_timer = None
         timeout_response = timeout_span = None
         timeout_at = None
-        headers_started = finished = False
+        headers_started = finished = client_disconnected = False
+        replay_classified_at = None
+        replay_built = False
         current_operation = [None]
 
-        async def send_timeout(operation, observed_at, callsite):
+        def classify_replay():
+            nonlocal replay_classified_at
+            if replay_classified_at is None:
+                replay_classified_at = loop.time()
+            loop.call_soon_threadsafe(arm, active_replay_http_span())
+
+        def mark_replay_built():
+            nonlocal replay_built
+            replay_built = True
+
+        def operation_site(operation, *, include_parent_groups=False):
+            output_path = operation.phase in ("output_path_open", "output_root_lookup")
+            callsite, groups = replay_io_sample(operation.thread_id, include_parent_groups=output_path and include_parent_groups)
+            process_id = operation.process_id
+            syscall = replay_io_syscall(operation.native_thread_id, process_id=process_id)
+            kernel_wait = replay_io_kernel_wait(operation.native_thread_id, process_id=process_id)
+            if process_id is not None:
+                callsite += f" lookup_pid={process_id}"
+            if groups:
+                callsite += f" parents={','.join(groups)}"
+            if syscall is not None:
+                number, arch = syscall
+                callsite += f" syscall={number} arch={arch}"
+            if kernel_wait:
+                callsite += f" kernel_wait={kernel_wait}"
+            if operation.phase == "output_path_open" and (stage := operation.lookup_stage()):
+                callsite += f" lookup_stage={stage}"
+            return callsite
+
+        async def send_timeout(operation, observed_at, callsite, boundary):
             body = b"Archive replay timed out before the response started.\n"
             headers = [
                 (b"content-type", b"text/plain; charset=utf-8"),
@@ -419,24 +524,39 @@ class ReplayAdmission:
                     callsite,
                     operation.wait_id,
                 )
+            elif boundary is not None:
+                logging.getLogger("uvicorn.error").info(
+                    "Replay preheader timeout outside a measured operation: stage=%s admission_to_replay_ms=%s callback_late_ms=%.1f",
+                    *boundary,
+                )
 
         def expire():
             nonlocal timeout_response, timeout_at
-            # Django may still be inside a synchronous filesystem call. Send
-            # the timeout without cancelling or releasing the admission slot.
-            # The filesystem call can outlast the timeout by a wide margin.
-            # Capture its phase while the request is still waiting on it.
-            operation = current_operation[0]
+            # Stop only the process that owns this lookup. Django keeps its
+            # admission slot until the process is reaped and the view unwinds.
             timeout_at = time.perf_counter()
+            operation = current_operation[0]
             if operation is not None:
                 # The prior slow-call log may have been rate limited. Keep the
                 # eventual return matchable even after the client has gone.
                 operation.reported = True
-            callsite = replay_io_callsite(operation.thread_id) if operation is not None else None
+            callsite = operation_site(operation) if operation is not None else None
             if current_operation[0] is not operation:
                 callsite = "operation-finished"
+            elif operation is not None:
+                operation.cancel()
+            boundary = None
+            if operation is None:
+                # Record the inner response boundary before discard erases the
+                # pending headers and before scheduling a separate send task.
+                stage = "buffered_headers" if buffered.headers_buffered else "built_no_headers" if replay_built else "replay_preheaders"
+                boundary = (
+                    stage,
+                    f"{(replay_classified_at - admitted_at) * 1000:.1f}" if replay_classified_at is not None else "unknown",
+                    max(0.0, (loop.time() - deadline) * 1000),
+                )
             buffered.discard()
-            timeout_response = loop.create_task(send_timeout(operation, timeout_at, callsite))
+            timeout_response = loop.create_task(send_timeout(operation, timeout_at, callsite, boundary))
             record_replay_preheader_timeout(timeout_span, operation, timeout_at, loop.time() - admitted_at)
 
         def report_storage_wait():
@@ -448,24 +568,19 @@ class ReplayAdmission:
             now = time.perf_counter()
             if operation is not None and now - operation.started_at >= _SLOW_STORAGE_WAIT_SECONDS:
                 if now - self.last_storage_wait_log >= _STORAGE_WAIT_LOG_INTERVAL_SECONDS:
-                    output_path_phase = operation.phase in ("output_path_open", "output_root_lookup")
-                    callsite, groups = replay_io_sample(operation.thread_id, include_parent_groups=output_path_phase)
-                    syscall = replay_io_syscall(operation.native_thread_id) if operation.phase == "source_open" else None
-                    kernel_wait = replay_io_kernel_wait(operation.native_thread_id) if output_path_phase else None
+                    callsite = operation_site(operation, include_parent_groups=True)
                     if current_operation[0] is operation:
                         # Sample before the deadline so the kernel wait can be
                         # matched while it still exists, not after a 504 leaves.
                         operation.reported = True
                         self.last_storage_wait_log = now
-                        if groups:
-                            callsite += f" parents={','.join(groups)}"
-                        if syscall is not None:
-                            number, arch = syscall
-                            callsite += f" syscall={number} arch={arch}"
-                        if kernel_wait:
-                            callsite += f" kernel_wait={kernel_wait}"
+                        log_format = (
+                            "Replay storage wait pending: wait=%s pid=%d tid=%d phase=%s elapsed_ms=%.1f at %s"
+                            if operation.storage
+                            else "Replay preheader work pending: wait=%s pid=%d tid=%d phase=%s elapsed_ms=%.1f at %s"
+                        )
                         logging.getLogger("uvicorn.error").info(
-                            "Replay storage wait pending: wait=%s pid=%d tid=%d phase=%s elapsed_ms=%.1f at %s",
+                            log_format,
                             operation.wait_id,
                             os.getpid(),
                             operation.native_thread_id,
@@ -479,11 +594,23 @@ class ReplayAdmission:
 
         def arm(span):
             nonlocal timer, storage_timer, timeout_span
-            if not headers_started and not finished and timer is None:
+            if not headers_started and not finished and not client_disconnected and timer is None:
                 timeout_span = span
                 timer = loop.call_at(deadline, expire)
                 if logging.getLogger("uvicorn.error").isEnabledFor(logging.INFO):
                     storage_timer = loop.call_later(_SLOW_STORAGE_WAIT_SECONDS, report_storage_wait)
+
+        async def receive_for_replay():
+            nonlocal client_disconnected
+            message = await receive()
+            if message["type"] == "http.disconnect" and not headers_started and timeout_at is None:
+                client_disconnected = True
+                # Django waits for its synchronous view when its disconnect
+                # listener cancels it. Stop the owned lookup before forwarding.
+                operation = current_operation[0]
+                if operation is not None:
+                    operation.cancel()
+            return message
 
         async def send_before_timeout(message):
             nonlocal headers_started
@@ -502,11 +629,17 @@ class ReplayAdmission:
                 {
                     **scope,
                     # The resolved replay is inside the HTTP span, unlike admission.
-                    REPLAY_PREHEADER_DEADLINE: lambda: loop.call_soon_threadsafe(arm, active_replay_http_span()),
+                    REPLAY_PREHEADER_DEADLINE: classify_replay,
+                    REPLAY_PREHEADER_BUILT: mark_replay_built,
                     REPLAY_PREHEADER_TIMEOUT_AT: lambda: timeout_at,
+                    REPLAY_PREHEADER_CANCELLED: lambda: timeout_at is not None or client_disconnected,
                     REPLAY_PREHEADER_OPERATION: current_operation,
+                    REPLAY_OPEN_FILES: self._replay_open_workers.open,
+                    REPLAY_CASEFOLD_PATH: self._replay_open_workers.casefold,
+                    REPLAY_SCAN_DIRECTORY: self._replay_open_workers.scan_directory,
+                    REPLAY_SELECT_OUTPUT_ROOT: self._replay_open_workers.select_root,
                 },
-                receive,
+                receive_for_replay,
                 buffered.wrap(send_before_timeout),
             )
         finally:
@@ -518,9 +651,32 @@ class ReplayAdmission:
             if timeout_response is not None:
                 await timeout_response
 
+    def _observe_admin_headers(self, buffered, send):
+        async def observe(message):
+            inner_at = buffered.admin_inner_headers_at
+            if message["type"] != "http.response.start" or inner_at is None:
+                return await send(message)
+            outer_at = time.monotonic()
+            await send(message)
+            before_headers = outer_at - buffered.admin_started_at
+            if (
+                before_headers >= _SLOW_ADMIN_HEADERS_SECONDS
+                and outer_at - self.last_admin_headers_log >= _ADMIN_HEADERS_LOG_INTERVAL_SECONDS
+            ):
+                self.last_admin_headers_log = outer_at
+                logging.getLogger("uvicorn.error").info(
+                    "Slow HTTP headers family=admin ingress_to_inner_ms=%.1f inner_to_outer_ms=%.1f buffered=%s",
+                    (inner_at - buffered.admin_started_at) * 1000,
+                    (outer_at - inner_at) * 1000,
+                    buffered.headers_buffered,
+                )
+
+        return observe
+
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http":
             return await self.application(scope, receive, send)
+        admin_started_at = time.monotonic() if scope["method"] in {"GET", "HEAD"} and scope["path"].startswith("/admin/") else None
         bucket = self._request_bucket()
         # Liveness is answered without opening a request body or consulting
         # collection state, so an active replay must not make the probe fail.
@@ -530,15 +686,23 @@ class ReplayAdmission:
         # work. Slow archive reads must not prevent the UI loading its CSS/JS.
         if await self.application.send_cached(scope, send):
             return
+        # Handle bounded installed assets before they can take the last
+        # ordinary slot from a page or its useful action on a cold worker.
+        if self.max_active is not None and self.waiting_static < 6 and self._cold_static_io_available():
+            if asset := self.application.cold_asset_path(scope):
+                handled, receive = await self._serve_installed_asset(scope, asset, receive, send)
+                if handled:
+                    return
+
         # Leave one slot for saving without relaxing the ordinary HTTP limit.
         # At the one-slot floor both classes still need to make progress.
-        ordinary_limit = self._ordinary_limit()
-        if ordinary_limit is None or (self.active - self.save_active < ordinary_limit and self.active < self.max_active):
-            # A client can follow a completed redirect before Django closes
-            # its response. Keep both streaming lifetimes and the one-slot
-            # limit intact: publish only small, ready responses or an opted-in
-            # stream terminator after cleanup.
-            buffered = _BufferedResponse(self._ordinary_limit)
+        if not self._ordinary_full():
+            # A completed card can trigger its viewer and file requests before
+            # Django releases the card's slot. At capacity, publish the bounded
+            # response or final chunk after cleanup, regardless of worker size.
+            buffered = _BufferedResponse(self._ordinary_full, admin_started_at=admin_started_at)
+            if admin_started_at is not None:
+                send = self._observe_admin_headers(buffered, send)
             self.active += 1
             try:
                 result = await self._serve_ordinary(scope, receive, send, buffered)
@@ -565,40 +729,6 @@ class ReplayAdmission:
             finally:
                 self.active -= 1
                 self.save_active = False
-
-        # Keep at most one normal HTTP/1 browser fan-out waiting without
-        # letting it consume ordinary request threads or the save slot.
-        if self.waiting_static < 6 and self._cold_static_headroom():
-            if asset := self.application.cold_asset_path(scope):
-                self.waiting_static += 1
-                try:
-                    claim = await self._claim_cold_static_slot(receive)
-                finally:
-                    self.waiting_static -= 1
-                if claim is None:
-                    return
-                asset_receive, pending = claim
-                if asset_receive is not None:
-                    self.active_static += 1
-                    qualification = None
-                    try:
-                        if self._cold_static_headroom():
-                            qualification = asyncio.create_task(self.application.installed_asset_scope(scope, *asset))
-                            asset_scope = await asyncio.shield(qualification)
-                            if not pending.done():
-                                if asset_scope is not None:
-                                    return await self.application(asset_scope, asset_receive, send)
-                            elif pending.result()["type"] == "http.disconnect":
-                                return
-                    finally:
-                        # Cancellation cannot stop a finder that is already
-                        # inside a filesystem call. Keep its slot until it exits.
-                        if qualification is not None and not qualification.done():
-                            qualification.add_done_callback(self._release_cold_static_slot)
-                        else:
-                            self._release_cold_static_slot()
-                        pending.cancel()
-                        await asyncio.gather(pending, return_exceptions=True)
 
         bucket[2] += 1
         body, content_type = self._rejection_body(scope, reason)

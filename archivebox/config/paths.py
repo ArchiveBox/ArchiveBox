@@ -96,6 +96,10 @@ def get_machine_id(length: int = 8) -> str:
 @cache
 def get_native_machine_guid() -> str | None:
     """Return the OS identity hash used by older ArchiveBox installations."""
+    # Replicas can share an image's machine-id, hardware and even numeric
+    # PIDs. Give each independently supervised runtime a stable identity.
+    if identity := os.environ.get("ARCHIVEBOX_MACHINE_ID", "").strip():
+        return hashlib.sha256(f"archivebox:machine:{identity}".encode()).hexdigest()
     if platform.system() == "Linux":
         # py-machineid also accepts a Docker container ID on Linux. Only the
         # OS machine ID files can identify a machine across container replacements.
@@ -215,18 +219,11 @@ def assert_dir_can_contain_unix_sockets(dir_path: Path) -> bool:
     from archivebox.misc.logging_util import pretty_path
 
     try:
-        socket_path = str(dir_path / ".test_socket.sock")
-        s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        try:
-            os.remove(socket_path)
-        except OSError:
-            pass
-        s.bind(socket_path)
-        s.close()
-        try:
-            os.remove(socket_path)
-        except OSError:
-            pass
+        # Concurrent commands can check the same directory. Reserve a private
+        # name without extending the pathname beyond the supervisor socket.
+        with tempfile.TemporaryDirectory(prefix=".s", dir=dir_path) as probe_dir:
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as probe:
+                probe.bind(str(Path(probe_dir) / "s"))
     except Exception as e:
         raise Exception(f"ArchiveBox failed to create a test UNIX socket file in {pretty_path(dir_path, color=False)}") from e
 
@@ -235,7 +232,6 @@ def assert_dir_can_contain_unix_sockets(dir_path: Path) -> bool:
 
 def create_and_chown_dir(dir_path: Path) -> None:
     """Create a required runtime dir and fix only that dir's ownership when needed."""
-    dir_existed = dir_path.exists()
     dir_path.mkdir(parents=True, exist_ok=True)
 
     try:
@@ -243,7 +239,7 @@ def create_and_chown_dir(dir_path: Path) -> None:
     except OSError:
         return
 
-    if dir_existed and stat.st_uid == ARCHIVEBOX_USER and stat.st_gid == ARCHIVEBOX_GROUP:
+    if stat.st_uid == ARCHIVEBOX_USER and stat.st_gid == ARCHIVEBOX_GROUP:
         return
 
     with SudoPermission(uid=0, fallback=True):

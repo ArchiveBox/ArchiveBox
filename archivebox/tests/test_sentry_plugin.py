@@ -23,6 +23,7 @@ from opentelemetry.proto.trace.v1.trace_pb2 import Status
 
 from archivebox.tests.conftest import (
     _stop_archivebox_supervisord,
+    cli_env,
     run_archivebox_cmd,
     create_admin_and_token,
     start_archivebox_server,
@@ -97,22 +98,33 @@ print(json.dumps({'persona': str(persona.pk), 'machine': str(Machine.current().p
         check=True,
     )
     ids = json.loads(result.stdout.splitlines()[-1])
-    server = start_archivebox_server(initialized_archive, port=free_tcp_port, log_name="sentry-settings-server.log")
+    server = start_archivebox_server(
+        initialized_archive,
+        port=free_tcp_port,
+        env=cli_env(live=True, WEB_CONCURRENCY="1"),
+        log_name="sentry-settings-server.log",
+    )
     try:
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch(executable_path=str(browser_runtime["chrome_binary"]), args=browser_runtime["chrome_args"])
             page = browser.new_page()
             origin = f"http://localhost:{free_tcp_port}"
-            page.goto(origin + "/admin/login/")
+            # Start on the first page being checked, not on the dashboard
+            # where the progress monitor can compete with the next navigation.
+            page.goto(origin + "/admin/login/?next=/add/")
             page.locator("#id_username").fill("apitestadmin")
             page.locator("#id_password").fill("testpass123")
             page.locator('input[type="submit"]').click()
-            page.wait_for_url(origin + "/admin/")
-            for path in ("/add/", f"/admin/personas/persona/{ids['persona']}/change/"):
-                page.goto(origin + path)
+            page.wait_for_url(origin + "/add/")
+
+            def expect_no_sentry_settings():
                 expect(page.locator("#plugin-settings")).to_be_visible()
                 expect(page.locator('[role="tab"][data-plugin="sentry"]')).to_have_count(0)
                 expect(page.locator('[data-config-key^="SENTRY_"][name]')).to_have_count(0)
+
+            expect_no_sentry_settings()
+            page.goto(origin + f"/admin/personas/persona/{ids['persona']}/change/")
+            expect_no_sentry_settings()
             page.goto(origin + f"/admin/machine/machine/{ids['machine']}/change/")
             page.locator('[role="tab"][data-plugin="sentry"]').click()
             expect(page.locator('[data-config-key="SENTRY_ENVIRONMENT"][name]')).to_be_visible()
@@ -320,7 +332,9 @@ def test_sentry_asgi_transport_cancellation(initialized_archive, httpserver):
             "-c",
             """
 import asyncio, gc, json, logging, os
+from io import BytesIO
 from pathlib import Path
+from zipfile import ZipFile
 from asgiref.testing import ApplicationCommunicator
 from archivebox.core.asgi import application
 from archivebox.core.models import Snapshot
@@ -334,14 +348,14 @@ source = Path(os.environ['SENTRY_REPLAY_FIXTURE']).read_bytes()
 output = snapshot.output_dir / 'chrome' / 'navigation.json'
 output.parent.mkdir(parents=True)
 output.write_bytes(source)
-path = f'/snapshot/{snapshot.id}/chrome/navigation.json'
+path = f'/snapshot/{snapshot.id}/chrome/'
 
-# A real replay stream passes through Django's body handling without the
-# small-response buffer that may publish a response after request cleanup.
+# A generated ZIP has no Content-Length. Unlike a small raw file, its
+# bytes and terminator cannot be deferred until after Django cleanup.
 scope = {
     'type': 'http', 'asgi': {'version': '3.0'}, 'http_version': '1.1',
     'method': 'GET', 'scheme': 'http', 'path': path, 'raw_path': path.encode(),
-    'query_string': b'raw=1', 'headers': [(b'host', b'localhost')],
+    'query_string': b'files=1&download=zip', 'headers': [(b'host', b'localhost')],
     'server': ('127.0.0.1', 80), 'client': ('127.0.0.1', 12345),
 }
 records = []
@@ -403,7 +417,10 @@ async def run():
         assert sum(request_activity().values()) == 0
         assert get_current_span().get_span_context() == caller_context
         if not cancel:
-            assert b''.join(m.get('body', b'') for m in messages) == source
+            body = b''.join(m.get('body', b'') for m in messages)
+            with ZipFile(BytesIO(body)) as download:
+                assert download.namelist() == ['chrome/navigation.json']
+                assert download.read('chrome/navigation.json') == source
     gc.collect()
     assert not records, [(r.getMessage(), str(r.exc_info)) for r in records]
     return [format(span.get_span_context().span_id, '016x') for span in spans]
@@ -472,6 +489,7 @@ from archivebox.core.models import ArchiveResult, Snapshot
 from archivebox.core.replay_timing import REPLAY_PREHEADER_OPERATION, replay_io_callsite
 from archivebox.core.views import SnapshotReplayView, _plugin_full_preview_response
 from archivebox.crawls.models import Crawl
+from archivebox.misc.replay_open import scan_directory_entries
 from archivebox.misc.serve_static import _open_archive_path, _render_directory_index, _resolve_contained_path
 
 url = os.environ['REPLAY_TEST_CAPTURE_URL']
@@ -539,7 +557,9 @@ async def exchange(case):
         validate_path = (case == 'preview_open_timeout' and not hasattr(os, 'O_PATH') and event == 'call'
                          and frame.f_code is _resolve_contained_path.__code__
                          and frame.f_back.f_code is _open_archive_path.__wrapped__.__code__)
-        directory = case == 'directory' and event == 'c_call' and frame.f_code is _render_directory_index.__code__ and arg is os.scandir
+        directory = (case == 'directory' and event == 'c_call' and arg is os.scandir
+                     and frame.f_code is scan_directory_entries.__code__
+                     and frame.f_back.f_code is _render_directory_index.__code__)
         cleanup = case == 'cleanup' and event == 'call' and frame.f_code is HttpResponseBase.close.__code__
         if preview_root or (case == 'preview_open' and lookup):
             request = frame.f_back.f_locals['request']
@@ -784,7 +804,7 @@ user, _ = get_user_model().objects.get_or_create(username='sentry-acceptance')
 for enabled in [False, True]:
     persona = Persona.objects.create(name=f'sentry-{enabled}', config={'SENTRY_ENABLED': enabled})
     crawl = Crawl.objects.create(urls='', created_by=user, persona=persona, config={'PLUGINS': 'wget'})
-    runner = CrawlRunner(crawl, show_progress=False, wait_for_resources=False)
+    runner = CrawlRunner(crawl, show_progress=False)
     asyncio.run(runner.run())
     # Monitoring is machine-owned; stale persona flags cannot change it.
     assert runner.base_config.SENTRY_ENABLED is True

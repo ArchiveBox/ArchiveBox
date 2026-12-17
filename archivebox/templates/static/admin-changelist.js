@@ -13,6 +13,40 @@ document.querySelector('body').addEventListener('error', function (e) {
 // setup timezone
 window.TIME_ZONE = document.body.dataset.timeZone
 
+// List rows and snapshot inlines show the shorthand. Fetch the recorded
+// environment only for the result whose replay command was requested.
+document.addEventListener('click', async (event) => {
+    const button = event.target.closest('button[data-command-url]')
+    if (!button) return
+    const command = fetch(button.dataset.commandUrl, {redirect: 'error'}).then(async response => {
+        if (!response.ok) throw new Error(response.statusText)
+        const {command} = await response.json()
+        button.nextElementSibling.title = command
+        return command
+    })
+    try {
+        // Safari needs the clipboard write to start during the click, before the fetch completes.
+        if (navigator.clipboard?.write && window.ClipboardItem) {
+            const text = command.then(value => new Blob([value], {type: 'text/plain'}))
+            await navigator.clipboard.write([new ClipboardItem({'text/plain': text})])
+        } else if (navigator.clipboard?.writeText) {
+            await navigator.clipboard.writeText(await command)
+        } else {
+            const input = document.createElement('textarea')
+            input.value = await command
+            document.body.appendChild(input)
+            input.select()
+            const copied = document.execCommand('copy')
+            input.remove()
+            if (!copied) throw new Error('Copy failed')
+        }
+        button.textContent = 'Copied'
+    } catch {
+        button.textContent = 'Retry'
+    }
+    setTimeout(() => { button.textContent = 'Copy' }, 1500)
+})
+
 window.setCookie = function(name, value, days) {
     let expires = ""
     if (days) {

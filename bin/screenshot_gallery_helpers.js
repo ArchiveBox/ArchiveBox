@@ -136,9 +136,8 @@ async function waitForVisibleCardPreviews(page, timeout = 45000) {
     if (document.readyState !== 'complete') return false;
     if (location.href === url) return true;
     // Download manifests use the shared native directory browser as their viewer.
-    const files = new URL('files/', url);
-    return location.origin === files.origin
-      && location.pathname === files.pathname
+    return location.origin === new URL(url).origin
+      && ['./', 'files/', 'all/'].some(path => location.pathname === new URL(path, url).pathname)
       && new URL(location.href).searchParams.get('files') === '1'
       && Boolean(document.querySelector('.directory-list'));
   }, {timeout}, await previewHandle.evaluate((iframe) => iframe.src));
@@ -603,7 +602,21 @@ async function takeScreenshot() {
         checks.liveProgressCaptures.push({path: screenshotPath, viewport: page.viewport(), ...liveProgress});
       }
       if (process.env.SCREENSHOT_WAIT_FOR_MODEL === '1') {
-        const state = await page.waitForFunction(() => {
+        // Exercise the same directory click as a user. Standalone model
+        // screenshots already have the canvas in the top-level document.
+        let viewer = page.mainFrame();
+        const filename = process.env.SCREENSHOT_PREVIEW_WAIT_FOR_TEXT;
+        if (filename) {
+          const directory = await (await page.waitForSelector('#main-frame')).contentFrame();
+          const entry = await directory.waitForFunction(name =>
+            [...document.querySelectorAll('tr[data-name]')].find(row => row.dataset.name === name)?.querySelector('a.entry'), {}, filename);
+          if (!await entry.evaluate(link => link.closest('tr').classList.contains('selected'))) {
+            await entry.asElement().click();
+          }
+          await entry.dispose();
+          viewer = await (await directory.waitForSelector('#content iframe')).contentFrame();
+        }
+        const state = await viewer.waitForFunction(() => {
           const canvas = document.querySelector('#model');
           if (canvas?.dataset.state === 'error') return 'error';
           return canvas?.dataset.state === 'ready' && Number(canvas.dataset.renderedTriangles) > 0 && canvas.clientWidth > 0 && canvas.clientHeight > 0;
@@ -617,8 +630,8 @@ async function takeScreenshot() {
           }
           throw new Error(message);
         }
-        await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-        checks.model = await page.$eval('#model', canvas => ({format: document.body.dataset.modelFormat, meshes: Number(canvas.dataset.meshes), triangles: Number(canvas.dataset.triangles), renderedTriangles: Number(canvas.dataset.renderedTriangles)}));
+        await viewer.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+        checks.model = await viewer.$eval('#model', canvas => ({format: document.body.dataset.modelFormat, meshes: Number(canvas.dataset.meshes), triangles: Number(canvas.dataset.triangles), renderedTriangles: Number(canvas.dataset.renderedTriangles)}));
       }
       const captureFullPage = process.env.SCREENSHOT_FULL_PAGE ? fullPage : Boolean(await page.$('#plugin-settings'));
       if (captureFullPage) {
@@ -1226,11 +1239,11 @@ async function replayAuthUrl(page, snapshotsUrl, originalUrl) {
   await page.goto(snapshotsUrl, {waitUntil: 'domcontentloaded'});
   const snapshot = await page.$$eval('#result_list tbody tr', (rows, url) => {
     const original = new URL(url);
-    const matched = rows.find(row => row.querySelector('.snapshot-original-url')?.href === original.href) ||
-      rows.find(row => {
-        const href = row.querySelector('.snapshot-original-url')?.href;
-        return href && new URL(href).host === original.host;
-      });
+    // Untitled rows link to snapshot details, but still represent the original URL.
+    const matched = rows.find(row => {
+      const capturedUrl = row.querySelector('.snapshot-original-url')?.dataset.originalUrl;
+      return capturedUrl && URL.canParse(capturedUrl) && new URL(capturedUrl).href === original.href;
+    });
     return matched?.querySelector('input.action-select')?.value;
   }, originalUrl);
   if (!snapshot) throw new Error('The selected domain has no matching capture to replay.');
@@ -1748,5 +1761,5 @@ if (require.main === module) {
 
 module.exports = {
   waitForVisibleCardPreviews, prepareLibrary, prepareSmartFolder,
-  prepareDomain, replayViews, domainExportViews, waczExportViews, safeReplayUrl, replayFailureDetails,
+  prepareDomain, replayAuthUrl, replayViews, domainExportViews, waczExportViews, safeReplayUrl, replayFailureDetails,
 };

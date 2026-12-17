@@ -13,7 +13,9 @@ from typing import Any, ClassVar, cast
 from pydantic import BaseModel
 from pydantic_settings import BaseSettings, EnvSettingsSource, PydanticBaseSettingsSource, SettingsConfigDict, SettingsError
 
-RUNTIME_REPORTING_CONFIG_KEYS = frozenset({"IS_TTY", "IN_DOCKER", "IN_QEMU", "ANSI", "ABX_RUNTIME", "CACHE_CANDIDATES", "DATA_DIR"})
+RUNTIME_REPORTING_CONFIG_KEYS = frozenset(
+    {"IS_TTY", "IN_DOCKER", "IN_QEMU", "ANSI", "ABX_RUNTIME", "CACHE_CANDIDATES", "PLUGIN_CACHE_DIR", "DATA_DIR"},
+)
 
 COMPUTED_CONFIG_KEYS = (
     "TERM_WIDTH",

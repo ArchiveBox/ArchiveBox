@@ -4,191 +4,1217 @@
 <html lang="{{ language_code }}">
   <head>
     {% include "core/typography.html" %}
-    {% if not static_export %}<script src="{% static 'zip-download.js' %}" defer></script>{% endif %}
-    <meta http-equiv="Content-Type" content="text/html; charset=utf-8">
-    <meta http-equiv="Content-Language" content="{{ language_code }}">
-    <meta name="robots" content="NONE,NOARCHIVE">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>{% blocktranslate %}Index of {{ directory }}{% endblocktranslate %}</title>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>{% if output_path %}{{ title }}{% else %}{% blocktranslate %}Index of {{ directory }}{% endblocktranslate %}{% endif %}</title>
+    {% if not static_export and not output_path %}<script src="{% static 'zip-download.js' %}" defer></script>{% endif %}
     <style>
-      :root { color-scheme: light; --line: #dfe4eb; --text: #253247; --muted: #667085; --accent: #245dc1; }
-      * { box-sizing: border-box; }
-      html, body { margin: 0; padding: 0; min-height: 0; background: white; color: var(--text); font: 13px/1.4 var(--font-family-primary); }
-      main { width: 100%; }
-      a { color: inherit; text-decoration: none; }
-      .directory-toolbar { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 12px; border-bottom: 1px solid var(--line); }
-      .toolbar-link, .entry-download { display: inline-flex; align-items: center; justify-content: center; gap: 5px; height: 30px; padding: 4px 9px; border: 1px solid var(--line); border-radius: 4px; background: white; }
-      .toolbar-link:hover, .entry-download:hover { background: #f0f5ff; }
-      .directory-header { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 8px 12px; border-bottom: 1px solid var(--line); background: #f8fafc; }
-      .directory-title { margin: 0; font-size: 13px; font-weight: 600; overflow-wrap: anywhere; }
-      .directory-meta { margin-left: auto; color: var(--muted); white-space: nowrap; }
-      #filter-files { min-width: 0; width: 180px; padding: 5px 8px; border: 1px solid var(--line); border-radius: 4px; font: inherit; }
-      .directory-list { width: 100%; border-collapse: collapse; table-layout: fixed; }
-      th { height: 30px; padding: 0; text-align: left; background: #f8fafc; border-bottom: 1px solid var(--line); }
-      th:first-child button { padding-left: 72px; }
-      th button { width: 100%; height: 30px; padding: 0 8px; border: 0; background: none; color: var(--muted); text-align: left; font: inherit; cursor: pointer; }
+      :root {
+        color-scheme: light;
+        --line: #dfe4eb;
+        --muted: #667085;
+        --blue: #245dc1;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      html,
+      body {
+        height: 100%;
+        margin: 0;
+      }
+      body {
+        font: 13px/1.5 var(--font-family-primary);
+        color: #253247;
+        background: white;
+        display: flex;
+        flex-direction: column;
+      }
+      a {
+        color: var(--blue);
+        text-decoration: none;
+      }
+      button,
+      input {
+        font: inherit;
+      }
+      button,
+      a.action {
+        cursor: pointer;
+        border: 1px solid var(--line);
+        border-radius: 5px;
+        background: white;
+        padding: 5px 10px;
+        color: #344054;
+      }
+      button:hover,
+      a.action:hover {
+        background: #f0f5ff;
+      }
+      header {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        padding: 10px 16px;
+        border-bottom: 1px solid var(--line);
+      }
+      .entry-name,
+      #filename,
+      h1 {
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      h1 {
+        font-size: 14px;
+        font-weight: 600;
+        margin: 0;
+      }
+      a.action svg {
+        vertical-align: -3px;
+      }
+      nav {
+        display: flex;
+        gap: 6px;
+        margin-left: auto;
+        flex-shrink: 0;
+      }
+      .toolbar {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        padding: 9px 16px;
+        background: #f8fafc;
+        border-bottom: 1px solid var(--line);
+      }
+      #breadcrumbs {
+        display: flex;
+        gap: 5px;
+        align-items: center;
+        flex-wrap: wrap;
+        min-width: 0;
+      }
+      #breadcrumbs button {
+        border: 0;
+        background: none;
+        padding: 0;
+        color: var(--blue);
+      }
+      #file-count {
+        color: var(--muted);
+        white-space: nowrap;
+        margin-left: auto;
+      }
+      #search {
+        width: 160px;
+        border: 1px solid var(--line);
+        border-radius: 5px;
+        padding: 4px 8px;
+      }
+      main {
+        display: flex;
+        min-height: 0;
+        flex: 1;
+      }
+      .listing {
+        overflow: auto;
+        flex: 1;
+        min-width: 0;
+        /* The file pane can be narrow even on a desktop viewport. */
+        container-type: inline-size;
+      }
+      table {
+        width: 100%;
+        table-layout: fixed;
+        border-collapse: collapse;
+        text-align: left;
+      }
+      th,
+      .preview-head {
+        height: 38px;
+        border-bottom: 1px solid var(--line);
+      }
+      th {
+        position: sticky;
+        top: 0;
+        background: #fff;
+        color: var(--muted);
+        font-weight: 500;
+        padding: 8px 16px;
+      }
+      td {
+        border-bottom: 1px solid #eef1f5;
+        padding: 8px 16px;
+      }
+      .size {
+        width: 94px;
+      }
+      .date {
+        width: 124px;
+      }
+      .type { width: 210px; }
+      .type, .entry-type {
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        font-size: 12px;
+        color: var(--muted);
+      }
+      @container (max-width: 620px) { .type, .entry-type { display: none; } }
+      th button {
+        display: block;
+        width: 100%;
+        text-align: left;
+        background: none;
+        border: 0;
+        padding: 0;
+        color: inherit;
+      }
       th[aria-sort="ascending"] button::after { content: " ↑"; }
       th[aria-sort="descending"] button::after { content: " ↓"; }
-      .size-column { width: 90px; }
-      .type-column { width: 220px; }
-      .download-column { width: 50px; }
-      td { padding: 0; }
-      .entry-size, .entry-type { padding: 0 8px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-      .entry-size { font-variant-numeric: tabular-nums; }
-      .directory-entry { height: 50px; border-bottom: 1px solid var(--line); }
-      .directory-entry[hidden] { display: none; }
-      .directory-entry:hover { background: #f8fafc; }
-      .directory-link { display: grid; grid-template-columns: 48px minmax(0, 1fr); align-items: center; gap: 12px; min-width: 0; height: 49px; padding: 6px 12px; }
-      a:focus-visible, button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-      .entry-icon, .entry-preview { width: 48px; height: 36px; margin: 0; overflow: hidden; border-radius: 3px; }
-      .entry-icon { display: grid; place-items: center; font-size: 20px; }
-      .entry-preview { border: 1px solid var(--line); background: white; }
-      img.entry-preview { object-fit: contain; }
-      pre.entry-preview { padding: 3px; white-space: pre-wrap; overflow-wrap: anywhere; font: 7px/1.2 ui-monospace, monospace; color: var(--muted); }
-      .entry-label { min-width: 0; display: flex; flex-direction: column; gap: 1px; }
-      .entry-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
-      .entry-kind { color: var(--muted); font-size: 11px; }
-      .entry-download { flex-shrink: 0; color: var(--accent); }
-      .empty-state { padding: 24px; text-align: center; color: var(--muted); }
-      .archivebox-zip-spinner { display: none; width: 12px; height: 12px; border: 2px solid var(--accent); border-right-color: transparent; border-radius: 50%; animation: archivebox-zip-spin .75s linear infinite; }
+      .download-column {
+        width: 44px;
+        padding: 0 8px;
+      }
+      .preview-head [hidden] { display: none; }
+      #fullscreen:not([hidden]),
+      .entry-download,
+      .preview-head button {
+        display: grid;
+        place-items: center;
+        width: 28px;
+        height: 28px;
+        padding: 0;
+        border: 0;
+        background: transparent;
+        color: var(--muted);
+        flex: none;
+      }
+      #fullscreen:hover,
+      .entry-download:hover,
+      .preview-head button:hover {
+        color: var(--blue);
+      }
+      #close {
+        font-size: 18px;
+      }
+      @container (max-width: 460px) {
+        .date { display: none; }
+      }
+      @container (max-width: 330px) {
+        .size { display: none; }
+      }
+      .entry {
+        border: 0;
+        background: none;
+        padding: 0;
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        color: #253247;
+        text-align: left;
+        max-width: 100%;
+      }
+      .entry:focus-visible, a:focus-visible, button:focus-visible { outline: 2px solid var(--blue); }
+      .entry:hover {
+        background: none;
+        color: var(--blue);
+      }
+      .size,
+      .date {
+        color: var(--muted);
+        white-space: nowrap;
+        font-size: 12px;
+      }
+      tr.selected {
+        background: #eaf2ff;
+      }
+      tr:not(.selected):hover {
+        background: #f6f9fc;
+      }
+      #preview {
+        width: 65%;
+        min-width: 0;
+        flex: none;
+        border-left: 1px solid var(--line);
+        display: flex;
+        flex-direction: column;
+        min-height: 0;
+      }
+      #preview[hidden] {
+        display: none;
+      }
+      .preview-head {
+        padding: 0 8px 0 16px;
+        display: flex;
+        align-items: center;
+        gap: 4px;
+        flex: none;
+      }
+      #filename {
+        font-weight: 600;
+        margin-right: auto;
+      }
+      #content {
+        overflow: auto;
+        padding: 16px;
+        flex: 1;
+        min-height: 0;
+        display: flex;
+        align-items: flex-start;
+        justify-content: center;
+      }
+      #content img {
+        max-width: 100%;
+        max-height: 100%;
+        object-fit: contain;
+      }
+      #content pre {
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+        align-self: stretch;
+        margin: 0;
+        width: 100%;
+        font: 12px/1.6 ui-monospace, monospace;
+      }
+      #content:has(iframe) { padding: 0; }
+      #content pre.plain, pre.entry-preview.plain { background: white; color: black; }
+      #content iframe {
+        width: 100%;
+        height: 100%;
+        border: 0;
+      }
+      #content audio,
+      #content video {
+        max-width: 100%;
+        max-height: 100%;
+      }
+      .empty {
+        padding: 22px;
+        color: var(--muted);
+      }
+      #error {
+        color: #b42318;
+        padding: 8px 16px;
+        margin: 0;
+      }
+      #error:empty {
+        display: none;
+      }
+      /* The Git viewer measures this listing and positions the README below
+         it. Only standalone ZIP viewers should fill the viewport. */
+      html.embedded,
+      html.embedded body {
+        height: auto;
+      }
+      html.embedded main {
+        flex: none;
+      }
+      html.embedded .listing {
+        min-height: 0;
+      }
+      /* Keep long source files from pushing the separate README off the page. */
+      html.embedded #content {
+        max-height: 640px;
+      }
+      html.embedded #content iframe {
+        height: 480px;
+      }
+      body[data-zip-view^="repository"] #files,
+      body[data-zip-view="repository-card"] header,
+      body[data-zip-view="repository-card"] .toolbar,
+      body[data-zip-view="repository-card"] thead,
+      body[data-zip-view="repository-card"] .size,
+      body[data-zip-view="repository-card"] .date,
+      body[data-zip-view="repository-card"] .download-column,
+      body[data-zip-view="repository-card"] .preview-head button {
+        display: none;
+      }
+      body[data-zip-view="repository-card"] main {
+        flex-direction: row;
+      }
+      body[data-zip-view="repository-card"] .listing,
+      body[data-zip-view="repository-card"] #preview {
+        min-width: 0;
+        min-height: 0;
+        flex: 1;
+      }
+      body[data-zip-view="repository-card"] #preview {
+        border: 0;
+        width: auto;
+      }
+      body[data-zip-view="repository-card"] td,
+      body[data-zip-view="repository-card"] #content,
+      body[data-zip-view="repository-card"] .preview-head {
+        padding: 4px 6px;
+      }
+      body[data-zip-view="repository-card"] .preview-head {
+        height: auto;
+      }
+      body[data-zip-view="repository-card"] .entry {
+        max-width: 100%;
+        gap: 4px;
+        font-size: 11px;
+      }
+      body[data-zip-view="repository-card"] #content pre {
+        font-size: 10px;
+      }
+      @media (max-width: 640px) {
+        header {
+          flex-wrap: wrap;
+          padding: 9px 12px;
+        }
+        nav {
+          margin-left: 0;
+        }
+        .toolbar {
+          padding: 8px 12px;
+          gap: 8px;
+          flex-wrap: wrap;
+        }
+        #search {
+          width: 100px;
+        }
+        main {
+          flex-direction: column;
+        }
+        .listing {
+          min-height: 140px;
+        }
+        #preview {
+          width: 100%;
+          border-left: 0;
+          border-top: 1px solid var(--line);
+          min-height: 300px;
+          flex: 1;
+        }
+        td,
+        th {
+          padding: 8px 12px;
+        }
+      }
+      .directory-link { width: 100%; }
+      .directory-link .entry-icon, .entry-preview {
+        display: grid;
+        place-items: center;
+        width: 48px;
+        height: 36px;
+        flex: none;
+        margin: 0;
+      }
+      .directory-link .entry-icon { font-size: 20px; }
+      .entry-preview {
+        border: 1px solid var(--line);
+        background: white;
+        border-radius: 3px;
+        object-fit: contain;
+        overflow: hidden;
+      }
+      pre.entry-preview {
+        display: block;
+        padding: 3px;
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+        font: 7px/1.2 ui-monospace, monospace;
+        color: var(--muted);
+      }
+      .directory-entry td:has(.directory-link) { height: 50px; padding-block: 6px; }
+      .directory-entry .name { overflow: hidden; }
+      .toolbar-link { white-space: nowrap; }
+      nav { flex-wrap: wrap; max-width: 100%; }
+      a.entry-download { border-radius: 5px; }
+      a.entry-download:hover { background: #f0f5ff; }
+      .archivebox-zip-spinner { display: none; width: 12px; height: 12px; border: 2px solid var(--blue); border-right-color: transparent; border-radius: 50%; animation: archivebox-zip-spin .75s linear infinite; }
       .archivebox-zip-button.is-loading { pointer-events: none; opacity: .7; }
       .archivebox-zip-button.is-loading .archivebox-zip-spinner { display: inline-block; }
       @keyframes archivebox-zip-spin { to { transform: rotate(360deg); } }
-      @media (max-width: 640px) { .size-column { width: 65px; } .type-column { width: 100px; } .download-column { width: 40px; } #filter-files { width: 130px; } }
+      #layouts {
+        display: flex;
+        flex: none;
+        padding: 2px;
+        gap: 2px;
+        border-radius: 7px;
+        border: 1px solid var(--line);
+        background: #eef1f6;
+      }
+      #layouts button {
+        display: grid;
+        place-items: center;
+        width: 34px;
+        height: 26px;
+        padding: 0;
+        border: 0;
+        background: none;
+        color: #526079;
+      }
+      #layouts button:hover { color: var(--blue); background: #ffffff80; }
+      #layouts button[aria-pressed=true] { background: white; color: var(--blue); box-shadow: 0 1px 3px #22365030; }
+      #layouts svg { width: 18px; height: 18px; stroke: currentColor; fill: none; stroke-width: 1.5; stroke-linecap: round; }
+      .toolbar { flex-wrap: wrap; }
+      #search { min-width: 0; }
+      @media (max-width: 430px) {
+        #breadcrumbs { flex: 1 0 60%; }
+        #search { flex: 1; }
+      }
+      #gallery, #grid-filters { display: none; }
+      body[data-layout=grid] .directory-list { display: none; }
+      body[data-layout=grid] .listing { background: #f6f8fa; }
+      body[data-layout=grid] #gallery {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(min(100%, 209px), 1fr));
+        gap: 14px;
+        padding: 16px;
+      }
+      body[data-layout=grid] #gallery:has(.comparison) {
+        grid-template-columns: repeat(auto-fill, minmax(min(100%, 440px), 1fr));
+      }
+      body[data-layout=grid] #grid-filters:not(:empty) {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 6px;
+        padding: 8px 16px;
+        border-bottom: 1px solid var(--line);
+        max-height: 24vh;
+        overflow: auto;
+      }
+      #grid-filters button { font-size: 12px; padding: 3px 8px; }
+      #grid-filters button[aria-pressed=true] { border-color: #aec8f2; color: var(--blue); background: #edf4ff; }
+      #grid-filters select { max-width: 100%; font: inherit; color: inherit; border: 1px solid var(--line); background: white; border-radius: 5px; padding: 3px; }
+      .tile {
+        margin: 0;
+        min-width: 0;
+        border: 1px solid var(--line);
+        border-radius: 9px;
+        overflow: hidden;
+        background: white;
+        box-shadow: 0 1px 2px #25324708;
+      }
+      .tile:focus-within, .tile:hover { border-color: #8ab2f1; box-shadow: 0 2px 6px #22365014; }
+      .tile > a, .tile > button {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        height: 154px;
+        width: 100%;
+        background: white;
+        padding: 0;
+        overflow: hidden;
+        border: 0;
+        border-radius: 0;
+        color: inherit;
+        font-size: 42px;
+      }
+      .tile img, .tile iframe { object-fit: contain; width: 100%; height: 100%; min-width: 0; border: 0; pointer-events: none; }
+      .tile > .comparison { height: 236px; }
+      .tile .comparison > * { flex: 1; min-width: 0; border-right: 1px solid var(--line); }
+      .tile .text-preview {
+        align-self: stretch;
+        width: 100%;
+        margin: 0;
+        padding: 10px;
+        overflow: hidden;
+        text-align: left;
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+        font: 11px/1.45 ui-monospace, monospace;
+      }
+      .tile figcaption { padding: 9px 12px; border-top: 1px solid var(--line); }
+      .tile .filename, .tile .details span {
+        display: block;
+        overflow: hidden;
+        white-space: nowrap;
+        text-overflow: ellipsis;
+      }
+      .tile .filename { background: none; border: 0; padding: 0; width: 100%; text-align: left; font-weight: 550; }
+      .tile .source-url:hover { color: var(--blue); }
+      .tile .details { display: flex; gap: 8px; align-items: center; min-height: 26px; color: var(--muted); font-size: 12px; }
+      .tile .details span { flex: 1; }
+      .tile .details a { flex: none; }
+      .tile .fullscreen { display: grid; place-items: center; color: var(--muted); }
+      .tile .entry-download { width: 24px; height: 24px; }
+      @container (max-width: 500px) {
+        body[data-layout=grid] #gallery { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px; padding: 8px; }
+        .tile > a, .tile > button { height: 118px; }
+        .tile figcaption { padding: 6px 8px; }
+      }
     </style>
   </head>
-  <body>
-    <main>
+  <body{% if output_path %} data-output="{{ output_path }}" data-size="{{ archive_size }}"{% endif %}>
+    <header>
+      <h1 id="title">{% if output_path %}{{ title }}{% else %}{{ directory }}{% endif %}</h1>
+      {% if output_path %}
+      <nav id="actions" aria-label="Output actions">
+        <a class="action" id="files">View all files</a>
+      {% else %}
       <nav class="directory-toolbar" aria-label="{% translate "Directory navigation" %}">
         {% if directory != "/" %}
-          <a class="toolbar-link" href="../{{ directory_query }}"{% if not static_export %} rel="nofollow"{% endif %}>↩ {% translate "Up One Level" %}</a>
+          <a class="action toolbar-link" href="../{{ directory_query }}"{% if not static_export %} rel="nofollow"{% endif %}>↩ {% translate "Up One Level" %}</a>
         {% endif %}
-        <a class="toolbar-link" data-snapshot-page href="{{ snapshot_page_url }}">⌂ {% translate "Snapshot Page" %}</a>
+        <a class="action toolbar-link" data-snapshot-page href="{{ snapshot_page_url }}">⌂ {% translate "Snapshot Page" %}</a>
         {% if zip_url %}{% if authenticated %}<a href="{{ zip_url }}"{% else %}<button type="button" data-zip-path="{{ zip_url|url_without_query }}"{% endif %}
-          class="toolbar-link archivebox-zip-button"
+          aria-label="{% translate "Download Zip" %}"
+          class="action toolbar-link archivebox-zip-button"
           data-loading-label="{% translate "Preparing..." %}"
           onclick="return window.archiveboxHandleZipClick(this, event);"
         >
           <span class="archivebox-zip-spinner" aria-hidden="true"></span>
-          <span class="archivebox-zip-label">⬇ {% translate "Download Zip" %}</span>
+          {% include "static/download_icon.html" %} <span class="archivebox-zip-label">ZIP</span>
         {% if authenticated %}</a>{% else %}</button>{% endif %}{% endif %}
+      {% endif %}
       </nav>
-
-      <section>
-        <header class="directory-header">
-          <h1 class="directory-title">{{ directory }}</h1>
-          <div class="directory-meta" id="file-count" aria-live="polite">
-            {% translate "Items" %}: <span id="visible-file-count">{{ file_list|length }}</span>
-          </div>
-          <input id="filter-files" type="search" aria-label="{% translate "Filter files" %}" placeholder="{% translate "Filter files" %}">
-        </header>
-
-        {% if file_list or directory != "/" %}
-          <table class="directory-list">
-            <colgroup><col><col class="size-column"><col class="type-column"><col class="download-column"></colgroup>
-            <thead><tr>
-              <th scope="col" aria-sort="ascending"><button type="button" data-sort="name" aria-label="{% translate "Name" %}">{% translate "Name" %}</button></th>
-              <th scope="col" aria-sort="none"><button type="button" data-sort="size" aria-label="{% translate "Size" %}">{% translate "Size" %}</button></th>
-              <th scope="col" aria-sort="none"><button type="button" data-sort="type" aria-label="{% translate "Type" %}">{% translate "Type" %}</button></th>
-              <th scope="col" aria-label="{% translate "Download" %}"></th>
-            </tr></thead>
-            <tbody>
+    </header>
+    <div class="toolbar">
+      <div id="breadcrumbs">
+        {% if not output_path %}<a class="directory-link" href="{% if static_export %}{{ snapshot_page_url }}{% else %}{{ snapshot_page_url }}?files=1{% endif %}">{% translate "Files" %}</a>{% endif %}
+      </div>
+      <span id="file-count" aria-live="polite">{% translate "Items" %}: <span id="count"><span id="visible-file-count">{{ file_list|length }}</span></span></span>
+      <div id="layouts" role="group" aria-label="{% translate "File view" %}">
+        <button type="button" data-layout="grid" title="{% translate "Icon grid" %}" aria-label="{% translate "Icon grid" %}" aria-pressed="false">
+          <svg viewBox="0 0 20 20"><rect x="3" y="3" width="5.5" height="5.5" rx="1"/><rect x="11.5" y="3" width="5.5" height="5.5" rx="1"/><rect x="3" y="11.5" width="5.5" height="5.5" rx="1"/><rect x="11.5" y="11.5" width="5.5" height="5.5" rx="1"/></svg>
+        </button>
+        <button type="button" data-layout="list" title="{% translate "List view" %}" aria-label="{% translate "List view" %}" aria-pressed="true">
+          <svg viewBox="0 0 20 20"><path d="M3 5h1m3 0h10M3 10h1m3 0h10M3 15h1m3 0h10"/></svg>
+        </button>
+        <button type="button" data-layout="split" title="{% translate "Split view" %}" aria-label="{% translate "Split view" %}" aria-pressed="false">
+          <svg viewBox="0 0 20 20"><rect x="2" y="3" width="16" height="14" rx="2"/><path d="M9 3v14M4.5 7h2M4.5 10h2M4.5 13h2"/></svg>
+        </button>
+      </div>
+      <input id="search" type="search" aria-label="{% translate "Filter files" %}" placeholder="{% translate "Filter files" %}">
+    </div>
+    <div id="grid-filters"></div>
+    <p id="error" role="alert"></p>
+    <main>
+      <section class="listing" aria-label="Files">
+        <div id="gallery"></div>
+        <table class="directory-list">
+          <thead>
+            <tr>
+              <th scope="col" aria-sort="ascending"><button data-sort="name" aria-label="{% translate "Name" %}">{% translate "Name" %}</button></th>
+              <th scope="col" class="size" aria-sort="none"><button data-sort="size" aria-label="{% translate "Size" %}">{% translate "Size" %}</button></th>
+              {% if output_path %}
+              <th scope="col" class="date" aria-sort="none"><button data-sort="date" aria-label="{% translate "Modified" %}">{% translate "Modified" %}</button></th>
+              {% else %}
+              <th scope="col" class="type" aria-sort="none"><button data-sort="type" aria-label="{% translate "Type" %}">{% translate "Type" %}</button></th>
+              {% endif %}
+              <th scope="col" class="download-column" aria-label="{% translate "Download" %}"></th>
+            </tr>
+          </thead>
+          <tbody id="entries">
+            {% if not output_path %}
             {% if directory != "/" %}
               <tr class="directory-entry parent"><td>
-                <a class="directory-link" href="../{{ directory_query }}"{% if not static_export %} rel="nofollow"{% endif %}>
+                <a class="directory-link entry" href="../{{ directory_query }}"{% if not static_export %} rel="nofollow"{% endif %}>
                   <span class="entry-icon" aria-hidden="true">↩</span>
                   <span class="entry-label">
                     <span class="entry-name">../</span>
                   </span>
                 </a>
-              </td><td class="entry-size">—</td><td class="entry-type">{% translate "Directory" %}</td><td></td></tr>
+              </td><td class="size entry-size">—</td><td class="entry-type type">{% translate "Directory" %}</td><td></td></tr>
             {% endif %}
 
             {% for entry in entries %}
               {% with f=entry.name %}
-              <tr class="directory-entry{% if entry.is_dir %} folder{% endif %}" data-name="{{ f }}" data-size="{{ entry.size_bytes }}" data-type="{{ entry.mimetype }}"><td>
-                <a class="directory-link" href="{% if entry.preview_url %}{{ entry.preview_url }}{% else %}{{ f|urlencode }}{% if f|slice:'-1:' == '/' %}{{ directory_query }}{% elif entry.plugin_preview or f|lower|slice:'-4:' == '.zip' or entry.mimetype|slice:':6' == 'image/' %}?preview=1&amp;raw=1{% endif %}{% endif %}"{% if not static_export %}{% if entry.is_dir or entry.plugin_preview or f|lower|slice:'-4:' == '.zip' or entry.mimetype|slice:':6' == 'image/' %} rel="nofollow"{% endif %}{% endif %}>
+              <tr class="directory-entry{% if entry.is_dir %} folder{% endif %}" data-name="{{ f }}" data-size="{{ entry.size_bytes }}" data-type="{{ entry.mimetype }}"{% if entry.inline_preview %} data-preview{% endif %}><td class="name">
+                <a class="directory-link entry" href="{% if entry.preview_url %}{{ entry.preview_url }}{% else %}{{ f|urlencode }}{% if f|slice:'-1:' == '/' %}{{ directory_query }}{% elif entry.preview %}?preview=1&amp;raw=1{% endif %}{% endif %}"{% if not static_export %}{% if entry.is_dir or entry.preview %} rel="nofollow"{% endif %}{% endif %}>
                   {% if entry.preview_kind == "image" %}
                     <img class="entry-preview" src="{{ f|urlencode }}?raw=1" alt="" loading="lazy" decoding="async">
-                  {% elif entry.preview_kind == "text" %}
+                  {% elif entry.preview_kind == "text" and not static_export %}
                     <pre class="entry-preview" data-url="{{ f|urlencode }}?raw=1" aria-hidden="true">…</pre>
                   {% else %}
                     <span class="entry-icon" aria-hidden="true">{% if entry.is_dir %}📁{% else %}📄{% endif %}</span>
                   {% endif %}
-                  <span class="entry-label">
-                    <span class="entry-name" title="{{ f }}">{{ f }}</span>
-                  </span>
+                  <span class="entry-name" title="{{ f }}">{{ f }}</span>
                 </a>
-                </td><td class="entry-size">{{ entry.size }}</td><td class="entry-type" title="{{ entry.mimetype }}">{{ entry.mimetype }}</td><td>
-                {% if entry.is_dir %}{% if not static_export %}{% if authenticated %}<a href="{{ f|urlencode }}?files=1&amp;download=zip"{% else %}<button type="button" data-zip-path="{{ f|urlencode }}"{% endif %} class="entry-download archivebox-zip-button" onclick="return window.archiveboxHandleZipClick(this, event);" aria-label="{% blocktranslate %}Download {{ f }}{% endblocktranslate %}" title="{% blocktranslate %}Download {{ f }}{% endblocktranslate %}">⬇{% if authenticated %}</a>{% else %}</button>{% endif %}{% endif %}{% else %}<a class="entry-download" aria-label="{% blocktranslate %}Download {{ f }}{% endblocktranslate %}" title="{% blocktranslate %}Download {{ f }}{% endblocktranslate %}" href="{{ f|urlencode }}?raw=1" download>⬇</a>{% endif %}
+                </td><td class="size entry-size">{{ entry.size }}</td><td class="entry-type type" title="{{ entry.mimetype }}">{{ entry.mimetype }}</td><td class="download-column">
+                {% if entry.is_dir %}{% if not static_export %}{% if authenticated %}<a href="{{ f|urlencode }}?files=1&amp;download=zip"{% else %}<button type="button" data-zip-path="{{ f|urlencode }}"{% endif %} class="entry-download archivebox-zip-button" onclick="return window.archiveboxHandleZipClick(this, event);" aria-label="{% blocktranslate %}Download {{ f }}{% endblocktranslate %}" title="{% blocktranslate %}Download {{ f }}{% endblocktranslate %}">{% include "static/download_icon.html" %}{% if authenticated %}</a>{% else %}</button>{% endif %}{% endif %}{% else %}<a class="entry-download" aria-label="{% blocktranslate %}Download {{ f }}{% endblocktranslate %}" title="{% blocktranslate %}Download {{ f }}{% endblocktranslate %}" href="{{ f|urlencode }}?raw=1" download>{% include "static/download_icon.html" %}</a>{% endif %}
               </td></tr>
               {% endwith %}
             {% endfor %}
-            </tbody>
-          </table>
-        {% else %}
-          <div class="empty-state">{% translate "This directory is empty." %}</div>
-        {% endif %}
+            {% endif %}
+          </tbody>
+        </table>
+        <div class="empty" id="empty"{% if file_list or output_path %} hidden{% endif %}>{% translate "This directory is empty." %}</div>
+      </section>
+      <section id="preview" aria-label="File preview" hidden>
+        <div class="preview-head">
+          <span id="filename"></span>
+          {% include "static/preview_mode.html" %}
+          <a id="fullscreen" target="_blank" rel="noopener" aria-label="{% translate "Open fullscreen preview" %}" title="{% translate "Open fullscreen preview" %}" hidden>
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 9V3h6m6 0h6v6m0 6v6h-6m-6 0H3v-6"/></svg>
+          </a>
+          <button id="download" aria-label="Download" title="Download">
+            {% include "static/download_icon.html" %}
+          </button>
+          <button id="close" aria-label="Close preview">×</button>
+        </div>
+        <div id="content"></div>
       </section>
     </main>
+    {% include "static/highlight.html" %}
     <script>
-      // The snapshot shell owns navigation when this browser is its preview.
-      // Downloads and modified clicks retain their ordinary link behavior.
-      document.addEventListener("click", (event) => {
-        const link = event.target.closest("a.directory-link, a.toolbar-link");
-        if (!link || window.parent === window || window.name !== "preview"
-            || event.defaultPrevented || event.button !== 0
-            || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey
-            || link.hasAttribute("download") || link.classList.contains("archivebox-zip-button")) return;
-        event.preventDefault();
-        window.parent.postMessage({
-          type: "archivebox-directory-navigate",
-          href: link.href,
-          snapshotPage: link.hasAttribute("data-snapshot-page"),
-        }, "*");
-      });
-      document.getElementById("filter-files").addEventListener("input", (event) => {
-        const query = event.target.value.toLowerCase();
-        let count = 0;
-        document.querySelectorAll(".directory-entry:not(.parent)").forEach((row) => {
-          row.hidden = !row.querySelector(".entry-name").textContent.toLowerCase().includes(query);
-          if (!row.hidden) count++;
-        });
-        document.getElementById("visible-file-count").textContent = count;
-      });
-      let sortKey = null, sortDirection = 1;
-      document.querySelectorAll("[data-sort]").forEach((button) => {
-        button.addEventListener("click", () => {
-          sortDirection = sortKey === button.dataset.sort ? -sortDirection : 1;
-          sortKey = button.dataset.sort;
-          const rows = [...document.querySelectorAll(".directory-entry:not(.parent)")];
-          rows.sort((a, b) => {
-            const folders = Number(b.classList.contains("folder")) - Number(a.classList.contains("folder"));
-            if (folders) return folders;
-            const comparison = sortKey === "size"
-              ? Number(a.dataset.size) - Number(b.dataset.size)
-              : a.dataset[sortKey].localeCompare(b.dataset[sortKey], undefined, {numeric: true, sensitivity: "base"});
-            return sortDirection * comparison || a.dataset.name.localeCompare(b.dataset.name, undefined, {numeric: true});
-          });
-          rows.forEach((row) => row.parentElement.appendChild(row));
-          document.querySelectorAll("th[aria-sort]").forEach((header) => header.setAttribute("aria-sort", "none"));
-          button.parentElement.setAttribute("aria-sort", sortDirection === 1 ? "ascending" : "descending");
-        });
-      });
-      document.querySelector('[data-sort="name"]')?.click();
-      const previews = new IntersectionObserver((items) => {
-        for (const item of items) {
-          if (!item.isIntersecting) continue;
-          const preview = item.target;
-          previews.unobserve(preview);
-          fetch(preview.dataset.url)
-            .then((response) => { if (!response.ok) throw new Error("Unavailable"); return response.text(); })
-            .then((text) => { preview.textContent = text.slice(0, 12000); })
-            .catch(() => { preview.textContent = "📄"; });
+      (() => {
+        const byId = (id) => document.getElementById(id),
+          el = (tag, text, cls) => {
+            const n = document.createElement(tag);
+            if (text != null) n.textContent = text;
+            if (cls) n.className = cls;
+            return n;
+          };
+        {% if output_path %}{% include "static/zip_reader.js.html" %}{% endif %}
+        const archivePath = document.body.dataset.output;
+        const zipView = archivePath && new URL(location.href).searchParams.get("zip_view");
+        const compact = ["repository-card", "repository-card-tree"].includes(zipView);
+        const repository = compact || ["repository", "repository-tree"].includes(zipView)
+          || (!archivePath && parent !== window && window.name === "repository");
+        if (repository) document.body.dataset.zipView = compact ? "repository-card" : zipView || "repository-tree";
+        if (parent !== window && repository && !compact && window.name === "repository") {
+          document.documentElement.classList.add("embedded");
+          if (!archivePath) document.querySelector("header").remove();
         }
-      }, {rootMargin: "100px"});
-      document.querySelectorAll("pre.entry-preview").forEach((preview) => previews.observe(preview));
+        const rootReadme = /^(readme(?:\.(?:md|markdown|rst|txt))?)$/i;
+        const MAX_PREVIEW = compact ? 64 * 1024 : 16 * 1024 * 1024;
+        const bytes = (value) => {
+          let size = Number(value) || 0;
+          const units = ["B", "KB", "MB", "GB", "TB"];
+          let unit = 0;
+          while (Math.abs(size) >= 1000 && unit < units.length - 1) {
+            size /= 1000;
+            unit++;
+          }
+          const precision = unit < 2 ? 1 : 10;
+          return `${Math.round(size * precision) / precision} ${units[unit]}`;
+        };
+        let files = [],
+          selected = null,
+          controller = null,
+          blobURL = null;
+        const clearPreview = () => {
+          controller?.abort();
+          // Removing a playing element alone can leave its range request alive.
+          const media = byId("content").querySelector("video, audio");
+          if (media) {
+            media.pause();
+            media.removeAttribute("src");
+            media.load();
+          }
+          if (blobURL) URL.revokeObjectURL(blobURL);
+          blobURL = null;
+          byId("content").replaceChildren();
+        };
+        const report = (error) => {
+          if (error.name !== "AbortError")
+            byId("error").textContent = error.message;
+        };
+
+        const table = byId("entries"), search = byId("search");
+        const downloadIcon = byId("download").querySelector("svg");
+        const collator = new Intl.Collator(undefined, {numeric: true, sensitivity: "base"});
+        let sortKey = "name", direction = 1;
+        const parentRow = table.querySelector(".parent");
+        {% include "static/directory_grid.js.html" %}
+        function renderRows() {
+          const query = search.value.trim().toLowerCase();
+          if (layout === "grid") return renderGrid(query);
+          const rows = document.createDocumentFragment();
+          if (parentRow && !query) rows.append(parentRow);
+          // Bound both tiny range requests and total decompressed bytes.
+          let count = 0;
+          for (const file of files) {
+            if (!(file.keywords || file.name.toLowerCase()).includes(query)) continue;
+            rows.append(file.row);
+            count++;
+          }
+          table.replaceChildren(rows);
+          byId("visible-file-count").textContent = count;
+          byId("empty").hidden = count > 0;
+        }
+        function sortRows() {
+          files.sort((a, b) => {
+            const folders = Number(b.directory) - Number(a.directory);
+            if (folders) return folders;
+            const comparison = sortKey === "size" || sortKey === "date"
+              ? Number(a[sortKey]) - Number(b[sortKey])
+              : collator.compare(a[sortKey], b[sortKey]);
+            return direction * (comparison || collator.compare(a.name, b.name));
+          });
+          renderRows();
+        }
+        search.oninput = renderRows;
+        document.querySelectorAll("[data-sort]").forEach(button => {
+          button.onclick = () => {
+            direction = sortKey === button.dataset.sort ? -direction : 1;
+            sortKey = button.dataset.sort;
+            document.querySelectorAll("th[aria-sort]").forEach(th => th.setAttribute("aria-sort", "none"));
+            button.parentElement.setAttribute("aria-sort", direction === 1 ? "ascending" : "descending");
+            sortRows();
+          };
+        });
+
+        // A directory already has real links for no-script replay and exports.
+        // Hydrate them in place. Entries read in the browser need the same cells.
+        function createRow(file) {
+          const row = el("tr", null, "directory-entry");
+          const cell = el("td", null, "name"), button = el("button", null, "entry");
+          const label = file.name + (file.directory ? "/" : "");
+          button.title = file.path;
+          button.setAttribute("aria-label", label);
+          button.append(el("span", file.directory ? "📁" : "📄", "entry-icon"), el("span", label, "entry-name"));
+          cell.append(button);
+          const actions = el("td", null, "download-column");
+          if (!file.directory && !compact) {
+            const save = el("button", null, "entry-download");
+            save.title = "Download " + label;
+            save.setAttribute("aria-label", save.title);
+            save.append(downloadIcon.cloneNode(true));
+            actions.append(save);
+          }
+          row.append(cell, el("td", file.directory ? "—" : bytes(file.size), "size"),
+            el("td", file.date?.toLocaleDateString() || "", "date"), actions);
+          return row;
+        }
+        function showFiles(entries) {
+          files = entries;
+          gridFiles = null;
+          gallery.replaceChildren();
+          filters.replaceChildren();
+          domain = "";
+          lastFile = null;
+          for (const file of files) {
+            file.row ??= createRow(file);
+            const entry = file.row.querySelector(".entry");
+            // Keep native navigation for directories and modified clicks.
+            if (!entry.href || file.preview) entry.onclick = event => {
+              if (entry.href && (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey)) return;
+              event.preventDefault();
+              if (file.directory) browse(file.path + "/");
+              else openFile(file);
+            };
+            const save = file.row.querySelector(".entry-download");
+            if (save && !file.directory && !save.href) save.onclick = () => downloadFile(file);
+          }
+          sortRows();
+          if (layout === "grid") prepareGrid(files).catch(report);
+        }
+        function browse(next) {
+          if (layout === "split") closePreview();
+          search.value = "";
+          const prefix = next;
+          const crumbs = byId("breadcrumbs");
+          crumbs.replaceChildren();
+          const crumb = (label, path) => {
+            const b = el("button", label);
+            b.onclick = () => browse(path);
+            crumbs.append(b);
+          };
+          crumb("Files", "");
+          let part = "";
+          for (const segment of prefix.split("/").filter(Boolean)) {
+            part += segment + "/";
+            crumbs.append(el("span", "/"));
+            crumb(segment, part);
+          }
+          const entries = listDirectory(prefix);
+          showFiles(repository ? entries.filter(file => file.name !== ".git") : entries);
+        }
+        const mime = (path) =>
+          (path.includes(".") && ({
+            png: "image/png",
+            jpg: "image/jpeg",
+            jpeg: "image/jpeg",
+            gif: "image/gif",
+            webp: "image/webp",
+            avif: "image/avif",
+            svg: "image/svg+xml",
+            pdf: "application/pdf",
+            mp3: "audio/mpeg",
+            ogg: "audio/ogg",
+            wav: "audio/wav",
+            mp4: "video/mp4",
+            webm: "video/webm",
+          }[path.split(".").pop().toLowerCase()])) || "application/octet-stream";
+        function previewText(bytes) {
+          // Source files, dotfiles and extensionless files share no reliable
+          // suffix. Decode BOM-marked UTF-16 before checking for binary controls.
+          const encoding = bytes[0] === 0xff && bytes[1] === 0xfe ? "utf-16le"
+            : bytes[0] === 0xfe && bytes[1] === 0xff ? "utf-16be" : "utf-8";
+          const text = new TextDecoder(encoding).decode(bytes);
+          return /[\x00-\x08\x0e-\x1a\x1c-\x1f]/.test(text) ? null : text;
+        }
+        {% if output_path %}
+        async function resolveZipImages(root, path, signal) {
+          // The projected README has already gone through the snapshot's
+          // replay hooks, including GitHub's canonical URL -> saved image mapping.
+          // Keep using the ZIP for the source, downloads and repository files.
+          const projection = root.nodeType === Node.DOCUMENT_NODE;
+          const images = root.querySelectorAll("img[src]");
+          const savedImages = new Map();
+          if (!projection && zipView === "repository-tree" && /^readme\.md$/i.test(path)) {
+            try {
+              const response = await fetch(new URL("README.md", output), {signal, redirect: "error"});
+              if (response.ok && response.headers.get("Content-Type")?.startsWith("text/html")) {
+                const saved = document.createElement("template");
+                saved.innerHTML = await response.text();
+                // Import only resolved images. The two Markdown renderers may
+                // differ, and the projection also includes standalone page CSS.
+                const matches = saved.content.querySelectorAll("img[src]");
+                if (matches.length === images.length) matches.forEach((match, i) => {
+                  const src = match.getAttribute("src");
+                  if (match.alt === images[i].alt && src.startsWith("../responses/")) {
+                    const url = new URL(src, output);
+                    if (url.href.startsWith(new URL("../responses/", output).href)) savedImages.set(images[i], url);
+                  }
+                });
+              }
+            } catch { /* Older captures may have only the ZIP. */ }
+          }
+
+          // Keep the sandbox data-only. Resolve member paths against the
+          // document's directory, never against the live site or the server.
+          const base = new URL(path.split("/").map(encodeURIComponent).join("/"), "https://archive.invalid/");
+          let remaining = MAX_PREVIEW;
+          if (!projection) {
+            for (const node of root.querySelectorAll("source[srcset], img[srcset]")) node.removeAttribute("srcset");
+          }
+          let count = 0;
+          for (const img of images) {
+            if (signal?.aborted) return;
+            const src = img.getAttribute("src");
+            if (/^data:image\//i.test(src)) continue;
+            // The projected document already loads its saved response URLs.
+            // Only fill missing repository-relative images in that live frame.
+            if (projection) {
+              if (img.naturalWidth || /^(?:[a-z]+:|\/\/|\.\.\/)/i.test(src)) continue;
+            } else img.removeAttribute("src");
+            if (++count > 64 || remaining <= 0) continue;
+            try {
+              let blob;
+              if (savedImages.has(img)) {
+                const response = await fetch(savedImages.get(img), {signal, redirect: "error"});
+                const type = response.headers.get("Content-Type");
+                if (!response.ok || !type?.startsWith("image/") || !response.body) {
+                  await response.body?.cancel();
+                  continue;
+                }
+                // A proxy can compress SVGs and omit Content-Length, or
+                // report the encoded size. Bound the decoded stream instead.
+                const reader = response.body.getReader();
+                const chunks = [];
+                let size = 0;
+                while (true) {
+                  const {value, done} = await reader.read();
+                  if (done) break;
+                  size += value.byteLength;
+                  if (size > remaining) {
+                    await reader.cancel();
+                    break;
+                  }
+                  chunks.push(value);
+                }
+                if (!size || size > remaining) continue;
+                blob = new Blob(chunks, {type});
+              } else {
+                const url = new URL(src, base);
+                if (url.origin !== base.origin) continue;
+                const member = decodeURIComponent(url.pathname.slice(1));
+                const type = mime(member);
+                if (!type.startsWith("image/")) continue;
+                const files = listDirectory(member.slice(0, member.lastIndexOf("/") + 1));
+                const file = files.find(entry => !entry.directory && entry.path === member);
+                if (!file || file.size > remaining) continue;
+                const data = await new Response(await file.open(signal)).blob();
+                blob = data.slice(0, data.size, type);
+              }
+              remaining -= blob.size;
+              if (remaining < 0) continue;
+              img.src = await new Promise((resolve, reject) => {
+                const reader = new FileReader();
+                reader.onload = () => resolve(reader.result);
+                reader.onerror = reject;
+                reader.readAsDataURL(blob);
+              });
+            } catch { /* Missing or malformed images leave their alt text. */ }
+          }
+          for (const img of images) if (!img.hasAttribute("src")) img.replaceWith(img.alt);
+        }
+        {% endif %}
+        function displayMode(mode) {
+          const content = byId("content");
+          if (selected.preview) {
+            const url = new URL(selected.preview);
+            if (url.protocol === "file:") url.hash = "view=" + mode;
+            else url.searchParams.set("view", mode);
+            byId("fullscreen").href = url.href;
+            content.querySelector("iframe").src = url.href;
+          } else if (content.querySelector("pre")) {
+            {% if output_path %}
+            showDocument(content.querySelector("pre"), selected.name, mode,
+              template => resolveZipImages(template.content, selected.path, controller.signal));
+            {% endif %}
+          }
+        }
+        modeButtons.onclick = event => {
+          const mode = event.target.dataset.view;
+          if (!mode || !selected) return;
+          event.preventDefault();
+          setView(mode, selected.path);
+          displayMode(mode);
+        };
+        function restoreFile() {
+          const file = files.find(file => !file.directory && file.path === viewParams.get("file") &&
+            (isDocument(file.name) || (viewParams.get("layout") === "split" && (file.preview || archivePath))));
+          if (file) openFile(file);
+          return Boolean(file);
+        }
+        function mediaPlayer(type) {
+          const player = el(type.startsWith("audio/") ? "audio" : "video");
+          player.controls = true;
+          player.preload = "metadata";
+          player.playsInline = true;
+          return player;
+        }
+        async function openFile(file) {
+          if (selected && viewParams.has("view") && selected !== file) setView(null);
+          clearPreview();
+          selected?.row.classList.remove("selected");
+          lastFile = selected = file;
+          if (layout !== "split") setLayout("split");
+          else saveLayout();
+          if (previousLayout === "grid") file.row.scrollIntoView({block: "nearest"});
+          const mode = viewParams.get("view") === "preview" ? "preview" : "source";
+          modeButtons.hidden = !isDocument(file.name);
+          selectView(mode);
+          file.row.classList.add("selected");
+          controller = new AbortController();
+          const signal = controller.signal;
+          byId("error").textContent = "";
+          byId("preview").hidden = false;
+          byId("download").hidden = false;
+          // ZIP entries can have no standalone URL. Keep the link in sync
+          // with the selected viewer while Download always reads the original.
+          const fullscreen = byId("fullscreen");
+          fullscreen.hidden = !file.preview;
+          if (file.preview) fullscreen.href = file.preview;
+          else fullscreen.removeAttribute("href");
+          byId("filename").title = file.path;
+          byId("filename").textContent = file.name;
+          const content = byId("content");
+          // Use the raw URL so the browser can seek with HTTP byte ranges.
+          // ZIP entries without URLs still use the bounded preview below.
+          if (file.url && /^(audio|video)\//.test(file.type)) {
+            const player = mediaPlayer(file.type);
+            player.src = file.url;
+            content.append(player);
+            return;
+          }
+          // Let staticfiles select and stream its normal viewer, including
+          // ranged formats larger than the in-memory limit for archive entries.
+          if (file.preview) {
+            const frame = el("iframe");
+            frame.name = "file-preview";
+            frame.title = file.path;
+            content.append(frame);
+            if (!modeButtons.hidden) displayMode(mode);
+            else frame.src = file.preview;
+            return;
+          }
+          content.append(el("span", "Loading…", "empty"));
+          if (file.size > MAX_PREVIEW) {
+            content.replaceChildren(
+              el("span", "File is too large to preview. Use Download.", "empty")
+            );
+            return;
+          }
+          try {
+            const stream = await file.open(signal);
+            const blob = await new Response(stream).blob();
+            if (signal.aborted) return;
+            const type = mime(file.path);
+            content.replaceChildren();
+            if (type !== "application/octet-stream") {
+              blobURL = URL.createObjectURL(new Blob([blob], { type }));
+              let node;
+              if (type.startsWith("image/")) {
+                node = el("img");
+                node.alt = file.path;
+              } else if (type === "application/pdf") {
+                node = el("iframe");
+                node.title = file.path;
+                node.setAttribute("sandbox", "");
+              } else {
+                node = mediaPlayer(type);
+              }
+              node.src = blobURL;
+              content.append(node);
+            } else {
+              const text = previewText(new Uint8Array(await blob.arrayBuffer()));
+              if (signal.aborted) return;
+              content.append(
+                text === null
+                  ? el("span", "Preview unavailable for this file type. Use Download.", "empty")
+                  : /\.txt$/i.test(file.name) ? el("pre", text, "plain") : highlightCode(el("pre", text))
+              );
+              if (!modeButtons.hidden) displayMode(viewParams.get("view"));
+            }
+          } catch (error) {
+            if (!signal.aborted) {
+              content.replaceChildren();
+              report(error);
+            }
+          }
+        }
+        function closePreview(next = previousLayout) {
+          if (selected && viewParams.has("view")) setView(null);
+          clearPreview();
+          selected?.row.classList.remove("selected");
+          selected = null;
+          byId("error").textContent = "";
+          byId("preview").hidden = true;
+          setLayout(next);
+          if (next === "grid") lastFile?.tile?.scrollIntoView({block: "nearest"});
+        }
+        byId("close").onclick = () => closePreview();
+        byId("download").onclick = () => selected && downloadFile(selected);
+        async function downloadFile(file) {
+          byId("error").textContent = "";
+          if (file.url) {
+            const a = el("a");
+            a.href = file.url;
+            a.download = file.name;
+            a.click();
+            return;
+          }
+          try {
+            // Replay frames may not open a file picker. Use normal downloads
+            // for bounded entries and stream larger ones to disk when possible.
+            if (file.size > MAX_PREVIEW && "showSaveFilePicker" in window) {
+              const handle = await window.showSaveFilePicker({
+                suggestedName: file.name,
+              });
+              const writable = await handle.createWritable();
+              try {
+                await (await file.open()).pipeTo(writable);
+              } catch (e) {
+                await writable.abort().catch(() => {});
+                throw e;
+              }
+            } else {
+              if (file.size > MAX_PREVIEW)
+                throw Error(
+                  "Large individual downloads require a browser with streaming file saves. Use ZIP to download the archive."
+                );
+              const blob = await new Response(await file.open()).blob(),
+                url = URL.createObjectURL(blob.slice(0, blob.size, "application/octet-stream")),
+                a = el("a");
+              a.href = url;
+              a.download = file.name;
+              a.click();
+              setTimeout(() => URL.revokeObjectURL(url), 60000);
+            }
+          } catch (error) {
+            report(error);
+          }
+        }
+
+        {% if output_path %}
+        const output = new URL(archivePath, document.baseURI);
+        output.search = output.hash = "";
+        byId("files").href = new URL("./", output).href + "?files=1";
+        const raw = new URL(output);
+        raw.searchParams.set("raw", "1");
+        const download = el("a", null, "action");
+        download.title = "Download ZIP";
+        download.setAttribute("aria-label", download.title);
+        download.append(downloadIcon.cloneNode(true), " ZIP");
+        download.href = raw.href;
+        download.download = "";
+        if (repository) {
+          // The Git viewer already identifies the repository above this listing.
+          document.querySelector("header").remove();
+          document.querySelector(".toolbar").append(download);
+        } else {
+          byId("actions").insertBefore(download, byId("files"));
+          document.title = byId("title").textContent;
+        }
+        let listDirectory;
+        indexZip({url: raw.href, size: Number(document.body.dataset.size)})
+          .then(list => {
+            listDirectory = list;
+            // Only the root README is projected next to a repository ZIP.
+            // Reuse this index for its images instead of extracting a second
+            // tree. Match the exact same-origin sibling, independent of layout.
+            if (zipView === "repository-tree" && window.frameElement) {
+              const url = new URL("README.md", output).href;
+              const frame = Array.from(parent.document.querySelectorAll("iframe")).find(f => f.src === url);
+              if (frame) {
+                const fill = () => {
+                  const doc = frame.contentDocument;
+                  if (doc?.URL === url) resolveZipImages(doc, "README.md");
+                };
+                if (frame.contentDocument?.URL === url && frame.contentDocument.readyState === "complete") fill();
+                else frame.addEventListener("load", fill, {once: true});
+              }
+            }
+            const path = viewParams.get("file") || "";
+            browse(path.slice(0, path.lastIndexOf("/") + 1));
+            if (restoreFile()) return;
+            if (!compact && ["grid", "split"].includes(viewParams.get("layout"))) {
+              switchLayout(viewParams.get("layout"));
+              return;
+            }
+            if (repository && !zipView.endsWith("-tree")) {
+              const readmes = files.filter(file => !file.directory && rootReadme.test(file.path));
+              const readme = readmes.find(file => file.path === "README.md") ||
+                readmes.find(file => /\.md$/i.test(file.path)) || readmes[0];
+              if (readme) openFile(readme);
+            }
+          })
+          .catch(report);
+        {% else %}
+        showFiles(Array.from(table.querySelectorAll(".directory-entry:not(.parent)"), row => {
+          const {name, size, type} = row.dataset;
+          const directory = row.classList.contains("folder");
+          const url = row.querySelector("a.entry-download")?.href;
+          const file = {row, name, path: name, size: Number(size), type, directory, url};
+          if (row.hasAttribute("data-preview")) file.preview = row.querySelector(".entry").href;
+          return file;
+        }));
+        if (!restoreFile() && ["grid", "split"].includes(viewParams.get("layout"))) switchLayout(viewParams.get("layout"));
+        // The snapshot shell owns navigation when this browser is its preview.
+        // Downloads and modified clicks retain their ordinary link behavior.
+        document.addEventListener("click", (event) => {
+          const link = event.target.closest("a.directory-link, a.toolbar-link");
+          if (!link || window.parent === window || window.name !== "preview"
+              || event.defaultPrevented || event.button !== 0
+              || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey
+              || link.hasAttribute("download") || link.classList.contains("archivebox-zip-button")) return;
+          event.preventDefault();
+          window.parent.postMessage({
+            type: "archivebox-directory-navigate",
+            href: link.href,
+            snapshotPage: link.hasAttribute("data-snapshot-page"),
+          }, "*");
+        });
+        const previews = new IntersectionObserver((items) => {
+          for (const item of items) {
+            if (!item.isIntersecting) continue;
+            const preview = item.target;
+            previews.unobserve(preview);
+            fetch(preview.dataset.url)
+              .then((response) => { if (!response.ok) throw new Error("Unavailable"); return response.text(); })
+              .then(text => {
+                preview.textContent = text.slice(0, 12000);
+                if (/\.txt$/i.test(preview.closest("tr").dataset.name)) preview.classList.add("plain");
+                else highlightCode(preview);
+              })
+              .catch(() => { preview.textContent = "📄"; });
+          }
+        }, {rootMargin: "100px"});
+        if (location.protocol !== "file:") document.querySelectorAll("pre.entry-preview").forEach(preview => previews.observe(preview));
+        {% endif %}
+      })();
     </script>
-    {% include "includes/preview_height.html" %}
+    {% if not output_path %}{% include "includes/preview_height.html" %}{% endif %}
   </body>
 </html>

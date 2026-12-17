@@ -22,6 +22,7 @@ from archivebox.config import CONSTANTS
 from archivebox.core.permissions import render_permission_icon
 from archivebox.core.tag_colors import tag_color_style
 from archivebox.misc.logging_util import printable_filesize
+from archivebox.misc.serve_static import CODE_PREVIEW_EXTS
 from archivebox.core.routes_util import (
     build_snapshot_detail_url,
     build_snapshot_files_url,
@@ -59,6 +60,44 @@ def snapshot_export_action(url, format):
         "route": urlunsplit(parts._replace(path=parts.path[: -len(format)] + "{format}", query="")),
         "query": parts.query,
     }
+
+
+@register.simple_tag(takes_context=True)
+def snapshot_export_actions(context, export_urls):
+    """Build each menu's own links, sharing only the script and static artwork."""
+    from django.template import Context
+
+    # Django includes push a new render context for every folder. Use the same
+    # render-local scope as IncludeNode so every menu sees the first one's icons.
+    render = context.render_context.dicts[0]
+    first = snapshot_export_actions not in render
+    labels = render.setdefault(snapshot_export_actions, {})
+    menu = bool(context.get("export_menu") or context.get("export_caption"))
+    user = getattr(context.get("request"), "user", None)
+    authenticated = user and user.is_authenticated
+    links = []
+    for name, url in (export_urls or {}).items():
+        if name == "rss" and (not user or not user.is_superuser or context.get("folder_readonly")):
+            continue
+        if (name, menu) not in labels:
+            template = context.template.engine.get_template("core/snapshot_export_links.html#export_label")
+            labels[name, menu] = template.render(Context({"format": name, "menu": menu}))
+        # Scope, visibility and query strings can differ even on adjacent rows.
+        # Anonymous visitors get an action descriptor without a crawlable href.
+        action = snapshot_export_action(url, name)
+        links.append(
+            format_html(
+                '<a {} data-export-route="{}" data-export-query="{}" data-export-format="{}"{} role="{}">{}</a>',
+                format_html('href="{}"', url) if authenticated else mark_safe('tabindex="0"'),
+                action["route"],
+                action["query"],
+                name,
+                mark_safe(' data-private-feed="1" referrerpolicy="no-referrer" rel="noreferrer"') if name == "rss" else "",
+                "menuitem" if menu else "link",
+                labels[name, menu],
+            ),
+        )
+    return {"first": first, "links": mark_safe("".join(links))}
 
 
 @register.filter
@@ -193,7 +232,35 @@ def plugin_ui(context, plugin: str, slot: str | None = None):
     return mark_safe("".join(fragments))
 
 
-_TEXT_PREVIEW_EXTS = (".json", ".jsonl", ".txt", ".csv", ".tsv", ".xml", ".yml", ".yaml", ".md", ".log")
+@register.simple_tag(takes_context=True)
+def snapshot_list(context, page):
+    """Render only the selected mode. Streamed pages supply just the new rows."""
+    cl = context["cl"]
+    mode = cl.snapshot_views[cl.snapshot_view]
+    source = mode["template"].read_text()
+    compiled = _compiled_plugin_template(template.Engine.get_default(), source)
+    with context.push(page=page, streaming=page is not cl):
+        return mark_safe(compiled.render(context))
+
+
+@register.simple_tag(takes_context=True)
+def snapshot_files(context, page, *, filetype=None, order_by="path", per_snapshot=None):
+    """Batch metadata once, retaining native search order and deterministic ties."""
+    from archivebox.core.list_results_util import snapshot_output_files
+    from archivebox.plugins.cards import file_references
+
+    key = order_by.removeprefix("-")
+    if key not in ("path", "size"):
+        raise ValueError("Order snapshot files by path or size")
+    selected = []
+    for snapshot, files in snapshot_output_files(page.result_list, filetype=filetype):
+        candidates = sorted(file_references(snapshot, files, context), key=lambda item: item["path"])
+        candidates.sort(key=lambda item: item[key], reverse=order_by.startswith("-"))
+        selected.extend({**item, "snapshot": snapshot} for item in candidates[:per_snapshot])
+    return selected
+
+
+_TEXT_PREVIEW_EXTS = CODE_PREVIEW_EXTS + (".txt", ".csv", ".tsv", ".md")
 _IMAGE_PREVIEW_EXTS = (".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".ico", ".avif")
 _STATIC_URL_SAFE = "/@-._~!$&'()*+,;="
 
@@ -273,6 +340,12 @@ def _coerce_output_file_size(value: Any) -> int | None:
         return None
 
 
+def _media_suffix(path: Path) -> str:
+    # Only a partially downloaded MP4 has a known media type here. Leave
+    # arbitrary .part files and individual fragment downloads alone.
+    return ".mp4" if path.name.lower().endswith(".mp4.part") else path.suffix.lower()
+
+
 def _count_media_files(result) -> int:
     try:
         output_files = _normalize_output_files(result.output_files or {})
@@ -280,7 +353,7 @@ def _count_media_files(result) -> int:
         output_files = {}
 
     if output_files:
-        return sum(1 for path in output_files if Path(path).suffix.lower() in _MEDIA_FILE_EXTS)
+        return sum(1 for path in output_files if _media_suffix(Path(path)) in _MEDIA_FILE_EXTS)
 
     try:
         plugin_dir = Path(result.snapshot_dir) / result.plugin
@@ -299,7 +372,7 @@ def _count_media_files(result) -> int:
         scanned += 1
         if not file_path.is_file():
             continue
-        if file_path.suffix.lower() in _MEDIA_FILE_EXTS:
+        if _media_suffix(file_path) in _MEDIA_FILE_EXTS:
             count += 1
     return count
 
@@ -316,7 +389,7 @@ def _list_media_files(result, *, include_filesystem_fallback=True) -> list[dict]
     if output_files:
         for path, metadata in output_files.items():
             rel_path = Path(path)
-            if rel_path.suffix.lower() in _MEDIA_FILE_EXTS:
+            if _media_suffix(rel_path) in _MEDIA_FILE_EXTS:
                 candidates.append((rel_path, _coerce_output_file_size(metadata.get("size"))))
 
     if not candidates and plugin_dir is not None and plugin_dir.exists():
@@ -328,7 +401,7 @@ def _list_media_files(result, *, include_filesystem_fallback=True) -> list[dict]
             scanned += 1
             if not file_path.is_file():
                 continue
-            if file_path.suffix.lower() in _MEDIA_FILE_EXTS:
+            if _media_suffix(file_path) in _MEDIA_FILE_EXTS:
                 try:
                     rel_path = file_path.relative_to(plugin_dir)
                 except ValueError:
@@ -347,7 +420,7 @@ def _list_media_files(result, *, include_filesystem_fallback=True) -> list[dict]
             href = str(rel_path) if metadata.get("root_relative") else str(Path(result.plugin) / rel_path)
         if not href:
             continue
-        suffix = rel_path.suffix.lower()
+        suffix = _media_suffix(rel_path)
         media_type = "video" if suffix in _VIDEO_FILE_EXTS else "audio"
         media_files.append(
             {
@@ -463,12 +536,13 @@ def _build_snapshot_preview_url(
     return f"{url}{separator}preview=1"
 
 
-def _render_text_preview(plugin: str, icon_html: str, snippet: str) -> str:
+def _render_text_preview(plugin: str, icon_html: str, snippet: str, *, plain: bool = False) -> str:
     plugin_attr = escape(plugin or "")
     plugin_label = escape(plugin or "")
     escaped = escape(snippet)
+    plain_class = " plain" if plain else ""
     return (
-        f'<div class="thumbnail-text" data-plugin="{plugin_attr}">'
+        f'<div class="thumbnail-text{plain_class}" data-plugin="{plugin_attr}">'
         f'<div class="thumbnail-text-header">'
         f'<span class="thumbnail-compact-icon">{icon_html}</span>'
         f'<span class="thumbnail-text-title">{plugin_label}</span>'
@@ -509,7 +583,7 @@ def _render_text_file_preview(snapshot_dir: str | Path | None, raw_output_path: 
             return None
         lines = text.splitlines()[:6]
         snippet = "\n".join(lines)
-        return _render_text_preview(plugin, icon_html, snippet)
+        return _render_text_preview(plugin, icon_html, snippet, plain=relative.suffix.lower() == ".txt")
     except (OSError, UnicodeDecodeError, ValueError):
         return None
 
@@ -562,20 +636,20 @@ def compact_count(value: int | str | None) -> str:
 
 @register.inclusion_tag("admin/snapshots_grid.html", takes_context=True, name="snapshots_grid")
 def result_list(context, cl):
-    """
-    Monkey patched result
-    """
-    num_sorted_fields = 0
+    """Render the first grid cards from the same hydrated page as the rest."""
+    from django.template.loader import render_to_string
+
+    from archivebox.core.settings_stream import FIRST_SNAPSHOT_ROWS
+
     request = context.get("request")
     config = request.__dict__.get("archivebox_config") if request is not None else context.get("CONFIG")
     results = cl.result_list
     if config is not None:
         for obj in results:
             obj._runtime_config = config
-    return {
-        "cl": cl,
-        "num_sorted_fields": num_sorted_fields,
-        "results": [
+
+    def cards(rows):
+        return [
             {
                 "snapshot": obj,
                 "date": cl.model_admin.created_at_display(obj),
@@ -583,14 +657,20 @@ def result_list(context, cl):
                 "status": cl.model_admin.status_with_progress(obj) if obj.status != "sealed" else "",
                 "favicon": cl.model_admin._get_favicon_data(obj),
             }
-            for obj in results
-        ],
-        "request": request,
-        "CONFIG": config,
-    }
+            for obj in rows
+        ]
+
+    values = {"cl": cl, "num_sorted_fields": 0, "request": request, "CONFIG": config}
+    if defer := context.get("defer_snapshot_rows"):
+        # Cards have fixed geometry. Unlike the table, no trailing tag or
+        # status can change the size of the first row after it paints.
+        def remaining_cards():
+            return render_to_string("admin/snapshots_grid.html#snapshot_cards", {**values, "results": cards(results[FIRST_SNAPSHOT_ROWS:])})
+
+        return {**values, "results": cards(results[:FIRST_SNAPSHOT_ROWS]), "snapshot_row_boundary": defer(remaining_cards)}
+    return {**values, "results": cards(results)}
 
 
-_LOW_DISK_THRESHOLD_GB = 1.0
 _HIGH_MEMORY_THRESHOLD_PCT = 95.0
 _HIGH_LOAD_MULTIPLE = 3  # 15-min loadavg > 3 * cpu_count
 _HEALTH_CHECK_INTERVAL_SECONDS = 30
@@ -637,7 +717,7 @@ def system_warnings_banner(context):
     3. ``mode="unsafe"``      — ``SERVER_SECURITY_MODE`` explicitly enables
        a lower-security replay mode.
     4. ``mode="low_disk"``    — ``DATA_DIR`` has <1 GiB free; new archive
-       jobs will start failing on ENOSPC.
+       jobs wait for free space.
     5. ``mode="high_memory"`` — virtual memory utilization at/above 95%; the
        host is one OOM-kill from a crash.
     6. ``mode="high_load"``   — 15-minute load average exceeds 3 × CPU count
@@ -670,9 +750,11 @@ def system_warnings_banner(context):
     if config.IS_LOWER_SECURITY_MODE:
         return {"mode": "unsafe"}
 
+    from archivebox.machine.detect import LOW_DISK_THRESHOLD_GB
+
     stats = _machine_health_stats()
     free_gb = stats.get("disk_data_free_gb")
-    if isinstance(free_gb, (int, float)) and free_gb < _LOW_DISK_THRESHOLD_GB:
+    if isinstance(free_gb, (int, float)) and free_gb < LOW_DISK_THRESHOLD_GB:
         return {"mode": "low_disk", "free_gb": f"{free_gb:.2f}"}
 
     mem_pct = stats.get("mem_virt_used_pct")
@@ -744,6 +826,10 @@ def snapshot_detail_url(context, snapshot) -> str:
 
 @register.simple_tag(takes_context=True)
 def snapshot_url(context, snapshot, path: str = "") -> str:
+    # Directory cards also need a real index when opened offline. Generate
+    # only explicitly linked folders, never recursively scan every capture.
+    if path and path.endswith("/") and (render_directory := context.get("STATIC_DIRECTORY_INDEX")):
+        render_directory(path)
     return _snapshot_url_for_context(context, snapshot, path)
 
 
@@ -829,7 +915,7 @@ def snapshot_result_file_url(context, snapshot, result, path: str, preview: bool
 
 
 @register.simple_tag(takes_context=True)
-def snapshot_thumbnail(context, snapshot, admin=False, width="100px", height="100px"):
+def snapshot_thumbnail(context, snapshot, admin=False, width="100px", height="100px", defer_preview=False):
     from django.template.loader import render_to_string
     from django.urls import reverse
 
@@ -889,6 +975,7 @@ def snapshot_thumbnail(context, snapshot, admin=False, width="100px", height="10
                 "card_modified_at": snapshot.modified_at,
                 "card_is_thumbnail": True,
                 "thumbnail_admin": admin,
+                "defer_preview": defer_preview,
                 "thumbnail_src": images[0] if images else "",
                 "thumbnail_fallbacks": "\n".join(images[1:]),
                 "host": host,
@@ -902,7 +989,22 @@ def snapshot_thumbnail(context, snapshot, admin=False, width="100px", height="10
 
 
 @register.simple_tag(takes_context=True)
-def snapshot_index_row(context, link) -> str:
+def snapshot_index_rows(context, links) -> str:
+    from archivebox.core.settings_stream import FIRST_SNAPSHOT_ROWS
+
+    def render(rows):
+        return "".join(snapshot_index_row(context, link, defer_preview=True) for link in rows)
+
+    if defer := context.get("defer_snapshot_rows"):
+        # Django pops the request context after rendering the page. Keep it
+        # available so later rows build the same detail and replay URLs.
+        context = context.new(context.flatten())
+        return mark_safe(render(links[:FIRST_SNAPSHOT_ROWS]) + defer(lambda: render(links[FIRST_SNAPSHOT_ROWS:])))
+    return mark_safe(render(links))
+
+
+@register.simple_tag(takes_context=True)
+def snapshot_index_row(context, link, defer_preview=False) -> str:
     detail_url = snapshot_detail_url(context, link)
 
     status = getattr(link, "status", None) or "unknown"
@@ -945,32 +1047,31 @@ def snapshot_index_row(context, link) -> str:
     output_plural = "" if num_outputs == 1 else "s"
     files_url = snapshot_files_url(context, link)
 
-    preview_html = snapshot_thumbnail(context, link)
+    defer_preview = defer_preview and not context.get("STATIC_EXPORT")
+    preview_html = snapshot_thumbnail(context, link, defer_preview=defer_preview)
 
     if "_public_list_icon_paths" in link.__dict__:
-        list_icon_paths = list(getattr(link, "_public_list_icon_paths", []) or [])
-        if list_icon_paths:
-            favicon_urls = [_snapshot_url_for_context(context, link, path) for path in list_icon_paths]
-            favicon_html = (
-                f'<img src="{escape(favicon_urls[0])}" '
-                f'data-fallbacks="{escape(",".join(favicon_urls[1:]))}" '
-                'onerror="nextPublicSnapshotPreview(this)" '
-                'class="link-favicon" alt="" decoding="async" loading="lazy">'
-            )
-        else:
-            favicon_html = '<span class="link-favicon link-favicon-empty" aria-hidden="true"></span>'
+        favicon_urls = [_snapshot_url_for_context(context, link, path) for path in (link._public_list_icon_paths or ())]
     else:
         favicon_url = snapshot_role_output_url(context, link, "list_icon")
+        favicon_urls = [favicon_url] if favicon_url else []
+    if favicon_urls:
         favicon_html = (
-            (
-                f'<img src="{escape(favicon_url)}" '
-                'data-fallbacks="" '
-                'onerror="nextPublicSnapshotPreview(this)" '
-                'class="link-favicon" alt="" decoding="async" loading="lazy">'
-            )
-            if favicon_url
-            else '<span class="link-favicon link-favicon-empty" aria-hidden="true"></span>'
+            f'<img src="{escape(favicon_urls[0])}" '
+            f'data-fallbacks="{escape(",".join(favicon_urls[1:]))}" '
+            'onerror="nextPublicSnapshotPreview(this)" '
+            'class="link-favicon" alt="" decoding="async" loading="lazy">'
         )
+        if defer_preview:
+            # Stream fragments are parsed by JavaScript, not navigated to as
+            # documents. Their noscript children would become live media.
+            no_script = "" if context.get("search_fragment") else f"<noscript>{favicon_html}</noscript>"
+            favicon_html = (
+                '<span class="snapshot-favicon-slot" aria-hidden="true">'
+                f"<template data-public-snapshot-media>{favicon_html}</template>{no_script}</span>"
+            )
+    else:
+        favicon_html = '<span class="link-favicon link-favicon-empty" aria-hidden="true"></span>'
 
     html = f"""
 <tr class="snapshot-row status-{escape(status)}" data-snapshot-id="{escape(str(getattr(link, "pk", timestamp)))}">
@@ -1129,6 +1230,29 @@ def snapshot_results(snapshot, plugins: str):
     # The reverse manager needs snapshot_id to attach its known parent without
     # fetching that deferred field separately for every result.
     return snapshot.archiveresult_set.filter(plugin__in=names).only("snapshot_id", "plugin", "output_files")
+
+
+@register.simple_tag
+def manifest_sources(captures, plugins: str, include_mime: bool = True) -> str:
+    """Serialize the saved files used by a card's JavaScript source list."""
+    from django.utils.html import escapejs
+
+    # Django resolves several template variables and filters per file. Walk
+    # the selected manifests once and keep the same escaping and record order.
+    names = set(plugins.split(","))
+    sources = []
+    for capture in captures:
+        if capture.plugin not in names or not isinstance(capture.output_files, dict):
+            continue
+        plugin = escapejs(capture.plugin)
+        for path, info in capture.output_files.items():
+            if not isinstance(info, dict):
+                info = {}
+            root = "true" if info.get("root_relative") else "false"
+            mime = f"mime:'{escapejs(info.get('mimetype', ''))}'," if include_mime else ""
+            size = _coerce_output_file_size(info.get("size")) or 0
+            sources.append(f"{{path:'{escapejs(path)}',plugin:'{plugin}',root:{root},{mime}size:{size}}},")
+    return mark_safe("".join(sources))
 
 
 @register.simple_tag
@@ -1302,12 +1426,20 @@ def write_static_plugin_previews(context, *, player_files: dict[str, str] | None
         name = f"_archivebox/{hashlib.sha256(path.encode()).hexdigest()[:16]}-{kind}.html"
         with (directory / name).open("x") as viewer:
             viewer.write(document)
+        # Local HTML files have opaque origins. Keep the rendered README
+        # available as srcdoc so its viewer can measure it offline too.
+        if kind == "file" and Path(path).stem.lower() == "readme":
+            context.setdefault("STATIC_README_PREVIEWS", {})[path] = document
         if kind == "full" and path in previews:
             # A plugin viewer can contain the existing portable file viewer for
             # its primary output. Keep that URL available to its cards, too.
             context.setdefault("STATIC_FILE_PREVIEW_PATHS", {})[path] = previews[path]
-        previews[path] = name
+        if kind == "source":
+            directory_previews[path] = name
+        else:
+            previews[path] = name
 
+    directory_previews = {}
     preview_directories = set()
     full_paths = set()
     files = {}
@@ -1343,8 +1475,7 @@ def write_static_plugin_previews(context, *, player_files: dict[str, str] | None
                     target.write_bytes(data)
             replay_base = quote(os.path.relpath(asset_root / "replay", generated), safe=_STATIC_URL_SAFE) + "/"
             document = render_plugin_file_preview(provider, source.name, output_url, replay_base=replay_base)
-        elif path in player_files:
-            replay_provider = player_files[path]
+        elif replay_provider := player_files.get(path):
             response = render_plugin_full_response(
                 source.name,
                 output_url,
@@ -1358,7 +1489,7 @@ def write_static_plugin_previews(context, *, player_files: dict[str, str] | None
                 full_paths.add(path)
         elif source.suffix.lower() == ".zip":
             document = render_to_string(
-                "static/zip_index.html",
+                "static/directory_index.html",
                 {"title": source.name, "output_path": output_url, "archive_size": source.stat().st_size},
             )
         elif source.suffix.lower() in {".md", ".markdown"}:
@@ -1385,15 +1516,44 @@ def write_static_plugin_previews(context, *, player_files: dict[str, str] | None
     context["loose_items"] = list(loose_items.values())
 
     # Materialize the same native browser, preserving any original index page.
-    for folder in sorted(preview_directories):
+    def render_directory(relative):
+        folder = directory / relative
+        if not folder.resolve().is_relative_to(directory.resolve()) or not folder.is_dir():
+            return
         index = folder / "index.html"
         if not index.exists():
-            response = _render_directory_index(None, folder.relative_to(directory).as_posix(), folder, directory, static_previews=previews)
+            # file:// cannot fetch sibling source bytes. Give folder links a
+            # portable viewer while keeping the rendered README/card targets.
+            for source in folder.iterdir():
+                if (
+                    source.suffix.lower() not in {".md", ".markdown", ".html", ".htm"}
+                    or not source.is_file()
+                    or source.stat().st_size > 10 * 1024 * 1024
+                ):
+                    continue
+                path = source.relative_to(directory).as_posix()
+                output_url = "../" + quote(path, safe=_STATIC_URL_SAFE)
+                save(
+                    path,
+                    _render_text_preview_document(source.read_text(errors="replace"), source.name, download_url=output_url),
+                    "source",
+                )
+            response = _render_directory_index(
+                None,
+                folder.relative_to(directory).as_posix(),
+                folder,
+                directory,
+                static_previews=previews | directory_previews,
+            )
             from django.templatetags.static import static
 
             stylesheet = Path(context["STATIC_EXPORT_ROOT"]) / "_archivebox/ui/typography.css"
             font_url = quote(os.path.relpath(stylesheet, folder), safe=_STATIC_URL_SAFE)
             index.write_text(response.content.decode().replace(static("typography.css"), font_url))
+
+    for folder in sorted(preview_directories):
+        render_directory(folder.relative_to(directory))
+    context["STATIC_DIRECTORY_INDEX"] = render_directory
 
     for output in context["archiveresults"]:
         path = str(output.get("path") or "")
@@ -1471,7 +1631,9 @@ def render_plugin_card_document(context, result) -> str:
             and str(raw_output_path).strip() not in (".", "/", "./")
             and (has_card_template or not force_text_preview)
         ):
-            tpl = template.Template(template_str)
+            # Many viewers request the same plugin at once. Cache only the
+            # parsed template, keeping the authorized result and URLs local.
+            tpl = _compiled_plugin_template(template.Engine.get_default(), template_str)
             ctx = template.Context(
                 {
                     **context.flatten(),
@@ -1689,7 +1851,8 @@ def plugin_config_field(context, plugin, field):
 def snapshot_result_list(context, cl):
     from copy import copy
 
-    from django.contrib.admin.templatetags.admin_list import result_list, results
+    from django.contrib.admin.templatetags.admin_list import ResultList, result_list, results
+    from django.contrib.admin.utils import display_for_value
     from django.template.loader import get_template
 
     from archivebox.core.settings_stream import FIRST_SNAPSHOT_ROWS
@@ -1701,33 +1864,65 @@ def snapshot_result_list(context, cl):
         if cl.snapshot_page_key and sum(len(cell) for row in rows for cell in row) <= 1024 * 1024:
             save_snapshot_list(cl.snapshot_page_key, (cl.snapshot_page_ids, rows, cl.preserved_filters))
 
-    cached = None
-    if cl.snapshot_cached_rows is not None:
-        # Django still owns the sort links and headers on every request.
-        empty = copy(cl)
-        empty.result_list = []
+    # The stock table consists entirely of HTML-producing admin methods.
+    # Django's generic lookup_field otherwise probes model metadata and raises
+    # FieldDoesNotExist for every cell. Bind the methods once for both chunks.
+    admin = cl.model_admin
+    names = tuple(cl.list_display)
+    if cl.formset or cl.is_popup or names not in (tuple(admin.list_display), ("action_checkbox", *admin.list_display)):
+        return result_list(cl)
+    columns = []
+    for name in names:
+        method = getattr(admin, name)
+        empty_value = getattr(method, "empty_value_display", admin.get_empty_value_display())
+        css = "action-checkbox" if name == "action_checkbox" else f"field-{name}"
+        columns.append((method, empty_value, css, name in cl.list_display_links))
+
+    def render_rows(objects):
+        rows = []
+        for obj in objects:
+            row = ResultList(None)
+            for method, empty_value, css, link in columns:
+                value = display_for_value(method(obj), empty_value)
+                if link:
+                    # These links always target the change form. Django has
+                    # already encoded the return filters for that destination.
+                    url = cl.url_for_result(obj)
+                    if cl.preserved_filters:
+                        url += "?" + cl.preserved_filters
+                    row.append(format_html('<th class="{}"><a href="{}">{}</a></th>', css, url, value))
+                else:
+                    row.append(format_html('<td class="{}">{}</td>', css, value))
+            rows.append(row)
+        return rows
+
+    # Keep Django's sort links and headers on every request.
+    empty = copy(cl)
+    empty.result_list = []
+    data = {**result_list(empty), "cl": cl}
+    cached_rows = cl.snapshot_cached_rows
+    if cached_rows is not None:
         # The date cell carries the return URL, including sidebar mode and
         # sorting. Regenerate that one column when reusing a page across modes.
         if cl.snapshot_cached_filters != cl.preserved_filters:
             links = copy(cl)
             links.list_display = cl.list_display_links
             column = cl.list_display.index("created_at_display")
-            for row, link in zip(cl.snapshot_cached_rows, results(links), strict=True):
+            for row, link in zip(cached_rows, results(links), strict=True):
                 row[column] = link[0]
-        cached = {**result_list(empty), "cl": cl, "results": cl.snapshot_cached_rows}
 
     def buffered():
-        if cached:
-            return cached
-        data = result_list(cl)
-        remember(data["results"])
-        return data
+        rows = cached_rows
+        if rows is None:
+            rows = render_rows(cl.result_list)
+            remember(rows)
+        return {**data, "results": rows}
 
     if not context.get("defer_snapshot_rows"):
         return buffered()
 
     # Keep the complete ChangeList for bulk actions, pagination and exports.
-    # Only the two native Django result renderers see a slice of its page.
+    # The template indexes into each slice to attach the correct snapshot ID.
     first, rest = copy(cl), copy(cl)
     first.result_list, rest.result_list = cl.result_list[:FIRST_SNAPSHOT_ROWS], cl.result_list[FIRST_SNAPSHOT_ROWS:]
     head_statuses = {obj.status for obj in first.result_list}
@@ -1755,17 +1950,18 @@ def snapshot_result_list(context, cl):
 
     # A hit still streams the first visible rows before the rest of the table.
     # Never extend the freshness window simply because a page was revisited.
-    head: dict[str, Any] = {**cached, "results": cached["results"][:FIRST_SNAPSHOT_ROWS]} if cached else result_list(first)
+    head = cached_rows[:FIRST_SNAPSHOT_ROWS] if cached_rows is not None else render_rows(first.result_list)
 
     def remaining_rows():
-        tail_rows = cached["results"][FIRST_SNAPSHOT_ROWS:] if cached else list(results(rest))
+        tail_rows = cached_rows[FIRST_SNAPSHOT_ROWS:] if cached_rows is not None else render_rows(rest.result_list)
         rendered = row_template.render({"cl": rest, "results": tail_rows})
-        if not cached:
-            remember(head["results"] + tail_rows)
+        if cached_rows is None:
+            remember(head + tail_rows)
         return rendered
 
     return {
-        **head,
+        **data,
+        "results": head,
         "snapshot_tag_probes": probes,
         "snapshot_tag_column": cl.list_display.index("tags_inline"),
         "snapshot_row_boundary": context["defer_snapshot_rows"](remaining_rows),

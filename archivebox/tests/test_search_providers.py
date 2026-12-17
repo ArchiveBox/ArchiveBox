@@ -175,6 +175,25 @@ def test_meta_search_matches_json_values_and_shared_crawls(crawl):
         assert not matches("Study")
 
 
+def test_metadata_skips_impossible_scalar_casts_without_losing_numeric_matches(crawl):
+    from django.db import connection
+
+    snap = Snapshot.objects.create(
+        id=UUID("abcdef00-1234-1234-1234-123456789abc"),
+        crawl=crawl,
+        url="https://github.com/sqlite/sqlite",
+        output_size=58794361,
+    )
+    scope = Snapshot.objects.filter(crawl=crawl)
+    for term in ("github", "abcdef00", "58794361", snap.created_at.strftime("%Y-%m-%d")):
+        assert list(SnapshotSearch(scope, "meta:" + term).queryset()) == [snap]
+    if connection.vendor == "sqlite":
+        sql = str(SnapshotSearch(scope, "meta:github").queryset().values("pk").order_by().query)
+        assert 'CAST("core_snapshot"."output_size" AS text)' not in sql
+        assert 'CAST("core_snapshot"."created_at" AS text)' not in sql
+        assert 'CAST("core_snapshot"."id" AS text)' not in sql
+
+
 def test_absent_json_substrings_do_not_visit_unrelated_entries(crawl):
     from django.db import connection
     from archivebox.search.language import ConfigContains, recorded_path_contains
@@ -351,6 +370,9 @@ def test_search_matches_recorded_output_path_without_opening_remote_storage(craw
 
 
 def test_sqlite_native_rank_explicit_sort_and_quoted_colons(crawl):
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
     weak = Snapshot.objects.create(id=UUID(int=1), crawl=crawl, url="https://papers.example/a", title="A")
     strong = Snapshot.objects.create(id=UUID(int=2), crawl=crawl, url="https://papers.example/b", title="B")
     unindexed = Snapshot.objects.create(id=UUID(int=3), crawl=crawl, url="https://papers.example/c", title="C")
@@ -363,7 +385,12 @@ def test_sqlite_native_rank_explicit_sort_and_quoted_colons(crawl):
     config = get_config(overrides={"SEARCH_BACKEND_ENGINE": "sqlite"})
     scope = Snapshot.objects.filter(pk__in=[weak.pk, strong.pk, unindexed.pk])
     positive = SnapshotSearch(scope, "domain:papers.example galaxy", config=config)
-    assert list(positive.stream()) == [strong.pk, weak.pk]
+    with CaptureQueriesContext(connection) as queries:
+        assert list(positive.stream()) == [strong.pk, weak.pk]
+    # The final file pass already knows the index hits. Repeating them
+    # alongside the scope would grow every candidate query with the hit set.
+    candidates = [q["sql"] for q in queries if '"core_snapshot"."timestamp"' in q["sql"] and 'ORDER BY "core_snapshot"."id"' in q["sql"]]
+    assert candidates and all(sql.replace("-", "").count(strong.pk.hex) == 1 for sql in candidates), candidates
     assert list(SnapshotSearch(scope, "galaxy", config=config).stream()) == [strong.pk, weak.pk]
     assert list(SnapshotSearch(scope.order_by("title"), "domain:papers.example galaxy", config=config).stream()) == [weak.pk, strong.pk]
     assert list(SnapshotSearch(scope, '"ABC:DEF"', config=config).stream()) == [strong.pk]

@@ -22,6 +22,11 @@ def test_zip64_browser_seeks_saved_output_from_any_plugin(snapshot, live_server,
     snapshot.save(update_fields=["permissions"])
     output = snapshot.output_dir / "staticfile" / "nested" / "contents.zip"
     output.parent.mkdir(parents=True)
+    # A short directory can fit in the last range even when the archive does not.
+    short = output.with_name("short.zip")
+    with zipfile.ZipFile(short, "w") as archive:
+        archive.writestr("readme.txt", "Saved file listing")
+        archive.writestr("data.txt", b"x" * 100_000)
     with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_DEFLATED) as archive:
         archive.writestr("folder/readme.txt", "Seekable ZIP64 preview content")
         archive.writestr("folder/page.html", '<script>document.title="unsafe"</script>')
@@ -44,20 +49,119 @@ def test_zip64_browser_seeks_saved_output_from_any_plugin(snapshot, live_server,
                 else None
             ),
         )
-        page.goto(f"http://{host}:{port}/staticfile/nested/?files=1")
+        listing = f"http://{host}:{port}/staticfile/nested/?files=1"
+        page.goto(listing)
+        page.locator(".directory-link").filter(has_text="short.zip").click()
+        expect(page.locator("#entries")).to_contain_text("readme.txt")
+        size = short.stat().st_size
+        assert reads == [(206, f"bytes={size - 65557}-{size - 1}", "65557")]
+        page.get_by_role("button", name="readme.txt", exact=True).click()
+        expect(page.locator("#content")).to_have_text("Saved file listing")
+        reads.clear()
+        page.goto(listing)
         page.locator(".directory-link").filter(has_text="contents.zip").click()
         expect(page.locator("#entries")).to_contain_text("folder")
         expect(page.locator("#entries")).not_to_contain_text("unsafe.txt")
         page.get_by_role("button", name="folder", exact=False).click()
-        page.get_by_role("button", name="readme.txt", exact=False).click()
+        page.get_by_role("button", name="readme.txt", exact=True).click()
         expect(page.locator("#content")).to_have_text("Seekable ZIP64 preview content")
-        page.get_by_role("button", name="page.html", exact=False).click()
+        page.get_by_role("button", name="page.html", exact=True).click()
         expect(page.locator("#content pre")).to_contain_text("<script>")
+        expect(page.locator("#content pre script")).to_have_count(0)
         assert page.title() == "contents.zip"
         assert reads and all(status == 206 and byte_range for status, byte_range, _ in reads)
         assert max(int(length) for _, _, length in reads) <= 256 * 1024
         assert sum(int(length) for _, _, length in reads) < output.stat().st_size
         expect(page.locator("#error")).to_be_empty()
+        browser.close()
+
+
+@pytest.mark.django_db(transaction=True)
+def test_folder_and_zip_share_source_previews(snapshot, live_server, browser_runtime):
+    from pathlib import Path
+
+    from archivebox.core.routes_util import get_snapshot_host
+    from archivebox.machine.models import Machine
+
+    port = urlsplit(live_server.url).port
+    machine = Machine.current()
+    machine.config = {**machine.config, "BASE_URL": f"http://archivebox.localhost:{port}"}
+    machine.save(update_fields=["config"])
+    snapshot.permissions = "public"
+    snapshot.save(update_fields=["permissions"])
+    root = snapshot.output_dir / "staticfile"
+    root.mkdir(parents=True)
+    files = {
+        "page.html": '<a href=https://archivebox.io/#features>ArchiveBox</a><span class="label">Saved</span>',
+        "config.json": '{"title": "</pre><script>bad()</script>", "count": 42}',
+        "events.jsonl": '{"ok": true}\n{"ok": false}\n',
+        "a.sh": '#!/bin/sh\necho "$HOME"\n',
+        "server.log": "INFO ready\nERROR missing file",
+        "kvm.conf": 'path="/dev/kvm" # device',
+        "hello.py": 'def hello():\n    return "hello"\n',
+        "app.js": 'const x = "https://archivebox.io/"; // URL',
+        "stable-commits": 'KERNEL_HOST_BRANCH="master"\n',
+    }
+    picture = Path(__file__).parents[2] / "publicsite/assets/social-card.png"
+    (root / picture.name).write_bytes(picture.read_bytes())
+    with zipfile.ZipFile(root / "source.zip", "w", zipfile.ZIP_DEFLATED) as archive:
+        archive.write(picture, picture.name)
+        for name, text in files.items():
+            (root / name).write_text(text)
+            archive.write(root / name, name)
+    host = get_snapshot_host(str(snapshot.id)).split(":")[0]
+    base = f"http://{host}:{port}/staticfile/"
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(
+            executable_path=str(browser_runtime["chrome_binary"]),
+            args=[*browser_runtime["chrome_args"], f"--host-resolver-rules=MAP {host} 127.0.0.1"],
+        )
+        page = browser.new_page()
+        for path in ("?files=1", "source.zip?preview=1"):
+            page.goto(base + path)
+            expect(page.locator("#entries")).to_contain_text("config.json")
+            page.get_by_role("button", name="Icon grid").click()
+            tile = page.locator("#gallery .tile").filter(has_text=picture.name)
+            tile.locator("img").scroll_into_view_if_needed()
+            page.wait_for_function("document.querySelector('#gallery img')?.naturalWidth > 0")
+            with page.expect_download() as saved:
+                tile.locator(".entry-download").click()
+            assert saved.value.path().read_bytes() == picture.read_bytes()
+            tile.locator("img").locator("..").click()
+            expect(page.locator("#filename")).to_have_text(picture.name)
+            page.get_by_role("button", name="List view").click()
+            page.get_by_role("button", name="Size", exact=True).click()
+            page.get_by_role("searchbox", name="Filter files").fill("KVM")
+            expect(page.locator("#entries .entry-name:visible")).to_have_text(["kvm.conf"])
+            page.get_by_role("searchbox", name="Filter files").clear()
+            for name, text in files.items():
+                page.locator(".entry-name").and_(page.get_by_text(name, exact=True)).click()
+                # The directory embeds the server viewer. ZIP members have
+                # no HTTP URL and use the same highlighter on decoded text.
+                pre = (
+                    page.frame_locator("#content iframe").locator("pre.archivebox-text-preview")
+                    if path == "?files=1"
+                    else page.locator("#content pre")
+                )
+                expect(pre).to_have_text(text)
+                assert pre.text_content() == text
+                if name == "page.html":
+                    assert pre.locator(".syntax-keyword").all_text_contents() == ["<a", "</a", "<span", "</span"]
+                assert pre.locator("span").count() > 0
+                assert not pre.locator("script").count()
+            with page.expect_download() as saved:
+                page.get_by_role("button", name="Download", exact=True).click()
+            assert saved.value.path().read_bytes() == files["stable-commits"].encode()
+            page.get_by_role("button", name="Close preview").click()
+            expect(page.locator("#preview")).to_be_hidden()
+        for name, text in files.items():
+            if "." in name:
+                page.goto(base + name + "?preview=1&raw=1")
+                pre = page.locator("pre.archivebox-text-preview")
+                expect(pre).to_have_text(text)
+                assert pre.text_content() == text
+                assert pre.locator("span").count() > 0
+                assert not pre.locator("script").count()
         browser.close()
 
 
@@ -147,4 +251,237 @@ def test_directory_filter_and_row_downloads(snapshot, live_server, browser_runti
         expect(names).to_have_text(["child.txt", "file2.txt", "file10.txt"])
         page.get_by_role("button", name="Name", exact=True).click()
         expect(names).to_have_text(["file10.txt", "file2.txt", "child.txt"])
+        browser.close()
+
+
+@pytest.mark.django_db(transaction=True)
+def test_git_repository_fits_listing_and_readme(snapshot, live_server, browser_runtime, tmp_path):
+    import re
+    from pathlib import Path
+
+    from abx_dl.output_files import OutputManifest
+    from django.core.management import call_command
+    from archivebox.core.models import ArchiveResult
+    from archivebox.core.routes_util import get_snapshot_host
+    from archivebox.machine.models import Machine
+
+    port = urlsplit(live_server.url).port
+    machine = Machine.current()
+    machine.config = {**machine.config, "BASE_URL": f"http://archivebox.localhost:{port}"}
+    machine.save(update_fields=["config"])
+    snapshot.permissions = "public"
+    snapshot.save(update_fields=["permissions"])
+    repo = snapshot.output_dir / "git"
+    repo.mkdir(parents=True)
+    readme = repo / "README.md"
+    readme.write_bytes(b"![Social card](./docs/card.png)\n\n" + (Path(__file__).parents[2] / "README.md").read_bytes())
+    script = Path(__file__).parents[2] / "bin/build.sh"
+    (repo / "common.sh").write_bytes(script.read_bytes())
+    with zipfile.ZipFile(repo / "repository.zip", "w") as archive:
+        archive.write(readme, "README.md")
+        archive.write(Path(__file__).parents[2] / "publicsite/assets/social-card.png", "docs/card.png")
+        archive.write(script, "common.sh")
+        archive.write(script, "docs/" + "long-name-" * 10 + "file")
+        archive.write(script, ".gitignore")
+        archive.writestr("LICENSE", "Copyright © 2026".encode("utf-16"))
+        archive.writestr("binary.txt", bytes(range(256)))
+        for path in (Path(__file__).parent / "fixtures/crontab-resources").glob("*"):
+            if path.is_file():
+                archive.write(path, "docs/" + path.name)
+    ArchiveResult.objects.create(
+        snapshot=snapshot,
+        plugin="git",
+        status="succeeded",
+        output_str="git/repository.zip",
+        output_files=OutputManifest.scan(repo).as_mapping(),
+    )
+    destination = tmp_path / "site"
+    call_command("site_export", query=f"id={snapshot.pk}", format="html", destination=str(destination))
+    host = get_snapshot_host(str(snapshot.id)).split(":")[0]
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(
+            executable_path=str(browser_runtime["chrome_binary"]),
+            args=[*browser_runtime["chrome_args"], f"--host-resolver-rules=MAP {host} 127.0.0.1"],
+        )
+        page = browser.new_page(viewport={"width": 1280, "height": 1100})
+        page.goto(f"http://{host}:{port}/git/repository.zip?preview=1")
+        listing = page.locator("#repository-archive iframe").content_frame
+        expect(listing.locator("#entries")).to_contain_text("README.md")
+        reader = page.locator("#readme iframe").content_frame
+        expect(reader.locator("body")).to_contain_text("ArchiveBox")
+        card = reader.get_by_role("img", name="Social card", exact=True)
+        expect(card).to_have_attribute("src", re.compile("^data:image/png"))
+        assert card.evaluate("async img => { await img.decode(); return img.naturalWidth; }") > 0
+        expect(page.locator("#repository-archive")).to_have_css("border-top-width", "1px")
+        listing.get_by_role("button", name="Icon grid").click()
+        tiles = listing.locator("#gallery .tile")
+        expect(tiles).to_have_count(6)
+        code = tiles.filter(has_text="common.sh")
+        expect(code.locator(".text-preview")).to_contain_text(script.read_text()[:60])
+        code.get_by_role("button", name="common.sh", exact=True).click()
+        expect(listing.get_by_role("button", name="Split view")).to_have_attribute("aria-pressed", "true")
+        expect(listing.locator("#content pre")).to_have_text(script.read_text())
+        listing.get_by_role("button", name="List view").click()
+        expect(listing.locator("#preview")).to_be_hidden()
+        download = listing.get_by_role("link", name="Download ZIP")
+        expect(download).to_have_text("ZIP")
+        expect(download.locator("svg")).to_be_visible()
+        with page.expect_download() as saved:
+            download.click()
+        assert Path(saved.value.path()).read_bytes() == (repo / "repository.zip").read_bytes()
+        listing.locator(".entry").filter(has_text="common.sh").click()
+        expect(listing.locator("#content pre")).to_have_text(script.read_text())
+        expect(listing.get_by_role("heading", name="repository.zip")).to_have_count(0)
+        headers = [listing.locator(selector).bounding_box() for selector in ["thead", ".preview-head"]]
+        assert abs(headers[0]["height"] - headers[1]["height"]) <= 1
+        assert abs(headers[0]["y"] - headers[1]["y"]) <= 1
+        expect(listing.locator("#close")).to_be_visible()
+        listing.locator("#close").click()
+        with page.expect_download() as saved:
+            listing.get_by_role("button", name="Download common.sh", exact=True).click()
+        assert saved.value.suggested_filename == "common.sh"
+        assert Path(saved.value.path()).read_bytes() == script.read_bytes()
+        expect(listing.locator("#preview")).to_be_hidden()
+        for name, text in [(".gitignore", script.read_text()), ("LICENSE", "Copyright © 2026")]:
+            listing.locator(".entry").filter(has_text=name).click()
+            expect(listing.locator("#content pre")).to_have_text(text)
+        listing.locator(".entry").filter(has_text="binary.txt").click()
+        expect(listing.locator("#content")).to_contain_text("Preview unavailable")
+        listing.locator(".entry").filter(has_text="docs").click()
+        listing.locator(".entry").filter(has_text="long-name").click()
+        expect(listing.locator("#content pre")).to_have_text(script.read_text())
+        for width in [1280, 390]:
+            page.set_viewport_size({"width": width, "height": 900})
+            expect(listing.locator("tr.selected .entry span").last).to_have_css("white-space", "nowrap")
+            assert listing.locator(".listing").evaluate("el => el.scrollWidth === el.clientWidth")
+            assert listing.locator("#filename").evaluate("el => el.scrollWidth > el.clientWidth")
+        listing.locator("#close").click()
+        listing.locator("#breadcrumbs button").first.click()
+        for width in [1280, 390, 1050]:
+            page.set_viewport_size({"width": width, "height": 900})
+            for query in ["", "README"]:
+                listing.locator("#search").fill(query)
+                expect(listing.locator("#entries tr")).to_have_count(1 if query else 6)
+                page.wait_for_function(
+                    """() => {
+                    const frame = document.querySelector('#repository-archive iframe')
+                    const table = frame.contentDocument.querySelector('table')
+                    return Math.abs(table.getBoundingClientRect().bottom - frame.clientHeight) <= 2
+                }""",
+                    timeout=4000,
+                )
+            page.wait_for_function(
+                """() => {
+                const frame = document.querySelector('#readme iframe')
+                const body = frame.contentDocument.body
+                return frame.clientHeight > 900 && Math.abs(frame.clientHeight - body.getBoundingClientRect().height) <= 2
+            }""",
+                timeout=4000,
+            )
+            assert reader.locator("html").evaluate("el => el.scrollHeight <= el.clientHeight + 1")
+
+        # Opening a portable export from disk gives its preview an opaque
+        # origin. Neither the outer viewer nor the README should scroll inside.
+        page.goto((destination / snapshot.static_archive_path / "index.html").as_uri())
+        viewer = page.locator("#main-frame")
+        expect(viewer).to_have_attribute("data-size-mode", "content")
+        offline_reader = viewer.content_frame.locator("#readme iframe")
+        expect(offline_reader.content_frame.locator("body")).to_contain_text("ArchiveBox")
+        expect(viewer.content_frame.get_by_role("link", name="Download ZIP")).to_have_text("ZIP")
+        expect(offline_reader).to_be_visible()
+        page.wait_for_function("document.querySelector('#main-frame').clientHeight > 900", timeout=4000)
+        assert offline_reader.bounding_box()["height"] > 900
+        assert viewer.bounding_box()["height"] > offline_reader.bounding_box()["height"]
+        exported = destination / snapshot.static_archive_path
+        assert (exported / "git/common.sh").read_bytes() == script.read_bytes()
+        page.goto((exported / "git/index.html").as_uri())
+        page.get_by_role("link", name="README.md", exact=True).click()
+        source_viewer = page.frame_locator("#content iframe")
+        expect(source_viewer.locator("pre.archivebox-text-preview")).to_have_text(readme.read_text())
+        page.get_by_role("button", name="Preview", exact=True).click()
+        expect(source_viewer.frame_locator(".document-preview").locator("body")).to_contain_text("ArchiveBox")
+        page.get_by_role("button", name="Source", exact=True).click()
+        expect(source_viewer.locator("pre.archivebox-text-preview")).to_be_visible()
+        page.get_by_role("link", name="common.sh", exact=True).click()
+        expect(page).to_have_title("common.sh")
+        expect(page.locator(".archivebox-text-preview .syntax-comment").first).to_have_text("#!/usr/bin/env bash")
+        assert page.locator("pre").text_content() == script.read_text()
+        browser.close()
+
+
+@pytest.mark.django_db(transaction=True)
+def test_document_modes_share_urls_and_keep_text_plain(snapshot, live_server, browser_runtime):
+    import re
+    from pathlib import Path
+
+    from archivebox.core.routes_util import get_snapshot_host
+    from archivebox.machine.models import Machine
+
+    port = urlsplit(live_server.url).port
+    machine = Machine.current()
+    machine.config = {**machine.config, "BASE_URL": f"http://archivebox.localhost:{port}"}
+    machine.save(update_fields=["config"])
+    snapshot.permissions = "public"
+    snapshot.save(update_fields=["permissions"])
+    folder = snapshot.output_dir / "staticfile"
+    folder.mkdir(parents=True)
+    files = {
+        "notes & links.md": "# ArchiveBox\n\nA **saved** article.\n\n![Card](../images/social%20card.png)",
+        "article.html": '<h1>ArchiveBox</h1><script>document.querySelector("h1").remove()</script>',
+        "summary.TXT": '# Title\n{"count": 123}',
+    }
+    with zipfile.ZipFile(folder / "docs.zip", "w", zipfile.ZIP_DEFLATED) as archive:
+        archive.write(Path(__file__).parents[2] / "publicsite/assets/social-card.png", "images/social card.png")
+        for name, text in files.items():
+            (folder / name).write_text(text)
+            archive.write(folder / name, "docs/" + name)
+    host = get_snapshot_host(str(snapshot.id)).split(":")[0]
+    base = f"http://{host}:{port}/staticfile/"
+
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(
+            executable_path=str(browser_runtime["chrome_binary"]),
+            args=[*browser_runtime["chrome_args"], f"--host-resolver-rules=MAP {host} 127.0.0.1"],
+        )
+        page = browser.new_page()
+        page.set_default_timeout(5000)
+        for kind in ("file", "directory", "zip"):
+            for name, text in files.items():
+                if kind == "file":
+                    page.goto(base + name + "?preview=1&raw=1")
+                else:
+                    page.goto(base + ("?files=1" if kind == "directory" else "docs.zip?preview=1"))
+                    if kind == "zip":
+                        page.get_by_role("button", name="docs/", exact=True).click()
+                    page.locator(".entry-name").and_(page.get_by_text(name, exact=True)).click()
+                viewer = page.frame_locator("#content iframe") if kind == "directory" else page
+                source = viewer.locator("#content pre" if kind == "zip" else ".archivebox-text-preview")
+                expect(source).to_have_text(text)
+                preview = page.get_by_role("button", name="Preview", exact=True)
+                if name.endswith(".TXT"):
+                    expect(preview).to_have_count(0)
+                    expect(source.locator("span")).to_have_count(0)
+                    expect(source).to_have_css("color", "rgb(0, 0, 0)")
+                    expect(source).to_have_css("background-color", "rgb(255, 255, 255)")
+                    continue
+                expect(source.locator("span").first).to_be_visible()
+                preview.click()
+                rendered = viewer.frame_locator("iframe.document-preview")
+                expect(rendered.locator("h1")).to_have_text("ArchiveBox")
+                if name.endswith(".md"):
+                    expect(rendered.locator("strong")).to_have_text("saved")
+                    if kind == "zip":
+                        picture = rendered.get_by_role("img", name="Card")
+                        expect(picture).to_have_attribute("src", re.compile("^data:image/png"))
+                        assert picture.evaluate("async img => { await img.decode(); return img.naturalWidth; }") > 0
+                assert "view=preview" in page.url
+                page.reload()
+                expect(rendered.locator("h1")).to_have_text("ArchiveBox")
+                with page.expect_download() as download:
+                    page.get_by_role("link" if kind == "file" else "button", name="Download", exact=True).click()
+                assert download.value.path().read_bytes() == text.encode()
+                page.get_by_role("button", name="Source", exact=True).click()
+                expect(source).to_have_text(text)
+                assert source.text_content() == text
+                assert "view=source" in page.url
         browser.close()

@@ -858,6 +858,8 @@
     }
     async function updateURLPreview() {
         previewQueued = false;
+        // Previewing partial uploads competes with the workbook request needed to finish reading them.
+        if (pendingFileReads) return;
         // Preview work must stay bounded even for multi-megabyte
         // exports. The textarea is submitted unchanged to the CLI.
         const text = urlTextarea.value;
@@ -999,6 +1001,7 @@
             errors.push('File import failed. Try selecting the files again.');
         }).finally(function() {
             pendingFileReads--;
+            if (!pendingFileReads) queueURLPreview();
             setUploadStatus(
                 errors.length ? errors.join(' ') : (pendingFileReads ? 'Reading files…' : 'File text added.'),
                 errors.length > 0,

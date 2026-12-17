@@ -95,7 +95,10 @@ def test_snapshot_object_sidebar_modes_in_browser(live_server, admin_user, brows
         )
         assert len(buttons) == 5
         assert len({(box["width"], box["height"], box["y"]) for box in buttons}) == 1
-        assert buttons[0]["width"] == buttons[0]["height"] == 32
+        assert buttons[0]["height"] == 44
+        assert buttons[0]["left"] == 0
+        assert buttons[-1]["right"] == 640
+        assert all(left["right"] == right["left"] for left, right in zip(buttons, buttons[1:]))
         page.screenshot(path=str(tmp_path / "snapshot-mobile-actions.png"))
         page.locator(".action-select").first.uncheck()
         page.set_viewport_size({"width": 1440, "height": 900})
@@ -126,15 +129,19 @@ def test_snapshot_object_sidebar_modes_in_browser(live_server, admin_user, brows
             return entry.locator(".folder-menu:popover-open")
 
         def select(entry, parameter, pk, expected_snapshots):
+            label = entry.locator("a.library-link").get_attribute("title")
+            name = f"{parameter}_label"
             entry.locator("a.library-link").click()
             expect(sidebar.locator(f'.library-object-row[data-folder-id="{pk}"] a[aria-current="page"]')).to_be_visible()
             query = parse_qs(urlsplit(page.url).query)
             assert query[parameter] == [str(pk)] and query["q"] == [search]
+            assert query[name] == [label]
             footer = sidebar.locator(".folder-actions")
             footer.get_by_role("button", name="Export", exact=True).click()
             menu = footer.get_by_role("menu", name="Export current view")
             csv_path = menu.get_by_role("menuitem", name="CSV", exact=True).get_attribute("href")
             csv_query = parse_qs(urlsplit(csv_path).query)
+            assert name not in csv_query
             assert csv_query[parameter] == [str(pk)] and csv_query["q"] == [search]
             exported = browser_loopback_get(page, urljoin(page.url, csv_path))
             assert exported.ok
