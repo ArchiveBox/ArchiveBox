@@ -36,6 +36,14 @@ def linked_snapshot(root, target):
 
 
 class ArchiveS3Storage(S3Storage):
+    def iter_objects(self, prefix):
+        # Keep the logical name even when a legacy snapshot has a directory link.
+        remote_prefix = self._normalize_name(prefix)
+        pages = self.bucket.meta.client.get_paginator("list_objects_v2").paginate(Bucket=self.bucket_name, Prefix=remote_prefix)
+        for page in pages:
+            for obj in page.get("Contents", ()):
+                yield prefix + obj["Key"].removeprefix(remote_prefix), obj
+
     def read_link(self, key):
         try:
             response = self.bucket.Object(key + ".rclonelink").get(Range="bytes=0-4095")
