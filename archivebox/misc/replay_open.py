@@ -205,6 +205,11 @@ class ReplayOpenWorkers:
             ready.set_result((receiver, process))
 
     def _launch(self):
+        # Foreground shutdown also sends SIGTERM to each descendant by PID.
+        # Block it in this dedicated launcher so helpers inherit the mask
+        # before exec, including those starting while Uvicorn drains. The
+        # request owner still cancels with SIGKILL and prctl covers its death.
+        signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTERM})
         timeout = None
         while True:
             try:
