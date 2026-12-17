@@ -726,6 +726,10 @@ def _render_directory_index(
             snapshot_page_url = snapshot_page_url[: -len(path_suffix)]
     context = {
         "directory": f"{path}/",
+        # Only the owning plugin may enrich a grid with saved metadata.
+        # Never select templates using a client-supplied query parameter.
+        "directory_plugin": path.strip("/").split("/")[0] if snapshot else "",
+        "snapshot": snapshot,
         "file_list": file_list,
         "entries": entries,
         "zip_url": zip_url,
@@ -1965,7 +1969,10 @@ def _serve_static_response(
             # multipart byteranges)
             if ranges is not None and len(ranges) == 1:
                 start, stop = ranges[0]
-                if start >= size or stop <= start or stop > size:
+                # A bounded preview often reads past the end of a small file.
+                # A satisfiable range ends at EOF in that case (RFC 9110 §14.1.2).
+                stop = min(stop, size)
+                if start >= size or stop <= start:
                     # requested range not satisfiable
                     if ranged_file is not None:
                         ranged_file.close()

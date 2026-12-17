@@ -177,6 +177,7 @@
         width: 44px;
         padding: 0 8px;
       }
+      .preview-head [hidden] { display: none; }
       #fullscreen:not([hidden]),
       .entry-download,
       .preview-head button {
@@ -428,6 +429,116 @@
       .archivebox-zip-button.is-loading { pointer-events: none; opacity: .7; }
       .archivebox-zip-button.is-loading .archivebox-zip-spinner { display: inline-block; }
       @keyframes archivebox-zip-spin { to { transform: rotate(360deg); } }
+      #layouts {
+        display: flex;
+        flex: none;
+        padding: 2px;
+        gap: 2px;
+        border-radius: 7px;
+        border: 1px solid var(--line);
+        background: #eef1f6;
+      }
+      #layouts button {
+        display: grid;
+        place-items: center;
+        width: 34px;
+        height: 26px;
+        padding: 0;
+        border: 0;
+        background: none;
+        color: #526079;
+      }
+      #layouts button:hover { color: var(--blue); background: #ffffff80; }
+      #layouts button[aria-pressed=true] { background: white; color: var(--blue); box-shadow: 0 1px 3px #22365030; }
+      #layouts svg { width: 18px; height: 18px; stroke: currentColor; fill: none; stroke-width: 1.5; stroke-linecap: round; }
+      .toolbar { flex-wrap: wrap; }
+      #search { min-width: 0; }
+      @media (max-width: 430px) {
+        #breadcrumbs { flex: 1 0 60%; }
+        #search { flex: 1; }
+      }
+      #gallery, #grid-filters { display: none; }
+      body[data-layout=grid] .directory-list { display: none; }
+      body[data-layout=grid] .listing { background: #f6f8fa; }
+      body[data-layout=grid] #gallery {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(min(100%, 209px), 1fr));
+        gap: 14px;
+        padding: 16px;
+      }
+      body[data-layout=grid] #gallery:has(.comparison) {
+        grid-template-columns: repeat(auto-fill, minmax(min(100%, 440px), 1fr));
+      }
+      body[data-layout=grid] #grid-filters:not(:empty) {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 6px;
+        padding: 8px 16px;
+        border-bottom: 1px solid var(--line);
+        max-height: 24vh;
+        overflow: auto;
+      }
+      #grid-filters button { font-size: 12px; padding: 3px 8px; }
+      #grid-filters button[aria-pressed=true] { border-color: #aec8f2; color: var(--blue); background: #edf4ff; }
+      #grid-filters select { max-width: 100%; font: inherit; color: inherit; border: 1px solid var(--line); background: white; border-radius: 5px; padding: 3px; }
+      .tile {
+        margin: 0;
+        min-width: 0;
+        border: 1px solid var(--line);
+        border-radius: 9px;
+        overflow: hidden;
+        background: white;
+        box-shadow: 0 1px 2px #25324708;
+      }
+      .tile:focus-within, .tile:hover { border-color: #8ab2f1; box-shadow: 0 2px 6px #22365014; }
+      .tile > a, .tile > button {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        height: 154px;
+        width: 100%;
+        background: white;
+        padding: 0;
+        overflow: hidden;
+        border: 0;
+        border-radius: 0;
+        color: inherit;
+        font-size: 42px;
+      }
+      .tile img, .tile iframe { object-fit: contain; width: 100%; height: 100%; min-width: 0; border: 0; pointer-events: none; }
+      .tile > .comparison { height: 236px; }
+      .tile .comparison > * { flex: 1; min-width: 0; border-right: 1px solid var(--line); }
+      .tile .text-preview {
+        align-self: stretch;
+        width: 100%;
+        margin: 0;
+        padding: 10px;
+        overflow: hidden;
+        text-align: left;
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+        font: 11px/1.45 ui-monospace, monospace;
+      }
+      .tile figcaption { padding: 9px 12px; border-top: 1px solid var(--line); }
+      .tile .filename, .tile .details span {
+        display: block;
+        overflow: hidden;
+        white-space: nowrap;
+        text-overflow: ellipsis;
+      }
+      .tile .filename { background: none; border: 0; padding: 0; width: 100%; text-align: left; font-weight: 550; }
+      .tile .source-url:hover { color: var(--blue); }
+      .tile .details { display: flex; gap: 8px; align-items: center; min-height: 26px; color: var(--muted); font-size: 12px; }
+      .tile .details span { flex: 1; }
+      .tile .details a { flex: none; }
+      .tile .fullscreen { display: grid; place-items: center; color: var(--muted); }
+      .tile .entry-download { width: 24px; height: 24px; }
+      @container (max-width: 500px) {
+        body[data-layout=grid] #gallery { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px; padding: 8px; }
+        .tile > a, .tile > button { height: 118px; }
+        .tile figcaption { padding: 6px 8px; }
+      }
     </style>
   </head>
   <body{% if output_path %} data-output="{{ output_path }}" data-size="{{ archive_size }}"{% endif %}>
@@ -458,12 +569,25 @@
       <div id="breadcrumbs">
         {% if not output_path %}<a class="directory-link" href="{% if static_export %}{{ snapshot_page_url }}{% else %}{{ snapshot_page_url }}?files=1{% endif %}">{% translate "Files" %}</a>{% endif %}
       </div>
-      <span id="file-count" aria-live="polite">{% translate "Items" %}: <span id="visible-file-count">{{ file_list|length }}</span></span>
+      <span id="file-count" aria-live="polite">{% translate "Items" %}: <span id="count"><span id="visible-file-count">{{ file_list|length }}</span></span></span>
+      <div id="layouts" role="group" aria-label="{% translate "File view" %}">
+        <button type="button" data-layout="grid" title="{% translate "Icon grid" %}" aria-label="{% translate "Icon grid" %}" aria-pressed="false">
+          <svg viewBox="0 0 20 20"><rect x="3" y="3" width="5.5" height="5.5" rx="1"/><rect x="11.5" y="3" width="5.5" height="5.5" rx="1"/><rect x="3" y="11.5" width="5.5" height="5.5" rx="1"/><rect x="11.5" y="11.5" width="5.5" height="5.5" rx="1"/></svg>
+        </button>
+        <button type="button" data-layout="list" title="{% translate "List view" %}" aria-label="{% translate "List view" %}" aria-pressed="true">
+          <svg viewBox="0 0 20 20"><path d="M3 5h1m3 0h10M3 10h1m3 0h10M3 15h1m3 0h10"/></svg>
+        </button>
+        <button type="button" data-layout="split" title="{% translate "Split view" %}" aria-label="{% translate "Split view" %}" aria-pressed="false">
+          <svg viewBox="0 0 20 20"><rect x="2" y="3" width="16" height="14" rx="2"/><path d="M9 3v14M4.5 7h2M4.5 10h2M4.5 13h2"/></svg>
+        </button>
+      </div>
       <input id="search" type="search" aria-label="{% translate "Filter files" %}" placeholder="{% translate "Filter files" %}">
     </div>
+    <div id="grid-filters"></div>
     <p id="error" role="alert"></p>
     <main>
       <section class="listing" aria-label="Files">
+        <div id="gallery"></div>
         <table class="directory-list">
           <thead>
             <tr>
@@ -586,13 +710,15 @@
         const collator = new Intl.Collator(undefined, {numeric: true, sensitivity: "base"});
         let sortKey = "name", direction = 1;
         const parentRow = table.querySelector(".parent");
+        {% include "static/directory_grid.js.html" %}
         function renderRows() {
-          const query = search.value.toLowerCase();
+          const query = search.value.trim().toLowerCase();
+          if (layout === "grid") return renderGrid(query);
           const rows = document.createDocumentFragment();
           if (parentRow && !query) rows.append(parentRow);
           let count = 0;
           for (const file of files) {
-            if (!file.name.toLowerCase().includes(query)) continue;
+            if (!(file.keywords || file.name.toLowerCase()).includes(query)) continue;
             rows.append(file.row);
             count++;
           }
@@ -646,6 +772,11 @@
         }
         function showFiles(entries) {
           files = entries;
+          gridFiles = null;
+          gallery.replaceChildren();
+          filters.replaceChildren();
+          domain = "";
+          lastFile = null;
           for (const file of files) {
             file.row ??= createRow(file);
             const entry = file.row.querySelector(".entry");
@@ -660,9 +791,10 @@
             if (save && !file.directory && !save.href) save.onclick = () => downloadFile(file);
           }
           sortRows();
+          if (layout === "grid") prepareGrid(files).catch(report);
         }
         function browse(next) {
-          closePreview();
+          if (layout === "split") closePreview();
           search.value = "";
           const prefix = next;
           const crumbs = byId("breadcrumbs");
@@ -725,7 +857,8 @@
           displayMode(mode);
         };
         function restoreFile() {
-          const file = files.find(file => !file.directory && file.path === viewParams.get("file") && isDocument(file.name));
+          const file = files.find(file => !file.directory && file.path === viewParams.get("file") &&
+            (isDocument(file.name) || (viewParams.get("layout") === "split" && (file.preview || archivePath))));
           if (file) openFile(file);
           return Boolean(file);
         }
@@ -737,10 +870,13 @@
           return player;
         }
         async function openFile(file) {
-          if (selected && viewParams.has("file") && selected !== file) setView(null);
+          if (selected && viewParams.has("view") && selected !== file) setView(null);
           clearPreview();
           selected?.row.classList.remove("selected");
-          selected = file;
+          lastFile = selected = file;
+          if (layout !== "split") setLayout("split");
+          else saveLayout();
+          if (previousLayout === "grid") file.row.scrollIntoView({block: "nearest"});
           const mode = viewParams.get("view") === "preview" ? "preview" : "source";
           modeButtons.hidden = !isDocument(file.name);
           selectView(mode);
@@ -749,6 +885,7 @@
           const signal = controller.signal;
           byId("error").textContent = "";
           byId("preview").hidden = false;
+          byId("download").hidden = false;
           // ZIP entries can have no standalone URL. Keep the link in sync
           // with the selected viewer while Download always reads the original.
           const fullscreen = byId("fullscreen");
@@ -822,15 +959,17 @@
             }
           }
         }
-        function closePreview() {
-          if (selected && viewParams.has("file")) setView(null);
+        function closePreview(next = previousLayout) {
+          if (selected && viewParams.has("view")) setView(null);
           clearPreview();
           selected?.row.classList.remove("selected");
           selected = null;
           byId("error").textContent = "";
           byId("preview").hidden = true;
+          setLayout(next);
+          if (next === "grid") lastFile?.tile?.scrollIntoView({block: "nearest"});
         }
-        byId("close").onclick = closePreview;
+        byId("close").onclick = () => closePreview();
         byId("download").onclick = () => selected && downloadFile(selected);
         async function downloadFile(file) {
           byId("error").textContent = "";
@@ -900,6 +1039,10 @@
             const path = viewParams.get("file") || "";
             browse(path.slice(0, path.lastIndexOf("/") + 1));
             if (restoreFile()) return;
+            if (!repository && ["grid", "split"].includes(viewParams.get("layout"))) {
+              switchLayout(viewParams.get("layout"));
+              return;
+            }
             if (repository && !zipView.endsWith("-tree")) {
               const readmes = files.filter(file => !file.directory && rootReadme.test(file.path));
               const readme = readmes.find(file => file.path === "README.md") ||
@@ -917,7 +1060,7 @@
           if (row.hasAttribute("data-preview")) file.preview = row.querySelector(".entry").href;
           return file;
         }));
-        restoreFile();
+        if (!restoreFile() && ["grid", "split"].includes(viewParams.get("layout"))) switchLayout(viewParams.get("layout"));
         // The snapshot shell owns navigation when this browser is its preview.
         // Downloads and modified clicks retain their ordinary link behavior.
         document.addEventListener("click", (event) => {

@@ -52,6 +52,14 @@ def test_full_viewer_selects_only_needed_manifests(snapshot, plugin, source):
     with CaptureQueriesContext(connection) as queries:
         rendered = plugin_full(Context({}), results[plugin])
     manifest_queries = [query["sql"] for query in queries if '"core_archiveresult"' in query["sql"] and '"output_files"' in query["sql"]]
+    if plugin in {"gallerydl", "liteparse", "responses"}:
+        # Opening a directory loads the real listing, never a second copy
+        # of the complete snapshot manifest in the card document.
+        assert not manifest_queries
+        assert "layout=grid" in rendered
+        assert f"/{plugin}/" in rendered
+        assert "asset-127.html" not in rendered
+        return
     assert len(manifest_queries) == 1, manifest_queries
     assert '"plugin" IN (' in manifest_queries[0]
     assert '"output_str"' not in manifest_queries[0].split(" FROM ")[0]
@@ -126,12 +134,27 @@ def test_full_viewers_render_saved_sibling_files(snapshot, live_server, browser_
             response = page.goto(f"{origin}/{plugin}/{next(iter(outputs[plugin]))}?preview=1")
             assert response.status == 200
             if plugin in {"gallerydl", "responses", "liteparse"}:
+                expect(page.get_by_role("button", name="Icon grid")).to_have_attribute("aria-pressed", "true")
                 expect(page.locator("#gallery .tile")).to_have_count(1)
                 page.wait_for_function("document.querySelector('#gallery img')?.naturalWidth > 0")
                 if plugin == "gallerydl":
                     page.locator("#gallery .tile > a").click()
-                    expect(page.locator("#viewer")).to_be_visible()
-                    expect(page.locator("#viewer-name")).to_have_text("example.png")
+                    expect(page.locator("#preview")).to_be_visible()
+                    expect(page.locator("#filename")).to_have_text("example.png")
+                    expect(page.get_by_role("button", name="Split view")).to_have_attribute("aria-pressed", "true")
+                    page.frame_locator("#content iframe").locator("img").wait_for()
+                    page.get_by_role("button", name="List view").click()
+                    expect(page.locator("#preview")).to_be_hidden()
+                    expect(page.locator(".directory-list")).to_be_visible()
+                    page.get_by_role("button", name="Split view").click()
+                    expect(page.locator("#filename")).to_have_text("example.png")
+                    page.get_by_role("button", name="Icon grid").click()
+                    page.locator("#search").fill("missing")
+                    expect(page.locator("#gallery .tile:visible")).to_have_count(0)
+                    page.locator("#search").fill("example")
+                    expect(page.locator("#gallery .tile:visible")).to_have_count(1)
+                elif plugin == "responses":
+                    expect(page.locator("#gallery .source-url")).to_have_attribute("title", f"https://example.com/{source_name}")
                 elif plugin == "liteparse":
                     expect(page.locator(".text-preview")).to_have_text("Archived image transcription")
                     page.get_by_role("button", name="Images 1", exact=True).click()
@@ -319,3 +342,9 @@ def test_raw_package_download_preserves_compressed_bytes(snapshot, live_server):
         partial = session.get(url, headers={"Range": "bytes=0-31"})
         assert partial.status_code == 206
         assert partial.content == data[:32]
+        # A bounded thumbnail read can legitimately exceed a small file.
+        prefix = session.get(url, headers={"Range": "bytes=0-4194303"})
+        assert prefix.status_code == 206 and prefix.content == data
+        assert prefix.headers["Content-Range"] == f"bytes 0-{len(data) - 1}/{len(data)}"
+        past_end = session.get(url, headers={"Range": f"bytes={len(data)}-"})
+        assert past_end.status_code == 416

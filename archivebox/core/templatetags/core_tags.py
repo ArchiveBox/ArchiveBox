@@ -798,6 +798,10 @@ def snapshot_detail_url(context, snapshot) -> str:
 
 @register.simple_tag(takes_context=True)
 def snapshot_url(context, snapshot, path: str = "") -> str:
+    # Directory cards also need a real index when opened offline. Generate
+    # only explicitly linked folders, never recursively scan every capture.
+    if path and path.endswith("/") and (render_directory := context.get("STATIC_DIRECTORY_INDEX")):
+        render_directory(path)
     return _snapshot_url_for_context(context, snapshot, path)
 
 
@@ -1484,7 +1488,10 @@ def write_static_plugin_previews(context, *, player_files: dict[str, str] | None
     context["loose_items"] = list(loose_items.values())
 
     # Materialize the same native browser, preserving any original index page.
-    for folder in sorted(preview_directories):
+    def render_directory(relative):
+        folder = directory / relative
+        if not folder.resolve().is_relative_to(directory.resolve()) or not folder.is_dir():
+            return
         index = folder / "index.html"
         if not index.exists():
             # file:// cannot fetch sibling source bytes. Give folder links a
@@ -1515,6 +1522,10 @@ def write_static_plugin_previews(context, *, player_files: dict[str, str] | None
             stylesheet = Path(context["STATIC_EXPORT_ROOT"]) / "_archivebox/ui/typography.css"
             font_url = quote(os.path.relpath(stylesheet, folder), safe=_STATIC_URL_SAFE)
             index.write_text(response.content.decode().replace(static("typography.css"), font_url))
+
+    for folder in sorted(preview_directories):
+        render_directory(folder.relative_to(directory))
+    context["STATIC_DIRECTORY_INDEX"] = render_directory
 
     for output in context["archiveresults"]:
         path = str(output.get("path") or "")

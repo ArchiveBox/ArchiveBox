@@ -137,7 +137,7 @@ async function waitForVisibleCardPreviews(page, timeout = 45000) {
     if (location.href === url) return true;
     // Download manifests use the shared native directory browser as their viewer.
     return location.origin === new URL(url).origin
-      && ['./', 'files/'].some(path => location.pathname === new URL(path, url).pathname)
+      && ['./', 'files/', 'all/'].some(path => location.pathname === new URL(path, url).pathname)
       && new URL(location.href).searchParams.get('files') === '1'
       && Boolean(document.querySelector('.directory-list'));
   }, {timeout}, await previewHandle.evaluate((iframe) => iframe.src));
