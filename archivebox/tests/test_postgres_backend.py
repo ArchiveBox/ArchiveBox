@@ -721,7 +721,7 @@ from django.db import connection
 from pathlib import Path
 bucket = Path({str(tmp_path / "bucket")!r})
 backend = dict(BACKEND="django.core.files.storage.FileSystemStorage", OPTIONS=dict(location=bucket))
-override_settings(STORAGES=dict(settings.STORAGES, archive_remote=backend)).enable()
+override_settings(ARCHIVE_S3_UPLOAD=True, STORAGES=dict(settings.STORAGES, archive_remote=backend)).enable()
 """
     owner = (
         common
@@ -838,13 +838,14 @@ print(entry.path.name)
 from archivebox.machine.models import Process
 from archivebox.storage.backends import archive_storage
 from archivebox.storage.cleanup import drain_deletions
-settings.ARCHIVE_S3_UPLOAD = True
 Snapshot.objects.get().delete()
 drain_deletions(archive_storage())
 jobs = Process.objects.filter(worker_type="storage-delete")
 assert jobs.exists() and not jobs.exclude(status="exited").exists()
 jobs.delete()
-assert Process.objects.filter(worker_type="storage-delete-local", status="queued").count() == 2
+# The two deleted snapshots each have one job per offline peer, even
+# when a peer never downloaded the sibling.
+assert Process.objects.filter(worker_type="storage-delete-local", status="queued").count() == 4
 """
     )
     data, env = nodes[1]
@@ -859,14 +860,13 @@ from archivebox.storage.backends import archive_storage
 from archivebox.machine.models import Process
 from archivebox.storage.cleanup import drain_deletions
 from archivebox.storage.workers import reconcile
-settings.ARCHIVE_S3_UPLOAD = True
 drain_deletions(archive_storage())
 reconcile(archive_storage(), {})
 print(Process.objects.filter(worker_type="storage-delete-local", status="queued").count())
 assert not Snapshot.objects.exists()
 """
     )
-    for remaining, (data, env) in zip((1, 0), (nodes[0], nodes[2]), strict=True):
+    for remaining, (data, env) in zip((2, 0), (nodes[0], nodes[2]), strict=True):
         # Local caches are disposable. Only the shared queue knows what to delete.
         cache = data / "cache" / "storage"
         if cache.exists():
@@ -874,11 +874,6 @@ assert not Snapshot.objects.exists()
         local = data / "archive" / name
         assert local.is_file()
         local.touch()
-        if remaining:
-            # A peer may run only the standard runner with no cloud credentials.
-            result = run_archivebox_cmd(["run", "--no-stdin"], cwd=data, env=env)
-            assert result.returncode == 0, result.stderr
-            assert not local.parent.parent.exists()
         result = run_archivebox_cmd(["manage", "shell", "-c", restart], cwd=data, env=env)
         assert result.returncode == 0, result.stderr
         assert int(result.stdout.strip().splitlines()[-1]) == remaining

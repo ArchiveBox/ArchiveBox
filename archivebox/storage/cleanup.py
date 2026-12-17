@@ -91,31 +91,26 @@ def queue_deletion(sender, instance, using, origin, **kwargs):
             rows.filter(pk__in=[pk for pk, _ in batch]).delete()
 
 
-def pending_deletions(storage=None):
-    from archivebox.machine.models import Machine, Process
-
-    # Only the storage worker passes a backend. Local filesystem jobs can
-    # also run in the existing deletion thread on a peer without S3.
-    eligible = Q(worker_type="storage-delete-local", machine=Machine.current())
-    if storage is not None and settings.ARCHIVE_S3_UPLOAD and storage.remote is not None:
-        eligible |= Q(worker_type="storage-delete")
-    return Process.objects.filter(eligible, status="queued", retry_at__lte=timezone.now()).order_by("retry_at")
-
-
-def drain_deletions(storage=None):
+def drain_deletions(storage):
+    if not settings.ARCHIVE_S3_UPLOAD or storage.remote is None:
+        return
     from django.apps import apps
     from archivebox.config.constants import CONSTANTS
+    from archivebox.machine.models import Machine, Process
     from archivebox.workers.models import ACTIVE_STATE_LEASE_SECONDS
     from .maintenance import remote_files
     from .workers import active_upload
 
-    for job in list(pending_deletions(storage)[:50]):
+    # Filter before limiting so an offline peer cannot stall other workers.
+    eligible = Q(worker_type="storage-delete") | Q(worker_type="storage-delete-local", machine=Machine.current())
+    pending = Process.objects.filter(eligible, status="queued", retry_at__lte=timezone.now()).order_by("retry_at")
+    for job in list(pending[:50]):
         if not job.safe_update({"retry_at": timezone.now() + timedelta(seconds=ACTIVE_STATE_LEASE_SECONDS)}):
             continue
         try:
             target, model, pk, plugin, names = signing.loads(job.cmd[0], salt=job.worker_type)
             local = job.worker_type == "storage-delete-local"
-            if (not local and target != destination()) or active_upload(f"{model}:{pk}"):
+            if target != destination() or active_upload(f"{model}:{pk}"):
                 continue
 
             capture = apps.get_model(model)
@@ -151,7 +146,7 @@ def drain_deletions(storage=None):
                     if not os.path.samestat(original, current):
                         raise OSError(f"Output changed during deletion: {path}")
                     capture.delete_output_paths((path,))
-            elif storage is not None:
+            else:
                 if model == "crawls.crawl":
                     names = [key for prefix in names for key, _ in remote_files(storage.remote, prefix)]
                 for name in names:

@@ -103,6 +103,19 @@ def test_rerun_replaces_only_successful_declared_outputs(snapshot, bucket):
 
 
 @pytest.mark.django_db(transaction=True)
+def test_local_deletion_needs_no_storage_worker(snapshot, settings):
+    from archivebox.machine.models import Process
+
+    assert "archive_remote" not in settings.STORAGES
+    path = snapshot.output_dir / "title/title.txt"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(snapshot.url)
+    snapshot.delete()
+    assert not path.parent.parent.exists()
+    assert not Process.objects.filter(worker_type__in=["storage-delete", "storage-delete-local"]).exists()
+
+
+@pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize("expired", [False, True])
 def test_storage_delete_queued_and_scoped(snapshot, bucket, settings, expired):
     from django.utils import timezone
