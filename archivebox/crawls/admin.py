@@ -22,7 +22,7 @@ from django.utils.html import escape, format_html, format_html_join
 from django.utils.safestring import mark_safe
 from django_object_actions import action
 
-from archivebox.base_models.admin import BaseModelAdmin, ConfigEditorMixin
+from archivebox.base_models.admin import BaseModelAdmin, ConfigEditorMixin, restore_masked_config_values
 from archivebox.core.models import ArchiveResult, Folder, Snapshot
 from archivebox.core.permissions import (
     PERMISSIONS_CHOICES,
@@ -573,10 +573,9 @@ class CrawlAdminForm(forms.ModelForm):
             return bool(get_config(crawl=crawl, resolve_plugins=False).ONLY_NEW)
         return bool(get_config(resolve_plugins=False).ONLY_NEW)
 
-    @staticmethod
-    def inherited_only_new(crawl):
+    def inherited_only_new(self, crawl):
         crawl_without_only_new = copy(crawl)
-        config = dict(crawl.config or {})
+        config = restore_masked_config_values(crawl.config or {}, self.initial.get("config") or {})
         config.pop("ONLY_NEW", None)
         crawl_without_only_new.config = config
         return CrawlAdminForm.effective_only_new(crawl_without_only_new)

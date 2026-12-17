@@ -231,6 +231,16 @@ class KeyValueWidget(forms.Widget):
         return value if isinstance(value, str) else "{}"
 
 
+def restore_masked_config_values(config, stored):
+    """Keep stored values for submitted write-only masks, not removed keys."""
+    from archivebox.config.common import is_sensitive_config_key
+
+    return {
+        key: stored[key] if key in stored and value in (None, "", "********") and is_sensitive_config_key(key) else value
+        for key, value in config.items()
+    }
+
+
 class ConfigEditorMixin(admin.ModelAdmin):
     """
     Mixin for admin classes with a config JSON field.
@@ -290,8 +300,6 @@ class ConfigEditorMixin(admin.ModelAdmin):
         still clears it (the key is gone from the submitted JSON, so there's
         nothing to merge over).
         """
-        from archivebox.config.common import is_sensitive_config_key
-
         stored = {}
         if change and obj.pk and obj.config is not None:
             try:
@@ -305,13 +313,7 @@ class ConfigEditorMixin(admin.ModelAdmin):
                 # Hidden settings cannot be overwritten or removed by unrelated
                 # raw widget submissions. Preserve existing stored values.
                 new_config.update({key: value for key, value in stored.items() if key.upper() in excluded})
-                for key, new_value in list(new_config.items()):
-                    if not is_sensitive_config_key(key):
-                        continue
-                    if new_value not in (None, "") and new_value != "********":
-                        continue
-                    if key in stored:
-                        new_config[key] = stored[key]
+                new_config = restore_masked_config_values(new_config, stored)
             if getattr(form, "ui_plugin_selection", None) is not None:
                 # Only a validated native settings edit can update this
                 # selector; free-form config and unrelated saves cannot.
