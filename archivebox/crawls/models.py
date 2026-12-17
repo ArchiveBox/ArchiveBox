@@ -301,6 +301,7 @@ class Crawl(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelWith
     def delete(self, using=None, keep_parents=False):
         from django.db import connections, router
         from django.db.models.deletion import Collector
+        from archivebox.core.models import ArchiveResult
 
         using = using or router.db_for_write(type(self), instance=self)
         connection = connections[using]
@@ -314,7 +315,12 @@ class Crawl(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelWith
             # existing containment check without pinning SQLite's writer.
             for _model, obj in collector.instances_with_model():
                 if isinstance(obj, ModelWithOutputDir):
-                    obj._prepared_delete_paths = obj.validate_output_paths_for_delete(obj.output_paths_for_delete())
+                    # The snapshot owns its entire plugin tree. Looking it up
+                    # again per result is expensive and races runner cleanup.
+                    if isinstance(obj, ArchiveResult):
+                        obj._prepared_delete_paths = ()
+                    else:
+                        obj._prepared_delete_paths = obj.validate_output_paths_for_delete(obj.output_paths_for_delete())
                     prepared.append(obj)
             # Signals read inside the collector's transaction before its first
             # UPDATE. SQLite cannot upgrade that snapshot after another commit.

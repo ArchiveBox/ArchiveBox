@@ -5778,6 +5778,8 @@ class ArchiveResult(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithNotes):
         snapshot_id = self.snapshot_id
         plugin = self.plugin
         paths = self._delete_cleanup_paths()
+        if not paths:
+            return  # The enclosing crawl already scheduled the snapshot directory.
 
         def cleanup() -> None:
             results = type(self).objects.using(using) if using else type(self).objects

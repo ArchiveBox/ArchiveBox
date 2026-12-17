@@ -171,7 +171,7 @@ def _resolve_contained_path(root: Path, path: Path, *, resolved: Path | None = N
                 for part in parts:
                     current /= part
                     try:
-                        is_link = stat.S_ISLNK(os.lstat(current).st_mode)
+                        is_link = stat.S_ISLNK(current.lstat().st_mode)
                     except (FileNotFoundError, NotADirectoryError):
                         # No descendant of a missing/non-directory component can
                         # be a symlink. Preserve the lexical path for the normal
