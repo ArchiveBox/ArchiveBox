@@ -81,7 +81,12 @@ def test_crawl_size_stop_counts_each_output_path_once(admin_user, same_path):
     current.refresh_from_db()
     assert current.output_size == 160
     assert prepare_completed_snapshot(str(current.pk), owned_retry_at=lease, was_sealed=False) is not None
+    pid = root / ".hooks" / "capture.pid"
+    pid.parent.mkdir(exist_ok=True)
+    pid.write_text("123")
     current.finalize_output_metadata()
+    assert not pid.exists()
+    assert (root / "first.png").stat().st_size == 80
     current.refresh_from_db()
     sibling.refresh_from_db()
     assert current.output_size == (80 if same_path else 160)

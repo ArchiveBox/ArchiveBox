@@ -4213,8 +4213,13 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
         output_dir = Path(self.output_dir)
         output_dir_exists = output_dir.exists()
         if output_dir_exists:
-            for pid_file in output_dir.glob("**/*.pid"):
-                pid_file.unlink(missing_ok=True)
+            from abx_dl.output_files import iter_output_paths
+
+            # A serial recursive glob can hold sealing for minutes on a remote
+            # responses tree. Share the bounded scan used for hook inventories.
+            for path in iter_output_paths(output_dir):
+                if path.match("*.pid"):
+                    path.unlink(missing_ok=True)
 
             # Reconcile late background output without re-running hook-record
             # dispatch. The abx-dl event projector is the sole status owner.
