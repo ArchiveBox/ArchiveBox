@@ -783,9 +783,16 @@ def test_server_automatically_finishes_interrupted_capture_and_next_url(archiveb
     added = run_archivebox_cmd(["add", "--bg", "--plugins=wget", *urls], cwd=server.data_dir, env=server.env)
     assert added.returncode == 0, added.stderr or added.stdout
     try:
+        deadline = time.monotonic() + 30
         assert blocking_http_server.request_started.wait(30), "The real wget hook did not begin its request"
         with use_archivebox_db(server.data_dir):
-            original = ArchiveResult.objects.select_related("process__parent").get(snapshot__url=urls[0], plugin="wget")
+            # wget can reach the server before the ProcessStartedEvent handler
+            # commits the row. Both must be ready before we kill the runner.
+            original_results = ArchiveResult.objects.filter(snapshot__url=urls[0], plugin="wget")
+            while not original_results.exists():
+                assert time.monotonic() < deadline, "The running wget hook was not recorded"
+                time.sleep(0.05)
+            original = original_results.select_related("process__parent").get()
             assert original.status == ArchiveResult.StatusChoices.STARTED
             assert original.process.parent is not None
             assert original.process.parent.pid == old_runner_pid
