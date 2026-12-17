@@ -1252,14 +1252,20 @@ def plugin_screenshot_plan() -> dict:
 
 
 def recipe_output_succeeded(snapshot_id, owner, output_plugin):
-    """Verify native work, or the source preview for an importer-only plugin."""
+    """Verify the capture that supplies the requested preview."""
     from abx_plugins import get_plugins_dir
     from archivebox.core.models import ArchiveResult
 
     plugin_dir = get_plugins_dir() / owner
     config = json.loads((plugin_dir / "config.json").read_text())
-    # Importers illustrate their source document without inventing a Snapshot
-    # hook result or creating an importer merely to photograph that document.
+    # Plugin UI fragments render a saved output without a second capture.
+    # Require the source to succeed, then let the gallery verify the rendered text.
+    if not any(plugin_dir.glob("on_Snapshot__*")) and (plugin_dir / "templates" / f"{output_plugin}.html").is_file():
+        return ArchiveResult.objects.filter(
+            snapshot_id=snapshot_id,
+            plugin=output_plugin,
+            status=ArchiveResult.StatusChoices.SUCCEEDED,
+        ).exists()
     if config.get("importers") and not any(plugin_dir.glob("on_Snapshot__*")):
         owner = output_plugin
     return ArchiveResult.objects.filter(
