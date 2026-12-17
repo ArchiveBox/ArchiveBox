@@ -312,6 +312,12 @@ def _coerce_output_file_size(value: Any) -> int | None:
         return None
 
 
+def _media_suffix(path: Path) -> str:
+    # Only a partially downloaded MP4 has a known media type here. Leave
+    # arbitrary .part files and individual fragment downloads alone.
+    return ".mp4" if path.name.lower().endswith(".mp4.part") else path.suffix.lower()
+
+
 def _count_media_files(result) -> int:
     try:
         output_files = _normalize_output_files(result.output_files or {})
@@ -319,7 +325,7 @@ def _count_media_files(result) -> int:
         output_files = {}
 
     if output_files:
-        return sum(1 for path in output_files if Path(path).suffix.lower() in _MEDIA_FILE_EXTS)
+        return sum(1 for path in output_files if _media_suffix(Path(path)) in _MEDIA_FILE_EXTS)
 
     try:
         plugin_dir = Path(result.snapshot_dir) / result.plugin
@@ -338,7 +344,7 @@ def _count_media_files(result) -> int:
         scanned += 1
         if not file_path.is_file():
             continue
-        if file_path.suffix.lower() in _MEDIA_FILE_EXTS:
+        if _media_suffix(file_path) in _MEDIA_FILE_EXTS:
             count += 1
     return count
 
@@ -355,7 +361,7 @@ def _list_media_files(result, *, include_filesystem_fallback=True) -> list[dict]
     if output_files:
         for path, metadata in output_files.items():
             rel_path = Path(path)
-            if rel_path.suffix.lower() in _MEDIA_FILE_EXTS:
+            if _media_suffix(rel_path) in _MEDIA_FILE_EXTS:
                 candidates.append((rel_path, _coerce_output_file_size(metadata.get("size"))))
 
     if not candidates and plugin_dir is not None and plugin_dir.exists():
@@ -367,7 +373,7 @@ def _list_media_files(result, *, include_filesystem_fallback=True) -> list[dict]
             scanned += 1
             if not file_path.is_file():
                 continue
-            if file_path.suffix.lower() in _MEDIA_FILE_EXTS:
+            if _media_suffix(file_path) in _MEDIA_FILE_EXTS:
                 try:
                     rel_path = file_path.relative_to(plugin_dir)
                 except ValueError:
@@ -386,7 +392,7 @@ def _list_media_files(result, *, include_filesystem_fallback=True) -> list[dict]
             href = str(rel_path) if metadata.get("root_relative") else str(Path(result.plugin) / rel_path)
         if not href:
             continue
-        suffix = rel_path.suffix.lower()
+        suffix = _media_suffix(rel_path)
         media_type = "video" if suffix in _VIDEO_FILE_EXTS else "audio"
         media_files.append(
             {

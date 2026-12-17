@@ -218,3 +218,71 @@ def test_ytdlp_viewer_pairs_trimmed_media_with_metadata(snapshot, live_server, b
         page.locator("audio").evaluate("audio => audio.play()")
         page.wait_for_function("document.querySelector('audio').currentTime > 0")
         browser.close()
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("suffix", [".mp4", ".mp4.part"])
+def test_files_streams_media_with_byte_ranges(snapshot, live_server, browser_runtime, suffix):
+    from pathlib import Path
+    from urllib.parse import urlsplit
+
+    from playwright.sync_api import expect, sync_playwright
+
+    from archivebox.core.routes_util import get_snapshot_host
+    from archivebox.core.templatetags.core_tags import _list_media_files
+    from archivebox.machine.models import Machine
+
+    machine = Machine.current()
+    machine.config = {**machine.config, "BASE_URL": f"http://archivebox.localhost:{urlsplit(live_server.url).port}"}
+    machine.save(update_fields=["config"])
+    snapshot.permissions = "public"
+    snapshot.save(update_fields=["permissions"])
+    # This fast-start MP4 keeps its playback index before the frames, so its
+    # first half is playable even when yt-dlp stops before the download ends.
+    data = (Path(__file__).parents[2] / "publicsite/assets/archivebox.mp4").read_bytes()
+    interrupted = suffix.endswith(".part")
+    if interrupted:
+        data = data[: len(data) // 2]
+    folder = snapshot.output_dir / "ytdlp"
+    folder.mkdir(parents=True, exist_ok=True)
+    video = folder / f"archivebox{suffix}"
+    video.write_bytes(data)
+    result = ArchiveResult.objects.create(
+        snapshot=snapshot,
+        plugin="ytdlp",
+        status="failed" if interrupted else "succeeded",
+        output_str="yt-dlp interrupted" if interrupted else video.name,
+        output_files={video.name: {"size": len(data)}},
+    )
+    origin = f"http://{get_snapshot_host(snapshot.archive_path_from_db)}"
+    url = f"{origin}/ytdlp/{video.name}?raw=1"
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(
+            executable_path=str(browser_runtime["chrome_binary"]),
+            args=["--host-resolver-rules=MAP *.archivebox.localhost 127.0.0.1"],
+        )
+        page = browser.new_page()
+        response = page.goto(f"{origin}/ytdlp/?files=1")
+        assert response and response.status == 200
+        row = page.locator("tr.directory-entry").filter(has_text=video.name)
+        expect(row.locator(".entry-type")).to_have_text("video/mp4")
+        with page.expect_response(lambda r: r.url == url and r.status == 206):
+            row.locator("a.entry").click()
+        player = page.locator("#content video")
+        assert player.evaluate("el => el.src") == url
+        player.evaluate("el => { el.muted = true; return el.play(); }")
+        page.wait_for_function("document.querySelector('video').currentTime > 0.1")
+        assert page.evaluate(
+            """async url => {
+            const response = await fetch(url, {headers: {Range: "bytes=16-31"}});
+            return [response.status, response.headers.get("Content-Type"), response.headers.get("Content-Range"),
+                    Array.from(new Uint8Array(await response.arrayBuffer()))];
+        }""",
+            url,
+        ) == [206, "video/mp4", f"bytes 16-31/{len(data)}", list(data[16:32])]
+        browser.close()
+    (saved,) = _list_media_files(result)
+    assert saved["is_video"] and saved["is_browser_playable"]
+    result.refresh_from_db()
+    assert result.status == ("failed" if interrupted else "succeeded")
+    assert video.read_bytes() == data

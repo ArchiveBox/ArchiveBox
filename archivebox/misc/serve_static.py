@@ -581,6 +581,16 @@ def _build_directory_zip_response(
     )
 
 
+def _file_type(name: str) -> tuple[str | None, str | None]:
+    # yt-dlp keeps a resumable prefix under the final name plus ".part".
+    # Only infer media types, never promote incomplete HTML or scripts.
+    if name.lower().endswith(".part"):
+        mime, encoding = mimetypes.guess_type(name[:-5])
+        if mime and mime.startswith(("video/", "audio/")) and not encoding:
+            return mime, None
+    return mimetypes.guess_type(name)
+
+
 def _render_directory_index(
     request,
     path: str,
@@ -664,7 +674,7 @@ def _render_directory_index(
         file_list.append(url)
 
         preview_kind = ""
-        mime = mimetypes.guess_type(entry.name)[0] or "application/octet-stream"
+        mime = _file_type(entry.name)[0] or "application/octet-stream"
         if stat.S_ISREG(stat_result.st_mode) and stat_result.st_size < DIRECTORY_PREVIEW_MAX_BYTES:
             if mime.startswith("image/"):
                 preview_kind = "image"
@@ -1443,7 +1453,7 @@ def _serve_static_response(
     rel_path = path
     # Available captured assets can change without changing the CSS source.
     # Raw/ranges keep stored bytes; HEAD must not fetch a cold payload.
-    content_type, encoding = mimetypes.guess_type(str(display_path))
+    content_type, encoding = _file_type(display_path.name)
     enrich_document = bool(
         document_root
         and content_type != "text/html"

@@ -285,6 +285,7 @@
       #content audio,
       #content video {
         max-width: 100%;
+        max-height: 100%;
       }
       .empty {
         padding: 22px;
@@ -559,6 +560,13 @@
           blobURL = null;
         const clearPreview = () => {
           controller?.abort();
+          // Removing a playing element alone can leave its range request alive.
+          const media = byId("content").querySelector("video, audio");
+          if (media) {
+            media.pause();
+            media.removeAttribute("src");
+            media.load();
+          }
           if (blobURL) URL.revokeObjectURL(blobURL);
           blobURL = null;
           byId("content").replaceChildren();
@@ -715,6 +723,13 @@
           if (file) openFile(file);
           return Boolean(file);
         }
+        function mediaPlayer(type) {
+          const player = el(type.startsWith("audio/") ? "audio" : "video");
+          player.controls = true;
+          player.preload = "metadata";
+          player.playsInline = true;
+          return player;
+        }
         async function openFile(file) {
           if (selected && viewParams.has("file") && selected !== file) setView(null);
           clearPreview();
@@ -731,6 +746,14 @@
           byId("filename").title = file.path;
           byId("filename").textContent = file.name;
           const content = byId("content");
+          // Use the raw URL so the browser can seek with HTTP byte ranges.
+          // ZIP entries without URLs still use the bounded preview below.
+          if (file.url && /^(audio|video)\//.test(file.type)) {
+            const player = mediaPlayer(file.type);
+            player.src = file.url;
+            content.append(player);
+            return;
+          }
           // Let staticfiles select and stream its normal viewer, including
           // ranged formats larger than the in-memory limit for archive entries.
           if (file.preview) {
@@ -766,8 +789,7 @@
                 node.title = file.path;
                 node.setAttribute("sandbox", "");
               } else {
-                node = el(type.startsWith("audio/") ? "audio" : "video");
-                node.controls = true;
+                node = mediaPlayer(type);
               }
               node.src = blobURL;
               content.append(node);

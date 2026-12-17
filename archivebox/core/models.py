@@ -6047,10 +6047,10 @@ class ArchiveResult(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithNotes):
         )
         output_file_map = output_file_map or {}
         for group in ext_groups:
-            # Match only the final extension, preserving Path.suffix semantics.
-            suffixes = tuple(extension for extension in group if "." not in extension[1:])
+            # A plugin may explicitly prefer a compound suffix such as
+            # .mp4.part. Matching .mp4 alone still requires a finished file.
             group_candidates = [
-                path for path, normalized in candidates if normalized.endswith(suffixes) and normalized.rpartition("/")[2] not in group
+                path for path, normalized in candidates if normalized.endswith(group) and normalized.rpartition("/")[2] not in group
             ]
             if group_candidates:
                 return max(
