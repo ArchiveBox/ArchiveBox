@@ -1,3 +1,7 @@
+# ci-runner: hosted
+# ci-workers: 1
+# The one-second first-row budget measures a live Uvicorn and Sonic server.
+# Isolate it from concurrent crawls on the same host and other pytest workers.
 import json
 import os
 import re
