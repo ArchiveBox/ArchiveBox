@@ -889,12 +889,14 @@ class CrawlRunner:
         if self.snapshot_tasks:
             return
         # Persist the batch's largest per-capture measurement when it drains.
-        # Slow decay keeps one expensive batch from becoming a lifetime cap.
         if self._memory_baseline is not None and self._memory_baseline > 0:
             # A short child between 2s samples or shared Chrome heap shrinkage can hide growth; reserve the measured whole-tree baseline.
             observed_cost = self._memory_peak_cost or self._memory_baseline
             prior_cost = resource_admission.observed_snapshot_cost
-            resource_admission.observed_snapshot_cost = max(observed_cost, int((prior_cost or 0) * 0.9))
+            # Reserve a larger peak immediately. After a smaller batch, halve
+            # the gap to its measured cost: a single heavy page otherwise
+            # prices ordinary pages like it for many more complete captures.
+            resource_admission.observed_snapshot_cost = max(observed_cost, ((prior_cost or 0) + observed_cost) // 2)
             self._observed_snapshot_cost = resource_admission.observed_snapshot_cost
 
             # Admission can retain a peak long after the winning process tree

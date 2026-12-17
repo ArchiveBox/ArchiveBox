@@ -34,6 +34,38 @@ def test_runner_measures_active_growth_without_crediting_idle_memory(crawl):
         assert active_memory > 32 * 1024 * 1024
         assert runner._memory_peak_cost == active_memory
         assert resource_admission.slots_for_headroom(2, 1, active_memory, active_memory, active_memory=active_memory) == 1
+        # Reproduce a heavy capture followed by a lighter one. The runner
+        # must keep the full new peak, but an old spike should not block two
+        # captures for many batches after that memory was returned.
+        previous = resource_admission.observed_snapshot_cost
+        try:
+            resource_admission.observed_snapshot_cost = None
+            runner._finish_warmup_snapshot("heavy")
+            assert resource_admission.observed_snapshot_cost == active_memory
+            child.stdin.close()
+            assert child.wait(timeout=10) == 0
+            runner._memory_peak_cost = 0
+            smaller = subprocess.Popen(
+                [sys.executable, "-c", "import sys; data = bytearray(16 * 1024 * 1024); print(len(data), flush=True); sys.stdin.read()"],
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                text=True,
+            )
+            try:
+                assert smaller.stdout is not None
+                assert smaller.stdout.readline().strip() == str(16 * 1024 * 1024)
+                growth = async_to_sync(runner._observe_snapshot_memory)()
+                assert growth is not None and 0 < growth < active_memory
+                runner._finish_warmup_snapshot("lighter")
+                learned = resource_admission.observed_snapshot_cost
+                assert learned is not None and growth <= learned < active_memory
+                assert resource_admission.slots_for_headroom(2, 0, learned, active_memory + growth) == 2
+            finally:
+                assert smaller.stdin is not None
+                smaller.stdin.close()
+                assert smaller.wait(timeout=10) == 0
+        finally:
+            resource_admission.observed_snapshot_cost = previous
         # Starting overlapping captures invalidates the isolated baseline. Do
         # not credit the whole runner/browser footprint as active allocation.
         runner._memory_baseline = None
