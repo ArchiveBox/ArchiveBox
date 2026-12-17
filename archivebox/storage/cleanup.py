@@ -4,6 +4,7 @@ import hashlib
 import json
 import logging
 import os
+import stat
 from contextlib import contextmanager
 from datetime import timedelta
 from itertools import batched
@@ -53,8 +54,41 @@ def register_storage_worker():
             Machine.objects.filter(pk=row.pk).update(config={**row.config, "_ARCHIVE_STORAGE_WORKER": target})
 
 
+def cleanup_command(worker_type, capture, plugin, names):
+    # Bind delayed jobs to their original destination, even after a restore.
+    payload = [destination(), capture._meta.label_lower, str(capture.pk), plugin, names]
+    return [signing.dumps(payload, salt=worker_type, compress=True)]
+
+
+def queue_peer_cleanup(capture, *, plugin="", replaced=None, using="default"):
+    from archivebox.config.constants import CONSTANTS
+    from archivebox.machine.models import Machine, Process
+
+    # Offline workers drain their own queue when they return. The writer
+    # already owns the new bytes or has handled its own local deletion.
+    peers = list(
+        Machine.objects.using(using)
+        .filter(config___ARCHIVE_STORAGE_WORKER=destination())
+        .exclude(pk=Machine.current().pk)
+        .values_list("pk", flat=True),
+    )
+    if not peers:
+        return
+    if replaced is None:
+        paths = (root / plugin for root in capture.storage_path_candidates()) if plugin else capture.output_paths_for_delete()
+        names = [path.relative_to(CONSTANTS.ARCHIVE_DIR).as_posix() for path in paths]
+        kind = "storage-delete-local"
+    else:
+        names = replaced
+        kind = "storage-refresh"
+    cmd = cleanup_command(kind, capture, plugin, names)
+    Process.objects.using(using).bulk_create(
+        [Process(machine_id=peer, process_type=Process.TypeChoices.WORKER, worker_type=kind, cmd=cmd) for peer in peers],
+    )
+
+
 def queue_deletion(sender, instance, using, origin, **kwargs):
-    if not settings.ARCHIVE_STORAGE_UPLOAD or "archive_remote" not in settings.STORAGES:
+    if "archive_remote" not in settings.STORAGES:
         return
     from archivebox.config.constants import CONSTANTS
     from archivebox.core.models import ArchiveResult, Snapshot
@@ -80,38 +114,14 @@ def queue_deletion(sender, instance, using, origin, **kwargs):
     machine = Machine.current()
     jobs = Process.objects.using(using)
 
-    def command(worker_type, names):
-        # Bind delayed jobs to the original destination. A restored collection
-        # with a different bucket must never replay them against the new one.
-        payload = [destination(), capture._meta.label_lower, str(capture.pk), plugin, names]
-        return [signing.dumps(payload, salt=worker_type, compress=True)]
-
-    peers = list(
-        Machine.objects.using(using)
-        .filter(config___ARCHIVE_STORAGE_WORKER=destination())
-        .exclude(pk=machine.pk)
-        .values_list("pk", flat=True),
-    )
-    if peers:
-        # The deleting machine already removes its own outputs. Queue one job
-        # per peer, including offline machines, even for unuploaded snapshots.
-        # Only the machine with that local filesystem can finish its job.
-        paths = (root / plugin for root in roots) if plugin else capture.output_paths_for_delete()
-        names = [path.relative_to(CONSTANTS.ARCHIVE_DIR).as_posix() for path in paths]
-        cmd = command("storage-delete-local", names)
-        jobs.bulk_create(
-            [
-                Process(machine_id=peer, process_type=Process.TypeChoices.WORKER, worker_type="storage-delete-local", cmd=cmd)
-                for peer in peers
-            ],
-        )
+    queue_peer_cleanup(capture, plugin=plugin, using=using)
 
     def enqueue(names):
         jobs.create(
             machine=machine,
             process_type=Process.TypeChoices.WORKER,
             worker_type="storage-delete",
-            cmd=command("storage-delete", names),
+            cmd=cleanup_command("storage-delete", capture, plugin, names),
         )
 
     if not isinstance(capture, Snapshot):
@@ -169,13 +179,13 @@ def deletion_claim(job):
 
 
 def drain_deletions(storage):
-    if not settings.ARCHIVE_STORAGE_UPLOAD or storage.remote is None:
+    if storage.remote is None:
         return
     from archivebox.machine.models import Machine, Process
     from .workers import active_upload
 
     # Filter before limiting so an offline peer cannot stall other workers.
-    eligible = Q(worker_type="storage-delete") | Q(worker_type="storage-delete-local", machine=Machine.current())
+    eligible = Q(worker_type="storage-delete") | Q(worker_type__in=["storage-delete-local", "storage-refresh"], machine=Machine.current())
     pending = Process.objects.filter(eligible, status="queued", retry_at__lte=Now()).order_by("retry_at")
     for job in list(pending[:50]):
         try:
@@ -190,18 +200,20 @@ def drain_deletions(storage):
                 continue
             with deletion_claim(job) as lost:
                 if lost is not None:
-                    delete_outputs(model, pk, plugin, names, job.worker_type == "storage-delete-local", lost, storage)
+                    delete_outputs(model, pk, plugin, names, job, lost, storage)
         except Exception:
             logger.exception("Storage deletion %s remains queued", job.pk)
 
 
-def delete_outputs(model, pk, plugin, names, local, lost, storage):
+def delete_outputs(model, pk, plugin, names, job, lost, storage):
     from django.apps import apps
     from archivebox.config.constants import CONSTANTS
     from .maintenance import remote_files
 
     capture = apps.get_model(model)
     paths = {}
+    local = job.worker_type != "storage-delete"
+    refresh = job.worker_type == "storage-refresh"
     if local:
         # Pin the entries for this attempt only. A rescan can import
         # a directory while this job is waiting for the database.
@@ -211,15 +223,20 @@ def delete_outputs(model, pk, plugin, names, local, lost, storage):
             if not valid_name(name) or path.parent.resolve() != path.parent:
                 raise ValueError("Unsafe archive deletion path")
             try:
-                paths[path] = path.lstat()
+                info = path.lstat()
+                # A delayed refresh may only drop older, individual files.
+                # Never remove a directory or a later local capture.
+                if refresh and (not stat.S_ISREG(info.st_mode) or info.st_mtime >= job.created_at.timestamp()):
+                    continue
+                paths[path] = info
             except FileNotFoundError:
                 continue
     # Recheck after filesystem lookups, immediately before removal.
-    live = capture.objects.filter(pk=pk).first()
     if plugin:
+        live = capture.objects.filter(pk=pk).first()
         if live is None or live.archiveresult_set.filter(plugin=plugin).exists():
             return
-    elif live is not None:
+    elif not refresh and capture.objects.filter(pk=pk).exists():
         return
     if local:
         for path, original in paths.items():

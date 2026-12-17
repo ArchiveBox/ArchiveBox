@@ -372,11 +372,13 @@ def _outside_timeout_boundary(records):
     messages = [record.getMessage() for record in records if record.getMessage().startswith("Replay preheader timeout")]
     assert len(messages) == 1
     match = re.fullmatch(
-        r"Replay preheader timeout outside a measured operation: stage=([a-z_]+) admission_to_replay_ms=([0-9.]+) callback_late_ms=([0-9.]+)",
+        r"Replay preheader timeout outside a measured operation: stage=([a-z_]+) admission_to_replay_ms=([0-9.]+) callback_late_ms=([0-9.]+) pid=([0-9]+)"
+        r" admit_to_schedule_ms=([0-9.]+) admit_to_arm_ms=([0-9.]+)",
         messages[0],
     )
     assert match
-    return match[1], float(match[2]), float(match[3])
+    assert float(match[2]) <= float(match[5]) <= float(match[6])
+    return match[1], float(match[2]), float(match[3]), float(match[6])
 
 
 @pytest.mark.parametrize("hold", ["replay_preheaders", "built_no_headers", "late_classification"])
@@ -444,9 +446,10 @@ def test_preheader_timeout_reports_reached_replay_boundary(snapshot, initialized
                 release_built.set()
                 request_started.disconnect(hold_before_classification, sender=Handler)
                 await client.wait(timeout=5)
-        stage, classification_ms, callback_late_ms = _outside_timeout_boundary(logs.records)
+        stage, classification_ms, callback_late_ms, armed_ms = _outside_timeout_boundary(logs.records)
         assert stage == ("built_no_headers" if hold == "built_no_headers" else "replay_preheaders")
         assert (classification_ms >= 1000) == (hold == "late_classification")
+        assert (armed_ms >= 1000) == (hold == "late_classification")
         assert callback_late_ms >= 0
         assert app.active == 0 and client.output_queue.empty()
 
@@ -1559,7 +1562,18 @@ def test_stalled_replay_deadline_keeps_slots_and_preserves_started_ranges_and_sa
         waiting = {record.args[0]: record for record in caplog.records if record.getMessage().startswith("Replay storage wait pending:")}
         returned = {record.args[0]: record for record in caplog.records if record.getMessage().startswith("Replay storage wait returned:")}
         assert 1 <= len(waiting) <= 2
-        timed_out = {record.args[-1]: record for record in caplog.records if record.getMessage().startswith("Replay preheader timeout")}
+        timed_out = {}
+        for record in caplog.records:
+            message = record.getMessage()
+            if message.startswith("Replay preheader timeout during"):
+                timing = re.search(
+                    r" wait=(\d+:\d+) admission_to_replay_ms=([0-9.]+) callback_late_ms=[0-9.]+"
+                    r" pid=\d+ admit_to_schedule_ms=([0-9.]+) admit_to_arm_ms=([0-9.]+)$",
+                    message,
+                )
+                assert timing
+                assert float(timing[2]) <= float(timing[3]) <= float(timing[4])
+                timed_out[timing[1]] = record
         assert len(timed_out) == 3
         assert returned.keys() == timed_out.keys() | waiting.keys()
         assert all(returned[key].args[-1] >= record.args[1] for key, record in timed_out.items())

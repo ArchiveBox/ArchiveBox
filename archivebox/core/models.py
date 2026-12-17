@@ -3033,7 +3033,7 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
         with open(index_path, "w") as f:
             json.dump(data, f, indent=2, sort_keys=True)
 
-    def write_index_jsonl(self, output_dir: Path | None = None, *, snapshot_record: dict | None = None):
+    def write_index_jsonl(self, output_dir: Path | None = None, *, snapshot_record: dict | None = None, deleted_result_id=None):
         """
         Write index.jsonl in flat JSONL format.
 
@@ -3091,6 +3091,10 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
                         records[0] = {**existing_record, **records[0]}
                         continue
                     key = (existing_record.get("type"), str(existing_record.get("id")))
+                    # Keep unknown historical rows, but never re-import a
+                    # result explicitly removed from this snapshot.
+                    if deleted_result_id and key == ("ArchiveResult", deleted_result_id):
+                        continue
                     if existing_record.get("id") is None or key not in canonical_keys:
                         preserved_lines.append(line)
 
@@ -4213,8 +4217,13 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
         output_dir = Path(self.output_dir)
         output_dir_exists = output_dir.exists()
         if output_dir_exists:
-            for pid_file in output_dir.glob("**/*.pid"):
-                pid_file.unlink(missing_ok=True)
+            from abx_dl.output_files import iter_output_paths
+
+            # A serial recursive glob can hold sealing for minutes on a remote
+            # responses tree. Share the bounded scan used for hook inventories.
+            for path in iter_output_paths(output_dir):
+                if path.match("*.pid"):
+                    path.unlink(missing_ok=True)
 
             # Reconcile late background output without re-running hook-record
             # dispatch. The abx-dl event projector is the sole status owner.
@@ -5771,8 +5780,11 @@ class ArchiveResult(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithNotes):
     def schedule_delete_cleanup(self, *, using: str | None = None) -> None:
         """Remove shared plugin output and refresh persisted Snapshot metadata after commit."""
         snapshot_id = self.snapshot_id
+        result_id = str(self.pk)
         plugin = self.plugin
         paths = self._delete_cleanup_paths()
+        if not paths:
+            return  # The enclosing crawl already scheduled the snapshot directory.
 
         def cleanup() -> None:
             results = type(self).objects.using(using) if using else type(self).objects
@@ -5781,7 +5793,11 @@ class ArchiveResult(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithNotes):
             type(self).refresh_snapshot_output_sizes({snapshot_id})
             snapshot = Snapshot.objects.filter(pk=snapshot_id).first()
             if snapshot:
-                snapshot.write_index_jsonl()
+                if "archive_remote" in settings.STORAGES:
+                    from archivebox.storage.workers import prepare_rerun
+
+                    prepare_rerun(snapshot)
+                snapshot.write_index_jsonl(deleted_result_id=result_id)
 
         transaction.on_commit(cleanup, using=using)
 

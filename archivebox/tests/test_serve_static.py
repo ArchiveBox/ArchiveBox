@@ -473,6 +473,70 @@ def test_replay_preserves_in_snapshot_symlinks(tmp_path, path, byte_range):
     response.close()
 
 
+@pytest.mark.parametrize("cancel_root_lookup", [False, True])
+def test_replay_root_alias_resolves_with_the_active_operation(tmp_path, cancel_root_lookup):
+    import os
+    import sys
+    from threading import Event
+
+    from django.test import AsyncRequestFactory
+
+    from archivebox.core.replay_timing import REPLAY_PREHEADER_CANCELLED, REPLAY_PREHEADER_OPERATION
+    from archivebox.misc.replay_open import REPLAY_CASEFOLD_PATH, REPLAY_OPEN_FILES, ReplayOpenCancelled, ReplayOpenWorkers
+    from archivebox.misc.serve_static import _resolve_existing_path
+
+    if not hasattr(os, "O_PATH"):
+        pytest.skip("Linux root alias fast path requires O_PATH")
+    root = tmp_path / "current-layout"
+    root.mkdir()
+    (root / "capture.txt").write_bytes(b"saved capture")
+    alias = tmp_path / "legacy-layout"
+    alias.symlink_to(root, target_is_directory=True)
+    cancelled = Event()
+    workers = ReplayOpenWorkers()
+    request = AsyncRequestFactory().head("/capture.txt?raw=1", headers={"Range": "bytes=0-4"})
+    request.archivebox_replay_preheader_deadline = True
+    request.scope.update(
+        {
+            REPLAY_PREHEADER_OPERATION: [None],
+            REPLAY_PREHEADER_CANCELLED: cancelled.is_set,
+            REPLAY_OPEN_FILES: workers.open,
+            REPLAY_CASEFOLD_PATH: workers.casefold,
+        },
+    )
+    observed = []
+    direct_opens = []
+
+    def observe(frame, event, arg):
+        if frame.f_code is not _resolve_existing_path.__code__ or frame.f_locals["path"] != alias:
+            return
+        if event == "call":
+            observed.append((frame.f_locals["request"], frame.f_locals["operation"], request.scope[REPLAY_PREHEADER_OPERATION][0]))
+            if cancel_root_lookup:
+                cancelled.set()
+        elif event == "c_call" and arg is os.open:
+            direct_opens.append(alias)
+
+    previous = sys.getprofile()
+    sys.setprofile(observe)
+    try:
+        if cancel_root_lookup:
+            with pytest.raises(ReplayOpenCancelled):
+                serve_static_with_byterange_support(request, "capture.txt", document_root=alias)
+            assert not direct_opens
+        else:
+            response = serve_static_with_byterange_support(request, "capture.txt", document_root=alias)
+            assert response.status_code == 206
+            assert response["Content-Range"] == "bytes 0-4/13"
+    finally:
+        sys.setprofile(previous)
+        workers.close()
+    assert len(observed) == 1
+    owner, operation, active = observed[0]
+    assert owner is request
+    assert operation is not None and operation is active and operation.phase == "validate_output_target"
+
+
 @pytest.mark.parametrize("validator", ["etag", "modified"])
 @pytest.mark.parametrize("extension", ["wacz", "zip"])
 def test_generated_archive_preview_is_not_validated_by_source_file(tmp_path, validator, extension):

@@ -5,13 +5,7 @@
 <div class="changelist-toolbar-row">
 {% if cl.opts.model_name == 'snapshot' and not cl.embedded_changelist %}
     <span class="button snapshot-view-icon-toggle">
-      {% if cl.snapshot_view_plugin %}
-        {{ cl.snapshot_view_icon }}
-      {% elif cl.snapshot_is_grid_view %}
-        <span class="snapshot-view-icon snapshot-view-icon-grid" aria-hidden="true"><span></span><span></span><span></span><span></span></span>
-      {% else %}
-        <span class="snapshot-view-icon snapshot-view-icon-list" aria-hidden="true"><span></span><span></span><span></span></span>
-      {% endif %}
+      {{ cl.snapshot_view_icon }}
       {% include "admin/core/snapshot/view_select.html" with select_id="snapshot-view-toggle" %}
     </span>
     {% include "core/folder_context.html" with admin_sidebar=True %}

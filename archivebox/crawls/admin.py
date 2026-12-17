@@ -22,7 +22,7 @@ from django.utils.html import escape, format_html, format_html_join
 from django.utils.safestring import mark_safe
 from django_object_actions import action
 
-from archivebox.base_models.admin import BaseModelAdmin, ConfigEditorMixin
+from archivebox.base_models.admin import BaseModelAdmin, ConfigEditorMixin, restore_masked_config_values
 from archivebox.core.models import ArchiveResult, Folder, Snapshot
 from archivebox.core.permissions import (
     PERMISSIONS_CHOICES,
@@ -573,10 +573,9 @@ class CrawlAdminForm(forms.ModelForm):
             return bool(get_config(crawl=crawl, resolve_plugins=False).ONLY_NEW)
         return bool(get_config(resolve_plugins=False).ONLY_NEW)
 
-    @staticmethod
-    def inherited_only_new(crawl):
+    def inherited_only_new(self, crawl):
         crawl_without_only_new = copy(crawl)
-        config = dict(crawl.config or {})
+        config = restore_masked_config_values(crawl.config or {}, self.initial.get("config") or {})
         config.pop("ONLY_NEW", None)
         crawl_without_only_new.config = config
         return CrawlAdminForm.effective_only_new(crawl_without_only_new)
@@ -805,12 +804,35 @@ class CrawlAdmin(ConfigEditorMixin, BaseModelAdmin):
         self.request = request
         return super().add_view(request, form_url, extra_context)
 
-    def get_readonly_fields(self, request, obj=None):
-        fields = super().get_readonly_fields(request, obj)
-        return (*fields, "created_by") if obj is not None else fields
+    def _defer_urls_editor(self, request, obj):
+        # Use the same inline input budget as the Add page preview.
+        return obj is not None and len(obj.urls or "") > 50_000 and request.GET.getlist("edit_urls") != ["1"]
 
     def get_fieldsets(self, request, obj=None):
-        return self.fieldsets if obj else self.add_fieldsets
+        fieldsets = self.fieldsets if obj else self.add_fieldsets
+        if not self._defer_urls_editor(request, obj):
+            return fieldsets
+        link = "edit_urls_link" if self.has_change_permission(request, obj) else "view_urls_link"
+        return [
+            (heading, {**options, "fields": tuple(link if field == "urls" else field for field in options["fields"])})
+            for heading, options in fieldsets
+        ]
+
+    def get_readonly_fields(self, request, obj=None):
+        fields = super().get_readonly_fields(request, obj)
+        if obj is None:
+            return fields
+        if self._defer_urls_editor(request, obj):
+            return (*fields, "created_by", "edit_urls_link", "view_urls_link")
+        return (*fields, "created_by")
+
+    @admin.display(description="URLs")
+    def edit_urls_link(self, obj):
+        return format_html('<a href="?edit_urls=1">{}</a>', "Edit URLs")
+
+    @admin.display(description="URLs")
+    def view_urls_link(self, obj):
+        return format_html('<a href="?edit_urls=1">{}</a>', "View URLs")
 
     def get_urls(self):
         urls = super().get_urls()
@@ -1162,7 +1184,12 @@ class CrawlAdmin(ConfigEditorMixin, BaseModelAdmin):
 
     @admin.display(description="Snapshots")
     def snapshots_changelist(self, obj):
-        return self.admin_site._registry[Snapshot].render_embedded_changelist(self.request, {"crawl_id": str(obj.pk)})
+        request = self.request
+        if "edit_urls" in request.GET:
+            request = copy(request)
+            request.GET = request.GET.copy()
+            request.GET.pop("edit_urls")
+        return self.admin_site._registry[Snapshot].render_embedded_changelist(request, {"crawl_id": str(obj.pk)})
 
     def delete_snapshot_view(self, request: HttpRequest, object_id: str, snapshot_id: str):
         if request.method != "POST":

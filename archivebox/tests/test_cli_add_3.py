@@ -14,7 +14,9 @@ import re
 import subprocess
 
 import psutil
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from threading import Event, Thread
 
 import pytest
 from django.utils import timezone
@@ -26,7 +28,6 @@ from archivebox.tests.conftest import (
     cli_env,
     run_archivebox_cmd,
     run_queued_crawls,
-    resolve_abxpkg_chrome_env,
 )
 
 from archivebox.tests.test_orm_helpers import use_archivebox_db
@@ -114,18 +115,49 @@ def test_add_interrupts_background_only_capture(initialized_archive, choice):
         os.close(master)
 
 
-def test_background_completions_render_above_interrupt_prompt(initialized_archive, recursive_test_site):
-    env = cli_env(WGET_ARGS_EXTRA='["--limit-rate=20"]', INFINISCROLL_SCROLL_DELAY="10000", CHROME_HEADLESS="True")
-    # The timed observation is for a running infinite-scroll hook. Resolve its
-    # real browser and wget dependencies before the readiness window begins.
-    installed = run_archivebox_cmd(
-        ["install", "wget", "chrome"],
-        cwd=initialized_archive,
-        env=env,
-        timeout=600,
-    )
+@pytest.fixture
+def interrupt_render_site():
+    body = b"<html><body>ArchiveBox interrupt fixture</body></html>"
+    requests = {"archivebox-interrupt-wget": Event(), "archivebox-interrupt-parser": Event()}
+    release_wget, release_parser = Event(), Event()
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            agent = self.headers.get("User-Agent", "")
+            if self.path != "/" or agent not in requests:
+                self.send_error(404)
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            requests[agent].set()
+            if agent == "archivebox-interrupt-wget":
+                release_wget.wait()
+                self.wfile.write(body)
+            else:
+                release_parser.wait()
+
+        def log_message(self, format, *args):
+            pass
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
+        thread = Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            yield f"http://127.0.0.1:{server.server_port}/", body, requests, release_wget
+        finally:
+            release_wget.set()
+            release_parser.set()
+            server.shutdown()
+            thread.join()
+
+
+def test_background_completions_render_above_interrupt_prompt(initialized_archive, interrupt_render_site):
+    url, body, requests, release_wget = interrupt_render_site
+    env = cli_env(WGET_USER_AGENT="archivebox-interrupt-wget", USER_AGENT="archivebox-interrupt-parser")
+    installed = run_archivebox_cmd(["install", "wget"], cwd=initialized_archive, env=env, timeout=600)
     assert installed.returncode == 0, installed.stderr or installed.stdout
-    env.update(resolve_abxpkg_chrome_env(Path(env["ABXPKG_LIB_DIR"]), env))
 
     master, slave = pty.openpty()
     termios.tcsetwinsize(slave, (40, 200))
@@ -149,10 +181,8 @@ def test_background_completions_render_above_interrupt_prompt(initialized_archiv
 
     try:
         result = run_archivebox_cmd(
-            ["add", "--depth=1", "--plugins=wget,infiniscroll,parse_html_urls", recursive_test_site["root_url"]],
+            ["add", "--depth=1", "--plugins=wget,parse_html_urls,parse_txt_urls", url],
             cwd=initialized_archive,
-            # The small test-owned page still transfers slowly enough for wget
-            # to finish while the real foreground hook's prompt is open.
             env=env,
             stdin=slave,
             stdout=slave,
@@ -160,23 +190,35 @@ def test_background_completions_render_above_interrupt_prompt(initialized_archiv
             wait=False,
             start_new_session=True,
         )
-        read_until(lambda: (scroll := result_for("infiniscroll")) is not None and scroll.status == "started")
+        # The foreground parser fetches the original URL rather than reading
+        # wget's mirror. Keep both real HTTP responses open until the prompt.
+        read_until(lambda: all(request.is_set() for request in requests.values()))
         result.send_signal(signal.SIGINT)
         read_until(lambda: b"Choice [skip]:" in output)
         read_until(lambda: not termios.tcgetattr(slave)[3] & termios.ICANON)
         before_completion = len(output)
+        release_wget.set()
+
+        def completion_above_prompt():
+            screen_updates = re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", output[before_completion:].decode(errors="replace"))
+            return re.search(
+                r"on_Snapshot__35_wget[^\r\n]*\bsucceeded\b.*?Interrupted on_Snapshot__70_parse_html_urls.*?Choice \[skip\]:",
+                screen_updates,
+                re.DOTALL,
+            )
+
         read_until(lambda: (wget := result_for("wget")) is not None and wget.status == "succeeded")
-        read_until(lambda: b"Choice [skip]:" in output[before_completion:])
-        screen_updates = re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", output[before_completion:].decode(errors="replace"))
-        completed_at = screen_updates.index("on_Snapshot__35_wget")
-        prompt_at = screen_updates.rindex("Interrupted on_Snapshot__45_infiniscroll")
-        assert "succeeded" in screen_updates[completed_at:prompt_at], screen_updates
-        assert completed_at < prompt_at < screen_updates.rindex("Choice [skip]:"), screen_updates
-        assert result_for("parse_html_urls") is None
+        read_until(completion_above_prompt)
+        with use_archivebox_db(initialized_archive):
+            wget = ArchiveResult.objects.get(plugin="wget")
+            assert (wget.snapshot.output_dir / wget.output_str).read_bytes() == body
+        assert result_for("parse_txt_urls") is None
         (initialized_archive / "interrupt-terminal.txt").write_bytes(output)
         os.write(master, b"a")
         read_until(lambda: result.poll() is not None)
         assert result.returncode == 130, output.decode(errors="replace")
+        parser = result_for("parse_html_urls")
+        assert parser is not None and parser.status == "skipped"
         assert b"Traceback" not in output
     finally:
         if result is not None and result.poll() is None:

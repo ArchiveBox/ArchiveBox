@@ -137,6 +137,7 @@ services:
 #         driver_opts:
 #             remote: 'examplegoogledrive:archivebox'
 #             allow_other: 'true'
+#             dir_cache_time: 10m
 #             vfs_cache_mode: full
 #             poll_interval: 0
 

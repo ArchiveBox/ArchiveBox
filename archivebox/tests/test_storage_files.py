@@ -30,6 +30,23 @@ def test_file_field_uses_existing_archive(snapshot):
         assert stream.read() == b"two"
 
 
+@pytest.mark.django_db(transaction=True)
+def test_backfill_keeps_live_files_when_snapshot_deleted_after_scan(snapshot):
+    from archivebox.storage.inventory import register_files, snapshot_files
+
+    removed = type(snapshot).objects.create(crawl=snapshot.crawl, url="https://www.postgresql.org/docs/current/")
+    batch = []
+    for capture in (snapshot, removed):
+        capture.write_index_jsonl()
+        batch.extend(snapshot_files(capture, []))
+    assert {item["snapshot_id"] for item in batch} == {removed.pk, snapshot.pk}
+    removed.delete()
+    register_files(batch, File, "default")
+    assert set(File.objects.values_list("snapshot_id", "path")) == {
+        (snapshot.pk, item["path"]) for item in batch if item["snapshot_id"] == snapshot.pk
+    }
+
+
 @pytest.mark.parametrize("version", ["0.7.0", "0.9.5"])
 @pytest.mark.django_db(transaction=True)
 def test_backfill_preserves_files_and_is_restartable(snapshot, version):

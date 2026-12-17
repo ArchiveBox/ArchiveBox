@@ -61,6 +61,13 @@ def test_native_add_header_and_tip_dismissal(admin_user, live_server, browser_ru
             assert "Core" not in rendered
             assert "› ›" not in " ".join(rendered.split())
             assert rendered.count(expected) == 1
+            if path == "/admin/core/snapshot/":
+                heading = page.locator(".library-empty h2")
+                expect(heading).to_be_visible()
+                assert page.evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth")
+                badge = heading.bounding_box()
+                assert badge["width"] < page.locator(".library-empty p").bounding_box()["width"]
+                assert badge["x"] + badge["width"] / 2 == pytest.approx(page.viewport_size["width"] / 2, abs=1)
         browser.close()
 
 

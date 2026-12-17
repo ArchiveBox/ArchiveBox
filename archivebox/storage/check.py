@@ -6,6 +6,7 @@ import os
 import signal
 import socket
 import sys
+from contextlib import suppress
 from time import perf_counter
 from uuid import uuid4
 
@@ -23,6 +24,8 @@ def failure(stage, exc):
     # request URLs. Only return fixed messages to the browser.
     response = getattr(exc, "response", None)
     code = response.get("Error", {}).get("Code") if isinstance(response, dict) else None
+    if type(exc).__name__ == "ParamValidationError" and "Invalid bucket name" in str(exc):
+        return {"error": "Invalid bucket name.", "field": "bucket_name"}
     if code == "NoSuchBucket":
         return {"error": "Bucket not found.", "field": "bucket_name"}
     if code in {"InvalidAccessKeyId", "SignatureDoesNotMatch", "InvalidToken"}:
@@ -65,7 +68,15 @@ def measure(data):
                 events.register(f"after-call.s3.{operation}", remember_version)
         stage = "Upload"
         start = perf_counter()
-        saved = storage.save(name, content)
+        try:
+            saved = storage.save(name, content)
+        except Exception as exc:
+            # A timeout can hide a successful write. Try the unique key once,
+            # without turning a rejected login into a second connection attempt.
+            if isinstance(exc, TimeoutError) or "Timeout" in type(exc).__name__:
+                with suppress(Exception):
+                    storage.delete(name)
+            raise
         uploaded = perf_counter()
         try:
             if saved != name:

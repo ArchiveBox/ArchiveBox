@@ -120,14 +120,17 @@ def test_local_deletion_needs_no_storage_worker(snapshot, settings):
 
 @pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize("expired", [False, True])
-def test_storage_delete_queued_and_scoped(snapshot, bucket, settings, expired):
+@pytest.mark.parametrize("automatic", [False, True])
+def test_storage_delete_queued_and_scoped(snapshot, bucket, settings, expired, automatic):
+    import json
+
     from django.utils import timezone
     from archivebox.storage.cleanup import drain_deletions
     from archivebox.storage.workers import upload
     from archivebox.machine.models import Process
     from archivebox.core.models import ArchiveResult
 
-    settings.ARCHIVE_STORAGE_UPLOAD = True
+    settings.ARCHIVE_STORAGE_UPLOAD = automatic
     root = snapshot.output_dir
     path = root / "title/title.txt"
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -142,7 +145,12 @@ def test_storage_delete_queued_and_scoped(snapshot, bucket, settings, expired):
     other.parent.mkdir(exist_ok=True)
     other.write_text(snapshot.url)
     assert snapshot.seal()
+    snapshot.write_index_jsonl()
+    index = root / CONSTANTS.JSONL_INDEX_FILENAME
+    remote_index = bucket / index.relative_to(CONSTANTS.ARCHIVE_DIR)
+    result_id = str(result.pk)
     upload("snapshot", snapshot.pk)
+    assert result_id in remote_index.read_text()
     remote = bucket / path.relative_to(CONSTANTS.ARCHIVE_DIR)
     retained = bucket / other.relative_to(CONSTANTS.ARCHIVE_DIR)
     unknown = retained.with_name("unregistered.html")
@@ -152,6 +160,10 @@ def test_storage_delete_queued_and_scoped(snapshot, bucket, settings, expired):
     drain_deletions(storages["archive"])
     assert not remote.exists() and retained.exists()
     assert not File.objects.filter(snapshot=snapshot, path__endswith="/title.txt").exists()
+    upload("snapshot", snapshot.pk)
+    assert remote_index.read_bytes() == index.read_bytes()
+    records = [json.loads(line) for line in remote_index.read_text().splitlines()]
+    assert not any(row.get("id") == result_id for row in records)
     if expired:
         type(snapshot).objects.filter(pk=snapshot.pk).update(delete_at=timezone.now())
         assert type(snapshot).delete_expired(backfill_missing=False) == 1
@@ -410,5 +422,14 @@ def test_storage_check_validates_without_saving(admin_client, django_user_model)
     )
     assert response.status_code == 400
     assert response.json()["field"] == "endpoint_url"
+    assert secret.encode() not in response.content
+    # Let the real S3 client reject the bucket before any network I/O.
+    response = admin_client.post(
+        url,
+        {"endpoint_url": "http://127.0.0.1:9000", "bucket_name": "invalid bucket", "access_key": secret, "secret_key": secret},
+        **host,
+    )
+    assert response.status_code == 200
+    assert response.json() == {"error": "Invalid bucket name.", "field": "bucket_name"}
     assert secret.encode() not in response.content
     assert not Machine.objects.filter(config__has_key=TOKEN).exists()

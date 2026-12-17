@@ -12,6 +12,7 @@ from archivebox.crawls.models import Crawl
 from archivebox.machine.models import Binary, Process
 from archivebox.tests.conftest import run_archivebox_cmd, cli_env
 from archivebox.tests.test_orm_helpers import use_archivebox_db
+from archivebox.tests.test_recursive_crawl_2 import assert_explained_serial_admission
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -130,7 +131,7 @@ def test_recursive_crawl_respects_depth_limit(initialized_archive, recursive_tes
 
 
 def test_recursive_crawl_depth_two_writes_real_outputs_and_process_records(initialized_archive, recursive_test_site):
-    """Follow the site's links and verify the saved pages and concurrent hooks."""
+    """Follow the site's links and verify the saved pages and their hooks."""
     root_url = recursive_test_site["root_url"]
     children = recursive_test_site["child_urls"]
     grandchildren = recursive_test_site["deep_urls"]
@@ -153,7 +154,7 @@ def test_recursive_crawl_depth_two_writes_real_outputs_and_process_records(initi
             root_url,
         ],
         cwd=initialized_archive,
-        env=cli_env(live=True, URL_ALLOWLIST=r"127\.0\.0\.1[:/].*", CRAWL_MAX_CONCURRENT_SNAPSHOTS="3"),
+        env=cli_env(live=True, TZ="UTC", URL_ALLOWLIST=r"127\.0\.0\.1[:/].*", CRAWL_MAX_CONCURRENT_SNAPSHOTS="3"),
         timeout=240,
     )
     assert result.returncode == 0, result.stderr or result.stdout
@@ -198,12 +199,21 @@ def test_recursive_crawl_depth_two_writes_real_outputs_and_process_records(initi
         assert all(process.status == Process.StatusChoices.EXITED for process in processes)
         intervals = list(processes.values_list("archiveresult__snapshot_id", "started_at", "ended_at").distinct())
 
-    assert any(
+    overlapping = any(
         left_id != right_id and left_start < right_end and right_start < left_end
         for index, (left_id, left_start, left_end) in enumerate(intervals)
         for right_id, right_start, right_end in intervals[index + 1 :]
         if left_start and left_end and right_start and right_end
-    ), intervals
+    )
+    if not overlapping:
+        # The first capture measures its own cost. Later captures may run
+        # serially only when the owned runner records insufficient headroom.
+        starts = [
+            min(start for snapshot_id, start, _end in intervals if snapshot_id == snapshots[url].id and start)
+            for url in [*children, *grandchildren]
+        ]
+        (runner_log,) = (initialized_archive / "logs").glob("worker_runner_add_*.log")
+        assert_explained_serial_admission(runner_log.read_text(), str(crawl.id), starts)
 
 
 @pytest.mark.timeout(1200)

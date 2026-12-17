@@ -2923,31 +2923,6 @@ body.model-snapshot.change-list #changelist-form > .results {
     justify-content: center;
 }
 
-.model-snapshot.change-list #toolbar .snapshot-view-icon {
-    display: grid;
-    width: 15px;
-    height: 15px;
-    gap: 2px;
-}
-
-.model-snapshot.change-list #toolbar .snapshot-view-icon span {
-    display: block;
-    min-width: 0;
-    min-height: 0;
-    border: 1px solid #64748b;
-    border-radius: 2px;
-    background: #f8fafc;
-}
-
-.model-snapshot.change-list #toolbar .snapshot-view-icon-grid {
-    grid-template-columns: repeat(2, 1fr);
-    grid-template-rows: repeat(2, 1fr);
-}
-
-.model-snapshot.change-list #toolbar .snapshot-view-icon-list {
-    grid-template-rows: repeat(3, 1fr);
-}
-
 .model-snapshot.change-list #toolbar .filter-pane-toggle {
     display: inline-flex;
     width: 96px;

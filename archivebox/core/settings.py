@@ -598,6 +598,7 @@ SIGNAL_WEBHOOKS: dict[str, object] = {
     "CIPHER_KEY": base64.b64encode(hashlib.sha256(f"archivebox.webhooks:{SECRET_KEY}".encode()).digest()).decode(),
     "HIDE_TOKEN": True,
     "TIMEOUT": 30,
+    "SERIALIZER": "archivebox.api.webhooks.serialize_webhook",
     "TASK_HANDLER": "archivebox.api.webhooks.transaction_on_commit_task_handler",
     "ERROR_HANDLER": "archivebox.api.webhooks.warning_error_handler",
     "HOOKS": {},

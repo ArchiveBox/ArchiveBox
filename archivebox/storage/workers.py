@@ -93,10 +93,9 @@ def rerun_outputs(snapshot, started, prefix):
             name = result.output_file_path(key, manifest)
             if name and not metadata.get("is_dir"):
                 outputs[prefix + name] = (result.pk, metadata.get("size"), result.start_ts.timestamp(), result.end_ts.timestamp())
-    # Sealing also rewrites the snapshot's own receipt outside the plugin
-    # directories. It has no ArchiveResult FK or declared size of its own.
-    if outputs:
-        outputs[prefix + CONSTANTS.JSONL_INDEX_FILENAME] = (None, None, started, time.time())
+    # Deleting the last result also rewrites the index. There need not
+    # be any successful plugin outputs left to publish alongside it.
+    outputs[prefix + CONSTANTS.JSONL_INDEX_FILENAME] = (None, None, started, time.time())
     return outputs
 
 
@@ -116,6 +115,21 @@ def replace_output(remote, name, source, existing, started):
             return compare_remote(remote, name, source)
         with atomic_write(path, mode="wb", overwrite=True) as target:
             shutil.copyfileobj(source, target)
+        return
+    if not hasattr(remote, "replace"):
+        from copy import copy
+
+        # Django's save() picks a different filename on collision. A declared
+        # replacement must keep the exact validated archive key. Set overwrite
+        # options on a private copy so unrelated uploads keep their defaults.
+        if hasattr(remote, "overwrite_files"):
+            remote = copy(remote)
+            remote.overwrite_files = True
+        if hasattr(remote, "write_mode"):
+            remote = copy(remote)
+            remote.write_mode = "overwrite"
+        if remote._save(name, File(source, name=name)) != name:
+            raise OSError(f"Storage changed the archive key: {name}")
         return
     obj = existing.get(name) if existing else None
     # Never replace a materialized rclone alias or an object that was
@@ -244,6 +258,7 @@ def upload_capture(capture, storage, since=0, *, candidates=None):
 def _upload_capture(capture, storage, since, candidates, stack):
     from abx_dl.output_files import guess_mimetype
     from archivebox.core.models import ArchiveResult, Snapshot
+    from archivebox.storage.cleanup import queue_peer_cleanup
     from archivebox.storage.inventory import register_files, register_snapshots
     from archivebox.storage.models import File
 
@@ -336,6 +351,7 @@ def _upload_capture(capture, storage, since, candidates, stack):
             jobs[_uploads.submit(upload_file, storage, name, signature, existing, replacements.get(name))] = name
         # Drain the batch even on a conflict. Otherwise retries redo successful
         # siblings and a failed task can race the next pass for the same key.
+        replaced = []
         for job in as_completed(jobs):
             name = jobs[job]
             try:
@@ -350,9 +366,14 @@ def _upload_capture(capture, storage, since, candidates, stack):
                     if name in replacements or known[name] != (size, mime):
                         fields = {"size": size, "mimetype": mime}
                         if name in replacements:
+                            replaced.append(name)
                             fields["archiveresult_id"] = replacements[name][0]
                         catalog.filter(snapshot=capture, path=name).update(**fields)
                 completed[name.removeprefix(prefix)] = pending[name]
+        if replaced:
+            # One queue entry per peer and batch, only after successful
+            # publication. Local reads never need to ask another machine.
+            queue_peer_cleanup(capture, replaced=replaced)
         save_checkpoint(checkpoint, completed)
     if failure:
         raise failure
@@ -579,7 +600,7 @@ def run():
     from archivebox.storage.backends import archive_storage
     from archivebox.storage.cleanup import drain_deletions, register_storage_worker
 
-    if not settings.ARCHIVE_STORAGE_UPLOAD or "archive_remote" not in settings.STORAGES:
+    if "archive_remote" not in settings.STORAGES:
         return
     register_storage_worker()
     storage = archive_storage()
@@ -592,9 +613,16 @@ def run():
         full = time.monotonic() >= next_scan
         close_old_connections()
         drain_deletions(storage)
-        since = reconcile(storage, verified, since=None if full else since, retry=retry, max_bytes=settings.ARCHIVE_STORAGE_CACHE_MAX_BYTES)
-        if full:
-            next_scan = time.monotonic() + 180
+        if settings.ARCHIVE_STORAGE_UPLOAD:
+            since = reconcile(
+                storage,
+                verified,
+                since=None if full else since,
+                retry=retry,
+                max_bytes=settings.ARCHIVE_STORAGE_CACHE_MAX_BYTES,
+            )
+            if full:
+                next_scan = time.monotonic() + 180
         time.sleep(2)
 
 

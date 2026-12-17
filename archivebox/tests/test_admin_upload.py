@@ -177,8 +177,16 @@ def test_large_csv_upload_preserves_full_input(live_server, admin_user, browser_
             }""")
             assert preview == expected_preview
             assert page.locator(".detected-url-item").count() <= 100
-            page.locator("#submit").click()
+            with page.expect_response(
+                lambda response: (
+                    response.request.is_navigation_request() and response.request.method == "GET" and "/change/" in response.url
+                ),
+            ) as crawl_page:
+                page.locator("#submit").click()
             page.wait_for_url("**/admin/crawls/crawl/*/change/")
+            assert len(crawl_page.value.body()) < source.stat().st_size
+            expect(page.get_by_role("link", name="Edit URLs", exact=True)).to_be_visible()
+            expect(page.locator("#id_urls")).to_have_count(0)
         finally:
             browser.close()
     imported = Crawl.objects.exclude(pk=crawl.pk).get()
@@ -389,3 +397,65 @@ def test_upload_file_preview_matches_existing_text(admin_user, settings, tmp_pat
         with source.open("rb") as stream:
             assert client.post("/add/", {**fields, "url": stream}).status_code == 400
     assert not Crawl.objects.exists()
+
+
+@pytest.mark.django_db
+def test_large_crawl_urls_open_only_in_native_editor(admin_user, django_user_model):
+    import json
+
+    from django.contrib.auth.models import Permission
+    from django.test import Client
+    from lxml.html import fromstring
+
+    from archivebox.tests.conftest import ADMIN_TEST_HOST
+
+    raw = "https://archivebox.io/\r\n" + "# local editor fixture\r\n" * 2300
+    crawl = Crawl.objects.create(created_by=admin_user, urls=raw)
+    path = crawl.admin_change_url
+    options = {"HTTP_HOST": ADMIN_TEST_HOST}
+    owner = Client(enforce_csrf_checks=True)
+    owner.force_login(admin_user)
+    for suffix in ("", "?edit_urls=0", "?edit_urls=1&edit_urls=1"):
+        response = owner.get(path + suffix, **options)
+        assert response.status_code == 200
+        assert b'id="id_urls"' not in response.content
+        assert b"Edit URLs" in response.content
+    editor = owner.get(path + "?edit_urls=1", **options)
+    assert editor.status_code == 200
+    assert editor.context["adminform"].form.initial["urls"] == raw
+    assert b'id="id_urls"' in editor.content
+
+    def form_data(**changes):
+        return {
+            "status": crawl.status,
+            "max_depth": crawl.max_depth,
+            "label": "Updated metadata",
+            "config": json.dumps({}),
+            "url_filters_allowlist": "",
+            "url_filters_denylist": "",
+            "_continue": "Save",
+            **changes,
+        }
+
+    assert owner.post(path + "?edit_urls=1", form_data(urls="https://archivebox.io/other"), **options).status_code == 403
+    csrf = fromstring(editor.content).xpath('//input[@name="csrfmiddlewaretoken"]/@value')[0]
+    saved = owner.post(path, form_data(csrfmiddlewaretoken=csrf, urls="ignored on metadata save"), **options)
+    assert saved.status_code == 302
+    crawl.refresh_from_db()
+    assert crawl.label == "Updated metadata"
+    assert crawl.urls == raw
+
+    viewer = django_user_model.objects.create_user(username="local-viewer", is_staff=True)
+    reader = Client()
+    reader.force_login(viewer)
+    assert reader.get(path + "?edit_urls=1", **options).status_code == 403
+    viewer.user_permissions.add(*Permission.objects.filter(codename__in=("view_crawl", "view_snapshot")))
+    response = reader.get(path, **options)
+    assert response.status_code == 200 and b"View URLs" in response.content and b"Edit URLs" not in response.content
+    assert reader.post(path + "?edit_urls=1", form_data(urls="https://archivebox.io/other"), **options).status_code == 403
+
+    edited = owner.post(path + "?edit_urls=1", form_data(csrfmiddlewaretoken=csrf, urls="https://archivebox.io/other"), **options)
+    assert edited.status_code == 302
+    crawl.refresh_from_db()
+    assert crawl.urls == "https://archivebox.io/other"
+    assert b'id="id_urls"' in owner.get(path, **options).content

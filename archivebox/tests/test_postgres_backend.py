@@ -910,3 +910,53 @@ assert not Snapshot.objects.exists()
     assert result.returncode == 0, result.stderr
     assert local.read_text() == "https://www.postgresql.org/docs/current/"
     assert not (bucket / name).exists()
+
+    # Rewrite a same-size file on Lime while the two other workers are offline.
+    # Old copies are usable until the next worker pass, with no remote stat
+    # or extra database work on local reads.
+    create = """
+snapshot = Snapshot.objects.create(crawl=Crawl.objects.get(), url="https://www.postgresql.org/about/", status="started")
+assert snapshot.seal()
+"""
+    run_archivebox_cmd(
+        ["manage", "shell", "-c", common + create + publish.removeprefix(common)],
+        cwd=nodes[1][0],
+        env=nodes[1][1],
+        check=True,
+    )
+    for data, env in (nodes[0], nodes[2]):
+        run_archivebox_cmd(["manage", "shell", "-c", restore], cwd=data, env=env, check=True)
+    rerun = (
+        common
+        + """
+from archivebox.core.models import ArchiveResult
+from archivebox.storage.workers import prepare_rerun
+from django.utils import timezone
+snapshot = Snapshot.objects.get()
+entry = File.objects.get(path__endswith="/title/title.txt")
+prepare_rerun(snapshot)
+started = timezone.now()
+path = Path(entry.path.path)
+path.write_text(snapshot.url.upper())
+ArchiveResult.objects.create(snapshot=snapshot, plugin="title", status="succeeded", start_ts=started,
+    end_ts=timezone.now(), output_files={"title.txt": {"size": path.stat().st_size}})
+upload("snapshot", snapshot.pk)
+assert (bucket / entry.path.name).read_text() == snapshot.url.upper()
+"""
+    )
+    run_archivebox_cmd(["manage", "shell", "-c", rerun], cwd=nodes[1][0], env=nodes[1][1], check=True)
+    refresh = (
+        common
+        + """
+from archivebox.storage.backends import archive_storage
+from archivebox.storage.cleanup import drain_deletions
+entry = File.objects.get(path__endswith="/title/title.txt")
+path = Path(entry.path.path)
+assert path.read_text() == Snapshot.objects.get().url
+drain_deletions(archive_storage())
+assert not path.exists()
+assert archive_storage().restore(entry.path.name).read_text() == Snapshot.objects.get().url.upper()
+"""
+    )
+    for data, env in (nodes[0], nodes[2]):
+        run_archivebox_cmd(["manage", "shell", "-c", refresh], cwd=data, env=env, check=True)
