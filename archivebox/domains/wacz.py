@@ -16,6 +16,7 @@ from collections.abc import Callable, Iterable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import BinaryIO
+from urllib.parse import urlsplit
 
 
 def write_site_wacz(
@@ -28,6 +29,7 @@ def write_site_wacz(
     max_bytes: int = 0,
     remaining: list | None = None,
     snapshot_ids: dict | None = None,
+    recording_urls: dict[Path, str] | None = None,
 ) -> int:
     """Write one portable WACZ and return its recording count.
 
@@ -48,6 +50,12 @@ def write_site_wacz(
         "software": "ArchiveBox",
         "resources": [],
     }
+
+    automatic_urls = recording_urls if not main_url else None
+    main_url_bytes = 0
+    if automatic_urls is not None:
+        # Select only from admitted recordings, including on continuation parts.
+        del package["mainPageUrl"]
 
     def member_overhead(name):
         # Reserve both ZIP headers, maximum ZIP64 extras, and a streaming data
@@ -78,13 +86,27 @@ def write_site_wacz(
         # reading gigabytes of source data. Include the UT extra in both headers
         # and JSON separators, then continue past large files to fill free space.
         additional_bytes = size + member_overhead(name) + 18 + len(json.dumps(resource).encode("utf-8")) + (2 if paths else 0)
-        if max_bytes and estimated_bytes + additional_bytes > max_bytes:
+        candidate_url = automatic_urls.get(path, "") if automatic_urls is not None else ""
+        url_bytes = main_url_bytes
+        if candidate_url and (not main_url or (urlsplit(candidate_url).path in {"", "/"} and urlsplit(main_url).path not in {"", "/"})):
+            # The one-field object's braces balance the added comma and space.
+            url_bytes = len(json.dumps({"mainPageUrl": candidate_url}, ensure_ascii=False).encode("utf-8"))
+            if max_bytes and estimated_bytes + additional_bytes + url_bytes - main_url_bytes > max_bytes:
+                # An optional URL should not displace a complete recording.
+                candidate_url = ""
+                url_bytes = main_url_bytes
+        else:
+            candidate_url = ""
+        if max_bytes and estimated_bytes + additional_bytes + url_bytes - main_url_bytes > max_bytes:
             if remaining is not None:
                 remaining.append(str(path))
             else:
                 skipped += 1
             continue
-        estimated_bytes += additional_bytes
+        estimated_bytes += additional_bytes + url_bytes - main_url_bytes
+        if candidate_url:
+            package["mainPageUrl"] = main_url = candidate_url
+            main_url_bytes = url_bytes
         total_bytes += size
         paths.append(path)
         package["resources"].append(resource)

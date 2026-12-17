@@ -260,9 +260,9 @@ def write_static_site(destination, snapshots, *, title, progress, max_bytes=0):
 def write_wacz_site(destination, snapshots, *, title, progress, max_bytes=0, pending=None, remaining=None):
     recordings = []
     snapshot_ids = {}
+    recording_urls = {}
     seen = set()
     reported_at = 0.0
-    main_url = ""
     for snapshot in snapshots:
         results = list(snapshot.archiveresult_set.all())
         root = snapshot.output_dir.resolve()
@@ -288,9 +288,8 @@ def write_wacz_site(destination, snapshots, *, title, progress, max_bytes=0, pen
                         reported_at = now
                     recordings.append(path)
                     snapshot_ids[path] = str(snapshot.pk)
+                    recording_urls[path] = snapshot.url
                     seen.add(path)
-                if not main_url or (urlsplit(snapshot.url).path in {"", "/"} and urlsplit(main_url).path not in {"", "/"}):
-                    main_url = snapshot.url
     with (destination / "site.wacz").open("xb") as output:
         if pending is not None and seen != {Path(path) for path in pending}:
             raise ValueError("The remaining recordings changed. Start a new export.")
@@ -298,7 +297,8 @@ def write_wacz_site(destination, snapshots, *, title, progress, max_bytes=0, pen
             output,
             recordings,
             title=title,
-            main_url=main_url,
+            main_url="",
+            recording_urls=recording_urls,
             progress=progress,
             max_bytes=max_bytes,
             remaining=remaining,

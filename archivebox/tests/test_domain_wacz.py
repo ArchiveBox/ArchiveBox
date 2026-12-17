@@ -104,3 +104,127 @@ def test_exported_replay_assets_use_installed_plugin(cached_abxpkg_lib_dir):
     assert assets["replay/ui.js"] == (extension / "ui.js").read_bytes()
     assert len(assets["replay/sw.js"]) > 1000
     assert b"<html" in assets["replay/replay.html"].lower()
+
+
+@pytest.mark.django_db
+def test_capped_site_wacz_start_url_belongs_to_this_part(tmp_path, crawl):
+    from io import BytesIO
+    from random import Random
+
+    from warcio.archiveiterator import ArchiveIterator
+    from warcio.statusandheaders import StatusAndHeaders
+    from warcio.warcwriter import WARCWriter
+
+    from archivebox.core.models import ArchiveResult, Snapshot
+    from archivebox.domains.exports import write_wacz_site
+
+    urls = ("https://fixture.test/articles/" + "résumé-" * 110, "https://fixture.test/")
+    paths = []
+    originals = []
+    for index, url in enumerate(urls):
+        snapshot = Snapshot.objects.create(url=url, crawl=crawl)
+        relative = "archivewebpage/archive.wacz"
+        path = snapshot.output_dir / relative
+        path.parent.mkdir(parents=True)
+        warc = BytesIO()
+        writer = WARCWriter(warc, gzip=True)
+        writer.write_record(
+            writer.create_warc_record(
+                url,
+                "response",
+                payload=BytesIO(Random(index).randbytes(9000 + index * 7000)),
+                http_headers=StatusAndHeaders("200 OK", [("Content-Type", "application/octet-stream")], protocol="HTTP/1.1"),
+                warc_headers_dict={"WARC-Date": "2026-12-17T00:00:00Z"},
+            ),
+        )
+        data = warc.getvalue()
+        archive_name = "archive/data.warc.gz"
+        with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_STORED) as child:
+            child.writestr(archive_name, data)
+            child.writestr(
+                "pages/pages.jsonl",
+                '{"format":"json-pages-1.0","id":"pages"}\n' + json.dumps({"url": url, "ts": "2026-12-17T00:00:00Z"}) + "\n",
+            )
+            child.writestr(
+                "indexes/index.cdxj",
+                "test,fixture)"
+                + url.removeprefix("https://fixture.test")
+                + " 20261217000000 "
+                + json.dumps({"url": url, "filename": "data.warc.gz", "offset": "0", "length": str(len(data)), "status": "200"})
+                + "\n",
+            )
+            child.writestr(
+                "datapackage.json",
+                json.dumps({"profile": "data-package", "resources": [{"path": archive_name, "bytes": len(data)}]}),
+            )
+        original = path.read_bytes()
+        ArchiveResult.objects.create(
+            snapshot=snapshot,
+            plugin="archivewebpage",
+            status="succeeded",
+            output_str=relative,
+            output_files={relative: {"size": len(original)}},
+            output_size=len(original),
+        )
+        paths.append(path.resolve())
+        originals.append(original)
+
+    snapshots = list(Snapshot.objects.filter(crawl=crawl).order_by("created_at"))
+    limit = len(originals[1]) + 2000
+    pending = None
+    for index, url in enumerate(urls):
+        destination = tmp_path / f"part-{index}"
+        destination.mkdir()
+        remaining = []
+        assert (
+            write_wacz_site(
+                destination,
+                snapshots,
+                title="Owned recordings",
+                progress=lambda _: None,
+                max_bytes=limit,
+                pending=pending,
+                remaining=remaining,
+            )
+            == 1
+        )
+        assert remaining == ([str(paths[1])] if index == 0 else [])
+        output = destination / "site.wacz"
+        with zipfile.ZipFile(output) as bundle:
+            manifest_bytes = bundle.read("datapackage.json")
+            package = json.loads(manifest_bytes)
+            (resource,) = package["resources"]
+            recorded = bundle.read(resource["path"])
+            assert recorded == originals[index]
+            assert bundle.getinfo(resource["path"]).compress_type == zipfile.ZIP_STORED
+            with zipfile.ZipFile(BytesIO(recorded)) as child:
+                with child.open("archive/data.warc.gz") as warc_file:
+                    assert [entry.rec_headers.get_header("WARC-Target-URI") for entry in ArchiveIterator(warc_file)] == [url]
+            assert package["mainPageUrl"] == url
+            assert bundle.getinfo("datapackage.json").file_size == len(manifest_bytes)
+            assert len(manifest_bytes) + len(recorded) < output.stat().st_size <= limit
+        pending = set(remaining)
+    # The UTF-8 URL itself does not fit in this much tighter archive. Keep the
+    # recording intact rather than overflowing the cap or losing the page.
+    tight = tmp_path / "tight"
+    tight.mkdir()
+    tight_limit = len(originals[0]) + 1300
+    assert write_wacz_site(tight, snapshots[:1], title="Tight", progress=lambda _: None, max_bytes=tight_limit) == 1
+    tight_output = tight / "site.wacz"
+    with zipfile.ZipFile(tight_output) as bundle:
+        assert "mainPageUrl" not in json.loads(bundle.read("datapackage.json"))
+    assert tight_output.stat().st_size <= tight_limit
+
+    # Replacing that long URL by the included shorter homepage frees metadata
+    # bytes in exactly the part where both whole recordings just fit.
+    both = tmp_path / "both"
+    both.mkdir()
+    both_limit = sum(map(len, originals)) + 1700
+    assert write_wacz_site(both, snapshots, title="Both", progress=lambda _: None, max_bytes=both_limit) == 2
+    both_output = both / "site.wacz"
+    with zipfile.ZipFile(both_output) as bundle:
+        package = json.loads(bundle.read("datapackage.json"))
+        assert package["mainPageUrl"] == urls[1]
+        assert [bundle.read(resource["path"]) for resource in package["resources"]] == originals
+    assert both_output.stat().st_size <= both_limit
+    assert [path.read_bytes() for path in paths] == originals
