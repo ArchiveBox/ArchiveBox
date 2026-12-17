@@ -16,10 +16,12 @@
         image.addEventListener('load', () => {
             if (loading.get(template) !== image) return;
             if (template.isConnected) {
-                const initial = template.parentElement?.querySelector('.snapshot-thumbnail-initial');
-                if (initial) initial.hidden = true;
+                // Changing [hidden] on a live initial invalidates ancestor :has()
+                // selectors across the entire library on every screenshot load.
+                // The admin preview owns this fixed-size box. Keep its fallback
+                // until success, then swap both the letter and template at once.
                 image.hidden = false;
-                template.replaceWith(image);
+                template.parentElement.replaceChildren(image);
             }
             loading.delete(template);
             fillSlots();

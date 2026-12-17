@@ -187,6 +187,7 @@ def test_admin_previews_load_without_scrolling_and_after_panel_navigation(snapsh
         assert any("/screenshot/missing.png?" in url for url in requests)
         assert all("/_card/" not in url for url in requests)
         expect(last_thumbnail.locator(".snapshot-thumbnail-initial")).to_be_hidden()
+        expect(page.locator(".snapshot-thumbnail:has(img) .snapshot-thumbnail-initial")).to_have_count(0)
         assert page.evaluate("""() => {
             const paint = performance.getEntriesByName('first-contentful-paint')[0].startTime;
             const images = performance.getEntriesByType('resource').filter(entry => entry.name.includes('/preview/screenshot/'));
