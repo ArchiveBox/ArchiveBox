@@ -804,12 +804,35 @@ class CrawlAdmin(ConfigEditorMixin, BaseModelAdmin):
         self.request = request
         return super().add_view(request, form_url, extra_context)
 
-    def get_readonly_fields(self, request, obj=None):
-        fields = super().get_readonly_fields(request, obj)
-        return (*fields, "created_by") if obj is not None else fields
+    def _defer_urls_editor(self, request, obj):
+        # Use the same inline input budget as the Add page preview.
+        return obj is not None and len(obj.urls or "") > 50_000 and request.GET.getlist("edit_urls") != ["1"]
 
     def get_fieldsets(self, request, obj=None):
-        return self.fieldsets if obj else self.add_fieldsets
+        fieldsets = self.fieldsets if obj else self.add_fieldsets
+        if not self._defer_urls_editor(request, obj):
+            return fieldsets
+        link = "edit_urls_link" if self.has_change_permission(request, obj) else "view_urls_link"
+        return [
+            (heading, {**options, "fields": tuple(link if field == "urls" else field for field in options["fields"])})
+            for heading, options in fieldsets
+        ]
+
+    def get_readonly_fields(self, request, obj=None):
+        fields = super().get_readonly_fields(request, obj)
+        if obj is None:
+            return fields
+        if self._defer_urls_editor(request, obj):
+            return (*fields, "created_by", "edit_urls_link", "view_urls_link")
+        return (*fields, "created_by")
+
+    @admin.display(description="URLs")
+    def edit_urls_link(self, obj):
+        return format_html('<a href="?edit_urls=1">{}</a>', "Edit URLs")
+
+    @admin.display(description="URLs")
+    def view_urls_link(self, obj):
+        return format_html('<a href="?edit_urls=1">{}</a>', "View URLs")
 
     def get_urls(self):
         urls = super().get_urls()
@@ -1161,7 +1184,12 @@ class CrawlAdmin(ConfigEditorMixin, BaseModelAdmin):
 
     @admin.display(description="Snapshots")
     def snapshots_changelist(self, obj):
-        return self.admin_site._registry[Snapshot].render_embedded_changelist(self.request, {"crawl_id": str(obj.pk)})
+        request = self.request
+        if "edit_urls" in request.GET:
+            request = copy(request)
+            request.GET = request.GET.copy()
+            request.GET.pop("edit_urls")
+        return self.admin_site._registry[Snapshot].render_embedded_changelist(request, {"crawl_id": str(obj.pk)})
 
     def delete_snapshot_view(self, request: HttpRequest, object_id: str, snapshot_id: str):
         if request.method != "POST":
