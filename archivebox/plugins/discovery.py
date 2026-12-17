@@ -811,11 +811,13 @@ def get_snapshot_list_views() -> dict[str, dict[str, Any]]:
     for name, folder in [*folders, *template_directories("snapshot_list", "index.html")]:
         if folder.name in modes:
             raise ValueError(f"Duplicate snapshot_list entry: {modes[folder.name]['template']} and {folder}")
+        # Keep saved view URLs stable when a plugin changes its menu label.
+        title = folder / "title.txt"
         query = folder / "query.txt"
         icon = folder / "icon.svg"
         modes[folder.name] = {
             "plugin": name,
-            "title": folder.name.replace("_", " ").title(),
+            "title": title.read_text().strip() if title.is_file() else folder.name.replace("_", " ").title(),
             "query": query.read_text().strip() if query.is_file() else "",
             "icon": mark_safe(icon.read_text().strip()) if icon.is_file() else "",
             "template": folder / "index.html",
