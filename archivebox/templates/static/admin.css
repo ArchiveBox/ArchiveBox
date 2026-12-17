@@ -617,7 +617,23 @@ body.change-list:not(.model-snapshot) #changelist #changelist-form > .results {
 #user-tools .navbar-item > span[aria-hidden="true"] { display: inline-flex; align-items: center; justify-content: center; min-width: 16px; height: 16px; }
 #user-tools .navbar-item:hover, #user-tools details[open] > summary { background: #ffffff18; }
 #user-tools .navbar-item:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
-#user-tools .navbar-add-link { border: 1px solid #ffffff80; margin-right: auto; }
+/* Django removes the underline from hovered/focused links by zeroing their
+   bottom border. Keep all four sides of the Add button in those states. */
+#user-tools a.navbar-add-link {
+    border: 1px solid #ffffff80;
+    margin-right: auto;
+    transition: background-color 120ms ease, box-shadow 120ms ease, transform 150ms ease-out;
+}
+#user-tools .navbar-add-link:active {
+    background-color: #ffffff30;
+    box-shadow: inset 0 2px 4px #0003;
+    transform: translateY(1px) scale(.95);
+    transition-duration: 55ms;
+}
+@media (prefers-reduced-motion: reduce) {
+    #user-tools a.navbar-add-link { transition: none; }
+    #user-tools .navbar-add-link:active { transform: none; }
+}
 #user-tools .navbar-separator { opacity: .4; }
 #user-tools .navbar-spacer { width: 12px; }
 #user-tools .navbar-dropdown { position: relative; text-align: left; }
@@ -657,7 +673,7 @@ body.change-list:not(.model-snapshot) #changelist #changelist-form > .results {
 }
 @media (max-width: 430px) {
     #user-tools .navbar-add-label { display: none; }
-    #user-tools .navbar-add-link {
+    #user-tools a.navbar-add-link {
         flex: 0 0 40px;
         padding: 0;
         border: 0;

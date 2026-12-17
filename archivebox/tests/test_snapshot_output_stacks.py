@@ -19,6 +19,7 @@ from archivebox.config.common import ServerConfig
 from archivebox.tests.conftest import ADMIN_TEST_HOST, localhost_session
 
 pytestmark = pytest.mark.django_db
+IPHONE_USER_AGENT = "Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X) ArchiveBoxNative/iOS"
 FIXTURE = Path(__file__).parent / "fixtures" / "consolelog_preview.html"
 IMAGE_FIXTURE = Path(__file__).parents[2] / "publicsite" / "assets" / "social-card.png"
 
@@ -834,7 +835,12 @@ def test_mobile_snapshot_header_fits_short_title_tags_and_keeps_output_toggle_se
             executable_path=str(browser_runtime["chrome_binary"]),
             args=browser_runtime["chrome_args"],
         )
-        page = browser.new_page(viewport={"width": 1062, "height": 844})
+        # Let the embed script install the real Back control and all its
+        # layout classes together, just as it does in the phone WebView.
+        page = browser.new_page(
+            viewport={"width": 1062, "height": 844},
+            user_agent=IPHONE_USER_AGENT if native_app else None,
+        )
         page.goto(f"http://web.archivebox.localhost:{port}{snapshot.get_absolute_url()}/index.html", wait_until="domcontentloaded")
         summary = page.locator(".header-tags > summary")
         pills = summary.locator(".tag-pill:visible")
@@ -846,15 +852,16 @@ def test_mobile_snapshot_header_fits_short_title_tags_and_keeps_output_toggle_se
         expect(pills).to_have_count(len(tags))
         expect(counter).to_be_hidden()
         page.set_viewport_size({"width": 440, "height": 844})
-        if native_app:
-            page.evaluate(
-                "document.documentElement.classList.add('archivebox-native-app', 'archivebox-ios-app', 'archivebox-ios-phone')",
-            )
         page.evaluate("() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))")
         expect(pills.nth(2)).to_be_visible()
         assert all(pill.evaluate("el => el.scrollWidth <= el.clientWidth + 1") for pill in pills.all())
         expect(counter).to_have_text(f"+{len(tags) - pills.count()}")
         assert counter.is_visible()
+        logo = page.locator(".header-archivebox img")
+        expect(logo).to_be_visible()
+        assert logo.evaluate("async el => { await el.decode(); return el.naturalWidth > 0 }")
+        if native_app:
+            expect(page.locator(".header-archivebox")).to_have_attribute("href", "archivebox://back")
 
         toggle = page.get_by_role("button", name="Toggle saved outputs")
         assert toggle.evaluate("el => getComputedStyle(el).position") == "static"
@@ -1734,14 +1741,12 @@ def test_ios_phone_header_keeps_actions_and_capture_date_on_one_row(snapshot, li
             executable_path=str(browser_runtime["chrome_binary"]),
             args=["--host-resolver-rules=MAP *.archivebox.localhost 127.0.0.1"],
         )
-        page = browser.new_page(viewport={"width": 390, "height": 844})
-        page.goto(f"http://web.archivebox.localhost:{port}{snapshot.get_absolute_url()}/index.html", wait_until="domcontentloaded")
         for native_app in (False, True):
-            if native_app:
-                # This is the marker the native WKWebView adds; CSS remains server-owned.
-                page.evaluate(
-                    "document.documentElement.classList.add('archivebox-native-app', 'archivebox-ios-app', 'archivebox-ios-phone')",
-                )
+            page = browser.new_page(
+                viewport={"width": 390, "height": 844},
+                user_agent=IPHONE_USER_AGENT if native_app else None,
+            )
+            page.goto(f"http://web.archivebox.localhost:{port}{snapshot.get_absolute_url()}/index.html", wait_until="domcontentloaded")
             for width in (390, 320, 768) if native_app else (390, 320):
                 page.set_viewport_size({"width": width, "height": 844})
                 actions = page.locator(".header-url-actions").bounding_box()
@@ -2250,12 +2255,10 @@ def test_mobile_snapshot_long_title_uses_space_before_tags(snapshot, live_server
             executable_path=str(browser_runtime["chrome_binary"]),
             args=browser_runtime["chrome_args"],
         )
-        page = browser.new_page(viewport={"width": 440, "height": 844})
-        if native_app:
-            page.add_init_script(
-                "document.addEventListener('DOMContentLoaded', () => document.documentElement.classList.add("
-                "'archivebox-native-app', 'archivebox-ios-app', 'archivebox-ios-phone'), { once: true })",
-            )
+        page = browser.new_page(
+            viewport={"width": 440, "height": 844},
+            user_agent=IPHONE_USER_AGENT if native_app else None,
+        )
         title = page.get_by_role("heading", name=snapshot.title)
         summary = page.locator(".header-tags > summary")
 
