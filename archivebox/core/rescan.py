@@ -267,11 +267,15 @@ def reconcile_known_snapshots(snapshots, wait_for_turn=None, *, repair_unattribu
         # --index-only can run online. Reconciliation also writes files, and
         # the prefetched owner can have changed since this page was loaded.
         shared = uses_crawl_claims()
-        with (crawl_lifecycle_lock(str(snapshot.crawl_id), blocking=False) if shared else nullcontext(True)) as claimed:
+        with crawl_lifecycle_lock(str(snapshot.crawl_id), blocking=False) if shared else nullcontext(True) as claimed:
             if not claimed:
                 raise click.ClickException(f"Crawl {snapshot.crawl_id} is busy. Retry after its current operation finishes.")
             if shared:
-                snapshot = Snapshot.objects.select_related("crawl__created_by").filter(pk=snapshot.pk, status="sealed", crawl_id=snapshot.crawl_id).first()
+                snapshot = (
+                    Snapshot.objects.select_related("crawl__created_by")
+                    .filter(pk=snapshot.pk, status="sealed", crawl_id=snapshot.crawl_id)
+                    .first()
+                )
                 if snapshot is None:
                     continue
             if snapshot.fs_migration_needed:
