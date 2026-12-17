@@ -1,4 +1,4 @@
-{% load static %}
+{% load static i18n %}
 {% url "admin:core_snapshot_changelist" as admin_library_url %}
 {% url "domains:index" as domains_url %}
 <svg class="library-symbols" aria-hidden="true"><defs>
@@ -24,8 +24,12 @@
   <div class="folder-section-heading"><div class="folder-section-label"><div class="library-mode-heading"><a class="library-root-link"{% if not sidebar_active_scope %} aria-current="page"{% endif %} href="{{ library_root_url|default:admin_library_url }}{% if sidebar_root_query %}?{{ sidebar_root_query }}{% endif %}">{{ sidebar_label }}</a><button type="button" class="library-mode-toggle icon-button" aria-label="Choose sidebar view" title="Choose sidebar view" aria-haspopup="menu" aria-expanded="false" popovertarget="library-mode-menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg></button></div><div id="library-mode-menu" class="folder-menu" popover role="menu" aria-label="Sidebar view">
   {% for item in sidebar_mode_items %}<a role="menuitem" data-sidebar-mode-link="{{ item.mode }}" href="{{ library_root_url|default:admin_library_url }}{% if item.query %}?{{ item.query }}{% endif %}"><svg class="folder-menu-icon{% if item.mode == 'folders' %} library-mode-folder-default{% endif %}"><use href="#{{ item.icon }}"/></svg>{% if item.mode == 'folders' %}<svg class="folder-menu-icon library-mode-folder-mobile"><use href="#library-folder"/></svg>{% endif %}<span class="folder-menu-label">{{ item.label }}</span></a>{% endfor %}
 {% if cl.opts.model_name == 'snapshot' and not cl.embedded_changelist %}
-<div class="snapshot-mobile-views">
-  {% include "admin/core/snapshot/view_select.html" with select_id="snapshot-mobile-view" %}
+<div class="snapshot-mobile-views" role="group" aria-label="{% translate 'Snapshot view' %}">
+  {% for name, manifest in cl.snapshot_views.items|dictsort:0 %}
+    <button type="button" role="menuitemradio" aria-checked="{% if cl.snapshot_view == name %}true{% else %}false{% endif %}"
+            value="{{ name }}"{% if manifest.plugin %} data-query="{{ manifest.query }}"{% endif %}
+            onclick="selectSnapshotView(this)">{{ manifest.title }}</button>
+  {% endfor %}
 </div>
 {% endif %}
 </div><span class="folder-current">{% with folder=folder_breadcrumbs|last %}{% if folder %}{{ folder.name }}{% elif selected_folder == 'unfiled' %}No folder{% endif %}{% endwith %}</span></div><span class="folder-search-filter" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M3 6h18M6 12h12m-9 6h6"/></svg></span><input id="folder-search" type="search" class="folder-search" value="{{ sidebar_query }}" placeholder="{{ sidebar_search_label }}…" aria-label="{{ sidebar_search_label }}" hidden><button type="button" class="folder-search-toggle icon-button" aria-label="{{ sidebar_search_label }}" title="{{ sidebar_search_label }}" aria-controls="folder-search" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><g class="folder-search-open"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/></g><path class="folder-search-close" d="m6 6 12 12M6 18 18 6"/></svg></button>{% if sidebar_sortable %}

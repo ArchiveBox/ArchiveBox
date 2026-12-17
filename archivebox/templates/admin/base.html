@@ -69,19 +69,18 @@
                 return query ? filter + ' (' + query + ')' : filter
             }
 
-            function selectSnapshotView(select) {
-                const option = select.selectedOptions[0]
+            function selectSnapshotView(option) {
                 const url = new URL(location.href)
                 const params = url.searchParams
                 // The URL already reflects the submitted search while the previous
                 // toolbar is still visible during a streamed response.
-                const previous = Array.from(select.options).find(item => item.value === params.get('view'))
+                const previous = params.get('view')
                 let query = (params.get('q') || '').trim()
                 // A typed filter can look exactly like an automatic one. Only
                 // restore the original text for the unchanged query we seeded.
                 const key = 'snapshot_view_search'
                 const saved = JSON.parse(sessionStorage.getItem(key) || 'null')
-                if (saved && previous?.value === saved.view && query === saved.seeded) query = saved.original
+                if (saved && previous === saved.view && query === saved.seeded) query = saved.original
                 sessionStorage.removeItem(key)
                 params.delete('view')
                 if (option.dataset.query !== undefined) params.set('view', option.value)

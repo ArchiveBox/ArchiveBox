@@ -904,10 +904,29 @@ body.model-snapshot.change-list .snapshot-library #changelist #changelist-form>.
     #library-mode-menu > [role="menuitem"] { min-height: 40px; }
     #library-mode-menu .library-mode-folder-default { display: none; }
     #library-mode-menu .library-mode-folder-mobile { display: block !important; }
+    #library-mode-menu { width: 252px; }
     .snapshot-mobile-views {
-      display: flex !important; border-top: 1px solid #e4e7ec; margin-top: 5px; padding-top: 5px;
+      display: flex !important;
+      gap: 3px;
+      margin-top: 4px;
+      padding: 3px;
+      background: var(--darkened-bg, #f2f4f7);
+      border-radius: 6px;
     }
-    .snapshot-mobile-views select { width: 100%; height: 36px; margin: 0; }
+    #library-mode-menu .snapshot-mobile-views button {
+      flex: 1 0 auto;
+      justify-content: center;
+      width: auto;
+      min-height: 40px;
+      padding: 0 8px;
+      border-radius: 4px;
+      white-space: nowrap;
+      font-weight: 500;
+    }
+    #library-mode-menu .snapshot-mobile-views [aria-checked=true] {
+      background: var(--archivebox-accent, #862447);
+      color: white;
+    }
     #snapshot-count-menu { min-width: 270px; max-width: calc(100vw - 16px); text-align: left; }
     #snapshot-count-menu > [hidden] { display: none !important; }
     #snapshot-count-menu :is(button, a) { min-height: 44px; gap: 10px; }
