@@ -818,7 +818,16 @@ h3 {
   display: flex;
   min-height: 100%;
   flex-direction: column;
-  padding: 26px;
+  --card-padding: 26px;
+  padding: var(--card-padding);
+}
+
+/* Let the footage reach the card edges without cropping the embedded text. */
+.audience-card .card-video {
+  width: calc(100% + 2 * var(--card-padding));
+  height: auto;
+  margin: auto calc(-1 * var(--card-padding)) calc(-1 * var(--card-padding));
+  border-radius: 0 0 var(--radius) var(--radius);
 }
 
 .audience-card ul {
@@ -1709,9 +1718,12 @@ h3 {
 
   .command-card,
   .compact-docs,
-  .docs-band,
-  .audience-card {
+  .docs-band {
     padding: 22px;
+  }
+
+  .audience-card {
+    --card-padding: 22px;
   }
 
   .ab-terminal {
