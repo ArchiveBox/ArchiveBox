@@ -292,28 +292,56 @@ def load_snapshot_list_results(
     icon_results = Q(status=ArchiveResult.StatusChoices.SUCCEEDED)
     # Avoid copying full manifests into a database sort. Sort the small
     # per-snapshot row references below to preserve first-result selection.
-    results = ArchiveResult.objects.filter(snapshot_id__in=[obj.id for obj in snapshots_by_hex.values()]).order_by()
+    results = ArchiveResult.objects.order_by()
+    page = Q(snapshot_id__in=[obj.id for obj in snapshots_by_hex.values()])
     plugin, size, output = "plugin", "output_size", "output_str"
-    if images_only and not grid and connection.vendor == "sqlite" and connection.get_database_version() >= (3, 43):
+    if images_only and connection.vendor == "sqlite" and connection.get_database_version() >= (3, 43):
         # SQLite must traverse every overflow page of output_files to read
-        # later columns. Failed hooks still count towards progress, but only
-        # successful hooks supply an icon or image. Get large rows' plugin
+        # later columns. Active cards count every hook towards progress,
+        # but only image results need payloads. Get wide rows' plugin
         # names from the covering snapshot/plugin index instead. Unary + keeps
         # the rowid comparison from opening the same wide table row again.
         results = results.alias(
             _list_plugin=RawSQL(
-                """CASE WHEN core_archiveresult.status != %s AND octet_length(core_archiveresult.output_files) > 4096
+                """CASE WHEN (%s OR core_archiveresult.status != %s)
+                         AND (octet_length(core_archiveresult.output_files) > 4096
+                           OR octet_length(core_archiveresult.output_json) > 4096
+                           OR octet_length(core_archiveresult.output_str) > 4096)
                     THEN (SELECT sibling.plugin FROM core_archiveresult sibling
                           WHERE sibling.snapshot_id = core_archiveresult.snapshot_id
                             AND +sibling.rowid = core_archiveresult.rowid)
                     ELSE core_archiveresult.plugin END""",
-                (ArchiveResult.StatusChoices.SUCCEEDED,),
+                (grid, ArchiveResult.StatusChoices.SUCCEEDED),
                 output_field=CharField(),
             ),
         )
         plugin = "_list_plugin"
-        size = Case(When(icon_results, then="output_size"), default=Value(0))
-        output = Case(When(icon_results, then="output_str"), default=Value(""), output_field=TextField())
+        if not grid:
+            from archivebox.core.sqlite_backend.base import prepare_list_query
+
+            prepare_list_query(connection)
+            size = Case(When(icon_results, then="output_size"), default=Value(0))
+            # File piles link to plugin cards. A large text result needn't
+            # cross the SQLite/JSON boundary unless it can affect a legacy
+            # path, an image, or icon_anchor()'s absolute-path rejection.
+            # Keep short values on the straight-through path.
+            output = Case(
+                When(~icon_results, then=Value("")),
+                When(RawSQL("octet_length(output_str) <= 64", (), output_field=BooleanField()), then="output_str"),
+                When(links_output, then="output_str"),
+                default=RawSQL(
+                    """CASE WHEN octet_length(output_files) <= 2 THEN output_str
+                            WHEN substr(ltrim(output_str, %s), 1, 1) = '/' THEN output_str
+                            ELSE '' END""",
+                    (_LinkManifest._whitespace,),
+                ),
+                output_field=TextField(),
+            )
+    if grid:
+        image_plugins = (*card_plugins, *get_snapshot_role_names("list_icon"))
+        images = icon_results & Q(**{f"{plugin}__in": image_plugins})
+        size = Case(When(images, then="output_size"), default=Value(0))
+        output = Case(When(images, then="output_str"), default=Value(""), output_field=TextField())
     base_columns = (
         # Ids and manifests as text: the per-row UUID and JSON field
         # converters cost more than the rest of the page's row handling,
@@ -332,35 +360,29 @@ def load_snapshot_list_results(
         # sealed cards only use successful screenshots and favicons. Neither
         # needs sibling size deduplication or the saved-output existence scan.
         active = [obj.pk for obj in snapshots_by_hex.values() if obj.status != Snapshot.StatusChoices.SEALED]
-        images = icon_results & links_output
         if connection.vendor == "sqlite":
             # The status index visits every successful hook. Reading plugin
             # from the table can walk megabytes of overflow pages past each
             # output manifest. The existing (snapshot_id, plugin, hook_name)
             # index supplies rowids without touching those table rows.
             rowid = RawSQL("rowid", (), output_field=IntegerField())
-            candidates = results.filter(
-                Q(plugin__in=(*card_plugins, *get_snapshot_role_names("list_icon"))) | Q(snapshot_id__in=active),
-            ).values_list(rowid, flat=True)
+            candidates = results.filter(page, Q(plugin__in=image_plugins) | Q(snapshot_id__in=active)).values_list(rowid, flat=True)
             # Unary + keeps SQLite from choosing a collection-wide status
             # scan over these bounded rowids on mixed active/sealed pages.
             succeeded = RawSQL("+status = %s", (ArchiveResult.StatusChoices.SUCCEEDED,), output_field=BooleanField())
-            results = (
-                ArchiveResult.objects.order_by()
-                .alias(_rowid=rowid)
-                .filter(
-                    Q(succeeded) | Q(snapshot_id__in=active),
-                    _rowid__in=candidates,
-                )
+            results = results.alias(_rowid=rowid).filter(
+                Q(succeeded) | Q(snapshot_id__in=active),
+                _rowid__in=candidates,
             )
         else:
-            results = results.filter(images | Q(snapshot_id__in=active))
+            results = results.filter(page, images | Q(snapshot_id__in=active))
         columns = (
             *base_columns,
             Case(When(images, then=Cast("output_files", output_field=TextField())), output_field=TextField()),
             Value(False),
         )
     else:
+        results = results.filter(page)
         path_plugins = [name for name in set(card_plugins) | set(get_snapshot_role_names("list_icon")) if not plugin_output_is_text(name)]
         # A second hook is enough to require the full manifest. Skipping the
         # first index entry avoids reading a sibling row just to compare its id.

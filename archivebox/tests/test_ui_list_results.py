@@ -671,6 +671,45 @@ def test_list_result_sizes_deduplicate_overlapping_failed_hooks_in_one_query(lis
     assert all(row._output_files is not None for row in siblings)
 
 
+def test_list_large_result_text_keeps_icon_path_checks(list_collection):
+    from archivebox.core.list_results_util import load_snapshot_list_results
+
+    snapshot = list_collection[0]
+    snapshot.archiveresult_set.filter(plugin="git").delete()
+    result = _result(snapshot, "git", output_str="repository " * 2000, output_files={"repo/source.py": {"size": 60}})
+
+    def icon():
+        summary = load_snapshot_list_results([snapshot], images_only=True)[snapshot.pk]
+        return next(row for row in summary.results if row.id == str(result.pk))
+
+    row = icon()
+    assert row.icon_anchor() == "git" and row.output_size == 60
+    if connection.vendor == "sqlite" and connection.get_database_version() >= (3, 43):
+        assert row.output_str == ""
+    ArchiveResult.objects.filter(pk=result.pk).update(output_str="\u2003" * 100 + "/old/archive/git")
+    assert icon().icon_anchor() is None
+    ArchiveResult.objects.filter(pk=result.pk).update(output_str="git/" + "dir/" * 50 + "index.html", output_files={})
+    assert icon().icon_anchor() == "git"
+
+
+def test_active_grid_only_reads_image_payloads(list_collection):
+    from archivebox.core.list_results_util import load_snapshot_list_results
+
+    snapshot = list_collection[1]
+    files = {f"src/{index}.py": {"size": 100} for index in range(BIG_MANIFEST_ENTRIES)}
+    _result(snapshot, "git", output_str="git/repo", output_files=files)
+    _result(snapshot, "responses", "failed", output_str="timed out", output_files=files)
+    with CaptureQueriesContext(connection) as queries:
+        summary = load_snapshot_list_results([snapshot], images_only=True, grid=True)[snapshot.pk]
+    assert len(queries) == 1
+    assert summary.status_counts == {"started": 1, "succeeded": 3, "failed": 1}
+    assert summary.thumbnail_image_paths == (("screenshot", "screenshot/screenshot.png"),)
+    assert {row.plugin for row in summary.results} == {"git", "responses", "screenshot", "dom", "wget"}
+    for row in summary.results:
+        if row.plugin != "screenshot":
+            assert (row.output_size, row.output_str, row.output_files_json) == (0, "", None)
+
+
 def test_admin_progress_avoids_reading_past_large_failed_manifests(list_collection):
     from archivebox.core.list_results_util import load_snapshot_list_results
 

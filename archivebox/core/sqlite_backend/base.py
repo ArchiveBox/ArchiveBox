@@ -192,6 +192,39 @@ _IDLE_CONNECTIONS_LOCK = threading.Lock()
 # repeated reads and filesystem decompression; release idle pages under pressure.
 # Active requests can still open independent connections.
 _MAX_IDLE_CONNECTIONS = 8
+# Only one handle per worker gets the larger list budget. SQLite owns the
+# pages and invalidates them on writes. Never keep a database alive for it.
+_list_connection_id: int | None = None
+_LIST_HEADROOM = 1024**3
+
+
+def prepare_list_query(db) -> None:
+    """Retain frequently revisited result pages on one pooled HTTP connection."""
+    global _list_connection_id
+    from archivebox.core.sqlite_backend import sqlite_page_cache_init_command
+    from archivebox.workers.resource_admission import resource_admission
+    from django.conf import settings
+
+    if sqlite_page_cache_init_command() or any("cache_size" in cmd.lower() for cmd in db.init_commands):
+        return
+    db.ensure_connection()
+    conn = db.connection
+    if db._idle_pool_key is None or _list_connection_id is not None:
+        return
+    # Reaching sizes and legacy paths after manifests can read 15–20 MiB
+    # for one list. SQLite's stock 2 MiB evicts even the start of that list.
+    # Leave ordinary requests, CLI connections and explicit budgets alone.
+    try:
+        spare = resource_admission.memory_headroom(minimum_free=settings.CONFIG.MEMORY_MIN_FREE, include_swap=False, respect_high=True)
+        if spare < _LIST_HEADROOM or conn.execute("PRAGMA cache_size").fetchone() != (-2000,):
+            return
+        with _IDLE_CONNECTIONS_LOCK:
+            if _list_connection_id is None:
+                conn.execute("PRAGMA cache_size = -65536").close()
+                _list_connection_id = id(conn)
+    except (OSError, sqlite3.Error):
+        # The ordinary query works without the pager hint.
+        return
 
 
 def _database_file_identity(path: str) -> tuple[int, int] | None:
@@ -205,8 +238,11 @@ def _database_file_identity(path: str) -> tuple[int, int] | None:
 
 
 def close_idle_connections() -> None:
+    global _list_connection_id
     with _IDLE_CONNECTIONS_LOCK:
         idle = [conn for pool in _IDLE_CONNECTIONS.values() for _identity, conn in pool]
+        if any(id(conn) == _list_connection_id for conn in idle):
+            _list_connection_id = None
         _IDLE_CONNECTIONS.clear()
     for conn in idle:
         try:
@@ -243,6 +279,7 @@ class DatabaseWrapper(DjangoSQLiteDatabaseWrapper):
     _connection_file_identity: tuple[int, int] | None = None
 
     def get_new_connection(self, conn_params):
+        global _list_connection_id
         self._idle_pool_key = None
         self._connection_file_identity = None
         if not self.is_in_memory_db():
@@ -257,6 +294,8 @@ class DatabaseWrapper(DjangoSQLiteDatabaseWrapper):
                     if identity is not None and pooled_identity == identity:
                         conn = pooled_conn
                         break
+                    if id(pooled_conn) == _list_connection_id:
+                        _list_connection_id = None
                     stale.append(pooled_conn)
             for stale_conn in stale:
                 stale_conn.close()
@@ -277,6 +316,7 @@ class DatabaseWrapper(DjangoSQLiteDatabaseWrapper):
         return conn
 
     def _close(self):
+        global _list_connection_id
         conn = self.connection
         key = self._idle_pool_key
         if conn is not None and key is not None and key[0] == os.getpid() and not self.in_atomic_block:
@@ -295,14 +335,17 @@ class DatabaseWrapper(DjangoSQLiteDatabaseWrapper):
                 # requests repeatedly reread the same SQLite pages. Keep those
                 # already-resident pages when host/cgroup RAM has headroom beyond
                 # the capture reserve. Swap cannot make a hot read cache useful.
-                keep_pages = (
-                    resource_admission.memory_headroom(
-                        minimum_free=settings.CONFIG.MEMORY_MIN_FREE,
-                        include_swap=False,
-                        respect_high=True,
-                    )
-                    >= 128 * 1024 * 1024
+                spare = resource_admission.memory_headroom(
+                    minimum_free=settings.CONFIG.MEMORY_MIN_FREE,
+                    include_swap=False,
+                    respect_high=True,
                 )
+                keep_pages = spare >= 128 * 1024 * 1024
+                if id(conn) == _list_connection_id and spare < _LIST_HEADROOM:
+                    # Closing releases the private cache and restores the
+                    # default for subsequent checkouts without changing CLI settings.
+                    _list_connection_id = None
+                    return super()._close()
                 previous = None
                 with _IDLE_CONNECTIONS_LOCK:
                     pool = _IDLE_CONNECTIONS.setdefault(key, [])
@@ -310,8 +353,15 @@ class DatabaseWrapper(DjangoSQLiteDatabaseWrapper):
                         # Checkout pops the last entry. Keep the most recently
                         # used page cache there so sequential requests retain
                         # their existing cache, even after a concurrent burst.
-                        previous = pool.pop() if pool and not keep_pages else None
-                        pool.append((identity, conn))
+                        warm = pool and id(pool[-1][1]) == _list_connection_id
+                        if warm and spare >= _LIST_HEADROOM:
+                            # A burst of small responses must not displace
+                            # the warm handle from the next checkout.
+                            pool.insert(-1, (identity, conn))
+                        else:
+                            if pool and (warm or not keep_pages):
+                                previous = pool.pop()
+                            pool.append((identity, conn))
                     else:
                         reusable = False
                 if reusable:
@@ -321,6 +371,10 @@ class DatabaseWrapper(DjangoSQLiteDatabaseWrapper):
                         # other requests on the pool lock or changing cache_size.
                         # Its registered functions/settings remain initialized.
                         previous_identity, previous_conn = previous
+                        if id(previous_conn) == _list_connection_id:
+                            _list_connection_id = None
+                            previous_conn.close()
+                            return None
                         try:
                             previous_conn.execute("PRAGMA shrink_memory").close()
                         except sqlite3.Error:
@@ -336,6 +390,8 @@ class DatabaseWrapper(DjangoSQLiteDatabaseWrapper):
                             if previous_conn is not None:
                                 previous_conn.close()
                     return None
+        if id(conn) == _list_connection_id:
+            _list_connection_id = None
         return super()._close()
 
     def create_cursor(self, name=None):
