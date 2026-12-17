@@ -90,7 +90,7 @@ The goal is to sleep soundly knowing the part of the internet you care about wil
 - [**Extracts a wide variety of content out-of-the-box**](https://github.com/ArchiveBox/ArchiveBox/issues/51): [media (yt-dlp), articles (readability), code (git), etc.](#output-formats), and can [save to any storage including Google Drive/NFS/SMB/S3/B2/etc.](https://github.com/ArchiveBox/ArchiveBox/wiki/Setting-Up-Storage)
 - [**Supports scheduled/realtime importing**](https://github.com/ArchiveBox/ArchiveBox/wiki/Scheduled-Archiving) from [many types of sources](#input-formats)
 - [**Uses standard, durable, long-term formats**](#output-formats) like HTML, JSON, PDF, PNG, MP4, TXT, and WARC
-- [**Web UI**](https://github.com/ArchiveBox/ArchiveBox/wiki/Usage#ui-usage), [Python API](https://docs.archivebox.io/dev/apidocs/archivebox/archivebox.html) (BETA), [REST API](https://github.com/ArchiveBox/ArchiveBox/issues/496) (ALPHA), or [desktop app](https://electron.archivebox.io/)
+- [**Web UI**](https://github.com/ArchiveBox/ArchiveBox/wiki/Usage#ui-usage), [Python API](https://docs.archivebox.io/dev/apidocs/archivebox/archivebox.html) (BETA), [REST API](https://github.com/ArchiveBox/ArchiveBox/issues/496) (ALPHA), or desktop apps for [Windows](https://windows.archivebox.io/), [macOS](https://app.archivebox.io/), and [Linux](https://electron.archivebox.io/)
 - [**Saves to archive.org**](https://github.com/ArchiveBox/ArchiveBox/wiki/Configuration#archivedotorg_enabled) by default for redundancy (or [disable](https://github.com/ArchiveBox/ArchiveBox/wiki/Configuration#archivedotorg_enabled) it for local-only mode)
 - Support for archiving [content requiring login/paywall/cookies](https://github.com/ArchiveBox/ArchiveBox/wiki/Configuration#chrome_user_data_dir) (see wiki security caveats!)
 - Support for running [JS during archiving](https://github.com/ArchiveBox/ArchiveBox/issues/51) to adblock, [infiniscroll](https://github.com/ArchiveBox/ArchiveBox/issues/80), [modal-hide](https://github.com/ArchiveBox/ArchiveBox/issues/175), [thread-expand](https://github.com/ArchiveBox/ArchiveBox/issues/345)
@@ -106,7 +106,7 @@ The goal is to sleep soundly knowing the part of the internet you care about wil
 
 # Quickstart
 
-**🖥&nbsp; [Supported OSs](https://github.com/ArchiveBox/ArchiveBox/wiki/Install#supported-systems):** Ubuntu, macOS, Docker &nbsp; **👾&nbsp; CPUs:** `amd64` (`x86_64`), `arm64`<br/>
+**🖥&nbsp; [Supported OSs](https://github.com/ArchiveBox/ArchiveBox/wiki/Install#supported-systems):** Ubuntu, macOS, Windows x64, Docker &nbsp; **👾&nbsp; CPUs:** `amd64` (`x86_64`), `arm64`<br/>
 
 <br/>
 
@@ -120,6 +120,17 @@ The goal is to sleep soundly knowing the part of the internet you care about wil
 <li>Set up an admin account and generate an API Key.</li>
 <li>Use the Web UI or <a href="https://app.archivebox.io/"><code>ArchiveBox.app</code></a>, and optionally connect REST API clients, the <a href="https://app.archivebox.io/">mobile app</a>, the <a href="https://extension.archivebox.io/">browser extension</a>, and other integrations to your server using your API Key.</li>
 </ol>
+<br/>
+</details>
+
+<details>
+<summary><b><img src="https://cdn.jsdelivr.net/gh/devicons/devicon@v2.17.0/icons/windows11/windows11-original.svg" alt="Windows" height="28px" align="top"/> <code>ArchiveBox.exe</code></b> (Windows x64)</summary>
+<br/>
+<ol>
+<li><a href="https://github.com/ArchiveBox/archivebox-windows/releases/download/windows/ArchiveBox-Windows-x64.zip">Download ArchiveBox for Windows</a>, extract the ZIP, and open <code>ArchiveBox.exe</code>.</li>
+<li>Choose <strong>Set up on this PC</strong> to run the built-in server and create an administrator account, or connect to an existing server with its URL and API key.</li>
+</ol>
+<a href="https://windows.archivebox.io/">Windows setup guide</a> · <a href="https://windows.archivebox.io/screenshots/">Screenshots</a>
 <br/>
 </details>
 
@@ -541,7 +552,8 @@ docker compose run --rm archivebox config --set PERMISSIONS=public
 - 📱 [<code>ArchiveBox</code> iOS Mobile App](https://app.archivebox.io/)
 - 🖥️ [<code>ArchiveBox.app</code> macOS Desktop App](https://app.archivebox.io/)
 - 🧩 [ArchiveBox Browser Extension](https://extension.archivebox.io/)
-- 💻 [Linux/Windows Desktop App (Requires Docker Desktop)](https://electron.archivebox.io/)
+- 🪟 [<code>ArchiveBox.exe</code> Windows Desktop App](https://windows.archivebox.io/)
+- 💻 [Electron Desktop App (Requires Docker Desktop)](https://electron.archivebox.io/)
 
 <br/>
 </details>
@@ -773,7 +785,7 @@ archivebox install     # auto install all the extractors and extras
 archivebox --version   # see info and check validity of installed dependencies
 </code></pre>
   
-Installing directly on <strong>Windows without Docker or WSL/WSL2/Cygwin is not officially supported</strong> (I cannot respond to Windows support tickets), but some advanced users have reported getting it working.
+On Windows, <a href="https://windows.archivebox.io/">ArchiveBox.exe</a> includes the server and its Linux environment.
 
 <h4>Learn More</h4>
 <ul>
