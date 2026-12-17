@@ -129,6 +129,14 @@ def test_upload_is_explicit_and_local_reads_take_precedence(snapshot, settings, 
     with File.objects.get(pk=entry.pk).path.open("rb") as stream:
         assert stream.read() == b"title"
     assert not path.exists()
+    remote.unlink()
+    path.write_bytes(b"updated title")
+    entry.mimetype = ""
+    entry.save(update_fields=["mimetype"])
+    upload("snapshot", snapshot.pk)
+    entry.refresh_from_db()
+    assert entry.size == len(remote.read_bytes()) == len(b"updated title")
+    assert entry.mimetype == "text/plain"
 
 
 def test_storage_rejects_invalid_names_and_external_symlinks(tmp_path):
@@ -195,6 +203,11 @@ def test_recorded_metadata_needs_no_remote_access(snapshot, settings, tmp_path):
     name = f"{root}/title/title.txt"
     File.objects.bulk_create([File(snapshot=snapshot, path=name, size=12)])
     assert storage.exists(name) and storage.size(name) == 12
+    assert root.partition("/")[0] in storage.listdir("")[0]
+    for hidden in (".persona", ".abx-dl"):
+        (snapshot.output_dir / hidden).mkdir(parents=True, exist_ok=True)
+        File.objects.bulk_create([File(snapshot=snapshot, path=f"{root}/{hidden}/private.txt", size=1)])
+        assert hidden not in storage.listdir(root)[0]
     assert "title" in storage.listdir(root)[0]
     assert storage.listdir(f"{root}/title")[1] == ["title.txt"]
     assert not storage.exists(f"{root}/unknown.txt")
@@ -249,12 +262,16 @@ def test_cloud_replay_uses_catalog_for_range_head_and_directory(snapshot, client
     remote = tmp_path / "bucket" / output.relative_to(CONSTANTS.ARCHIVE_DIR)
     assert remote.read_bytes() == original
     output.unlink()
+    output.parent.rmdir()
     host = get_snapshot_host(str(snapshot.id))
     url = "/screenshot/screenshot.png?raw=1"
     response = client.head(url, HTTP_HOST=host)
     assert response.status_code == 200 and int(response["Content-Length"]) == len(original)
+    folded = client.get("/Screenshot/SCREENSHOT.png?raw=1", HTTP_HOST=host, HTTP_RANGE="bytes=9-79")
+    assert folded.status_code == 206 and b"".join(folded.streaming_content) == original[9:80]
+    assert not output.parent.exists()
     zip_head = client.head("/screenshot/?files=1&download=zip", HTTP_HOST=host)
-    assert zip_head.status_code == 200 and not output.exists()
+    assert zip_head.status_code == 200 and zip_head.has_header("Last-Modified") and not output.parent.exists()
     listing = client.get("/screenshot/?files=1", HTTP_HOST=host)
     assert listing.status_code == 200 and b"screenshot.png" in listing.content
     response = client.get(url, HTTP_HOST=host, HTTP_RANGE="bytes=9-79")
@@ -302,6 +319,13 @@ def test_s3_signs_create_only_on_object_publication(snapshot):
     prefix = snapshot.output_dir.relative_to(CONSTANTS.ARCHIVE_DIR).as_posix() + "/"
     assert storage.existing_outputs(prefix, new=True) == set()
     assert storage._normalize_name(key) == key
+    # Repeated access keeps the hot root while older entries rotate out.
+    root = prefix.rstrip("/")
+    for i in range(4095):
+        storage._remember_root(str(i), str(i))
+    assert storage.snapshot_root(root) == root
+    storage._remember_root("4095", "4095")
+    assert root in storage._snapshot_roots and "0" not in storage._snapshot_roots
     params = {"Bucket": storage.bucket_name, "Key": key}
 
     def signed_headers(operation, **extra):
@@ -312,3 +336,45 @@ def test_s3_signs_create_only_on_object_publication(snapshot):
     assert "if-none-match" in signed_headers("complete_multipart_upload", UploadId=token_hex())
     assert "if-none-match" not in signed_headers("create_multipart_upload")
     assert "if-none-match" not in signed_headers("upload_part", UploadId=token_hex(), PartNumber=1)
+
+
+def test_backfilled_file_keeps_manifest_size_without_bytes(snapshot):
+    path = snapshot.output_dir / "title/title.txt"
+    name = path.relative_to(CONSTANTS.ARCHIVE_DIR).as_posix()
+    File.objects.bulk_create([File(snapshot=snapshot, path=name, size=27)])
+    entry = File.objects.get(snapshot=snapshot, path=name)
+    entry.save()
+    entry.refresh_from_db()
+    assert entry.size == 27 and not path.exists()
+
+
+def test_local_open_preserves_missing_file_error(snapshot, settings):
+    settings.STORAGES = {**settings.STORAGES, "archive_remote": {"BACKEND": "django.core.files.storage.MissingStorage"}}
+    name = (snapshot.output_dir / "wget/missing.html").relative_to(CONSTANTS.ARCHIVE_DIR).as_posix()
+    with pytest.raises(FileNotFoundError):
+        storages["archive"].open(name, "r+b")
+
+
+def test_worker_retries_without_another_seal(snapshot, settings, tmp_path):
+    from archivebox.storage.workers import reconcile
+
+    bucket = tmp_path / "bucket"
+    settings.STORAGES = {
+        **settings.STORAGES,
+        "archive_remote": {"BACKEND": "django.core.files.storage.FileSystemStorage", "OPTIONS": {"location": bucket}},
+    }
+    local = snapshot.output_dir / "title/title.txt"
+    local.parent.mkdir(parents=True, exist_ok=True)
+    local.write_text(snapshot.url)
+    assert snapshot.seal()
+    remote = bucket / local.relative_to(CONSTANTS.ARCHIVE_DIR)
+    remote.parent.mkdir(parents=True)
+    remote.write_text(snapshot.url.upper())
+    storage = storages["archive"]
+    verified, retry = {}, set()
+    since = reconcile(storage, verified, retry=retry)
+    since = reconcile(storage, verified, since=since, retry=retry)
+    assert (type(snapshot), snapshot.pk) in retry and remote.read_text() == snapshot.url.upper()
+    remote.unlink()
+    reconcile(storage, verified, since=since, retry=retry)
+    assert not retry and remote.read_text() == snapshot.url

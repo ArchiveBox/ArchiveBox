@@ -238,15 +238,34 @@ def _open_archive_path(
         if not fullpath.exists():
             from archivebox.storage.replay import recorded_output
 
-            info = recorded_output(
-                snapshot,
-                root,
-                rel_path,
-                fetch=request.method == "GET" and not request.GET.get("files") and request.path.rstrip("/").endswith("/" + rel_path),
-            )
-            if info is not None:
-                yield fullpath, rel_path, root, None, info
-                return
+            match = recorded_output(snapshot, root, rel_path, case_sensitive=case_sensitive)
+            if match is not None:
+                rel_path, info = match
+                fullpath = Path(safe_join(root, rel_path))
+                if not fullpath.exists():
+                    yield fullpath, rel_path, root, None, info
+                    return
+            elif (
+                request.method == "GET"
+                and rel_path
+                and not request.GET.get("files")
+                and request.path.rstrip("/").endswith("/" + rel_path)
+                and root in snapshot.storage_path_candidates()
+                and not any(part.startswith(".") for part in rel_path.split("/"))
+            ):
+                # A DB-only import can lack receipts and plugin aliases. Try
+                # local case variants before fetching an explicit unlisted GET.
+                from archivebox.storage.backends import archive_storage
+
+                local_match = None
+                if not case_sensitive:
+                    with suppress(FileNotFoundError):
+                        local_match = casefold_archive_path(root, rel_path)
+                if local_match:
+                    fullpath, rel_path = local_match
+                else:
+                    storage = archive_storage()
+                    storage.restore(fullpath.relative_to(storage.location).as_posix(), recorded=False)
     with ExitStack() as handles:
         with measure_replay_phase(request if measure_output_lookup else None, "output_lookup"):
             if hasattr(os, "O_PATH"):
@@ -424,6 +443,7 @@ def _build_directory_zip_response(
     is_archive_replay: bool,
     use_async_stream: bool,
     head_only: bool,
+    mtime: float,
     config=None,
 ) -> StreamingHttpResponse:
     root_name = _safe_zip_stem(fullpath.name or Path(path).name or "archivebox")
@@ -585,7 +605,7 @@ def _build_directory_zip_response(
     response._resource_closers.append(close_stream)
     response.headers["Content-Disposition"] = content_disposition_header(True, f"{root_name}.zip")
     response.headers["Cache-Control"] = f"{_cache_policy(config=config)}, max-age=60, stale-while-revalidate=300"
-    response.headers["Last-Modified"] = http_date(fullpath.stat().st_mtime)
+    response.headers["Last-Modified"] = http_date(mtime)
     response.headers["X-Accel-Buffering"] = "no"
     return _apply_archive_replay_headers(
         response,
@@ -1453,6 +1473,7 @@ def _serve_static_response(
                 is_archive_replay=is_archive_replay,
                 use_async_stream=_is_asgi_request(request),
                 head_only=request.method == "HEAD",
+                mtime=statobj.st_mtime,
                 config=config,
             )
             response.headers["Cache-Control"] = f"{cache_policy}, max-age=60, stale-while-revalidate=300"

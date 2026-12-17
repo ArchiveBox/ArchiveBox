@@ -109,6 +109,8 @@ def upload_capture(capture, storage, since=0):
     if not settled(type(capture)).filter(pk=capture.pk).exists():
         return
     new = False
+    catalog = File.objects.using(capture._state.db)
+    known = {}
     if isinstance(capture, Snapshot):
         registered = register_snapshots([capture], ArchiveResult, File, capture._state.db)
         new = (
@@ -117,14 +119,14 @@ def upload_capture(capture, storage, since=0):
             and capture.pk.version == 7
             and not root.is_symlink()
         )
-        known = set(File.objects.filter(snapshot=capture).values_list("path", flat=True))
+        known = {name: (size, mime) for name, size, mime in catalog.filter(snapshot=capture).values_list("path", "size", "mimetype")}
     prefix = root.relative_to(storage.location).as_posix() + "/"
     existing = storage.remote.existing_outputs(prefix, new=new) if hasattr(storage.remote, "existing_outputs") else None
     for batch in batched(chain((first,), paths), 256):
         if isinstance(capture, Snapshot):
             # Subprocesses can publish receipts after hashes.json. Reuse this
             # walk rather than adding a second recursive manifest scan.
-            File.objects.bulk_create(
+            catalog.bulk_create(
                 [
                     File(snapshot=capture, path=name, size=info.st_size, mimetype=guess_mimetype(name))
                     for name, info in batch
@@ -133,6 +135,11 @@ def upload_capture(capture, storage, since=0):
             )
         for name, info in batch:
             upload_file(storage, name, fingerprint(info), existing)
+            if isinstance(capture, Snapshot) and name in known:
+                # Never advertise replacement metadata until publication succeeds.
+                mime = guess_mimetype(name)
+                if known[name] != (info.st_size, mime):
+                    catalog.filter(snapshot=capture, path=name).update(size=info.st_size, mimetype=mime)
 
 
 def settled(model):
@@ -162,14 +169,16 @@ def upload(kind, pk):
     upload_capture(capture, storage)
 
 
-def sealed_captures(since):
+def sealed_captures(since, retry):
+    from django.db.models import Q
     from archivebox.core.models import Snapshot
     from archivebox.crawls.models import Crawl
 
     for model in (Snapshot, Crawl):
         rows = settled(model)
         if since is not None:
-            rows = rows.filter(modified_at__gte=since)
+            # Failed captures need another turn even without a model change.
+            rows = rows.filter(Q(modified_at__gte=since) | Q(pk__in=[pk for cls, pk in retry if cls is model]))
         # Limit each query to one page. An iterator with an open database cursor
         # can hold a SQLite read transaction throughout a slow remote upload.
         if model is Snapshot:
@@ -191,23 +200,30 @@ def sealed_captures(since):
             remaining = rows.filter(pk__lt=page[-1].pk)
 
 
-def reconcile(storage, verified, *, since=None):
+def reconcile(storage, verified, *, since=None, retry=None):
     from django.utils import timezone
 
+    if retry is None:
+        retry = set()
+    elif since is None:
+        # Full scans rebuild the set and drop deleted or unsealed captures.
+        retry.clear()
     started = timezone.now()
     next_poll = time.monotonic() + 2
-    for capture in sealed_captures(since):
+    for capture in sealed_captures(since, retry):
         # A restart can mean hours of old work. Give new seals priority
         # between captures without letting two uploads race for a key.
         if since is None and time.monotonic() >= next_poll:
-            started = reconcile(storage, verified, since=started)
+            started = reconcile(storage, verified, since=started, retry=retry)
             next_poll = time.monotonic() + 2
         key = (type(capture), capture.pk)
         try:
             before = time.time_ns()
             upload_capture(capture, storage, verified.get(key, 0))
             verified[key] = before
+            retry.discard(key)
         except Exception:
+            retry.add(key)
             # A single conflict must not strand the next sealed capture.
             # The next reconciliation retries without advancing this key.
             logger.exception("Upload failed for %s %s", type(capture).__name__, capture.pk)
@@ -225,12 +241,13 @@ def run():
     # The sealed rows are the durable queue. Losing these in-memory hints
     # simply rechecks local files against the bucket on restart.
     verified = {}
+    retry = set()
     since = None
     next_scan = 0
     while True:
         full = time.monotonic() >= next_scan
         close_old_connections()
-        since = reconcile(storage, verified, since=None if full else since)
+        since = reconcile(storage, verified, since=None if full else since, retry=retry)
         if full:
             next_scan = time.monotonic() + 180
         time.sleep(2)

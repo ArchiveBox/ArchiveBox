@@ -18,26 +18,51 @@ class RecordedOutput:
     st_mtime: float
 
 
-def recorded_output(snapshot, root, relative, *, fetch=False):
-    storage = archive_storage()
+def recorded_output(snapshot, root, relative, *, case_sensitive=False):
+    from django.db.models import Q
+    from .models import File
+
     if relative and not valid_name(relative):
         return None
     if root not in snapshot.storage_path_candidates():
         return None
-    name = (root / relative).relative_to(storage.location).as_posix()
-    rows = storage.recorded(name).filter(snapshot=snapshot)
-    size = rows.filter(path=name).values_list("size", flat=True).first()
+    prefix = root.relative_to(archive_storage().location).as_posix() + "/"
     timestamp = snapshot.modified_at.timestamp()
-    if size is not None:
-        return RecordedOutput(stat.S_IFREG, size, timestamp)
-    if rows.filter(path__startswith=name + "/").exists():
-        return RecordedOutput(stat.S_IFDIR, 0, timestamp)
-    # A DB-only import lacks top-level files and plugin symlinks. Only a
-    # direct GET for those bytes may fetch an unrecorded name. Never probe
-    # the network for speculative paths, listings, HEAD or hidden files.
-    if fetch and relative and not any(part.startswith(".") for part in relative.split("/")):
-        storage.restore(name, recorded=False)
-    return None
+    rows = File.objects.filter(snapshot=snapshot)
+    # Keep exact hits scalar. Narrow fallback candidates in SQL so a missing
+    # asset does not copy the entire wget inventory into each request.
+    name = prefix + relative
+    if relative:
+        size = rows.filter(path=name).values_list("size", flat=True).first()
+        if size is not None:
+            return relative, RecordedOutput(stat.S_IFREG, size, timestamp)
+    if case_sensitive or not relative:
+        rows = rows.filter(path__startswith=name + "/" if relative else prefix)
+    elif relative.isascii():
+        rows = rows.filter(Q(path__iexact=name) | Q(path__istartswith=name + "/"))
+    # SQLite LIKE only folds ASCII. For Unicode names retain Python casefold.
+    files = rows.values_list("path", "size").iterator()
+    folded = relative.casefold()
+    depth = relative.count("/") + 1 if relative else 0
+    match = None
+    for key, size in files:
+        if not key.startswith(prefix):
+            continue
+        name = key[len(prefix) :]
+        if not valid_name(name):
+            continue
+        parts = name.split("/", depth)
+        candidate = "/".join(parts[:depth])
+        exact = candidate == relative
+        if not exact and (case_sensitive or candidate.casefold() != folded):
+            continue
+        directory = len(parts) > depth
+        info = RecordedOutput(stat.S_IFDIR if directory else stat.S_IFREG, 0 if directory else size, timestamp)
+        if exact:
+            return candidate, info
+        if match is None or candidate < match[0]:
+            match = candidate, info
+    return match
 
 
 def directory_entries(snapshot, directory, local):

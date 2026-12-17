@@ -70,8 +70,10 @@ class ArchiveStorage(FileSystemStorage):
         try:
             return super()._open(name, mode)
         except FileNotFoundError:
+            if mode not in ("r", "rb", "rt"):
+                raise
             remote = self.remote
-            if mode not in ("r", "rb", "rt") or remote is None:
+            if remote is None:
                 raise
             return remote.open(name, mode)
 
@@ -103,7 +105,7 @@ class ArchiveStorage(FileSystemStorage):
 
     def children(self, name):
         prefix = str(name).rstrip("/") + "/"
-        for key, size in self.recorded(name).filter(path__startswith=prefix).values_list("path", "size"):
+        for key, size in self.recorded(name).filter(path__startswith=prefix).values_list("path", "size").iterator():
             # SQLite LIKE folds case. Object keys do not.
             if key.startswith(prefix):
                 yield key[len(prefix) :], size
@@ -115,11 +117,26 @@ class ArchiveStorage(FileSystemStorage):
             if "archive_remote" not in settings.STORAGES:
                 raise
             dirs, files = [], []
-        directories, names = set(dirs), set(files)
-        for relative, _ in self.children(path):
-            child, sep, _ = relative.partition("/")
-            if child not in names and child not in directories:
-                (directories if sep else names).add(child)
+        directories = {entry for entry in dirs if valid_name(entry)}
+        names = {entry for entry in files if valid_name(entry)}
+        if "archive_remote" in settings.STORAGES:
+            from django.db.models import Case, CharField, F, Value, When
+            from django.db.models.functions import StrIndex, Substr
+            from .models import File
+
+            # A directory with thousands of descendants only needs one row per
+            # immediate child. Keep the snapshot FK filter for scoped lookups.
+            prefix = str(path).rstrip("/") + "/" if path else ""
+            rows = self.recorded(path) if path else File.objects.all()
+            if prefix:
+                # SQLite LIKE folds case, but these are literal object keys.
+                rows = rows.alias(parent=Substr("path", 1, len(prefix))).filter(parent=prefix)
+            rows = rows.annotate(relative=Substr("path", len(prefix) + 1), slash=StrIndex("relative", Value("/")))
+            child = Case(When(slash__gt=0, then=Substr("relative", 1, F("slash"))), default=F("relative"), output_field=CharField())
+            for entry in rows.values_list(child, flat=True).distinct().iterator():
+                name = entry.rstrip("/")
+                if valid_name(name) and name not in names and name not in directories:
+                    (directories if entry.endswith("/") else names).add(name)
         return sorted(directories), sorted(names)
 
     def restore(self, name, *, recorded=True):
