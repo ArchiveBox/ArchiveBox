@@ -533,7 +533,7 @@ def url_prefix_upper_bound(prefix):
     return prefix[:-1] + chr(ord(prefix[-1]) + 1) if prefix else prefix
 
 
-def json_substring_guard(column, params, needles, *, match_case):
+def json_substring_guard(column, params, needles, *, match_case, keys_only=False):
     # A string/boolean match needs these letters in the serialized JSON too,
     # unless an ASCII letter was escaped. Four letters exclude SQLite's numeric
     # renderings (including Inf). For case-insensitive matches, avoid I/K/S:
@@ -543,8 +543,10 @@ def json_substring_guard(column, params, needles, *, match_case):
     anchors = []
     unicode_case = False
     for needle in needles:
-        anchor = max(re.findall(f"[{letters}{letters.upper()}]{{4,}}", needle), key=len, default="")
-        if not anchor:
+        # Object keys are always strings. A three-letter extension can
+        # reject a whole manifest before json_each visits any paths.
+        anchor = max(re.findall(f"[{letters}{letters.upper()}]+", needle), key=len, default="")
+        if len(anchor) < (3 if keys_only else 4):
             # Keep the existing broad prefilter for words without a safe run
             # (e.g. coding). Such runs may also come from Unicode case folding.
             anchor = max(re.findall(r"[A-Za-z]{4,}", needle), key=len, default="")
@@ -624,7 +626,7 @@ class OutputPathExists(Func):
         else:
             keys = f"json_each({column}) AS j"
             predicate = f"typeof(j.key) = 'text' AND ({predicate})"
-            if guard := json_substring_guard(column, params, self.needles, match_case=self.match_case):
+            if guard := json_substring_guard(column, params, self.needles, match_case=self.match_case, keys_only=True):
                 return f"(CASE WHEN {guard[0]} THEN EXISTS (SELECT 1 FROM {keys} WHERE {predicate}) ELSE 0 END)", (
                     *guard[1],
                     *params,

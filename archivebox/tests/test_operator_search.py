@@ -55,6 +55,28 @@ def test_operator_membership(crawl):
     assert not SnapshotSearch(scope, "meta:LabNote", public=True).queryset().exists()
 
 
+def test_manifest_search_checks_each_required_plugin_once(crawl):
+    from django.db import connection
+
+    paper = Snapshot.objects.create(crawl=crawl, url="https://arxiv.org/pdf/1706.03762")
+    other = Snapshot.objects.create(crawl=crawl, url="https://arxiv.org/abs/1706.03762")
+    result = ArchiveResult.objects.create(snapshot=paper, plugin="screenshot", status="succeeded", output_files={"paper.PDF": {}})
+    ArchiveResult.objects.create(snapshot=other, plugin="screenshot", status="succeeded", output_files={"index.html": {"title": "PDF"}})
+    scope = Snapshot.objects.filter(crawl=crawl)
+    query = "plugins:screenshot AND filetype:pdf"
+    matches = SnapshotSearch(scope, query).sql_queryset().values_list("pk", flat=True)
+    assert list(matches) == [paper.pk]
+    sql, params = matches.query.sql_with_params()
+    assert sql.count('FROM "core_archiveresult"') == 2, sql
+    if connection.vendor == "sqlite":
+        # An escaped letter need not appear literally in the serialized key.
+        assert "%pdf%" in params and "GLOB" in sql
+        with connection.cursor() as cursor:
+            cursor.execute("UPDATE core_archiveresult SET output_files = %s WHERE id = %s", (r'{"paper.\u0050DF": {}}', result.pk.hex))
+    assert list(SnapshotSearch(scope, f"~({query})").stream()) == [other.pk]
+    assert set(SnapshotSearch(scope, f"({query}) OR filetype:html").stream()) == {paper.pk, other.pk}
+
+
 def test_domain_substrings_match_authorities_in_display_order(crawl):
     urls = [
         "https://NEWS.YCombinator.com/item",

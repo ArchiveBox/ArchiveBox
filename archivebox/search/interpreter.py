@@ -653,6 +653,12 @@ class SnapshotSearch:
             if isinstance(possible, Q) and possible != complete:
                 # A cheap upper bound rejects impossible rows before any JSON
                 # work, including beneath NOT where no cheap positive exists.
+                # sql_bounds already sorts conjuncts by cost. Don't repeat
+                # required checks (including correlated subqueries) ahead of
+                # themselves. Keep OR and NOT groups intact as single checks.
+                if isinstance(complete, Q) and not complete.negated and complete.connector == Q.AND:
+                    checks = possible.children if not possible.negated and possible.connector == Q.AND else [possible]
+                    possible = Q(*(check for check in checks if check not in complete.children))
                 return possible & complete
         return complete
 
