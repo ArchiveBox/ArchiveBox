@@ -94,7 +94,7 @@ def upload_file(storage, name, expected, existing):
 def upload_capture(capture, storage, since=0):
     from abx_dl.output_files import guess_mimetype
     from archivebox.core.models import ArchiveResult, Snapshot
-    from archivebox.storage.inventory import register_snapshots
+    from archivebox.storage.inventory import register_files, register_snapshots
     from archivebox.storage.models import File
 
     root = capture.output_dir
@@ -121,18 +121,24 @@ def upload_capture(capture, storage, since=0):
         )
         known = {name: (size, mime) for name, size, mime in catalog.filter(snapshot=capture).values_list("path", "size", "mimetype")}
     prefix = root.relative_to(storage.location).as_posix() + "/"
-    existing = storage.remote.existing_outputs(prefix, new=new) if hasattr(storage.remote, "existing_outputs") else None
+    existing = None
     for batch in batched(chain((first,), paths), 256):
         if isinstance(capture, Snapshot):
             # Subprocesses can publish receipts after hashes.json. Reuse this
             # walk rather than adding a second recursive manifest scan.
-            catalog.bulk_create(
+            prior = register_files(
                 [
-                    File(snapshot=capture, path=name, size=info.st_size, mimetype=guess_mimetype(name))
+                    dict(snapshot_id=capture.pk, archiveresult_id=None, path=name, size=info.st_size, mimetype=guess_mimetype(name))
                     for name, info in batch
                     if name not in known
                 ],
+                File,
+                capture._state.db,
             )
+            if not known and capture.pk in prior:
+                new = False
+        if existing is None and hasattr(storage.remote, "existing_outputs"):
+            existing = storage.remote.existing_outputs(prefix, new=new)
         for name, info in batch:
             upload_file(storage, name, fingerprint(info), existing)
             if isinstance(capture, Snapshot) and name in known:
@@ -155,7 +161,7 @@ def upload(kind, pk):
 
     storage = archive_storage()
     if storage.remote is None:
-        raise ImproperlyConfigured("Configure remote storage in /admin/storage/ before uploading")
+        raise ImproperlyConfigured("Configure remote storage in /admin/storage/setup/ before uploading")
     capture = settled({"crawl": Crawl, "snapshot": Snapshot}[kind]).get(pk=pk)
     if kind == "crawl":
         if capture.snapshot_set.exclude(pk__in=settled(Snapshot).values("pk")).exists():

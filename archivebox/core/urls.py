@@ -40,7 +40,7 @@ def legacy_rules_redirect(request, suffix=""):
 
 
 urlpatterns = [
-    path("admin/storage/", include("archivebox.storage.urls")),
+    path("admin/storage/setup/", include("archivebox.storage.urls")),
     path("admin/core/snapshot/sidebar/", archivebox_admin.admin_view(sidebar_view), name="admin-sidebar"),
     path("public/sidebar/", sidebar_view, {"public": True}, name="public-sidebar"),
     path("admin/machine/url-rules/preview/", url_rules_preview, name="config-url-rules-preview"),

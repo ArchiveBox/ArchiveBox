@@ -392,10 +392,6 @@ class Machine(ModelWithHealthStats):
 
     def save(self, *args, **kwargs):
         strict_config_mirror = kwargs.pop("strict_config_mirror", False)
-        if kwargs.get("update_fields") is None or "config" in kwargs["update_fields"]:
-            from archivebox.config.collection import preserve_db_secret
-
-            preserve_db_secret(self)
         normalized_config = normalize_config_json_values(self.config)
         if normalized_config != self.config:
             self.config = normalized_config
@@ -406,7 +402,18 @@ class Machine(ModelWithHealthStats):
         # Apply explicit edits to the cached instance without making the next
         # read repeat host detection, sanitation, or config reconciliation.
         update_fields = kwargs.get("update_fields")
-        super().save(*args, **kwargs)
+        if not self._state.adding and (update_fields is None or "config" in update_fields):
+            from archivebox.config.collection import preserve_db_secret
+            from archivebox.misc.db import sqlite_immediate_transaction_mode
+
+            # Serialize the read/merge/write with the storage setup form. A
+            # cached Machine object must never restore an old connection.
+            using = kwargs.get("using") or self._state.db or "default"
+            with sqlite_immediate_transaction_mode(using), transaction.atomic(using=using):
+                preserve_db_secret(self, using)
+                super().save(*args, **kwargs)
+        else:
+            super().save(*args, **kwargs)
         global _CURRENT_MACHINE
         if _CURRENT_MACHINE is not None and _CURRENT_MACHINE.pk == self.pk:
             for field in self._meta.concrete_fields:
