@@ -18,8 +18,22 @@ class RecordedOutput:
     st_mtime: float
 
 
+def fallback_files(rows, prefix, relative, case_sensitive):
+    from django.db.models import BinaryField, F, Q
+    from django.db.models.functions import Cast, Length, Substr
+
+    name = prefix + relative
+    if case_sensitive or not relative:
+        return rows.filter(path__startswith=name + "/" if relative else prefix)
+    # SQLite LIKE only folds ASCII. A Unicode key can even fold to an ASCII
+    # request (K → k). Retain multibyte suffixes for Python casefold without
+    # returning every unrelated ASCII entry in a large capture.
+    suffix = Substr("path", len(prefix) + 1)
+    rows = rows.alias(chars=Length(suffix), octets=Length(Cast(suffix, BinaryField())))
+    return rows.filter(Q(path__iexact=name) | Q(path__istartswith=name + "/") | Q(octets__gt=F("chars")))
+
+
 def recorded_output(request, snapshot, root, relative, *, case_sensitive=False):
-    from django.db.models import Q
     from .models import File
 
     if relative and not valid_name(relative):
@@ -43,11 +57,7 @@ def recorded_output(request, snapshot, root, relative, *, case_sensitive=False):
             page = list(rows.values_list("path", "size")[:65])
             files = cache[snapshot.pk] = page if len(page) <= 64 else None
         if files is None:
-            if case_sensitive or not relative:
-                rows = rows.filter(path__startswith=name + "/" if relative else prefix)
-            elif relative.isascii():
-                rows = rows.filter(Q(path__iexact=name) | Q(path__istartswith=name + "/"))
-            # SQLite LIKE only folds ASCII. Keep Python casefold for Unicode.
+            rows = fallback_files(rows, prefix, relative, case_sensitive)
             files = rows.values_list("path", "size").iterator()
     folded = relative.casefold()
     depth = relative.count("/") + 1 if relative else 0
