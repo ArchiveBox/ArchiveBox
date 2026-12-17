@@ -2442,6 +2442,7 @@ async def _run_install(plugin_names: list[str] | None = None) -> None:
     from archivebox.config.common import get_config
     from archivebox.machine.models import Machine
     from archivebox.plugins.discovery import get_enabled_plugins, prepare_installed_replay_assets
+    from archivebox.search.backends import get_available_backends
 
     catalog = get_plugin_catalog()
     config = get_config(include_machine=False)
@@ -2465,7 +2466,13 @@ async def _run_install(plugin_names: list[str] | None = None) -> None:
         if plugin_names:
             selected_plugins = catalog.select(plugin_names)
         else:
-            selected_plugins = catalog.select(get_enabled_plugins(config=config))
+            # Follow the same scan eligibility as search and "archivebox version".
+            # An explicit install request can still provision a fallback scanner.
+            available = {plugin.name for plugin in get_available_backends(config).values()}
+            selected_plugins = catalog.select(
+                get_enabled_plugins(config=config),
+                disabled_names=[name for name, plugin in catalog.items() if plugin.config.search_scan and name not in available],
+            )
         if not selected_plugins:
             return
         plugins_label = ", ".join(plugin_names) if plugin_names else f"enabled ({len(selected_plugins)} of {len(catalog)} available)"
