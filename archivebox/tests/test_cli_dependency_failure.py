@@ -32,6 +32,8 @@ def test_add_preserves_failed_dependency_and_captures_healthy_plugin(initialized
     assert installed.returncode != 0
     assert "BinaryInstallError:" in installed.stderr
     assert missing_binary.name in installed.stderr
+    install_error = f"Unable to install binary {missing_binary.name} via providers env."
+    assert install_error in installed.stderr
     with use_archivebox_db(initialized_archive):
         installs = list(Process.objects.filter(process_type=Process.TypeChoices.BINARY, binary__name="missing-yt-dlp"))
         assert installs
@@ -54,10 +56,10 @@ def test_add_preserves_failed_dependency_and_captures_healthy_plugin(initialized
         assert failed_hook.process.exit_code == 1
         assert failed_hook.process.status == Process.StatusChoices.EXITED
         assert failed_hook.process.ended_at is not None
-        # The env provider identifies the missing binary by name; the actual
-        # hook record must retain the exact absolute override it received.
+        # abxpkg must load the explicit path, never install a replacement
+        # using its basename. The install and hook failures are distinct.
         assert failed_hook.process.env["YTDLP_BINARY"] == str(missing_binary)
-        assert f"Unable to install binary {missing_binary.name} via providers env." in failed_hook.process.stderr
+        assert f"abxpkg: {missing_binary}: binary could not be loaded" in failed_hook.process.stderr
         assert Binary.objects.get(name=missing_binary.name).binproviders == "env"
         wget = ArchiveResult.objects.get(snapshot=snapshot, plugin="wget")
         assert wget.status == ArchiveResult.StatusChoices.SUCCEEDED
@@ -65,6 +67,7 @@ def test_add_preserves_failed_dependency_and_captures_healthy_plugin(initialized
         assert (snapshot.output_dir / wget.output_str).read_text() == content
         installs = Process.objects.filter(process_type=Process.TypeChoices.BINARY, binary__name="missing-yt-dlp")
         assert installs.exists()
+        assert all(install_error in process.stderr and str(missing_binary) in process.stderr for process in installs)
         assert all(
             process.status == Process.StatusChoices.EXITED and process.exit_code == 1 and process.ended_at for process in installs
         ), list(installs.values("id", "status", "exit_code", "started_at", "ended_at", "cmd", "stderr"))

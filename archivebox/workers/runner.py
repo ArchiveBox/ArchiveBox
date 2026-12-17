@@ -2549,7 +2549,6 @@ async def _run_install(plugin_names: list[str] | None = None) -> None:
                     await install_event.now(timeout=install_timeout)
                     await install_event.wait(timeout=install_timeout)
                     await install_event.event_results_list()
-                    await asyncio.to_thread(prepare_installed_replay_assets, selected_plugins, install_config)
                 finally:
                     try:
                         await bus.wait_until_idle()
@@ -2557,6 +2556,11 @@ async def _run_install(plugin_names: list[str] | None = None) -> None:
                     finally:
                         await bus.destroy(clear=False)
                         bus_destroyed = True
+                # Explicit installs require every requested binary. Capture
+                # shares the finalizers but must still run healthy plugins.
+                if binary_process_service.install_error is not None:
+                    raise binary_process_service.install_error
+                await asyncio.to_thread(prepare_installed_replay_assets, selected_plugins, install_config)
     finally:
         if not bus_destroyed:
             await bus.destroy(clear=False)

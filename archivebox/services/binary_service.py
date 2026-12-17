@@ -14,6 +14,7 @@ from django.utils import timezone
 
 from abxpkg.binary_service import BinaryEvent, BinaryRequestEvent
 from abxpkg.config import load_derived_cache, resolve_env_projection
+from abxpkg.exceptions import BinaryInstallError
 from abxbus import BaseEvent, EventBus
 from abx_dl.services.base import BaseService
 
@@ -27,6 +28,7 @@ class ArchiveBoxBinaryService(BaseService):
     def __init__(self, bus: EventBus):
         super().__init__(bus)
         self.process_ids_by_request_id: dict[str, str] = {}
+        self.install_error: BinaryInstallError | None = None
         self._missing_finalize_tasks: set[asyncio.Task] = set()
         self.bus.on(BinaryRequestEvent, self.on_BinaryRequestEvent__project_process)
         self.bus.on(BinaryRequestEvent, self.on_BinaryRequestEvent__schedule_missing_finalize)
@@ -194,7 +196,7 @@ class ArchiveBoxBinaryService(BaseService):
         return data
 
     async def _finalize_missing_process(self, request: BinaryRequestEvent, *, error: str = "") -> None:
-        from archivebox.machine.models import Process
+        from archivebox.machine.models import Process, _canonical_binary_name
 
         process_id = self.process_ids_by_request_id.pop(request.event_id, "")
         if not process_id:
@@ -202,6 +204,17 @@ class ArchiveBoxBinaryService(BaseService):
         process = await Process.objects.filter(id=process_id).afirst()
         if process is None or process.status == Process.StatusChoices.EXITED:
             return
+        if not error and request.auto_install and not request.dry_run:
+            # abxpkg leaves an unavailable explicit path unresolved instead of
+            # installing a replacement by basename. Record the failure even
+            # when the request handler completed without an exception.
+            failure = BinaryInstallError(
+                _canonical_binary_name(request.name),
+                _binproviders_to_str(request.binproviders),
+                {"request": f"Binary request did not resolve: {request.name}"},
+            )
+            self.install_error = self.install_error or failure
+            error = str(failure)
         process.ended_at = timezone.now()
         process.stderr = error or f"Binary request did not resolve: {request.name}"
         process.exit_code = 1
