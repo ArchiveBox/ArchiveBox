@@ -181,7 +181,15 @@ class ReplayOpenWorkers:
                     if phase_fd is not None:
                         args.append(str(phase_fd))
                         pass_fds += (phase_fd,)
-                    process = subprocess.Popen(args, pass_fds=pass_fds, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
+                    # Supervisor signals the web process group before Uvicorn drains requests.
+                    # Keep lookups alive until pool cleanup or Linux parent-death notification.
+                    process = subprocess.Popen(
+                        args,
+                        pass_fds=pass_fds,
+                        stdin=subprocess.DEVNULL,
+                        stdout=subprocess.DEVNULL,
+                        start_new_session=True,
+                    )
             except BaseException:
                 receiver.close()
                 if phase is not None:
