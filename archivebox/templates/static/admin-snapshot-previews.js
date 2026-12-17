@@ -9,7 +9,8 @@
 
     function load(template) {
         // A pending image does not need to invalidate the laid-out table.
-        const image = document.importNode(template.content.firstElementChild, true);
+        const preview = template.content.firstElementChild;
+        const image = document.importNode(preview, true);
         const fallbacks = image.dataset.fallbacks?.split('\n') || [];
         loading.set(template, image);
 
@@ -29,17 +30,31 @@
         image.addEventListener('error', () => {
             if (loading.get(template) !== image) return;
             const next = fallbacks.shift();
-            if (next) {
+            if (next && !window.archiveboxLibraryLayout?.leaving) {
+                // Keep a visible row's slot ahead of offscreen previews.
                 image.src = next;
                 return;
             }
-            template.remove();
+            if (next) {
+                // A failure can arrive after a click. Queue the fallback
+                // without fetching it unless the user stays on this page.
+                preview.setAttribute('src', next);
+                preview.dataset.fallbacks = fallbacks.join('\n');
+                ready.add(template);
+            } else {
+                template.remove();
+            }
             loading.delete(template);
             fillSlots();
         });
     }
 
+    // Keep the current images in place, but leave the connections free for
+    // the next document. Resume on cancellation or return from the back cache.
+    window.navigation?.addEventListener('navigateerror', fillSlots);
+    window.addEventListener('pageshow', fillSlots);
     function fillSlots() {
+        if (window.archiveboxLibraryLayout?.leaving) return;
         for (const template of ready) {
             if (loading.size >= maxLoading) break;
             ready.delete(template);

@@ -415,7 +415,20 @@
     return state;
   }
 
+  // The async preview loader may arrive after a second sidebar click. Observe
+  // native navigations here, before the first link can receive input.
+  let departure;
+  window.navigation?.addEventListener('navigate', event => {
+    if (event.destination.sameDocument || event.downloadRequest != null) return;
+    const target = new URL(event.destination.url);
+    if (target.origin === location.origin && target.pathname === location.pathname) departure = event.signal;
+  });
+  window.addEventListener('pageshow', event => {
+    if (event.persisted) departure = null;
+  });
+
   window.archiveboxLibraryLayout = {
+    get leaving() { return departure && !departure.aborted; },
     initializeTags,
     initializeSidebar,
     startSnapshotRows,
