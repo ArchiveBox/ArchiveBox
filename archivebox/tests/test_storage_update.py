@@ -103,13 +103,15 @@ def test_rerun_replaces_only_successful_declared_outputs(snapshot, bucket):
 
 
 @pytest.mark.django_db(transaction=True)
-def test_storage_delete_queued_and_scoped(snapshot, bucket, settings):
+@pytest.mark.parametrize("expired", [False, True])
+def test_storage_delete_queued_and_scoped(snapshot, bucket, settings, expired):
+    from django.utils import timezone
     from archivebox.storage.cleanup import drain_deletions
     from archivebox.storage.workers import upload
     from archivebox.machine.models import Process
     from archivebox.core.models import ArchiveResult
 
-    settings.ARCHIVE_S3_DELETE = True
+    settings.ARCHIVE_S3_UPLOAD = True
     root = snapshot.output_dir
     path = root / "title/title.txt"
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -134,7 +136,12 @@ def test_storage_delete_queued_and_scoped(snapshot, bucket, settings):
     drain_deletions(storages["archive"])
     assert not remote.exists() and retained.exists()
     assert not File.objects.filter(snapshot=snapshot, path__endswith="/title.txt").exists()
-    snapshot.delete()
+    if expired:
+        type(snapshot).objects.filter(pk=snapshot.pk).update(delete_at=timezone.now())
+        assert type(snapshot).delete_expired(backfill_missing=False) == 1
+        assert not type(snapshot).objects.filter(pk=snapshot.pk).exists()
+    else:
+        snapshot.delete()
     assert retained.exists()
     pending = Process.objects.filter(worker_type="storage-delete", status="queued")
     assert pending.exists()
@@ -172,7 +179,7 @@ def test_storage_delete_requires_original_destination(snapshot, bucket, settings
     from archivebox.storage.cleanup import drain_deletions
     from archivebox.storage.workers import upload
 
-    settings.ARCHIVE_S3_DELETE = True
+    settings.ARCHIVE_S3_UPLOAD = True
     path = snapshot.output_dir / "title/title.txt"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(snapshot.url)

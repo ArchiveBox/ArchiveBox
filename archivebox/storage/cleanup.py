@@ -20,7 +20,7 @@ def destination():
 
 
 def queue_deletion(sender, instance, using, origin, **kwargs):
-    if not settings.ARCHIVE_S3_DELETE or "archive_remote" not in settings.STORAGES:
+    if not settings.ARCHIVE_S3_UPLOAD or "archive_remote" not in settings.STORAGES:
         return
     from archivebox.config.constants import CONSTANTS
     from archivebox.core.models import ArchiveResult, Snapshot
@@ -68,7 +68,7 @@ def queue_deletion(sender, instance, using, origin, **kwargs):
 
 
 def drain_deletions(storage):
-    if not settings.ARCHIVE_S3_DELETE or storage.remote is None:
+    if not settings.ARCHIVE_S3_UPLOAD or storage.remote is None:
         return
     from django.apps import apps
     from archivebox.machine.models import Process
