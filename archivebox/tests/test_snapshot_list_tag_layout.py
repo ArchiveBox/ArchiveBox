@@ -120,6 +120,9 @@ def test_sidebar_navigation_reveals_the_new_rows_together(browser_runtime, live_
 def test_switch_folder_while_results_are_arriving(browser_runtime, live_server, admin_user, crawl, path):
     from archivebox.core.models import Folder, Snapshot
 
+    # A collapsed branch above the target must not move it during startup.
+    parent = Folder.objects.create(name="Articles")
+    Folder.objects.create(name="Notes", parent=parent)
     first = Folder.objects.create(name="Reading")
     second = Folder.objects.create(name="Bookmarks")
     for n in range(20):
@@ -156,12 +159,13 @@ def test_switch_folder_while_results_are_arriving(browser_runtime, live_server, 
                 transition: !!event.viewTransition,
                 sidebar: !!document.querySelector('#folder-sidebar')?.checkVisibility({visibilityProperty: true}),
                 rows: !!document.querySelector('.snapshot-library-ready'),
+                collapsed: document.querySelector('.folder-row[data-parent-id]:not([data-parent-id=""])').hidden,
             };
         });""")
         reading.click(no_wait_after=True)
         page.wait_for_url(target, wait_until="commit")
         page.wait_for_function("!!window.reveal")
-        assert page.evaluate("window.reveal") == {"transition": False, "sidebar": True, "rows": False}
+        assert page.evaluate("window.reveal") == {"transition": False, "sidebar": True, "rows": False, "collapsed": True}
         page.mouse.click(box["x"] + 35, box["y"] + box["height"] / 2)
         page.wait_for_url(destination)
         expect(bookmarks).to_have_attribute("aria-current", "page")
