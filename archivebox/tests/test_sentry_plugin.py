@@ -1,3 +1,7 @@
+# ci-runner: hosted
+# ci-workers: 1
+# The telemetry probe checks persisted worker exits across several real
+# server shutdowns. Keep its SQLite writes and browser off the shared disk.
 """Exercise optional monitoring through real collection commands and Django requests."""
 
 import gzip
