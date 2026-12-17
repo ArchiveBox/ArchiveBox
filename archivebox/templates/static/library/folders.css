@@ -904,7 +904,7 @@ body.model-snapshot.change-list .snapshot-library #changelist #changelist-form>.
     #library-mode-menu > [role="menuitem"] { min-height: 40px; }
     #library-mode-menu .library-mode-folder-default { display: none; }
     #library-mode-menu .library-mode-folder-mobile { display: block !important; }
-    #library-mode-menu { width: 252px; }
+    #library-mode-menu { width: 280px; }
     .snapshot-mobile-views {
       display: flex !important;
       gap: 3px;
@@ -916,6 +916,7 @@ body.model-snapshot.change-list .snapshot-library #changelist #changelist-form>.
     #library-mode-menu .snapshot-mobile-views button {
       flex: 1 0 auto;
       justify-content: center;
+      gap: 5px;
       width: auto;
       min-height: 40px;
       padding: 0 8px;

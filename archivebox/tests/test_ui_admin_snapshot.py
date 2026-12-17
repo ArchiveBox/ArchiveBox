@@ -1705,7 +1705,11 @@ class TestAdminSnapshotListView:
         assert not menu.xpath(".//select")
         buttons = menu.xpath('./*[@role="group"][last()]/button[@role="menuitemradio"]')
         assert [button.get("value") for button in buttons] == sorted(views)
-        assert [button.text for button in buttons] == [views[name]["title"] for name in sorted(views)]
+        assert [button.findtext("span") for button in buttons] == [views[name]["title"] for name in sorted(views)]
+        for button in buttons:
+            name = button.get("value")
+            if name in ("grid", "list", "vidgrid") or views[name]["icon"]:
+                assert button.xpath('./svg[@aria-hidden="true"]')
         assert [button.get("value") for button in buttons if button.get("aria-checked") == "true"] == ["list"]
         assert reverse("admin:grid").encode() in response.content
 

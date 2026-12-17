@@ -273,7 +273,6 @@ class SnapshotChangeList(SearchResultsChangeList):
         # Only a declared collection view can replace the rows for this request.
         mode = request.GET.get("view")
         self.snapshot_view_plugin = mode if self.snapshot_views.get(mode, {}).get("plugin") else None
-        self.snapshot_view_icon = self.snapshot_views.get(mode, {}).get("icon", "")
         # Django loads the result page inside ChangeList.__init__. Choose the
         # grid projection before it fetches the table's file-icon metadata.
         resolver_name = request.resolver_match.url_name
@@ -283,6 +282,7 @@ class SnapshotChangeList(SearchResultsChangeList):
             and (resolver_name == "grid" or request.path.rstrip("/").endswith("/grid"))
         )
         self.snapshot_view = self.snapshot_view_plugin or ("grid" if self.snapshot_is_grid_view else "list")
+        self.snapshot_view_icon = self.snapshot_views.get(self.snapshot_view, {}).get("icon", "")
         super().__init__(request, *args, **kwargs)
 
     def _attach_archiveresult_summaries(self, snapshots):

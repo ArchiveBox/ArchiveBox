@@ -28,7 +28,7 @@
   {% for name, manifest in cl.snapshot_views.items|dictsort:0 %}
     <button type="button" role="menuitemradio" aria-checked="{% if cl.snapshot_view == name %}true{% else %}false{% endif %}"
             value="{{ name }}"{% if manifest.plugin %} data-query="{{ manifest.query }}"{% endif %}
-            onclick="selectSnapshotView(this)">{{ manifest.title }}</button>
+            onclick="selectSnapshotView(this)">{{ manifest.icon }}<span>{{ manifest.title }}</span></button>
   {% endfor %}
 </div>
 {% endif %}
