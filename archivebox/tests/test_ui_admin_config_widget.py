@@ -441,6 +441,8 @@ def test_system_warning_modes_share_one_banner(context, expected_text):
 
     assert html.count('id="archivebox-system-warning-banner"') == 1
     assert expected_text in html
+    if context["mode"] == "low_disk":
+        assert "new captures wait for 1 GiB free" in html
 
 
 def test_configured_base_url_mismatch_banner_links_to_configured_origin():

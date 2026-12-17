@@ -18,6 +18,7 @@ from rich import print
 
 PACKAGE_DIR = Path(__file__).parent
 DATA_DIR = Path(os.getcwd()).resolve()
+LOW_DISK_THRESHOLD_GB = 1.0
 _live_io_sample = None
 
 
@@ -364,7 +365,7 @@ def get_host_stats() -> dict[str, Any]:
             "disk_app_free_gb": round(app_usage.free / 1024 / 1024 / 1024, 3),
             "disk_data_used_pct": data_usage.percent,
             "disk_data_used_gb": round(data_usage.used / 1024 / 1024 / 1024, 3),
-            "disk_data_free_gb": round(data_usage.free / 1024 / 1024 / 1024, 3),
+            "disk_data_free_gb": data_usage.free / 1024**3,
         }
     except Exception:
         return {}

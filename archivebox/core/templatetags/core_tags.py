@@ -643,7 +643,6 @@ def result_list(context, cl):
     return {**values, "results": cards(results)}
 
 
-_LOW_DISK_THRESHOLD_GB = 1.0
 _HIGH_MEMORY_THRESHOLD_PCT = 95.0
 _HIGH_LOAD_MULTIPLE = 3  # 15-min loadavg > 3 * cpu_count
 _HEALTH_CHECK_INTERVAL_SECONDS = 30
@@ -690,7 +689,7 @@ def system_warnings_banner(context):
     3. ``mode="unsafe"``      — ``SERVER_SECURITY_MODE`` explicitly enables
        a lower-security replay mode.
     4. ``mode="low_disk"``    — ``DATA_DIR`` has <1 GiB free; new archive
-       jobs will start failing on ENOSPC.
+       jobs wait for free space.
     5. ``mode="high_memory"`` — virtual memory utilization at/above 95%; the
        host is one OOM-kill from a crash.
     6. ``mode="high_load"``   — 15-minute load average exceeds 3 × CPU count
@@ -723,9 +722,11 @@ def system_warnings_banner(context):
     if config.IS_LOWER_SECURITY_MODE:
         return {"mode": "unsafe"}
 
+    from archivebox.machine.detect import LOW_DISK_THRESHOLD_GB
+
     stats = _machine_health_stats()
     free_gb = stats.get("disk_data_free_gb")
-    if isinstance(free_gb, (int, float)) and free_gb < _LOW_DISK_THRESHOLD_GB:
+    if isinstance(free_gb, (int, float)) and free_gb < LOW_DISK_THRESHOLD_GB:
         return {"mode": "low_disk", "free_gb": f"{free_gb:.2f}"}
 
     mem_pct = stats.get("mem_virt_used_pct")

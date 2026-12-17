@@ -12,7 +12,7 @@ from typing import NamedTuple
 
 import psutil
 
-from archivebox.machine.detect import cgroup_paths
+from archivebox.machine.detect import DATA_DIR, LOW_DISK_THRESHOLD_GB, cgroup_paths
 
 
 RESOURCE_RECHECK_SECONDS = 2.0
@@ -538,6 +538,15 @@ class ResourceAdmission:
         self._scoped_cpu_waiting = False
         self._cpu_quota_throttling = False
         reasons = []
+        # SQLite needs local space even when captures go to a remote volume.
+        # Only capture admission consumes these reasons. HTTP and cleanup can
+        # keep running while queued work waits for the next pressure sample.
+        try:
+            free = psutil.disk_usage(DATA_DIR).free
+            if free < LOW_DISK_THRESHOLD_GB * 1024**3:
+                reasons.append(f"low disk space on {DATA_DIR} ({free} bytes free)")
+        except (OSError, psutil.Error):
+            pass
         cgroups = cgroup_paths()
         scoped_cpu_path = None
         for index, path in enumerate(cgroups):
