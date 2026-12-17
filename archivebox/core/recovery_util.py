@@ -12,6 +12,8 @@ def recover_orchestrator_state(*, include_plugins: bool = False, crawl_id: str |
     from archivebox.crawls.models import Crawl
     from archivebox.core.models import ArchiveResult, Snapshot
     from archivebox.machine.models import Process
+    from archivebox.misc.db import uses_crawl_claims
+    from archivebox.crawls.locks import owned_crawl_ids, recover_expired_crawl_processes
     from django.db.models import Exists, OuterRef, Q, Subquery, Value
     from django.db.models.functions import Coalesce
 
@@ -19,6 +21,14 @@ def recover_orchestrator_state(*, include_plugins: bool = False, crawl_id: str |
     recovery_console = Console(stderr=True, highlight=False, soft_wrap=True)
     crawl_filter = {"id": crawl_id} if crawl_id else {}
     snapshot_filter = {"crawl_id": crawl_id} if crawl_id else {}
+    # A new local runner proves nothing about live owners on other nodes.
+    # Keep the exclusion in SQL so each repair checks current ownership.
+    crawls = Crawl.objects.all()
+    snapshots = Snapshot.objects.all()
+    if uses_crawl_claims():
+        recover_expired_crawl_processes()
+        crawls = crawls.exclude(pk__in=owned_crawl_ids())
+        snapshots = snapshots.exclude(crawl_id__in=owned_crawl_ids())
     cleaned = {
         "processes_stale_running": 0 if crawl_id else Process.cleanup_stale_running(),
         "processes_orphaned_workers": 0 if crawl_id else Process.cleanup_orphaned_workers(),
@@ -93,10 +103,10 @@ def recover_orchestrator_state(*, include_plugins: bool = False, crawl_id: str |
     # SQLite's all-one-status statistics favor a table scan once retry_at is
     # included. Check the covering status index before acquiring a write lock
     # and reading those payload pages; do not cache this across recovery passes.
-    queued_crawls = Crawl.objects.filter(status=Crawl.StatusChoices.QUEUED, **crawl_filter)
+    queued_crawls = crawls.filter(status=Crawl.StatusChoices.QUEUED, **crawl_filter)
     if queued_crawls.exists():
         cleaned["crawls_queued_without_retry_at"] = queued_crawls.filter(retry_at__isnull=True).update(retry_at=now, modified_at=now)
-    cleaned["snapshots_queued_without_retry_at"] = Snapshot.objects.filter(
+    cleaned["snapshots_queued_without_retry_at"] = snapshots.filter(
         status=Snapshot.StatusChoices.QUEUED,
         retry_at__isnull=True,
         crawl__status__in=Crawl.RUNNABLE_STATES,
@@ -112,7 +122,7 @@ def recover_orchestrator_state(*, include_plugins: bool = False, crawl_id: str |
         hook_name=Snapshot.BROWSER_EXTENSION_UPLOAD_HOOK_NAME,
     )
     extension_only_snapshots = (
-        Snapshot.objects.filter(
+        snapshots.filter(
             id__in=extension_upload_results.values("snapshot_id"),
             status=Snapshot.StatusChoices.SEALED,
             crawl__status__in=[Crawl.StatusChoices.QUEUED, Crawl.StatusChoices.STARTED, Crawl.StatusChoices.SEALED],
@@ -128,7 +138,7 @@ def recover_orchestrator_state(*, include_plugins: bool = False, crawl_id: str |
     # before its configured server-hook workset was materialized. Reopen only
     # that exact, recognizable state so the normal runner adds the missing
     # server rows to the same Snapshot and preserves the uploaded outputs.
-    Crawl.objects.filter(
+    crawls.filter(
         id__in=Subquery(extension_only_snapshots.values("crawl_id")),
         status=Crawl.StatusChoices.SEALED,
     ).update(status=Crawl.StatusChoices.STARTED, retry_at=now, modified_at=now)
@@ -140,7 +150,7 @@ def recover_orchestrator_state(*, include_plugins: bool = False, crawl_id: str |
     # ArchiveResults belong to the live hook lifecycle. Do not infer outcomes
     # from interrupted processes or reconstruct old stdout here. A new run
     # overwrites its own result and files as it executes (abx-plugins contract).
-    interrupted_snapshots = Snapshot.objects.filter(status=Snapshot.StatusChoices.STARTED, **snapshot_filter).annotate(
+    interrupted_snapshots = snapshots.filter(status=Snapshot.StatusChoices.STARTED, **snapshot_filter).annotate(
         has_running_process=Exists(running_hook_processes),
     )
 
@@ -158,7 +168,7 @@ def recover_orchestrator_state(*, include_plugins: bool = False, crawl_id: str |
         interrupted_snapshots.filter(has_running_process=False, crawl__status__in=Crawl.RUNNABLE_STATES),
     )
     for snapshot in restartable:
-        if Snapshot.objects.filter(pk=snapshot.pk, status=Snapshot.StatusChoices.STARTED, retry_at=snapshot.retry_at).update(
+        if snapshots.filter(pk=snapshot.pk, status=Snapshot.StatusChoices.STARTED, retry_at=snapshot.retry_at).update(
             status=Snapshot.StatusChoices.QUEUED,
             retry_at=now,
             modified_at=now,
@@ -180,7 +190,7 @@ def recover_orchestrator_state(*, include_plugins: bool = False, crawl_id: str |
     # are already final.
     # Earlier extension recovery may have reopened a crawl in this same pass.
     # Check now, rather than reusing a status sample taken before those writes.
-    started_crawls = Crawl.objects.filter(status=Crawl.StatusChoices.STARTED, **crawl_filter)
+    started_crawls = crawls.filter(status=Crawl.StatusChoices.STARTED, **crawl_filter)
     if started_crawls.exists():
         recoverable_started_crawls = started_crawls.filter(
             Q(retry_at__isnull=True) | Q(retry_at__gt=now),

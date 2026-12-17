@@ -91,7 +91,7 @@ def test_real_hook_persists_exact_runtime_logs_across_completion(tmp_path, cache
     (output_dir / "hashes.json").mkdir()
     unrelated = tmp_path / "unrelated.log"
     unrelated.write_text("This user-supplied path must never become a process log")
-    binary_env = resolve_abxpkg_binary_env(cached_abxpkg_lib_dir, deps_from=hook.path.parent / "config.json")
+    binary_env = resolve_abxpkg_binary_env(cached_abxpkg_lib_dir, deps_from=plugin.path / "config.json")
     started = []
     bus = create_bus(name=f"exact_runtime_logs_{tmp_path.name}")
     HookProcessService(bus, emit_jsonl=False, interactive_tty=False)

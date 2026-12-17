@@ -55,7 +55,7 @@ from archivebox.config.common import (
 )
 from archivebox.base_models.models import PagedQuerySet
 from archivebox.misc.archive_ownership import same_archive_owner
-from archivebox.misc.db import run_db_optimize
+from archivebox.misc.db import run_db_optimize, uses_crawl_claims
 from archivebox.misc.progress import current_progress
 from archivebox.core.shutdown_util import foreground_shutdown_signals, raise_if_shutdown_requested
 from archivebox.plugins.discovery import current_process_attributes, get_plugin_catalog, plugin_operation, register_plugin_eventbus
@@ -63,7 +63,7 @@ from archivebox.plugins.selection import parse_plugin_selection
 from archivebox.workers.models import ACTIVE_STATE_LEASE_SECONDS
 from archivebox.uuid_compat import compact_uuid
 from archivebox.config.constants import CONSTANTS
-from archivebox.crawls.locks import after_lifecycle_locks, crawl_lifecycle_lock
+from archivebox.crawls.locks import after_lifecycle_locks, crawl_claim_lost, crawl_lifecycle_lock, owned_crawl_ids
 
 
 def _bus_name(prefix: str, identifier: str) -> str:
@@ -382,7 +382,7 @@ class CrawlRunner:
 
     def execution_interrupted(self) -> bool:
         """Owner loss preserves work; handled stops retain the owner's terminal facts."""
-        return self._execution_interrupted
+        return self._execution_interrupted or crawl_claim_lost()
 
     async def on_CrawlAbortEvent(self, event: CrawlAbortEvent) -> None:
         self._signal_abort_requested = True
@@ -509,7 +509,7 @@ class CrawlRunner:
     async def crawl_is_cancelled(self) -> bool:
         from archivebox.crawls.models import Crawl
 
-        if self._signal_abort_requested:
+        if self._signal_abort_requested or crawl_claim_lost():
             return True
         if self.keep_running is not None and not await sync_to_async(self.keep_running, thread_sensitive=True)():
             self._execution_interrupted = True
@@ -690,7 +690,7 @@ class CrawlRunner:
                     except Exception:
                         pass
                     self._live_stream = None
-                if run_state_loaded:
+                if run_state_loaded and not crawl_claim_lost():
                     # The library is shared across crawls. Discovering its
                     # binaries must not hold up operations on this crawl.
                     lib_dir = self.base_config["ABXPKG_LIB_DIR"]
@@ -927,12 +927,9 @@ class CrawlRunner:
         self._warmup_snapshot_id = None
 
     async def heartbeat_active_leases(self) -> None:
-        # These are restartable work-item leases, not orchestrator-election
-        # heartbeats. Each update is a short autocommit statement; network and
-        # filesystem work continues outside a database transaction. A future
-        # PostgreSQL multi-machine runner uses these Crawl/Snapshot claims as
-        # its coordination boundary while SQLite keeps one local orchestrator.
-        if self._run_task is None:
+        # These deadlines let interrupted work resume. The separate Process
+        # heartbeat protects the whole crawl even while no snapshot is active.
+        if self._run_task is None or crawl_claim_lost():
             return
         now_monotonic = time.monotonic()
         if now_monotonic - self._last_lease_heartbeat_at < 10.0:
@@ -2132,7 +2129,9 @@ def run_due_crawl(
     schedule_all_crawls: bool = False,
     wait_for_resources: bool = True,
 ) -> bool:
-    with crawl_lifecycle_lock(str(crawl.id)):
+    with crawl_lifecycle_lock(str(crawl.id), blocking=False) as claimed:
+        if not claimed:
+            return False
         return _run_due_crawl_locked(
             crawl,
             lock_seconds=lock_seconds,
@@ -2261,7 +2260,9 @@ def run_due_snapshot(
     schedule_all_crawls: bool = False,
     wait_for_resources: bool = True,
 ) -> bool:
-    with crawl_lifecycle_lock(str(snapshot.crawl_id)):
+    with crawl_lifecycle_lock(str(snapshot.crawl_id), blocking=False) as claimed:
+        if not claimed:
+            return False
         return _run_due_snapshot_locked(
             snapshot,
             lock_seconds=lock_seconds,
@@ -2331,7 +2332,7 @@ def _run_due_snapshot_locked(
     # The effective catalog includes required dependencies, unlike the raw
     # selector. Plan shared-browser lifecycle from the same flags as hooks.
     chrome_selected = "chrome" in get_enabled_plugins(config=config)
-    if chrome_selected and str(config.get("CHROME_ISOLATION") or "crawl").lower() == "crawl":
+    if uses_crawl_claims() or (chrome_selected and str(config.get("CHROME_ISOLATION") or "crawl").lower() == "crawl"):
         # The due Snapshot is only the scheduler's admission signal. Running
         # it as an explicit one-snapshot CrawlRunner tears down CrawlSetup after
         # every URL, even though crawl isolation owns one browser for the whole
@@ -2361,7 +2362,9 @@ def _run_due_snapshot_locked(
                 extra_filter={"status": claimed_status, "retry_at": claimed_retry_at},
             ):
                 return False
-        if not snapshot.crawl.claim_processing_lock(lock_seconds=lock_seconds):
+        # The crawl owner drains all siblings even without Chrome. A
+        # future parent retry can coexist with due children after a restart.
+        if not uses_crawl_claims() and not snapshot.crawl.claim_processing_lock(lock_seconds=lock_seconds):
             return False
         _run_crawl_locked(
             str(snapshot.crawl_id),
@@ -2595,6 +2598,17 @@ def run_install(*, plugin_names: list[str] | None = None) -> None:
 # queued crawls indefinitely.
 def _first_due_id(queryset, *, newest_first: bool = False):
     ordering = ("-retry_at", "-created_at") if newest_first else ("retry_at", "created_at")
+    due = queryset.model.objects.filter(retry_at__lte=timezone.now())
+    if uses_crawl_claims():
+        from archivebox.core.models import Snapshot
+        from archivebox.crawls.models import Crawl
+
+        # Skip a busy crawl before LIMIT even when it owns thousands of due
+        # siblings. The short claim transaction rechecks after selection.
+        if queryset.model is Snapshot:
+            due = due.exclude(crawl_id__in=owned_crawl_ids())
+        elif queryset.model is Crawl:
+            due = due.exclude(pk__in=owned_crawl_ids())
     # Queue membership comes from retry_at, not status: almost the entire
     # archive can be sealed while only a handful of rows need maintenance.
     # Combining both predicates lets SQLite choose the broad status index and
@@ -2602,12 +2616,7 @@ def _first_due_id(queryset, *, newest_first: bool = False):
     # through retry_at). First materialize bounded due IDs using the existing
     # queue index, then apply status/parent filters to those IDs. This also
     # bounds PostgreSQL reads and keeps every cursor closed before a CAS claim.
-    due_ids = (
-        queryset.model.objects.filter(retry_at__lte=timezone.now())
-        .order_by(*ordering)
-        .values_list("id", flat=True)
-        .paged_iterator(chunk_size=100)
-    )
+    due_ids = due.order_by(*ordering).values_list("id", flat=True).paged_iterator(chunk_size=100)
     for candidate_ids in batched(due_ids, 100):
         match = queryset.filter(id__in=candidate_ids).order_by(*ordering).values_list("id", flat=True).first()
         if match is not None:
@@ -2638,7 +2647,9 @@ def _higher_priority_crawl_waiting(crawl_id: str, active_snapshot_ids: list[str]
     from archivebox.core.models import Snapshot
     from archivebox.crawls.models import Crawl
 
-    if not Crawl.objects.filter(status=Crawl.StatusChoices.QUEUED).exists():
+    # Keep one browser and owner for the whole crawl. Other nodes can take
+    # new submissions without making this one tear down its active crawl.
+    if uses_crawl_claims() or not Crawl.objects.filter(status=Crawl.StatusChoices.QUEUED).exists():
         return False
 
     # Only new submissions preempt a running crawl (UI responsiveness). A crawl
@@ -2761,10 +2772,10 @@ def _run_due_snapshot_id(
 
 
 def _run_due_binary() -> bool:
-    from archivebox.machine.models import Binary
+    from archivebox.machine.models import Binary, Machine
 
     due_binary_id = _first_due_id(
-        Binary.objects.filter(retry_at__lte=timezone.now()).exclude(status=Binary.StatusChoices.INSTALLED),
+        Binary.objects.filter(machine=Machine.current(), retry_at__lte=timezone.now()).exclude(status=Binary.StatusChoices.INSTALLED),
     )
     if due_binary_id is None:
         return False
@@ -2863,7 +2874,7 @@ def run_pending_crawls(
                     .defer("template__urls", "template__config", "template__notes")
                 ):
                     if schedule.is_due(now):
-                        schedule.dispatch(queued_at=now)
+                        schedule.dispatch_if_due(now)
 
             if maintenance_only:
                 # Filesystem migration is independent of lifecycle status; do not
@@ -2871,15 +2882,19 @@ def run_pending_crawls(
                 # Sealed rows can also have index/metadata ticks without a layout
                 # migration. Let the same maintenance path settle those ticks;
                 # filtering only stale versions leaves them due forever.
-                filesystem_snapshot = (
+                maintenance = (
                     Snapshot.objects.filter(retry_at__lte=timezone.now())
                     .filter(Q(status=Snapshot.StatusChoices.SEALED) | ~Q(fs_version=Snapshot._fs_current_version()))
                     .order_by("retry_at", "created_at")
-                    .first()
                 )
-                if filesystem_snapshot and Snapshot.claim_for_worker(filesystem_snapshot, lock_seconds=60):
-                    if run_snapshot_maintenance(str(filesystem_snapshot.id)):
-                        continue
+                if uses_crawl_claims():
+                    maintenance = maintenance.exclude(crawl_id__in=owned_crawl_ids())
+                filesystem_snapshot = maintenance.first()
+                if filesystem_snapshot:
+                    with crawl_lifecycle_lock(str(filesystem_snapshot.crawl_id), blocking=False) as claimed:
+                        if claimed and Snapshot.claim_for_worker(filesystem_snapshot, lock_seconds=60):
+                            if run_snapshot_maintenance(str(filesystem_snapshot.id)):
+                                continue
 
             has_due_snapshots = False
             has_due_crawls = False

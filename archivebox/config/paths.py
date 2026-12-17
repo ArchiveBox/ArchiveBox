@@ -96,6 +96,10 @@ def get_machine_id(length: int = 8) -> str:
 @cache
 def get_native_machine_guid() -> str | None:
     """Return the OS identity hash used by older ArchiveBox installations."""
+    # Replicas can share an image's machine-id, hardware and even numeric
+    # PIDs. Give each independently supervised runtime a stable identity.
+    if identity := os.environ.get("ARCHIVEBOX_MACHINE_ID", "").strip():
+        return hashlib.sha256(f"archivebox:machine:{identity}".encode()).hexdigest()
     if platform.system() == "Linux":
         # py-machineid also accepts a Docker container ID on Linux. Only the
         # OS machine ID files can identify a machine across container replacements.

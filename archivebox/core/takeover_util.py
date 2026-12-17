@@ -1,12 +1,8 @@
 """Coordinate local foreground processes without pretending to provide a distributed lock.
 
-ArchiveBox wants one orchestrator per collection, but Process rows can only prove
-liveness for PIDs visible on the current machine/PID namespace. We therefore
-enforce one active runner per ``(Machine, DATA_DIR)`` locally, retire stale rows
-from sequential containers on that machine, and only warn about rows owned by a
-different machine. Foreign-machine rows must never block progress or be killed:
-multi-machine coordination belongs in the Crawl/Snapshot CAS claim layer, not in
-process takeover.
+Process rows can only prove PID liveness within the local namespace.
+Enforce one active runner per (Machine, DATA_DIR). Independent runners on
+other machines coordinate through per-crawl claims in crawls.locks.
 
 These helpers only hand local supervisord/runner ownership between CLI parents.
 They must not hold database transactions or filesystem locks while work runs.
@@ -169,6 +165,7 @@ def live_runner_processes(*, data_dir: str | Path):
     unreachable row, and let the new container continue.
     """
     from archivebox.machine.models import Machine, Process
+    from archivebox.misc.db import uses_crawl_claims
 
     machine = Machine.current()
     Process.cleanup_stale_running(machine=machine)
@@ -178,7 +175,7 @@ def live_runner_processes(*, data_dir: str | Path):
         worker_type__in=RUNNER_GATE_WORKER_TYPES,
         pwd=str(data_dir),
     )
-    foreign_machine_exists = qs.exclude(machine=machine).exists()
+    foreign_machine_exists = not uses_crawl_claims() and qs.exclude(machine=machine).exists()
     qs = qs.filter(machine=machine)
     live = []
     foreign_namespace_ids = []
@@ -217,7 +214,7 @@ def enter_single_runner_gate(command, *, data_dir: str | Path, graceful_timeout:
     protected by a partial unique DB constraint scoped to (Machine, DATA_DIR).
     Older locally verifiable runners are terminated and fully waited out before
     promotion, so runner work never overlaps on one machine. Foreign machines
-    are intentionally outside this gate and only produce a warning above.
+    are intentionally outside this gate.
     """
     from archivebox.machine.models import Process
 

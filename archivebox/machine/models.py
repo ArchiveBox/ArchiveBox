@@ -423,6 +423,13 @@ class Machine(ModelWithHealthStats):
         # reporting so they can accurately show a partial save.
         if update_fields is not None and "config" not in update_fields:
             return
+        # A load-balanced admin request may edit a different Machine. That
+        # node reconciles its own file at startup. Never replace this node's
+        # paths and settings with the remote machine's configuration.
+        if self.guid != get_host_guid():
+            local = _CURRENT_MACHINE or type(self).current_readonly(fields=("id", "guid"))
+            if local is None or local.pk != self.pk:
+                return
         try:
             from archivebox.config.collection import mirror_machine_config_to_file
 
@@ -1789,8 +1796,9 @@ class Process(ModelWithDeleteAfter, models.Model):
         stale = cls.objects.filter(status=cls.StatusChoices.RUNNING).exclude(
             process_type__in=(cls.TypeChoices.SERVER, cls.TypeChoices.ADD, cls.TypeChoices.UPDATE),
         )
-        if machine is not None:
-            stale = stale.filter(machine=machine)
+        # Numeric PIDs and namespace inodes can coincide on different hosts.
+        # Only the local supervisor can establish that a process has exited.
+        stale = stale.filter(machine=machine or Machine.current())
 
         # Close each bounded read before inspecting processes or writing their state.
         for proc in cast(PagedQuerySet, stale.order_by("pk")).paged_iterator(chunk_size=100):
@@ -1878,6 +1886,9 @@ class Process(ModelWithDeleteAfter, models.Model):
 
     @property
     def shares_pid_namespace(self) -> bool:
+        machine = _CURRENT_MACHINE or Machine.current_readonly(fields=("id", "guid"))
+        if machine is None or self.machine_id != machine.id:
+            return False
         recorded_namespace = self.get_process_env_value(PROCESS_PID_NAMESPACE_KEY)
         return recorded_namespace in (None, get_current_pid_namespace())
 
@@ -2737,6 +2748,7 @@ class Process(ModelWithDeleteAfter, models.Model):
         active_ids = cls.objects.filter(status=cls.StatusChoices.RUNNING).order_by().values("pk")
         running_children = cls.objects.filter(
             pk__in=active_ids,
+            machine=Machine.current(),
             process_type__in=[cls.TypeChoices.WORKER, cls.TypeChoices.HOOK],
         )
 

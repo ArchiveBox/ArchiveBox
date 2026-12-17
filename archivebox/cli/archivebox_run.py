@@ -279,13 +279,17 @@ def run_runner(
         from django.utils import timezone
         from archivebox.crawls.models import Crawl
 
-        crawl = Crawl.objects.filter(id=crawl_id, status__in=Crawl.RUNNABLE_STATES).first()
+        from archivebox.misc.db import uses_crawl_claims
+        from archivebox.crawls.locks import owned_crawl_ids
+
+        requested = Crawl.objects.filter(id=crawl_id, status__in=Crawl.RUNNABLE_STATES)
+        if uses_crawl_claims():
+            requested = requested.exclude(pk__in=owned_crawl_ids())
         now = timezone.now()
-        # Winning the single-runner gate terminates and waits for every older
-        # runner. Requeue the explicitly requested crawl so an abandoned
-        # future ownership lease cannot hide it from the unified scheduler.
+        # Local takeover cannot displace a process on another machine.
+        crawl = requested.only("retry_at").first()
         if crawl is not None:
-            crawl.update_and_requeue(retry_at=now, refresh=False)
+            requested.filter(pk=crawl.pk, retry_at=crawl.retry_at).update(retry_at=now, modified_at=now)
     # Interactivity follows terminal ownership, not the spelling of the command.
     # A supervised add worker has pipes and receives terminal intent/answers from
     # its parent; direct run owns the terminal itself. Daemons and redirected

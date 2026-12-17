@@ -497,6 +497,10 @@ if BASE_URL_IS_HTTPS or not CONFIG.BASE_URL:
 CSRF_COOKIE_SECURE = BASE_URL_IS_HTTPS
 SESSION_COOKIE_SECURE = BASE_URL_IS_HTTPS
 SESSION_COOKIE_HTTPONLY = True
+if is_postgres(CONFIG):
+    # Each node has its own local .archivebox_id. Session, CSRF and replay
+    # cookies must follow the shared collection through a load balancer.
+    CONSTANTS.COLLECTION_ID = hashlib.sha256(f"archivebox:{DATABASES['default']['NAME']}:{SECRET_KEY}".encode()).hexdigest()[:8]
 SESSION_COOKIE_NAME = f"archivebox_sessionid_{CONSTANTS.COLLECTION_ID}"
 CSRF_COOKIE_NAME = f"archivebox_csrftoken_{CONSTANTS.COLLECTION_ID}"
 # Auth cookies are intentionally scoped to the exact host that set them so

@@ -151,9 +151,10 @@ class ProcessService(BaseService):
         if started_at is None:
             raise ValueError("ProcessStartedEvent.start_ts is required")
         if event.pid:
-            process_query = Process.objects.filter(pid=event.pid, started_at=started_at)
+            process_query = Process.objects.filter(machine=iface.machine, pid=event.pid, started_at=started_at)
         else:
             process_query = Process.objects.filter(
+                machine=iface.machine,
                 process_type=process_type,
                 worker_type=worker_type,
                 pwd=event.output_dir,
@@ -292,9 +293,10 @@ class ProcessService(BaseService):
         if started_at is None:
             raise ValueError("ProcessCompletedEvent.start_ts is required")
         if event.pid:
-            process_query = Process.objects.filter(pid=event.pid, started_at=started_at)
+            process_query = Process.objects.filter(machine=iface.machine, pid=event.pid, started_at=started_at)
         else:
             process_query = Process.objects.filter(
+                machine=iface.machine,
                 process_type=process_type,
                 worker_type=worker_type,
                 pwd=event.output_dir,

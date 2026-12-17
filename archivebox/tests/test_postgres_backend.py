@@ -380,6 +380,158 @@ print("PROGRESS_COUNTS=" + json.dumps({"running": running, "sealed": counts()}))
     }
 
 
+def test_postgres_nodes_share_login_and_leave_remote_processes_running(pg_server, tmp_path):
+    dbname = unique_dbname()
+    nodes = []
+    for name in ("lime", "lemon"):
+        data = tmp_path / name
+        data.mkdir()
+        env = pg_cli_env(pg_server, dbname, ARCHIVEBOX_MACHINE_ID=name)
+        result = run_archivebox_cmd(["init", "--quick"], cwd=data, env=env, timeout=300)
+        assert result.returncode == 0, result.stderr
+        nodes.append((data, env))
+
+    login = """
+from django.contrib.auth import get_user_model
+from django.conf import settings
+from django.test import Client
+from archivebox.machine.models import Process
+admin = get_user_model().objects.create_superuser('operator', password='test-login')
+client = Client()
+assert client.login(username=admin.username, password='test-login')
+print(settings.SESSION_COOKIE_NAME, client.cookies[settings.SESSION_COOKIE_NAME].value, settings.CSRF_COOKIE_NAME, Process.current().machine_id)
+"""
+    data, env = nodes[0]
+    result = run_archivebox_cmd(["manage", "shell", "-c", login], cwd=data, env=env)
+    assert result.returncode == 0, result.stderr
+    session, value, csrf, machine = result.stdout.strip().splitlines()[-1].split()
+    check = f"""
+from django.conf import settings
+from django.test import Client
+from archivebox.machine.models import Machine, Process
+assert settings.SESSION_COOKIE_NAME == {session!r}
+assert settings.CSRF_COOKIE_NAME == {csrf!r}
+client = Client()
+client.cookies[{session!r}] = {value!r}
+response = client.get('/admin/', HTTP_HOST='admin.archivebox.localhost:8000')
+assert response.wsgi_request.user.username == 'operator'
+assert str(Machine.current().pk) != {machine!r}
+from archivebox.config.constants import CONSTANTS
+before = CONSTANTS.CONFIG_FILE.read_bytes()
+lime = Machine.objects.get(pk={machine!r})
+lime.config['TIMEOUT'] = 137
+lime.save(update_fields=['config', 'modified_at'], strict_config_mirror=True)
+assert CONSTANTS.CONFIG_FILE.read_bytes() == before
+remote = Process.objects.create(machine_id={machine!r}, process_type='hook', status='running')
+Process.cleanup_stale_running()
+Process.cleanup_orphaned_workers()
+remote.refresh_from_db()
+assert remote.is_running
+"""
+    data, env = nodes[1]
+    result = run_archivebox_cmd(["manage", "shell", "-c", check], cwd=data, env=env)
+    assert result.returncode == 0, result.stderr
+    data, env = nodes[0]
+    result = run_archivebox_cmd(["config", "--get", "TIMEOUT"], cwd=data, env=env)
+    assert result.returncode == 0 and "137" in result.stdout, result.stderr
+    assert "TIMEOUT = 137" in (data / "ArchiveBox.conf").read_text()
+
+
+@pytest.mark.parametrize("engine", ["postgres", "sqlite"])
+def test_runner_skips_owned_crawl_and_recovers_after_exit(pg_server, tmp_path, engine):
+    dbname = unique_dbname()
+    if engine == "postgres":
+        env = pg_cli_env(pg_server, dbname, disable_extractors=True, ARCHIVEBOX_MACHINE_ID="lime")
+        other = tmp_path / "peer"
+        other.mkdir()
+    else:
+        env = cli_env(disable_extractors=True, ARCHIVEBOX_MACHINE_ID="lime")
+        other = tmp_path
+    peer = {**env, "ARCHIVEBOX_MACHINE_ID": "lemon"}
+
+    def snapshot_states():
+        query = "SELECT status FROM core_snapshot ORDER BY created_at"
+        if engine == "postgres":
+            return pg_query(pg_server, dbname, query)
+        import sqlite3
+        from contextlib import closing
+
+        with closing(sqlite3.connect(tmp_path / "index.sqlite3")) as db:
+            return db.execute(query).fetchall()
+
+    for data, config in ((tmp_path, env), (other, peer)):
+        result = run_archivebox_cmd(["init", "--quick", "--force"], cwd=data, env=config, timeout=300)
+        assert result.returncode == 0, result.stderr
+
+    # Keep a real lifecycle open while another node runs its startup recovery
+    # and queue selection, including a due sibling ahead of the other crawl.
+    owner = r"""
+from archivebox.crawls.models import Crawl
+from archivebox.core.models import Snapshot
+from archivebox.crawls.locks import crawl_lifecycle_lock
+from archivebox.machine.models import Process
+from django.utils import timezone
+from datetime import timedelta
+import sys
+Process.current()
+other = Crawl.objects.create(urls='https://www.postgresql.org/docs/current/')
+Snapshot.objects.create(crawl=other, url=other.urls)
+first = Crawl.objects.create(urls='https://www.djangoproject.com/\nhttps://docs.djangoproject.com/', status='started')
+with crawl_lifecycle_lock(str(first.id)):
+    Snapshot.objects.create(crawl=first, url=first.urls.splitlines()[0], status='started', retry_at=timezone.now()+timedelta(minutes=1))
+    Snapshot.objects.create(crawl=first, url=first.urls.splitlines()[1])
+    print('OWNED', flush=True)
+    sys.stdin.readline()
+"""
+    running = run_archivebox_cmd(["manage", "shell", "-c", owner], cwd=tmp_path, env=env, wait=False, stdin=subprocess.PIPE)
+    try:
+        assert any(line.strip() == "OWNED" for line in running.stdout), running.stderr.read()
+        contender = """
+from archivebox.crawls.locks import crawl_lifecycle_lock
+from archivebox.crawls.models import Crawl
+from uuid import UUID
+key = Crawl.objects.get(status='started').pk
+with crawl_lifecycle_lock(str(UUID(hex=key.hex)), blocking=False) as claimed:
+    assert not claimed
+"""
+        result = run_archivebox_cmd(["manage", "shell", "-c", contender], cwd=other, env=peer)
+        assert result.returncode == 0, result.stderr
+        result = run_archivebox_cmd(["run", "--no-stdin"], cwd=other, env=peer, timeout=90)
+        assert result.returncode == 0, result.stderr
+        assert snapshot_states() == [
+            ("sealed",),
+            ("started",),
+            ("queued",),
+        ]
+    finally:
+        running.communicate(input="done\n", timeout=15)
+    assert running.returncode == 0, running.stderr
+    result = run_archivebox_cmd(["run", "--no-stdin"], cwd=other, env=peer, timeout=90)
+    assert result.returncode == 0, result.stderr
+    assert snapshot_states() == [("sealed",)] * 3
+
+
+def test_postgres_schedule_rechecks_due_time_after_other_node_dispatches(pg_server, tmp_path):
+    env = pg_cli_env(pg_server, unique_dbname())
+    result = run_archivebox_cmd(["init", "--quick"], cwd=tmp_path, env=env, timeout=300)
+    assert result.returncode == 0, result.stderr
+    script = """
+from archivebox.crawls.models import Crawl, CrawlSchedule
+from datetime import timedelta
+from django.utils import timezone
+template = Crawl.objects.create(urls='https://www.python.org/', created_at=timezone.now()-timedelta(days=2))
+schedule = CrawlSchedule.objects.create(template=template, schedule='24h')
+peer = CrawlSchedule.objects.get(pk=schedule.pk)
+now = timezone.now()
+assert schedule.is_due(now) and peer.is_due(now)
+schedule.dispatch_if_due(now)
+peer.dispatch_if_due(now)
+assert schedule.crawl_set.exclude(pk=template.pk).count() == 1
+"""
+    result = run_archivebox_cmd(["manage", "shell", "-c", script], cwd=tmp_path, env=env)
+    assert result.returncode == 0, result.stderr
+
+
 def test_sqlite_remains_the_default(tmp_path):
     """Without DATABASE_ENGINE config, init keeps using the sqlite file backend."""
     result = run_archivebox_cmd(["init", "--quick"], cwd=tmp_path, env=cli_env(), timeout=300)

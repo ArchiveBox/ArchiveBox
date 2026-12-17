@@ -1590,15 +1590,27 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
 
     @classmethod
     def delete_requested(cls, *, batch_size=100, drain: bool = False):
+        from archivebox.crawls.locks import crawl_lifecycle_lock, owned_crawl_ids
+        from archivebox.misc.db import uses_crawl_claims
+
         # Finish the bounded read before touching files: even an open SELECT
         # cursor can hold a SQLite read lock for the duration of slow cleanup.
         queryset = cls.objects.filter(status=cls.DELETING_STATE).select_related("crawl__created_by").order_by("pk")
+        if uses_crawl_claims():
+            queryset = queryset.exclude(crawl_id__in=owned_crawl_ids())
         # The daemon's existing filesystem job can drain successive pages.
         # Keyset iteration advances past failed rows, attempting each only once.
         pending = queryset.paged_iterator(chunk_size=batch_size) if drain else list(queryset[:batch_size])
         for snapshot in pending:
             try:
-                snapshot.delete()
+                if not uses_crawl_claims():
+                    snapshot.delete()
+                    continue
+                # A peer may already be stopping writers or deleting the
+                # same objects. Recheck the request after admission.
+                with crawl_lifecycle_lock(str(snapshot.crawl_id), blocking=False) as claimed:
+                    if claimed and cls.objects.filter(pk=snapshot.pk, status=cls.DELETING_STATE).exists():
+                        snapshot.delete()
             except (OSError, ValueError):
                 logging.getLogger(__name__).exception("Snapshot %s file deletion failed; keeping its database row", snapshot.pk)
 

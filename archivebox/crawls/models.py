@@ -118,6 +118,27 @@ class CrawlSchedule(ModelWithUUID, ModelWithNotes):
     def kind(self) -> str:
         return str((self.config or {}).get("SCHEDULE_KIND") or "crawl")
 
+    def dispatch_if_due(self, now) -> None:
+        from archivebox.misc.db import sqlite_immediate_transaction_mode, uses_crawl_claims
+
+        if not uses_crawl_claims():
+            self.dispatch(queued_at=now)
+            return
+        # Two nodes may have read the same annotated last_run_at. Recheck
+        # under a short row lock and commit the new run before releasing it.
+        with sqlite_immediate_transaction_mode("default"), transaction.atomic():
+            schedule = type(self).objects.select_for_update().filter(pk=self.pk).first()
+            if not schedule or not schedule.is_due(now):
+                return
+            if schedule.kind != "update":
+                schedule.enqueue(queued_at=now)
+                return
+            type(self).objects.filter(pk=self.pk).update(modified_at=now)
+        # Maintenance can access storage, so publish its start first.
+        from archivebox.cli.archivebox_update import run_scheduled_maintenance
+
+        run_scheduled_maintenance()
+
     def dispatch(self, queued_at=None) -> "Crawl | None":
         """Run maintenance directly or enqueue one ordinary Crawl."""
         queued_at = queued_at or timezone.now()

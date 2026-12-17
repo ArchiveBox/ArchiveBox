@@ -68,6 +68,12 @@ def is_postgres(config: Any | None = None) -> bool:
     return _IS_POSTGRES
 
 
+def uses_crawl_claims() -> bool:
+    # PostgreSQL can span hosts. SQLite replicas must explicitly identify
+    # each container so local takeover never mistakes a peer for a restart.
+    return is_postgres() or bool(os.environ.get("ARCHIVEBOX_MACHINE_ID", "").strip())
+
+
 def postgres_db_params() -> dict[str, str]:
     """Postgres connection params from config (NAME/USER/PASSWORD/HOST/PORT)."""
     from archivebox.config.common import get_config
