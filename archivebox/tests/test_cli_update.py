@@ -9,7 +9,10 @@ import shutil
 import signal
 import json
 import sqlite3
+import subprocess
+import sys
 import uuid
+from textwrap import dedent
 
 from archivebox.core.models import ArchiveResult, Snapshot
 from archivebox.config import CONSTANTS
@@ -303,26 +306,62 @@ def test_rescan_resumes_after_real_interrupt_in_requested_order(initialized_arch
     run_archivebox_cmd(["init", "--quick"], cwd=destination, env=env, check=True)
     shutil.copytree(initialized_archive / "archive", destination / "archive", dirs_exist_ok=True, symlinks=True)
     args = ["update", "--rescan", *(["--reverse"] if reverse else [])]
-    process = run_archivebox_cmd(args, cwd=destination, env=env, wait=False)
+
+    def imported_rows():
+        with use_archivebox_db(destination):
+            return list(Snapshot.objects.order_by("id" if reverse else "-id").values_list("pk", "created_at", "crawl_id"))
+
+    # Redirected progress can omit per-directory messages. Observe the return
+    # after the real import and metadata updates, not the CLI's final summary.
+    checkpoint = dedent("""
+        import sys
+
+        from archivebox.cli import main
+
+        def after_import(frame, event, outcome):
+            if (
+                event == "return"
+                and frame.f_code.co_name == "_reconcile_directory"
+                and frame.f_globals.get("__name__") == "archivebox.core.rescan"
+                and outcome == "Imported"
+            ):
+                sys.setprofile(None)
+                print("RESCAN_IMPORT_COMMITTED", flush=True)
+                sys.stdin.read(1)
+
+        sys.setprofile(after_import)
+        main()
+    """)
+    process = subprocess.Popen(
+        [sys.executable, "-c", checkpoint, *args],
+        cwd=destination,
+        env=env,
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
     try:
+        interrupted = False
+        assert process.stdout is not None
         for line in process.stdout:
-            if "Imported:" in line:
+            if line == "RESCAN_IMPORT_COMMITTED\n":
+                # A separate database connection must see the complete row
+                # before the interrupt; the child cannot advance meanwhile.
+                assert imported_rows() == expected[:1]
                 process.send_signal(signal.SIGINT)
+                interrupted = True
                 break
         stdout, stderr = process.communicate(timeout=60)
-        assert process.returncode == 130, stdout + stderr
+        assert interrupted and process.returncode == 130, stdout + stderr
     finally:
         if process.poll() is None:
             process.terminate()
             process.wait(timeout=60)
-    with use_archivebox_db(destination):
-        partial = list(Snapshot.objects.order_by("id" if reverse else "-id").values_list("pk", "created_at", "crawl_id"))
-        assert 0 < len(partial) < len(expected)
-        assert partial == expected[: len(partial)]
+    assert imported_rows() == expected[:1]
     result = run_archivebox_cmd(args, cwd=destination, env=env, timeout=120)
     assert result.returncode == 0, result.stdout + result.stderr
-    with use_archivebox_db(destination):
-        assert list(Snapshot.objects.order_by("id" if reverse else "-id").values_list("pk", "created_at", "crawl_id")) == expected
+    assert imported_rows() == expected
 
 
 def test_update_records_rejected_migration_exit_code(initialized_archive):
