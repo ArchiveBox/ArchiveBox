@@ -256,6 +256,7 @@ def test_directory_filter_and_row_downloads(snapshot, live_server, browser_runti
 
 @pytest.mark.django_db(transaction=True)
 def test_git_repository_fits_listing_and_readme(snapshot, live_server, browser_runtime, tmp_path):
+    import re
     from pathlib import Path
 
     from abx_dl.output_files import OutputManifest
@@ -273,11 +274,12 @@ def test_git_repository_fits_listing_and_readme(snapshot, live_server, browser_r
     repo = snapshot.output_dir / "git"
     repo.mkdir(parents=True)
     readme = repo / "README.md"
-    readme.write_bytes((Path(__file__).parents[2] / "README.md").read_bytes())
+    readme.write_bytes(b"![Social card](./docs/card.png)\n\n" + (Path(__file__).parents[2] / "README.md").read_bytes())
     script = Path(__file__).parents[2] / "bin/build.sh"
     (repo / "common.sh").write_bytes(script.read_bytes())
     with zipfile.ZipFile(repo / "repository.zip", "w") as archive:
         archive.write(readme, "README.md")
+        archive.write(Path(__file__).parents[2] / "publicsite/assets/social-card.png", "docs/card.png")
         archive.write(script, "common.sh")
         archive.write(script, "docs/" + "long-name-" * 10 + "file")
         archive.write(script, ".gitignore")
@@ -307,6 +309,9 @@ def test_git_repository_fits_listing_and_readme(snapshot, live_server, browser_r
         expect(listing.locator("#entries")).to_contain_text("README.md")
         reader = page.locator("#readme iframe").content_frame
         expect(reader.locator("body")).to_contain_text("ArchiveBox")
+        card = reader.get_by_role("img", name="Social card", exact=True)
+        expect(card).to_have_attribute("src", re.compile("^data:image/png"))
+        assert card.evaluate("async img => { await img.decode(); return img.naturalWidth; }") > 0
         expect(page.locator("#repository-archive")).to_have_css("border-top-width", "1px")
         listing.get_by_role("button", name="Icon grid").click()
         tiles = listing.locator("#gallery .tile")

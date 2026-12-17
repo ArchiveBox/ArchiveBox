@@ -843,13 +843,14 @@
           return /[\x00-\x08\x0e-\x1a\x1c-\x1f]/.test(text) ? null : text;
         }
         {% if output_path %}
-        async function resolveZipImages(template, path, signal) {
+        async function resolveZipImages(root, path, signal) {
           // The projected README has already gone through the snapshot's
           // replay hooks, including GitHub's canonical URL -> saved image mapping.
           // Keep using the ZIP for the source, downloads and repository files.
-          const images = template.content.querySelectorAll("img[src]");
+          const projection = root.nodeType === Node.DOCUMENT_NODE;
+          const images = root.querySelectorAll("img[src]");
           const savedImages = new Map();
-          if (zipView === "repository-tree" && /^readme\.md$/i.test(path)) {
+          if (!projection && zipView === "repository-tree" && /^readme\.md$/i.test(path)) {
             try {
               const response = await fetch(new URL("README.md", output), {signal, redirect: "error"});
               if (response.ok && response.headers.get("Content-Type")?.startsWith("text/html")) {
@@ -873,13 +874,19 @@
           // document's directory, never against the live site or the server.
           const base = new URL(path.split("/").map(encodeURIComponent).join("/"), "https://archive.invalid/");
           let remaining = MAX_PREVIEW;
-          for (const node of template.content.querySelectorAll("source[srcset], img[srcset]")) node.removeAttribute("srcset");
+          if (!projection) {
+            for (const node of root.querySelectorAll("source[srcset], img[srcset]")) node.removeAttribute("srcset");
+          }
           let count = 0;
           for (const img of images) {
-            if (signal.aborted) return;
+            if (signal?.aborted) return;
             const src = img.getAttribute("src");
             if (/^data:image\//i.test(src)) continue;
-            img.removeAttribute("src");
+            // The projected document already loads its saved response URLs.
+            // Only fill missing repository-relative images in that live frame.
+            if (projection) {
+              if (img.naturalWidth || /^(?:[a-z]+:|\/\/|\.\.\/)/i.test(src)) continue;
+            } else img.removeAttribute("src");
             if (++count > 64 || remaining <= 0) continue;
             try {
               let blob;
@@ -943,7 +950,7 @@
           } else if (content.querySelector("pre")) {
             {% if output_path %}
             showDocument(content.querySelector("pre"), selected.name, mode,
-              template => resolveZipImages(template, selected.path, controller.signal));
+              template => resolveZipImages(template.content, selected.path, controller.signal));
             {% endif %}
           }
         }
@@ -1134,6 +1141,21 @@
         indexZip({url: raw.href, size: Number(document.body.dataset.size)})
           .then(list => {
             listDirectory = list;
+            // Only the root README is projected next to a repository ZIP.
+            // Reuse this index for its images instead of extracting a second
+            // tree. Match the exact same-origin sibling, independent of layout.
+            if (zipView === "repository-tree" && window.frameElement) {
+              const url = new URL("README.md", output).href;
+              const frame = Array.from(parent.document.querySelectorAll("iframe")).find(f => f.src === url);
+              if (frame) {
+                const fill = () => {
+                  const doc = frame.contentDocument;
+                  if (doc?.URL === url) resolveZipImages(doc, "README.md");
+                };
+                if (frame.contentDocument?.URL === url && frame.contentDocument.readyState === "complete") fill();
+                else frame.addEventListener("load", fill, {once: true});
+              }
+            }
             const path = viewParams.get("file") || "";
             browse(path.slice(0, path.lastIndexOf("/") + 1));
             if (restoreFile()) return;
