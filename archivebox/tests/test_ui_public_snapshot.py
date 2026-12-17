@@ -386,7 +386,7 @@ class TestPublicIndex:
         import pstats
 
         from archivebox.core.models import Snapshot
-        from archivebox.tests.test_snapshot_output_stacks import save_output
+        from archivebox.tests.test_snapshot_output_cards import save_output
 
         snapshots = [Snapshot.objects.create(url=f"https://icon-metadata.example/{index}", crawl=crawl) for index in range(2)]
         for snapshot in snapshots:

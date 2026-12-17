@@ -571,7 +571,7 @@ def test_resource_mapping_never_uses_escape_or_failed_response(tmp_path, bad_pat
 
 def test_enriched_stylesheet_integrity_and_raw_css(tmp_path):
     from archivebox.misc.serve_static import _rewrite_replay_document_for_request
-    from abx_plugins.plugins.responses.presentation import _rewrite_css_sources_to_responses
+    from abx_plugins.plugins.responses.replay.documents import _rewrite_css_sources_to_responses
 
     install_responses(tmp_path)
     request = RequestFactory().get("/dom/output.html")

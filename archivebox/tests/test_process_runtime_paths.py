@@ -18,7 +18,7 @@ class TestProcessRuntimePaths:
         output_dir = snap_dir / "hashes"
         output_dir.mkdir(parents=True)
         (snap_dir / "source.txt").write_text("real runtime path input", encoding="utf-8")
-        hook_path = Path(str(files("abx_plugins.plugins.hashes").joinpath("on_Snapshot__93_hashes.py")))
+        hook_path = Path(str(files("abx_plugins.plugins.hashes").joinpath("hooks/on_Snapshot__93_hashes.py")))
         log_paths = set()
         for _ in range(2):
             process = run_test_hook(

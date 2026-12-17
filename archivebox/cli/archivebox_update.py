@@ -45,9 +45,9 @@ def _get_search_indexing_plugins() -> list[str]:
     return sorted(
         plugin_name
         for plugin_name in {
-            hook.parent.name
+            hook.parent.parent.name
             for hook in discover_hooks("Snapshot", config=get_config())
-            if hook.parent.name.startswith("search_backend_") and "index" in hook.name.lower()
+            if hook.parent.parent.name.startswith("search_backend_") and "index" in hook.name.lower()
         }
         if plugin_name.startswith("search_backend_") and plugin_name.removeprefix("search_backend_") in available_backends
     )

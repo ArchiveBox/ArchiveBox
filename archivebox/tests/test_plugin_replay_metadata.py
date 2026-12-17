@@ -69,7 +69,7 @@ def test_replay_metadata_does_not_parse_large_saved_body(head):
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize("plugin", sorted(path.parent.parent.name for path in Path(get_plugins_dir()).glob("*/templates/full.html")))
+@pytest.mark.parametrize("plugin", sorted(path.parent.name for path in Path(get_plugins_dir()).glob("*/templates/cards/*/full.html")))
 def test_every_installed_full_template_attributes_original(snapshot, plugin):
     from archivebox.core.models import ArchiveResult
     from archivebox.core.templatetags.core_tags import render_plugin_full_document

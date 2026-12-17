@@ -305,10 +305,8 @@ def test_version_includes_disabled_plugin_dependencies(tmp_path):
     assert len(feedparser_rows) == 1, output
     assert feedparser_rows[0][2] == "disabled", output
     for plugin_name, plugin in get_plugin_catalog().items():
-        if plugin.config.required_binaries:
-            assert sum(len(row) >= 6 and plugin_name in row[1].split(", ") for row in rows) == len(plugin.config.required_binaries), (
-                plugin_name
-            )
+        if plugin.config.binaries:
+            assert sum(len(row) >= 6 and plugin_name in row[1].split(", ") for row in rows) == len(plugin.config.binaries), plugin_name
     binary_names = [row[0] for row in rows if len(row) == 6 and row[2] == "disabled"]
     assert len(binary_names) == len(set(binary_names))
     assert "(database)" not in output

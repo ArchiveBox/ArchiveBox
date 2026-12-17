@@ -13,7 +13,7 @@ def test_browser_commands_reject_missing_source_before_installing(tmp_path):
         assert len(commands) == 1
         command = commands[0]
         result = subprocess.run(
-            [str(command.path), *command.args],
+            [str(command.path)],
             input=json.dumps({"config": {"ABXPKG_LIB_DIR": str(tmp_path / "lib")}}),
             text=True,
             capture_output=True,

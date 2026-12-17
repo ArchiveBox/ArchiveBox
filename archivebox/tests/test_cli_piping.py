@@ -46,7 +46,7 @@ def run_real_txt_parser(tmp_path, text):
     staticfile_dir.mkdir(parents=True)
     output_dir.mkdir(parents=True)
     (staticfile_dir / "input.txt").write_text(text, encoding="utf-8")
-    hook_path = Path(str(files("abx_plugins.plugins.parse_txt_urls").joinpath("on_Snapshot__71_parse_txt_urls.py")))
+    hook_path = Path(str(files("abx_plugins.plugins.parse_txt_urls").joinpath("hooks/on_Snapshot__71_parse_txt_urls.py")))
     process = run_test_hook(
         hook_path,
         output_dir,

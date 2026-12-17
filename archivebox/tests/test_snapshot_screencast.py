@@ -15,7 +15,7 @@ pytestmark = pytest.mark.django_db(transaction=True)
 
 def test_live_preview_route_is_declared_by_plugin(client, api_headers):
     from django.urls import resolve, reverse
-    from archivebox.plugins.discovery import get_plugin_app, get_plugin_catalog
+    from archivebox.plugins.discovery import plugin_module, get_plugin_catalog
 
     plugin = get_plugin_catalog()["chrome_screencast"]
     assert plugin.manifest["snapshot_live_preview"] is True
@@ -25,9 +25,9 @@ def test_live_preview_route_is_declared_by_plugin(client, api_headers):
     )
     legacy = "/api/v1/crawls/crawl/0123456789abcdef0123456789abcdef/files/chrome_screencast/latest.jpg"
     assert resolve(legacy).url_name == "crawl_screencast"
-    app = get_plugin_app(plugin.name)
+    app = plugin_module(plugin.name, "api")
     assert app is not None
-    assert callable(app.get_api_routers)
+    assert {prefix for prefix, router in app.routers} == {"/core/", "/crawls/"}
     schema = client.get("/api/v1/openapi.json", **api_headers)
     assert schema.status_code == 200
     assert "/api/v1/core/snapshot/{snapshot_id}/screencast.jpg" in schema.json()["paths"]

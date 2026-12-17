@@ -15,7 +15,7 @@ def test_search_waves_preserve_selection(archivebox_daemon_server, browser_runti
     from archivebox.core.models import ArchiveResult, Snapshot
     from archivebox.crawls.models import Crawl
     from archivebox.tests.test_orm_helpers import use_archivebox_db
-    from archivebox.tests.test_snapshot_output_stacks import IMAGE_FIXTURE
+    from archivebox.tests.test_snapshot_output_cards import IMAGE_FIXTURE
     from django.contrib.auth import get_user_model
 
     server = archivebox_daemon_server(SEARCH_BACKEND_ENGINE="sqlite", BASE_URL="http://archivebox.localhost", WEB_CONCURRENCY="1")

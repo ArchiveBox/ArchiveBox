@@ -336,7 +336,8 @@ jobs:
               print(f"{module.__name__}: {path}")
               expected = root / ".gallery-plugins" if module is abx_plugins else Path(sys.prefix).resolve()
               assert path.is_relative_to(expected), path
-          assert "app_module" in abx_dl.models.PluginConfig.model_fields
+          assert "app_module" not in abx_dl.models.PluginConfig.model_fields
+          assert "binaries" in abx_dl.models.PluginConfig.model_fields
           PY
 
       - *gallery-abxpkg-library

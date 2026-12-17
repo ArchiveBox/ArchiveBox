@@ -163,6 +163,6 @@ def test_real_hook_persists_exact_runtime_logs_across_completion(tmp_path, cache
 def test_process_runtime_log_paths_keep_legacy_fallback(tmp_path):
     from archivebox.machine.models import Process
 
-    process = Process(process_type="hook", pwd=str(tmp_path), cmd=["/plugins/hashes/on_Snapshot__93_hashes.py"], env={})
+    process = Process(process_type="hook", pwd=str(tmp_path), cmd=["/plugins/hashes/hooks/on_Snapshot__93_hashes.py"], env={})
     assert process.stdout_file == tmp_path / ".hooks" / "on_Snapshot__93_hashes.py" / "stdout.log"
     assert process.stderr_file == tmp_path / ".hooks" / "on_Snapshot__93_hashes.py" / "stderr.log"

@@ -64,7 +64,7 @@ def render_highlighted_json_block(value: Any) -> str:
 
 
 def get_plugin_hook_source_url(plugin_name: str, hook_name: str) -> str:
-    return f"{ABX_PLUGINS_GITHUB_BASE_URL}{quote(plugin_name)}/{quote(hook_name)}"
+    return f"{ABX_PLUGINS_GITHUB_BASE_URL}{quote(plugin_name)}/hooks/{quote(hook_name)}"
 
 
 def get_machine_admin_url() -> str | None:
@@ -123,9 +123,7 @@ def render_link_tag_list(values: list[str], url_resolver: Callable[[str], str] |
 
 
 def render_plugin_metadata_html(config: dict[str, Any]) -> str:
-    required_binaries = [
-        str(item.get("name")) for item in (config.get("required_binaries") or []) if isinstance(item, dict) and item.get("name")
-    ]
+    required_binaries = [str(item.get("name")) for item in (config.get("binaries") or []) if isinstance(item, dict) and item.get("name")]
     rows = (
         ("Title", config.get("title") or "(none)"),
         ("Description", config.get("description") or "(none)"),
@@ -253,39 +251,21 @@ def render_hook_links_html(plugin_name: str, hooks: list[str], source: str) -> s
 
 
 def get_filesystem_plugins() -> dict[str, dict[str, Any]]:
-    """Discover plugins from filesystem directories."""
+    """Use the same plugin roots, ordering and executable checks as the runner."""
+    from archivebox.plugins.discovery import get_plugin_catalog
+
     plugins = {}
-
-    for base_dir, source in [(BUILTIN_PLUGINS_DIR, "builtin"), (USER_PLUGINS_DIR, "user")]:
-        if not base_dir.exists():
-            continue
-
-        for plugin_dir in base_dir.iterdir():
-            if plugin_dir.is_dir() and not plugin_dir.name.startswith("_"):
-                plugin_id = f"{source}.{plugin_dir.name}"
-
-                hooks = []
-                for ext in ("sh", "py", "js"):
-                    hooks.extend(plugin_dir.glob(f"on_*__*.{ext}"))
-
-                config_file = plugin_dir / "config.json"
-                config_data = None
-                if config_file.exists():
-                    try:
-                        with open(config_file) as f:
-                            config_data = json.load(f)
-                    except (json.JSONDecodeError, OSError):
-                        config_data = None
-
-                plugins[plugin_id] = {
-                    "id": plugin_id,
-                    "name": plugin_dir.name,
-                    "path": str(plugin_dir),
-                    "source": source,
-                    "hooks": [str(h.name) for h in hooks],
-                    "config": config_data,
-                }
-
+    for name, plugin in get_plugin_catalog().items():
+        source = "builtin" if plugin.path.parent.resolve() == BUILTIN_PLUGINS_DIR else "user"
+        plugin_id = f"{source}.{name}"
+        plugins[plugin_id] = {
+            "id": plugin_id,
+            "name": name,
+            "path": str(plugin.path),
+            "source": source,
+            "hooks": [hook.path.name for hook in plugin.hooks],
+            "config": plugin.manifest,
+        }
     return plugins
 
 

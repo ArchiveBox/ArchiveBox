@@ -41,11 +41,9 @@ def progress_endpoint(scope: Literal["crawl", "snapshot"] | None = None, object_
 @lru_cache(maxsize=1)
 def _live_progress_plugin_names() -> tuple[frozenset[str], frozenset[str]]:
     plugin_configs = discover_plugin_configs()
-    indexing_plugin_names = frozenset(
-        plugin_name
-        for plugin_name, plugin_config in plugin_configs.items()
-        if {"search", "flush"}.issubset(plugin_config.get("commands", {}))
-    )
+    from archivebox.plugins.discovery import get_search_backends
+
+    indexing_plugin_names = frozenset(plugin.name for plugin in get_search_backends().values())
     download_plugin_names = frozenset(
         plugin_name
         for plugin_name, plugin_config in plugin_configs.items()
@@ -96,7 +94,7 @@ def _process_label(cmd: list | None) -> tuple[str, str, str, str]:
         return ("", "setup", "unknown", "")
 
     parent, _, name = hook_path.rstrip("/").rpartition("/")
-    return _hook_details(name, plugin=parent.rpartition("/")[2] or "setup")
+    return _hook_details(name, plugin=parent.removesuffix("/hooks").rpartition("/")[2] or "setup")
 
 
 # Django's progress caches are process-local. Concurrent tabs must share a

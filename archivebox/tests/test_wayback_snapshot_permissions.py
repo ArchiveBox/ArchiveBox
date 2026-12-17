@@ -57,7 +57,7 @@ def test_wayback_public_opt_out_still_prevents_submission(key, wayback_server):
 
     config = normalize_runtime_config({key: False})
     assert config["ARCHIVEDOTORG_ENABLED"] is False
-    hook = get_plugin_catalog()["archivedotorg"].path / "on_Snapshot__00_archivedotorg.finite.bg.py"
+    hook = get_plugin_catalog()["archivedotorg"].path / "hooks/on_Snapshot__00_archivedotorg.finite.bg.py"
     result = subprocess.run(
         ["uv", "run", "--no-sync", "python", str(hook), "--url=https://example.com/opt-out"],
         env={**os.environ, "PERMISSIONS": "public", "ARCHIVEDOTORG_ENABLED": "false"},

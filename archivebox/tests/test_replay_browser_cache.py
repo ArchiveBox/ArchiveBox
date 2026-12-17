@@ -219,9 +219,10 @@ def test_repeat_replay_reuses_archived_payloads(snapshot, live_server, browser_r
             assert "Outside iframe" in replay.locator("body").inner_text()
             revision = parse_qs(urlsplit(viewer.url).query)["_abx_rev"]
             assert revision[0].endswith(f"-{get_static_cache_key()}")
-            link = page.locator('.thumb-card[data-plugin-name="archivewebpage"] a[target="preview"]').first
+            link = page.locator('.thumb-card[data-plugin-name="wacz"] a[target="preview"]').first
             assert parse_qs(urlsplit(link.get_attribute("href")).query)["_abx_rev"] == revision
             link.click()
-            assert page.evaluate("location.hash") == f"#{path}"
+            assert parse_qs(urlsplit(page.url).query)["card"] == ["wacz"]
+            assert urlsplit(page.locator("#main-frame").get_attribute("src")).path == f"/{path}"
         finally:
             browser.close()

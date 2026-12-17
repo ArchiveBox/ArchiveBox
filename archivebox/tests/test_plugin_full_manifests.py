@@ -15,12 +15,10 @@ pytestmark = pytest.mark.django_db
 @pytest.mark.parametrize(
     ("plugin", "source"),
     [
-        ("gallerydl", "gallerydl"),
         ("git", "wget"),
         ("liteparse", "wget"),
         ("responses", "responses"),
         ("seo", "favicon"),
-        ("ytdlp", "ytdlp"),
     ],
 )
 def test_full_viewer_selects_only_needed_manifests(snapshot, plugin, source):
@@ -52,7 +50,7 @@ def test_full_viewer_selects_only_needed_manifests(snapshot, plugin, source):
     with CaptureQueriesContext(connection) as queries:
         rendered = plugin_full(Context({}), results[plugin])
     manifest_queries = [query["sql"] for query in queries if '"core_archiveresult"' in query["sql"] and '"output_files"' in query["sql"]]
-    if plugin in {"gallerydl", "liteparse", "responses"}:
+    if plugin in {"liteparse", "responses"}:
         # Opening a directory loads the real listing, never a second copy
         # of the complete snapshot manifest in the card document.
         assert not manifest_queries
@@ -135,10 +133,10 @@ def test_full_viewers_render_saved_sibling_files(snapshot, live_server, browser_
             assert response.status == 200
             if plugin in {"gallerydl", "responses", "liteparse"}:
                 expect(page.get_by_role("button", name="Icon grid")).to_have_attribute("aria-pressed", "true")
-                expect(page.locator("#gallery .tile")).to_have_count(1)
+                expect(page.locator("#gallery .tile")).to_have_count(3 if plugin == "gallerydl" else 1)
                 page.wait_for_function("document.querySelector('#gallery img')?.naturalWidth > 0")
                 if plugin == "gallerydl":
-                    page.locator("#gallery .tile > a").click()
+                    page.locator("#gallery .tile").filter(has_text="example.png").locator(":scope > a").click()
                     expect(page.locator("#preview")).to_be_visible()
                     expect(page.locator("#filename")).to_have_text("example.png")
                     expect(page.get_by_role("button", name="Split view")).to_have_attribute("aria-pressed", "true")
@@ -314,6 +312,46 @@ def test_files_streams_media_with_byte_ranges(snapshot, live_server, browser_run
     result.refresh_from_db()
     assert result.status == ("failed" if interrupted else "succeeded")
     assert video.read_bytes() == data
+
+
+@pytest.mark.django_db(transaction=True)
+def test_media_viewer_marks_a_response_missing_its_video_header_unplayable(snapshot, live_server, browser_runtime):
+    from pathlib import Path
+    from urllib.parse import urlsplit
+
+    from playwright.sync_api import expect, sync_playwright
+    from archivebox.core.routes_util import get_snapshot_host
+    from archivebox.machine.models import Machine
+
+    machine = Machine.current()
+    machine.config = {**machine.config, "BASE_URL": f"http://archivebox.localhost:{urlsplit(live_server.url).port}"}
+    machine.save(update_fields=["config"])
+    snapshot.permissions = "public"
+    snapshot.save(update_fields=["permissions"])
+    # A browser range request can save just the tail of the original MP4.
+    video = snapshot.output_dir / "responses/all/tail.mp4"
+    video.parent.mkdir(parents=True, exist_ok=True)
+    video.write_bytes((Path(__file__).parents[2] / "publicsite/assets/archivebox.mp4").read_bytes()[-32768:])
+    ArchiveResult.objects.create(
+        snapshot=snapshot,
+        plugin="responses",
+        status="succeeded",
+        output_str="all/tail.mp4",
+        output_files={"all/tail.mp4": {"size": video.stat().st_size, "mimetype": "video/mp4"}},
+    )
+    source = f"http://{get_snapshot_host(snapshot.archive_path_from_db)}/responses/all/tail.mp4"
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(
+            executable_path=str(browser_runtime["chrome_binary"]),
+            args=["--host-resolver-rules=MAP *.archivebox.localhost 127.0.0.1"],
+        )
+        page = browser.new_page()
+        page.goto(source + "?preview=1&card=media")
+        expect(page.locator("#count")).to_have_text("1 item · 0 playable")
+        expect(page.locator("#stage")).to_contain_text("Your browser could not play this file")
+        expect(page.locator("#stage video")).to_have_count(0)
+        expect(page.locator("#download")).to_have_attribute("href", source + "?raw=1")
+        browser.close()
 
 
 @pytest.mark.django_db(transaction=True)

@@ -1,7 +1,7 @@
 """Installed replay assets revalidate without resending unchanged worker bytes."""
 
 import hashlib
-import shutil
+import gzip
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -12,17 +12,15 @@ from django.test import Client
 from archivebox.config.common import get_config
 from archivebox.core.routes_util import build_snapshot_url, get_admin_host
 from archivebox.machine.models import Machine
-from archivebox.tests.conftest import resolve_abxpkg_binary_env
 
 
 @pytest.fixture
-def replay_extension(browser_runtime, hermetic_lib_dir):
-    resolve_abxpkg_binary_env(browser_runtime["lib_dir"], deps_from=Path(get_plugins_dir()) / "archivewebpage/config.json")
-    source = next((browser_runtime["lib_dir"] / "chromewebstore/extensions").glob("*__archivewebpage"))
-    # Copy the real installed vendor so a changed-asset request cannot modify
-    # another test's shared browser installation.
-    target = hermetic_lib_dir / "chromewebstore/extensions" / source.name
-    shutil.copytree(source, target)
+def replay_extension(hermetic_lib_dir):
+    source = Path(get_plugins_dir()) / "wacz/vendor"
+    target = hermetic_lib_dir / "wacz"
+    target.mkdir(parents=True)
+    for name in ("sw.js", "ui.js"):
+        (target / name).write_bytes(gzip.decompress((source / (name + ".gz")).read_bytes()))
     machine = Machine.current()
     machine.config = {**machine.config, "ABXPKG_LIB_DIR": str(hermetic_lib_dir), "BASE_URL": "http://archivebox.localhost:5797"}
     machine.save(update_fields=["config"])
@@ -34,7 +32,7 @@ def replay_extension(browser_runtime, hermetic_lib_dir):
 @pytest.mark.parametrize("permissions", ["public", "private"])
 @pytest.mark.parametrize("asset", ["sw.js", "sw-index.js", "ui.js"])
 def test_replay_assets_revalidate_final_bytes_after_authorization(snapshot, admin_user, replay_extension, mode, permissions, asset):
-    from abx_plugins.plugins.archivewebpage.presentation import serve_replay_asset
+    from abx_plugins.plugins.wacz.replay.assets import serve_replay_asset
 
     machine = Machine.current()
     machine.config = {**machine.config, "SERVER_SECURITY_MODE": mode}

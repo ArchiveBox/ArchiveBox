@@ -120,7 +120,7 @@ def test_recovery_preserves_live_and_out_of_scope_browsers(initialized_archive, 
             # an unrelated interactive Chrome profile configured.
             launch_env.pop("CHROME_USER_DATA_DIR", None)
             process = subprocess.Popen(
-                [str(plugin.path / "on_CrawlSetup__90_chrome_launch.daemon.bg.js"), "--crawl-id=recovery-test"],
+                [str(plugin.path / "hooks/on_CrawlSetup__90_chrome_launch.daemon.bg.js"), "--crawl-id=recovery-test"],
                 cwd=directory,
                 env=launch_env,
                 stdout=subprocess.PIPE,
@@ -129,7 +129,7 @@ def test_recovery_preserves_live_and_out_of_scope_browsers(initialized_archive, 
             )
             processes.append(process)
             ready = subprocess.run(
-                [str(plugin.path / "on_CrawlSetup__91_chrome_wait.js"), "--url=about:blank"],
+                [str(plugin.path / "hooks/on_CrawlSetup__91_chrome_wait.js"), "--url=about:blank"],
                 cwd=directory,
                 env=launch_env,
                 capture_output=True,

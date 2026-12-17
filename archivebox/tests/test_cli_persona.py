@@ -94,7 +94,7 @@ def test_persona_open_background_returns_ready_and_reuses_browser(initialized_ar
         command = get_plugin_catalog().find_command("browser-export-state")
         exported_auth = initialized_archive / "live-auth.json"
         exported = subprocess.run(
-            [str(command.path), *command.args],
+            [str(command.path)],
             input=json.dumps(
                 {
                     "config": {**browser_env, "CHROME_CDP_URL": "http://127.0.0.1:1"},
@@ -128,7 +128,6 @@ def test_persona_open_background_returns_ready_and_reuses_browser(initialized_ar
         argv_reuse = subprocess.run(
             [
                 str(open_command.path),
-                *open_command.args,
                 "--persona-dir",
                 str(persona_dir),
                 "--persona-name",
@@ -280,7 +279,7 @@ const puppeteer = require(process.argv[1]);
     command = get_plugin_catalog().find_command("browser-export-state")
     exported_auth = tmp_path / "exported-auth.json"
     exported = subprocess.run(
-        [str(command.path), *command.args],
+        [str(command.path)],
         input=json.dumps(
             {
                 "config": {**browser_env, "CHROME_SANDBOX": False, "CHROME_CDP_URL": "http://127.0.0.1:1"},

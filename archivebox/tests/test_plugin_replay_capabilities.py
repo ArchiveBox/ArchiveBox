@@ -25,10 +25,10 @@ def test_html_replay_roles_cover_saved_page_and_article_producers():
 
 
 def test_replay_bundle_is_declared_by_its_provider():
-    declaration = get_plugin_catalog()["archivewebpage"].manifest["replay_assets"]
+    declaration = get_plugin_catalog()["wacz"].manifest["replay_assets"]
     assert declaration["wacz"] == ["replay/ui.js", "replay/sw.js", "replay/sw-index.js", "replay/replay.html"]
-    assert get_replay_asset_bundle("wacz") == ("archivewebpage", tuple(declaration["wacz"]))
-    assert get_replay_asset_bundle("wacz", provider="archivewebpage") == ("archivewebpage", tuple(declaration["wacz"]))
+    assert get_replay_asset_bundle("wacz") == ("wacz", tuple(declaration["wacz"]))
+    assert get_replay_asset_bundle("wacz", provider="wacz") == ("wacz", tuple(declaration["wacz"]))
     with pytest.raises(ValueError, match="No plugin provides"):
         get_replay_asset_bundle("wacz", provider="singlefile")
     with pytest.raises(ValueError, match="Unknown replay asset provider"):
@@ -78,7 +78,13 @@ def test_wget_mirror_resources_use_native_snapshot_replay(client, crawl, httpser
     snapshot = Snapshot.objects.create(url=httpserver.url_for("/"), crawl=crawl, permissions="public", output_size=1)
     snapshot.output_dir.mkdir(parents=True, exist_ok=True)
     env = {**os.environ, "SNAP_DIR": str(snapshot.output_dir), "WGET_BINARY": str(binary.loaded_abspath), "WGET_WARC_ENABLED": "False"}
-    code, record, stderr = run_hook_and_parse(next(plugin.path.glob("on_Snapshot__*_wget.*")), snapshot.url, None, cwd=tmp_path, env=env)
+    code, record, stderr = run_hook_and_parse(
+        next(plugin.path.glob("hooks/on_Snapshot__*_wget.*")),
+        snapshot.url,
+        None,
+        cwd=tmp_path,
+        env=env,
+    )
     assert code == 0 and record["status"] == "succeeded", stderr
     css = next((snapshot.output_dir / "wget").rglob("style.css"))
     assert css.read_bytes() == body

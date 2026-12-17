@@ -23,7 +23,7 @@ def _resolve_install_targets(
     plugin_names_by_lower = {plugin_name.lower(): plugin_name for plugin_name in catalog}
     plugin_names_by_binary_alias: dict[str, set[str]] = {}
     for plugin_name, plugin in catalog.items():
-        for required_binary in plugin.config.required_binaries:
+        for required_binary in plugin.config.binaries:
             aliases = {required_binary.name.lower()}
             template_match = re.fullmatch(r"\{([A-Za-z_][A-Za-z0-9_]*)\}", required_binary.name)
             if template_match:

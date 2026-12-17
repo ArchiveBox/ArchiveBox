@@ -68,7 +68,7 @@ def _run_shipped_snapshot_hook(
     assert len(matching_hooks) == 1, f"missing or ambiguous Snapshot hook {plugin}:{hook_name}"
     hook_path = matching_hooks[0].path
     projected_hook_name = event_hook_name or hook_name
-    hook_config = hook_path.parent / "config.json"
+    hook_config = hook_path.parent.parent / "config.json"
     # This helper runs standalone hooks. Resolve their dependencies through the
     # public abxpkg CLI below; creating a new ArchiveBox Binary row on every
     # invocation makes a second run collide with the already-installed identity.
@@ -617,7 +617,7 @@ def test_process_started_hydrates_binary_and_iface_from_existing_binary_records(
     assert mercury_path.resolve().is_file()
     assert os.access(mercury_path, os.X_OK)
 
-    hook_path = Path(str(files("abx_plugins.plugins.mercury").joinpath("on_Snapshot__66_mercury.py")))
+    hook_path = Path(str(files("abx_plugins.plugins.mercury").joinpath("hooks/on_Snapshot__66_mercury.py")))
     output_dir = tmp_path / "mercury"
     output_dir.mkdir()
 
@@ -693,7 +693,7 @@ def test_process_started_uses_node_binary_for_js_hooks_without_plugin_binary(tmp
     node_env = resolve_abxpkg_binary_env(lib_dir, "node")
     node_path = lib_dir / "env" / "bin" / "node"
 
-    hook_path = Path(str(files("abx_plugins.plugins.chrome").joinpath("on_CrawlSetup__89_chrome_kill_zombies.js")))
+    hook_path = Path(str(files("abx_plugins.plugins.chrome").joinpath("hooks/on_CrawlSetup__89_chrome_kill_zombies.js")))
     crawl_dir = tmp_path / "crawl"
     output_dir = crawl_dir / "chrome"
     output_dir.mkdir(parents=True)

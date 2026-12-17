@@ -179,8 +179,7 @@ def test_isolated_snapshot_delete_button_hands_off_to_admin_without_sharing_admi
 
         page.goto(f"{web_origin}/{snapshot.url_path}/index.html")
         assert urlsplit(page.url).hostname == "web.archivebox.localhost"
-        page.locator(".output-stack-metadata").click()
-        delete_button = page.locator(f'.stack-tray [data-archive-result-ids="{result.id}"]')
+        delete_button = page.locator(f'.thumb-grid [data-archive-result-ids="{result.id}"]')
         delete_button.click()
         page.wait_for_url(
             lambda url: (
@@ -1268,7 +1267,7 @@ class TestSnapshotProgressStats:
         # server-side Graph view because it is not an exported artifact.
         static_cards = re.findall(r'data-plugin-name="([^"]+)"', static_html)
         live_cards = re.findall(r'data-plugin-name="([^"]+)"', live_html)
-        assert static_cards == [wget_result.plugin]
+        assert static_cards == [wget_result.plugin, "wacz", "gallery"]
         assert live_cards == [*static_cards, "networkgraph"]
         assert f'data-plugin-name="{wget_result.plugin}"' in static_html
         assert f'href="./{output_path}"' in static_html
@@ -1288,11 +1287,11 @@ class TestSnapshotProgressStats:
         thumb_card_css = template.split(".thumb-card {", 1)[1].split("}", 1)[0]
         auxiliary_card_css = template.split(".thumb-card:not([data-plugin-name]) {", 1)[1].split("}", 1)[0]
 
-        assert "display: grid;" in thumb_grid_css
-        assert "grid-template-columns: repeat(auto-fit, minmax(clamp(180px, 14vw, 250px), 1fr));" in thumb_grid_css
-        assert "grid-auto-flow: row dense;" in thumb_grid_css
-        assert "grid-auto-rows: 42px;" in thumb_grid_css
-        assert "grid-row: span 3;" in thumb_card_css
+        assert "display: flex;" in thumb_grid_css
+        assert "overflow-x: auto;" in thumb_grid_css
+        assert "scroll-snap-type: x proximity;" in thumb_grid_css
+        assert "flex: 0 0 clamp(164px, 15vw, 230px);" in thumb_card_css
+        assert "scroll-snap-align: start;" in thumb_card_css
         assert "order: 1;" in auxiliary_card_css
         assert ".thumb-card:has([data-compact])" not in template
 
@@ -1708,10 +1707,12 @@ class TestAdminSnapshotListView:
             if not mode["plugin"]:
                 continue
             title = mode["template"].with_name("title.txt")
-            if title.is_file():
-                assert switcher.xpath("option[@value=$name]/text()", name=name) == [title.read_text().strip()]
-            elif name == "vidgrid":
-                assert switcher.xpath("option[@value=$name]/text()", name=name) == ["Video Grid"]
+            if not title.is_file():
+                from archivebox.plugins.discovery import BUILTIN_PLUGINS_DIR
+
+                title = BUILTIN_PLUGINS_DIR / mode["plugin"] / "templates/snapshot_list" / name / "title.txt"
+            expected_title = title.read_text().strip() if title.is_file() else name.replace("_", " ").title()
+            assert switcher.xpath("option[@value=$name]/text()", name=name) == [expected_title]
             query = mode["query"]
             assert switcher.xpath("option[@value=$name]/@data-query", name=name) == [query]
             view = client.get(url, {"view": name}, HTTP_HOST=ADMIN_TEST_HOST)

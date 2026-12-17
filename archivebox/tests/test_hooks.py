@@ -86,7 +86,7 @@ class TestJSONLParsing:
         output_dir = snap_dir / "hashes"
         output_dir.mkdir(parents=True)
         (snap_dir / "source.txt").write_text("real parser input", encoding="utf-8")
-        hook_path = Path(str(files("abx_plugins.plugins.hashes").joinpath("on_Snapshot__93_hashes.py")))
+        hook_path = Path(str(files("abx_plugins.plugins.hashes").joinpath("hooks/on_Snapshot__93_hashes.py")))
         process = run_test_hook(
             hook_path,
             output_dir,
@@ -111,7 +111,7 @@ class TestJSONLParsing:
             "links: https://one.example/path and https://two.example/path",
             encoding="utf-8",
         )
-        hook_path = Path(str(files("abx_plugins.plugins.parse_txt_urls").joinpath("on_Snapshot__71_parse_txt_urls.py")))
+        hook_path = Path(str(files("abx_plugins.plugins.parse_txt_urls").joinpath("hooks/on_Snapshot__71_parse_txt_urls.py")))
         process = run_test_hook(
             hook_path,
             output_dir,
@@ -268,7 +268,9 @@ class TestHookDiscovery:
         """Plugins whose required_plugins are disabled should not run."""
         from archivebox.plugins.hooks import discover_hooks
 
-        hook_names = [hook.parent.name for hook in discover_hooks("Snapshot", config={"CHROME_ENABLED": False, "WGET_ENABLED": True})]
+        hook_names = [
+            hook.parent.parent.name for hook in discover_hooks("Snapshot", config={"CHROME_ENABLED": False, "WGET_ENABLED": True})
+        ]
         assert "wget" in hook_names
         assert "chrome" not in hook_names
         assert "accessibility" not in hook_names
@@ -355,7 +357,7 @@ class TestHookExecution:
         hook_path = Path(
             str(
                 files("abx_plugins.plugins.hashes").joinpath(
-                    "on_Snapshot__93_hashes.py",
+                    "hooks/on_Snapshot__93_hashes.py",
                 ),
             ),
         )
@@ -400,7 +402,7 @@ class TestHookExecution:
         hook_path = Path(
             str(
                 files("abx_plugins.plugins.chrome").joinpath(
-                    "on_CrawlSetup__89_chrome_kill_zombies.js",
+                    "hooks/on_CrawlSetup__89_chrome_kill_zombies.js",
                 ),
             ),
         )
@@ -433,7 +435,7 @@ class TestHookExecution:
         node_env = resolve_abxpkg_binary_env(lib_dir, deps_from=CHROME_CONFIG)
         crawl_dir = tmp_path / "crawl"
         snap_dir = crawl_dir / "snapshot"
-        hook_path = Path(str(files("abx_plugins.plugins.chrome").joinpath("on_CrawlSetup__89_chrome_kill_zombies.js")))
+        hook_path = Path(str(files("abx_plugins.plugins.chrome").joinpath("hooks/on_CrawlSetup__89_chrome_kill_zombies.js")))
 
         process = run_test_hook(
             hook_path,
@@ -517,7 +519,7 @@ class TestSnapshotHookOutput:
         output_dir = snap_dir / "hashes"
         output_dir.mkdir(parents=True)
         (snap_dir / "source.txt").write_text("real hook protocol input", encoding="utf-8")
-        hook_path = Path(str(files("abx_plugins.plugins.hashes").joinpath("on_Snapshot__93_hashes.py")))
+        hook_path = Path(str(files("abx_plugins.plugins.hashes").joinpath("hooks/on_Snapshot__93_hashes.py")))
 
         process = run_test_hook(
             hook_path,
@@ -561,7 +563,7 @@ def test_abx_dl_hook_execution_exports_singular_node_modules_dir_with_colon_node
     node_modules_dir = Path(node_env["NODE_MODULES_DIR"])
     crawl_dir = tmp_path / "crawl"
     output_dir = crawl_dir / "chrome"
-    hook_path = Path(str(files("abx_plugins.plugins.chrome").joinpath("on_CrawlSetup__89_chrome_kill_zombies.js")))
+    hook_path = Path(str(files("abx_plugins.plugins.chrome").joinpath("hooks/on_CrawlSetup__89_chrome_kill_zombies.js")))
     process = run_test_hook(
         hook_path,
         output_dir,
@@ -592,7 +594,7 @@ def test_abx_dl_executes_python_hooks_through_abxpkg_shebang(tmp_path):
     output_dir = snap_dir / "hashes"
     output_dir.mkdir(parents=True)
     (snap_dir / "source.txt").write_text("real runtime hook input", encoding="utf-8")
-    hook_path = Path(str(files("abx_plugins.plugins.hashes").joinpath("on_Snapshot__93_hashes.py")))
+    hook_path = Path(str(files("abx_plugins.plugins.hashes").joinpath("hooks/on_Snapshot__93_hashes.py")))
     process = run_test_hook(
         hook_path,
         output_dir,

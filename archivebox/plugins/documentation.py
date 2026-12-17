@@ -20,7 +20,7 @@ def get_plugin_documentation(plugin_name: str) -> dict[str, str]:
     links = {"docs_url": "", "screenshot_url": "", "screenshot_page_url": "", "screenshot_label": ""}
     if not re.fullmatch(r"[a-zA-Z0-9_-]+", plugin_name):
         return links
-    # The gallery includes packaged views like vidgrid without a config.json.
+    # The gallery includes packaged views without a config.json.
     # Collection-only plugins still have no directory in the packaged gallery.
     if not (BUILTIN_PLUGINS_DIR / plugin_name).is_dir():
         return links
@@ -40,8 +40,9 @@ def get_plugin_documentation(plugin_name: str) -> dict[str, str]:
                     recipe = value
             except (OSError, ValueError):
                 pass
-    templates = plugin.path / "templates"
-    if not (recipe or (templates / "full.html").is_file() or ((templates / "card.html").is_file() and not schema.get("card_hidden"))):
+    # One plugin can own multiple named cards, including template-only views.
+    cards = plugin.path / "templates/cards"
+    if not (recipe or any(cards.glob("*/full.html")) or (any(cards.glob("*/card.html")) and not schema.get("card_hidden"))):
         return links
     # Same slug and screenshot eligibility as abx-plugins/docs/generate.py.
     view = str(recipe.get("view") or f"Snapshot View ({plugin_name})")

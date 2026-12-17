@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from archivebox.domains.wacz import write_site_wacz
+from abx_plugins.plugins.wacz.writer import write_site_wacz
 
 
 def test_site_wacz_preserves_recordings_and_replay_offsets(tmp_path):
@@ -96,7 +96,7 @@ def test_exported_replay_assets_use_installed_plugin(cached_abxpkg_lib_dir):
     from archivebox.tests.conftest import install_real_binary
 
     plugin = get_plugin_catalog()["archivewebpage"]
-    requirement = json.loads((plugin.path / "config.json").read_text())["required_binaries"][0]
+    requirement = json.loads((plugin.path / "config.json").read_text())["binaries"][0]
     install_real_binary(requirement["name"], binproviders=requirement["binproviders"], overrides=requirement["overrides"])
     config = get_config(overrides={"ABXPKG_LIB_DIR": str(cached_abxpkg_lib_dir)})
     assets = read_replay_assets(config, *get_replay_asset_bundle("wacz"))

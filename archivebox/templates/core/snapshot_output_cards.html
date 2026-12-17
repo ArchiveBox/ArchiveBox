@@ -1,9 +1,14 @@
 {% load core_tags %}
-                    {% for result in archiveresults %}
+                    {% for result in snapshot_cards %}
+                        {% if result.fragment and not result.path %}
+                        <div class="thumb-card" data-plugin-name="{{ result.name }}" data-output-group="{{ result.output_group }}" data-output-size="0">
+                            {{ result.fragment }}
+                        </div>
+                        {% else %}
                         {% with display_path=result.path display_url='' preview_url='' %}
                         {% if display_path %}{% snapshot_url snapshot display_path as display_url %}{% endif %}
-                        {% if display_path %}{% if result.direct_preview_path %}{% snapshot_url snapshot result.direct_preview_path as preview_url %}{% else %}{% snapshot_preview_url snapshot display_path result.result as preview_url %}{% endif %}{% endif %}
-                        <div class="thumb-card{% if result.path == best_result.path %} selected-card{% endif %}" data-plugin-name="{{result.name|plugin_name}}" data-output-group="{{result.output_group}}" data-output-size="{{result.size|default:0}}"{% if not STATIC_EXPORT and result.result %} data-output-revision="{{result.result.modified_at|date:'U.u'}}"{% endif %}{% if preview_url %} data-preview-url="{{preview_url}}"{% endif %}{% if display_path %} data-output-path="{{display_path}}"{% endif %}{% if result.static_full_preview or not STATIC_EXPORT and not result.direct_preview_path and result.result|plugin_has_full_preview %} data-full-preview="1"{% endif %}>
+                        {% if display_path %}{% if result.direct_preview_path %}{% card_preview_url snapshot result as preview_url %}{% else %}{% snapshot_preview_url snapshot display_path result.result as preview_url %}{% endif %}{% endif %}
+                        <div class="thumb-card{% if result.name == best_result.name %} selected-card{% endif %}" data-plugin-name="{{result.name|plugin_name}}" data-output-group="{{result.output_group}}" data-sources="{{ result.sources|join:' ' }}" data-output-size="{{result.size|default:0}}"{% if not STATIC_EXPORT and result.modified_at %} data-output-revision="{{result.modified_at|date:'U.u'}}"{% elif not STATIC_EXPORT and result.result %} data-output-revision="{{result.result.modified_at|date:'U.u'}}"{% endif %}{% if preview_url %} data-preview-url="{{preview_url}}"{% endif %}{% if display_path %} data-output-path="{{display_path}}"{% endif %}{% if result.full or result.static_full_preview or not STATIC_EXPORT and not result.direct_preview_path and result.result|plugin_has_full_preview %} data-full-preview="1"{% endif %}>
                                 <div class="thumb-body">
                                     <div class="thumb-actions">
                                         {% if not STATIC_EXPORT %}<a href="{% snapshot_files_url snapshot result.folder_path %}" data-no-preview="1" aria-label="Open {{result.name|plugin_name}} output folder" title="Open output folder" target="_blank" rel="noopener">📁</a>{% endif %}
@@ -16,17 +21,22 @@
                                     </div>
                                     {% if display_path %}
                                         <a href="{{preview_url}}"{% if not STATIC_EXPORT %}{% if "preview=" in preview_url or "files=" in preview_url %} rel="nofollow"{% endif %}{% endif %} target="preview" title="./{{display_path}} (downloaded {{result.ts}})">
-                                            <h4><span class="card-title-icon" aria-hidden="true">{% plugin_icon result.name %}</span> {{result.display_name|truncatechars:20}}{% if result.size %} <small class="card-title-size">{{result.size|file_size}}</small>{% endif %}</h4>
+                                            <h4><span class="card-title-icon" aria-hidden="true">{% plugin_icon result.name %}</span> <span class="card-title-name">{{result.display_name}}</span>{% if result.size %} <small class="card-title-size">{{result.size|file_size}}</small>{% endif %}</h4>
                                         </a>
                                     {% else %}
-                                        <h4><span class="card-title-icon" aria-hidden="true">{% plugin_icon result.name %}</span> {{result.display_name|truncatechars:20}}{% if result.size %} <small class="card-title-size">{{result.size|file_size}}</small>{% endif %}</h4>
+                                        <h4><span class="card-title-icon" aria-hidden="true">{% plugin_icon result.name %}</span> <span class="card-title-name">{{result.display_name}}</span>{% if result.size %} <small class="card-title-size">{{result.size|file_size}}</small>{% endif %}</h4>
                                     {% endif %}
                                 </div>
-                                {% if result.result and display_path %}
+                                {% if result.fragment %}
+                                    <div class="card-img-top thumbnail-wrapper">
+                                        {% if display_path %}<a class="thumbnail-click-overlay" href="{{preview_url}}"{% if not STATIC_EXPORT %}{% if "preview=" in preview_url or "files=" in preview_url %} rel="nofollow"{% endif %}{% endif %} target="preview" aria-label="Preview {{result.name|plugin_name}}"></a>{% endif %}
+                                        {{ result.fragment }}
+                                    </div>
+                                {% elif result.result and display_path %}
                                     <div class="card-img-top thumbnail-wrapper">
                                         {% comment %}The outer detail UI is trusted and may be on web.*. Every
                                            live plugin card uses the same scoped _card document on the
-                                           snapshot origin in both stack positions. Never run saved
+                                           snapshot origin. Never run saved
                                            HTML/JS/CSS on web.* or share the admin session with snap-*.{% endcomment %}
                                         {% if not result.name|plugin_card_is_interactive %}
                                         <a class="thumbnail-click-overlay" href="{{preview_url}}"{% if not STATIC_EXPORT %}{% if "preview=" in preview_url or "files=" in preview_url %} rel="nofollow"{% endif %}{% endif %} target="preview" title="./{{display_path}} (downloaded {{result.ts}})" aria-label="Preview {{result.name|plugin_name}}"></a>
@@ -49,29 +59,15 @@
                                            boots a second copy of the saved app behind the preview link.
                                            Only the live server can remove script preloads from the HTML.{% endcomment %}
                                         {% if display_path|lower|slice:"-5:" == ".html" or display_path|lower|slice:"-4:" == ".htm" %}
-                                        <iframe title="{{result.name|plugin_name}} preview" class="card-img-top" src="{{display_url}}{% if not STATIC_EXPORT %}?preview=thumbnail{% endif %}" sandbox="allow-same-origin" scrolling="no" loading="lazy" fetchpriority="low"></iframe>
+                                        <iframe title="{{result.name|plugin_name}} preview" src="{{display_url}}{% if not STATIC_EXPORT %}?preview=thumbnail{% endif %}" sandbox="allow-same-origin" scrolling="no" loading="lazy" fetchpriority="low"></iframe>
                                         {% else %}
-                                        <iframe title="{{result.name|plugin_name}} preview" class="card-img-top" src="{{display_url}}?autoplay=0" allow="autoplay 'none'; fullscreen 'none'; navigation-override 'none'; " sandbox="allow-same-origin allow-top-navigation-by-user-activation allow-scripts allow-forms" scrolling="no" loading="lazy" fetchpriority="low"></iframe>
+                                        <iframe title="{{result.name|plugin_name}} preview" src="{{display_url}}?autoplay=0" allow="autoplay 'none'; fullscreen 'none'; navigation-override 'none'; " sandbox="allow-same-origin allow-top-navigation-by-user-activation allow-scripts allow-forms" scrolling="no" loading="lazy" fetchpriority="low"></iframe>
                                         {% endif %}
                                     </div>
                                 {% endif %}
                         </div>
                         {% endwith %}
-                    {% endfor %}
-                    {% for card in derived_snapshot_cards %}
-                    <div class="thumb-card" data-plugin-name="{{card.name|plugin_name}}" data-output-group="{{card.output_group}}" data-output-size="0">
-                        <div class="thumb-body">
-                            <a href="{{card.url}}" target="_blank" rel="noopener">
-                                <h4><span class="card-title-icon" aria-hidden="true">{% plugin_icon card.name %}</span> {{card.title}}</h4>
-                            </a>
-                        </div>
-                        {% if card.thumbnail %}
-                        <div class="card-img-top thumbnail-wrapper">
-                            <a class="thumbnail-click-overlay" href="{{card.url}}" target="_blank" rel="noopener" tabindex="-1" aria-hidden="true"></a>
-                            {{card.thumbnail}}
-                        </div>
                         {% endif %}
-                    </div>
                     {% endfor %}
                     {% if loose_items or not STATIC_EXPORT %}
                     <div class="thumb-card" data-other-files data-preview-url="{% snapshot_files_url snapshot %}" data-output-size="0"{% if not STATIC_EXPORT %} data-discover-files{% endif %}>

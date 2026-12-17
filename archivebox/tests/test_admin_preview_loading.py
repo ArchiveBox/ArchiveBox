@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 from django.template import Context
 from archivebox.tests.conftest import ADMIN_TEST_HOST
-from archivebox.tests.test_snapshot_output_stacks import save_output
+from archivebox.tests.test_snapshot_output_cards import save_output
 
 pytestmark = pytest.mark.django_db
 

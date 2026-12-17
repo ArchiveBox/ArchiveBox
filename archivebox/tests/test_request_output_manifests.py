@@ -10,7 +10,7 @@ from archivebox.core.models import ArchiveResult
 from archivebox.core.routes_util import get_snapshot_host
 from archivebox.crawls.models import Crawl
 from archivebox.tests.conftest import ADMIN_TEST_HOST, WEB_TEST_HOST
-from archivebox.tests.test_snapshot_output_stacks import save_output
+from archivebox.tests.test_snapshot_output_cards import save_output
 
 pytestmark = pytest.mark.django_db
 

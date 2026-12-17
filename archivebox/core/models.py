@@ -4978,8 +4978,8 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
         from archivebox.core.tag_colors import tag_color_style
         from archivebox.misc.logging_util import printable_filesize
         from archivebox.progressmonitor.views import progress_endpoint
-        from archivebox.plugins.discovery import get_snapshot_detail_cards, get_snapshot_role_names
-        from archivebox.plugins.output_groups import OUTPUT_GROUPS, order_snapshot_outputs, plugin_card_is_hidden, plugin_output_sizes
+        from archivebox.plugins.discovery import get_snapshot_role_names
+        from archivebox.plugins.output_groups import order_snapshot_outputs, plugin_card_is_hidden, plugin_output_sizes
 
         runtime_config = get_request_config(request) if request is not None else get_config()
         self._runtime_config = runtime_config
@@ -4988,13 +4988,8 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
         # WHY: cards, sizes and folder links share these freshly loaded rows.
         # Normalize once per render, as list views do, without caching live
         # runner-owned results or keeping metadata across subsequent renders.
-        output_files = {}
         for result in archive_results:
             result._render_output_file_map = result.output_file_map()
-            if result.status == ArchiveResult.StatusChoices.SUCCEEDED:
-                for key, metadata in result._render_output_file_map.items():
-                    if path := result.output_file_path(key):
-                        output_files[path] = {**metadata, "plugin": result.plugin}
         tags = list(self.tags.all())
         self.__dict__["_admin_archiveresults"] = archive_results
         self.__dict__["_tags_str_cached"] = ",".join(sorted(tag.name for tag in tags))
@@ -5081,30 +5076,56 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
             archive_results=archive_results,
             hashes_index=hash_index,
         )
+        from archivebox.plugins.cards import inventory, matching_cards
+        from archivebox.plugins.host import ArchiveBoxHost
+
         ordered_outputs = order_snapshot_outputs(list(outputs_by_name.values()))
-        best_result = ordered_outputs[0] if ordered_outputs else {"path": "about:blank", "result": None}
+        # Multiple views over the same bytes have no effect on job totals or file actions.
+        card_context = {
+            "request": request,
+            "CONFIG": runtime_config,
+            "STATIC_EXPORT": static_export_dir is not None,
+            "host": ArchiveBoxHost(detail_request=request, detail_snapshot=self),
+            "show_admin_links": request is not None
+            and static_export_dir is None
+            and not discover_files
+            and runtime_config.CONTROL_PLANE_ENABLED,
+            "STATIC_EXPORT_DIR": static_export_dir,
+        }
+        output_files = inventory(self)
+        available = output_files
+        if static_export_dir is not None:
+            available = {path: {**output_files.get(path, {}), **metadata} for path, metadata in hash_index.items()}
+        from archivebox.plugins.discovery import snapshot_cards
+
+        # A capture can still have its own result template. Viewers with
+        # filetypes instead see the whole snapshot, including other producers.
+        definitions = snapshot_cards()
+        cards = {
+            name: output
+            for name, output in outputs_by_name.items()
+            if get_plugin_name(name) in definitions and definitions[get_plugin_name(name)][1] is None
+        }
+        # The extension and the server can save distinct documents with the
+        # same template. Each keeps its path without adding an empty third card.
+        for card in matching_cards(self, available, {get_plugin_name(name) for name in cards}, card_context):
+            cards[card["name"]] = card
+        ordered_cards = order_snapshot_outputs(list(cards.values()))
+        # A portable snapshot can consist solely of its own index. Keep it
+        # browsable even when there is no installed viewer for the capture.
+        fallback = "index.jsonl" if static_export_dir is not None and "index.jsonl" in available else "about:blank"
+        best_result = next((card for card in ordered_cards if card["path"]), {"path": fallback, "result": None})
         # Start with a responsive saved document, not a screenshot covering a
         # replay that may never work in an embedded browser. Card ordering stays
         # unchanged; the browser can promote WACZ only after it actually loads.
         best_result = next(
-            (
-                outputs_by_name[name]
-                for name in (
-                    "singlefile",
-                    "chrome_extension_singlefile",
-                    "chrome_mhtml",
-                    "screenshot",
-                    "chrome_extension_screenshot",
-                    "chrome_extension_viewport",
-                )
-                if name in outputs_by_name
-            ),
+            (cards[name] for name in get_snapshot_role_names("default_preview") if name in cards),
             best_result,
         )
 
         archive_dates = [result.start_ts for result in archive_results if result.start_ts]
         output_size = sum(int(output.get("size") or 0) for output in ordered_outputs)
-        has_outputs = bool(ordered_outputs)
+        has_outputs = bool(ordered_outputs or any(card["path"] for card in ordered_cards))
         snapshot_status = str(self.status or "").lower()
         status_label_by_state = {
             "queued": ("queued", "info"),
@@ -5202,20 +5223,14 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
             "oldest_archive_date": ts_to_date_str(min(archive_dates) if archive_dates else None),
             "warc_path": warc_path,
             "archiveresults": ordered_outputs,
-            "derived_snapshot_cards": get_snapshot_detail_cards(request, self)
-            if request is not None and static_export_dir is None and not discover_files and runtime_config.CONTROL_PLANE_ENABLED
-            else (),
+            "snapshot_cards": ordered_cards,
+            "card_files": available,
             "output_dir": str(static_export_dir or self.output_dir),
             "output_files": output_files,
             "primary_preview_plugins": get_snapshot_role_names("primary_preview"),
-            "output_groups": [{"id": group_id, "label": label} for group_id, label in OUTPUT_GROUPS],
             "best_result": best_result,
             "preview_screenshot": next(
-                (
-                    outputs_by_name[name]
-                    for name in ("screenshot", "chrome_extension_screenshot", "chrome_extension_viewport")
-                    if name in outputs_by_name
-                ),
+                (outputs_by_name[name] for name in get_snapshot_role_names("primary_preview") if name in outputs_by_name),
                 None,
             ),
             "snapshot": self,

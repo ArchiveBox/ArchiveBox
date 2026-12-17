@@ -145,11 +145,11 @@ def create_archiveresults(
         hooks = [
             hook
             for hook in discover_hooks("Snapshot", filter_disabled=not plugin, config=config)
-            if not plugin or hook.parent.name == plugin
+            if not plugin or hook.parent.parent.name == plugin
         ]
         for hook_path in hooks:
             hook_name = hook_path.stem
-            plugin_name = hook_path.parent.name
+            plugin_name = hook_path.parent.parent.name
             if not is_tty:
                 write_record(build_archiveresult_request(snapshot.id, plugin_name, hook_name=hook_name, status=status))
             created_count += 1

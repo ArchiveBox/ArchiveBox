@@ -26,8 +26,6 @@ from archivebox.misc.serve_static import (
     rewrite_navigation_links,
 )
 
-from .wacz import write_site_wacz
-
 
 CSS_URL = re.compile(r"(?:url\(\s*|@import\s+)[\"']?([^\s\"'()]+)", re.IGNORECASE)
 
@@ -294,7 +292,12 @@ def write_wacz_site(destination, snapshots, *, title, progress, max_bytes=0, pen
     with (destination / "site.wacz").open("xb") as output:
         if pending is not None and seen != {Path(path) for path in pending}:
             raise ValueError("The remaining recordings changed. Start a new export.")
-        count = write_site_wacz(
+        from archivebox.plugins.discovery import plugin_module
+
+        writer = plugin_module("wacz", "writer")
+        if writer is None:
+            raise ValueError("No WACZ writer installed")
+        count = writer.write_site_wacz(
             output,
             recordings,
             title=title,

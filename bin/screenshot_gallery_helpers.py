@@ -1184,7 +1184,7 @@ def plugin_screenshot_plan() -> dict:
                 config_name = recipe["view"] + " configuration" if recipe.get("importer") else recipe["view"]
                 if recipe.get("importer"):
                     required.append(config_name)
-                feed = next(iter(config.get("importers", {})), None)
+                feed = next((path.stem for path in sorted((plugin_dir / "importers").glob("*.json"))), None)
                 server_only = bool(config.get("properties")) and all(
                     field.get("x-scope") == "server" for field in config["properties"].values()
                 )
@@ -1201,8 +1201,8 @@ def plugin_screenshot_plan() -> dict:
                 )
         elif enabled and (
             recipe.get("url")
-            or (plugin_dir / "templates/full.html").is_file()
-            or ((plugin_dir / "templates/card.html").is_file() and not config.get("card_hidden"))
+            or any((plugin_dir / "templates/cards").glob("*/full.html"))
+            or (any((plugin_dir / "templates/cards").glob("*/card.html")) and not config.get("card_hidden"))
         ):
             required.append(f"Snapshot View ({plugin})")
         if recipe.get("url"):
@@ -1257,10 +1257,9 @@ def recipe_output_succeeded(snapshot_id, owner, output_plugin):
     from archivebox.core.models import ArchiveResult
 
     plugin_dir = get_plugins_dir() / owner
-    config = json.loads((plugin_dir / "config.json").read_text())
     # Importers illustrate their source document without inventing a Snapshot
     # hook result or creating an importer merely to photograph that document.
-    if config.get("importers") and not any(plugin_dir.glob("on_Snapshot__*")):
+    if (plugin_dir / "importers").is_dir() and not any(plugin_dir.glob("hooks/on_Snapshot__*")):
         owner = output_plugin
     return ArchiveResult.objects.filter(
         snapshot_id=snapshot_id,

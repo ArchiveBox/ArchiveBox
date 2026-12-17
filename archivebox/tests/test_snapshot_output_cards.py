@@ -49,7 +49,7 @@ def _file_pile_plugin_order(html, group=None):
 
 
 @pytest.mark.parametrize("surface", ["admin", "static", "prefetched", "public", "started"])
-def test_icon_piles_match_detail_stack_priority(snapshot, client, settings, surface):
+def test_icon_piles_match_detail_priority(snapshot, client, settings, surface):
     from django.contrib.admin.sites import AdminSite
     from archivebox.core.admin_snapshots import SnapshotAdmin
     from archivebox.core.models import Snapshot
@@ -276,7 +276,8 @@ def test_detail_render_normalizes_each_result_once_without_stale_reruns(snapshot
     assert {output["name"] for output in context["archiveresults"]} == {result.plugin for result in results}
     assert (context["num_outputs"], context["num_failures"]) == (3, 0)
     for result in results:
-        assert f'data-plugin-name="{result.plugin}"' in html
+        viewer = "article" if result.plugin == "readability" else result.plugin
+        assert f'data-plugin-name="{viewer}"' in html
         output = next(output for output in context["archiveresults"] if output["name"] == result.plugin)
         assert output["result_ids"] == str(result.id)
         assert output["size"] == result.output_size
@@ -344,20 +345,20 @@ def test_snapshot_groups_prefer_requested_plugins_and_keep_unclassified_outputs(
         save_output(snapshot, plugin)
 
     context = snapshot.get_html_details_context()
-    groups = {group["id"]: group for group in context["output_groups"]}
-    assert list(groups) == ["html", "article_text", "images", "embedded_media", "metadata", "other"]
-    assert [group["label"] for group in groups.values()] == ["Web", "Article text", "Images", "Embedded media", "Metadata", "Other files"]
-    outputs = context["archiveresults"]
+    assert "output_groups" not in context
+    assert "custom_output" in {output["name"] for output in context["archiveresults"]}
+    outputs = context["snapshot_cards"]
 
     def names(group):
         return [output["name"] for output in outputs if output["output_group"] == group]
 
-    assert names("html") == ["archivewebpage", "singlefile", "chrome_mhtml", "wget", "dom", "responses_html"]
-    assert names("images") == ["screenshot", "pdf", "liteparse"]
-    assert names("article_text") == ["readability", "defuddle", "mercury", "trafilatura", "htmltotext", "opendataloader"]
+    assert names("html") == ["singlefile", "chrome_mhtml", "wget", "dom", "responses_html"]
+    assert names("images") == ["screenshot", "liteparse"]
+    assert set(names("article_text")) == {"article", "opendataloader"}
+    assert len(names("article_text")) == 2
     assert "liteparse" not in names("embedded_media")
     assert "papersdl" in names("embedded_media")
-    assert names("other") == ["custom_output"]
+    assert "custom_output" not in {output["name"] for output in outputs}
     assert context["best_result"]["name"] == "singlefile"
 
 
@@ -369,7 +370,7 @@ def test_snapshot_groups_prefer_requested_plugins_and_keep_unclassified_outputs(
         ("chrome_extension_singlefile", "singlefile", "singlefile.html", "text/html", "html"),
     ],
 )
-def test_extension_uploads_share_stacks_without_sharing_files(
+def test_extension_uploads_share_templates_without_sharing_files(
     snapshot,
     client,
     api_headers,
@@ -421,7 +422,9 @@ def test_extension_uploads_share_stacks_without_sharing_files(
     html = render_to_string("core/snapshot_output_cards.html", context)
     cards = re.findall(r'<div class="thumb-card[^>]*>', html)
     for name in (server_plugin, plugin):
-        matching = [card for card in cards if f'data-output-path="{name}/{filename}"' in card]
+        matching = [
+            card for card in cards if f'data-output-path="{name}/{filename}"' in card and f'data-plugin-name="{server_plugin}"' in card
+        ]
         assert len(matching) == 1
         assert f'data-output-group="{group}"' in matching[0]
 
@@ -516,19 +519,19 @@ def test_detail_folder_links_reuse_selected_output_path(snapshot, filename, root
     assert output["folder_path"] == expected_folder
 
 
-def test_stacks_render_live_and_static_without_losing_output_actions(snapshot, admin_user):
+def test_cards_render_live_and_static_without_losing_output_actions(snapshot, admin_user):
     from archivebox.plugins.discovery import get_plugin_catalog
 
-    save_output(snapshot, "liteparse")
+    result = save_output(snapshot, "liteparse")
     liteparse = get_plugin_catalog()["liteparse"].manifest.get("snapshot_display_name") or "liteparse"
-    result = save_output(snapshot, "defuddle")
+    save_output(snapshot, "defuddle")
     request = RequestFactory().get(f"/{snapshot.url_path}/index.html", HTTP_HOST=ADMIN_TEST_HOST)
     request.user = admin_user
     response = SnapshotView.render_live_index(request, snapshot)
     assert response.status_code == 200
     live_html = response.content.decode()
     assert 'data-output-group="article_text"' in live_html
-    assert 'id="snapshot-output-groups"' in live_html
+    assert 'id="snapshot-output-groups"' not in live_html
     assert f'data-archive-result-ids="{result.id}"' in live_html
     assert 'title="Download output file"' in live_html
     assert 'title="Open output folder"' in live_html
@@ -546,9 +549,9 @@ def test_stacks_render_live_and_static_without_losing_output_actions(snapshot, a
     assert 'href="./defuddle/content.html"' in exported
     for html in (live_html, exported):
         assert 'data-plugin-name="liteparse"' in html
-        assert f"</span> {liteparse}" in html
+        assert f'<span class="card-title-name">{liteparse}</span>' in html
     assert 'title="Delete this output"' not in exported
-    assert "initializeOutputStacks" in exported
+    assert "initializeOutputStacks" not in exported
     assert "localhost" not in exported
 
 
@@ -568,12 +571,13 @@ def test_responses_html_card_requires_saved_html_and_keeps_gallery(snapshot):
     from lxml.html import fromstring
 
     result = save_output(snapshot, "responses")
-    outputs = snapshot.get_html_details_context()["archiveresults"]
+    outputs = snapshot.get_html_details_context()["snapshot_cards"]
     cards = {output["name"]: output for output in outputs}
     assert cards["responses"]["output_group"] == "embedded_media"
     assert cards["responses_html"]["output_group"] == "html"
     assert cards["responses_html"]["path"] == "responses/content.html"
-    assert cards["responses_html"]["direct_preview_path"] == "responses/content.html?card=responses_html"
+    assert cards["responses_html"]["direct_preview_path"] == "responses/content.html"
+    assert cards["responses_html"]["preview_query"] == "card=responses_html"
     assert cards["responses_html"]["result"] is None
     assert sum(output["size"] for output in outputs) == result.output_size
     request = RequestFactory().get(f"/{snapshot.url_path}/index.html", HTTP_HOST=ADMIN_TEST_HOST)
@@ -588,12 +592,12 @@ def test_responses_html_card_requires_saved_html_and_keeps_gallery(snapshot):
     (frame,) = card.xpath(".//iframe")
     assert frame.get("src").endswith("/responses/content.html?preview=thumbnail")
     assert frame.get("sandbox") == "allow-same-origin"
-    assert card.get("data-preview-url").endswith("/responses/content.html?card=responses_html")
+    assert "/responses/content.html?card=responses_html&_abx_rev=" in card.get("data-preview-url")
     (Path(snapshot.output_dir) / "responses" / "data.json").write_text("{}")
     result.output_str = "data.json"
     result.output_files = {"data.json": {"size": 2, "mimetype": "application/json"}}
     result.save()
-    assert "responses_html" not in {output["name"] for output in snapshot.get_html_details_context()["archiveresults"]}
+    assert "responses_html" not in {output["name"] for output in snapshot.get_html_details_context()["snapshot_cards"]}
 
 
 @pytest.mark.django_db(transaction=True)
@@ -608,10 +612,9 @@ def test_responses_html_thumbnail_is_passive_until_selected(snapshot, live_serve
     machine.save(update_fields=["config"])
     snapshot.permissions = "public"
     snapshot.save(update_fields=["permissions"])
+    # The responses gallery opens its captured all/ folder.
     save_output(snapshot, "responses")
-    # The responses hook creates the gallery directory before collecting
-    # any subresources, even when the only saved file is the main document.
-    (Path(snapshot.output_dir) / "responses" / "all").mkdir()
+    save_response_image(snapshot)
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(
             executable_path=str(browser_runtime["chrome_binary"]),
@@ -623,16 +626,17 @@ def test_responses_html_thumbnail_is_passive_until_selected(snapshot, live_serve
         shell = f"http://web.archivebox.localhost:{port}{snapshot.get_absolute_url()}/index.html#responses/content.html"
         page.goto(shell)
         main = page.frame_locator("#main-frame")
-        card = page.locator('.output-stack-html iframe[title="responses_html preview"]')
+        card = page.locator('.thumb-grid iframe[title="responses_html preview"]')
         expect(card.content_frame.locator("h1")).to_have_text("ArchiveBox consolelog preview fixture")
+        assert card.evaluate("el => Math.abs(el.getBoundingClientRect().width - el.parentNode.clientWidth) < 1")
         expect(main.locator("pre.archivebox-text-preview")).to_have_text(FIXTURE.read_text())
         assert "archivebox-consolelog-preview-fixture" not in messages
         page.get_by_role("link", name="Preview responses_html", exact=True).click(timeout=5000)
         expect(page.locator("#main-frame").content_frame.locator("h1")).to_have_text("ArchiveBox consolelog preview fixture")
         assert messages.count("archivebox-consolelog-preview-fixture") == 1
         # The gallery must retain its own address after a click and reload.
-        page.locator(".output-stack-embedded_media").click()
-        expect(page).to_have_url(shell + "?preview=1")
+        page.locator('[data-plugin-name="responses"] .thumb-body a[target=preview]').click()
+        expect(page).to_have_url(shell.split("#")[0] + "?card=responses")
         expect(main.locator("#gallery")).to_be_attached()
         expect(main.get_by_role("button", name="Icon grid")).to_have_attribute("aria-pressed", "true")
         page.reload()
@@ -1098,7 +1102,7 @@ def test_empty_snapshot_keeps_live_progress_until_files_are_opened(snapshot, liv
         assert page.locator("#snapshot-empty-state").is_visible()
         assert page.locator("#main-frame").count() == 0
 
-        page.get_by_role("button", name=re.compile("^Other files,")).click()
+        page.locator("[data-other-files] .thumb-body a[target=preview]").click()
         page.locator("#main-frame").wait_for()
         assert page.locator("#progress-monitor").count() == 0
         browser.close()
@@ -1182,19 +1186,18 @@ def test_archivewebpage_screenshot_fills_card_on_snapshot_origin(snapshot, live_
         page = browser.new_page(viewport={"width": 1280, "height": 900})
         # Only a same-origin snapshot page can change the image inside the card on load.
         page.goto(f"http://archivebox.localhost:{port}{snapshot.get_absolute_url()}/index.html#screenshot/screenshot.png")
-        page.locator(".output-stack-html").click()
-        for container in (".stack-cover", ".stack-tray"):
-            frame = page.locator(f'{container} iframe[title="archivewebpage card"]')
-            image = frame.content_frame.locator("img.screenshot-thumbnail")
-            image.evaluate("img => img.decode()")
-            assert image.evaluate("img => getComputedStyle(img).objectFit") == "cover"
-            assert image.bounding_box()["height"] == pytest.approx(frame.bounding_box()["height"], abs=1)
+        frame = page.locator('.thumb-card[data-plugin-name="wacz"] .thumbnail-wrapper')
+        assert frame.locator("[data-replay-preload]").count() == 1
+        image = frame.locator("img.screenshot-thumbnail")
+        image.evaluate("img => img.decode()")
+        assert image.evaluate("img => getComputedStyle(img).objectFit") == "cover"
+        assert image.bounding_box()["height"] == pytest.approx(frame.evaluate("el => el.clientHeight"), abs=1)
         browser.close()
 
 
 @pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize("width", [390, 1920])
-def test_stack_cover_and_expanded_card_load_same_document(snapshot, live_server, browser_runtime, width):
+def test_article_card_and_full_preview_share_one_reader(snapshot, live_server, browser_runtime, width):
     from urllib.parse import urlsplit
     from playwright.sync_api import sync_playwright
     from archivebox.machine.models import Machine
@@ -1214,45 +1217,42 @@ def test_stack_cover_and_expanded_card_load_same_document(snapshot, live_server,
         )
         page = browser.new_page(viewport={"width": width, "height": 844})
         card_requests = []
-        page.on("request", lambda request: card_requests.append(request.url) if "/_card/" in request.url else None)
-        page.goto(f"http://web.archivebox.localhost:{port}{snapshot.get_absolute_url()}/index.html")
+        page.on("request", lambda request: card_requests.append(request.url) if "card=article" in request.url else None)
+        shell = f"http://web.archivebox.localhost:{port}{snapshot.get_absolute_url()}/index.html"
+        page.goto(shell)
         assert "{#" not in page.locator("body").inner_text()
-        cover = page.locator(".output-stack-article_text .stack-cover .thumbnail-wrapper iframe")
-        cover_viewer = cover.content_frame.locator("iframe")
-        cover_viewer.wait_for()
-        cover_viewer.content_frame.locator("#reader").wait_for()
-        assert (
-            cover_viewer.content_frame.locator("#reader").content_frame.locator("h1").inner_text(timeout=5000)
-            == "ArchiveBox consolelog preview fixture"
-        )
-        assert cover.get_attribute("loading") == "lazy"
-        assert cover.get_attribute("fetchpriority") == "low"
-        source = cover.get_attribute("src")
-        # The parked original must not duplicate its visible cover's work.
+        card = page.locator('.thumb-card[data-plugin-name="article"]')
+        assert card.count() == 1
+        thumb = card.locator(".thumbnail-wrapper iframe")
+        thumb.scroll_into_view_if_needed()
+        title = "ArchiveBox consolelog preview fixture"
+        reader = thumb.content_frame.frame_locator("#reader")
+        assert reader.locator("h1").inner_text(timeout=5000) == title
+        assert thumb.get_attribute("loading") == "lazy"
+        assert thumb.get_attribute("fetchpriority") == "low"
+        source = thumb.evaluate("el => el.src")
         assert card_requests.count(source) == 1
-        page.locator(".output-stack-article_text").click()
-        expanded = page.locator('.stack-tray .thumb-card[data-plugin-name="defuddle"] .thumbnail-wrapper iframe')
-        expanded_viewer = expanded.content_frame.locator("iframe")
-        expanded_viewer.wait_for()
-        expanded_viewer.content_frame.locator("#reader").wait_for()
-        assert (
-            expanded_viewer.content_frame.locator("#reader").content_frame.locator("h1").inner_text(timeout=5000)
-            == "ArchiveBox consolelog preview fixture"
-        )
-        assert expanded.get_attribute("loading") == "lazy"
-        assert expanded.get_attribute("fetchpriority") == "low"
-        assert expanded.get_attribute("src") == source
-        assert card_requests.count(source) == 2
-        assert cover_viewer.get_attribute("src") == expanded_viewer.get_attribute("src")
-        assert cover_viewer.content_frame.locator("body > header").is_hidden()
-        assert expanded_viewer.content_frame.locator("body > header").is_hidden()
-        assert cover.bounding_box()["height"] > 0
-        page.screenshot(path="/tmp/stack-cover-mobile.png")
+        assert thumb.content_frame.locator("body > header").is_hidden()
+        card.locator(".thumb-body a[target=preview]").click()
+        assert page.url == shell + "?card=article"
+        full = page.frame_locator("#main-frame")
+        assert full.frame_locator("#reader").locator("h1").inner_text(timeout=5000) == title
+        assert full.locator("body > header").is_visible()
+        assert full.locator("#sources option").count() == 6
+        assert thumb.evaluate("el => el.src") == source
+        assert card_requests.count(source) == 1
+        # A visible and loaded iframe can still be flex-shrunk before scaling.
+        box = thumb.bounding_box()
+        # clientWidth and clientHeight exclude the wrapper's own border.
+        width_px, height_px = card.locator(".thumbnail-wrapper").evaluate("el => [el.clientWidth, el.clientHeight]")
+        assert abs(box["width"] - width_px) < 1
+        assert abs(box["height"] - height_px) < 1
+        page.screenshot(path="/tmp/archived-article.png")
         browser.close()
 
 
 @pytest.mark.django_db(transaction=True)
-def test_extension_mhtml_uses_html_stack_and_mhtml_viewer(snapshot, live_server, browser_runtime):
+def test_extension_mhtml_uses_mhtml_viewer(snapshot, live_server, browser_runtime):
     from urllib.parse import urlsplit
     from playwright.sync_api import sync_playwright
     from archivebox.core.routes_util import get_snapshot_host
@@ -1340,6 +1340,7 @@ def test_forumdl_card_and_full_view_render_saved_thread(snapshot, live_server, b
         plugin="forumdl",
         status=ArchiveResult.StatusChoices.SUCCEEDED,
         output_str="forumdl/forum.jsonl",
+        output_files={"forum.jsonl": {"size": output.stat().st_size}},
     )
     host = get_snapshot_host(str(snapshot.id)).split(":")[0]
     viewer_url = f"http://{host}:{port}/forumdl/forum.jsonl?preview=1"
@@ -1364,13 +1365,13 @@ def test_forumdl_card_and_full_view_render_saved_thread(snapshot, live_server, b
         assert page.locator(".thread-title").evaluate("e => getComputedStyle(e).overflowY") == "clip"
         page.evaluate("window.scrollTo(0, 200)")
         assert page.evaluate("scrollY") == 0
-        page.goto(f"http://{host}:{port}/_card/{result.id}")
-        embedded = page.locator("iframe")
+        page.goto(f"http://web.archivebox.localhost:{port}{snapshot.get_absolute_url()}#forumdl")
+        embedded = page.locator('[data-plugin-name="social"] .thumbnail-wrapper iframe')
         embedded.wait_for()
-        assert page.locator("html").evaluate("e => getComputedStyle(e).overflowY") == "clip"
-        revision = f"{int(result.modified_at.timestamp())}.{result.modified_at.microsecond:06d}-{get_static_cache_key()}"
-        expected_card = viewer_url.replace("?preview=1", f"?_abx_rev={revision}&preview=1&titlebar=0")
-        assert embedded.get_attribute("src") == expected_card
+        assert embedded.get_attribute("src").startswith(viewer_url + "&_abx_rev=")
+        assert embedded.get_attribute("src").endswith("&card=social&titlebar=0")
+        assert page.locator(".selected-card").get_attribute("data-plugin-name") == "social"
+        assert result.plugin == "forumdl"
         embedded.content_frame.locator(".thread-title").wait_for()
         assert "Navier-Stokes" in embedded.content_frame.locator(".thread-title").inner_text()
         assert embedded.content_frame.locator("body > header").is_hidden()
@@ -1414,18 +1415,24 @@ def test_pdf_card_shows_pdf_fallback_without_any_preview_image(snapshot, live_se
         page = browser.new_page(viewport={"width": 250, "height": 170})
         page.set_content("<h1>Archived page</h1>")
         output.write_bytes(page.pdf())
-        page.goto(f"http://{host}:{port}/_card/{result.id}")
-        page.wait_for_function("document.querySelector('#preview').complete && !document.querySelector('#preview').naturalWidth")
-        assert page.locator("#fallback").is_visible()
-        assert "PDF saved" in page.locator("#fallback").inner_text()
-        assert page.locator("#fallback .icon").is_visible()
-        assert page.locator(".label").count() == 0
+        result.output_files = {"output.pdf": {"size": output.stat().st_size, "mimetype": "application/pdf"}}
+        from concurrent.futures import ThreadPoolExecutor
+
+        with ThreadPoolExecutor(max_workers=1) as executor:
+            executor.submit(result.save).result()
+        page.goto(f"http://web.archivebox.localhost:{port}{snapshot.get_absolute_url()}?card=pdf")
+        card = page.locator('.thumb-card[data-plugin-name="pdf"] .thumbnail-wrapper')
+        assert card.is_visible()
+        assert "📄 output.pdf" in card.inner_text()
+        assert card.evaluate("el => getComputedStyle(el).color") == "rgb(34, 34, 34)"
+        assert page.locator('[data-plugin-name="downloads"]').count() == 1
+        assert page.locator("#main-frame").get_attribute("src").startswith(f"http://{host}:{port}/pdf/output.pdf?preview=1&card=pdf")
         browser.close()
 
 
 @pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize("snapshot_status", ["started", "paused"])
-def test_responsive_header_and_expanded_stack_scroll_with_page(
+def test_responsive_header_and_cards_scroll_with_page(
     snapshot,
     live_server,
     tmp_path,
@@ -1522,14 +1529,11 @@ def test_responsive_header_and_expanded_stack_scroll_with_page(
         ):
             page.set_viewport_size({"width": width, "height": height})
             assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
-            assert page.locator(".stack-heading").evaluate_all("""headings => headings.length > 0 && headings.every(heading => {
-                const name = heading.querySelector('strong').getBoundingClientRect();
-                const count = heading.querySelector('.stack-count').getBoundingClientRect();
-                return heading.clientHeight === name.height && name.top === count.top && name.right <= count.left;
+            assert page.locator(".thumb-card").evaluate_all("""cards => cards.length > 0 && cards.every(card => {
+                const first = cards[0].getBoundingClientRect();
+                const rect = card.getBoundingClientRect();
+                return rect.height > 0 && first.height === rect.height && first.top === rect.top;
             })"""), width
-            if width >= 1000:
-                article = page.locator(".output-stack-article_text")
-                assert article.locator(".stack-size").bounding_box()["y"] == article.locator("strong").first.bounding_box()["y"]
             logo = page.locator(".header-archivebox img").bounding_box()
             url = page.locator(
                 ".header-url" if width > 1100 else ".header-url-location" if width > 600 else ".header-url-text",
@@ -1602,33 +1606,28 @@ def test_responsive_header_and_expanded_stack_scroll_with_page(
             assert year_menu.locator(".snapshot-variants-list").evaluate("e => getComputedStyle(e).overflowY") == "visible"
             assert toggle.get_attribute("aria-expanded") == "true"
             year_menu.locator("summary").click()
-            page.locator(".output-stack-article_text").click()
             for file_list in page.locator(".other-files-preview > .loose-items").all():
                 assert file_list.evaluate("e => getComputedStyle(e).overflowY") == "clip"
                 assert file_list.evaluate("e => { e.scrollTop = 50; return e.scrollTop === 0 }")
-            stack = page.locator(".header-bottom")
-            assert stack.evaluate("e => getComputedStyle(e).overflowY") == "visible"
+            header = page.locator(".header-bottom")
+            assert header.evaluate("e => getComputedStyle(e).overflowY") == "visible"
             frame = page.locator("#main-frame-wrapper").bounding_box()
-            assert frame["y"] >= stack.bounding_box()["y"] + stack.bounding_box()["height"] - 1
+            assert frame["y"] >= header.bounding_box()["y"] + header.bounding_box()["height"] - 1
             assert frame["height"] > 0
             assert frame["height"] >= height * 0.4 - 1
-            assert stack.evaluate("e => e.scrollHeight === e.clientHeight && e.scrollTop === 0")
+            assert header.evaluate("e => e.scrollHeight === e.clientHeight && e.scrollTop === 0")
             page.locator("#main-frame-wrapper").scroll_into_view_if_needed()
             bounds = page.locator("#main-frame-wrapper").evaluate(
                 "e => ({bottom: e.getBoundingClientRect().bottom + scrollY, pageHeight: document.documentElement.scrollHeight})",
             )
             assert bounds["bottom"] <= bounds["pageHeight"] + 1, bounds
             assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
-            page.get_by_role("button", name="Collapse stack", exact=True).click()
 
-        # Keep the populated tray open while rotating a phone and resizing into
-        # a short window. Its lower cards remain selectable through page
-        # scrolling, without turning the header into a nested scroll area.
+        # Rotation must keep all inputs reachable without wrapping the row.
         page.set_viewport_size({"width": 390, "height": 844})
-        group = page.locator(".output-stack-article_text")
-        group.click()
-        stack = page.locator(".header-bottom")
-        bottom_card = page.locator("#stack-tray .thumb-card").last
+        group = page.locator(".header-toggle")
+        header = page.locator(".header-bottom")
+        bottom_card = page.locator('.thumb-card[data-plugin-name="article"]')
         header_position = """e => ({
             top: e.getBoundingClientRect().top,
             scrollY: window.scrollY,
@@ -1641,9 +1640,8 @@ def test_responsive_header_and_expanded_stack_scroll_with_page(
             baseline_header = page.locator(".header-top").evaluate(header_position)
             assert abs(baseline_header["top"] + baseline_header["scrollY"]) <= 1, baseline_header
             bottom_card.scroll_into_view_if_needed()
-            assert stack.evaluate("e => e.scrollTop === 0 && e.scrollHeight === e.clientHeight")
-            if height <= 844:
-                assert page.evaluate("scrollY") > 0
+            assert header.evaluate("e => e.scrollTop === 0 && e.scrollHeight === e.clientHeight")
+            assert bottom_card.evaluate("el => el.getBoundingClientRect().right <= innerWidth + 1")
             link = bottom_card.locator('a[target="preview"]').first
             link.click()
             assert "selected-card" in bottom_card.get_attribute("class")
@@ -1706,9 +1704,7 @@ def test_responsive_header_and_expanded_stack_scroll_with_page(
                 "e => ({bottom: e.getBoundingClientRect().bottom + scrollY, pageHeight: document.documentElement.scrollHeight})",
             )
             assert bounds["bottom"] <= bounds["pageHeight"] + 1, bounds
-        page.get_by_role("button", name="Collapse stack", exact=True).click()
-        assert group.get_attribute("aria-expanded") == "false"
-        # Collapsing a stack need not scroll the window back to the top.
+        assert group.get_attribute("aria-expanded") == "true"
         collapsed_header = page.locator(".header-top").evaluate(header_position)
         assert abs(collapsed_header["top"] + collapsed_header["scrollY"]) <= 1, collapsed_header
         page.set_viewport_size({"width": 640, "height": 240})
@@ -1721,8 +1717,8 @@ def test_responsive_header_and_expanded_stack_scroll_with_page(
         assert page.locator("#main-frame").bounding_box()["height"] > 0
         assert page.evaluate("scrollY") == 0
         page.get_by_role("button", name="Toggle saved outputs", exact=True).click()
-        page.locator(".output-stack-other").click()
-        files_card = page.locator("#stack-tray [data-other-files]")
+        page.locator("[data-other-files] .thumb-body a[target=preview]").click()
+        files_card = page.locator(".thumb-grid [data-other-files]")
         file_list = files_card.locator(".loose-items")
         file_list.get_by_text("archive-note-39.txt", exact=False).wait_for(state="attached")
         assert file_list.evaluate("e => e.scrollHeight > e.clientHeight && getComputedStyle(e).overflowY === 'clip'")
@@ -1895,7 +1891,7 @@ def test_refreshed_output_replaces_warm_replay_without_disabling_cache(snapshot,
             assert parse_qs(urlsplit(direct).query)["_abx_rev"] == revision
             # The thumbnail and main viewer render the same saved bytes. Their
             # cache version must agree even when the snapshot row changed later.
-            card = page.locator('.stack-cover iframe[title="singlefile card"]')
+            card = page.locator('.thumb-grid iframe[title="singlefile card"]')
             asset = card.content_frame.locator("iframe")
             assert asset.content_frame.locator("h1").inner_text() == "ArchiveBox consolelog preview fixture"
             card_src = asset.get_attribute("src")
@@ -1961,11 +1957,13 @@ def test_refreshed_card_replaces_warm_nested_output(snapshot, live_server, brows
         try:
             page = browser.new_page()
             page.goto(target, wait_until="domcontentloaded")
-            card = page.locator(f'iframe[title="{plugin} card"]').first
-            nested = card.content_frame.locator("iframe")
-            leaf = nested.content_frame
             if plugin in {"readability", "mercury", "defuddle"}:
-                leaf = leaf.frame_locator("#reader")
+                card = page.locator('[data-plugin-name="article"] .thumbnail-wrapper iframe')
+                nested = card.content_frame.locator("#reader")
+            else:
+                card = page.locator(f'iframe[title="{plugin} card"]').first
+                nested = card.content_frame.locator("iframe")
+            leaf = nested.content_frame
             assert leaf.locator("h1").inner_text() == "ArchiveBox consolelog preview fixture"
             original_card = card.get_attribute("src")
             original_output = nested.get_attribute("src")
@@ -2053,7 +2051,7 @@ def test_refreshed_metadata_card_replaces_warm_saved_output(snapshot, live_serve
         try:
             page = browser.new_page()
             page.goto(target, wait_until="domcontentloaded")
-            card = page.locator(f'.stack-cover iframe[title="{plugin} card"]')
+            card = page.locator(f'.thumb-grid iframe[title="{plugin} card"]')
             leaf = card.content_frame.frame_locator("iframe")
             expect(leaf.locator("body")).to_contain_text("OriginalCapture")
             original_card = card.get_attribute("src")
@@ -2064,7 +2062,7 @@ def test_refreshed_metadata_card_replaces_warm_saved_output(snapshot, live_serve
             page.goto(target + "?view=refreshed", wait_until="domcontentloaded")
             assert card.get_attribute("src") != original_card
             expect(leaf.locator("body")).to_contain_text("RefreshedCapture")
-            card.locator("xpath=ancestor::button").click()
+            page.locator(f'.thumb-card[data-plugin-name="{plugin}"] .thumb-body a[target=preview]').click()
             full = page.frame_locator("#main-frame")
             expect(full.locator("body")).to_contain_text("RefreshedCapture")
             with localhost_session() as http:
@@ -2091,14 +2089,15 @@ def test_refreshed_metadata_card_replaces_warm_saved_output(snapshot, live_serve
         (("archivewebpage", "chrome_extension_screenshot"), "chrome_extension_screenshot"),
         (("archivewebpage", "chrome_extension_viewport"), "chrome_extension_viewport"),
         (("pdf",), "pdf"),
-        (("archivewebpage",), "archivewebpage"),
+        (("archivewebpage",), "wacz"),
     ],
 )
 def test_initial_preview_prefers_portable_outputs(snapshot, plugins, expected):
     # Initial content must remain useful when the browser cannot start a replay
     # worker. This selection is independent of the existing output-card ordering.
     for plugin in plugins:
-        save_output(snapshot, plugin)
+        filename = {"archivewebpage": "capture.wacz", "pdf": "output.pdf"}.get(plugin, "index.html")
+        save_output(snapshot, plugin, filename)
     context = snapshot.get_html_details_context()
     assert context["best_result"]["name"] == expected
     assert {output["name"] for output in context["archiveresults"]} == set(plugins)
@@ -2133,7 +2132,7 @@ def test_metadata_priority_matches_rendered_snapshot_and_file_piles(snapshot, ad
     ]
     for plugin in reversed(preferred):
         extra = ("second.html", "third.html") if plugin in {"opentimestamps", "ssl", "parse_rss_urls"} else ()
-        save_output(snapshot, plugin, extra_files=extra)
+        save_output(snapshot, plugin, "urls.jsonl" if plugin.startswith("parse_") else "content.html", extra_files=extra)
     save_output(snapshot, "singlefile")
     save_output(snapshot, "screenshot")
     snapshot.permissions = "public"
@@ -2146,7 +2145,9 @@ def test_metadata_priority_matches_rendered_snapshot_and_file_piles(snapshot, ad
     assert response.status_code == 200
     detail = fromstring(response.content)
     # Graph is a derived detail card, not a saved output in either file pile.
-    detail_order = [plugin for plugin in preferred if plugin != "favicon"] + ["networkgraph"]
+    detail_order = [plugin for plugin in preferred if plugin not in {"favicon", "ssl"} and not plugin.startswith("parse_")]
+    detail_order.insert(detail_order.index("hashes"), "urls")
+    detail_order.append("networkgraph")
     assert detail.xpath('//*[@data-output-group="metadata"]/@data-plugin-name') == detail_order
     assert detail.xpath('//*[@data-output-group="html"]/@data-plugin-name') == ["singlefile"]
     assert detail.xpath('//*[@data-output-group="images"]/@data-plugin-name') == ["screenshot"]

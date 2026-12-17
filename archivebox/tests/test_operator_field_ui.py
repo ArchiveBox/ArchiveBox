@@ -366,7 +366,7 @@ def test_progress_stays_visible_until_late_file_hit(archivebox_daemon_server, br
     from uuid import UUID
 
     from playwright.sync_api import expect, sync_playwright
-    from archivebox.tests.test_snapshot_output_stacks import IMAGE_FIXTURE
+    from archivebox.tests.test_snapshot_output_cards import IMAGE_FIXTURE
     from archivebox.core.models import ArchiveResult, Snapshot
     from archivebox.tests.test_orm_helpers import use_archivebox_db
     from archivebox.crawls.models import Crawl

@@ -34,14 +34,14 @@ def search_backend_command_env(config: ArchiveBoxBaseConfig | dict[str, Any] | N
 
 def iter_backend_content_ids(command, query, *, environ, timeout, stop_event=None, paginate_words=False, progress=None):
     """Read raw full-text hits through the provider's streaming interface."""
-    from archivebox.plugins.discovery import get_plugin_app
+    from archivebox.plugins.discovery import plugin_module
 
-    app = get_plugin_app(command.plugin_name)
-    search = getattr(app, "search_content_ids", None)
+    postings = plugin_module(command.plugin_name, "postings")
+    search = getattr(postings, "search_content_ids", None)
     if search is not None:
         return search(query, environ=environ, timeout=timeout, stop_event=stop_event)
 
-    if paginate_words and stop_event is not None and (pages := getattr(app, "search_word_pages", None)) and len(query.split()) == 1:
+    if paginate_words and stop_event is not None and (pages := getattr(postings, "search_word_pages", None)) and len(query.split()) == 1:
         # Avoid starting a Python process before the first hit and stop
         # fetching pages if the streaming request disconnects.
         import time
@@ -52,7 +52,7 @@ def iter_backend_content_ids(command, query, *, environ, timeout, stop_event=Non
             first_trace = progress.first_result_trace if progress else None
             options = {"environ": environ, "timeout": timeout}
             native_pages = pages
-            if first_trace is not None and (observed := getattr(app, "search_word_pages_with_availability", None)):
+            if first_trace is not None and (observed := getattr(postings, "search_word_pages_with_availability", None)):
                 native_pages = observed
                 options["observe"] = lambda connected: progress.mark_first_result(
                     "native_handshake" if connected else "native_unavailable",

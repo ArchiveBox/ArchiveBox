@@ -56,7 +56,7 @@ def test_model_directory_preview_orbit_download_and_saved_sidecars(snapshot, liv
     loose_export = extracted / snapshot.static_archive_path / "legacy/unindexed"
     assert (loose_export / "index.html").is_file()
     assert len(list(extracted.rglob("three.bundle.js"))) == 1
-    assert (extracted / snapshot.static_archive_path / "_archivebox/viewers/archivewebpage/replay/sw.js").is_file()
+    assert (extracted / snapshot.static_archive_path / "_archivebox/viewers/wacz/replay/sw.js").is_file()
     exported = extracted / snapshot.static_archive_path / "staticfile/models"
     assert (exported / f"Box.{extension}").read_bytes() == original
     with sync_playwright() as playwright:
@@ -79,6 +79,7 @@ def test_model_directory_preview_orbit_download_and_saved_sidecars(snapshot, liv
         expect(opened.value.locator("#model")).to_have_attribute("data-rendered-triangles", "12")
         assert opened.value.url == base + f"Box.{extension}?preview=1&raw=1"
         opened.value.close()
+        assert any("/plugins/model/model-viewer/viewer.js" in url for url in requests)
         before = canvas.screenshot()
         page.mouse.move(500, 400)
         page.mouse.down()

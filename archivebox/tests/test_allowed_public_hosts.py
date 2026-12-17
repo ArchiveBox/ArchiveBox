@@ -3,7 +3,7 @@
 import pytest
 
 from archivebox.machine.models import Machine
-from archivebox.tests.test_snapshot_output_stacks import save_output
+from archivebox.tests.test_snapshot_output_cards import save_output
 
 pytestmark = pytest.mark.django_db
 

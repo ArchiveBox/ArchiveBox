@@ -533,7 +533,7 @@
                                         {% endif %}
                                     {% endfor %}
                                 {% endfor %}
-                                {% plugin_ui "admin_archive_results_cards" %}
+                                {% plugin_ui "admin/archive_results" %}
                             </div>
                         </div>
 
@@ -567,7 +567,7 @@
                             <h2 id="abx-admin-environment-title">{% translate "Environment" %}</h2>
                         </div>
                         <div class="abx-admin-card-grid">
-                            {% plugin_ui "admin_environment_cards" %}
+                            {% plugin_ui "admin/environment" %}
                             {% for app in app_list %}
                                 {% if app.name == "Environment" %}
                                     {% for model in app.models %}

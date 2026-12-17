@@ -410,7 +410,7 @@ class TestAdminSnapshotSearch:
     ):
         import sys
 
-        from abx_plugins.plugins.search_backend_sqlite.app import search_content_ids
+        from abx_plugins.plugins.search_backend_sqlite.postings import search_content_ids
 
         from archivebox.core.models import Snapshot
         from archivebox.crawls.models import Crawl

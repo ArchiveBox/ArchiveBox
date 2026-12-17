@@ -616,19 +616,19 @@
 
             {% for entry in entries %}
               {% with f=entry.name %}
-              <tr class="directory-entry{% if entry.is_dir %} folder{% endif %}" data-name="{{ f }}" data-size="{{ entry.size_bytes }}" data-type="{{ entry.mimetype }}"{% if entry.inline_preview %} data-preview{% endif %}><td class="name">
-                <a class="directory-link entry" href="{% if entry.preview_url %}{{ entry.preview_url }}{% else %}{{ f|urlencode }}{% if f|slice:'-1:' == '/' %}{{ directory_query }}{% elif entry.preview %}?preview=1&amp;raw=1{% endif %}{% endif %}"{% if not static_export %}{% if entry.is_dir or entry.preview %} rel="nofollow"{% endif %}{% endif %}>
-                  {% if entry.preview_kind == "image" %}
-                    <img class="entry-preview" src="{{ f|urlencode }}?raw=1" alt="" loading="lazy" decoding="async">
+              <tr class="directory-entry{% if entry.is_dir %} folder{% endif %}" data-name="{{ f }}" data-size="{% if entry.size_bytes != None %}{{ entry.size_bytes }}{% else %}{{ entry.size }}{% endif %}" data-type="{{ entry.mimetype }}"{% if entry.inline_preview or entry.raw_url %} data-preview{% endif %}><td class="name">
+                <a class="directory-link entry" href="{% if entry.preview_url %}{{ entry.preview_url }}{% if entry.raw_url and not static_export %}&amp;raw=1{% endif %}{% else %}{{ f|urlencode }}{% if f|slice:'-1:' == '/' %}{{ directory_query }}{% elif entry.preview %}?preview=1&amp;raw=1{% endif %}{% endif %}"{% if not static_export %}{% if entry.is_dir or entry.preview %} rel="nofollow"{% endif %}{% endif %}>
+                  {% if entry.preview_kind == "image" or entry.raw_url %}
+                    <img class="entry-preview" src="{% if entry.raw_url %}{{ entry.raw_url }}{% else %}{{ f|urlencode }}?raw=1{% endif %}" alt="" loading="lazy" decoding="async">
                   {% elif entry.preview_kind == "text" and not static_export %}
-                    <pre class="entry-preview" data-url="{{ f|urlencode }}?raw=1" aria-hidden="true">…</pre>
+                    <pre class="entry-preview" data-url="{% if entry.raw_url %}{{ entry.raw_url }}{% else %}{{ f|urlencode }}?raw=1{% endif %}" aria-hidden="true">…</pre>
                   {% else %}
                     <span class="entry-icon" aria-hidden="true">{% if entry.is_dir %}📁{% else %}📄{% endif %}</span>
                   {% endif %}
                   <span class="entry-name" title="{{ f }}">{{ f }}</span>
                 </a>
                 </td><td class="size entry-size">{{ entry.size }}</td><td class="entry-type type" title="{{ entry.mimetype }}">{{ entry.mimetype }}</td><td class="download-column">
-                {% if entry.is_dir %}{% if not static_export %}{% if authenticated %}<a href="{{ f|urlencode }}?files=1&amp;download=zip"{% else %}<button type="button" data-zip-path="{{ f|urlencode }}"{% endif %} class="entry-download archivebox-zip-button" onclick="return window.archiveboxHandleZipClick(this, event);" aria-label="{% blocktranslate %}Download {{ f }}{% endblocktranslate %}" title="{% blocktranslate %}Download {{ f }}{% endblocktranslate %}">{% include "static/download_icon.html" %}{% if authenticated %}</a>{% else %}</button>{% endif %}{% endif %}{% else %}<a class="entry-download" aria-label="{% blocktranslate %}Download {{ f }}{% endblocktranslate %}" title="{% blocktranslate %}Download {{ f }}{% endblocktranslate %}" href="{{ f|urlencode }}?raw=1" download>{% include "static/download_icon.html" %}</a>{% endif %}
+                {% if entry.is_dir %}{% if not static_export %}{% if authenticated %}<a href="{{ f|urlencode }}?files=1&amp;download=zip"{% else %}<button type="button" data-zip-path="{{ f|urlencode }}"{% endif %} class="entry-download archivebox-zip-button" onclick="return window.archiveboxHandleZipClick(this, event);" aria-label="{% blocktranslate %}Download {{ f }}{% endblocktranslate %}" title="{% blocktranslate %}Download {{ f }}{% endblocktranslate %}">{% include "static/download_icon.html" %}{% if authenticated %}</a>{% else %}</button>{% endif %}{% endif %}{% else %}<a class="entry-download" aria-label="{% blocktranslate %}Download {{ f }}{% endblocktranslate %}" title="{% blocktranslate %}Download {{ f }}{% endblocktranslate %}" href="{% if entry.raw_url %}{{ entry.raw_url }}{% else %}{{ f|urlencode }}?raw=1{% endif %}" download>{% include "static/download_icon.html" %}</a>{% endif %}
               </td></tr>
               {% endwith %}
             {% endfor %}
@@ -662,7 +662,8 @@
             if (cls) n.className = cls;
             return n;
           };
-        {% if output_path %}{% include "static/zip_reader.js.html" %}{% endif %}
+        {% if output_path %}{% include "zip/zip_reader.js.html" %}{% endif %}
+        {% if layout %}if (!viewParams.has("layout")) viewParams.set("layout", "{{ layout|escapejs }}");{% endif %}
         const archivePath = document.body.dataset.output;
         const zipView = archivePath && new URL(location.href).searchParams.get("zip_view");
         const compact = ["repository-card", "repository-card-tree"].includes(zipView);

@@ -4,7 +4,7 @@ import re
 import time
 from collections.abc import Callable, Mapping
 
-from archivebox.plugins.discovery import get_plugin_apps, get_plugin_name
+from archivebox.plugins.discovery import plugin_modules, get_plugin_name
 
 
 def get_plugin_services(config, *, context=None, plugin_names=None):
@@ -13,11 +13,10 @@ def get_plugin_services(config, *, context=None, plugin_names=None):
     from archivebox.plugins.host import host
 
     services = {}
-    for plugin, app in get_plugin_apps().items():
+    for plugin, module in plugin_modules("services"):
         if plugin_names is not None and plugin not in plugin_names:
             continue
-        declarations = getattr(app, "get_services", None)
-        for service in declarations(host, config) if declarations else ():
+        for service in module.get_services(host, config):
             if not isinstance(service, Mapping):
                 raise ValueError(f"Invalid service declaration in {plugin}")
             if set(service) - {"name", "label", "prepare", "ready", "bind", "contexts", "process_name", "identity"}:
