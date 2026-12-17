@@ -168,7 +168,12 @@ def test_full_viewers_render_saved_sibling_files(snapshot, live_server, browser_
                 expect(page.locator(".link-copy")).to_contain_text("Saved social title")
                 page.wait_for_function("document.querySelector('.site-icon')?.naturalWidth > 0")
             elif plugin == "git":
-                expect(page.locator("#entries")).to_contain_text("README.md")
+                listing = page.frame_locator("#repository-archive iframe")
+                expect(listing.locator("#entries")).to_contain_text("README.md")
+                listing.get_by_role("button", name="Icon grid").click()
+                expect(listing.locator("#gallery .tile")).to_have_count(1)
+                listing.get_by_role("button", name="Split view").click()
+                expect(listing.locator("#filename")).to_have_text("README.md")
                 expect(page.locator("#description")).to_have_text("Saved repository description")
                 expect(page.locator("#readme iframe").content_frame.locator("body")).to_contain_text("Saved repository")
             else:

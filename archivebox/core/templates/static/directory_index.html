@@ -666,10 +666,13 @@
         const archivePath = document.body.dataset.output;
         const zipView = archivePath && new URL(location.href).searchParams.get("zip_view");
         const compact = ["repository-card", "repository-card-tree"].includes(zipView);
-        const repository = compact || ["repository", "repository-tree"].includes(zipView);
-        if (repository) document.body.dataset.zipView = compact ? "repository-card" : zipView;
-        if (parent !== window && repository && !compact && window.name === "repository")
+        const repository = compact || ["repository", "repository-tree"].includes(zipView)
+          || (!archivePath && parent !== window && window.name === "repository");
+        if (repository) document.body.dataset.zipView = compact ? "repository-card" : zipView || "repository-tree";
+        if (parent !== window && repository && !compact && window.name === "repository") {
           document.documentElement.classList.add("embedded");
+          if (!archivePath) document.querySelector("header").remove();
+        }
         const rootReadme = /^(readme(?:\.(?:md|markdown|rst|txt))?)$/i;
         const MAX_PREVIEW = compact ? 64 * 1024 : 16 * 1024 * 1024;
         const bytes = (value) => {
@@ -1039,7 +1042,7 @@
             const path = viewParams.get("file") || "";
             browse(path.slice(0, path.lastIndexOf("/") + 1));
             if (restoreFile()) return;
-            if (!repository && ["grid", "split"].includes(viewParams.get("layout"))) {
+            if (!compact && ["grid", "split"].includes(viewParams.get("layout"))) {
               switchLayout(viewParams.get("layout"));
               return;
             }

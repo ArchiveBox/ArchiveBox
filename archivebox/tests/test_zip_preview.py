@@ -78,6 +78,8 @@ def test_zip64_browser_seeks_saved_output_from_any_plugin(snapshot, live_server,
 
 @pytest.mark.django_db(transaction=True)
 def test_folder_and_zip_share_source_previews(snapshot, live_server, browser_runtime):
+    from pathlib import Path
+
     from archivebox.core.routes_util import get_snapshot_host
     from archivebox.machine.models import Machine
 
@@ -100,7 +102,10 @@ def test_folder_and_zip_share_source_previews(snapshot, live_server, browser_run
         "app.js": 'const x = "https://archivebox.io/"; // URL',
         "stable-commits": 'KERNEL_HOST_BRANCH="master"\n',
     }
+    picture = Path(__file__).parents[2] / "publicsite/assets/social-card.png"
+    (root / picture.name).write_bytes(picture.read_bytes())
     with zipfile.ZipFile(root / "source.zip", "w", zipfile.ZIP_DEFLATED) as archive:
+        archive.write(picture, picture.name)
         for name, text in files.items():
             (root / name).write_text(text)
             archive.write(root / name, name)
@@ -115,6 +120,16 @@ def test_folder_and_zip_share_source_previews(snapshot, live_server, browser_run
         for path in ("?files=1", "source.zip?preview=1"):
             page.goto(base + path)
             expect(page.locator("#entries")).to_contain_text("config.json")
+            page.get_by_role("button", name="Icon grid").click()
+            tile = page.locator("#gallery .tile").filter(has_text=picture.name)
+            tile.locator("img").scroll_into_view_if_needed()
+            page.wait_for_function("document.querySelector('#gallery img')?.naturalWidth > 0")
+            with page.expect_download() as saved:
+                tile.locator(".entry-download").click()
+            assert saved.value.path().read_bytes() == picture.read_bytes()
+            tile.locator("img").locator("..").click()
+            expect(page.locator("#filename")).to_have_text(picture.name)
+            page.get_by_role("button", name="List view").click()
             page.get_by_role("button", name="Size", exact=True).click()
             page.get_by_role("searchbox", name="Filter files").fill("KVM")
             expect(page.locator("#entries .entry-name:visible")).to_have_text(["kvm.conf"])
@@ -293,6 +308,16 @@ def test_git_repository_fits_listing_and_readme(snapshot, live_server, browser_r
         reader = page.locator("#readme iframe").content_frame
         expect(reader.locator("body")).to_contain_text("ArchiveBox")
         expect(page.locator("#repository-archive")).to_have_css("border-top-width", "1px")
+        listing.get_by_role("button", name="Icon grid").click()
+        tiles = listing.locator("#gallery .tile")
+        expect(tiles).to_have_count(6)
+        code = tiles.filter(has_text="common.sh")
+        expect(code.locator(".text-preview")).to_contain_text(script.read_text()[:60])
+        code.get_by_role("button", name="common.sh", exact=True).click()
+        expect(listing.get_by_role("button", name="Split view")).to_have_attribute("aria-pressed", "true")
+        expect(listing.locator("#content pre")).to_have_text(script.read_text())
+        listing.get_by_role("button", name="List view").click()
+        expect(listing.locator("#preview")).to_be_hidden()
         download = listing.get_by_role("link", name="Download ZIP")
         expect(download).to_have_text("ZIP")
         expect(download.locator("svg")).to_be_visible()
