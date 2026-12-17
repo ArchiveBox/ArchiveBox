@@ -13,7 +13,7 @@ from .conftest import cli_env, create_admin_and_token, get_free_port, run_archiv
 
 def test_documentation_matches_installed_gallery_metadata():
     catalog = get_plugin_catalog()
-    assert {"puppeteer", "screenshot", "mobilesize", "ssl", "vidgrid"} <= set(catalog)
+    assert {"puppeteer", "screenshot", "mobilesize", "ssl", "vidgrid", "documents", "zip"} <= set(catalog)
     for name, plugin in catalog.items():
         links = get_plugin_documentation(name)
         assert links["docs_url"] == f"https://plugins.archivebox.io/#{name}"
@@ -21,14 +21,14 @@ def test_documentation_matches_installed_gallery_metadata():
         if config.is_file():
             schema = json.loads(config.read_text())
         else:
-            assert (plugin.path / "templates" / "snapshot_list" / name / "index.html").is_file()
+            assert (plugin.path / "templates" / "snapshot_list" / name / "index.html").is_file() or any(
+                (plugin.path / "templates/cards").glob("*/card.html"),
+            )
             assert plugin.manifest == {}
             schema = {}
         recipe = json.loads((plugin.path / schema["screenshot"]).read_text()) if schema.get("screenshot") else {}
-        templates = plugin.path / "templates"
-        expected = bool(
-            recipe or (templates / "full.html").is_file() or ((templates / "card.html").is_file() and not schema.get("card_hidden")),
-        )
+        cards = list((plugin.path / "templates/cards").glob("*/card.html"))
+        expected = bool(recipe or any(card.with_name("full.html").is_file() for card in cards) or (cards and not schema.get("card_hidden")))
         assert bool(links["screenshot_url"]) is expected, name
         if expected:
             slug = re.sub(r"[^a-z0-9]+", "-", recipe.get("view", f"Snapshot View ({name})").lower()).strip("-")
@@ -38,6 +38,8 @@ def test_documentation_matches_installed_gallery_metadata():
     assert get_plugin_documentation("screenshot")["screenshot_url"].endswith("/snapshot-view-screenshot-desktop.png")
     assert get_plugin_documentation("ssl")["screenshot_url"] == ""
     assert get_plugin_documentation("vidgrid")["screenshot_url"] == ""
+    assert get_plugin_documentation("documents")["screenshot_url"].endswith("/snapshot-view-documents-desktop.png")
+    assert get_plugin_documentation("zip")["screenshot_url"].endswith("/snapshot-view-zip-desktop.png")
 
 
 def test_settings_advanced_search_and_native_validation(initialized_archive, browser_runtime):
