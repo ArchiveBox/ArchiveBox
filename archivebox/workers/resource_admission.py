@@ -558,7 +558,11 @@ class ResourceAdmission:
         )
 
     def resource_pressure(
-        self, *, required_memory: int | None = None, minimum_free: int = 0, active_snapshots: int | None = None
+        self,
+        *,
+        required_memory: int | None = None,
+        minimum_free: int = 0,
+        active_snapshots: int | None = None,
     ) -> str | None:
         # Check capacity on every admission, independently of cached PSI. An
         # idle runner still needs room for its last measured capture; allowing
