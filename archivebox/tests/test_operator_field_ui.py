@@ -449,6 +449,12 @@ def test_progress_stays_visible_until_late_file_hit(archivebox_daemon_server, br
             }""",
             row_selector,
         )
+        # Visibility can precede the lazy iframe's first navigation. Count
+        # from submission so an early reload is caught too, regardless of when
+        # Playwright sees the first streamed row.
+        requests = []
+        if view == "public":
+            page.on("request", lambda request: requests.append(request.url))
         with page.expect_response(lambda response: "/search-stream/" in response.url) as stream:
             editor.press("Enter")
         assert stream.value.ok, f"Search stream returned HTTP {stream.value.status}"
@@ -477,9 +483,9 @@ def test_progress_stays_visible_until_late_file_hit(archivebox_daemon_server, br
             browsing_context = original.evaluate_handle("el => el.contentWindow")
         else:
             image_state = original.evaluate("image => [image.currentSrc, image.naturalWidth, image.naturalHeight]")
+            # The admin image is already complete and can come from cache.
+            page.on("request", lambda request: requests.append(request.url))
         target = preview.get_attribute("src")
-        repeat_requests = []
-        page.on("request", lambda request: repeat_requests.append(request.url) if request.url.endswith(target) else None)
         progress_text = page.wait_for_function("window.lateFileProgress", timeout=5000).json_value()
         assert "SQLite · 13/14 checked" in progress_text
         assert re.search(r"\d+s · idle \d+/30s", progress_text)
@@ -494,7 +500,8 @@ def test_progress_stays_visible_until_late_file_hit(archivebox_daemon_server, br
             assert original.evaluate("image => image.complete")
         assert first_row.evaluate("row => row.isConnected && row === row.parentElement.firstElementChild")
         assert removals.evaluate("removed => removed.length") == 0
-        assert not repeat_requests
+        preview_requests = [url for url in requests if url.endswith(target)]
+        assert len(preview_requests) == (1 if view == "public" else 0), preview_requests
         parts = [
             (kind, json.loads(payload))
             for line in stream.value.text().splitlines()
