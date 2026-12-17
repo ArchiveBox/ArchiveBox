@@ -1004,9 +1004,6 @@ def _plugin_full_preview_response(
     result: ArchiveResult | None,
 ) -> HttpResponse | None:
     """Render an explicit plugin full template as a trusted preview wrapper."""
-    if request.GET.get("preview") in (None, "", "thumbnail") or request.GET.get("raw") or request.GET.get("files"):
-        return None
-
     path_parts = Path(rel_path).parts
     plugin = get_plugin_name(result.plugin) if result else (path_parts[0] if len(path_parts) > 1 else "")
     if not plugin:
@@ -1415,10 +1412,15 @@ def _build_snapshot_replay_response(request: HttpRequest, snapshot: Snapshot, pa
     if rel_path is None:
         raise Http404
 
+    # Raw source previews and thumbnails are rendered by the file server.
+    # Only plugin templates can need metadata for other files in the capture.
+    plugin_preview_requested = (
+        request.GET.get("preview") not in (None, "", "thumbnail") and not request.GET.get("raw") and not request.GET.get("files")
+    )
     rel_path, archive_result, fallback_relpaths = _resolve_archiveresult_relpath(
         snapshot,
         rel_path,
-        include_all_files=bool(request.GET.get("preview")),
+        include_all_files=plugin_preview_requested,
     )
     # The completed hashes result is the seal marker. Its DB revision avoids
     # stat/read of hashes.json on every replay asset and WACZ range request.
@@ -1431,7 +1433,7 @@ def _build_snapshot_replay_response(request: HttpRequest, snapshot: Snapshot, pa
     )
     request.archivebox_output_revision = f"{hashes_result['id'].hex}-{hashes_result['modified_at'].isoformat()}" if has_hashes else ""
 
-    plugin_preview = _plugin_full_preview_response(request, snapshot, rel_path, archive_result)
+    plugin_preview = _plugin_full_preview_response(request, snapshot, rel_path, archive_result) if plugin_preview_requested else None
     # All replay pages identify their source; only the primary representation is a Memento.
     if plugin_preview is not None:
         return add_memento_headers(

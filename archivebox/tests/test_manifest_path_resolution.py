@@ -123,16 +123,21 @@ def test_replay_reuses_fallback_across_assets_until_manifest_changes(snapshot, c
     snapshot.save(update_fields=["config", "downloaded_at", "output_size"])
     result = ArchiveResult.objects.create(snapshot=snapshot, plugin="wget", status="succeeded", output_str="wget", output_files=files)
 
-    def read(filename):
-        response = client.get(f"/wget/{filename}", {"raw": "1"}, HTTP_HOST=get_snapshot_host(str(snapshot.id)))
+    def read(filename, **query):
+        response = client.get(f"/wget/{filename}", {"raw": "1", **query}, HTTP_HOST=get_snapshot_host(str(snapshot.id)))
         assert response.status_code == 200
         body = b"".join(response.streaming_content) if response.streaming else response.content
-        assert body == filename.encode()
+        if query.get("preview"):
+            assert b"<!doctype html>" in body.lower()
+            assert filename.encode() in body
+        else:
+            assert body == filename.encode()
         return "Memento-Datetime" in response
 
     with cProfile.Profile() as profile:
         assert read("index.html")
         assert not read("article.html")
+        assert not read("article.html", preview="1")
     calls = sum(values[0] for (_, _, name), values in pstats.Stats(profile).stats.items() if name == "_fallback_output_file_path")
     assert calls == 1
 
