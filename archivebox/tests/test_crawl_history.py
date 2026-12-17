@@ -1,3 +1,5 @@
+# ci-workers: 1
+# Both history variants run a Chrome crawl. Give each the host admission budget for its own browser.
 # ci-runner: hosted
 # Both eight-page crawls must distinguish a stalled response from a healthy
 # local page within five seconds, even during concurrent browser jobs.
