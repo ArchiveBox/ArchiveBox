@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# ci-workers: 1
+# Each takeover already starts competing processes and a browser under the same host admission budget.
 """Takeover utility tests and live command handoff flows."""
 
 import os

@@ -1,3 +1,5 @@
+# ci-workers: 1
+# Each address boots a full server. Keep the startup deadline independent of other Supervisor stacks.
 """Mapped IPv6 bind literals retain ordinary IPv4 listener semantics."""
 
 import socket
