@@ -37,6 +37,34 @@ def test_squashed_migration_preserves_historical_model_state(app, last_migration
     assert MigrationAutodetector(before, after)._detect_changes().get(app, []) == []
 
 
+def test_redirected_progress_during_one_sql_statement(initialized_archive):
+    # Keep SQLite inside execute() for multiple reporting intervals, without
+    # inserting millions of records or relying on a row loop to emit updates.
+    result = run_archivebox_migration_cmd(
+        initialized_archive,
+        [
+            "manage",
+            "shell",
+            "-c",
+            """
+from django.db import connection
+from archivebox.misc.progress import current_progress, migration_progress
+with migration_progress("Checking", database=True, report_interval=0.02):
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT SUM(a.id) FROM django_migrations a, django_migrations b, django_migrations c, django_migrations d WHERE d.id <= 5")
+        assert cursor.fetchone()[0] > 0
+assert current_progress.get() is None
+""",
+        ],
+    )
+    assert result.returncode == 0, result.stderr
+    lines = [line for line in result.stderr.splitlines() if "Reading django_migrations" in line and "VM steps" in line]
+    assert len(lines) >= 2, result.stderr
+    assert int(lines[-1].split()[-3].replace(",", "")) > int(lines[0].split()[-3].replace(",", ""))
+    assert "VM steps" not in result.stdout
+    assert "\x1b" not in result.stderr
+
+
 def test_init_creates_database(tmp_path):
     """Fresh init should create database and directories."""
     result = run_archivebox_migration_cmd(tmp_path, ["init"])

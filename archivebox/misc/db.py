@@ -765,16 +765,14 @@ def apply_migrations(
                     if action == "apply_start" and migration is not None:
                         progress.read = None
                         progress.migration = True
-                        progress.label = f"{migration.app_label}.{migration.name.split('_')[0]}"
-                        progress.done = 0
-                        progress.started = time.monotonic()
+                        progress.reset(f"{migration.app_label}.{migration.name.split('_')[0]}")
                     elif action == "apply_success" and progress.read and progress.live:
                         with suppress(Exception):
                             progress.live.refresh()
                     super().migration_progress_callback(action, migration, fake)
 
             call_command(
-                Migrate() if progress.live else "migrate",
+                Migrate(),
                 interactive=False,
                 database="default",
                 stdout=output,

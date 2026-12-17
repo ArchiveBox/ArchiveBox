@@ -120,39 +120,46 @@ def reindex_snapshots(
         candidates = snapshots.annotate(has_completed_index=Exists(completed_result)).filter(has_completed_index=False)
         candidates = candidates.order_by("created_at", "id") if reverse else candidates.order_by("-created_at", "-id")
         remaining = candidates.select_related(None).only("id", "timestamp", "created_at").paged_iterator(chunk_size=batch_size)
-        while True:
-            if wait_for_turn:
-                wait_for_turn()
-            backend = plugin_name.removeprefix("search_backend_")
-            batch = list(track(islice(remaining, batch_size), f"Queueing {backend}"))
-            if not batch:
-                break
-            snapshot_ids = {snapshot.id for snapshot in batch}
-            stats["processed"] += len(batch)
-            stats["requested"] += len(batch)
-            if collect_ids:
-                stats["snapshot_ids"].extend(str(snapshot.id) for snapshot in batch)
-            completed = set()
-            failed = set()
-            pending = snapshot_ids
-            while pending:
-                interrupted = False
+        backend = plugin_name.removeprefix("search_backend_")
+        # Keep the same reporting clock when individual batches finish in
+        # less than one reporting interval but the full reindex takes hours.
+        with migration_progress(f"Queueing {backend}", unit="snapshots") as progress:
+            while True:
+                progress.reset(f"Queueing {backend}")
+                if wait_for_turn:
+                    wait_for_turn()
+                batch = []
+                for snapshot in islice(remaining, batch_size):
+                    batch.append(snapshot)
+                    progress.done = len(batch)
+                if not batch:
+                    break
+                snapshot_ids = {snapshot.id for snapshot in batch}
+                stats["processed"] += len(batch)
+                stats["requested"] += len(batch)
+                if collect_ids:
+                    stats["snapshot_ids"].extend(str(snapshot.id) for snapshot in batch)
+                completed = set()
+                failed = set()
+                pending = snapshot_ids
+                while pending:
+                    interrupted = False
 
-                def keep_running() -> bool:
-                    nonlocal interrupted
-                    interrupted = (
-                        interrupted
-                        or not command_owns_foreground_runner(command, data_dir=CONSTANTS.DATA_DIR)
-                        or runtime_stack_starting(data_dir=CONSTANTS.DATA_DIR)
-                    )
-                    return not interrupted
+                    def keep_running() -> bool:
+                        nonlocal interrupted
+                        interrupted = (
+                            interrupted
+                            or not command_owns_foreground_runner(command, data_dir=CONSTANTS.DATA_DIR)
+                            or runtime_stack_starting(data_dir=CONSTANTS.DATA_DIR)
+                        )
+                        return not interrupted
 
-                if service_backed and wait_for_turn is not None:
-                    wait_for_turn(services=True)
-                batch_started_at = timezone.now() if result_owner_id is not None else None
-                # The candidate query changes as results are saved. Use the
-                # bounded request we actually have, without rerunning it for COUNT.
-                with migration_progress(f"Indexing {backend} batch", len(pending), "snapshots") as progress:
+                    if service_backed and wait_for_turn is not None:
+                        wait_for_turn(services=True)
+                    batch_started_at = timezone.now() if result_owner_id is not None else None
+                    # The candidate query changes as results are saved. Use the
+                    # bounded request we actually have, without rerunning it for COUNT.
+                    progress.reset(f"Indexing {backend} batch", len(pending))
                     exit_code = run_plugins(
                         args=(),
                         records=[{"type": "Snapshot", "id": str(snapshot.id)} for snapshot in batch if snapshot.id in pending],
@@ -163,33 +170,33 @@ def reindex_snapshots(
                         keep_running=keep_running if service_backed else None,
                         service_scope=foreground_extraction(command) if service_backed else None,
                     )
-                if exit_code != 0:
-                    raise SystemExit(exit_code)
+                    if exit_code != 0:
+                        raise SystemExit(exit_code)
 
-                # A takeover leaves only work without a terminal fact unfinished.
-                # Count a real hook failure before yielding, even in a mixed batch.
-                outcomes = Q(status__in=completed_statuses)
-                if batch_started_at is not None:
-                    outcomes |= Q(
-                        status=ArchiveResult.StatusChoices.FAILED,
-                        process__parent_id=result_owner_id,
-                        process__started_at__gte=batch_started_at,
+                    # A takeover leaves only work without a terminal fact unfinished.
+                    # Count a real hook failure before yielding, even in a mixed batch.
+                    outcomes = Q(status__in=completed_statuses)
+                    if batch_started_at is not None:
+                        outcomes |= Q(
+                            status=ArchiveResult.StatusChoices.FAILED,
+                            process__parent_id=result_owner_id,
+                            process__started_at__gte=batch_started_at,
+                        )
+                    results = ArchiveResult.objects.filter(outcomes, snapshot_id__in=pending, plugin=plugin_name).values_list(
+                        "snapshot_id",
+                        "status",
                     )
-                results = ArchiveResult.objects.filter(outcomes, snapshot_id__in=pending, plugin=plugin_name).values_list(
-                    "snapshot_id",
-                    "status",
-                )
-                for snapshot_id, result_status in results:
-                    (completed if result_status in completed_statuses else failed).add(snapshot_id)
-                failed.difference_update(completed)
-                if not interrupted:
-                    break
-                pending = pending - completed - failed
-            stats["reindexed"] += len(completed)
-            if owner_process_id is not None:
-                stats["failed"] += len(failed)
-            if not progress.live:
-                print(f"    [{plugin_name}] completed {len(completed)} of {len(batch)} requested index runs")
+                    for snapshot_id, result_status in results:
+                        (completed if result_status in completed_statuses else failed).add(snapshot_id)
+                    failed.difference_update(completed)
+                    if not interrupted:
+                        break
+                    pending = pending - completed - failed
+                stats["reindexed"] += len(completed)
+                if owner_process_id is not None:
+                    stats["failed"] += len(failed)
+                if not progress.live:
+                    print(f"    [{plugin_name}] completed {len(completed)} of {len(batch)} requested index runs")
     return stats
 
 

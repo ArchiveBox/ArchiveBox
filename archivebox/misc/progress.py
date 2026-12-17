@@ -1,4 +1,4 @@
-"""One transient download-style progress bar for foreground maintenance."""
+"""Interactive progress and periodic maintenance updates for redirected output."""
 
 import logging
 import re
@@ -20,24 +20,38 @@ current_progress: ContextVar["MigrationProgress | None"] = ContextVar("current_p
 
 class MigrationProgress:
     def __init__(self, label: str, total: int | None = None, unit: str = ""):
+        self.live: Live | None = None
+        self.unit = unit
+        self.reset(label, total)
+
+    def reset(self, label, total=None):
         self.label = label
         self.total = total
-        self.unit = unit
         self.done = 0
         self.started = monotonic()
-        self.live: Live | None = None
 
-    def start(self):
+    def start(self, stack, report_interval):
         from archivebox.config.django import CONFIG
 
-        if not CONFIG.SHOW_PROGRESS or not (sys.stderr.isatty() or sys.stdout.isatty()):
-            return
-        from abx_dl.cli import ProgressConsole
+        # SHOW_PROGRESS defaults to stdout.isatty(). Redirected commands
+        # still need status lines even though animation is off by default.
+        if CONFIG.SHOW_PROGRESS and (sys.stderr.isatty() or sys.stdout.isatty()):
+            from abx_dl.cli import ProgressConsole
 
-        stream = sys.stderr if sys.stderr.isatty() else sys.stdout
-        console = ProgressConsole(file=stream, highlight=False)
-        if not console.is_interactive:
-            return
+            stream = sys.stderr if sys.stderr.isatty() else sys.stdout
+            console = ProgressConsole(file=stream, highlight=False)
+            if console.is_interactive:
+                self.start_live(console)
+                return True
+        elif sys.stdout.isatty() and sys.stderr.isatty():
+            return False
+
+        stop = Event()
+        stack.callback(stop.set)
+        Thread(target=self.report, args=(stop, report_interval), daemon=True).start()
+        return True
+
+    def start_live(self, console):
         # Leave enough room for million-row counts and ETA in an 80-column
         # terminal, and give the bar more space for shorter snapshot labels.
         description = Column(no_wrap=True, overflow="ellipsis", ratio=2 if self.unit else 3)
@@ -60,37 +74,61 @@ class MigrationProgress:
             redirect_stdout=sys.stdout.isatty(),
             redirect_stderr=sys.stderr.isatty(),
         )
-        self.live.start(refresh=True)
+        try:
+            self.live.start(refresh=True)
+        except Exception:
+            with suppress(Exception):
+                self.live.stop()
+            self.live = None
+            raise
 
     def sample(self):
         return self.label, self.done, self.total, self.unit, self.started
 
+    def status(self):
+        self.estimated = False
+        label, done, total, unit, started = self.sample()
+        elapsed = monotonic() - started
+        if (total or done) == 1:
+            unit = {"entries": "entry", "processes": "process", "rows verified": "row verified"}.get(unit, unit.removesuffix("s"))
+        # An optimizer estimate may be stale. Keep counting past it
+        # without claiming completion or showing a negative ETA.
+        if total and not (self.estimated and done >= total):
+            label = f"{label} {done:,}/{'~' if self.estimated else ''}{total:,} {unit}"
+            percent = min(100, 100 * done / total)
+            text = f"~{int(percent):2}%" if self.estimated else f"{int(percent):3}%"
+            if not self.live:
+                label += f" ({text.replace(' ', '')})"
+            if 250 <= done < total:
+                remaining = elapsed * (total - done) / done
+                eta = str(timedelta(seconds=max(1, round(remaining)))).removeprefix("0:")
+                label += f"  ETA {eta}"
+        else:
+            if unit:
+                label += f" {done:,} {unit}"
+            # A single statement can run indefinitely. Never claim it
+            # finished (or impose a deadline) based on time alone.
+            if done >= 250 and unit and unit != "VM steps" and elapsed > 0:
+                label += f"  {done / elapsed:,.0f}/s"
+            percent = 99 if total else 100 * elapsed / (elapsed + 10)
+            text = f"~{int(percent):2}%"
+        return label, percent, text
+
+    def report(self, stop, interval):
+        # A single execute() can block the foreground thread for minutes.
+        # Sample its counters independently, without running SQL on this thread.
+        started = monotonic()
+        while not stop.wait(interval):
+            with suppress(Exception):
+                # Keep one elapsed clock across migrations and batches. Omit
+                # the animated bar's time-based percentage for unknown totals.
+                label, _, _ = self.status()
+                elapsed = timedelta(seconds=int(monotonic() - started))
+                print(f"[{elapsed}] {label}", file=sys.stderr, flush=True)
+
     def render(self):
         with suppress(Exception):
-            self.estimated = False
-            label, done, total, unit, started = self.sample()
-            elapsed = monotonic() - started
-            if (total or done) == 1:
-                unit = {"entries": "entry", "processes": "process", "rows verified": "row verified"}.get(unit, unit.removesuffix("s"))
-            # An optimizer estimate may be stale. Keep counting past it
-            # without claiming completion or showing a negative ETA.
-            if total and not (self.estimated and done >= total):
-                label = f"{label} {done:,}/{'~' if self.estimated else ''}{total:,} {unit}"
-                percent = min(100, 100 * done / total)
-                text = f"~{int(percent):2}%" if self.estimated else f"{int(percent):3}%"
-                if 250 <= done < total:
-                    remaining = elapsed * (total - done) / done
-                    eta = str(timedelta(seconds=max(1, round(remaining)))).removeprefix("0:")
-                    label += f"  ETA {eta}"
-            else:
-                if unit:
-                    label += f" {done:,} {unit}"
-                # A single statement can run indefinitely. Never claim it
-                # finished (or impose a deadline) based on time alone.
-                if done >= 250 and unit and unit != "VM steps" and elapsed > 0:
-                    label += f"  {done / elapsed:,.0f}/s"
-                percent = 99 if total else 100 * elapsed / (elapsed + 10)
-                text = f"~{int(percent):2}%"
+            label, percent, text = self.status()
             if self.bar.finished and percent < 100:
                 self.bar.reset(self.task)
             self.bar.update(self.task, description=label, completed=percent, percent=text)
@@ -118,7 +156,8 @@ class _ReadRows:
             self.estimated = previous.estimated
             # Only the second page proves this is a scan rather than a
             # one-off LIMIT. Count once if SQLite can use a covering index.
-            if previous.full_table and self.factory is None:
+            # Keep redirected runs on existing optimizer stats and counters.
+            if progress.live and previous.full_table and self.factory is None:
                 query = f'SELECT COUNT(*) FROM "{table}"'
                 with suppress(Exception):
                     plan = cursor.connection.execute("EXPLAIN QUERY PLAN " + query).fetchone()
@@ -239,6 +278,8 @@ class DatabaseProgress(MigrationProgress):
         if sample and sample[0] is statement:
             _, phase, done, total, unit = sample
             phase = phase.removeprefix("building index: ")
+            if not self.live:
+                return f"{label} {phase}", done, total, unit, started
             if phase.startswith("sorting") and total and not done:
                 return f"Sorting {table} {total:,} rows", 0, None, "", started
             return phase if total else f"{table} {phase}", done, total, unit, started
@@ -246,7 +287,7 @@ class DatabaseProgress(MigrationProgress):
         if steps:
             # The VM reports approximate instructions, not rows. Keep the
             # actual work visible even on an 80-column terminal.
-            return f"{verb} {table}".strip(), steps, None, "VM steps", started
+            return (f"{verb} {table}".strip() if self.live else label), steps, None, "VM steps", started
         return label, 0, None, "", started
 
     def observe_postgres(self, pid, stop):
@@ -257,7 +298,7 @@ class DatabaseProgress(MigrationProgress):
 
         with suppress(Exception), ExitStack() as stack:
             observer = None
-            while not stop.wait(0.5):
+            while not stop.wait(0.5 if self.live else 15):
                 statement = self.statement
                 if not statement:
                     continue
@@ -287,27 +328,26 @@ class DatabaseProgress(MigrationProgress):
         from archivebox.misc.db import approximate_row_counts
 
         with ExitStack() as stack:
-            if self.live:
-                self.estimates = approximate_row_counts(connection)
-                with suppress(Exception):
-                    raw = connection.connection
-                    if connection.vendor == "sqlite":
-                        raw.set_progress_handler(self.sqlite_progress, 100_000)
-                    elif connection.vendor == "postgresql":
-                        stop = Event()
-                        stack.callback(stop.set)
-                        Thread(target=self.observe_postgres, args=(raw.info.backend_pid, stop), daemon=True).start()
-                    stack.enter_context(connection.execute_wrapper(self.sql))
+            self.estimates = approximate_row_counts(connection)
+            with suppress(Exception):
+                raw = connection.connection
+                if connection.vendor == "sqlite":
+                    raw.set_progress_handler(self.sqlite_progress, 100_000)
+                elif connection.vendor == "postgresql":
+                    stop = Event()
+                    stack.callback(stop.set)
+                    Thread(target=self.observe_postgres, args=(raw.info.backend_pid, stop), daemon=True).start()
+                stack.enter_context(connection.execute_wrapper(self.sql))
             try:
                 yield
             finally:
-                if self.live and connection.vendor == "sqlite":
+                if connection.vendor == "sqlite":
                     with suppress(Exception):
                         raw.set_progress_handler(None, 0)
 
 
 @contextmanager
-def migration_progress(label, total=None, unit="", *, database=False):
+def migration_progress(label, total=None, unit="", *, database=False, report_interval=30):
     progress = (DatabaseProgress if database else MigrationProgress)(label, total, unit)
 
     # RichHandler has its own console. Keep noisy per-snapshot lifecycle
@@ -317,40 +357,34 @@ def migration_progress(label, total=None, unit="", *, database=False):
             current_progress.get() is not progress or record.levelno >= logging.WARNING or not record.name.startswith("archivebox.workers.")
         )
 
-    handler = None
-    try:
+    with ExitStack() as stack:
+        active = False
         try:
-            progress.start()
-        except Exception:
+            with suppress(Exception):
+                active = progress.start(stack, report_interval)
+            if not active:
+                yield progress
+                return
+            with suppress(Exception):
+                if progress.live and sys.stderr.isatty():
+                    handler = logging.getHandlerByName("default")
+                    if handler:
+                        handler.addFilter(show_log)
+                        stack.callback(handler.removeFilter, show_log)
+            token = current_progress.set(progress)
+            stack.callback(current_progress.reset, token)
+            if isinstance(progress, DatabaseProgress):
+                from django.db import connection
+
+                stack.enter_context(progress.observe(connection))
+            yield progress
+            if isinstance(progress, DatabaseProgress) and progress.read and not progress.migration:
+                progress.read.total = progress.read.done
+                progress.read.estimated = False
+        finally:
             if progress.live:
                 with suppress(Exception):
                     progress.live.stop()
-            progress.live = None
-        with suppress(Exception):
-            if progress.live and sys.stderr.isatty():
-                handler = logging.getHandlerByName("default")
-                if handler:
-                    handler.addFilter(show_log)
-        token = current_progress.set(progress if progress.live else None)
-        try:
-            with ExitStack() as stack:
-                if isinstance(progress, DatabaseProgress) and progress.live:
-                    from django.db import connection
-
-                    stack.enter_context(progress.observe(connection))
-                yield progress
-                if isinstance(progress, DatabaseProgress) and progress.read and not progress.migration:
-                    progress.read.total = progress.read.done
-                    progress.read.estimated = False
-        finally:
-            current_progress.reset(token)
-    finally:
-        if handler:
-            with suppress(Exception):
-                handler.removeFilter(show_log)
-        if progress.live:
-            with suppress(Exception):
-                progress.live.stop()
 
 
 def track(iterable, label, total=None, unit="snapshots"):
