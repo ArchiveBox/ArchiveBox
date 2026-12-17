@@ -87,7 +87,7 @@ ENV CODE_DIR=/app \
     CHROME_HEADLESS=true \
     CHROME_SANDBOX=false \
     CHROME_ISOLATION=crawl \
-    CHROME_ARGS_EXTRA='["--disable-gpu","--disable-features=Translate,OptimizationGuideModelDownloading,MediaRouter"]'
+    CHROME_ARGS_EXTRA='["--disable-features=Translate,OptimizationGuideModelDownloading,MediaRouter"]'
 
 ENV TMP_DIR=/tmp/archivebox \
     PIP_VENV_PYTHON=/venv/bin/python3 \

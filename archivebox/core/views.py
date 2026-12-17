@@ -479,17 +479,10 @@ class SnapshotView(View):
             # Reuse the existing output discovery and card/badge classification.
             request.archivebox_cache_policy = "private"
             initial_context = snapshot.get_html_details_context(request=request)
-            known_paths = {output["path"] for output in initial_context["snapshot_cards"]}
             known_cards = {output["name"] for output in initial_context["snapshot_cards"]}
             context = snapshot.get_html_details_context(request=request, discover_files=True)
-            context["snapshot_cards"] = [
-                output
-                for output in context["snapshot_cards"]
-                if output["name"] not in known_cards and (output.get("fragment") or output["path"] not in known_paths)
-            ]
-            for output in context["snapshot_cards"]:
-                output["output_group"] = "other"
-                output["folder_path"] = str(Path(output["path"]).parent)
+            # Two different cards can legitimately open the same file.
+            context["snapshot_cards"] = [output for output in context["snapshot_cards"] if output["name"] not in known_cards]
             response = render(request, "core/snapshot_output_cards.html", context)
             patch_cache_control(response, private=True, no_store=True)
             return response
@@ -1470,7 +1463,17 @@ def _build_snapshot_replay_response(request: HttpRequest, snapshot: Snapshot, pa
             request.archivebox_output_revision = f"{item['id'].hex}-{item['modified_at'].isoformat()}"
             break
 
-    plugin_preview = _plugin_full_preview_response(request, snapshot, rel_path, archive_result) if plugin_preview_requested else None
+    plugin_preview = None
+    if plugin_preview_requested:
+        try:
+            plugin_preview = _plugin_full_preview_response(request, snapshot, rel_path, archive_result)
+        except Http404:
+            # A saved viewer bookmark can outlive its template or its chosen
+            # file. Only recover top-level navigations to this same snapshot.
+            if not (request.method == "GET" and request.headers.get("Sec-Fetch-Dest") == "document" and request.GET.get("card")):
+                raise
+            url = build_snapshot_detail_url(snapshot.archive_path_from_db, request=request)
+            return redirect(f"{url}?card={quote(request.GET['card'], safe='')}")
     # All replay pages identify their source; only the primary representation is a Memento.
     if plugin_preview is not None:
         return add_memento_headers(

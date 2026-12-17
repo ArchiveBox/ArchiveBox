@@ -8,12 +8,12 @@ from urllib.parse import quote
 from django.template import Context, Engine
 from django.http import Http404
 
-from archivebox.plugins.discovery import snapshot_cards, get_plugin_template, plugin_module
+from archivebox.plugins.discovery import snapshot_cards, get_plugin_template, plugin_module, get_file_preview_providers
 from archivebox.plugins.output_groups import output_group_for_plugin
 from archivebox.search.language import FILETYPE_EXTENSIONS
 
 
-def inventory(snapshot):
+def inventory(snapshot, *, resolved=None):
     """Only successful outputs from this snapshot can contribute live previews."""
     results = snapshot.__dict__.get("_admin_archiveresults")
     if results is None:
@@ -24,11 +24,17 @@ def inventory(snapshot):
             "output_files",
             "modified_at",
         )
+        if resolved is not None:
+            # The primary output already passed the successful-result lookup.
+            # Reuse the exact manifest that resolved the path on this request.
+            results = [resolved, *results.exclude(pk=resolved.pk)]
     files = {}
     for result in results:
-        if result.status != "succeeded":
+        if result is not resolved and result.status != "succeeded":
             continue
-        manifest = result.output_file_map()
+        manifest = result.__dict__.get("_render_output_file_map")
+        if manifest is None:
+            manifest = result._replay_file_map(result.output_files)
         for key, metadata in manifest.items():
             if path := result.output_file_path(key, output_file_map=manifest):
                 files[path] = {**metadata, "plugin": result.plugin}
@@ -101,11 +107,24 @@ def selection(name, references, path=None):
     return {"card": name, "file": selected, "files": files, "all_files": references}
 
 
+def full_matches(path, mime=""):
+    """The link builder and preview endpoint must agree on which files have viewers."""
+    return {
+        key: score
+        for key, (_, types) in snapshot_cards().items()
+        if types and (score := specificity(path, mime, types)) and get_plugin_template(key, "full", False)
+    }
+
+
 def full_card(snapshot, path, context, name=None, *, result=None):
     """Select on the server again. A card query parameter is never file authority."""
     requested = name is not None
     cards = snapshot_cards()
-    if requested and (name not in cards or not cards[name][1]):
+    if requested and name in cards and not cards[name][1]:
+        if result is not None and name == result.plugin:
+            return {}
+        raise Http404
+    if requested and name not in cards:
         raise Http404
     outputs = None
     if not requested:
@@ -118,14 +137,10 @@ def full_card(snapshot, path, context, name=None, *, result=None):
             outputs = inventory(snapshot)
             info = outputs.get(path, {})
         mime = str(info.get("mimetype") or "").partition(";")[0].lower().strip()
-        scores = {
-            key: score
-            for key, (_, types) in cards.items()
-            if types and (score := specificity(path, mime, types)) and get_plugin_template(key, "full", False)
-        }
+        scores = full_matches(path, mime)
         # A specific document template can supply its own rendering of
         # content.md etc. Explicit card links still open the aggregate.
-        if result and get_plugin_template(result.plugin, "full", False) and result.plugin not in scores:
+        if result and result.plugin in cards and cards[result.plugin][1] is None:
             main = result.embed_path_db()
             if main and PurePosixPath(path).with_suffix("") == PurePosixPath(main).with_suffix(""):
                 return {}
@@ -135,7 +150,7 @@ def full_card(snapshot, path, context, name=None, *, result=None):
             return {}
         name = winners[0]
     if outputs is None:
-        outputs = inventory(snapshot)
+        outputs = inventory(snapshot, resolved=result)
     references = sorted(file_references(snapshot, outputs, context), key=lambda file: (-file["size"], file["path"]))
     selected = selection(name, references, path)
     if not selected:
@@ -147,7 +162,7 @@ def full_card(snapshot, path, context, name=None, *, result=None):
 
 def matching_cards(snapshot, outputs, existing, context):
     """Render template fragments once per distinct card, never per capture or file."""
-    from archivebox.core.templatetags.core_tags import _compiled_plugin_template
+    from archivebox.core.templatetags.core_tags import _compiled_plugin_template, _version_card_url
 
     references = sorted(file_references(snapshot, outputs, context), key=lambda file: (-file["size"], file["path"]))
     revisions = {
@@ -162,6 +177,10 @@ def matching_cards(snapshot, outputs, existing, context):
         if chosen is None:
             continue
         file = chosen["file"]
+        modified = max((revisions[item["plugin"]] for item in chosen["files"] if item.get("plugin") in revisions), default=None)
+        if modified and file and types and not context.get("STATIC_EXPORT"):
+            # The thumbnail and full view must agree after a recapture.
+            chosen["file"] = {**file, "preview_url": _version_card_url({"card_modified_at": modified}, snapshot, file["preview_url"])}
         source = get_plugin_template(name, "card", False)
         rendered = _compiled_plugin_template(Engine.get_default(), source).render(
             Context(
@@ -179,8 +198,9 @@ def matching_cards(snapshot, outputs, existing, context):
             continue
         full = bool(get_plugin_template(name, "full", False))
         path = file["path"] if file and (types or full) else ""
-        group = output_group_for_plugin(owner)
-        if types and file and group == "other":
+        preview = full or PurePosixPath(path).suffix.lower() in get_file_preview_providers()
+        group = output_group_for_plugin(name)
+        if types and file and group == "other" and name != owner:
             mime = file["mimetype"]
             if mime in ("text/html", "application/xhtml+xml"):
                 group = "html"
@@ -190,13 +210,13 @@ def matching_cards(snapshot, outputs, existing, context):
             "name": name,
             "path": path,
             "size": 0,
-            "modified_at": max((revisions[item["plugin"]] for item in chosen["files"] if item.get("plugin") in revisions), default=None),
+            "modified_at": modified,
             "sources": sorted({item["plugin"] for item in chosen["files"] if item.get("plugin")}) if types else [],
             "result": None,
             "fragment": rendered,
             "folder_path": str(PurePosixPath(path).parent) if "/" in path else "",
             "output_group": group,
-            "output_order": 1000,
+            "output_order": 1000 if group == "html" else 0,
             "full": full,
-            "direct_preview_path": f"{path}?preview=1&card={name}" if full else f"{path}?card={name}",
+            "direct_preview_path": f"{path}?preview=1&card={name}" if preview else f"{path}?card={name}",
         }

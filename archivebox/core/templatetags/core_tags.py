@@ -484,9 +484,16 @@ def _build_snapshot_preview_url(
         url = build_snapshot_url(str(snapshot_id), path_part, request=request, config=config)
         if separator:
             url = f"{url}?{query}"
-    path_parts = Path(path).parts
+    from archivebox.plugins.cards import full_matches
+    from archivebox.plugins.discovery import get_file_preview_providers
+
+    path_parts = Path(path_part).parts
     plugin = get_plugin_name(plugin) if plugin else (path_parts[0] if len(path_parts) > 1 else "")
-    has_plugin_preview = bool(plugin and get_plugin_template(plugin, "full", fallback=False))
+    has_plugin_preview = bool(
+        (plugin and get_plugin_template(plugin, "full", fallback=False))
+        or Path(path_part).suffix.lower() in get_file_preview_providers()
+        or full_matches(path_part),
+    )
     if not (_is_text_preview_path(path) or _is_image_preview_path(path) or has_plugin_preview):
         return url
     separator = "&" if "?" in url else "?"

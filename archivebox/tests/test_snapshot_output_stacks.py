@@ -611,7 +611,9 @@ def test_responses_html_thumbnail_is_passive_until_selected(snapshot, live_serve
     machine.save(update_fields=["config"])
     snapshot.permissions = "public"
     snapshot.save(update_fields=["permissions"])
+    # The responses gallery opens its captured all/ folder.
     save_output(snapshot, "responses")
+    save_response_image(snapshot)
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(
             executable_path=str(browser_runtime["chrome_binary"]),
@@ -1096,7 +1098,7 @@ def test_empty_snapshot_keeps_live_progress_until_files_are_opened(snapshot, liv
         assert page.locator("#snapshot-empty-state").is_visible()
         assert page.locator("#main-frame").count() == 0
 
-        page.get_by_role("button", name=re.compile("^Other files,")).click()
+        page.locator("[data-other-files] .thumb-body a[target=preview]").click()
         page.locator("#main-frame").wait_for()
         assert page.locator("#progress-monitor").count() == 0
         browser.close()
@@ -1184,7 +1186,7 @@ def test_archivewebpage_screenshot_fills_card_on_snapshot_origin(snapshot, live_
         image = frame.locator("img.screenshot-thumbnail")
         image.evaluate("img => img.decode()")
         assert image.evaluate("img => getComputedStyle(img).objectFit") == "cover"
-        assert image.bounding_box()["height"] == pytest.approx(frame.bounding_box()["height"], abs=1)
+        assert image.bounding_box()["height"] == pytest.approx(frame.evaluate("el => el.clientHeight"), abs=1)
         browser.close()
 
 
@@ -1356,7 +1358,8 @@ def test_forumdl_card_and_full_view_render_saved_thread(snapshot, live_server, b
         page.goto(f"http://web.archivebox.localhost:{port}{snapshot.get_absolute_url()}#forumdl")
         embedded = page.locator('[data-plugin-name="social"] .thumbnail-wrapper iframe')
         embedded.wait_for()
-        assert embedded.get_attribute("src") == viewer_url + "&card=social&titlebar=0"
+        assert embedded.get_attribute("src").startswith(viewer_url + "&_abx_rev=")
+        assert embedded.get_attribute("src").endswith("&card=social&titlebar=0")
         assert page.locator(".selected-card").get_attribute("data-plugin-name") == "social"
         assert result.plugin == "forumdl"
         embedded.content_frame.locator(".thread-title").wait_for()
@@ -1403,7 +1406,10 @@ def test_pdf_card_shows_pdf_fallback_without_any_preview_image(snapshot, live_se
         page.set_content("<h1>Archived page</h1>")
         output.write_bytes(page.pdf())
         result.output_files = {"output.pdf": {"size": output.stat().st_size, "mimetype": "application/pdf"}}
-        result.save()
+        from concurrent.futures import ThreadPoolExecutor
+
+        with ThreadPoolExecutor(max_workers=1) as executor:
+            executor.submit(result.save).result()
         page.goto(f"http://web.archivebox.localhost:{port}{snapshot.get_absolute_url()}?card=pdf")
         card = page.locator('.thumb-card[data-plugin-name="pdf"] .thumbnail-wrapper')
         assert card.is_visible()
@@ -1940,11 +1946,13 @@ def test_refreshed_card_replaces_warm_nested_output(snapshot, live_server, brows
         try:
             page = browser.new_page()
             page.goto(target, wait_until="domcontentloaded")
-            card = page.locator(f'iframe[title="{plugin} card"]').first
-            nested = card.content_frame.locator("iframe")
-            leaf = nested.content_frame
             if plugin in {"readability", "mercury", "defuddle"}:
-                leaf = leaf.frame_locator("#reader")
+                card = page.locator('[data-plugin-name="article"] .thumbnail-wrapper iframe')
+                nested = card.content_frame.locator("#reader")
+            else:
+                card = page.locator(f'iframe[title="{plugin} card"]').first
+                nested = card.content_frame.locator("iframe")
+            leaf = nested.content_frame
             assert leaf.locator("h1").inner_text() == "ArchiveBox consolelog preview fixture"
             original_card = card.get_attribute("src")
             original_output = nested.get_attribute("src")
@@ -2043,7 +2051,7 @@ def test_refreshed_metadata_card_replaces_warm_saved_output(snapshot, live_serve
             page.goto(target + "?view=refreshed", wait_until="domcontentloaded")
             assert card.get_attribute("src") != original_card
             expect(leaf.locator("body")).to_contain_text("RefreshedCapture")
-            card.locator("xpath=ancestor::button").click()
+            page.locator(f'.thumb-card[data-plugin-name="{plugin}"] .thumb-body a[target=preview]').click()
             full = page.frame_locator("#main-frame")
             expect(full.locator("body")).to_contain_text("RefreshedCapture")
             with localhost_session() as http:
@@ -2150,7 +2158,7 @@ def test_specific_media_precedes_large_generic_responses(snapshot, admin_client)
         ("papersdl", ()),
         ("liteparse", ()),
     ):
-        save_output(snapshot, plugin, "urls.jsonl" if plugin.startswith("parse_") else "content.html", extra_files=extra)
+        save_output(snapshot, plugin, extra_files=extra)
 
     outputs = snapshot.get_html_details_context()["archiveresults"]
     expected = ["papersdl", "ytdlp", "git", "forumdl", "responses"]

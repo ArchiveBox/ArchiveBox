@@ -294,11 +294,17 @@ def get_snapshot_list_views() -> dict[str, dict[str, Any]]:
     for name, folder in [*folders, *template_directories("snapshot_list", "index.html")]:
         if folder.name in modes:
             raise ValueError(f"Duplicate snapshot_list entry: {modes[folder.name]['template']} and {folder}")
+        # Keep saved view URLs stable when a plugin changes its menu label.
+        title = folder / "title.txt"
+        # An older collection template can predate a bundled display name.
+        # Only inherit the label. The selected template still owns its query.
+        if name and not title.is_file():
+            title = BUILTIN_PLUGINS_DIR / name / "templates" / "snapshot_list" / folder.name / "title.txt"
         query = folder / "query.txt"
         icon = folder / "icon.svg"
         modes[folder.name] = {
             "plugin": name,
-            "title": folder.name.replace("_", " ").title(),
+            "title": title.read_text().strip() if title.is_file() else folder.name.replace("_", " ").title(),
             "query": query.read_text().strip() if query.is_file() else "",
             "icon": mark_safe(icon.read_text().strip()) if icon.is_file() else "",
             "template": folder / "index.html",
@@ -769,6 +775,7 @@ DEFAULT_TEMPLATES = {
 }
 
 
+@lru_cache(maxsize=2048)
 def get_plugin_template(plugin: str, template_name: str, fallback: bool = True) -> str | None:
     """
     Get a plugin template by plugin name and template type.

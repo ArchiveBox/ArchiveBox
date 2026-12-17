@@ -33,7 +33,7 @@ uv = "2026-10-23T00:00:00Z"
 
 [[package]]
 name = "abx-dl"
-version = "1.14.33"
+version = "1.14.37"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "abx-plugins" },
@@ -47,9 +47,9 @@ dependencies = [
     { name = "rich" },
     { name = "rich-click" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/c6/cc/a4b20baf44731032a4510f56b04386a97998f0f5df6f7fca17bae6f2713f/abx_dl-1.14.33.tar.gz", hash = "sha256:f73dc289c20dc33d7f8fce698f23c49b91c49ecc5ff32d2ca03aea83b514a2d3", size = 124672, upload-time = "2026-12-17T11:24:17.714Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/25/c2/7c14d65bb87d3c5ac89fc9620decfdc5141572941bc38a92ca1af2768bda/abx_dl-1.14.37.tar.gz", hash = "sha256:195a278f1c49b2771004fc0d16e2208033fe2fbe918e08cb40023fa1fb1aca12", size = 125541, upload-time = "2026-12-17T12:48:26.861Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/43/53/97510b85a072905848593876530c6c836afb0ec45e716efbbf956323a25f/abx_dl-1.14.33-py3-none-any.whl", hash = "sha256:efe7f9c7ff22125c93833f3bc837f858657b3241fe33ea87a7e0e58ab4be66cd", size = 128288, upload-time = "2026-12-17T11:24:15.902Z" },
+    { url = "https://files.pythonhosted.org/packages/ae/fa/bd0218989ba5dda9ee3ea7731522a5ec3a7121ae79d1ceb45c7d675dceeb/abx_dl-1.14.37-py3-none-any.whl", hash = "sha256:71ad798329fdbcdc586314fb42a627bc5547379f2e4d0bd6c6d757c264551e0a", size = 129140, upload-time = "2026-12-17T12:48:25.62Z" },
 ]
 
 [[package]]
@@ -142,7 +142,7 @@ wheels = [
 
 [[package]]
 name = "archivebox"
-version = "0.9.80rc231"
+version = "0.9.80rc237"
 source = { editable = "." }
 dependencies = [
     { name = "abx-dl" },
@@ -285,7 +285,7 @@ test = [
 
 [package.metadata]
 requires-dist = [
-    { name = "abx-dl", specifier = "==1.14.33" },
+    { name = "abx-dl", specifier = "==1.14.37" },
     { name = "abx-plugins", extras = ["opencode"], specifier = "==1.14.67" },
     { name = "abxbus", specifier = "==2.5.109" },
     { name = "abxpkg", specifier = "==1.13.214" },

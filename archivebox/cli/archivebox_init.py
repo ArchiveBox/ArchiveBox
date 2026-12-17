@@ -82,8 +82,13 @@ def init(force: bool = False, quick: bool = False, install: bool = False) -> Non
 
     _get_collection_id(CONSTANTS.DATA_DIR, force_create=True)
 
-    # create the ArchiveBox.conf file
-    write_config_file({} if load_db_secret(config) else {"SECRET_KEY": config.SECRET_KEY}, current_config=config)
+    # Rewriting an existing file makes it look newer than edits made on a
+    # different server. Preserve its mtime until Machine.current() reconciles
+    # the two after migrations, including on simultaneous container restarts.
+    if not load_db_secret(config):
+        write_config_file({"SECRET_KEY": config.SECRET_KEY}, current_config=config)
+    elif not CONSTANTS.CONFIG_FILE.exists():
+        write_config_file({}, current_config=config)
 
     if existing_index:
         print("\n[green][*] Verifying main SQL index and running any migrations needed...[/green]")
