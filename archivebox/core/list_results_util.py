@@ -475,7 +475,11 @@ def load_snapshot_list_results(
         # decoding and normalizing the same UUID once per hook (often 80+).
         batches = ((pk.hex, batch) for pk, batch in groups.iterator(chunk_size=1))
     else:
-        batches = ((pk.hex, (row,)) for pk, *row in results.values_list("snapshot_id", *columns))
+        # A page can have thousands of hooks but only a few dozen parents.
+        # Use the same text projection as result IDs to avoid constructing a
+        # UUID and a CompactUUID for every repeated PostgreSQL foreign key.
+        rows = results.values_list(Cast("snapshot_id", output_field=CharField()), *columns)
+        batches = ((row[0].replace("-", ""), (row[1:],)) for row in rows)
     for snapshot_id, batch in batches:
         summary = summaries[snapshot_id]
         for result_id, plugin, status, output_size, output_str, output_files_json, has_saved_output in batch:

@@ -109,6 +109,50 @@ def pg_query(pg_server: dict, dbname: str, query: LiteralString) -> list[tuple]:
         return conn.execute(query).fetchall()
 
 
+def test_postgres_http_worker_reuses_connections_across_request_threads(pg_server, tmp_path):
+    import sys
+
+    env = pg_cli_env(pg_server, unique_dbname(), disable_extractors=True)
+    result = run_archivebox_cmd(["init", "--quick"], cwd=tmp_path, env=env, timeout=300)
+    assert result.returncode == 0, result.stderr
+
+    probe = """
+from concurrent.futures import ThreadPoolExecutor
+from archivebox.workers.http_server import WorkerApplication
+from django.db import connection
+
+WorkerApplication.load()
+
+def query():
+    # Django closes a distinct thread-local wrapper at the end of each ASGI
+    # request. The PostgreSQL session should survive that boundary, idle.
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT pg_backend_pid(), count(*) FROM core_snapshot")
+            return cursor.fetchone()
+    finally:
+        connection.close()
+
+try:
+    with ThreadPoolExecutor(max_workers=1) as first:
+        pid, count = first.submit(query).result()
+        assert count == 0
+        with ThreadPoolExecutor(max_workers=1) as second:
+            assert second.submit(query).result() == (pid, count)
+finally:
+    WorkerApplication.shutdown()
+"""
+    result = subprocess.run(
+        [sys.executable, "-c", probe],
+        cwd=tmp_path,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    assert result.returncode == 0, result.stderr
+
+
 def test_init_creates_postgres_schema(pg_server, tmp_path):
     """Fresh init against postgres should create the database + full schema, and no sqlite file."""
     dbname = unique_dbname()
@@ -266,7 +310,8 @@ from django.db import connection
 from django.db.models import Exists, OuterRef
 from django.test import Client
 
-from archivebox.core.models import Folder, Snapshot
+from archivebox.core.list_results_util import load_snapshot_list_results
+from archivebox.core.models import ArchiveResult, Folder, Snapshot
 from archivebox.core.smart_folders import RuleQuery
 from archivebox.crawls.models import Crawl
 from archivebox.search.interpreter import SnapshotSearch
@@ -313,6 +358,16 @@ assert set(scope.filter(compiler.compile({**rule, "lookup": "not_contains"})).va
 }
 assert list(scope.filter(compiler.compile({**rule, "lookup": "isnull"})).values_list("pk", flat=True)) == [untagged.pk]
 expected_order = [other.pk, case_variant.pk, exact.pk, overlap.pk]
+# The PostgreSQL page projection returns UUID text, while links use compact IDs.
+saved = ArchiveResult.objects.create(
+    snapshot=exact, plugin="screenshot", hook_name="on_Snapshot__50_screenshot",
+    status=ArchiveResult.StatusChoices.SUCCEEDED, output_str="screenshot/screenshot.png",
+    output_files={"screenshot.png": {"size": 42}}, output_size=42,
+)
+for grid in (False, True):
+    summaries = load_snapshot_list_results([exact, overlap], images_only=True, grid=grid)
+    assert [(row.id, row.snapshot_id) for row in summaries[exact.pk].results] == [(saved.pk.hex, exact.pk.hex)]
+    assert not summaries[overlap.pk].results
 reference = Snapshot.objects.filter(
     Exists(Snapshot.objects.filter(pk=OuterRef("pk"), tags__name__icontains=rule["value"]))
 ).order_by("-created_at", "-pk")

@@ -264,6 +264,7 @@
             .header-tags .header-tags-more { flex: 0 0 auto; padding: 0 3px; font-size: 10px; }
             .header-tags [hidden] { display: none !important; }
             .header-tags > .header-tags-measuring > .tag-pill[hidden] { display: block !important; }
+            .header-top .header-tags > .header-tags-measuring > .tag-pill:only-child { flex-shrink: 0; }
             .header-tags .snapshot-variants-list { display: flex; flex-wrap: wrap; gap: 6px; width: 280px; }
             .header-top .header-tags .snapshot-variants-list .tag-pill { max-width: 100%; height: auto; white-space: normal; overflow-wrap: anywhere; }
             .header-top .header-tags .tag-pill { flex: 0 1 auto; min-width: 0; height: 20px; min-height: 20px; max-width: 160px; display: block; padding: 0 5px; border-color: var(--tag-border); border-radius: 5px; font-size: 10px; line-height: 18px; overflow: hidden; text-overflow: ellipsis; }
@@ -1952,11 +1953,10 @@
                     // after the window grows and there is room for every tag.
                     summary.classList.add('header-tags-measuring')
                     const gap = parseFloat(style.columnGap) || 0
-                    const intrinsicWidths = pills.map(pill => {
-                        const css = getComputedStyle(pill)
-                        return Math.min(parseFloat(css.maxWidth) || Infinity,
-                            pill.scrollWidth + parseFloat(css.borderLeftWidth) + parseFloat(css.borderRightWidth))
-                    })
+                    // Keep fractional font widths through the fit calculation. Rounding
+                    // each pill separately can hide the last tag even on a wide screen.
+                    const widths = pills.map(pill => pill.getBoundingClientRect().width)
+                    const total = widths.reduce((sum, width) => sum + width, 0) + gap * (widths.length - 1)
                     summary.classList.remove('header-tags-measuring')
                     const rowGap = parseFloat(getComputedStyle(row).columnGap) || 0
                     const decorationWidth = [...separators].reduce((width, dot) => width + dot.getBoundingClientRect().width, 0)
@@ -1967,13 +1967,12 @@
                     titleRange.selectNodeContents(title)
                     const titleWidth = Math.ceil(titleRange.getBoundingClientRect().width)
                     if (getComputedStyle(row.closest('.header-url-content')).display === 'flex') {
-                        row.style.maxWidth = `${titleWidth + decorationWidth
-                            + intrinsicWidths.reduce((sum, width) => sum + width, 0) + gap * (pills.length - 1)}px`
+                        row.style.maxWidth = `${Math.ceil(titleWidth + decorationWidth + total)}px`
                     } else {
                         // The phone's separate metadata row keeps its full width.
                         row.style.removeProperty('max-width')
                     }
-                    const rowWidth = row.clientWidth
+                    const rowWidth = row.getBoundingClientRect().width
                     if (rowWidth === lastWidth && decorationWidth === lastDecorationWidth && !fontsReady) return
                     lastWidth = rowWidth
                     lastDecorationWidth = decorationWidth
@@ -1989,10 +1988,8 @@
                     summary.classList.add('header-tags-measuring')
                     counter.hidden = false
                     counter.textContent = `+${pills.length}`
-                    const available = summary.clientWidth
+                    const available = summary.getBoundingClientRect().width
                     const counterWidth = counter.getBoundingClientRect().width
-                    const widths = pills.map(pill => pill.getBoundingClientRect().width)
-                    const total = widths.reduce((sum, width) => sum + width, 0) + gap * (widths.length - 1)
                     let visible = widths.length
                     if (total > available) {
                         visible = 0

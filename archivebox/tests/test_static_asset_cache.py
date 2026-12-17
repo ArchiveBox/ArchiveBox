@@ -19,7 +19,21 @@ from archivebox.core.replay_admission import ReplayAdmission
 from archivebox.core.routes_util import get_admin_base_url
 from archivebox.machine.models import Machine
 from archivebox.personas.models import Persona
-from archivebox.tests.conftest import ADMIN_TEST_HOST
+from archivebox.tests.conftest import ADMIN_TEST_HOST, WEB_TEST_HOST
+
+
+@pytest.mark.django_db
+def test_detail_starts_font_requests_with_typography(client, snapshot):
+    snapshot.config = {**snapshot.config, "PERMISSIONS": "public"}
+    snapshot.save(update_fields=["config"])
+    response = client.get(snapshot.get_absolute_url(), HTTP_HOST=WEB_TEST_HOST)
+    assert response.status_code == 200
+    head = response.content.decode().split("</head>", 1)[0]
+    stylesheet = head.index(static("typography.css"))
+    assert f'rel="preload" as="style" href="{static("fonts/open-sans/font.css")}"' in head[:stylesheet]
+    assert (
+        f'rel="preload" as="font" type="font/woff2" href="{static("fonts/open-sans/latin-normal.woff2")}" crossorigin' in head[:stylesheet]
+    )
 
 
 @pytest.mark.django_db
