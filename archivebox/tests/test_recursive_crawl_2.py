@@ -15,6 +15,7 @@ from archivebox.crawls.models import Crawl
 from archivebox.machine.models import Process
 from archivebox.tests.conftest import run_archivebox_cmd
 from archivebox.tests.test_orm_helpers import use_archivebox_db
+from archivebox.workers.resource_admission import IO_FULL_STALL_PERCENT, IO_SATURATION_PERCENT
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -44,11 +45,14 @@ def assert_explained_serial_admission(stderr, crawl_id, starts):
             int(cost),
             int(available),
             parallel,
+            io_avg,
         )
-        for stamp, adaptive, active, slots, cost, available, parallel in re.findall(
+        for stamp, adaptive, active, slots, cost, available, parallel, io_avg in re.findall(
             r"\[([^]\n]+)\] INFO archivebox.workers.resource_admission Snapshot admission decision: "
             r"configured=3 adaptive=(\d+) active=(\d+) slots=(\d+) observed_cost=(\d+) available=(\d+) "
-            r"active_memory=(?:None|\d+) parallel_available=(None|\d+) pressure=none$",
+            r"active_memory=(?:None|\d+) parallel_available=(None|\d+) pressure=(?:none|"
+            r"io stalls io_psi_scope=(?:nearest_cgroup|ancestor_cgroup|host) io_full_avg10=(\d+\.\d+)"
+            r"(?: io_full_delta_us=\d+ io_full_interval_us=\d+)?)$",
             stderr,
             re.M,
         )
@@ -61,8 +65,13 @@ def assert_explained_serial_admission(stderr, crawl_id, starts):
     for captures_remaining, started in enumerate(sorted(starts, reverse=True), start=1):
         matching = next((decision for decision in remaining_decisions if decision[0] <= started), None)
         assert matching is not None, (started, stderr)
-        decision, adaptive, active, slots, cost, available, parallel = matching
+        decision, adaptive, active, slots, cost, available, parallel, io_avg = matching
         assert active == 0 and 1 <= slots <= adaptive <= 3 and cost > 0 and available >= slots * cost, (started, stderr)
+        # Partial I/O stalls admit exactly one idle capture. Full saturation
+        # must still defer it, and ordinary disk activity cannot explain it.
+        if io_avg:
+            assert IO_FULL_STALL_PERCENT <= float(io_avg) < IO_SATURATION_PERCENT, (started, stderr)
+            assert adaptive == slots == 1 and parallel == "None", (started, stderr)
         # The direct runner cannot start two captures if only one remains.
         if captures_remaining == 1:
             continue
@@ -70,7 +79,7 @@ def assert_explained_serial_admission(stderr, crawl_id, starts):
             pressure <= decision and 0 <= (started - pressure).total_seconds() < 10 for pressure in pressure_times
         )
         memory_available = min(available, int(parallel)) if parallel != "None" else available
-        assert slots == 1 and (after_pressure or memory_available < 2 * cost), (started, stderr)
+        assert slots == 1 and (io_avg or after_pressure or memory_available < 2 * cost), (started, stderr)
 
 
 @pytest.mark.timeout(600)

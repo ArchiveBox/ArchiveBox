@@ -324,7 +324,10 @@ class ResourceAdmission:
         minimum_free: int = 0,
         active_memory: int | None = None,
     ) -> tuple[int, str | None]:
-        pressure = self.resource_pressure(active_snapshots=active)
+        # A partial I/O stall permits one capture. Keep the actual sample for
+        # diagnostics even when it only blocks the parallel slots.
+        measured = self.resource_pressure()
+        pressure = snapshot_pressure(measured, active=active, io_full_percent=self._pressure_percent.get("io", 100))
         headroom = self.memory_headroom(minimum_free=minimum_free)
         if pressure or headroom <= 0:
             reason = pressure or f"memory headroom {headroom} bytes"
@@ -368,7 +371,7 @@ class ResourceAdmission:
                 headroom,
                 active_memory,
                 parallel_headroom,
-                pressure or "none",
+                f"{measured} {self.io_stall_diagnostic}" if measured else "none",
             )
         if not slots and not active:
             required_memory = snapshot_memory_requirement(observed_cost, active=False)
