@@ -203,7 +203,7 @@ jobs:
       # Self-hosted tool storage survives jobs. Normal abxpkg validation and
       # install locks allow reuse across files; cold-install tests use tmp_path.
       - name: Reuse persistent runner tools
-        if: runner.environment == 'self-hosted'
+        if: strategy.job-index != 0 && runner.environment == 'self-hosted'
         env:
           PERSISTENT_ABXPKG_LIB: ${{ runner.tool_cache }}/abxpkg/${{ github.repository }}/${{ steps.python.outputs.python-version }}
         run: |
@@ -227,7 +227,7 @@ jobs:
           PYTHON
 
       - name: Reuse validated runtime dependencies
-        if: runner.environment != 'self-hosted'
+        if: strategy.job-index != 0 && runner.environment == 'github-hosted'
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: ${{ runner.temp }}/archivebox-lib
@@ -263,14 +263,9 @@ jobs:
             --lib="$ABXPKG_LIB_DIR" \
             "${dependency_sources[@]}"
 
-      # Restore locked wheels across nearby releases so the hosted matrix does
-      # not request the same packages from the CI proxy in every shard.
+      # Run one clean install per matrix through the same CI proxy.
       - name: Cache Python wheels
-        id: uv-cache
-        if: >-
-          runner.environment == 'github-hosted' &&
-          github.repository == 'ArchiveBox/ArchiveBox' && (github.ref_name == 'dev' || github.ref_name == 'main') &&
-          (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+        if: strategy.job-index != 0 && runner.environment == 'github-hosted'
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: ${{ runner.temp }}/uv-cache
@@ -281,7 +276,7 @@ jobs:
         env:
           TEST_EXTRA: ${{ matrix.test.extra }}
           UV_CACHE_DIR: ${{ runner.temp }}/uv-cache
-          UV_NO_CACHE: ${{ (runner.environment == 'self-hosted' || steps.uv-cache.outcome == 'success') && '0' || '1' }}
+          UV_NO_CACHE: ${{ strategy.job-index == 0 && '1' || '0' }}
           CI_RUNNER_ENVIRONMENT: ${{ runner.environment }}
           CI_PYTHON: ${{ steps.python.outputs.python-version }}
         run: |
@@ -292,14 +287,14 @@ jobs:
           fi
           # Checkout cleans .venv and the runner clears its temp directory. Keep
           # one environment per worker and Python, and reconcile it on every job.
-          if [[ "$CI_RUNNER_ENVIRONMENT" == self-hosted ]]; then
+          if [[ "$CI_RUNNER_ENVIRONMENT" == self-hosted && "$UV_NO_CACHE" == 0 ]]; then
             root="${RUNNER_TOOL_CACHE:?}/uv/$GITHUB_REPOSITORY/$RUNNER_NAME"
             export UV_CACHE_DIR="$root/cache"
             export UV_PROJECT_ENVIRONMENT="$root/$CI_PYTHON"
           fi
           uv sync --locked --no-default-groups --group test "${extra_args[@]}"
           # Keep the override out of nested uv projects launched by tests.
-          if [[ "$CI_RUNNER_ENVIRONMENT" == self-hosted ]]; then
+          if [[ "$CI_RUNNER_ENVIRONMENT" == self-hosted && "$UV_NO_CACHE" == 0 ]]; then
             ln -sT "$UV_PROJECT_ENVIRONMENT" .venv
           fi
 
