@@ -73,7 +73,7 @@ def snapshot_files(snapshot, results):
 
 
 def register_snapshots(snapshots, result_model, file_model, using):
-    """Register a bounded page. A restart keeps the UUIDs of committed rows."""
+    """Register a page and return the snapshot IDs already in the catalog."""
     ids = [snapshot.pk for snapshot in snapshots]
     results = defaultdict(list)
     rows = (
@@ -89,6 +89,10 @@ def register_snapshots(snapshots, result_model, file_model, using):
     existing = defaultdict(set)
     for snapshot_id, name in manager.filter(snapshot_id__in=ids).values_list("snapshot_id", "path").iterator():
         existing[snapshot_id].add(name)
+
+    # The upload worker needs the state before publishing rows, including
+    # registrations by a different machine. Reuse this batch lookup.
+    registered = set(existing)
 
     def missing():
         for snapshot in snapshots:
@@ -121,3 +125,4 @@ def register_snapshots(snapshots, result_model, file_model, using):
                 "INSERT INTO storage_file (id, path, mimetype, size, snapshot_id, archiveresult_id) VALUES (%s,%s,%s,%s,%s,%s)",
                 rows,
             )
+    return registered

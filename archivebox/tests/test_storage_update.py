@@ -45,6 +45,7 @@ def test_storage_update(snapshot, bucket):
     assert (local.parent / asset.name).read_bytes() == asset.read_bytes()
     assert not (local.parent / ".persona").exists()
     assert local.read_text() == snapshot.url.upper()
+    assert entry.path.name is not None
     assert storages["archive"].size(entry.path.name) == entry.size
 
 
@@ -55,7 +56,30 @@ def test_storage_requires_explicit_backend(initialized_archive):
     env = cli_env(ARCHIVE_S3_BUCKET_NAME="")
     result = run_archivebox_cmd(["update", "--storage", "rescan", "--limit", "1"], env=env, cwd=initialized_archive)
     assert result.returncode != 0
-    assert "ARCHIVE_S3_BUCKET_NAME" in result.stderr
+    assert isinstance(result.stderr, str) and "ARCHIVE_S3_BUCKET_NAME" in result.stderr
     result = run_archivebox_cmd(["update", "--storage", "upload", "--rescan"], env=env, cwd=initialized_archive)
     assert result.returncode != 0
-    assert "Run --storage separately" in result.stderr
+    assert isinstance(result.stderr, str) and "Run --storage separately" in result.stderr
+
+
+@pytest.mark.django_db(transaction=True)
+def test_storage_migrate_remote_legacy(snapshot, bucket):
+    from uuid import UUID
+
+    from archivebox.storage.maintenance import update_storage
+
+    assert snapshot.seal()
+    selected = type(snapshot).objects.filter(pk=snapshot.pk)
+    selected.update(fs_version="0.9.4")
+    current = snapshot.output_dir.relative_to(CONSTANTS.ARCHIVE_DIR)
+    legacy = current.with_name(str(UUID(str(snapshot.pk))))
+    remote = bucket / legacy / "title/title.txt"
+    remote.parent.mkdir(parents=True)
+    remote.write_text(snapshot.url)
+    for _ in range(2):
+        update_storage(selected, "migrate", batch_size=1)
+        snapshot.refresh_from_db()
+        assert not snapshot.fs_migration_needed
+        assert (snapshot.output_dir / "title/title.txt").read_text() == snapshot.url
+        assert (bucket / current / "title/title.txt").read_bytes() == remote.read_bytes()
+        assert File.objects.filter(snapshot=snapshot, path=str(current / "title/title.txt")).count() == 1

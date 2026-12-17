@@ -1,8 +1,9 @@
 import os
-from functools import cache
 import tempfile
+from functools import cache
 from pathlib import Path
 from threading import BoundedSemaphore
+from typing import cast
 
 from django.conf import settings
 from django.core.exceptions import SuspiciousFileOperation
@@ -13,7 +14,7 @@ from archivebox.config.constants import CONSTANTS
 
 def archive_storage():
     # FileField migrations must not serialize a particular collection's local path.
-    return storages["archive"]
+    return cast(ArchiveStorage, storages["archive"])
 
 
 def valid_name(name):
@@ -44,14 +45,15 @@ class ArchiveStorage(FileSystemStorage):
     def remote(self):
         return storages["archive_remote"] if "archive_remote" in settings.STORAGES else None
 
-    def generate_filename(self, filename):
+    def generate_filename(self, filename) -> str:
         # Django's default strips punctuation and rewrites spaces, which would
         # silently disconnect saved URLs from the existing objects in B2.
+        filename = str(filename)
         if not valid_name(filename):
             raise SuspiciousFileOperation(filename)
         return filename
 
-    def get_available_name(self, name, max_length=None):
+    def get_available_name(self, name, max_length=None) -> str:
         # Storage.save() also accepts names directly, bypassing FileField.
         # Reject overlong keys instead of truncating them onto another object.
         if max_length and len(name) > max_length:
@@ -68,9 +70,10 @@ class ArchiveStorage(FileSystemStorage):
         try:
             return super()._open(name, mode)
         except FileNotFoundError:
-            if mode not in ("r", "rb", "rt") or self.remote is None:
+            remote = self.remote
+            if mode not in ("r", "rb", "rt") or remote is None:
                 raise
-            return self.remote.open(name, mode)
+            return remote.open(name, mode)
 
     def recorded(self, name):
         """Bound every metadata lookup to one snapshot, even on a cold disk."""
@@ -138,7 +141,10 @@ class ArchiveStorage(FileSystemStorage):
         with _downloads:
             if path.is_file():
                 return path
-            with self.remote.open(name, "rb") as remote:
+            backend = self.remote
+            if backend is None:
+                raise FileNotFoundError(name)
+            with backend.open(name, "rb") as remote:
                 path.parent.mkdir(parents=True, exist_ok=True)
                 with tempfile.NamedTemporaryFile(dir=path.parent, prefix=".archivebox-", delete=False) as tmp:
                     try:

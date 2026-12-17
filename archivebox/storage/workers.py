@@ -3,6 +3,8 @@
 import argparse
 import hashlib
 import logging
+import os
+import stat
 import sys
 import time
 from itertools import batched, chain
@@ -28,6 +30,11 @@ def storage_worker():
     }
 
 
+def fingerprint(info):
+    # ctime catches same-size edits even when a subprocess restores mtime.
+    return [info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns]
+
+
 def local_outputs(root, base, *, since=0):
     from archivebox.storage.backends import valid_name
 
@@ -41,31 +48,46 @@ def local_outputs(root, base, *, since=0):
         for filename in files:
             path = directory / filename
             name = path.relative_to(base).as_posix()
-            if not valid_name(name) or filename.startswith(".archivebox-") or path.is_symlink() or not path.is_file():
+            if not valid_name(name) or filename.startswith(".archivebox-"):
                 continue
-            # ctime also detects in-place edits that preserve mtime and size.
-            if path.stat().st_ctime_ns >= since:
-                yield name
+            info = path.lstat()
+            if stat.S_ISREG(info.st_mode) and info.st_ctime_ns >= since:
+                yield name, info
 
 
-def upload_file(storage, name):
+def compare_remote(remote, name, source):
+    if hasattr(remote, "sha256"):
+        digest = remote.sha256(name)
+    else:
+        with remote.open(name, "rb") as saved:
+            digest = hashlib.file_digest(saved, "sha256").digest()
+    if digest != hashlib.file_digest(source, "sha256").digest():
+        raise FileExistsError(name)
+
+
+def upload_file(storage, name, expected, existing):
     from django.core.files import File
 
     remote = storage.remote
     path = Path(storage.path(name))
     # A local miss here must never re-upload the remote fallback.
-    before = path.stat()
-    with File(path.open("rb"), name=name) as source:
-        if remote.exists(name):
-            # Prior runs can have uploaded a prefix before being interrupted.
-            # Never replace an existing, different archive object on retry.
-            with remote.open(name, "rb") as saved:
-                if hashlib.file_digest(saved, "sha256").digest() != hashlib.file_digest(source, "sha256").digest():
-                    raise FileExistsError(name)
-        elif remote.save(name, source) != name or remote.size(name) != before.st_size:
-            raise OSError(f"Unable to verify upload: {name}")
-    after = path.stat()
-    if before.st_ino != after.st_ino or before.st_ctime_ns != after.st_ctime_ns:
+    with path.open("rb") as source:
+        if fingerprint(os.fstat(source.fileno())) != expected:
+            raise OSError(f"Changed before upload: {name}")
+        exists = name in existing if existing is not None else remote.exists(name)
+        if exists:
+            compare_remote(remote, name, source)
+        else:
+            try:
+                saved = remote.save(name, File(source, name=name))
+            except FileExistsError:
+                # Conditional writes can fail after the SDK consumed the body.
+                source.seek(0)
+                compare_remote(remote, name, source)
+            else:
+                if saved != name:
+                    raise OSError(f"Storage changed the archive key: {name}")
+    if fingerprint(path.lstat()) != expected:
         raise OSError(f"Changed during upload: {name}")
 
 
@@ -86,22 +108,31 @@ def upload_capture(capture, storage, since=0):
     # files in case maintenance restarted between the query and this job.
     if not settled(type(capture)).filter(pk=capture.pk).exists():
         return
+    new = False
     if isinstance(capture, Snapshot):
-        register_snapshots([capture], ArchiveResult, File, capture._state.db)
+        registered = register_snapshots([capture], ArchiveResult, File, capture._state.db)
+        new = (
+            capture.pk not in registered
+            and capture.fs_version == Snapshot._fs_current_version()
+            and capture.pk.version == 7
+            and not root.is_symlink()
+        )
         known = set(File.objects.filter(snapshot=capture).values_list("path", flat=True))
+    prefix = root.relative_to(storage.location).as_posix() + "/"
+    existing = storage.remote.existing_outputs(prefix, new=new) if hasattr(storage.remote, "existing_outputs") else None
     for batch in batched(chain((first,), paths), 256):
         if isinstance(capture, Snapshot):
             # Subprocesses can publish receipts after hashes.json. Reuse this
             # walk rather than adding a second recursive manifest scan.
             File.objects.bulk_create(
                 [
-                    File(snapshot=capture, path=name, size=Path(storage.path(name)).stat().st_size, mimetype=guess_mimetype(name))
-                    for name in batch
+                    File(snapshot=capture, path=name, size=info.st_size, mimetype=guess_mimetype(name))
+                    for name, info in batch
                     if name not in known
                 ],
             )
-        for name in batch:
-            upload_file(storage, name)
+        for name, info in batch:
+            upload_file(storage, name, fingerprint(info), existing)
 
 
 def settled(model):
