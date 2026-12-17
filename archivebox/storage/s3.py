@@ -157,7 +157,7 @@ class ArchiveS3Storage(S3Storage):
         return self._remember_root(root, linked_snapshot(root, target) if target is not None else root)
 
     def linked_output(self, name):
-        from archivebox.core.collection_dedupe import snapshot_location
+        from archivebox.misc.archive_ownership import snapshot_location
 
         # Some plugins reference another retained file (e.g. an article's
         # images) via a relative symlink. A link cannot grant access outside
@@ -209,7 +209,7 @@ class ArchiveS3Storage(S3Storage):
         return self._read(name, fetch)
 
     def _normalize_name(self, name):
-        from archivebox.core.collection_dedupe import snapshot_location
+        from archivebox.misc.archive_ownership import snapshot_location
 
         try:
             root, _ = snapshot_location(CONSTANTS.ARCHIVE_DIR / name)
