@@ -1707,8 +1707,12 @@ class TestAdminSnapshotListView:
             if not mode["plugin"]:
                 continue
             title = mode["template"].with_name("title.txt")
-            if title.is_file():
-                assert switcher.xpath("option[@value=$name]/text()", name=name) == [title.read_text().strip()]
+            if not title.is_file():
+                from archivebox.plugins.discovery import BUILTIN_PLUGINS_DIR
+
+                title = BUILTIN_PLUGINS_DIR / mode["plugin"] / "templates/snapshot_list" / name / "title.txt"
+            expected_title = title.read_text().strip() if title.is_file() else name.replace("_", " ").title()
+            assert switcher.xpath("option[@value=$name]/text()", name=name) == [expected_title]
             query = mode["query"]
             assert switcher.xpath("option[@value=$name]/@data-query", name=name) == [query]
             view = client.get(url, {"view": name}, HTTP_HOST=ADMIN_TEST_HOST)

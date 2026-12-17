@@ -200,15 +200,17 @@ jobs:
       - name: Install uv from the project lock
         run: bash .github/scripts/setup_locked_uv.sh
 
-      # Self-hosted tool storage survives jobs. Normal abxpkg validation and
-      # install locks allow reuse across files; cold-install tests use tmp_path.
+      # Chrome's --install-deps installs libraries into the runner container.
+      # Its home survives jobs but, unlike the mounted tool cache, is replaced
+      # with those libraries so a fresh container cannot reuse a broken Chrome.
       - name: Reuse persistent runner tools
         if: strategy.job-index != 0 && runner.environment == 'self-hosted'
         env:
-          PERSISTENT_ABXPKG_LIB: ${{ runner.tool_cache }}/abxpkg/${{ github.repository }}/${{ steps.python.outputs.python-version }}
+          CI_PYTHON: ${{ steps.python.outputs.python-version }}
         run: |
-          mkdir -p "$PERSISTENT_ABXPKG_LIB"
-          echo "ABXPKG_LIB_DIR=$PERSISTENT_ABXPKG_LIB" >> "$GITHUB_ENV"
+          lib="$HOME/.cache/abxpkg/$GITHUB_REPOSITORY/$RUNNER_NAME/$CI_PYTHON"
+          mkdir -p "$lib"
+          echo "ABXPKG_LIB_DIR=$lib" >> "$GITHUB_ENV"
 
       # Restored binaries still pass normal abxpkg resolution/version checks.
       # Installation and isolation tests explicitly choose fresh temporary libs.
@@ -314,6 +316,12 @@ jobs:
           # Each test still gets isolated DB/filesystem state from conftest.
           # Keep one worker pool per batch instead of starting it for every file.
           mkdir -p "$DATA_DIR" "$PERSONAS_DIR" "$RUNNER_TEMP/pytest"
+          # --basetemp covers fixtures only. Keep each worker's SQLite DB and
+          # WAL on the runner's ext4 volume instead of the Docker writable layer.
+          if [[ "$CI_RUNNER_ENVIRONMENT" == self-hosted ]]; then
+            ARCHIVEBOX_PYTEST_SESSION_DATA_DIR="$(mktemp -d "$RUNNER_TEMP/archivebox-pytest-session-XXXXXXXX")"
+            export ARCHIVEBOX_PYTEST_SESSION_DATA_DIR
+          fi
           uv run --no-cache --no-sync --no-sources pytest -vs -n "$CI_TEST_WORKERS" "${test_args[@]}" --durations=20 -o faulthandler_timeout=60 \
             --basetemp="$RUNNER_TEMP/pytest" \
             --junitxml="$RUNNER_TEMP/test-results/results.xml"
