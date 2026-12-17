@@ -37,6 +37,31 @@ print("reconciled")
     assert "Unable to mirror file config to DB" not in stderr
 
 
+def test_init_preserves_newer_machine_settings(initialized_archive):
+    run_archivebox_cmd(["config", "--set", "TIMEOUT=123"], cwd=initialized_archive, check=True)
+    # A different server can edit this Machine in the admin. Its local file
+    # still contains the old value until this node starts again.
+    _, stderr, code = run_python_cwd(
+        """
+import django
+django.setup()
+from django.utils import timezone
+from archivebox.machine.models import Machine
+machine = Machine.current()
+Machine.objects.filter(pk=machine.pk).update(config={**machine.config, "TIMEOUT": "137"}, modified_at=timezone.now())
+""",
+        cwd=initialized_archive,
+    )
+    assert code == 0, stderr
+    config_file = initialized_archive / "ArchiveBox.conf"
+    assert read_ini_config(config_file)["TIMEOUT"] == "123"
+    run_archivebox_cmd(["init", "--quick"], cwd=initialized_archive, check=True)
+    assert read_ini_config(config_file)["TIMEOUT"] == "137"
+    mtime = config_file.stat().st_mtime_ns
+    run_archivebox_cmd(["init", "--quick"], cwd=initialized_archive, check=True)
+    assert config_file.stat().st_mtime_ns == mtime
+
+
 @pytest.mark.parametrize("legacy", [False, True])
 def test_secret_key_moves_to_db_without_invalidating_login(initialized_archive, legacy):
     config_file = initialized_archive / "ArchiveBox.conf"
