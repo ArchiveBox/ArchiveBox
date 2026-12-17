@@ -549,7 +549,7 @@ def test_cards_render_live_and_static_without_losing_output_actions(snapshot, ad
     assert 'href="./defuddle/content.html"' in exported
     for html in (live_html, exported):
         assert 'data-plugin-name="liteparse"' in html
-        assert f"</span> {liteparse}" in html
+        assert f'<span class="card-title-name">{liteparse}</span>' in html
     assert 'title="Delete this output"' not in exported
     assert "initializeOutputStacks" not in exported
     assert "localhost" not in exported
@@ -628,6 +628,7 @@ def test_responses_html_thumbnail_is_passive_until_selected(snapshot, live_serve
         main = page.frame_locator("#main-frame")
         card = page.locator('.thumb-grid iframe[title="responses_html preview"]')
         expect(card.content_frame.locator("h1")).to_have_text("ArchiveBox consolelog preview fixture")
+        assert card.evaluate("el => Math.abs(el.getBoundingClientRect().width - el.parentNode.clientWidth) < 1")
         expect(main.locator("pre.archivebox-text-preview")).to_have_text(FIXTURE.read_text())
         assert "archivebox-consolelog-preview-fixture" not in messages
         page.get_by_role("link", name="Preview responses_html", exact=True).click(timeout=5000)
@@ -1184,6 +1185,7 @@ def test_archivewebpage_screenshot_fills_card_on_snapshot_origin(snapshot, live_
         # Only a same-origin snapshot page can change the image inside the card on load.
         page.goto(f"http://archivebox.localhost:{port}{snapshot.get_absolute_url()}/index.html#screenshot/screenshot.png")
         frame = page.locator('.thumb-card[data-plugin-name="wacz"] .thumbnail-wrapper')
+        assert frame.locator("[data-replay-preload]").count() == 1
         image = frame.locator("img.screenshot-thumbnail")
         image.evaluate("img => img.decode()")
         assert image.evaluate("img => getComputedStyle(img).objectFit") == "cover"
@@ -1237,7 +1239,12 @@ def test_article_card_and_full_preview_share_one_reader(snapshot, live_server, b
         assert full.locator("#sources option").count() == 6
         assert thumb.evaluate("el => el.src") == source
         assert card_requests.count(source) == 1
-        assert thumb.bounding_box()["height"] > 0
+        # A visible and loaded iframe can still be flex-shrunk before scaling.
+        box = thumb.bounding_box()
+        # clientWidth and clientHeight exclude the wrapper's own border.
+        width_px, height_px = card.locator(".thumbnail-wrapper").evaluate("el => [el.clientWidth, el.clientHeight]")
+        assert abs(box["width"] - width_px) < 1
+        assert abs(box["height"] - height_px) < 1
         page.screenshot(path="/tmp/archived-article.png")
         browser.close()
 
@@ -1415,6 +1422,7 @@ def test_pdf_card_shows_pdf_fallback_without_any_preview_image(snapshot, live_se
         card = page.locator('.thumb-card[data-plugin-name="pdf"] .thumbnail-wrapper')
         assert card.is_visible()
         assert "📄 output.pdf" in card.inner_text()
+        assert card.evaluate("el => getComputedStyle(el).color") == "rgb(34, 34, 34)"
         assert page.locator('[data-plugin-name="downloads"]').count() == 1
         assert page.locator("#main-frame").get_attribute("src").startswith(f"http://{host}:{port}/pdf/output.pdf?preview=1&card=pdf")
         browser.close()

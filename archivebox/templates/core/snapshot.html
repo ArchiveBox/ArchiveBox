@@ -780,6 +780,7 @@
                 border: 1px solid rgba(0, 0, 0, 0.06);
                 border-radius: 10px;
                 background-color: #efefef;
+                color: #222;
                 overflow: hidden;
                 width: 100%;
                 box-sizing: border-box;
@@ -871,6 +872,11 @@
                 text-overflow: ellipsis;
                 white-space: nowrap;
             }
+            .thumb-card .card-title-name {
+                min-width: 0;
+                overflow: hidden;
+                text-overflow: ellipsis;
+            }
             .thumb-card .card-title-size {
                 margin-left: auto;
                 flex-shrink: 0;
@@ -883,8 +889,7 @@
     vertical-align: middle;
     transform: translateY(1px);
 }
-            .thumb-card .thumbnail-wrapper,
-            .thumb-card iframe.card-img-top {
+            .thumb-card .thumbnail-wrapper {
                 display: block;
                 width: 100%;
                 flex: 1 1 auto;
@@ -905,8 +910,7 @@
             .other-files-preview {
                 flex-direction: column;
             }
-            .thumb-card .thumbnail-wrapper > *,
-            .thumb-card iframe.card-img-top {
+            .thumb-card .thumbnail-wrapper > * {
                 width: 100% !important;
                 height: 100%;
                 object-fit: cover;
@@ -933,19 +937,13 @@
             .thumb-card .thumbnail-wrapper iframe,
             .thumb-card .thumbnail-wrapper object,
             .thumb-card .thumbnail-wrapper embed {
-                width: 405% !important;
-                height: 405% !important;
+                /* Lay out the full document before scaling. Flex shrink would
+                   otherwise reduce the frame to its intrinsic 300px width. */
+                flex: none;
+                width: 400% !important;
+                height: 400% !important;
                 max-width: none !important;
                 transform: scale(0.25);
-                transform-origin: 0 0;
-                margin: 0 !important;
-                border: 0 !important;
-                pointer-events: none;
-            }
-            .thumb-card iframe.card-img-top {
-                width: 405% !important;
-                height: 405% !important;
-                transform: scale(0.25) !important;
                 transform-origin: 0 0;
                 margin: 0 !important;
                 border: 0 !important;

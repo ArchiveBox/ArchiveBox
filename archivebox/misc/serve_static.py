@@ -1435,6 +1435,11 @@ def _serve_static_response(
         try:
             raw_query = request.GET.copy()
             raw_query.pop("preview", None)
+            raw_query.pop("card", None)
+            # Replay needs byte ranges in the original compressed archive.
+            # Automatic HTTP decompression changes both offsets and length.
+            if encoding:
+                raw_query["raw"] = "1"
             raw_output_path = request.path
             if raw_query:
                 raw_output_path = f"{raw_output_path}?{raw_query.urlencode()}"
@@ -1449,7 +1454,6 @@ def _serve_static_response(
                 # but it does not identify the generated viewer HTML itself.
                 etag=etag or "",
                 cache_control=f"{cache_policy}, max-age=60, stale-while-revalidate=300",
-                content_encoding=encoding or "",
             )
             if plugin_replay is not None:
                 body, replay_content_type, headers = plugin_replay

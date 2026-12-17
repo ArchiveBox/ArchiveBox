@@ -61,6 +61,43 @@ def test_wacz_preview_uses_served_mount_and_portable_replay_base(snapshot, clien
     assert (root / output.name).read_bytes() == fixture.read_bytes() == output.read_bytes()
 
 
+@pytest.mark.django_db
+def test_compressed_warc_card_serves_html_and_preserves_archive_ranges(snapshot, client):
+    from urllib.parse import urlsplit
+    from zipfile import ZipFile
+
+    from lxml import html
+    from archivebox.core.routes_util import build_snapshot_url
+
+    snapshot.permissions = "public"
+    snapshot.save(update_fields=["permissions"])
+    with ZipFile(Path(__file__).parent / "fixtures/memento/iframetest.wacz") as fixture:
+        recording = fixture.read("archive/data.warc.gz")
+    path = "wget/warc/page.warc.gz"
+    output = snapshot.output_dir / path
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_bytes(recording)
+    ArchiveResult.objects.create(
+        snapshot=snapshot,
+        plugin="wget",
+        status="succeeded",
+        output_str=path,
+        output_files={"warc/page.warc.gz": {"size": len(recording)}},
+    )
+    viewer = next(card for card in snapshot.get_html_details_context()["snapshot_cards"] if card["name"] == "wacz")
+    assert "data-replay-preload" not in viewer["fragment"]
+    route = urlsplit(build_snapshot_url(str(snapshot.id), path))
+    response = client.get(route.path + "?preview=1&card=wacz", HTTP_HOST=route.netloc)
+    assert response.status_code == 200
+    assert "Content-Encoding" not in response
+    (source,) = html.fromstring(response.content).xpath('//*[@id="replay-root"]/@data-source')
+    assert source.startswith(route.path + "?raw=1")
+    partial = client.get(source, HTTP_HOST=route.netloc, HTTP_RANGE="bytes=0-31")
+    assert partial.status_code == 206
+    assert "Content-Encoding" not in partial
+    assert b"".join(partial.streaming_content) == recording[:32]
+
+
 @pytest.mark.django_db(transaction=True)
 def test_html_export_matches_loose_recordings_during_copy(snapshot, browser_runtime, tmp_path):
     from zipfile import ZipFile

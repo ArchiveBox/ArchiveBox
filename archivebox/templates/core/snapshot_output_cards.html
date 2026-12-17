@@ -21,10 +21,10 @@
                                     </div>
                                     {% if display_path %}
                                         <a href="{{preview_url}}"{% if not STATIC_EXPORT %}{% if "preview=" in preview_url or "files=" in preview_url %} rel="nofollow"{% endif %}{% endif %} target="preview" title="./{{display_path}} (downloaded {{result.ts}})">
-                                            <h4><span class="card-title-icon" aria-hidden="true">{% plugin_icon result.name %}</span> {{result.display_name|truncatechars:20}}{% if result.size %} <small class="card-title-size">{{result.size|file_size}}</small>{% endif %}</h4>
+                                            <h4><span class="card-title-icon" aria-hidden="true">{% plugin_icon result.name %}</span> <span class="card-title-name">{{result.display_name}}</span>{% if result.size %} <small class="card-title-size">{{result.size|file_size}}</small>{% endif %}</h4>
                                         </a>
                                     {% else %}
-                                        <h4><span class="card-title-icon" aria-hidden="true">{% plugin_icon result.name %}</span> {{result.display_name|truncatechars:20}}{% if result.size %} <small class="card-title-size">{{result.size|file_size}}</small>{% endif %}</h4>
+                                        <h4><span class="card-title-icon" aria-hidden="true">{% plugin_icon result.name %}</span> <span class="card-title-name">{{result.display_name}}</span>{% if result.size %} <small class="card-title-size">{{result.size|file_size}}</small>{% endif %}</h4>
                                     {% endif %}
                                 </div>
                                 {% if result.fragment %}
@@ -59,9 +59,9 @@
                                            boots a second copy of the saved app behind the preview link.
                                            Only the live server can remove script preloads from the HTML.{% endcomment %}
                                         {% if display_path|lower|slice:"-5:" == ".html" or display_path|lower|slice:"-4:" == ".htm" %}
-                                        <iframe title="{{result.name|plugin_name}} preview" class="card-img-top" src="{{display_url}}{% if not STATIC_EXPORT %}?preview=thumbnail{% endif %}" sandbox="allow-same-origin" scrolling="no" loading="lazy" fetchpriority="low"></iframe>
+                                        <iframe title="{{result.name|plugin_name}} preview" src="{{display_url}}{% if not STATIC_EXPORT %}?preview=thumbnail{% endif %}" sandbox="allow-same-origin" scrolling="no" loading="lazy" fetchpriority="low"></iframe>
                                         {% else %}
-                                        <iframe title="{{result.name|plugin_name}} preview" class="card-img-top" src="{{display_url}}?autoplay=0" allow="autoplay 'none'; fullscreen 'none'; navigation-override 'none'; " sandbox="allow-same-origin allow-top-navigation-by-user-activation allow-scripts allow-forms" scrolling="no" loading="lazy" fetchpriority="low"></iframe>
+                                        <iframe title="{{result.name|plugin_name}} preview" src="{{display_url}}?autoplay=0" allow="autoplay 'none'; fullscreen 'none'; navigation-override 'none'; " sandbox="allow-same-origin allow-top-navigation-by-user-activation allow-scripts allow-forms" scrolling="no" loading="lazy" fetchpriority="low"></iframe>
                                         {% endif %}
                                     </div>
                                 {% endif %}

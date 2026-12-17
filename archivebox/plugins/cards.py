@@ -1,5 +1,6 @@
 """Project an authorized inventory into cards without creating capture records."""
 
+from collections import Counter
 from fnmatch import fnmatchcase
 from mimetypes import guess_file_type
 from pathlib import PurePosixPath
@@ -38,6 +39,17 @@ def inventory(snapshot, *, resolved=None):
         for key, metadata in manifest.items():
             if path := result.output_file_path(key, output_file_map=manifest):
                 files[path] = {**metadata, "plugin": result.plugin}
+    # Equal sizes can hint at duplicates but cannot establish identity.
+    # Only consult the saved inventory for collisions on sealed snapshots.
+    # It can annotate an authorized path, never supply additional live files.
+    if snapshot.status == snapshot.StatusChoices.SEALED:
+        counts = Counter(size for info in files.values() if isinstance(size := info.get("size"), int) and size > 0)
+        for path, info in files.items():
+            size = info.get("size")
+            if isinstance(size, int) and counts[size] > 1 and not info.get("sha256"):
+                saved = snapshot.hashes_index.get(path, {})
+                if saved.get("size") == size and saved.get("hash"):
+                    info["sha256"] = saved["hash"]
     return files
 
 

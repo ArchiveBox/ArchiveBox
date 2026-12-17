@@ -37,7 +37,7 @@ def test_plugin_owned_derived_card_is_not_a_saved_output(admin_user):
     assert not card[0].get("data-output-path")
     assert not card[0].get("data-preview-url")
     assert not card[0].xpath(".//iframe | .//*[@download] | .//button")
-    assert "".join(card[0].xpath(".//h4/text()")).strip() == "Graph"
+    assert "".join(card[0].xpath(".//div[@class='thumb-body']//h4/text()")).strip() == "Graph"
     assert card[0].xpath(".//a/@target") == ["_blank", "_blank"]
     assert all(path.endswith(f"/admin/graph/?snapshot={snapshot.pk}") for path in card[0].xpath(".//a/@href"))
     assert "child.example" in card[0].text_content()
@@ -96,6 +96,34 @@ def test_neighborhood_resolves_exact_capture_urls_and_discovered_parents(rf, adm
     saved_outputs.assert_not_called()
     assert selected_record["saved_url_outputs"]()[1] == []
     saved_outputs.assert_called_once()
+
+
+@pytest.mark.django_db(transaction=True)
+def test_gallery_consolidates_identical_images_without_losing_file_links(snapshot, cached_abxpkg_lib_dir):
+    from archivebox.plugins.cards import full_card
+    from archivebox.tests.test_archive_result_service import _run_shipped_snapshot_hook
+    from archivebox.tests.test_snapshot_output_cards import save_response_image
+
+    first, second = "responses/all/first.png", "responses/all/second.png"
+    result = save_response_image(snapshot, "all/first.png")
+    (snapshot.output_dir / second).write_bytes((snapshot.output_dir / first).read_bytes())
+    result.output_files["all/second.png"] = result.output_files["all/first.png"]
+    result.save()
+    # Equal sizes alone cannot establish that two responses are identical.
+    assert len(full_card(snapshot, first, {}, "gallery")["files"]) == 2
+    _, result = _run_shipped_snapshot_hook(
+        snapshot,
+        plugin="hashes",
+        hook_name="on_Snapshot__93_hashes.py",
+        lib_dir=cached_abxpkg_lib_dir,
+    )
+    assert result.status == "succeeded"
+    snapshot.status = Snapshot.StatusChoices.SEALED
+    snapshot.save(update_fields=["status"])
+    gallery = next(card for card in snapshot.get_html_details_context()["snapshot_cards"] if card["name"] == "gallery")
+    assert len(fromstring(gallery["fragment"]).xpath(".//img")) == 1
+    assert [item["path"] for item in full_card(snapshot, first, {}, "gallery")["files"]] == [first]
+    assert full_card(snapshot, second, {}, "gallery")["file"]["path"] == second
 
 
 @pytest.mark.django_db(transaction=True)
