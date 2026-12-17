@@ -1,6 +1,7 @@
 """Explicit storage operations for archivebox update."""
 
 import logging
+from itertools import batched
 
 import click
 from abx_dl.output_files import guess_mimetype
@@ -77,10 +78,38 @@ def update_storage(snapshots, action, *, batch_size):
     from archivebox.core.collection_dedupe import deduplicate_sealed
     from .workers import settled, upload_capture
 
+    selected = snapshots.filter(pk__in=settled(snapshots.model).values("pk"))
+    if action == "backfill":
+        from archivebox.core.models import ArchiveResult
+        from .inventory import register_snapshots
+
+        # Fetch only the fields needed to resolve historical directory layouts.
+        # A single crawl's URL list can otherwise dwarf the entire page.
+        selected = (
+            selected.prefetch_related(None)
+            .select_related("crawl__created_by")
+            .only(
+                "id",
+                "fs_version",
+                "timestamp",
+                "url",
+                "bookmarked_at",
+                "created_at",
+                "crawl__created_by__username",
+            )
+        )
+        batch_size = min(64, max(1, batch_size))
+        completed = 0
+        for page in batched(selected.paged_iterator(chunk_size=batch_size), batch_size):
+            register_snapshots(page, ArchiveResult, File, selected.db)
+            completed += len(page)
+            click.echo(f"Registered {completed} snapshots through {page[-1].timestamp}")
+        click.echo(f"Storage backfill completed for {completed} snapshots")
+        return
+
     storage = archive_storage()
     if storage.remote is None:
-        raise click.ClickException("Set ARCHIVE_S3_BUCKET_NAME before running --storage.")
-    selected = snapshots.filter(pk__in=settled(snapshots.model).values("pk"))
+        raise click.ClickException("Configure remote storage in /admin/storage/ before running --storage.")
     completed = failed = 0
     for snapshot in selected.paged_iterator(chunk_size=batch_size):
         try:

@@ -700,7 +700,7 @@ assert Process.objects.get(process_type="hook", env__icontains="False").pk == ho
 def test_storage_workers_share_upload_claims(request, tmp_path, engine):
     dbname = unique_dbname()
     nodes = []
-    for machine in ("cabbage", "lime", "lemon"):
+    for machine in ("cabbage", "lime", "lemon", "retired"):
         data = tmp_path / machine
         data.mkdir()
         if engine == "postgres":
@@ -713,7 +713,16 @@ def test_storage_workers_share_upload_claims(request, tmp_path, engine):
                 (data / "index.sqlite3").symlink_to(nodes[0][0] / "index.sqlite3")
         result = run_archivebox_cmd(["init", "--quick"], cwd=data, env=env, timeout=300)
         assert result.returncode == 0, result.stderr
-        nodes.append((data, env))
+        if machine == "retired":
+            # This machine initialized the collection but never ran storage.
+            run_archivebox_cmd(
+                ["manage", "shell", "-c", "from archivebox.machine.models import Machine; Machine.current()"],
+                cwd=data,
+                env=env,
+                check=True,
+            )
+        else:
+            nodes.append((data, env))
 
     # Each node has its own writable local archive. Only the database and the
     # remote destination are shared. Keep one uploader active while a peer
@@ -730,8 +739,13 @@ from pathlib import Path
 assert connection.vendor == {"postgresql" if engine == "postgres" else "sqlite"!r}
 bucket = Path({str(tmp_path / "bucket")!r})
 backend = dict(BACKEND="django.core.files.storage.FileSystemStorage", OPTIONS=dict(location=bucket))
-override_settings(ARCHIVE_S3_UPLOAD=True, STORAGES=dict(settings.STORAGES, archive_remote=backend)).enable()
+override_settings(ARCHIVE_STORAGE_UPLOAD=True, STORAGES=dict(settings.STORAGES, archive_remote=backend)).enable()
+from archivebox.storage.cleanup import register_storage_worker
+register_storage_worker()
 """
+    # All three storage workers have started before the first deletion.
+    for data, env in nodes:
+        run_archivebox_cmd(["manage", "shell", "-c", common], cwd=data, env=env, check=True)
     owner = (
         common
         + """

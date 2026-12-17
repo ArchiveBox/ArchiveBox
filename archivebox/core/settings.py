@@ -15,6 +15,7 @@ from django.conf.locale.en import formats as en_formats  # type: ignore
 
 import archivebox
 from archivebox.config.django import CONFIG
+from archivebox.storage.connection import storage_settings
 from archivebox.config.constants import CONSTANTS
 from archivebox.core.routes_util import get_admin_base_url, get_api_base_url, get_base_url, normalize_base_url
 from archivebox.core.sqlite_backend import sqlite_page_cache_init_command
@@ -413,30 +414,6 @@ STORAGES = {
     # },
 }
 
-ARCHIVE_S3_UPLOAD = CONFIG.ARCHIVE_S3_UPLOAD
-ARCHIVE_S3_CACHE_MAX_BYTES = CONFIG.ARCHIVE_S3_CACHE_MAX_BYTES if CONFIG.ARCHIVE_S3_UPLOAD else 0
-if CONFIG.ARCHIVE_S3_BUCKET_NAME:
-    from botocore.config import Config as S3Config
-
-    STORAGES["archive_remote"] = {
-        "BACKEND": "archivebox.storage.s3.ArchiveS3Storage",
-        "OPTIONS": {
-            "bucket_name": CONFIG.ARCHIVE_S3_BUCKET_NAME,
-            "location": CONFIG.ARCHIVE_S3_LOCATION.strip("/"),
-            "endpoint_url": CONFIG.ARCHIVE_S3_ENDPOINT_URL or None,
-            "region_name": CONFIG.ARCHIVE_S3_REGION_NAME or None,
-            "file_overwrite": True,
-            "client_config": S3Config(
-                connect_timeout=3,
-                read_timeout=20,
-                retries={"total_max_attempts": 2},
-                request_checksum_calculation="when_required",
-            ),
-            # S3File otherwise keeps an entire replay (including videos) in RAM.
-            "max_memory_size": 8 * 1024 * 1024,
-        },
-    }
-
 CHANNEL_LAYERS = {"default": {"BACKEND": "channels.layers.InMemoryChannelLayer"}}
 
 ################################################################################
@@ -451,13 +428,24 @@ CHANNEL_LAYERS = {"default": {"BACKEND": "channels.layers.InMemoryChannelLayer"}
 # a random default when neither store has a key.
 SECRET_KEY = CONFIG.SECRET_KEY
 _secret_in_db = None
+_machines = []
 try:
-    from archivebox.misc.db import load_db_secret
+    from archivebox.misc.db import load_db_machine_configs, load_db_secret
 
-    _secret_in_db = load_db_secret(CONFIG)
+    _machines = load_db_machine_configs(CONFIG)
+    _secret_in_db = load_db_secret(CONFIG, configs=_machines)
     SECRET_KEY = CONFIG.SECRET_KEY = _secret_in_db or SECRET_KEY
 except Exception as err:
     logger.warning("Unable to load DB secret; retaining file/env key (%s)", type(err).__name__)
+
+_storage = storage_settings(_machines, SECRET_KEY)
+del _machines
+ARCHIVE_STORAGE_UPLOAD = bool(_storage.get("upload"))
+ARCHIVE_STORAGE_CACHE_MAX_BYTES = _storage.get("cache_max_bytes", 0) if ARCHIVE_STORAGE_UPLOAD else 0
+LIBCLOUD_PROVIDERS = _storage.get("providers", {})
+if _storage.get("remote"):
+    STORAGES["archive_remote"] = _storage["remote"]
+
 try:
     from archivebox.config.configset import BaseConfigSet as _BaseConfigSet
 

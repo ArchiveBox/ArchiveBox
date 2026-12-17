@@ -1982,7 +1982,7 @@ def _serve_static_response(
     # Cache small complete reads only when a worker is configured to reclaim
     # them. Media seeks must never turn into full-object downloads.
     if remote_stream and request.method == "GET" and "HTTP_RANGE" not in request.META:
-        remote_stream = statobj.st_size > min(settings.ARCHIVE_S3_CACHE_MAX_BYTES, 8 * 1024 * 1024)
+        remote_stream = statobj.st_size > min(settings.ARCHIVE_STORAGE_CACHE_MAX_BYTES, 8 * 1024 * 1024)
     remote_reader = None
     if remote_stream:
         from archivebox.storage.replay import RemoteFileReader

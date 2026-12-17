@@ -1,13 +1,18 @@
 """Commit storage cleanup requests with the deletion, never with a network call."""
 
+import hashlib
+import json
 import logging
 import os
+from contextlib import contextmanager
 from datetime import timedelta
 from itertools import batched
 
 from django.conf import settings
 from django.core import signing
+from django.db import transaction
 from django.db.models import Q
+from django.db.models.functions import Now
 from django.utils import timezone
 
 from .backends import valid_name
@@ -17,12 +22,39 @@ logger = logging.getLogger(__name__)
 
 
 def destination():
-    options = settings.STORAGES["archive_remote"]["OPTIONS"]
-    return [str(options.get(key, "")) for key in ("bucket_name", "endpoint_url", "location", "region_name")]
+    # Job signatures are readable. Never serialize a connection URL or
+    # credentials into the queue, even for providers without a bucket name.
+    config = settings.STORAGES["archive_remote"]
+    options = config.get("OPTIONS", {})
+    target = {
+        k: v
+        for k, v in options.items()
+        if k not in {"access_key", "secret_key", "account_key", "client_config", "credentials", "app_secret"}
+    }
+    if "params" in target:
+        target["params"] = {k: v for k, v in target["params"].items() if k != "password"}
+    if "provider_name" in options or config["BACKEND"].endswith(".LibCloudStorage"):
+        target["provider"] = {k: v for k, v in settings.LIBCLOUD_PROVIDERS[options.get("provider_name", "default")].items() if k != "key"}
+    return hashlib.sha256(json.dumps([config["BACKEND"], target], sort_keys=True, default=str).encode()).hexdigest()
+
+
+def register_storage_worker():
+    from archivebox.machine.models import Machine
+    from archivebox.misc.db import sqlite_immediate_transaction_mode
+
+    # A Machine row can come from an imported archive or a one-off CLI.
+    # Only servers that actually ran storage for this destination participate.
+    # Last-seen timestamps would silently drop an offline server's cleanup.
+    machine = Machine.current()
+    target = destination()
+    with sqlite_immediate_transaction_mode("default"), transaction.atomic():
+        row = Machine.objects.select_for_update().get(pk=machine.pk)
+        if row.config.get("_ARCHIVE_STORAGE_WORKER") != target:
+            Machine.objects.filter(pk=row.pk).update(config={**row.config, "_ARCHIVE_STORAGE_WORKER": target})
 
 
 def queue_deletion(sender, instance, using, origin, **kwargs):
-    if not settings.ARCHIVE_S3_UPLOAD or "archive_remote" not in settings.STORAGES:
+    if not settings.ARCHIVE_STORAGE_UPLOAD or "archive_remote" not in settings.STORAGES:
         return
     from archivebox.config.constants import CONSTANTS
     from archivebox.core.models import ArchiveResult, Snapshot
@@ -54,7 +86,12 @@ def queue_deletion(sender, instance, using, origin, **kwargs):
         payload = [destination(), capture._meta.label_lower, str(capture.pk), plugin, names]
         return [signing.dumps(payload, salt=worker_type, compress=True)]
 
-    peers = list(Machine.objects.using(using).exclude(pk=machine.pk).values_list("pk", flat=True))
+    peers = list(
+        Machine.objects.using(using)
+        .filter(config___ARCHIVE_STORAGE_WORKER=destination())
+        .exclude(pk=machine.pk)
+        .values_list("pk", flat=True),
+    )
     if peers:
         # The deleting machine already removes its own outputs. Queue one job
         # per peer, including offline machines, even for unuploaded snapshots.
@@ -82,74 +119,118 @@ def queue_deletion(sender, instance, using, origin, **kwargs):
         # owned by this crawl, never a parent domain or another snapshot.
         enqueue(prefixes)
         return
+    from .inventory import manifest_files
+
     rows = File.objects.using(using).filter(snapshot=capture)
-    entries = [(pk, key) for pk, key in rows.values_list("pk", "path") if key.startswith(prefixes) and valid_name(key)]
+    entries = {key: pk for pk, key in rows.values_list("pk", "path") if key.startswith(prefixes) and valid_name(key)}
+    # A deletion can precede or interrupt the explicit backfill. Recover
+    # declared keys from SQL only, without scanning or deleting unknown files.
+    results = (
+        [(instance.pk, plugin, instance.output_files)]
+        if plugin
+        else capture.archiveresult_set.using(using).values_list("pk", "plugin", "output_files")
+    )
+    for name in manifest_files(results):
+        if plugin and not name.startswith(plugin + "/"):
+            continue
+        for root in roots:
+            key = (root / name).relative_to(CONSTANTS.ARCHIVE_DIR).as_posix()
+            if valid_name(key):
+                entries.setdefault(key, None)
     for batch in batched(entries, 500):
-        enqueue([key for _, key in batch])
+        enqueue(list(batch))
         if plugin:
-            rows.filter(pk__in=[pk for pk, _ in batch]).delete()
+            rows.filter(pk__in=[entries[key] for key in batch if entries[key] is not None]).delete()
+
+
+@contextmanager
+def deletion_claim(job):
+    from archivebox.crawls.locks import renew_process_claim
+    from archivebox.machine.models import Process
+    from archivebox.workers.models import ACTIVE_STATE_LEASE_SECONDS
+
+    # One job may contain hundreds of remote keys. The next worker must not
+    # claim a slow batch just because the first minute elapsed. A crashed
+    # owner's heartbeat stops and leaves its queue entry available for retry.
+    started = timezone.now()
+    lease = Now() + timedelta(seconds=ACTIVE_STATE_LEASE_SECONDS)
+    pending = Process.objects.filter(pk=job.pk, status="queued", modified_at=job.modified_at, retry_at__lte=Now())
+    if not pending.update(started_at=started, modified_at=Now(), retry_at=lease):
+        yield None
+        return
+    owner = Process.objects.filter(pk=job.pk, status="queued", started_at=started)
+    with renew_process_claim(owner, name="storage-delete-heartbeat") as lost:
+        yield lost
+        if not lost.is_set():
+            with transaction.atomic():
+                current = owner.select_for_update().filter(retry_at__gt=Now()).first()
+                if current:
+                    current.mark_exited(exit_code=0)
 
 
 def drain_deletions(storage):
-    if not settings.ARCHIVE_S3_UPLOAD or storage.remote is None:
+    if not settings.ARCHIVE_STORAGE_UPLOAD or storage.remote is None:
         return
-    from django.apps import apps
-    from archivebox.config.constants import CONSTANTS
     from archivebox.machine.models import Machine, Process
-    from archivebox.workers.models import ACTIVE_STATE_LEASE_SECONDS
-    from .maintenance import remote_files
     from .workers import active_upload
 
     # Filter before limiting so an offline peer cannot stall other workers.
     eligible = Q(worker_type="storage-delete") | Q(worker_type="storage-delete-local", machine=Machine.current())
-    pending = Process.objects.filter(eligible, status="queued", retry_at__lte=timezone.now()).order_by("retry_at")
+    pending = Process.objects.filter(eligible, status="queued", retry_at__lte=Now()).order_by("retry_at")
     for job in list(pending[:50]):
-        if not job.safe_update({"retry_at": timezone.now() + timedelta(seconds=ACTIVE_STATE_LEASE_SECONDS)}):
-            continue
         try:
             target, model, pk, plugin, names = signing.loads(job.cmd[0], salt=job.worker_type)
-            local = job.worker_type == "storage-delete-local"
             if target != destination() or active_upload(f"{model}:{pk}"):
+                job.safe_update({"retry_at": Now() + timedelta(seconds=10)}, refresh=False)
                 continue
-
-            capture = apps.get_model(model)
-            paths = {}
-            if local:
-                # Pin the entries for this attempt only. A rescan can import
-                # a directory while this job is waiting for the database.
-                root = CONSTANTS.ARCHIVE_DIR.resolve()
-                for name in names:
-                    path = root / name
-                    if not valid_name(name) or path.parent.resolve() != path.parent:
-                        raise ValueError("Unsafe archive deletion path")
-                    try:
-                        paths[path] = path.lstat()
-                    except FileNotFoundError:
-                        continue
-
-            # Recheck after filesystem lookups, immediately before removal.
-            live = capture.objects.filter(pk=pk).first()
-            if plugin:
-                if live is None or live.archiveresult_set.filter(plugin=plugin).exists():
-                    job.mark_exited(exit_code=0)
-                    continue
-            elif live is not None:
-                job.mark_exited(exit_code=0)
-                continue
-            if local:
-                for path, original in paths.items():
-                    try:
-                        current = path.lstat()
-                    except FileNotFoundError:
-                        continue
-                    if not os.path.samestat(original, current):
-                        raise OSError(f"Output changed during deletion: {path}")
-                    capture.delete_output_paths((path,))
-            else:
-                if model == "crawls.crawl":
-                    names = [key for prefix in names for key, _ in remote_files(storage.remote, prefix)]
-                for name in names:
-                    storage.remote.delete(name)
-            job.mark_exited(exit_code=0)
+            with deletion_claim(job) as lost:
+                if lost is not None:
+                    delete_outputs(model, pk, plugin, names, job.worker_type == "storage-delete-local", lost, storage)
         except Exception:
             logger.exception("Storage deletion %s remains queued", job.pk)
+
+
+def delete_outputs(model, pk, plugin, names, local, lost, storage):
+    from django.apps import apps
+    from archivebox.config.constants import CONSTANTS
+    from .maintenance import remote_files
+
+    capture = apps.get_model(model)
+    paths = {}
+    if local:
+        # Pin the entries for this attempt only. A rescan can import
+        # a directory while this job is waiting for the database.
+        root = CONSTANTS.ARCHIVE_DIR.resolve()
+        for name in names:
+            path = root / name
+            if not valid_name(name) or path.parent.resolve() != path.parent:
+                raise ValueError("Unsafe archive deletion path")
+            try:
+                paths[path] = path.lstat()
+            except FileNotFoundError:
+                continue
+    # Recheck after filesystem lookups, immediately before removal.
+    live = capture.objects.filter(pk=pk).first()
+    if plugin:
+        if live is None or live.archiveresult_set.filter(plugin=plugin).exists():
+            return
+    elif live is not None:
+        return
+    if local:
+        for path, original in paths.items():
+            try:
+                current = path.lstat()
+            except FileNotFoundError:
+                continue
+            if not os.path.samestat(original, current):
+                raise OSError(f"Output changed during deletion: {path}")
+            if lost.is_set():
+                return
+            capture.delete_output_paths((path,))
+    else:
+        if model == "crawls.crawl":
+            names = [key for prefix in names for key, _ in remote_files(storage.remote, prefix)]
+        for name in names:
+            if lost.is_set():
+                return
+            storage.remote.delete(name)

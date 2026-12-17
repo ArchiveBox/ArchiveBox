@@ -3,7 +3,7 @@ import tempfile
 from datetime import timedelta
 from functools import cache
 from pathlib import Path
-from threading import BoundedSemaphore
+from threading import BoundedSemaphore, local
 from typing import cast
 
 from django.conf import settings
@@ -53,7 +53,7 @@ def read_remote(name, open_file):
         if snapshot is None:
             raise
         key = f"core.snapshot:{snapshot.pk}"
-        recent = settings.ARCHIVE_S3_UPLOAD and snapshot.modified_at > timezone.now() - timedelta(seconds=5)
+        recent = settings.ARCHIVE_STORAGE_UPLOAD and snapshot.modified_at > timezone.now() - timedelta(seconds=5)
         if not recent and not active_upload(key):
             raise
         # Only a cold miss can wait. Local opens never touch the database.
@@ -70,6 +70,9 @@ def local_storage(**options):
     return ArchiveStorage(**options)
 
 
+_clients = local()
+
+
 class ArchiveStorage(FileSystemStorage):
     """Write locally. Only missing reads fall through to the same remote key."""
 
@@ -80,7 +83,17 @@ class ArchiveStorage(FileSystemStorage):
 
     @property
     def remote(self):
-        return storages["archive_remote"] if "archive_remote" in settings.STORAGES else None
+        config = settings.STORAGES.get("archive_remote")
+        if not config:
+            return None
+        if config["BACKEND"] in ("archivebox.storage.connection.ArchiveFTPStorage", "storages.backends.sftpstorage.SFTPStorage"):
+            # FTP changes the working directory per operation. SFTP likewise
+            # holds one stateful channel. Never share these across transfers.
+            if getattr(_clients, "config", None) is not config:
+                _clients.remote = storages.create_storage(config)
+                _clients.config = config
+            return _clients.remote
+        return storages["archive_remote"]
 
     def generate_filename(self, filename) -> str:
         # Django's default strips punctuation and rewrites spaces, which would

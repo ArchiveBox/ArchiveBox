@@ -157,10 +157,10 @@ def upload_file(storage, name, expected, existing, replacement=None):
 def checkpoint_path(storage, capture):
     from archivebox.config.constants import CONSTANTS
 
-    remote = storage.remote
-    # Changing buckets, prefixes or collection paths must invalidate progress.
-    target = [str(type(remote)), str(capture.pk), str(capture.output_dir)]
-    target.extend(str(getattr(remote, key, "")) for key in ("endpoint_url", "region_name", "bucket_name", "location"))
+    from archivebox.storage.cleanup import destination
+
+    # Use the same backend identity as deletion, including non-S3 stores.
+    target = [destination(), str(capture.pk), str(capture.output_dir)]
     key = hashlib.sha256(json.dumps(target).encode()).hexdigest()
     return CONSTANTS.CACHE_DIR / "storage" / key[:2] / f"{key}.json"
 
@@ -375,7 +375,7 @@ def upload(kind, pk):
 
     storage = archive_storage()
     if storage.remote is None:
-        raise ImproperlyConfigured("Set ARCHIVE_S3_BUCKET_NAME before uploading")
+        raise ImproperlyConfigured("Configure remote storage in /admin/storage/ before uploading")
     capture = settled({"crawl": Crawl, "snapshot": Snapshot}[kind]).get(pk=pk)
     if kind == "crawl":
         if capture.snapshot_set.exclude(pk__in=settled(Snapshot).values("pk")).exists():
@@ -571,12 +571,13 @@ def reconcile(storage, verified, *, since=None, retry=None, max_bytes=0, min_age
 
 def run():
     from django.db import close_old_connections
-    from archivebox.config.django import CONFIG
+    from django.conf import settings
     from archivebox.storage.backends import archive_storage
-    from archivebox.storage.cleanup import drain_deletions
+    from archivebox.storage.cleanup import drain_deletions, register_storage_worker
 
-    if not CONFIG.ARCHIVE_S3_UPLOAD or not CONFIG.ARCHIVE_S3_BUCKET_NAME:
+    if not settings.ARCHIVE_STORAGE_UPLOAD or "archive_remote" not in settings.STORAGES:
         return
+    register_storage_worker()
     storage = archive_storage()
     # In-memory timestamps avoid opening checkpoints for unchanged captures.
     verified = {}
@@ -587,7 +588,7 @@ def run():
         full = time.monotonic() >= next_scan
         close_old_connections()
         drain_deletions(storage)
-        since = reconcile(storage, verified, since=None if full else since, retry=retry, max_bytes=CONFIG.ARCHIVE_S3_CACHE_MAX_BYTES)
+        since = reconcile(storage, verified, since=None if full else since, retry=retry, max_bytes=settings.ARCHIVE_STORAGE_CACHE_MAX_BYTES)
         if full:
             next_scan = time.monotonic() + 180
         time.sleep(2)

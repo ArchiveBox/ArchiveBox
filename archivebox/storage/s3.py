@@ -10,6 +10,7 @@ from threading import Lock
 from typing import Any
 from uuid import UUID
 
+from botocore.config import Config
 from botocore.exceptions import ClientError
 from django.core.exceptions import SuspiciousFileOperation
 from storages.backends.s3 import S3Storage
@@ -42,6 +43,21 @@ def linked_snapshot(root, target):
 class ArchiveS3Storage(S3Storage):
     bucket_name: str
     _roots_lock = Lock()
+
+    def __init__(self, **options):
+        options.setdefault("file_overwrite", True)
+        options.setdefault("max_memory_size", 8 * 1024 * 1024)
+        options.setdefault(
+            "client_config",
+            Config(
+                s3={"addressing_style": options.get("addressing_style", "auto")},
+                connect_timeout=3,
+                read_timeout=20,
+                retries={"total_max_attempts": 2},
+                request_checksum_calculation="when_required",
+            ),
+        )
+        super().__init__(**options)
 
     def _create_session(self):
         session = super()._create_session()

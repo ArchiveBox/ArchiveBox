@@ -21,6 +21,7 @@ MAX_STATUS_FS_DIR_SCAN = 5000
 def status(out_dir: Path = CONSTANTS.DATA_DIR) -> None:
     """Print out some info and statistics about the archive collection"""
 
+    from django.conf import settings
     from django.contrib.auth import get_user_model
     from django.db.models import Sum
     from django.db.models.functions import Coalesce
@@ -60,7 +61,7 @@ def status(out_dir: Path = CONSTANTS.DATA_DIR) -> None:
     print(f"[yellow]   {scan_roots_display}[/yellow]")
     # An empty local archive can represent a complete remote collection.
     # Reuse snapshot totals without a full scan of files or JSON manifests.
-    remote = bool(config.ARCHIVE_S3_BUCKET_NAME)
+    remote = "archive_remote" in settings.STORAGES
     do_precise_fs_scan = not remote and num_sql_links <= MAX_STATUS_FS_DIR_SCAN
     if do_precise_fs_scan:
         num_bytes = num_dirs = num_files = 0

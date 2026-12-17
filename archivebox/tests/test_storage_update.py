@@ -53,10 +53,13 @@ def test_storage_update(snapshot, bucket):
 def test_storage_requires_explicit_backend(initialized_archive):
     from archivebox.tests.conftest import cli_env, run_archivebox_cmd
 
-    env = cli_env(ARCHIVE_S3_BUCKET_NAME="")
+    env = cli_env()
+    result = run_archivebox_cmd(["update", "--storage", "backfill", "--batch-size", "1", "--limit", "1"], env=env, cwd=initialized_archive)
+    assert result.returncode == 0, result.stderr
+    assert "Storage backfill completed" in result.stdout
     result = run_archivebox_cmd(["update", "--storage", "rescan", "--limit", "1"], env=env, cwd=initialized_archive)
     assert result.returncode != 0
-    assert isinstance(result.stderr, str) and "ARCHIVE_S3_BUCKET_NAME" in result.stderr
+    assert isinstance(result.stderr, str) and "/admin/storage/" in result.stderr
     result = run_archivebox_cmd(["update", "--storage", "upload", "--rescan"], env=env, cwd=initialized_archive)
     assert result.returncode != 0
     assert isinstance(result.stderr, str) and "Run --storage separately" in result.stderr
@@ -124,7 +127,7 @@ def test_storage_delete_queued_and_scoped(snapshot, bucket, settings, expired):
     from archivebox.machine.models import Process
     from archivebox.core.models import ArchiveResult
 
-    settings.ARCHIVE_S3_UPLOAD = True
+    settings.ARCHIVE_STORAGE_UPLOAD = True
     root = snapshot.output_dir
     path = root / "title/title.txt"
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -192,7 +195,7 @@ def test_storage_delete_requires_original_destination(snapshot, bucket, settings
     from archivebox.storage.cleanup import drain_deletions
     from archivebox.storage.workers import upload
 
-    settings.ARCHIVE_S3_UPLOAD = True
+    settings.ARCHIVE_STORAGE_UPLOAD = True
     path = snapshot.output_dir / "title/title.txt"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(snapshot.url)
@@ -222,7 +225,7 @@ def test_local_cleanup_preserves_restored_archive(snapshot, bucket, settings, tm
     from archivebox.storage.cleanup import drain_deletions
     from archivebox.storage.workers import reconcile
 
-    settings.ARCHIVE_S3_UPLOAD = True
+    settings.ARCHIVE_STORAGE_UPLOAD = True
     storage = storages["archive"]
     root = snapshot.output_dir
     title = root / "title/title.txt"
@@ -265,7 +268,7 @@ def test_active_upload_defers_deletion_on_default_database(snapshot, bucket, set
     from archivebox.storage.cleanup import drain_deletions
     from archivebox.storage.workers import active_upload, upload, upload_claim
 
-    settings.ARCHIVE_S3_UPLOAD = True
+    settings.ARCHIVE_STORAGE_UPLOAD = True
     local = snapshot.output_dir / "title/title.txt"
     local.parent.mkdir(parents=True, exist_ok=True)
     local.write_text(snapshot.url)
@@ -280,3 +283,87 @@ def test_active_upload_defers_deletion_on_default_database(snapshot, bucket, set
         assert remote.read_text() == snapshot.url
     assert not active_upload(key)
     assert Process.objects.filter(worker_type="storage-delete", status="queued").exists()
+
+
+@pytest.mark.django_db(transaction=True)
+def test_storage_setup(admin_client, settings):
+    from django.test import Client
+    from archivebox.machine.models import Machine
+    from archivebox.storage.connection import BACKENDS, TOKEN, storage_settings
+    from archivebox.tests.conftest import ADMIN_TEST_HOST
+
+    host = {"HTTP_HOST": ADMIN_TEST_HOST}
+    url = "/admin/storage/"
+    assert Client().get(url, **host).status_code == 302
+    assert admin_client.get(url, **host).status_code == 200
+    for provider in BACKENDS:
+        assert admin_client.get(f"{url}configure/?provider={provider}", **host).status_code == 200
+    configure = f"{url}configure/?provider=s3"
+    data = dict(
+        bucket_name="archive",
+        location="/captures/",
+        endpoint_url="https://s3.us-west-004.backblazeb2.com",
+        access_key="storage-key-id",
+        secret_key="storage-secret",
+        upload="on",
+    )
+    response = admin_client.post(configure, data, **host)
+    assert response.status_code == 302
+    machine = Machine.current()
+    machine.refresh_from_db()
+    assert TOKEN in machine.config
+    assert data["secret_key"] not in str(machine.config)
+    assert TOKEN not in CONSTANTS.CONFIG_FILE.read_text()
+    config = storage_settings([machine.config], settings.SECRET_KEY)
+    assert config["upload"]
+    remote = storages.create_storage(config["remote"])
+    assert remote.location == "captures"
+    assert remote.region_name == "us-west-004"
+    assert remote.secret_key == data["secret_key"]
+    for page in (url, configure):
+        assert data["secret_key"].encode() not in admin_client.get(page, **host).content
+    for endpoint, region in [
+        ("http://minio:9000", "us-east-1"),
+        ("http://192.168.1.10:9000", "us-east-1"),
+        ("https://account.r2.cloudflarestorage.com", "auto"),
+    ]:
+        response = admin_client.post(
+            configure,
+            {**data, "endpoint_url": endpoint, "region_name": region, "addressing_style": "path"},
+            **host,
+        )
+        assert response.status_code == 302
+        machine.refresh_from_db()
+        config = storage_settings([machine.config], settings.SECRET_KEY)
+        remote = storages.create_storage(config["remote"])
+        assert remote.endpoint_url == endpoint and remote.region_name == region
+        assert remote.client_config.s3["addressing_style"] == "path"
+    assert admin_client.post(f"{url}configure/?provider=local", {}, **host).status_code == 302
+    machine.refresh_from_db()
+    assert "remote" not in storage_settings([machine.config], settings.SECRET_KEY)
+
+
+@pytest.mark.django_db(transaction=True)
+def test_delete_before_backfill(snapshot, bucket, settings):
+    from archivebox.core.models import ArchiveResult
+    from archivebox.storage.cleanup import drain_deletions
+
+    settings.ARCHIVE_STORAGE_UPLOAD = True
+    root = bucket / snapshot.output_dir.relative_to(CONSTANTS.ARCHIVE_DIR)
+    file = root / "title/title.txt"
+    file.parent.mkdir(parents=True)
+    file.write_text(snapshot.url)
+    unknown = file.with_name("uncatalogued")
+    unknown.write_text(snapshot.url)
+    ArchiveResult.objects.create(
+        snapshot=snapshot,
+        plugin="title",
+        status="succeeded",
+        output_files={"title.txt": {"size": file.stat().st_size}},
+    )
+    assert not File.objects.filter(snapshot=snapshot).exists()
+    snapshot.delete()
+    assert file.exists()
+    drain_deletions(storages["archive"])
+    assert not file.exists()
+    assert unknown.is_file()
