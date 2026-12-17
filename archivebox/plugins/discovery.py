@@ -817,6 +817,10 @@ def get_snapshot_list_views() -> dict[str, dict[str, Any]]:
         # Only inherit the label. The selected template still owns its query.
         if name and not title.is_file():
             title = BUILTIN_PLUGINS_DIR / name / "templates" / "snapshot_list" / folder.name / "title.txt"
+        # A collection can install a view before its package ships a title.
+        # A title alone never registers a view without an index template.
+        if not title.is_file():
+            title = builtin / folder.name / "title.txt"
         query = folder / "query.txt"
         icon = folder / "icon.svg"
         modes[folder.name] = {
