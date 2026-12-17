@@ -1058,7 +1058,6 @@ class CrawlRunner:
                 await self.enqueue_snapshot(snapshot_id)
 
     def load_run_state(self) -> list[str]:
-        from archivebox.storage.cleanup import remember_local_copy
         from archivebox.config.common import get_config
         from archivebox.core.models import Snapshot
         from archivebox.plugins.discovery import get_enabled_plugins
@@ -1099,7 +1098,6 @@ class CrawlRunner:
         self.crawl.migrate_legacy_output_dir()
         self.crawl_output_dir = str(self.crawl.output_dir)
         Path(self.crawl_output_dir).mkdir(parents=True, exist_ok=True)
-        remember_local_copy(Path(self.crawl_output_dir), self.crawl)
         if self.selected_plugins is None:
             configured_plugins = parse_plugin_selection(self.base_config.get("PLUGINS"))
             if configured_plugins is not None:
@@ -1385,12 +1383,7 @@ class CrawlRunner:
                 )
             snapshot_output_dir = str(snapshot.output_dir)
             if create_outputs:
-                from archivebox.storage.cleanup import remember_local_copy
-
                 Path(snapshot_output_dir).mkdir(parents=True, exist_ok=True)
-                # Record local ownership before hooks start. This machine
-                # can go offline before the first upload after sealing.
-                remember_local_copy(Path(snapshot_output_dir), snapshot)
             config = base_config.for_crawl_runtime(
                 crawl=snapshot.crawl,
                 snapshot=snapshot,

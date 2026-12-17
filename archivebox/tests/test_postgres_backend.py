@@ -834,6 +834,7 @@ drain_deletions(archive_storage())
 jobs = Process.objects.filter(worker_type="storage-delete")
 assert jobs.exists() and not jobs.exclude(status="exited").exists()
 jobs.delete()
+assert Process.objects.filter(worker_type="storage-delete-local", status="queued").count() == 2
 """
     )
     data, env = nodes[1]
@@ -845,17 +846,34 @@ jobs.delete()
         common
         + """
 from archivebox.storage.backends import archive_storage
+from archivebox.machine.models import Process
+from archivebox.storage.cleanup import drain_deletions
 from archivebox.storage.workers import reconcile
 settings.ARCHIVE_S3_UPLOAD = True
+drain_deletions(archive_storage())
 reconcile(archive_storage(), {})
+print(Process.objects.filter(worker_type="storage-delete-local", status="queued").count())
 assert not Snapshot.objects.exists()
 """
     )
-    for data, env in (nodes[0], nodes[2]):
+    for remaining, (data, env) in zip((1, 0), (nodes[0], nodes[2]), strict=True):
+        # Local caches are disposable. Only the shared queue knows what to delete.
+        cache = data / "cache" / "storage"
+        if cache.exists():
+            shutil.rmtree(cache)
         local = data / "archive" / name
         assert local.is_file()
         local.touch()
         result = run_archivebox_cmd(["manage", "shell", "-c", restart], cwd=data, env=env)
         assert result.returncode == 0, result.stderr
+        assert int(result.stdout.strip().splitlines()[-1]) == remaining
         assert not local.parent.parent.exists()
         assert not (bucket / name).exists()
+
+    # A restore after completion is new data, even at exactly the same path.
+    local.parent.mkdir(parents=True)
+    local.write_text("https://www.postgresql.org/docs/current/")
+    result = run_archivebox_cmd(["manage", "shell", "-c", restart], cwd=data, env=env)
+    assert result.returncode == 0, result.stderr
+    assert local.read_text() == "https://www.postgresql.org/docs/current/"
+    assert not (bucket / name).exists()

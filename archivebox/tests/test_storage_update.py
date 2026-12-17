@@ -205,6 +205,7 @@ def test_local_cleanup_preserves_restored_archive(snapshot, bucket, settings, tm
     import shutil
 
     from archivebox.core.rescan import rescan_snapshots
+    from archivebox.storage.cleanup import drain_deletions
     from archivebox.storage.workers import reconcile
 
     settings.ARCHIVE_S3_UPLOAD = True
@@ -224,11 +225,12 @@ def test_local_cleanup_preserves_restored_archive(snapshot, bucket, settings, tm
     reconcile(storage, {})
     assert title.read_text() == snapshot.url
 
-    # Prepare a replacement tree while the old one still exists, so it has
-    # its own directory identity even on filesystems that recycle inodes.
+    # Once the queue drains a backup can be imported at the same path.
     backup = shutil.copytree(root, tmp_path / "backup")
     snapshot.delete()
+    drain_deletions(storage)
     backup.rename(root)
+    drain_deletions(storage)
     reconcile(storage, {})
     assert title.read_text() == snapshot.url
     assert not type(snapshot).objects.filter(pk=original_id).exists()
