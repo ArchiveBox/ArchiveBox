@@ -1,4 +1,5 @@
 import os
+from functools import cache
 import tempfile
 from pathlib import Path
 from threading import BoundedSemaphore
@@ -23,6 +24,13 @@ def valid_name(name):
         and "\x00" not in name
         and all(part.casefold() not in {"", ".", "..", ".persona", ".abx-dl"} for part in name.split("/"))
     )
+
+
+@cache
+def local_storage(**options):
+    # A FileField keeps the storage it received when Django loaded the model.
+    # Reconfiguring just the remote must preserve that same local backend.
+    return ArchiveStorage(**options)
 
 
 class ArchiveStorage(FileSystemStorage):

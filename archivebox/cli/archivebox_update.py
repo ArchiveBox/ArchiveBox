@@ -239,6 +239,7 @@ def update(
     index_only: bool = False,
     migrate_only: bool = False,
     rescan: bool = False,
+    storage: str | None = None,
     reverse: bool = False,
     stop_daemon_stack: bool = True,
     *,
@@ -252,6 +253,12 @@ def update(
 
     Use --rescan to discover orphan directories and repair known snapshots.
     With filters, --rescan repairs only the selected snapshots.
+
+    Use --storage rescan to catalog remote files for selected sealed snapshots.
+    Use --storage restore to fetch missing files, --storage upload to publish
+    local files, or --storage dedupe to restore and deduplicate local files.
+    Use --storage migrate offline to restore legacy directories and publish
+    the current layout. The original remote objects are retained.
 
     Without snapshot filters, --migrate-only and --rescan also migrate saved
     process environments. Snapshot scans run newest first by default.
@@ -284,7 +291,30 @@ def update(
     )
     from archivebox.workers.supervisord_util import run_runner_worker, stop_own_supervisord_process
 
-    if rescan or migrate_only:
+    def selected_snapshots():
+        return _build_filtered_snapshots_queryset(
+            filter_patterns=filter_patterns,
+            filter_type=filter_type,
+            status=status,
+            url__icontains=url__icontains,
+            url__istartswith=url__istartswith,
+            tag=tag,
+            crawl_id=crawl_id,
+            folder_id=folder_id,
+            limit=limit,
+            sort=sort,
+            search=search,
+            before=before,
+            after=after,
+            resume=resume,
+            reverse=reverse,
+        )
+
+    if storage:
+        if rescan or continuous or migrate_only or index_only:
+            raise click.UsageError("Run --storage separately from --rescan, --continuous, --migrate-only and --index-only.")
+
+    if rescan or migrate_only or storage == "migrate":
         from archivebox.core.takeover_util import runtime_stack_owner, live_runner_processes, remote_runner_active
 
         owner = runtime_stack_owner(data_dir=CONSTANTS.DATA_DIR)
@@ -298,32 +328,19 @@ def update(
             # Rescan always needs an offline collection: even current DB rows
             # cannot tell us whether discovery will find legacy directories.
             needs_migration = (
-                rescan
-                or _build_filtered_snapshots_queryset(
-                    filter_patterns=filter_patterns,
-                    filter_type=filter_type,
-                    status=status,
-                    url__icontains=url__icontains,
-                    url__istartswith=url__istartswith,
-                    tag=tag,
-                    crawl_id=crawl_id,
-                    folder_id=folder_id,
-                    limit=limit,
-                    sort=sort,
-                    search=search,
-                    before=before,
-                    after=after,
-                    resume=resume,
-                    reverse=reverse,
-                )
-                .exclude(fs_version=Snapshot._fs_current_version())
-                .exists()
+                rescan or storage == "migrate" or selected_snapshots().exclude(fs_version=Snapshot._fs_current_version()).exists()
             )
             if needs_migration:
                 raise click.ClickException(
                     "Stop the local ArchiveBox server and all other servers and runners sharing this collection "
                     "before filesystem migration/rescan. Run archivebox update --rescan --migrate-only in a stopped collection.",
                 )
+
+    if storage:
+        from archivebox.storage.maintenance import update_storage
+
+        update_storage(selected_snapshots(), storage, batch_size=batch_size)
+        return
 
     command = current_command(Process.TypeChoices.UPDATE, data_dir=CONSTANTS.DATA_DIR)
 
@@ -401,22 +418,7 @@ def update(
                     from archivebox.core.rescan import reconcile_known_snapshots, rescan_snapshots
 
                     if is_filtered_update:
-                        snapshots = _build_filtered_snapshots_queryset(
-                            filter_patterns=filter_patterns,
-                            filter_type=filter_type,
-                            status=status,
-                            url__icontains=url__icontains,
-                            url__istartswith=url__istartswith,
-                            tag=tag,
-                            crawl_id=crawl_id,
-                            folder_id=folder_id,
-                            limit=limit,
-                            sort=sort,
-                            search=search,
-                            before=before,
-                            after=after,
-                            reverse=reverse,
-                        )
+                        snapshots = selected_snapshots()
                         reconcile_known_snapshots(snapshots, wait_for_turn=wait_for_turn, repair_unattributed_size=True)
                     else:
                         rescan_snapshots(
@@ -1045,6 +1047,11 @@ def print_index_stats(stats: dict[str, Any]) -> None:
 @click.option("--resume", type=str, help="Resume from timestamp")
 @click.option("--batch-size", type=click.IntRange(min=1), default=500, help="Read at most N database rows per maintenance page")
 @click.option("--continuous", is_flag=True, help="Run continuously as background worker")
+@click.option(
+    "--storage",
+    type=click.Choice(["rescan", "restore", "upload", "dedupe", "migrate"]),
+    help="Maintain remote storage for selected sealed snapshots",
+)
 @click.option("--index-only", is_flag=True, help="Backfill available search indexes from existing archived content")
 @click.option("--migrate-only", is_flag=True, help="Migrate snapshot directories and, when unfiltered, saved process environments")
 @click.option("--reverse", is_flag=True, help="Process oldest first instead of newest first for explicit scans")

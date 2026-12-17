@@ -391,7 +391,7 @@ STORAGES = {
         "BACKEND": "archivebox.core.staticfiles.VersionedStaticFilesStorage",
     },
     "archive": {
-        "BACKEND": "archivebox.storage.backends.ArchiveStorage",
+        "BACKEND": "archivebox.storage.backends.local_storage",
         "OPTIONS": {
             "base_url": "/archive/",
             "allow_overwrite": True,

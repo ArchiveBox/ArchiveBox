@@ -6081,13 +6081,6 @@ class ArchiveResult(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithNotes):
         """Collect read-only metadata for the existing output preview selector."""
         file_map: dict[str, dict[str, Any]] = {}
 
-        def scan_error(error):
-            # Queued snapshots have no output directory until capture starts.
-            # An absent preview root is empty; other storage errors must surface.
-            if isinstance(error, FileNotFoundError) and Path(error.filename) == dir_path:
-                return
-            raise error
-
         scanned = 0
         pending = [dir_path]
         while pending:
@@ -6118,9 +6111,16 @@ class ArchiveResult(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithNotes):
                             return file_map
                         if entry.is_symlink() or entry.name.startswith("."):
                             continue
-                        file_map[os.path.relpath(entry.path, dir_path)] = {"size": entry.stat().st_size}
-            except OSError as error:
-                scan_error(error)
+                        try:
+                            size = entry.stat().st_size
+                        except FileNotFoundError:
+                            # Cleanup can unlink a file after enumeration.
+                            continue
+                        file_map[os.path.relpath(entry.path, dir_path)] = {"size": size}
+            except FileNotFoundError:
+                # Captures can remove an already queued directory; a queued
+                # snapshot may not have an output root at all.
+                continue
             pending.extend(reversed(directories))
         return file_map
 
