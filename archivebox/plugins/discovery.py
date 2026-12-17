@@ -813,6 +813,10 @@ def get_snapshot_list_views() -> dict[str, dict[str, Any]]:
             raise ValueError(f"Duplicate snapshot_list entry: {modes[folder.name]['template']} and {folder}")
         # Keep saved view URLs stable when a plugin changes its menu label.
         title = folder / "title.txt"
+        # An older collection template can predate a bundled display name.
+        # Only inherit the label. The selected template still owns its query.
+        if name and not title.is_file():
+            title = BUILTIN_PLUGINS_DIR / name / "templates" / "snapshot_list" / folder.name / "title.txt"
         query = folder / "query.txt"
         icon = folder / "icon.svg"
         modes[folder.name] = {
