@@ -253,6 +253,7 @@ def run_runner(
     from archivebox.core.takeover_util import enter_single_runner_gate, standby_until_foreground_runner_needed
     from archivebox.core.recovery_util import recover_orchestrator_state
     from archivebox.workers.runner import run_pending_crawls
+    from archivebox.crawls.locks import renew_queued_crawls
 
     Machine.current()
     current = Process.current()
@@ -312,6 +313,7 @@ def run_runner(
                 raise_on_first_signal=not daemon,
             ) as shutdown_state,
             foreground_parent_watchdog(enabled=not daemon),
+            renew_queued_crawls(current),
         ):
             exit_code = 0
             while True:

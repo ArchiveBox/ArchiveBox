@@ -510,6 +510,34 @@ with crawl_lifecycle_lock(str(UUID(hex=key.hex)), blocking=False) as claimed:
     assert result.returncode == 0, result.stderr
     assert snapshot_states() == [("sealed",)] * 3
 
+    # A local takeover replaces a PID. Even after the first process exits,
+    # a peer must leave the resumed crawl for its original machine.
+    paused = """
+from archivebox.config import CONSTANTS
+from archivebox.core.takeover_util import enter_single_runner_gate
+from archivebox.crawls.locks import crawl_lifecycle_lock
+from archivebox.crawls.models import Crawl
+from archivebox.core.models import Snapshot
+from archivebox.machine.models import Process
+runner = Process.current()
+assert enter_single_runner_gate(runner, data_dir=CONSTANTS.DATA_DIR)
+crawl = Crawl.objects.create(urls='https://www.postgresql.org/docs/17/sql-select.html', status='started')
+with crawl_lifecycle_lock(str(crawl.pk)) as claimed:
+    assert claimed
+    Snapshot.objects.create(crawl=crawl, url=crawl.urls)
+    assert crawl.pause()
+runner.mark_exited()
+assert crawl.resume()
+"""
+    result = run_archivebox_cmd(["manage", "shell", "-c", paused], cwd=tmp_path, env=env)
+    assert result.returncode == 0, result.stderr
+    result = run_archivebox_cmd(["run", "--no-stdin"], cwd=other, env=peer, timeout=90)
+    assert result.returncode == 0, result.stderr
+    assert snapshot_states() == [("sealed",)] * 3 + [("queued",)]
+    result = run_archivebox_cmd(["run", "--no-stdin"], cwd=tmp_path, env=env, timeout=90)
+    assert result.returncode == 0, result.stderr
+    assert snapshot_states() == [("sealed",)] * 4
+
 
 def test_postgres_schedule_rechecks_due_time_after_other_node_dispatches(pg_server, tmp_path):
     env = pg_cli_env(pg_server, unique_dbname())

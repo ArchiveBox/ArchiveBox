@@ -317,8 +317,10 @@ class CrawlRunner:
         MachineService(self.bus)
         self.process_discovered_snapshots_inline = process_discovered_snapshots_inline
         self.schedule_all_crawls = schedule_all_crawls
-        self.wait_for_resources = wait_for_resources
-        self._requeue_on_pressure = not wait_for_resources or schedule_all_crawls
+        # Requeueing on transient I/O pressure releases the claim between
+        # siblings. Wait with the same owner and browser instead. Shutdown,
+        # takeover, cancellation and lease loss still interrupt admission.
+        self._requeue_on_pressure = (not wait_for_resources or schedule_all_crawls) and not uses_crawl_claims()
         self.on_admission = on_admission
         self.keep_running = keep_running
         self.claimed_snapshot = claimed_snapshot
@@ -704,9 +706,8 @@ class CrawlRunner:
                     raise KeyboardInterrupt
 
     async def wait_for_resource_admission(self, *, claimed_snapshot: tuple[str, str, datetime] | None = None) -> bool:
-        # Foreground callers retain this bus and its observers while waiting.
-        # Collection scheduling instead returns deferred work after cleanup so
-        # the outer scheduler can reconsider all crawls using its normal order.
+        # Foreground callers and shared-collection runners retain the bus
+        # while waiting. A single-node scheduler can reconsider other work.
         while True:
             if await self.crawl_is_cancelled() or (await self.crawl_is_paused() and not self.allow_maintenance_on_inactive_crawl):
                 return False
@@ -822,7 +823,7 @@ class CrawlRunner:
                 if self._resource_deferred and not await self.wait_for_resource_admission():
                     return False
                 await refill()
-                if self._resource_deferred and self.wait_for_resources and not self.schedule_all_crawls:
+                if self._resource_deferred and not self._requeue_on_pressure:
                     continue
                 if not self.snapshot_tasks:
                     return True
