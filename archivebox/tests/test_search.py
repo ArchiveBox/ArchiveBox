@@ -1183,7 +1183,7 @@ class TestSearchBackendsE2E:
                 initialized_archive,
                 port=archivebox_port,
                 log_name="search-matrix-server.log",
-                env=env,
+                env={**env, "ARCHIVEBOX_PERF_TRACE": "1"},
             )
             get_http_response(
                 archivebox_port,

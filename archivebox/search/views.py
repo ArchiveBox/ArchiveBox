@@ -657,6 +657,8 @@ def snapshot_search_stream_response(
                     if not snapshot_id or snapshot_id in seen:
                         continue
                     seen.add(snapshot_id)
+                    if progress and progress.first_result_trace is not None and len(seen) == 1:
+                        progress.mark_first_result("scoped_id_queued")
                     emit(snapshot_id)
                     if ranked_query is not None and len(seen) == page_size + 1:
                         # Only the scalar total can change after this page.
@@ -700,6 +702,8 @@ def snapshot_search_stream_response(
                     elif isinstance(item, int):
                         total = item
                     else:
+                        if progress and progress.first_result_trace is not None and not ids:
+                            progress.mark_first_result("scoped_id_dequeued")
                         ids.append(item)
                 now = time.monotonic()
                 if now - last_cached_at >= SEARCH_RESULT_CACHE_TTL / 2:
@@ -723,6 +727,8 @@ def snapshot_search_stream_response(
                         last_sent, last_sent_at = count, now
                         count_line = f"{last_sent}{stream_padding}\n"
                     if stream_fragments and count_line is not None:
+                        if progress and progress.first_result_trace is not None and first_count:
+                            progress.mark_first_result("first_count")
                         yield count_line
                     if fragment_due:
                         if done:
@@ -740,6 +746,8 @@ def snapshot_search_stream_response(
                         ):
                             cursor = fragment["headers"].get("X-ArchiveBox-Search-Rows", "start")
                             page_filled = "X-ArchiveBox-Search-Page-Filled" in fragment["headers"]
+                            if progress and progress.first_result_trace is not None and not fragment_at:
+                                progress.mark_first_result("first_html")
                             fragment_count, fragment_at = len(ids), time.monotonic()
                             kind = "first" if preview else "rows"
                             yield (
@@ -783,6 +791,8 @@ def snapshot_search_stream_response(
                     yield "\n"
         finally:
             stop_event.set()
+            if progress:
+                progress.print_first_result_trace()
 
     response = StreamingHttpResponse(snapshot_ids(), content_type="text/plain")
     response._archivebox_defer_stream_end = True

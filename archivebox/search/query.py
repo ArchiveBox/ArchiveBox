@@ -442,11 +442,29 @@ def iter_query_search_ids(
             # process before the first hit and stop fetching pages on disconnect.
             def word_ids():
                 deadline = time.monotonic() + limit
-                with closing(pages(query, environ=command_env, timeout=limit)) as results:
+                first_trace = progress.first_result_trace if progress else None
+                options = {"environ": command_env, "timeout": limit}
+                native_pages = pages
+                if first_trace is not None and (observed := getattr(app, "search_word_pages_with_availability", None)):
+                    native_pages = observed
+                    options["observe"] = lambda connected: progress.mark_first_result(
+                        "native_handshake" if connected else "native_unavailable",
+                    )
+                with closing(native_pages(query, **options)) as results:
                     while not stop_event.is_set():
                         if time.monotonic() >= deadline:
                             raise TimeoutError(f"{backend.name} search exceeded {limit}s")
-                        page = next(results, None)
+                        if first_trace is None:
+                            page = next(results, None)
+                        else:
+                            progress.mark_first_result("native_page_started")
+                            cpu_started = time.thread_time_ns()
+                            try:
+                                page = next(results, None)
+                            finally:
+                                first_trace["native_page_cpu_ns"] = time.thread_time_ns() - cpu_started
+                                progress.mark_first_result("native_page_returned")
+                            first_trace = None
                         if page is None:
                             return
                         yield from page
