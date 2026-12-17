@@ -4,7 +4,7 @@
 {% block title %}{% if cl.formset and cl.formset.errors %}{% translate "Error:" %} {% endif %}{{ block.super }}{% endblock %}
 {% block extrastyle %}
   {{ block.super }}
-  <link rel="stylesheet" href="{% static "admin/css/changelists.css" %}">
+  {% if not snapshot_list_assets %}<link rel="stylesheet" href="{% static "admin/css/changelists.css" %}">{% endif %}
   {% if cl.formset %}
     <link rel="stylesheet" href="{% static "admin/css/forms.css" %}">
   {% endif %}

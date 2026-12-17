@@ -88,13 +88,15 @@ body.model-snapshot.change-list:not(.filters-collapsed) .snapshot-library:not(:h
     #changelist-form > .results, #result_list tr::after { visibility: hidden; }
   }
 }
+/* Match the page directly. Testing #container and #content with :has()
+   makes each preview insertion invalidate styles for the whole list. */
 /* Fill the scroll area below short result lists with the pagination surface. */
 .snapshot-library>#content-main{min-width:0;float:none;margin:0!important;background:var(--body-bg,#fff)}
 /* Grow the existing scroll content, not the pagination itself. A short list
    leaves free space before its footer; a long list keeps the footer in flow. */
-body.model-snapshot.change-list:not(.embedded-change-list) #container:has(.snapshot-library) { min-height: 100dvh; }
-body.model-snapshot.change-list #content:has(> .snapshot-library) { display: flex; flex-direction: column; flex: 1; }
-body.model-snapshot.change-list #content:has(> .snapshot-library) > .clear { display: none; }
+body.model-snapshot.change-list.snapshot-library-page #container { min-height: 100dvh; }
+body.model-snapshot.change-list.snapshot-library-page #content { display: flex; flex-direction: column; flex: 1; }
+body.model-snapshot.change-list.snapshot-library-page #content > .clear { display: none; }
 body.model-snapshot.change-list .snapshot-library { flex: 1; }
 body.model-snapshot.change-list .snapshot-library > #content-main { display: flex; flex-direction: column; }
 /* The main pane scrolls. Give its changelist the full height of the rows
@@ -350,10 +352,10 @@ body.model-snapshot.change-list .snapshot-library #changelist #changelist-form>.
   .public-library #table-bookmarks thead th{box-sizing:border-box;height:var(--library-column-header-height);padding-top:6px;padding-bottom:6px;line-height:18px;white-space:nowrap}
 
   .snapshot-library.sidebar-hidden{grid-template-columns:minmax(0,1fr)}.snapshot-library.sidebar-hidden>.folder-sidebar{display:none}
-  #container:has(> #content > .snapshot-library){height:100dvh;overflow:hidden}
-  #container:has(> #content > .snapshot-library)>:not(#content){flex-shrink:0}
-  #content:has(> .snapshot-library){display:flex;flex-direction:column;flex:1;min-height:0}
-  #content:has(> .snapshot-library)>.clear{display:none}
+  body.snapshot-library-page #container{height:100dvh;overflow:hidden}
+  body.snapshot-library-page #container>:not(#content){flex-shrink:0}
+  body.snapshot-library-page #content{display:flex;flex-direction:column;flex:1;min-height:0}
+  body.snapshot-library-page #content>.clear{display:none}
   .snapshot-library{flex:1;min-height:0;grid-template-rows:minmax(0,1fr)}
   .snapshot-library>#content-main{overflow:auto}
   .folder-sidebar>*{flex-shrink:0}
@@ -391,7 +393,7 @@ body.model-snapshot.change-list .snapshot-library #changelist #changelist-form>.
     align-content: stretch;
   }
   /* Tablets stack the sidebar above the list and scroll the whole page. */
-  body.model-snapshot.change-list #container:has(> #content > .snapshot-library) {
+  body.model-snapshot.change-list.snapshot-library-page #container {
     height: auto;
     overflow: visible;
   }
@@ -426,7 +428,7 @@ body.model-snapshot.change-list .snapshot-library #changelist #changelist-form>.
   body.model-snapshot.change-list .folder-sidebar:not(.is-collapsed) .folder-mobile-toggle::before {
     transform: translateY(2px) rotate(225deg);
   }
-  body.model-snapshot.change-list:has(.snapshot-library) {
+  body.model-snapshot.change-list.snapshot-library-page {
     --folder-bar-gap: 6px;
     --library-control-size: 32px;
 

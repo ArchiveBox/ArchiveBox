@@ -29,7 +29,7 @@
         {% block extra_head %}
         {% endblock %}
     </head>
-    <body>
+    <body{% block bodyclass %}{% endblock %}>
         <a class="skip-to-content-link" href="#content">Skip to main content</a>
         {% system_warnings_banner %}
         <div id="container">

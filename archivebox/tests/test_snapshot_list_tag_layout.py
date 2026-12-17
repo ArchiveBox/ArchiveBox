@@ -169,6 +169,44 @@ def test_switch_folder_while_results_are_arriving(browser_runtime, live_server, 
         page.mouse.click(box["x"] + 35, box["y"] + box["height"] / 2)
         page.wait_for_url(destination)
         expect(bookmarks).to_have_attribute("aria-current", "page")
+
+        # A second click can hit the incoming HTML element while the browser
+        # still displays the old document. Delay a real stylesheet so we can
+        # click at the old coordinate before there is a new link to hit.
+        stylesheet = page.locator(
+            'link[rel="stylesheet"][href$="/admin.css"], link[rel="stylesheet"][href$="/snapshot-list.css"]',
+        ).evaluate("link => link.href")
+        network.send("Network.setCacheDisabled", {"cacheDisabled": True})
+        network.send(
+            "Network.emulateNetworkConditionsByRule",
+            {
+                "offline": False,
+                "matchedNetworkConditions": [
+                    {
+                        "urlPattern": stylesheet,
+                        "latency": 800,
+                        "downloadThroughput": -1,
+                        "uploadThroughput": -1,
+                    },
+                ],
+            },
+        )
+        actions = bookmarks.locator("..").locator(".folder-row-actions").bounding_box()
+        with page.expect_request(stylesheet):
+            reading.click(no_wait_after=True)
+        page.wait_for_url(target, wait_until="commit")
+        assert page.evaluate("document.querySelector('#folder-sidebar') === null")
+        requests = []
+        page.on("request", lambda request: requests.append(request.url) if request.is_navigation_request() else None)
+        page.mouse.click(actions["x"] + actions["width"] / 2, actions["y"] + actions["height"] / 2)
+        page.keyboard.down("Shift")
+        page.mouse.click(box["x"] + 35, box["y"] + box["height"] / 2)
+        page.keyboard.up("Shift")
+        with page.expect_request(destination):
+            page.mouse.click(box["x"] + 35, box["y"] + box["height"] / 2)
+        page.wait_for_url(destination)
+        expect(bookmarks).to_have_attribute("aria-current", "page")
+        assert requests == [destination]
         browser.close()
 
 

@@ -1038,7 +1038,9 @@ class SnapshotAdmin(SearchResultsAdminMixin, ConfigEditorMixin, BaseModelAdmin):
         # its expanded folders, pagination and export menus across submissions.
         if not search_fragment:
             from archivebox.core.sidebar import OBJECT_SIDEBAR_MODES, sidebar_context
+            from archivebox.core.static_asset_build import has_snapshot_list_assets
 
+            extra_context["snapshot_list_assets"] = not embedded_changelist and not self.list_editable and has_snapshot_list_assets()
             extra_context["selected_folder"] = request.GET.get("folder", "")
             # Object modes use their own bounded sidebar query, not the folder tree.
             folder_tree = (

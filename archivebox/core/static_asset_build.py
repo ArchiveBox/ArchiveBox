@@ -5,6 +5,7 @@ import re
 from functools import cache
 from hashlib import sha256
 from pathlib import Path
+from urllib.parse import urljoin
 
 from django.conf import settings
 from django.contrib.staticfiles import finders
@@ -60,6 +61,51 @@ def built_static_cache_key() -> str | None:
     return read_static_asset_build(STATIC_BUILD_FILE)
 
 
+@cache
+def has_snapshot_list_assets() -> bool:
+    # Source checkouts, custom finders and older images use the individual files.
+    root = PACKAGE_DIR / "templates" / "static"
+    return bool(built_static_cache_key()) and all((root / name).is_file() for name in ("snapshot-list.css", "snapshot-list.js"))
+
+
+def _write_snapshot_list_assets(files: dict[str, Path], directory: Path) -> None:
+    # Even immutable disk hits queue behind one another in Chromium. Keep the
+    # cascade order of the stock list and grid, including the nested font imports.
+    styles = (
+        "admin/css/base.css",
+        "tag-badges.css",
+        "record-picker.css",
+        "admin-base.css",
+        "admin/css/changelists.css",
+        "library/folders.css",
+        "admin/css/responsive.css",
+        "admin.css",
+        "search/field.css",
+        "progress-monitor.css",
+    )
+
+    def stylesheet(name: str) -> str:
+        def resolve(match: re.Match[str]) -> str:
+            url = match[2]
+            if url.startswith(("#", "/", "data:")):
+                return match[0]
+            target = urljoin(name, url)
+            if match[1]:
+                return stylesheet(target)
+            return f'url("{target}"){match[3]}'
+
+        # All these installed sheets use url(...) for imports and resources.
+        return re.sub(r"""(@import\s+)?url\(['"]?([^'")]+)['"]?\)(;?)""", resolve, files[name].read_text(encoding="utf-8"))
+
+    scripts = ("search/field.js", "library/layout.js")
+    for name, content in (
+        ("snapshot-list.css", "\n".join(map(stylesheet, styles))),
+        ("snapshot-list.js", "\n;\n".join(files[script].read_text(encoding="utf-8") for script in scripts)),
+    ):
+        files[name] = directory / name
+        files[name].write_text(content, encoding="utf-8")
+
+
 def write_static_asset_build(path: Path) -> None:
     from archivebox.core.staticfiles import admin_js_catalog
 
@@ -73,6 +119,7 @@ def write_static_asset_build(path: Path) -> None:
             # Match Django's lookup order when two applications ship the same path.
             files.setdefault(name, Path(storage.path(name)))
 
+    _write_snapshot_list_assets(files, path.parent)
     request = HttpRequest()
     request.method = "GET"
     catalog = admin_js_catalog(request, "").content

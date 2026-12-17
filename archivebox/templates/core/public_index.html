@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% load static tz %}
+{% block bodyclass %} class="snapshot-library-page"{% endblock %}
 {% load core_tags %}
 
 {% load search_field %}
@@ -30,8 +31,8 @@
         .snapshot-tags-cell,.snapshot-status-cell,.snapshot-size-cell {display:none}
         .public-snapshot-toolbar form {flex-basis:100%}
     }
-    @media(min-width:768px){#content.flex:has(>.snapshot-library){display:flex}}
-    @media(max-width:767px){#content.flex:has(>.snapshot-library){display:block}}
+    @media(min-width:768px){body.snapshot-library-page #content.flex{display:flex}}
+    @media(max-width:767px){body.snapshot-library-page #content.flex{display:block}}
 
     .public-snapshot-list {
         width: 100%;
