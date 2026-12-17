@@ -1,7 +1,6 @@
 __package__ = "archivebox.search"
 
 import json
-import time
 from copy import copy
 from subprocess import CalledProcessError
 from types import SimpleNamespace
@@ -15,7 +14,7 @@ from django.db.models.expressions import RawSQL
 from archivebox.config.common import ArchiveBoxBaseConfig, get_config
 from archivebox.misc.logging import stderr
 from archivebox.misc.util import enforce_types, equivalent_urls
-from archivebox.search.backends import get_available_backends, get_backend, search_backend_command_env
+from archivebox.search.backends import get_available_backends, get_backend, iter_backend_content_ids, search_backend_command_env
 from archivebox.search.config import get_search_mode, get_search_mode_backend, get_search_mode_base
 
 MAX_SEARCH_RANK_IDS = 500
@@ -417,10 +416,8 @@ def iter_query_search_ids(
         yield from islice(search.scan_content_ids(backend), max_results)
         return
     from archivebox.plugins.services import ensure_plugin_services
-    from archivebox.plugins.discovery import get_plugin_app, get_plugin_catalog
-    from archivebox.config.constants import CONSTANTS
-    from abx_dl.execution import iter_plugin_command
-    from contextlib import closing, redirect_stdout
+    from archivebox.plugins.discovery import get_plugin_catalog
+    from contextlib import redirect_stdout
     import sys
 
     try:
@@ -430,55 +427,15 @@ def iter_query_search_ids(
         if command is None:
             raise RuntimeError(f'Plugin "{backend.name}" does not expose a search command')
         limit = max(1, int(config.get("TIMEOUT", 60))) * 4
-        command_env = search_backend_command_env(config=config)
-        # A provider can stream its own results in the web worker. The caller
-        # still applies the live collection scope before exposing a match.
-        app = get_plugin_app(backend.name) if stop_event is not None else None
-        native = getattr(app, "search_content_ids", None)
-        if native is not None:
-            ids = native(query, environ=command_env, timeout=limit, stop_event=stop_event)
-        elif (pages := getattr(app, "search_word_pages", None)) and len(query.split()) == 1:
-            # Sonic can answer a single word directly. Avoid starting a Python
-            # process before the first hit and stop fetching pages on disconnect.
-            def word_ids():
-                deadline = time.monotonic() + limit
-                first_trace = progress.first_result_trace if progress else None
-                options = {"environ": command_env, "timeout": limit}
-                native_pages = pages
-                if first_trace is not None and (observed := getattr(app, "search_word_pages_with_availability", None)):
-                    native_pages = observed
-                    options["observe"] = lambda connected: progress.mark_first_result(
-                        "native_handshake" if connected else "native_unavailable",
-                    )
-                with closing(native_pages(query, **options)) as results:
-                    while not stop_event.is_set():
-                        if time.monotonic() >= deadline:
-                            raise TimeoutError(f"{backend.name} search exceeded {limit}s")
-                        if first_trace is None:
-                            page = next(results, None)
-                        else:
-                            progress.mark_first_result("native_page_started")
-                            cpu_started = time.thread_time_ns()
-                            try:
-                                page = next(results, None)
-                            finally:
-                                first_trace["native_page_cpu_ns"] = time.thread_time_ns() - cpu_started
-                                progress.mark_first_result("native_page_returned")
-                            first_trace = None
-                        if page is None:
-                            return
-                        yield from page
-
-            ids = word_ids()
-        else:
-            ids = iter_plugin_command(
-                command,
-                arguments={"query": query, "search_mode": "contents"},
-                env=command_env,
-                cwd=CONSTANTS.DATA_DIR,
-                timeout=limit,
-                stop_event=stop_event,
-            )
+        ids = iter_backend_content_ids(
+            command,
+            query,
+            environ=search_backend_command_env(config=config),
+            timeout=limit,
+            stop_event=stop_event,
+            paginate_words=True,
+            progress=progress,
+        )
         if progress:
             ids = progress.reading(ids, "provider", backend.name, timeout=limit)
         seen = set()
