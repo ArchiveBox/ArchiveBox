@@ -1,3 +1,7 @@
+# ci-runner: hosted
+# ci-workers: 1
+# Measure one server's RSS at a time. On the shared host Uvicorn startup
+# alone exceeded the readiness budget during other crawls.
 """Replay lookups must not duplicate a crawl's intake for every candidate."""
 
 import sys
