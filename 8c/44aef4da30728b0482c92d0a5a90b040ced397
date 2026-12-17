@@ -1,0 +1,38 @@
+archivebox/tests/test_folder_performance.py
+  s_8e36546bbe8b4a::t_29f5a4f4b66c20 469,475-478,488-489,493-494
+  s_8e36546bbe8b4a::t_7c9d6d0424a738 118-124,424-437,440-455
+  s_8e36546bbe8b4a::t_c16ba1f8f69306 438-439,456-466
+  s_53684f69a960d9::t_5b1eb8127d928d 467-468
+archivebox/core/admin_snapshots.py
+  s_8e36546bbe8b4a::t_c57ff25730aac4 377-386
+  s_8e36546bbe8b4a::t_a28fe662d67b6c 351,358-360
+  s_8e36546bbe8b4a::t_ec55f45a4f15a8 24
+  s_8e36546bbe8b4a::t_919afb3841e255 403-408
+  s_8e36546bbe8b4a::t_f60ad5ce097c9c 353-355,357,361,388
+  s_8e36546bbe8b4a::t_bb0da9d9e50baf 375-376
+  s_8e36546bbe8b4a::t_d6f101bb6ddbd3 320-334,362-364,387,389-390,395,409-412,528
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "8c44aef4da30728b0482c92d0a5a90b040ced397",
+  "prompts": {},
+  "sessions": {
+    "s_53684f69a960d9": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27dd2-43bc-7d20-8231-11ffe9ce2234",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    },
+    "s_8e36546bbe8b4a": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a272eb-850c-7f13-a6c4-6ee8531c7ac4",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
