@@ -144,6 +144,7 @@ def test_snapshot_domain_key_follows_url_writes(admin_user):
     page = Snapshot.objects.bulk_create([Snapshot(crawl=crawl, url="https://maps.google.co.uk:8080/search")])[0]
     rows = Snapshot.objects.filter(pk=page.pk)
 
+    assert page.reversed_domain == "8080:uk.co.google.maps"
     assert rows.values_list("reversed_domain", flat=True).get() == "8080:uk.co.google.maps"
     assert rows.filter(domain="*.google.co.uk:8080").exists()
 
@@ -162,6 +163,10 @@ def test_snapshot_domain_key_follows_url_writes(admin_user):
     page.save(update_fields=["url"])
     assert rows.values_list("reversed_domain", flat=True).get() == "8443:org.example.other"
     assert rows.filter(domain="*.example.org:8443").exists()
+    # QuerySet.update bypasses model save and field pre_save. An explicit
+    # stale key must never move this URL to a different domain.
+    assert rows.update(reversed_domain="org.wrong") == 1
+    assert rows.values_list("reversed_domain", flat=True).get() == "8443:org.example.other"
     assert not rows.filter(domain="example.org").exists()
 
 

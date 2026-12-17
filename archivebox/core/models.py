@@ -41,7 +41,7 @@ from archivebox.base_models.models import (
 )
 from archivebox.config import CONSTANTS
 from archivebox.config.common import get_config, rprint
-from archivebox.core.domain_grouping import ReversedDomain, ReversedDomainField, domain_key
+from archivebox.core.domain_grouping import ReversedDomainField, domain_key
 from archivebox.crawls.models import Crawl
 from archivebox.machine.models import Binary
 from archivebox.misc.system import atomic_write
@@ -1390,11 +1390,7 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
     # URLs (up to MAX_URL_LENGTH chars, enforced in save()) are supported, while keeping a
     # normal index so exact, prefix, and substring lookups all stay fast.
     url = models.TextField(db_index=True)  # URLs can appear in multiple crawls
-    reversed_domain = models.GeneratedField(
-        expression=ReversedDomain("url"),
-        output_field=ReversedDomainField(),
-        db_persist=True,
-    )
+    reversed_domain = ReversedDomainField(editable=False, blank=True, db_default="")
     timestamp = models.CharField(max_length=32, unique=True, db_index=True, editable=False)
     bookmarked_at = models.DateTimeField(default=timezone.now, db_index=True)
     crawl: Crawl = models.ForeignKey(Crawl, on_delete=models.CASCADE, null=False, related_name="snapshot_set", db_index=True)  # type: ignore[assignment]

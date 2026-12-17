@@ -48,6 +48,14 @@ class ReversedDomain(models.Func):
 
 
 class ReversedDomainField(models.TextField):
+    def pre_save(self, model_instance, add):
+        # SQLite RETURNING sees the row before AFTER triggers run. Supply
+        # the key on ordinary ORM inserts so returned objects agree with disk
+        # and SQLite can skip the trigger's second write.
+        value = domain_key_from_url(model_instance.url)
+        setattr(model_instance, self.attname, value)
+        return value
+
     def db_parameters(self, connection):
         params = super().db_parameters(connection)
         if connection.vendor == "postgresql":

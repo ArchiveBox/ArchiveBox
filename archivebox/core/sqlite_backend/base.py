@@ -221,6 +221,31 @@ atexit.register(close_idle_connections)
 
 
 class DatabaseSchemaEditor(DjangoSQLiteSchemaEditor):
+    def create_model(self, model):
+        super().create_model(model)
+        # SQLite drops triggers when Django rebuilds a table. Defer until
+        # new__core_snapshot has been renamed and the old triggers are gone.
+        if model._meta.db_table not in {"core_snapshot", "new__core_snapshot"}:
+            return
+        from archivebox.core.domain_grouping import ReversedDomainField
+
+        if not any(isinstance(field, ReversedDomainField) for field in model._meta.local_fields):
+            return
+        # VACUUM copies stored values without running write triggers. Only
+        # inserts and edits to the URL or key need ArchiveBox's SQL function.
+        for name, event in (("insert", "INSERT"), ("update", "UPDATE OF url, reversed_domain")):
+            self.deferred_sql.append(
+                f"""
+                CREATE TRIGGER core_snapshot_reversed_domain_{name}
+                AFTER {event} ON core_snapshot
+                WHEN NEW.reversed_domain IS NOT archivebox_reversed_domain(NEW.url)
+                BEGIN
+                    UPDATE core_snapshot SET reversed_domain = archivebox_reversed_domain(NEW.url)
+                    WHERE rowid = NEW.rowid;
+                END
+                """,
+            )
+
     # Scoped to this editor, never to a pooled connection or a later migration.
     checked_foreign_keys = False
 
