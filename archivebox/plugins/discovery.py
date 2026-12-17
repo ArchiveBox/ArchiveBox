@@ -760,7 +760,7 @@ DEFAULT_TEMPLATES = {
         <iframe src="{{ output_path }}" title="{{ plugin }} output"
                 class="card-img-top"
                 style="width: 100%; height: 100%; border: none;"
-                sandbox="allow-same-origin allow-scripts allow-forms"
+                sandbox="allow-scripts allow-same-origin"
                 loading="lazy"
                 fetchpriority="low">
         </iframe>
