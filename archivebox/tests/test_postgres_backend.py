@@ -806,3 +806,56 @@ with archive_storage().open(entry.path.name) as remote:
     data, env = nodes[0]
     result = run_archivebox_cmd(["manage", "shell", "-c", cold], cwd=data, env=env)
     assert result.returncode == 0, result.stderr
+
+    # A cold replay and a previous upload both leave local copies. Stop both
+    # processes before Lime deletes the snapshot, then start fresh workers
+    # after even the remote cleanup job has been removed.
+    restore = (
+        common
+        + """
+from archivebox.storage.backends import archive_storage
+entry = File.objects.get(path__endswith="/title/title.txt")
+assert archive_storage().restore(entry.path.name).read_text() == Snapshot.objects.get().url
+print(entry.path.name)
+"""
+    )
+    result = run_archivebox_cmd(["manage", "shell", "-c", restore], cwd=data, env=env)
+    assert result.returncode == 0, result.stderr
+    name = result.stdout.strip().splitlines()[-1]
+    remove = (
+        common
+        + """
+from archivebox.machine.models import Process
+from archivebox.storage.backends import archive_storage
+from archivebox.storage.cleanup import drain_deletions
+settings.ARCHIVE_S3_UPLOAD = True
+Snapshot.objects.get().delete()
+drain_deletions(archive_storage())
+jobs = Process.objects.filter(worker_type="storage-delete")
+assert jobs.exists() and not jobs.exclude(status="exited").exists()
+jobs.delete()
+"""
+    )
+    data, env = nodes[1]
+    result = run_archivebox_cmd(["manage", "shell", "-c", remove], cwd=data, env=env)
+    assert result.returncode == 0, result.stderr
+    bucket = tmp_path / "bucket"
+    assert not (bucket / name).exists()
+    restart = (
+        common
+        + """
+from archivebox.storage.backends import archive_storage
+from archivebox.storage.workers import reconcile
+settings.ARCHIVE_S3_UPLOAD = True
+reconcile(archive_storage(), {})
+assert not Snapshot.objects.exists()
+"""
+    )
+    for data, env in (nodes[0], nodes[2]):
+        local = data / "archive" / name
+        assert local.is_file()
+        local.touch()
+        result = run_archivebox_cmd(["manage", "shell", "-c", restart], cwd=data, env=env)
+        assert result.returncode == 0, result.stderr
+        assert not local.parent.parent.exists()
+        assert not (bucket / name).exists()

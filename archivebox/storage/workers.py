@@ -156,11 +156,15 @@ def upload_file(storage, name, expected, existing, replacement=None):
 
 
 def checkpoint_path(storage, capture):
+    return output_checkpoint(storage, capture.pk, capture.output_dir)
+
+
+def output_checkpoint(storage, pk, root):
     from archivebox.config.constants import CONSTANTS
 
     remote = storage.remote
     # Changing buckets, prefixes or collection paths must invalidate progress.
-    target = [str(type(remote)), str(capture.pk), str(capture.output_dir)]
+    target = [str(type(remote)), str(pk), str(root)]
     target.extend(str(getattr(remote, key, "")) for key in ("endpoint_url", "region_name", "bucket_name", "location"))
     key = hashlib.sha256(json.dumps(target).encode()).hexdigest()
     return CONSTANTS.CACHE_DIR / "storage" / key[:2] / f"{key}.json"
@@ -255,12 +259,14 @@ def upload_capture(capture, storage, since=0, *, candidates=None):
 def _upload_capture(capture, storage, since, candidates, stack):
     from abx_dl.output_files import guess_mimetype
     from archivebox.core.models import ArchiveResult, Snapshot
+    from archivebox.storage.cleanup import remember_local_copy
     from archivebox.storage.inventory import register_snapshots
     from archivebox.storage.models import File
 
     root = capture.output_dir
     if not root.is_dir():
         return
+    remember_local_copy(root, capture)
     paths = local_outputs(root, Path(storage.location), since=since)
     first = next(paths, None)
     if first is None:
@@ -494,6 +500,10 @@ def reconcile(storage, verified, *, since=None, max_bytes=0, min_age=300):
     from django.utils import timezone
 
     started = timezone.now()
+    if since is None:
+        from archivebox.storage.cleanup import reconcile_local_copies
+
+        reconcile_local_copies(storage)
     candidates = [] if max_bytes > 0 and since is None else None
     next_poll = time.monotonic() + 2
     for capture in sealed_captures(since):

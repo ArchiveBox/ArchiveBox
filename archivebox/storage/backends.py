@@ -202,8 +202,13 @@ class ArchiveStorage(FileSystemStorage):
                         except FileExistsError:
                             if not path.is_file():
                                 raise
+                            return path
                     finally:
                         os.unlink(tmp.name)
+        # A node serving a cold read may go offline before the worker sees it.
+        from .cleanup import remember_local_copy
+
+        remember_local_copy(root)
         return path
 
 

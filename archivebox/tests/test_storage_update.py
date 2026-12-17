@@ -198,3 +198,41 @@ def test_storage_delete_requires_original_destination(snapshot, bucket, settings
     drain_deletions(storages["archive"])
     assert unrelated.read_text() == relative.name and (bucket / relative).is_file()
     assert Process.objects.filter(worker_type="storage-delete", status="queued").exists()
+
+
+@pytest.mark.django_db(transaction=True)
+def test_local_cleanup_preserves_restored_archive(snapshot, bucket, settings, tmp_path):
+    import shutil
+
+    from archivebox.core.rescan import rescan_snapshots
+    from archivebox.storage.workers import reconcile
+
+    settings.ARCHIVE_S3_UPLOAD = True
+    storage = storages["archive"]
+    root = snapshot.output_dir
+    title = root / "title/title.txt"
+    title.parent.mkdir(parents=True, exist_ok=True)
+    title.write_text(snapshot.url)
+    assert snapshot.seal()
+    snapshot.write_index_jsonl()
+    original_id = snapshot.pk
+    reconcile(storage, {})
+
+    # Unsealed rows are absent from the uploader's work list, but their
+    # local outputs must survive until the deletion actually commits.
+    type(snapshot).objects.filter(pk=original_id).request_delete()
+    reconcile(storage, {})
+    assert title.read_text() == snapshot.url
+
+    # Prepare a replacement tree while the old one still exists, so it has
+    # its own directory identity even on filesystems that recycle inodes.
+    backup = shutil.copytree(root, tmp_path / "backup")
+    snapshot.delete()
+    backup.rename(root)
+    reconcile(storage, {})
+    assert title.read_text() == snapshot.url
+    assert not type(snapshot).objects.filter(pk=original_id).exists()
+    rescan_snapshots()
+    assert type(snapshot).objects.get(pk=original_id).url == snapshot.url
+    reconcile(storage, {})
+    assert title.read_text() == snapshot.url
