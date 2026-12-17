@@ -11,7 +11,7 @@
         <link rel="canonical" href="{{ url }}">
         <link rel="original" href="{{ url }}">
         <meta name="robots" content="noindex, follow">
-        {% plugin_ui "snapshot_head" %}
+        {% plugin_ui "snapshot/head" %}
         <meta name="viewport" content="width=device-width, initial-scale=1">
         <style>
             /* Keep this inline, don't move to external css file because this template is used to generate static exports that need to be usable as-is without an accompanying staticfiles dir */
@@ -505,7 +505,7 @@
                 margin-right: -1%;
                 pointer-events: none;
 
-                transform: scale(0.25); 
+                transform: scale(0.25);
                 transform-origin: 0 0;
             }
             #main-frame {
@@ -766,17 +766,16 @@
                 object-position: top center;
             }
             .thumb-grid {
-                display: grid;
-                grid-template-columns: repeat(auto-fit, minmax(clamp(180px, 14vw, 250px), 1fr));
-                grid-auto-flow: row dense;
-                grid-auto-rows: 42px;
-                gap: 6px;
-                width: 100%;
+                display: flex;
+                gap: 9px;
+                overflow-x: auto;
+                scroll-snap-type: x proximity;
+                padding: 6px;
                 max-width: 100%;
-                margin-left: 0;
-                padding: 2px 6px 0;
             }
             .thumb-card {
+                flex: 0 0 clamp(164px, 15vw, 230px);
+                scroll-snap-align: start;
                 box-shadow: 2px 2px 7px 0px rgba(0, 0, 0, 0.1);
                 border: 1px solid rgba(0, 0, 0, 0.06);
                 border-radius: 10px;
@@ -790,7 +789,6 @@
                 display: inline-flex;
                 flex-direction: column;
                 align-items: stretch;
-                grid-row: span 3;
                 break-inside: avoid;
                 margin-bottom: 0;
                 vertical-align: top;
@@ -932,7 +930,6 @@
                 transform: none !important;
                 margin: 0 !important;
             }
-            .stack-cover iframe,
             .thumb-card .thumbnail-wrapper iframe,
             .thumb-card .thumbnail-wrapper object,
             .thumb-card .thumbnail-wrapper embed {
@@ -1126,7 +1123,7 @@
                     display: none;
                 }
             }*/
-                
+
 
             @media(max-width: 728px) {
                 .card h4 {
@@ -1143,7 +1140,6 @@
                 }
             }
         </style>
-        {% include "core/snapshot_stacks.css.html" %}
         {% if not STATIC_EXPORT %}
         {% if snapshot_state == 'queued' or snapshot_state == 'started' or snapshot_state == 'paused' %}
         <link rel="stylesheet" href="{% static 'progress-monitor.css' %}">
@@ -1366,8 +1362,8 @@
             </div>
             <div class="header-bottom container-fluid" id="snapshot-output-browser" hidden>
                 <div class="thumb-grid">
-                    
-                    
+
+
                     {% include "core/snapshot_output_cards.html" %}
                     {% if failed_items %}
                     <div class="thumb-card">
@@ -1394,7 +1390,6 @@
             </div>
         </header>
 
-        {{ output_groups|json_script:"snapshot-output-groups" }}
         {% if can_delete_outputs %}{% include "includes/output_delete_controls.html" %}{% endif %}
 
         <script>
@@ -1408,7 +1403,6 @@
                 const frame = document.getElementById('main-frame');
                 if (frame) frame.title = 'Archived content: ' + (card?.dataset.pluginName || 'Saved output');
             }
-            document.addEventListener('snapshot-preview-selected', event => updatePreviewAccessibility(event.detail.card));
 
 
             function tryCenterImageFrame(frame) {
@@ -1488,7 +1482,7 @@
                 if (!card) {
                     return
                 }
-                // All thumbnail frames, including stack covers, stay native-lazy.
+                // All thumbnail frames stay native-lazy.
                 // The independent main viewer is already eager/high priority.
                 setPreviewResourcePriority(card, false)
             }
@@ -1504,7 +1498,7 @@
             // A gallery and a rendered document can share a filename. Keep
             // their distinct query strings so the bare hash opens the file.
             const sharedOutputPaths = new Set(Array.from(
-                document.querySelectorAll('.thumb-card[data-preview-url*="?card="]'),
+                document.querySelectorAll('.thumb-card[data-preview-url*="card="]'),
                 card => new URL(card.dataset.previewUrl, location.href).pathname,
             ))
 
@@ -1639,10 +1633,9 @@
             function preloadReplay() {
                 // Explicit links always win. Capability detection avoids sending
                 // in-app browsers without service workers to an unusable viewer.
-                if (window.location.hash || !('serviceWorker' in navigator)) return
+                if (window.location.hash || new URLSearchParams(location.search).has('card') || !('serviceWorker' in navigator)) return
                 const frame = document.getElementById('main-frame')
-                const card = [...document.querySelectorAll('.thumb-card[data-output-path]')].find(card =>
-                    card.dataset.outputPath.toLowerCase().endsWith('.wacz'))
+                const card = document.querySelector('[data-replay-preload]')?.closest('.thumb-card')
                 if (!frame || !card || card.classList.contains('selected-card')) return
                 const target = resolvePreviewUrl(card.dataset.previewUrl || card.querySelector('a[target=preview]')?.getAttribute('href') || '')
                 if (!target) return
@@ -1693,7 +1686,7 @@
                 document.querySelectorAll('.selected-card').forEach(selected => selected.classList.remove('selected-card'))
                 card.classList.add('selected-card')
                 candidate.title = 'Archived content: ' + (card.dataset.pluginName || 'Saved output')
-                document.dispatchEvent(new CustomEvent('snapshot-preview-selected', {detail: {card, revealStack: false}}))
+                updatePreviewAccessibility(card)
             })
             window.addEventListener('pagehide', cancelReplayPreload)
 
@@ -1727,7 +1720,7 @@
                     return false
                 }
                 cancelReplayPreload()
-                if (updateHash || window.location.hash) document.getElementById('replay-screenshot-cover')?.remove()
+                if (updateHash || window.location.hash || new URLSearchParams(location.search).has('card')) document.getElementById('replay-screenshot-cover')?.remove()
                 prioritizeCardThumbnail(card)
                 const previewUrl = card?.dataset.previewUrl
                 const rawTarget = explicitTarget || (link ? link.getAttribute('href') : '') || previewUrl || ''
@@ -1773,10 +1766,13 @@
                     iframe_elem.src = nextSrc
                 }
                 updatePreviewAccessibility(card)
-                // Updating the hash can synchronously dispatch popstate. Publish
-                // the selected frame URL first so that handler reuses this frame.
                 if (rawTarget && updateHash) {
-                    window.location.hash = getPreviewHashValueFromHref(rawTarget)
+                    const url = new URL(location.href)
+                    url.hash = ''
+                    for (const key of ['card','file','post','q','t']) url.searchParams.delete(key)
+                    if (card?.dataset.pluginName) url.searchParams.set('card', card.dataset.pluginName)
+                    else url.hash = getPreviewHashValueFromHref(rawTarget)
+                    if (location.href !== url.href) history.pushState(null, '', url)
                 }
                 return false
             }
@@ -1804,24 +1800,26 @@
                 if (!hashValue) {
                     return null
                 }
-                // Stack covers clone a card's links, but deliberately omit its
-                // output identity/revision. Only real cards can select a replay.
                 const previewLinks = [...document.querySelectorAll('.thumb-card[data-output-path] a[target=preview], .thumb-card[data-other-files] a[target=preview]')]
                 const pathMatch = previewLinks.find((link) => getPreviewHashValueFromHref(link.getAttribute('href')) === hashValue)
                 if (pathMatch) {
                     return pathMatch
                 }
-                const pluginCard = [...document.querySelectorAll('.thumb-card[data-plugin-name]')].find(
-                    (card) => (card.dataset.pluginName || '').toLowerCase() === hashValue.toLowerCase(),
-                )
-                return pluginCard && pluginCard.querySelector('a[target=preview]')
+                // Existing links can name a producer whose files now appear in
+                // a shared viewer. Prefer the viewer's own name on collisions.
+                const cards = [...document.querySelectorAll('.thumb-card[data-output-path]')]
+                const name = hashValue.toLowerCase()
+                const pluginCard = cards.find(card => card.dataset.pluginName === name)
+                    || cards.find(card => card.dataset.sources?.split(' ').includes(name))
+                return pluginCard?.querySelector('a[target=preview]')
             }
 
-            function selectInitialPreview(revealStack=true) {
+            const defaultCard = document.querySelector('.thumb-card.selected-card')
+            function selectInitialPreview(reveal=true) {
                 // Match the encoded href/path as stored so `%3A` in a filename stays `%253A` in its URL.
-                const selectedPreviewHash = window.location.hash.slice(1)
+                const selectedPreviewHash = location.hash.slice(1) || new URLSearchParams(location.search).get('card') || ''
                 const matchingLink = findPreviewLinkForHash(selectedPreviewHash)
-                if (selectedPreviewHash) {
+                if (matchingLink || (location.hash && (selectedPreviewHash === 'all' || /[./?]/.test(selectedPreviewHash)))) {
                     // An explicit file hash must never fall back to the default card.
                     // Preserve path case, query parameters and the nested document fragment.
                     const path = selectedPreviewHash.split(/[?#]/)[0].replace(/^\/+/, '')
@@ -1829,6 +1827,16 @@
                         path === card.dataset.outputPath || path.startsWith(`${card.dataset.outputPath.split('/')[0]}/`))
                     let target = matchingLink ? matchingLink.getAttribute('href') :
                         selectedPreviewHash === 'all' ? snapshotFilesUrl : resolvePreviewUrl(selectedPreviewHash)
+                    if (matchingLink && !location.hash && card?.dataset.fullPreview) {
+                        // Forward viewer state only. Never let a bookmark override
+                        // the selected origin, raw mode, or other serving options.
+                        const targetUrl = new URL(target, location.href)
+                        const params = new URLSearchParams(location.search)
+                        for (const key of ['file', 'post', 'q', 't']) {
+                            if (params.has(key)) targetUrl.searchParams.set(key, params.get(key))
+                        }
+                        target = targetUrl.href
+                    }
                     {% if not STATIC_EXPORT %}
                     // A bare file hash has no card to supply its viewer URL.
                     // Use the directory link's file preview, bypassing plugin
@@ -1843,8 +1851,9 @@
                     }
                     {% endif %}
                     activateCardPreview(card, matchingLink, false, target)
-                    if (revealStack) showSnapshotHeader()
-                    document.dispatchEvent(new CustomEvent('snapshot-preview-selected', {detail: {card, discover: !card, revealStack: Boolean(revealStack)}}))
+                    if (reveal) showSnapshotHeader()
+                    card?.scrollIntoView({block: 'nearest', inline: 'nearest'})
+                    if (!card) discoverOtherFiles()
                     return false
                 }
 
@@ -1855,7 +1864,7 @@
                     return false
                 }
 
-                const selectedCard = document.querySelector('.thumb-card.selected-card') || document.querySelector('.thumb-card')
+                const selectedCard = defaultCard || document.querySelector('.thumb-card[data-output-path], .thumb-card[data-other-files]')
                 const selectedLink = selectedCard && (selectedCard.querySelector('a[target=preview]') || selectedCard.querySelector('a'))
                 if (selectedCard && selectedLink) {
                     return activateCardPreview(selectedCard, selectedLink, false)
@@ -2011,8 +2020,56 @@
             }
 
             initializeHeaderTags()
-            {% include "core/snapshot_stacks.js.html" %}
-            initializeOutputStacks()
+            let discoveryState = ''
+            async function discoverOtherFiles() {
+                const other = document.querySelector('[data-discover-files]');
+                if (!other || discoveryState === 'loading' || discoveryState === 'done') return;
+                const status = other.querySelector('.discovery-status');
+                discoveryState = 'loading';
+                status.textContent = 'Scanning for orphan files…';
+                status.removeAttribute('title');
+                try {
+                    const url = new URL(window.location.href);
+                    url.hash = '';
+                    url.search = '?discover_outputs=1';
+                    const response = await fetch(url, {cache: 'no-store'});
+                    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+                    const fragment = new DOMParser().parseFromString(await response.text(), 'text/html');
+                    if (!fragment.querySelector('[data-other-files]')) throw new Error('Invalid discovery response');
+                    const names = new Set([...document.querySelectorAll('[data-plugin-name]')].map(card => card.dataset.pluginName));
+                    for (const card of fragment.querySelectorAll('.thumb-card[data-output-path]')) {
+                        if (names.has(card.dataset.pluginName)) continue;
+                        card.classList.remove('selected-card');
+                        setPreviewResourcePriority(card, false);
+                        other.before(card);
+                    }
+                    const existingItems = other.querySelector('.loose-items');
+                    const knownLinks = new Set([...existingItems.querySelectorAll('a')].map(link => link.href));
+                    for (const link of fragment.querySelectorAll('[data-other-files] .loose-items a')) {
+                        if (!knownLinks.has(link.href)) {
+                            knownLinks.add(link.href);
+                            existingItems.append(link);
+                        }
+                    }
+                    status.textContent = '';
+                    discoveryState = 'done';
+                    if (location.hash && findPreviewLinkForHash(location.hash.slice(1))) selectInitialPreview(false);
+                } catch (error) {
+                    discoveryState = 'error';
+                    status.textContent = 'Could not scan files. ';
+                    status.title = error.message;
+                    const retry = document.createElement('button');
+                    retry.textContent = 'Retry';
+                    retry.type = 'button';
+                    retry.dataset.noPreview = '1';
+                    retry.addEventListener('click', () => discoverOtherFiles());
+                    status.append(retry);
+                }
+            }
+            const other = document.querySelector('[data-discover-files]')
+            other?.addEventListener('click', discoverOtherFiles)
+            if (!document.querySelector('.thumb-card[data-output-path]') ||
+                ['queued', 'started'].includes(document.getElementById('main-frame-wrapper').dataset.snapshotState)) discoverOtherFiles()
             window.addEventListener('message', (event) => {
                 const frame = document.getElementById('main-frame')
                 if (event.source !== frame?.contentWindow || event.data?.type !== 'archivebox-preview-height') return
@@ -2083,7 +2140,7 @@
             preloadReplay()
             prepareThumbnailPriorities()
 
-            
+
 
             // hide all preview iframes on small screens
             // if (window.innerWidth < 1091) {

@@ -66,7 +66,7 @@ def test_snapshot_social_metadata(client, snapshot):
 
 def test_social_metadata_reads_only_needed_artifacts(client, snapshot):
     from abx_plugins.plugins.base import filesystem
-    from abx_plugins.plugins.seo import presentation
+    from abx_plugins.plugins.seo import metadata as presentation
 
     snapshot.config = {**snapshot.config, "PERMISSIONS": "public"}
     snapshot.save()
@@ -279,18 +279,15 @@ def test_browser_accessibility_tree_and_keyboard(snapshot, admin_user, live_serv
             toggle = page.locator(".header-toggle")
             if toggle.get_attribute("aria-expanded") == "false":
                 toggle.click()
-            stack = page.locator(".output-stack-article_text")
-            stack.click()
-            assert stack.get_attribute("aria-expanded") == "true"
-            preview = page.locator('.stack-tray .thumb-body a[target="preview"]').first
+            preview = page.locator('.thumb-card[data-plugin-name="article"] .thumb-body a[target="preview"]').first
             preview.click()
             assert preview.get_attribute("aria-current") == "true"
             viewer = page.locator("#main-frame").content_frame
-            viewer.get_by_role("article").filter(has_text="Accessible archived article").wait_for()
+            viewer.frame_locator("#reader").get_by_text("Accessible archived article", exact=True).wait_for()
             assert viewer.get_by_role("link", name="View raw", exact=True).count() == 1
-            page.get_by_role("button", name="Collapse stack", exact=True).click()
-            assert stack.get_attribute("aria-expanded") == "false"
-            assert stack.evaluate("e => e === document.activeElement")
+            toggle.click()
+            assert toggle.get_attribute("aria-expanded") == "false"
+            assert toggle.evaluate("e => e === document.activeElement")
             assert page.locator("#main-frame").get_attribute("title").startswith("Archived content:")
             (tmp_path / "accessibility-tree.json").write_text(json.dumps(cdp.send("Accessibility.getFullAXTree"), indent=2))
             page.screenshot(path=str(tmp_path / "snapshot-accessibility.png"))
@@ -329,8 +326,8 @@ def test_plugin_ui_discovers_snapshot_head_fragments(snapshot):
     save_output(snapshot, "seo", "seo.json", '{"og:title":"Registered SEO fragment"}', "application/json")
     context = Context(snapshot.get_html_details_context())
     original_title = context["title"]
-    discovered = Template('{% load core_tags %}{% plugin_ui "snapshot_head" %}').render(context)
-    explicit = Template('{% load core_tags %}{% plugin_ui "seo" "snapshot_head" %}').render(context)
+    discovered = Template('{% load core_tags %}{% plugin_ui "snapshot/head" %}').render(context)
+    explicit = Template('{% load core_tags %}{% plugin_ui "seo" "snapshot/head" %}').render(context)
     assert discovered == explicit
     assert fromstring(discovered).xpath('//meta[@property="og:title"]/@content') == ["Registered SEO fragment"]
     assert context["title"] == original_title
@@ -338,7 +335,7 @@ def test_plugin_ui_discovers_snapshot_head_fragments(snapshot):
 
 
 def test_seo_presentation_uses_plain_snapshot_context(snapshot, django_assert_num_queries):
-    from abx_plugins.plugins.seo.presentation import template_context
+    from abx_plugins.plugins.seo.metadata import social_metadata
 
     save_output(snapshot, "seo", "seo.json", '{"og:title":"Plain artifact title"}', "application/json")
     failed = save_output(snapshot, "htmltotext", "htmltotext.txt", "Failed capture text", "text/plain")
@@ -358,5 +355,5 @@ def test_seo_presentation_uses_plain_snapshot_context(snapshot, django_assert_nu
     assert "htmltotext/htmltotext.txt" not in plain["output_files"]
     assert plain["output_files"]["capture.png"]["plugin"] == "chrome_extension_viewport"
     with django_assert_num_queries(0):
-        metadata = template_context("snapshot_head", plain)["social"]
+        metadata = social_metadata(plain)
     assert metadata == {"title": "Plain artifact title", "description": f"Archived snapshot of {snapshot.url}", "image_path": "capture.png"}

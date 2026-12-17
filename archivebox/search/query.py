@@ -417,7 +417,7 @@ def iter_query_search_ids(
         yield from islice(search.scan_content_ids(backend), max_results)
         return
     from archivebox.plugins.services import ensure_plugin_services
-    from archivebox.plugins.discovery import get_plugin_app, get_plugin_catalog
+    from archivebox.plugins.discovery import plugin_module, get_plugin_catalog
     from archivebox.config.constants import CONSTANTS
     from abx_dl.execution import iter_plugin_command
     from contextlib import closing, redirect_stdout
@@ -433,7 +433,7 @@ def iter_query_search_ids(
         command_env = search_backend_command_env(config=config)
         # A provider can stream its own results in the web worker. The caller
         # still applies the live collection scope before exposing a match.
-        app = get_plugin_app(backend.name) if stop_event is not None else None
+        app = plugin_module(backend.name, "postings") if stop_event is not None else None
         native = getattr(app, "search_content_ids", None)
         if native is not None:
             ids = native(query, environ=command_env, timeout=limit, stop_event=stop_event)

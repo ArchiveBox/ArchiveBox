@@ -365,8 +365,8 @@ def test_empty_snapshot_loads_finished_results_from_scoped_poll(snapshot, live_s
         expect(page).to_have_title("Finished capture from live poll")
         if with_output:
             expect(page.locator("#snapshot-empty-state")).to_have_count(0)
-            page.get_by_role("button", name=re.compile("^Web, 1 outputs")).click()
-            expect(page.locator('.stack-tray .thumb-card[data-plugin-name="singlefile"]')).to_be_visible()
+            page.locator('.thumb-card[data-plugin-name="singlefile"] .thumb-body a[target=preview]').click()
+            expect(page.locator('.thumb-grid .thumb-card[data-plugin-name="singlefile"]')).to_be_visible()
             expect(
                 page.frame_locator("#main-frame")
                 .frame_locator("#document")
@@ -423,7 +423,7 @@ def test_sealing_snapshot_preserves_open_output_or_files(snapshot, live_server, 
         )
         page.goto(f"http://web.archivebox.localhost:{port}{snapshot.get_absolute_url()}")
         if open_files:
-            page.get_by_role("button", name=re.compile("^Other files,")).click()
+            page.locator("[data-other-files] .thumb-body a[target=preview]").click()
         expect(page.locator("#main-frame")).to_be_visible()
         frame_source = page.locator("#main-frame").get_attribute("src")
         initial_navigations = len(navigations)

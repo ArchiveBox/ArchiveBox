@@ -25,7 +25,6 @@ _STREAM_TEMPLATES = {
     "admin/machine/machine/change_form.html": "admin/machine/machine/change_form.html",
     "admin/personas/persona/change_form.html": "admin/personas/persona/change_form.html",
 }
-_SENTRY_REQUEST_MIDDLEWARE = "abx_plugins.plugins.sentry.app.RequestAttributesMiddleware"
 
 
 def _csrf_callback(callback, request):
@@ -45,6 +44,18 @@ def render_settings_grid(context, form):
             values.pop("defer_settings_grid", None)
             return defer(partial(template.render, context.new(values)))
         return template.render(context)
+
+
+def streaming_middleware_safe():
+    # Only middleware explicitly declaring an untouched response body can
+    # safely run after the initial template fragment has been streamed.
+    from django.utils.module_loading import import_string
+
+    middleware = tuple(settings.MIDDLEWARE)
+    builtin = settings.BUILTIN_MIDDLEWARE
+    return middleware[: len(builtin)] == builtin and not any(
+        not getattr(import_string(name), "streaming_safe", False) for name in middleware[len(builtin) :]
+    )
 
 
 def stream_ui_response(request, response):
@@ -84,6 +95,7 @@ def stream_ui_response(request, response):
             not cl
             or cl.query
             or cl.formset
+            or cl.snapshot_view_plugin
             or context.get("embedded_changelist")
             or "tags_inline" not in cl.list_display
             or not 2 * FIRST_SNAPSHOT_ROWS <= len(cl.result_list) <= cl.list_max_show_all
@@ -101,17 +113,15 @@ def stream_ui_response(request, response):
 
     # A custom template, plugin or middleware may set cookies or transform HTML
     # during rendering. Keep those on the ordinary render-before-headers path.
-    # The bundled Sentry app appends middleware that only records request
-    # attributes and never reads or modifies the response body.
-    middleware = tuple(settings.MIDDLEWARE)
-    if middleware not in (settings.BUILTIN_MIDDLEWARE, (*settings.BUILTIN_MIDDLEWARE, _SENTRY_REQUEST_MIDDLEWARE)):
+    if not streaming_middleware_safe():
         return response
     if tuple(settings.INSTALLED_APPS) != settings.BUILTIN_INSTALLED_APPS:
         return response
     if len(settings.TEMPLATES) != 1 or set(settings.TEMPLATES[0].get("OPTIONS", ())) - {"context_processors"}:
         return response
+    builtin_templates = {plugin.path / "templates" for plugin in get_plugin_catalog().values() if plugin.path.parent == BUILTIN_PLUGINS_DIR}
     if any(
-        Path(directory) not in {_TEMPLATES, _TEMPLATES / "core", _TEMPLATES / "admin"}
+        Path(directory) not in {_TEMPLATES, _TEMPLATES / "core", _TEMPLATES / "admin", *builtin_templates}
         for directory in settings.TEMPLATES[0].get("DIRS", ())
     ):
         return response

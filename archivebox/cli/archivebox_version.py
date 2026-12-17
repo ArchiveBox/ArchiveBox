@@ -271,7 +271,7 @@ def version(
     binary_records_by_plugin: dict[str, list[dict[str, object]]] = {}
     for plugin_name, plugin in plugins.items():
         plugin_requested = not requested_names or plugin_name.lower() in requested_lower
-        requirements = plugin.config.required_binaries
+        requirements = plugin.config.binaries
         if not plugin_requested:
             requirements = [spec for spec in requirements if binary_aliases(plugin, str(spec.name)) & requested_lower]
             if not requirements:

@@ -40,13 +40,9 @@ def test_importer_provider_keys_follow_installed_capture_schema(admin_user):
 
     catalog = get_plugin_catalog()
     provider_schema = discover_plugin_configs().get("opencode_providers", {})
-    if "opencode_providers" in catalog:
-        assert {"OPENAI_API_KEY", "ANTHROPIC_API_KEY"} <= set(provider_schema["properties"])
-        dependencies = catalog.select(["browserharness"])
-        assert "opencode_providers" in dependencies and "opencode" not in dependencies
-        assert not dependencies["opencode_providers"].hooks
-        assert "ANTHROPIC_API_KEY" not in rss
-        assert "ANTHROPIC_API_KEY" not in exa
-    else:
-        assert not provider_schema
-        assert rss["ANTHROPIC_API_KEY"] == "synthetic-machine-anthropic"
+    assert {"OPENAI_API_KEY", "ANTHROPIC_API_KEY"} <= set(provider_schema["properties"])
+    dependencies = catalog.select(["browserharness"])
+    assert "opencode_providers" in dependencies and "opencode" not in dependencies
+    assert not dependencies["opencode_providers"].hooks
+    assert "ANTHROPIC_API_KEY" not in rss
+    assert "ANTHROPIC_API_KEY" not in exa

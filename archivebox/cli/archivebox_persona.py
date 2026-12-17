@@ -546,7 +546,7 @@ def open_cmd(name: str, headless: bool = False, background: bool = False):
         "headless": headless,
     }
     env = os.environ.copy()
-    command = [str(provider.path), *provider.args]
+    command = [str(provider.path)]
     # Keep one owner process so termination reaches the plugin's shutdown handler.
     with tempfile.TemporaryFile(mode="w+") as payload_file:
         json.dump(payload, payload_file)

@@ -14,7 +14,7 @@ EVENT_FLOW_DIAGRAM = """
 ├─────────────────────────────────────────────────────────────────────────────┤
 │                                                                             │
 │  InstallEvent                                                               │
-│    └─ config.json > required_binaries                                       │
+│    └─ config.json > binaries                                       │
 │         └─ BinaryRequestEvent                                               │
 │              └─ abxpkg BinaryService builtin providers                      │
 │                   └─ BinaryEvent                                            │
@@ -72,7 +72,7 @@ def pluginmap(
 
     event_phases = {
         "InstallEvent": {
-            "description": "Pre-run dependency phase. Enabled plugins emit BinaryRequest events from config.json required_binaries.",
+            "description": "Pre-run dependency phase. Enabled plugins emit BinaryRequest events from config.json binaries.",
             "emits": ["BinaryRequestEvent", "BinaryEvent", "ProcessEvent"],
         },
         "BinaryRequestEvent": {
@@ -148,7 +148,7 @@ def pluginmap(
 
         hook_infos = []
         for hook_path in hooks:
-            plugin_name = hook_path.parent.name
+            plugin_name = hook_path.parent.parent.name
             hook_infos.append(
                 {
                     "path": str(hook_path),

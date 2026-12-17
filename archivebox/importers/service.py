@@ -20,7 +20,7 @@ from archivebox.crawls.models import Crawl
 from archivebox.crawls.schedule_util import next_run_for_schedule
 from archivebox.machine.models import Process
 from archivebox.misc.util import iri_to_uri, validate_url
-from archivebox.plugins.discovery import get_opencode_provider_keys, get_plugin_catalog
+from archivebox.plugins.discovery import get_plugin_catalog, shared_settings
 
 from .catalog import get_importer
 from .models import ImporterRun, ImporterSource
@@ -142,13 +142,12 @@ def _importer_env(source, config):
             AUTH_STORAGE_FILE=source.persona.AUTH_STORAGE_FILE,
             COOKIES_FILE=source.persona.COOKIES_FILE,
         )
-    if source.plugin != "importers_browser":
-        # Only browser importers learn scripts with OpenCode. Preserve the
-        # existing config channel without passing its credentials to other tools.
-        # Scope OpenAI even before the dedicated capture schema is installed.
-        # Once available, it also enumerates the other keys in this key pane.
-        for key in get_opencode_provider_keys() | {"OPENAI_API_KEY"}:
-            payload.pop(key, None)
+    # Never forward a shared credential group to an unrelated importer.
+    selected = get_plugin_catalog().select([source.plugin])
+    for owner, keys in shared_settings().items():
+        if owner not in selected:
+            for key in keys:
+                payload.pop(key, None)
     return PluginEnv(**payload).to_env()
 
 

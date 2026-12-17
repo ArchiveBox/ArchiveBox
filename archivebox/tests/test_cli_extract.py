@@ -189,10 +189,9 @@ def test_wget_literal_percent_output_url_serves_captured_file(initialized_archiv
             window.__previewHashChanges = 0;
             window.addEventListener('hashchange', () => window.__previewHashChanges++);
         }""")
-        page.locator(".output-stack-html").click()
         page.wait_for_function("window.__previewHashChanges > 0")
 
-        link = page.locator('.stack-tray .thumb-card[data-plugin-name="wget"] a[target="preview"]').first
+        link = page.locator('.thumb-grid .thumb-card[data-plugin-name="wget"] a[target="preview"]').first
         assert expected_path in link.get_attribute("href")
         frame = page.locator("#main-frame")
         assert expected_path in frame.get_attribute("src")

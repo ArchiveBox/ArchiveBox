@@ -25,7 +25,7 @@ def real_exited_hook_process(tmp_path):
     output_dir = snap_dir / "hashes"
     output_dir.mkdir(parents=True)
     (snap_dir / "source.txt").write_text("real admin hook input", encoding="utf-8")
-    hook_path = Path(str(files("abx_plugins.plugins.hashes").joinpath("on_Snapshot__93_hashes.py")))
+    hook_path = Path(str(files("abx_plugins.plugins.hashes").joinpath("hooks/on_Snapshot__93_hashes.py")))
     process = run_test_hook(
         hook_path,
         output_dir,
@@ -53,7 +53,7 @@ def real_projected_hash_result(snapshot, cached_abxpkg_lib_dir):
     plugin = "hashes"
     hook_name = "on_Snapshot__93_hashes.py"
     hook_path = Path(str(files("abx_plugins.plugins.hashes").joinpath(hook_name)))
-    hook_config = hook_path.parent / "config.json"
+    hook_config = hook_path.parent.parent / "config.json"
     binary_env = resolve_abxpkg_binary_env(cached_abxpkg_lib_dir, deps_from=hook_config)
     output_dir = snapshot.output_dir / plugin
     output_dir.mkdir(parents=True, exist_ok=True)

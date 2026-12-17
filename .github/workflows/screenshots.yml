@@ -175,7 +175,7 @@ jobs:
           config = Path(abx_plugins.__file__).parent / "plugins/chrome/config.json"
           env = json.loads(subprocess.check_output([
               "abxpkg", "env", "--install", "--json",
-              f"--deps-from={config}:required_binaries", "browsers",
+              f"--deps-from={config}:binaries", "browsers",
           ], text=True))
           # CHROME_BINARY may be a provider launcher, not the native executable.
           native_chrome = subprocess.check_output([
@@ -367,7 +367,8 @@ jobs:
               print(f"{module.__name__}: {path}")
               expected = root / ".gallery-plugins" if module is abx_plugins else Path(sys.prefix).resolve()
               assert path.is_relative_to(expected), path
-          assert "app_module" in abx_dl.models.PluginConfig.model_fields
+          assert "app_module" not in abx_dl.models.PluginConfig.model_fields
+          assert "binaries" in abx_dl.models.PluginConfig.model_fields
           PY
 
       - *gallery-abxpkg-library
@@ -391,7 +392,7 @@ jobs:
           config = Path(abx_plugins.__file__).parent / "plugins/chrome/config.json"
           env = json.loads(subprocess.check_output([
               "abxpkg", "env", "--install", "--json",
-              f"--deps-from={config}:required_binaries", "browsers",
+              f"--deps-from={config}:binaries", "browsers",
           ], text=True))
           # CHROME_BINARY may be a provider launcher, not the native executable.
           native_chrome = subprocess.check_output([

@@ -60,8 +60,8 @@ def test_browser_service_is_only_selected_for_server_startup(initialized_archive
     worker = json.loads(result.stdout.splitlines()[-1])
     assert worker["name"] == "worker_vnc_browser"
     command = shlex.split(worker["command"])
-    assert Path(command[1]).name == "browser.py"
-    assert command[2] == "open" and command[-2:] == ["--persona-name", "ServiceTest"]
+    assert Path(command[1]).parts[-2:] == ("commands", "browser-open")
+    assert command[2] == "--persona-dir" and command[-2:] == ["--persona-name", "ServiceTest"]
     assert "archivebox" not in command
     assert (Path(command[command.index("--persona-dir") + 1]) / "chrome_profile").is_dir()
     assert 'ABX_RUNTIME="archivebox"' in worker["environment"]

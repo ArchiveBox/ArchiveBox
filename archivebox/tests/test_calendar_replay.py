@@ -88,7 +88,6 @@ def test_calendar_capture_and_replay(url, kind, file_count, initialized_archive,
             page = browser.new_page(viewport={"width": 1600, "height": 1000}, accept_downloads=True, locale="en-GB", timezone_id="UTC")
             page.goto(f"http://web.archivebox.localhost:{port}/public/")
             page.locator(f'a[href*="/web/"][href*="{snapshot["id"]}"]').first.click()
-            page.get_by_role("button", name="Embedded media,", exact=False).click()
             card = page.locator('.thumb-card[data-plugin-name="calendar"]')
             expect(card).to_be_visible()
             card.locator('a[target="preview"]').first.click()

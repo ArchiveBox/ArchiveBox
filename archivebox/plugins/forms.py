@@ -16,9 +16,8 @@ from archivebox.config.common import ArchiveBoxConfig, get_config, UI_MANAGED_CO
 from archivebox.plugins.documentation import get_plugin_documentation
 from archivebox.plugins.discovery import (
     BUILTIN_PLUGINS_DIR,
-    OPENCODE_PROVIDER_SETTINGS_PLUGIN,
     discover_plugin_configs,
-    get_opencode_provider_keys,
+    shared_settings,
     get_plugin_catalog,
     get_plugin_icon,
     get_plugin_icon_asset,
@@ -212,23 +211,22 @@ class PluginConfigFormMixin:
             | UI_MANAGED_CONFIG_KEYS
             | (RUNTIME_REPORTING_CONFIG_KEYS if getattr(self, "system_settings", False) else host_config_keys())
         )
-        provider_keys = get_opencode_provider_keys() if getattr(self, "include_core_settings", False) else frozenset()
+        shared = shared_settings() if getattr(self, "include_core_settings", False) else {}
+        owners = {key: owner for owner, keys in shared.items() for key in keys}
         schemas = {
             name: {
                 **schema,
-                "provider_key_panel": bool(
-                    provider_keys
-                    and name != OPENCODE_PROVIDER_SETTINGS_PLUGIN
-                    and (
-                        OPENCODE_PROVIDER_SETTINGS_PLUGIN in (schema.get("required_plugins") or ())
-                        or provider_keys.intersection(schema.get("properties") or {})
-                    ),
-                ),
+                "shared_settings": [
+                    owner
+                    for owner, keys in shared.items()
+                    if owner != name
+                    and (owner in (schema.get("required_plugins") or ()) or keys.intersection(schema.get("properties") or {}))
+                ],
                 "properties": {
                     key: prop
                     for key, prop in (schema.get("properties") or {}).items()
                     if key not in excluded
-                    and (name == OPENCODE_PROVIDER_SETTINGS_PLUGIN or key not in provider_keys)
+                    and owners.get(key, name) == name
                     and (self.settings_scopes is None or ArchiveBoxConfig.scope_for_key(key) in self.settings_scopes)
                 },
             }
@@ -512,15 +510,17 @@ class PluginConfigFormMixin:
                     **get_plugin_documentation(str(plugin_name)),
                     "required_plugins": [str(item) for item in schema.get("required_plugins") or []],
                     "required_binary_links": _build_required_binary_links(
-                        schema.get("required_binaries") or [],
+                        schema.get("binaries") or [],
                         runtime_config,
                         binary_url_lookup,
                     ),
                     "config_fields": config_fields,
                     "config_count": len(config_fields),
-                    "provider_key_panel": f"#plugin-panel-shared_settings-{OPENCODE_PROVIDER_SETTINGS_PLUGIN}"
-                    if schema.get("provider_key_panel")
-                    else "",
+                    "shared_settings": [
+                        {"panel": f"#plugin-panel-shared_settings-{owner}", "title": plugin_configs[owner].get("title", owner)}
+                        for owner in schema.get("shared_settings", [])
+                        if owner in plugin_configs
+                    ],
                 },
             )
         return cards
@@ -782,7 +782,7 @@ def build_required_binary_url_lookup(
     resolved_names: set[str] = set()
     for runtime_config in runtime_configs:
         for schema in plugin_configs.values():
-            for name in _iter_required_binary_names(schema.get("required_binaries") or [], runtime_config):
+            for name in _iter_required_binary_names(schema.get("binaries") or [], runtime_config):
                 resolved_names.add(name)
             for key in schema.get("properties") or {}:
                 if key.endswith("_BINARY") and (value := str(runtime_config.get(key) or "").strip()):

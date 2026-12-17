@@ -704,13 +704,13 @@ def _system_plugin_names(plugin_schemas: PluginSchemaDocuments) -> frozenset[str
     catalog = get_plugin_catalog()
     # App-only plugins configure the running server. Chrome and other mixed
     # plugins still expose their extraction settings to each persona.
-    return frozenset({"opencode"}) | frozenset(
+    return frozenset(
         name
         for name, schema in plugin_schemas.items()
-        if (schema.get("app_module") and not schema.get("importers") and not catalog[name].hooks)
+        if (not catalog[name].hooks and any((catalog[name].path / file).is_file() for file in ("apps.py", "urls.py", "services.py")))
         # Search configuration belongs to the collection. A crawl selector
         # must not silently disable its index and authorize a filesystem scan.
-        or {"search", "flush"}.issubset(schema.get("commands", {}))
+        or (catalog.command(name, "search") and catalog.command(name, "flush"))
         or (schema.get("properties", {}).get(f"{name.upper()}_ENABLED") or {}).get("x-scope") == _SCOPE_SERVER
     )
 

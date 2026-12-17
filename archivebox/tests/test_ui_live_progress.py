@@ -231,7 +231,7 @@ def real_unscoped_hook_process(tmp_path):
     output_dir = snap_dir / "hashes"
     output_dir.mkdir(parents=True)
     (snap_dir / "source.txt").write_text("real live progress input", encoding="utf-8")
-    hook_path = Path(str(files("abx_plugins.plugins.hashes").joinpath("on_Snapshot__93_hashes.py")))
+    hook_path = Path(str(files("abx_plugins.plugins.hashes").joinpath("hooks/on_Snapshot__93_hashes.py")))
     process = run_test_hook(
         hook_path,
         output_dir,
@@ -267,7 +267,7 @@ def real_second_snapshot_hook_process(snapshot, tmp_path):
     staticfile_dir.mkdir(parents=True, exist_ok=True)
     output_dir.mkdir(parents=True, exist_ok=True)
     (staticfile_dir / "input.txt").write_text("plain text without links", encoding="utf-8")
-    hook_path = Path(str(files("abx_plugins.plugins.parse_txt_urls").joinpath("on_Snapshot__71_parse_txt_urls.py")))
+    hook_path = Path(str(files("abx_plugins.plugins.parse_txt_urls").joinpath("hooks/on_Snapshot__71_parse_txt_urls.py")))
     process = run_test_hook(
         hook_path,
         output_dir,
@@ -285,7 +285,7 @@ def real_crawl_setup_process(snapshot, cached_abxpkg_lib_dir):
     from archivebox.tests.conftest import run_test_hook
     from archivebox.workers.runner import run_install
 
-    hook_path = Path(str(files("abx_plugins.plugins.chrome").joinpath("on_CrawlSetup__89_chrome_kill_zombies.js")))
+    hook_path = Path(str(files("abx_plugins.plugins.chrome").joinpath("hooks/on_CrawlSetup__89_chrome_kill_zombies.js")))
     config_path = Path(str(files("abx_plugins.plugins.chrome").joinpath("config.json")))
     run_install(plugin_names=["chrome"])
     binary_env = resolve_abxpkg_binary_env(cached_abxpkg_lib_dir, deps_from=config_path)

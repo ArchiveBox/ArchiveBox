@@ -23,7 +23,7 @@ def test_add_preserves_failed_dependency_and_captures_healthy_plugin(initialized
     shutil.copytree(Path(get_plugins_dir()) / "ytdlp", plugin_dir)
     manifest_path = plugin_dir / "config.json"
     manifest = json.loads(manifest_path.read_text())
-    missing_dependency = next(item for item in manifest["required_binaries"] if item["name"] == "{YTDLP_BINARY}")
+    missing_dependency = next(item for item in manifest["binaries"] if item["name"] == "{YTDLP_BINARY}")
     missing_dependency["binproviders"] = "env"
     manifest_path.write_text(json.dumps(manifest))
     missing_binary = tmp_path / "missing-yt-dlp"

@@ -12,7 +12,7 @@
     <span class="navbar-separator navbar-admin-separator" aria-hidden="true">|</span>
     <a href="/admin/" class="navbar-item navbar-admin">Admin</a>
     <span class="navbar-spacer"></span>
-    {% plugin_ui "navigation" %}
+    {% plugin_ui "base/navigation" %}
     {% if user.is_authenticated %}
         <details class="navbar-dropdown navbar-user-menu">
             <summary class="navbar-item" aria-label="Account: {% firstof user.get_short_name user.get_username %}">

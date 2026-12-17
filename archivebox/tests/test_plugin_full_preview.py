@@ -55,7 +55,7 @@ def test_wacz_preview_uses_served_mount_and_portable_replay_base(snapshot, clien
     root = destination / snapshot.static_archive_path
     viewers = list((root / "_archivebox").glob("*-full.html"))
     assert len(viewers) == 1
-    replay_script = "viewers/archivewebpage/replay/ui.js"
+    replay_script = "viewers/wacz/replay/ui.js"
     assert f'<script src="{replay_script}"></script>' in viewers[0].read_text()
     assert (viewers[0].parent / replay_script).is_file()
     assert (root / output.name).read_bytes() == fixture.read_bytes() == output.read_bytes()
@@ -89,13 +89,15 @@ def test_html_export_matches_loose_recordings_during_copy(snapshot, browser_runt
     root = portable / snapshot.static_archive_path
     assert (root / "legacy/recordings/page.WARC.GZ").read_bytes() == recording
     assert (root / "replay/ui.js").read_bytes() == original_script.read_bytes()
-    player = root / "_archivebox/viewers/archivewebpage/replay"
+    player = root / "_archivebox/viewers/wacz/replay"
     assert (player / "ui.js").stat().st_size > 0
     assert (player / "sw.js").stat().st_size > 0
     (viewer,) = (root / "_archivebox").glob("*-full.html")
     assert "../legacy/recordings/page.WARC.GZ" in viewer.read_text()
     assert f"../../_archivebox/{viewer.name}" in (root / "legacy/recordings/index.html").read_text()
     details = html.fromstring((root / "index.html").read_bytes())
+    (card_url,) = details.xpath('//div[@data-plugin-name="wacz"]/@data-preview-url')
+    assert (root / card_url).resolve() == viewer
     (href,) = details.xpath('//div[@class="loose-items"]/a[contains(., "page.WARC.GZ")]/@href')
     assert (root / href).resolve() == viewer
 

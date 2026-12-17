@@ -715,13 +715,11 @@ class ArchiveBoxHost:
 
     def download_reporters(self, request, plugins):
         """Identify plugins that can report completed download measurements."""
-        from archivebox.plugins.discovery import get_plugin_presentation_module
+        from archivebox.plugins.discovery import plugin_module
 
         self._require_collection_admin(request)
         return {
-            name: report
-            for name in dict.fromkeys(plugins)
-            if (report := getattr(get_plugin_presentation_module(name), "completed_downloads", None)) is not None
+            name: module.completed_downloads for name in dict.fromkeys(plugins) if (module := plugin_module(name, "downloads")) is not None
         }
 
     def process_log_tails(self, request, ids):

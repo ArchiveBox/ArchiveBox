@@ -46,11 +46,8 @@
                     <p class="plugin-choice-description">{{ plugin.description }}</p>
                     {% if plugin.docs_url %}<div class="plugin-settings-links"><a href="{{ plugin.docs_url }}" target="_blank" rel="noopener noreferrer">Docs ↗</a><a href="{{ plugin.source_url }}" target="_blank" rel="noopener noreferrer">Source ↗</a></div>{% endif %}
                     {% include 'plugins/config_preview.html' %}
-                    {% if plugin.provider_key_panel %}<div class="plugin-settings-links"><a data-provider-keys-link href="{{ plugin.provider_key_panel }}">Edit LLM Provider API Keys →</a></div>{% endif %}
-                    {% if plugin.name == "opencode_providers" %}
-                        {% url 'opencode-agent' as agent_url %}
-                        {% if agent_url %}<a class="button" href="{{ agent_url }}" target="_blank" rel="noopener noreferrer">Test the configuration <span aria-hidden="true">↗</span></a>{% endif %}
-                    {% endif %}
+                    {% for shared in plugin.shared_settings %}<div class="plugin-settings-links"><a data-provider-keys-link href="{{ shared.panel }}">Edit {{ shared.title }} →</a></div>{% endfor %}
+                    {% plugin_ui plugin.name "config/actions" %}
                 </header>
                 <div class="plugin-config-details">
                     {% if plugin.config_fields %}

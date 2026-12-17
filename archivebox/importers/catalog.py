@@ -1,5 +1,6 @@
 """Read declarative import capabilities without importing any provider code."""
 
+import json
 import logging
 import re
 from dataclasses import dataclass
@@ -28,8 +29,8 @@ def get_importers() -> dict[tuple[str, str], ImporterDefinition]:
     catalog = get_plugin_catalog()
     definitions = {}
     for plugin in catalog.values():
-        declarations = plugin.manifest.get("importers")
-        if not isinstance(declarations, dict) or not declarations:
+        declarations = {path.stem: json.loads(path.read_text()) for path in sorted((plugin.path / "importers").glob("*.json"))}
+        if not declarations:
             continue
         if catalog.command(plugin.name, "import") is None:
             logger.warning("Import plugin %s has no executable import command", plugin.name)

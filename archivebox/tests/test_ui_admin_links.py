@@ -35,7 +35,7 @@ def real_hook_result(tmp_path):
     output_dir = snap_dir / "hashes"
     output_dir.mkdir(parents=True, exist_ok=True)
     (snap_dir / "source.txt").write_text("real admin link hook input", encoding="utf-8")
-    hook_path = Path(str(files("abx_plugins.plugins.hashes").joinpath("on_Snapshot__93_hashes.py")))
+    hook_path = Path(str(files("abx_plugins.plugins.hashes").joinpath("hooks/on_Snapshot__93_hashes.py")))
     process = run_test_hook(
         hook_path,
         output_dir,

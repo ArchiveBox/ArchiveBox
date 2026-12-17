@@ -28,7 +28,7 @@ from django.db.models.sql.where import WhereNode
 from archivebox.config.common import get_config
 from archivebox.config.constants import CONSTANTS
 from archivebox.core.tag_util import tag_assignments_matching
-from archivebox.plugins.discovery import get_plugin_app, get_plugin_catalog
+from archivebox.plugins.discovery import plugin_module, get_plugin_catalog
 from archivebox.search.backends import get_backend, normalize_search_backend_name, search_backend_command_env
 from archivebox.search.language import (
     OPERATORS,
@@ -1100,7 +1100,7 @@ class SnapshotSearch:
         environment = {**self.env, "DATA_DIR": str(CONSTANTS.DATA_DIR)}
         authorized = scope.order_by().values_list("pk", flat=True).distinct()
         db = connections[scope.db]
-        lookup = getattr(get_plugin_app(backend.name), "search_scope_sqlite", None)
+        lookup = getattr(plugin_module(backend.name, "scope"), "search_scope_sqlite", None)
         candidates = None
         if lookup and db.vendor == "sqlite" and not db.in_atomic_block:
             records = self.sqlite_scope_records(lookup, authorized, term, environment)
@@ -1681,8 +1681,8 @@ class SnapshotSearch:
             or not get_plugin_catalog().command(self.backend.name, "search")
         ):
             return ()
-        app = get_plugin_app(self.backend.name)
-        pages = getattr(app, "search_word_pages", None)
+        postings_module = plugin_module(self.backend.name, "postings")
+        pages = postings_module.search_word_pages if postings_module else None
         if not (
             pages
             and self.streaming
@@ -1709,13 +1709,8 @@ class SnapshotSearch:
                 return
             native = pages
             options = {"environ": self.env, "timeout": MAX_SECONDS}
-            if (
-                self.sonic_started is None
-                and self.sonic_fallback
-                and (observed := getattr(app, "search_word_pages_with_availability", None))
-            ):
+            if self.sonic_started is None and self.sonic_fallback:
                 self.sonic_started = time.monotonic()
-                native = observed
                 options["observe"] = observed_handshake
             pending[word] = stack.enter_context(prefetch_pages(native(word.value, **options), ready_event))
             started[word] = time.monotonic()
@@ -1778,17 +1773,16 @@ class SnapshotSearch:
         # Some providers can answer a word in one cheap call inside the web
         # worker. Its positives need no second subprocess to verify the same
         # term. Legacy search commands supply hints for candidate verification.
-        app = get_plugin_app(self.backend.name)
-        lookup = getattr(app, "search_word_hits", None)
+        postings_module = plugin_module(self.backend.name, "postings")
+        lookup = postings_module.search_word_hits if postings_module else None
         options = {"environ": self.env, "timeout": timeout}
         if self.sonic_handshake is False:
             return
         # Observe the existing first lookup, never a separate probe or a
         # substitute for complete pages. A subsequent error is not downtime.
-        if self.sonic_started is None and self.sonic_fallback and (observed := getattr(app, "search_word_hits_with_availability", None)):
+        if self.sonic_started is None and self.sonic_fallback and lookup:
             self.sonic_started = time.monotonic()
             options["observe"] = self.observe_sonic
-            lookup = observed
         postings = None
         if lookup:
             try:

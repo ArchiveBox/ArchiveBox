@@ -33,7 +33,7 @@ def test_visualizations_are_registered_private_and_self_contained(admin_client):
     client = Client()
 
     for name, route, script in (("networkgraph", "graph", "graph.mjs"), ("bandwidth", "bandwidth", "bandwidth.mjs")):
-        assert resolve(f"/admin/{route}/").func.func.__module__ == f"abx_plugins.plugins.{name}.app"
+        assert resolve(f"/admin/{route}/").func.func.__module__ == f"abx_plugins.plugins.{name}.views"
         assert client.get(f"/admin/{route}/data/", HTTP_HOST=ADMIN_TEST_HOST).status_code == 302
         page = admin_client.get(f"/admin/{route}/", HTTP_HOST=ADMIN_TEST_HOST)
         assert page.status_code == 200, page.content

@@ -1,17 +1,13 @@
 """Derived snapshot cards use the native card stack without representing saved files."""
 
-from types import SimpleNamespace
-
 import pytest
 from django.contrib.auth.models import AnonymousUser
 from django.core.exceptions import PermissionDenied
 from django.test import Client
-from django.utils.html import format_html
 from lxml.html import fromstring
 
 from archivebox.core.models import Snapshot
 from archivebox.crawls.models import Crawl
-from archivebox.plugins.discovery import get_plugin_apps
 from archivebox.plugins.host import ArchiveBoxHost, host
 from archivebox.tests.conftest import WEB_TEST_HOST
 
@@ -28,39 +24,25 @@ def _snapshot(crawl, host_name, *, parent=None, permissions="public"):
     )
 
 
-def test_plugin_owned_derived_card_is_not_a_saved_output(admin_user, monkeypatch):
+def test_plugin_owned_derived_card_is_not_a_saved_output(admin_user):
     crawl = Crawl.objects.create(created_by=admin_user, urls="https://source.example/")
     snapshot = _snapshot(crawl, "source.example")
 
-    def derived_card(adapter, request, *, snapshot_id):
-        relationship = adapter.snapshot_relationships(request, snapshot_id=snapshot_id)
-        assert relationship["root"]["id"] == str(snapshot.pk)
-        return {
-            "title": "Plugin view",
-            "path": f"/admin/plugin-view/?snapshot={snapshot_id}",
-            "output_group": "metadata",
-            "thumbnail": format_html("<span>{}</span>", "Installed viewer thumbnail"),
-        }
-
-    installed_apps = get_plugin_apps()
-    monkeypatch.setattr(
-        "archivebox.plugins.discovery.get_plugin_apps",
-        lambda: {**installed_apps, "test_viewer": SimpleNamespace(snapshot_detail_card=derived_card)},
-    )
+    _snapshot(crawl, "child.example", parent=snapshot)
     response = Client().get(snapshot.get_absolute_url(), HTTP_HOST=WEB_TEST_HOST)
     assert response.status_code == 200
-    card = fromstring(response.content).xpath('//div[@data-plugin-name="test_viewer"]')
+    card = fromstring(response.content).xpath('//div[@data-plugin-name="networkgraph"]')
     assert len(card) == 1
     assert card[0].get("data-output-group") == "metadata"
     assert not card[0].get("data-output-path")
     assert not card[0].get("data-preview-url")
     assert not card[0].xpath(".//iframe | .//*[@download] | .//button")
-    assert "".join(card[0].xpath(".//h4/text()")).strip() == "Plugin view"
+    assert "".join(card[0].xpath(".//h4/text()")).strip() == "Graph"
     assert card[0].xpath(".//a/@target") == ["_blank", "_blank"]
-    assert all(path.endswith(f"/admin/plugin-view/?snapshot={snapshot.pk}") for path in card[0].xpath(".//a/@href"))
-    assert "Installed viewer thumbnail" in card[0].text_content()
+    assert all(path.endswith(f"/admin/graph/?snapshot={snapshot.pk}") for path in card[0].xpath(".//a/@href"))
+    assert "child.example" in card[0].text_content()
     assert not snapshot.archiveresult_set.exists()
-    assert snapshot.get_html_details_context()["derived_snapshot_cards"] == ()
+    assert snapshot.get_html_details_context()["snapshot_cards"] == []
 
 
 def test_snapshot_relationships_are_bounded_and_do_not_trust_presentation_cookie(rf, admin_user, django_assert_num_queries):

@@ -67,7 +67,7 @@ Check the built site with real Chromium (also run by Pages CI):
 ```sh
 export ABXPKG_LIB_DIR=/tmp/archivebox-site-browser
 CHROME_SCHEMA="$(uv run python -c 'from abx_plugins import get_plugins_dir; print(get_plugins_dir() / "chrome" / "config.json")')"
-uv run abxpkg env --install --deps-from="$CHROME_SCHEMA:required_binaries"
+uv run abxpkg env --install --deps-from="$CHROME_SCHEMA:binaries"
 export CHROME_BINARY="$ABXPKG_LIB_DIR/env/bin/chromium"
 uv run --no-config --no-project --with playwright==1.63.0 python .github/pages/verify.py SITE_OUTPUT --evidence /tmp/site-evidence
 ```

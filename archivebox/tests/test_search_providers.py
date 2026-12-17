@@ -23,7 +23,7 @@ def output(snapshot, path, text):
 
 
 def run_hook(snapshot, plugin, *args, **config):
-    (hook,) = (get_plugins_dir() / plugin).glob("on_Snapshot__*.py")
+    (hook,) = (get_plugins_dir() / plugin).glob("hooks/on_Snapshot__*.py")
     dest = snapshot.output_dir / plugin
     dest.mkdir(parents=True, exist_ok=True)
     result = subprocess.run(

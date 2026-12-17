@@ -12,7 +12,7 @@ from django.db import connections
 from django.http import Http404, HttpResponse, StreamingHttpResponse
 from django.http.request import MediaType
 
-from archivebox.plugins.discovery import get_installed_replay_asset_provider
+from archivebox.plugins.discovery import installed_replay_asset_routes
 
 INSTALLED_REPLAY_ASSET = "archivebox.installed_replay_asset"
 REQUEST_CONFIG_MACHINE = "archivebox.request_config_machine"
@@ -21,10 +21,7 @@ REQUEST_CONFIG_MACHINE = "archivebox.request_config_machine"
 def _route(path, query):
     if not path.endswith(".js"):
         return None
-    provider = get_installed_replay_asset_provider()
-    if provider is not None and (path.removeprefix("/"), query) in provider.INSTALLED_REPLAY_ASSET_ROUTES:
-        return provider
-    return None
+    return installed_replay_asset_routes().get((path.removeprefix("/"), query))
 
 
 def represents_installed_replay_asset(request):

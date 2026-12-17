@@ -4,7 +4,6 @@ from mimetypes import guess_file_type
 from typing import Any, NamedTuple
 
 from archivebox.plugins.discovery import (
-    get_extra_snapshot_output_cards,
     get_plugin_catalog,
     get_plugin_name,
     get_snapshot_thumbnail_card_order,
@@ -24,29 +23,8 @@ OUTPUT_GROUPS = (
 _OUTPUT_GROUP_ORDER = {group: index for index, (group, _) in enumerate(OUTPUT_GROUPS)}
 
 
-# The Metadata stack tells the story of a capture, not the size of its files.
-# The gaps are the fallback buckets for other metadata and other parsers.
-_METADATA_OUTPUT_ORDER = {
-    "chrome": 0,
-    "dns": 1,
-    "tlsnotary": 2,
-    "sslcerts": 3,
-    "headers": 4,
-    "redirects": 5,
-    "title": 6,
-    "seo": 7,
-    "accessibility": 8,
-    "consolelog": 10,
-    "parse_dom_outlinks": 11,
-    "parse_html_urls": 12,
-    "parse_txt_urls": 13,
-    "hashes": 15,
-    "opentimestamps": 16,
-}
-
-
 def output_group_for_plugin(plugin: str) -> str:
-    """Return the snapshot-detail stack that contains a plugin output."""
+    """Return the output group that contains a plugin output."""
     item = get_plugin_catalog().get(get_plugin_name(plugin))
     group = item.manifest.get("snapshot_output_group", "other") if item else "other"
     return group if any(group == name for name, _ in OUTPUT_GROUPS) else "other"
@@ -101,7 +79,7 @@ class OutputPluginOrder(NamedTuple):
 
 
 def output_plugin_order(name: str, *, group=None, rank=None) -> OutputPluginOrder:
-    """Resolve the part of the stack ordering shared across a plugin's results."""
+    """Resolve the part of the display ordering shared across a plugin's results."""
     plugin = get_plugin_name(name)
     if not (group in _OUTPUT_GROUP_ORDER and isinstance(rank, int) and not isinstance(rank, bool)):
         item = get_plugin_catalog().get(plugin)
@@ -110,12 +88,9 @@ def output_plugin_order(name: str, *, group=None, rank=None) -> OutputPluginOrde
         if group not in _OUTPUT_GROUP_ORDER:
             group, rank = "other", None
 
-    prefix = (_OUTPUT_GROUP_ORDER[group],)
-    if group == "metadata":
-        fallback = 14 if plugin.startswith("parse_") else 9
-        prefix += (_METADATA_OUTPUT_ORDER.get(plugin, fallback),)
-    elif group == "embedded_media":
-        prefix += (plugin in {"responses", "liteparse"},)
+    item = get_plugin_catalog().get(plugin)
+    position = item.manifest.get("snapshot_group_order", 0) if item else 0
+    prefix = (_OUTPUT_GROUP_ORDER[group], position)
     return OutputPluginOrder(group, prefix, rank, plugin)
 
 
@@ -185,10 +160,8 @@ def snapshot_thumbnail_image_paths(results, *, screenshots_only=False):
                 yield result.plugin, path
 
 
-def order_snapshot_outputs(outputs: list[dict[str, Any]], *, include_extra_cards=True) -> list[dict[str, Any]]:
+def order_snapshot_outputs(outputs: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Annotate and order available cards; unknown plugins stay visible in Other files."""
-    if include_extra_cards and (cards := get_extra_snapshot_output_cards(outputs)):
-        outputs = [*outputs, *cards]
 
     def sort_key(output):
         ordering = output_plugin_order(output["name"], group=output.get("output_group"), rank=output.get("output_order"))

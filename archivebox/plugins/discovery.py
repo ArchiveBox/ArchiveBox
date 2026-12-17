@@ -31,8 +31,6 @@ class PluginSpecialConfig(TypedDict):
     binary: str
 
 
-OPENCODE_PROVIDER_SETTINGS_PLUGIN = "opencode_providers"
-
 BUILTIN_PLUGINS_DIR = Path(get_plugins_dir()).resolve()
 USER_PLUGINS_DIR = CONSTANTS.USER_PLUGINS_DIR
 
@@ -45,14 +43,16 @@ def iter_plugin_dirs() -> list[Path]:
 def _validate_presentation_metadata(name: str, manifest: dict[str, Any]) -> None:
     # Validate the declarations once, before requests select different subsets.
     # Otherwise one invalid plugin can silently disappear from cards but fail exports.
-    string_fields = {"snapshot_output_group", "snapshot_display_name", "snapshot_live_preview_route", "presentation_module", "app_module"}
+    string_fields = {
+        "snapshot_output_group",
+        "snapshot_display_name",
+        "snapshot_live_preview_route",
+    }
     for key, value in manifest.items():
         if key in string_fields:
             if not isinstance(value, str):
                 raise ValueError(f"{name}: {key} must be a string")
-        elif key in {"icon_hidden", "card_hidden", "card_interactive"} or (
-            key.startswith("snapshot_") and key != "snapshot_thumbnail_cards" and not key.endswith("_order")
-        ):
+        elif key in {"icon_hidden", "card_hidden", "card_interactive"} or (key.startswith("snapshot_") and not key.endswith("_order")):
             if type(value) is not bool:
                 raise ValueError(f"{name}: {key} must be boolean")
         elif key.startswith("snapshot_") and key.endswith("_order"):
@@ -64,18 +64,6 @@ def _validate_presentation_metadata(name: str, manifest: dict[str, Any]) -> None
         raise ValueError(f"{name}: archive_result_aliases must contain nonempty names")
     if len(set(aliases)) != len(aliases):
         raise ValueError(f"{name}: archive_result_aliases contains duplicate names")
-
-    thumbnails = manifest.get("snapshot_thumbnail_cards", [])
-    if not isinstance(thumbnails, list):
-        raise ValueError(f"{name}: snapshot_thumbnail_cards must be a list")
-    for card in thumbnails:
-        if (
-            not isinstance(card, dict)
-            or not isinstance(card.get("archive_result_name"), str)
-            or not card["archive_result_name"].strip()
-            or type(card.get("order")) is not int
-        ):
-            raise ValueError(f"{name}: snapshot_thumbnail_cards requires archive_result_name and integer order")
 
     def relative_path(key, path):
         if (
@@ -93,12 +81,6 @@ def _validate_presentation_metadata(name: str, manifest: dict[str, Any]) -> None
         relative_path("default_output_path", path)
         if len(PurePosixPath(path).parts) != 1:
             raise ValueError(f"{name}: default_output_path must be a filename")
-
-    preview_extensions = manifest.get("file_preview_extensions", [])
-    if not isinstance(preview_extensions, list) or any(
-        not isinstance(ext, str) or not re.fullmatch(r"\.[a-z0-9]+", ext) for ext in preview_extensions
-    ):
-        raise ValueError(f"{name}: file_preview_extensions must contain lowercase extensions")
 
     crawler_paths = manifest.get("crawler_output_paths", [])
     if not isinstance(crawler_paths, list):
@@ -140,18 +122,23 @@ def _validate_presentation_metadata(name: str, manifest: dict[str, Any]) -> None
 def get_plugin_catalog() -> PluginCatalog:
     catalog = PluginCatalog.discover(extra_plugin_dirs=[USER_PLUGINS_DIR], runtime="archivebox")
     aliases = {}
-    thumbnails = set()
+    thumbnails = {}
     for plugin in catalog.values():
         _validate_presentation_metadata(plugin.name, plugin.manifest)
         for alias in plugin.manifest.get("archive_result_aliases", []):
             if alias in aliases or (alias in catalog and alias != plugin.name):
                 raise ValueError(f"{plugin.name}: archive_result_aliases conflicts with another plugin: {alias}")
             aliases[alias] = plugin.name
-        for card in plugin.manifest.get("snapshot_thumbnail_cards", []):
-            result_name = card["archive_result_name"]
-            if result_name in thumbnails:
-                raise ValueError(f"{plugin.name}: snapshot_thumbnail_cards duplicates {result_name}")
-            thumbnails.add(result_name)
+        if (order := plugin.manifest.get("snapshot_thumbnail_order")) is not None:
+            if order in thumbnails:
+                raise ValueError(f"{plugin.name}: snapshot_thumbnail_order {order} also used by {thumbnails[order]}")
+            thumbnails[order] = plugin.name
+    # Give Django and relative imports the same package roots as the runner.
+    # Standalone command discovery never needs to import web integrations.
+    import abx_plugins.plugins as packages
+
+    roots = dict.fromkeys(str(plugin.path.parent) for plugin in catalog.values() if plugin.path.parent != BUILTIN_PLUGINS_DIR)
+    packages.__path__[:] = [*reversed(roots), str(BUILTIN_PLUGINS_DIR)]
     return catalog
 
 
@@ -241,12 +228,14 @@ def read_plugin_output_text(plugin_name: str, snapshot_dir: Path, output_str: st
 
 @lru_cache(maxsize=1)
 def get_snapshot_thumbnail_card_order() -> dict[str, int]:
-    """Return plugin-owned ArchiveResult names eligible for snapshot thumbnails."""
-    return {
-        card["archive_result_name"]: card["order"]
-        for plugin in get_plugin_catalog().values()
-        for card in plugin.manifest.get("snapshot_thumbnail_cards", [])
-    }
+    """Use one preference per thumbnail, independent of the number of capture names."""
+    providers = sorted(
+        (item.manifest["snapshot_thumbnail_order"], item.name)
+        for item in get_plugin_catalog().values()
+        if "snapshot_thumbnail_order" in item.manifest and item.name in snapshot_cards()
+    )
+    names = (name for _, card in providers for name in get_archive_result_names(card))
+    return {name: index for index, name in enumerate(names)}
 
 
 @lru_cache(maxsize=32)
@@ -297,23 +286,87 @@ def get_snapshot_role_paths(snapshot, results, role: str):
 
 
 @lru_cache(maxsize=1)
+def get_snapshot_list_views() -> dict[str, dict[str, Any]]:
+    """Each snapshot_list/<mode>/index.html owns one dropdown entry."""
+    modes = {}
+    builtin = Path(__file__).parents[1] / "templates/snapshot_list"
+    folders = [(None, path.parent) for path in builtin.glob("*/index.html")]
+    for name, folder in [*folders, *template_directories("snapshot_list", "index.html")]:
+        if folder.name in modes:
+            raise ValueError(f"Duplicate snapshot_list entry: {modes[folder.name]['template']} and {folder}")
+        query = folder / "query.txt"
+        icon = folder / "icon.svg"
+        modes[folder.name] = {
+            "plugin": name,
+            "title": folder.name.replace("_", " ").title(),
+            "query": query.read_text().strip() if query.is_file() else "",
+            "icon": mark_safe(icon.read_text().strip()) if icon.is_file() else "",
+            "template": folder / "index.html",
+        }
+    return dict(sorted(modes.items(), key=lambda pair: (pair[0] not in ("list", "grid"), pair[0] != "list", pair[0])))
+
+
+def template_directories(section, filename):
+    """A directory identifies a view independently of its distribution package."""
+    seen = {}
+    for name, plugin in get_plugin_catalog().items():
+        root = plugin.path / "templates" / section
+        for path in sorted(root.glob(f"*/{filename}")):
+            folder = path.parent
+            if not path.is_file() or not path.resolve().is_relative_to(plugin.path.resolve()):
+                raise ValueError(f"Invalid plugin template {path}")
+            if not re.fullmatch("[a-z0-9_-]+", folder.name):
+                raise ValueError(f"Invalid {section} name: {folder.name}")
+            if folder.name in seen:
+                raise ValueError(f"Duplicate {section} entry: {seen[folder.name]} and {folder}")
+            seen[folder.name] = folder
+            yield name, folder
+
+
+@lru_cache(maxsize=1)
+def snapshot_cards():
+    """Read selection criteria once, without executing Python or rendering templates."""
+    cards = {}
+    for owner, folder in template_directories("cards", "card.html"):
+        filetypes = folder / "filetypes.txt"
+        types = tuple(line.strip().lower() for line in filetypes.read_text().splitlines() if line.strip()) if filetypes.exists() else None
+        if types == ():
+            raise ValueError(f"Empty card selection: {filetypes}")
+        cards[folder.name] = (owner, types)
+    return cards
+
+
+@lru_cache(maxsize=1)
 def get_file_preview_providers() -> dict[str, str]:
     """Map saved file extensions to the plugin that renders their preview."""
     providers = {}
-    for plugin in get_plugin_catalog().values():
-        for extension in plugin.manifest.get("file_preview_extensions", []):
-            if extension in providers:
+    for owner, types in snapshot_cards().values():
+        if not types or not (get_plugin_catalog()[owner].path / "replay/preview.py").is_file():
+            continue
+        for extension in types:
+            if not extension.startswith("."):
+                continue
+            if extension in providers and providers[extension] != owner:
                 raise ValueError(f"{extension}: file preview already provided by {providers[extension]}")
-            providers[extension] = plugin.name
+            providers[extension] = owner
     return providers
 
 
-def render_plugin_file_preview(provider: str, filename: str, output_url: str, *, replay_base: str) -> str:
+@lru_cache(maxsize=None)
+def preview_views(view: str):
+    """Live serving and portable exports use the same replay/views.py functions."""
+    providers = [module for _, module in plugin_modules("replay.views") if hasattr(module, view)]
+    if len(providers) != 1:
+        raise ValueError(f"Expected one replay provider for {view}, found {len(providers)}")
+    return providers[0]
+
+
+def render_plugin_file_preview(provider: str, filename: str, output_url: str, *, replay_base: str, size: int = 0) -> str:
     """Render a registered file viewer independently of its extractor's primary output."""
-    module = get_plugin_presentation_module(provider)
+    module = plugin_module(provider, "replay.preview")
     if module is None:
-        raise ValueError(f"{provider}: file preview requires a presentation module")
-    return module.render_file_preview(filename, output_url, replay_base=replay_base)
+        raise ValueError(f"{provider}: file preview requires replay/preview.py")
+    return module.render_file_preview(filename, output_url, replay_base=replay_base, size=size)
 
 
 def get_replay_asset_bundle(format: str, provider: str | None = None) -> tuple[str, tuple[str, ...]]:
@@ -334,8 +387,8 @@ def get_replay_asset_bundle(format: str, provider: str | None = None) -> tuple[s
 def get_snapshot_replay_asset_providers():
     """Yield each plugin's path matcher and the assets it serves beside a matching snapshot."""
     for name, plugin in sorted(get_plugin_catalog().items()):
-        matches = getattr(get_plugin_presentation_module(name), "is_replay_target", None)
-        if callable(matches):
+        if module := plugin_module(name, "replay.full"):
+            matches = module.is_replay_target
             bundles = plugin.manifest.get("replay_assets", {})
             # File-preview assets are shared at the export root. Replay workers
             # live beside the snapshot whose files they serve.
@@ -361,71 +414,29 @@ def read_replay_assets(config, provider: str, paths: tuple[str, ...]) -> dict[st
     return assets
 
 
-@lru_cache(maxsize=1)
-def get_plugin_presentation_modules() -> tuple[ModuleType, ...]:
-    """Load optional plugin-owned presentation hooks declared in manifests."""
-    return tuple(module for plugin in get_plugin_catalog().values() if (module := get_plugin_presentation_module(plugin.name)) is not None)
+@lru_cache(maxsize=None)
+def plugin_module(name: str, module: str) -> ModuleType | None:
+    """Import exactly the conventional file from the selected plugin directory."""
+    plugin = get_plugin_catalog().get(name)
+    if plugin is None:
+        return None
+    path = plugin.path.joinpath(*module.split(".")).with_suffix(".py")
+    if not path.is_file():
+        return None
+    imported = import_module(f"abx_plugins.plugins.{name}.{module}")
+    if not imported.__file__ or Path(imported.__file__).resolve() != path.resolve():
+        raise ImportError(f"Plugin import does not match {path}")
+    return imported
 
 
-def get_plugin_presentation_module(plugin_name: str) -> ModuleType | None:
-    """Load one plugin's optional presentation hooks module."""
-    plugin = get_plugin_catalog().get(get_plugin_name(plugin_name))
-    module_name = str(plugin.manifest.get("presentation_module") or "").strip() if plugin else ""
-    return import_module(module_name) if module_name else None
-
-
-def get_plugin_app(plugin_name: str) -> ModuleType | None:
-    """Load an optional host adapter without importing standalone hook code."""
-    plugin = get_plugin_catalog().get(get_plugin_name(plugin_name))
-    module_name = str(plugin.manifest.get("app_module") or "").strip() if plugin else ""
-    return import_module(module_name) if module_name else None
-
-
-@lru_cache(maxsize=1)
-def get_plugin_apps() -> dict[str, ModuleType]:
-    return {name: app for name in get_plugin_catalog() if (app := get_plugin_app(name)) is not None}
-
-
-def get_snapshot_detail_cards(request, snapshot):
-    """Collect non-file snapshot cards from installed application plugins."""
-    from urllib.parse import urlsplit
-
-    from archivebox.core.routes_util import build_admin_url
-    from archivebox.plugins.host import ArchiveBoxHost
-    from archivebox.plugins.output_groups import OUTPUT_GROUPS
-
-    host = ArchiveBoxHost(detail_request=request, detail_snapshot=snapshot)
-    groups = {group for group, _ in OUTPUT_GROUPS}
-    cards = []
-    for name, app in get_plugin_apps().items():
-        render_card = getattr(app, "snapshot_detail_card", None)
-        if not callable(render_card) or not (card := render_card(host, request, snapshot_id=str(snapshot.pk))):
-            continue
-        path = card["path"]
-        parts = urlsplit(path)
-        if parts.scheme or parts.netloc or not parts.path.startswith("/admin/") or "\\" in path:
-            raise ValueError(f"{name}: snapshot_detail_card path must be in the admin")
-        group = card.get("output_group", "other")
-        if group not in groups:
-            raise ValueError(f"{name}: snapshot_detail_card has unknown output group")
-        cards.append(
-            {
-                "name": name,
-                "title": card.get("title") or name,
-                "output_group": group,
-                "url": build_admin_url(path, request=request),
-                "thumbnail": card.get("thumbnail"),
-            },
-        )
-    return cards
+@lru_cache(maxsize=None)
+def plugin_modules(module: str):
+    return tuple((name, found) for name in get_plugin_catalog() if (found := plugin_module(name, module)) is not None)
 
 
 def register_plugin_eventbus(bus, config) -> None:
-    """Offer each application plugin the bus; plugins own registration policy."""
-    for app in get_plugin_apps().values():
-        register = getattr(app, "register_eventbus", None)
-        if register is not None:
-            register(bus, config)
+    for _, telemetry in plugin_modules("telemetry"):
+        telemetry.register_eventbus(bus, config)
 
 
 def current_process_attributes():
@@ -449,105 +460,60 @@ def plugin_operation(name, config, *, attributes=None):
     # ExitStack preserves plugin cleanup on return, cancellation and failure;
     # the host never imports an optional monitoring SDK itself.
     with ExitStack() as stack:
-        for app in get_plugin_apps().values():
-            enter = getattr(app, "enter_operation", None)
-            if enter is not None:
-                stack.enter_context(enter(name, config, attributes=attributes or {}))
+        for _, telemetry in plugin_modules("telemetry"):
+            stack.enter_context(telemetry.enter_operation(name, config, attributes=attributes or {}))
         yield
 
 
 def get_subprocess_env(config):
-    """Let enabled application plugins pass context to a child process."""
     env = {}
-    for app in get_plugin_apps().values():
-        prepare = getattr(app, "get_subprocess_env", None)
-        if prepare is not None:
-            env.update(prepare(config))
+    for _, telemetry in plugin_modules("telemetry"):
+        env.update(telemetry.get_subprocess_env(config))
     return env
 
 
 def wrap_plugin_asgi(application, config):
-    """Compose optional application plugins around the complete ASGI lifetime."""
-    for app in reversed(tuple(get_plugin_apps().values())):
-        wrap = getattr(app, "wrap_asgi", None)
-        if wrap is not None:
-            application = wrap(application, config)
+    for _, telemetry in reversed(plugin_modules("telemetry")):
+        application = telemetry.wrap_asgi(application, config)
     return application
 
 
 def get_snapshot_file_inventory(snapshot_dir: Path, *, verify: bool = False) -> dict[str, dict[str, Any]] | None:
-    """Read the first available declared inventory without rescanning outputs."""
-    seen = set()
-    for name in get_snapshot_role_names("file_inventory"):
-        name = get_plugin_name(name)
-        if name in seen:
-            continue
-        seen.add(name)
-        read = getattr(get_plugin_app(name), "read_snapshot_inventory", None)
-        if read is None:
-            raise ValueError(f"{name}: file inventory role requires read_snapshot_inventory")
-        inventory = read(snapshot_dir, verify=verify)
-        if inventory is not None:
-            if not isinstance(inventory, dict):
-                raise ValueError(f"{name}: read_snapshot_inventory must return a file metadata mapping or None")
-            return inventory
-    return None
+    from abx_plugins.plugins.base.hash_inventory import read_snapshot_inventory
+
+    return read_snapshot_inventory(snapshot_dir, verify=verify)
 
 
 def plugin_has_custom_full_response(plugin_name: str) -> bool:
-    """Return whether a plugin renders its full template through a response hook."""
-    module = get_plugin_presentation_module(plugin_name)
-    return bool(module and getattr(module, "render_full_response", None))
-
-
-def get_extra_snapshot_output_cards(outputs: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Collect additional cards from plugin-owned presentation hooks."""
-    records = [
-        {
-            **{key: value for key, value in output.items() if key != "result"},
-            "output_files": output["result"].output_file_map() if output.get("result") else {},
-        }
-        for output in outputs
-    ]
-    cards = []
-    for module in get_plugin_presentation_modules():
-        hook = getattr(module, "extra_snapshot_output_cards", None)
-        if hook is not None:
-            cards.extend(hook(records) or ())
-    return cards
+    return plugin_module(plugin_name, "replay.full") is not None
 
 
 def serve_plugin_replay_asset(path: str, config, response_class, *, provider: str | None = None):
-    """Serve a selected provider's asset, or discover a live replay asset handler."""
-    modules = (get_plugin_presentation_module(provider),) if provider else get_plugin_presentation_modules()
-    for module in modules:
-        hook = getattr(module, "serve_replay_asset_response", None)
-        if hook is not None and (response := hook(path, config, response_class)) is not None:
-            return response
+    for name, module in plugin_modules("replay.assets"):
+        if provider is None or name == provider:
+            if (response := module.serve_replay_asset_response(path, config, response_class)) is not None:
+                return response
     return None
 
 
 @lru_cache(maxsize=1)
-def get_installed_replay_asset_provider():
-    # Only the first ordinary replay asset handler can make this promise
-    # without running another provider's view during admission.
-    for module in get_plugin_presentation_modules():
-        if callable(getattr(module, "serve_replay_asset_response", None)):
-            return module if callable(getattr(module, "installed_replay_asset", None)) else None
-    return None
+def installed_replay_asset_routes():
+    routes = {}
+    for name, module in plugin_modules("replay.installed"):
+        for route in module.INSTALLED_REPLAY_ASSET_ROUTES:
+            if route in routes:
+                raise ValueError(f"Duplicate replay route {route} in {name} and {routes[route].__name__}")
+            routes[route] = module
+    return routes
 
 
 def prepare_installed_replay_assets(plugins, config):
     from django.http import HttpResponse
-
     from archivebox.core.staticfiles import MAX_CACHED_ASSET_BYTES
 
-    for name, plugin in plugins.items():
-        if not plugin.manifest.get("replay_assets"):
-            continue
-        module = get_plugin_presentation_module(name)
-        if prepare := getattr(module, "prepare_installed_replay_assets", None):
-            prepare(config, HttpResponse, max_asset_bytes=MAX_CACHED_ASSET_BYTES)
+    for name, module in plugin_modules("replay.installed"):
+        if name in plugins:
+            module.prepare_installed_replay_assets(config, HttpResponse, max_asset_bytes=MAX_CACHED_ASSET_BYTES)
 
 
 @lru_cache(maxsize=1)
@@ -557,8 +523,8 @@ def get_replay_document_providers():
     for name, plugin in sorted(get_plugin_catalog().items()):
         declarations = plugin.manifest.get("replay_document_patterns", {})
         for content_type, patterns in declarations.items():
-            module = get_plugin_presentation_module(name)
-            hook = getattr(module, "rewrite_replay_document", None)
+            module = plugin_module(name, "replay.documents")
+            hook = module.rewrite_replay_document if module else None
             if not callable(hook):
                 raise ValueError(f"{name}: replay document patterns require a rewrite_replay_document hook")
             providers.append((content_type.lower(), tuple(patterns), hook))
@@ -607,11 +573,8 @@ def get_plugin_replay_roots(snapshot_root: Path, url: str, *, check_exists: bool
     snapshot_root = Path(snapshot_root)
     contained_root = None
     seen = set()
-    for module in get_plugin_presentation_modules():
-        hook = getattr(module, "replay_roots", None)
-        if hook is None:
-            continue
-        paths = hook(snapshot_root, url)
+    for _, module in plugin_modules("replay.roots"):
+        paths = module.replay_roots(snapshot_root, url)
         if not isinstance(paths, (tuple, list)):
             raise ValueError(f"{module.__name__}.replay_roots must return relative paths")
         for relative in paths:
@@ -711,11 +674,10 @@ def add_replay_document_metadata(document: str, original_url: str) -> str:
 
 
 def render_plugin_full_response(path: str, output_url: str, *, provider: str | None = None, **kwargs):
-    """Let plugin presentation hooks render a saved output's full template."""
-    modules = (get_plugin_presentation_module(provider),) if provider else get_plugin_presentation_modules()
-    for module in modules:
-        render = getattr(module, "render_full_response", None)
-        if render is not None and (response := render(path, output_url, **kwargs)) is not None:
+    for name, module in plugin_modules("replay.full"):
+        if provider is not None and name != provider:
+            continue
+        if (response := module.render_full_response(path, output_url, **kwargs)) is not None:
             body, content_type, headers = response
             if content_type.partition(";")[0].strip().lower() == "text/html":
                 body = add_replay_document_metadata(body, kwargs.get("fallback_url", ""))
@@ -760,9 +722,14 @@ def discover_plugin_configs() -> dict[str, dict[str, Any]]:
     return get_plugin_config_resolver().schemas
 
 
-def get_opencode_provider_keys() -> frozenset[str]:
-    schema = discover_plugin_configs().get(OPENCODE_PROVIDER_SETTINGS_PLUGIN, {})
-    return frozenset((schema.get("properties") or {}).keys())
+@lru_cache(maxsize=1)
+def shared_settings():
+    """Settings-only dependencies own their fields in one place on the settings form."""
+    return {
+        name: frozenset(schema["properties"])
+        for name, schema in discover_plugin_configs().items()
+        if schema.get("category") == "shared_settings" and schema.get("properties")
+    }
 
 
 def get_plugin_special_config(plugin_name: str, config: ConfigLookup, _visited: set[str] | None = None) -> PluginSpecialConfig:
@@ -802,45 +769,6 @@ DEFAULT_TEMPLATES = {
 }
 
 
-@lru_cache(maxsize=1)
-def get_snapshot_list_views() -> dict[str, dict[str, Any]]:
-    """Each snapshot_list/<mode>/index.html owns one dropdown entry."""
-    modes = {}
-    builtin = Path(__file__).parents[1] / "templates/snapshot_list"
-    folders = [(None, path.parent) for path in builtin.glob("*/index.html")]
-    for name, folder in [*folders, *template_directories("snapshot_list", "index.html")]:
-        if folder.name in modes:
-            raise ValueError(f"Duplicate snapshot_list entry: {modes[folder.name]['template']} and {folder}")
-        query = folder / "query.txt"
-        icon = folder / "icon.svg"
-        modes[folder.name] = {
-            "plugin": name,
-            "title": folder.name.replace("_", " ").title(),
-            "query": query.read_text().strip() if query.is_file() else "",
-            "icon": mark_safe(icon.read_text().strip()) if icon.is_file() else "",
-            "template": folder / "index.html",
-        }
-    return dict(sorted(modes.items(), key=lambda pair: (pair[0] not in ("list", "grid"), pair[0] != "list", pair[0])))
-
-
-def template_directories(section, filename):
-    """A directory identifies a view independently of its distribution package."""
-    seen = {}
-    for name, plugin in get_plugin_catalog().items():
-        root = plugin.path / "templates" / section
-        for path in sorted(root.glob(f"*/{filename}")):
-            folder = path.parent
-            if not path.is_file() or not path.resolve().is_relative_to(plugin.path.resolve()):
-                raise ValueError(f"Invalid plugin template {path}")
-            if not re.fullmatch("[a-z0-9_-]+", folder.name):
-                raise ValueError(f"Invalid {section} name: {folder.name}")
-            if folder.name in seen:
-                raise ValueError(f"Duplicate {section} entry: {seen[folder.name]} and {folder}")
-            seen[folder.name] = folder
-            yield name, folder
-
-
-@lru_cache(maxsize=2048)
 def get_plugin_template(plugin: str, template_name: str, fallback: bool = True) -> str | None:
     """
     Get a plugin template by plugin name and template type.
@@ -853,6 +781,15 @@ def get_plugin_template(plugin: str, template_name: str, fallback: bool = True) 
     base_name = get_plugin_name(plugin)
 
     catalog = get_plugin_catalog()
+    if template_name in ("card", "full"):
+        card = snapshot_cards().get(base_name)
+        if card:
+            template_name = f"cards/{base_name}/{template_name}"
+            base_name = card[0]
+        elif fallback:
+            return DEFAULT_TEMPLATES[template_name]
+        else:
+            return None
     if base_name in catalog:
         template_path = catalog.template_path(base_name, template_name)
         if template_path is not None:
@@ -869,6 +806,10 @@ def get_plugin_icon(plugin: str) -> str:
     """
     Get the icon for a plugin from its icon.html template.
     """
+    if card := snapshot_cards().get(plugin):
+        icon = get_plugin_catalog()[card[0]].path / "templates/cards" / plugin / "icon.svg"
+        if icon.is_file():
+            return mark_safe(icon.read_text().strip())
     icon_template = get_plugin_template(plugin, "icon", fallback=False)
     if icon_template:
         return mark_safe(icon_template.strip())

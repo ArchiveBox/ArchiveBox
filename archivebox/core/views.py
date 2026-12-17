@@ -119,7 +119,7 @@ from archivebox.plugins.discovery import (
     plugin_has_custom_full_response,
     serve_plugin_replay_asset,
     get_snapshot_role_paths,
-    get_plugin_presentation_modules,
+    plugin_modules,
     get_plugin_replay_roots,
 )
 from archivebox.plugins.forms import build_required_binary_url_lookup, get_plugin_config_binary_urls
@@ -479,17 +479,15 @@ class SnapshotView(View):
             # Reuse the existing output discovery and card/badge classification.
             request.archivebox_cache_policy = "private"
             initial_context = snapshot.get_html_details_context(request=request)
-            known_paths = {output["path"] for output in initial_context["archiveresults"]}
-            known_chrome = any(output["name"] == "chrome" for output in initial_context["archiveresults"])
+            known_paths = {output["path"] for output in initial_context["snapshot_cards"]}
+            known_cards = {output["name"] for output in initial_context["snapshot_cards"]}
             context = snapshot.get_html_details_context(request=request, discover_files=True)
-            context["archiveresults"] = [
+            context["snapshot_cards"] = [
                 output
-                for output in context["archiveresults"]
-                if output["path"] not in known_paths and not (known_chrome and output["name"] == "chrome")
+                for output in context["snapshot_cards"]
+                if output["name"] not in known_cards and (output.get("fragment") or output["path"] not in known_paths)
             ]
-            for output in context["archiveresults"]:
-                if output["name"] == "chrome":
-                    continue
+            for output in context["snapshot_cards"]:
                 output["output_group"] = "other"
                 output["folder_path"] = str(Path(output["path"]).parent)
             response = render(request, "core/snapshot_output_cards.html", context)
@@ -1006,6 +1004,12 @@ def _plugin_full_preview_response(
     """Render an explicit plugin full template as a trusted preview wrapper."""
     path_parts = Path(rel_path).parts
     plugin = get_plugin_name(result.plugin) if result else (path_parts[0] if len(path_parts) > 1 else "")
+    from archivebox.plugins.cards import full_card
+
+    # A file's own viewer takes precedence over its capture's gallery.
+    # The job preview still handles paths without a specific file match.
+    selected = full_card(snapshot, rel_path, {"request": request}, request.GET.get("card"), result=result)
+    plugin = selected.get("card", plugin)
     if not plugin:
         return None
 
@@ -1020,7 +1024,7 @@ def _plugin_full_preview_response(
 
     # A full viewer owns the main document and its alternate formats (for
     # example content.md/content.txt), not every file in an exported folder.
-    if result and (main_output := result.embed_path()):
+    if not selected and result and (main_output := result.embed_path()):
         if Path(rel_path).with_suffix("") != Path(main_output).with_suffix(""):
             return None
 
@@ -1047,6 +1051,7 @@ def _plugin_full_preview_response(
     raw_query = request.GET.copy()
     raw_query.pop("preview", None)
     raw_query.pop("titlebar", None)
+    raw_query.pop("card", None)
     output_url = request.path
     if raw_query:
         output_url = f"{output_url}?{raw_query.urlencode()}"
@@ -1060,7 +1065,7 @@ def _plugin_full_preview_response(
             result,
             output_url=output_url,
             snapshot_details_url=build_snapshot_detail_url(snapshot.archive_path_from_db, request=request),
-            context={"request": request},
+            context={"request": request, **selected},
         )
     if request.GET.get("titlebar") == "0":
         from archivebox.core.templatetags.core_tags import CARD_OVERFLOW_STYLE
@@ -1135,8 +1140,8 @@ def _plugin_card_document_response(request: HttpRequest, snapshot: Snapshot, res
     else:
         result._render_output_file_map = result.output_file_map()
 
-    # There is exactly one plugin card template. The stack cover and expanded
-    # tray point at this same document; only their containing card width differs.
+    # The capture thumbnail belongs to a single result.
+    # Additional file-based cards are selected independently of this result.
     from archivebox.core.templatetags.core_tags import CARD_OVERFLOW_STYLE, render_plugin_card_document
     from django.template.loader import render_to_string
 
@@ -1344,6 +1349,27 @@ def _build_snapshot_replay_response(request: HttpRequest, snapshot: Snapshot, pa
             return add_memento_headers(request, snapshot, response, path=rel_path, enclosures=False)
         raise Http404
 
+    if rel_path.startswith("plugins/") and not (request.GET.get("raw") or request.GET.get("files")):
+        from django.urls import Resolver404, resolve
+        from archivebox.plugins.discovery import plugin_module
+
+        name, _, route = rel_path.removeprefix("plugins/").partition("/")
+        if urls := plugin_module(name, "replay.urls"):
+            try:
+                match = resolve("/" + route, urlconf=urls)
+            except Resolver404:
+                # A captured site can also have a plugins/ directory.
+                pass
+            else:
+                if request.method not in ("GET", "HEAD"):
+                    return HttpResponse(status=405, headers={"Allow": "GET, HEAD"})
+                request.resolver_match = match
+                response = match.func(request, *match.args, **match.kwargs)
+                response["X-Content-Type-Options"] = "nosniff"
+                response["Referrer-Policy"] = "no-referrer"
+                response.setdefault("Content-Security-Policy", _trusted_snapshot_frame_csp(request))
+                return response
+
     if rel_path.startswith("replay/") or rel_path == "replay":
         from archivebox.core.installed_replay_assets import INSTALLED_REPLAY_ASSET, represents_installed_replay_asset
 
@@ -1415,23 +1441,34 @@ def _build_snapshot_replay_response(request: HttpRequest, snapshot: Snapshot, pa
     # Raw source previews and thumbnails are rendered by the file server.
     # Only plugin templates can need metadata for other files in the capture.
     plugin_preview_requested = (
-        request.GET.get("preview") not in (None, "", "thumbnail") and not request.GET.get("raw") and not request.GET.get("files")
+        request.GET.get("preview") not in (None, "", "thumbnail")
+        and not request.GET.get("raw")
+        and not request.GET.get("files")
+        and not request.META.get("HTTP_RANGE")
     )
     rel_path, archive_result, fallback_relpaths = _resolve_archiveresult_relpath(
         snapshot,
         rel_path,
         include_all_files=plugin_preview_requested,
     )
-    # The completed hashes result is the seal marker. Its DB revision avoids
-    # stat/read of hashes.json on every replay asset and WACZ range request.
-    hashes_result = (
-        snapshot.archiveresult_set.filter(plugin="hashes", status="succeeded").values("id", "modified_at", "output_files").first()
+    # Use the completed inventory's revision to avoid a remote stat/read on
+    # every replay asset and range request. Empty jobs cannot seal the cache.
+    from archivebox.plugins.discovery import get_plugin_default_output_path
+
+    request.archivebox_output_revision = ""
+    providers = get_snapshot_role_names("file_inventory")
+    inventories = snapshot.archiveresult_set.filter(plugin__in=providers, status="succeeded").values(
+        "plugin",
+        "id",
+        "modified_at",
+        "output_files",
     )
-    hashes_files = hashes_result["output_files"] if hashes_result else None
-    has_hashes = isinstance(hashes_files, dict) and any(
-        isinstance(hashes_files.get(path), dict) for path in ("hashes.json", "hashes/hashes.json")
-    )
-    request.archivebox_output_revision = f"{hashes_result['id'].hex}-{hashes_result['modified_at'].isoformat()}" if has_hashes else ""
+    for item in inventories:
+        path = get_plugin_default_output_path(item["plugin"])
+        files = item["output_files"]
+        if path and isinstance(files, dict) and any(isinstance(files.get(key), dict) for key in (path, Path(path).name)):
+            request.archivebox_output_revision = f"{item['id'].hex}-{item['modified_at'].isoformat()}"
+            break
 
     plugin_preview = _plugin_full_preview_response(request, snapshot, rel_path, archive_result) if plugin_preview_requested else None
     # All replay pages identify their source; only the primary representation is a Memento.
@@ -1487,7 +1524,7 @@ def _build_snapshot_replay_response(request: HttpRequest, snapshot: Snapshot, pa
         raise Http404
 
     if not (show_indexes or request.GET.get("raw")):
-        for module in get_plugin_presentation_modules():
+        for _, module in plugin_modules("replay.roots"):
             lookup = getattr(module, "replay_asset_path", None)
             if lookup is None:
                 continue
@@ -1501,6 +1538,18 @@ def _build_snapshot_replay_response(request: HttpRequest, snapshot: Snapshot, pa
                     is_archive_replay=True,
                 )
                 return add_memento_headers(request, snapshot, response, path=asset, primary=False)
+
+    # A retired UI route may still be bookmarked. Only redirect top-level
+    # navigation after real saved paths have had the chance to resolve.
+    if (
+        rel_path.startswith("plugins/")
+        and request.method == "GET"
+        and request.headers.get("Sec-Fetch-Dest") == "document"
+        and not any(key in request.GET for key in ("raw", "files", "download", "preview"))
+    ):
+        name = rel_path.split("/", 2)[1]
+        url = build_snapshot_detail_url(snapshot.archive_path_from_db, request=request)
+        return redirect(f"{url}?card={quote(name, safe='')}")
 
     # Original URL fallbacks apply to /assets/main.js. A provider-qualified
     # /wget/cdn.example.org/main.js already names its archive location.
@@ -2297,7 +2346,7 @@ class AddView(UserPassesTestMixin, FormView):
 
     def preview_input(self, request, *args, **kwargs):
         from itertools import islice
-        from abx_plugins.plugins.parse_jsonl_urls.bookmarks import bookmark_input_format, iter_json_records, json_object_to_entry
+        from abx_plugins.plugins.base.bookmarks import bookmark_input_format, iter_json_records, json_object_to_entry
 
         if workbook := request.FILES.get("workbook"):
             return self.preview_workbook(request, workbook)
@@ -2347,7 +2396,7 @@ class AddView(UserPassesTestMixin, FormView):
         from xml.etree.ElementTree import ParseError
         from zipfile import BadZipFile
 
-        from abx_plugins.plugins.parse_txt_urls.document_sources import iter_document_content
+        from abx_plugins.plugins.base.document_sources import iter_document_content
         from archivebox.misc.util import find_all_urls
 
         if not is_admin_user(request) or not request.user.has_perm("crawls.add_crawl"):

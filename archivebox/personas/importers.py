@@ -796,7 +796,7 @@ def export_browser_state(
 
     try:
         result = subprocess.run(
-            [str(command.path), *command.args],
+            [str(command.path)],
             input=json.dumps(request),
             capture_output=True,
             text=True,

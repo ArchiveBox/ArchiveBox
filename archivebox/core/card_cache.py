@@ -29,11 +29,10 @@ _HEADERS = frozenset(
 def _key(scope):
     if scope["type"] != "http" or scope["method"] != "GET" or not _CARD.fullmatch(scope["path"]):
         return None
-    from archivebox.core.settings_stream import _SENTRY_REQUEST_MIDDLEWARE
+    from archivebox.core.settings_stream import streaming_middleware_safe
 
-    # As in settings streaming, only the bundled observer is transparent.
-    # The outer ASGI tracing middleware still runs on every hit.
-    middleware = tuple(settings.MIDDLEWARE)
+    # Card cache hits bypass Django. Use the same middleware contract as
+    # streaming responses so an installed response transform is never lost.
     query = scope.get("query_string", b"")
     if (
         scope.get("root_path")
@@ -42,7 +41,7 @@ def _key(scope):
         or not _QUERY.fullmatch(query)
         or settings.DEBUG
         or settings.CUSTOM_TEMPLATES_ENABLED
-        or middleware not in (settings.BUILTIN_MIDDLEWARE, (*settings.BUILTIN_MIDDLEWARE, _SENTRY_REQUEST_MIDDLEWARE))
+        or not streaming_middleware_safe()
         or settings.DATABASES["default"]["ENGINE"] != "archivebox.core.sqlite_backend"
     ):
         return None

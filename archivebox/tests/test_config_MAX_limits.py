@@ -90,7 +90,7 @@ def test_project_discovered_snapshots_refreshes_crawl_limits(tmp_path):
         "https://example.com/child-a\nhttps://example.com/child-b\n",
         encoding="utf-8",
     )
-    hook_path = Path(str(files("abx_plugins.plugins.parse_txt_urls").joinpath("on_Snapshot__71_parse_txt_urls.py")))
+    hook_path = Path(str(files("abx_plugins.plugins.parse_txt_urls").joinpath("hooks/on_Snapshot__71_parse_txt_urls.py")))
     process = run_test_hook(
         hook_path,
         parser_dir,

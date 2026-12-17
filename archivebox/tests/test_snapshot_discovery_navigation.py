@@ -51,15 +51,15 @@ def test_discovered_cards_and_browse_all_files(snapshot, live_server, browser_ru
             page.on("pageerror", lambda error: errors.append(str(error)))
             shell = f"http://web.archivebox.localhost:{port}{snapshot.get_absolute_url()}/index.html"
             page.goto(shell, wait_until="domcontentloaded")
-            page.locator(".output-stack-other").click()
-            discovered = page.locator('#stack-tray .thumb-card[data-plugin-name="git"]')
+            page.locator("[data-other-files] .thumb-body a[target=preview]").click()
+            discovered = page.locator('.thumb-grid .thumb-card[data-plugin-name="git"]')
             expect(discovered).to_be_visible()
-            expect(page.locator("#stack-tray .discovery-status")).to_have_text("")
-            page.get_by_role("button", name="Collapse stack", exact=True).click()
+            expect(page.locator(".thumb-grid .discovery-status")).to_have_text("")
+            page.locator(".header-toggle").click()
             expect(discovered).not_to_be_visible()
-            page.locator(".output-stack-other").click()
+            page.locator(".header-toggle").click()
             expect(discovered).to_be_visible()
-            files_card = page.locator("#stack-tray [data-other-files]")
+            files_card = page.locator(".thumb-grid [data-other-files]")
             files = page.frame_locator("#main-frame")
             expect(files.get_by_role("heading", name="/", level=1, exact=True)).to_be_visible()
             files.get_by_role("link", name="git/", exact=True).click()
@@ -71,7 +71,7 @@ def test_discovered_cards_and_browse_all_files(snapshot, live_server, browser_ru
             else:
                 files_card.get_by_role("link", name="📁 Browse all files", exact=True).click()
             expect(files.get_by_role("heading", name="/", level=1, exact=True)).to_be_visible()
-            expect(page.locator(".output-stack-other")).to_have_attribute("aria-expanded", "true")
+            expect(page.locator(".header-toggle")).to_have_attribute("aria-expanded", "true")
             expect(files_card).to_have_class("thumb-card selected-card")
             assert len(page.context.pages) == 1
             assert not errors

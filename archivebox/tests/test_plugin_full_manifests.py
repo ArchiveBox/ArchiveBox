@@ -15,12 +15,10 @@ pytestmark = pytest.mark.django_db
 @pytest.mark.parametrize(
     ("plugin", "source"),
     [
-        ("gallerydl", "gallerydl"),
         ("git", "wget"),
         ("liteparse", "wget"),
         ("responses", "responses"),
         ("seo", "favicon"),
-        ("ytdlp", "ytdlp"),
     ],
 )
 def test_full_viewer_selects_only_needed_manifests(snapshot, plugin, source):
@@ -52,7 +50,7 @@ def test_full_viewer_selects_only_needed_manifests(snapshot, plugin, source):
     with CaptureQueriesContext(connection) as queries:
         rendered = plugin_full(Context({}), results[plugin])
     manifest_queries = [query["sql"] for query in queries if '"core_archiveresult"' in query["sql"] and '"output_files"' in query["sql"]]
-    if plugin in {"gallerydl", "liteparse", "responses"}:
+    if plugin in {"liteparse", "responses"}:
         # Opening a directory loads the real listing, never a second copy
         # of the complete snapshot manifest in the card document.
         assert not manifest_queries
@@ -135,10 +133,10 @@ def test_full_viewers_render_saved_sibling_files(snapshot, live_server, browser_
             assert response.status == 200
             if plugin in {"gallerydl", "responses", "liteparse"}:
                 expect(page.get_by_role("button", name="Icon grid")).to_have_attribute("aria-pressed", "true")
-                expect(page.locator("#gallery .tile")).to_have_count(1)
+                expect(page.locator("#gallery .tile")).to_have_count(3 if plugin == "gallerydl" else 1)
                 page.wait_for_function("document.querySelector('#gallery img')?.naturalWidth > 0")
                 if plugin == "gallerydl":
-                    page.locator("#gallery .tile > a").click()
+                    page.locator("#gallery .tile").filter(has_text="example.png").locator(":scope > a").click()
                     expect(page.locator("#preview")).to_be_visible()
                     expect(page.locator("#filename")).to_have_text("example.png")
                     expect(page.get_by_role("button", name="Split view")).to_have_attribute("aria-pressed", "true")

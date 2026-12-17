@@ -25,7 +25,7 @@ def hashed_snapshot(user, tmp_path, name):
     (root / "original").mkdir(parents=True)
     source = Path(__file__).parent / "fixtures" / "legacy_proofs" / "opentimestamps" / "stamp-tc1mgx85" / "hashes.json"
     (root / "original" / name).write_bytes(source.read_bytes())
-    hook = Path(str(files("abx_plugins.plugins.hashes").joinpath("on_Snapshot__93_hashes.py")))
+    hook = Path(str(files("abx_plugins.plugins.hashes").joinpath("hooks/on_Snapshot__93_hashes.py")))
     process = run_test_hook(
         hook,
         root / "hashes",
@@ -44,7 +44,7 @@ def test_artifact_apps_import_without_loading_host_runtimes(tmp_path):
             sys.executable,
             "-I",
             "-c",
-            "import abx_plugins.plugins.chrome_screencast.app; import abx_plugins.plugins.hashes.app; "
+            "import abx_plugins.plugins.chrome_screencast.apps; import abx_plugins.plugins.base.hash_inventory; "
             "import sys; assert not any(name == 'archivebox' or name.startswith('archivebox.') "
             "or name == 'abx_dl' or name.startswith('abx_dl.') for name in sys.modules)",
         ],

@@ -117,7 +117,6 @@ def capture_and_replay(plugin, root, browser_runtime, *, headless=True):
             # Discover and follow the real snapshot link rendered by the index.
             snapshot_link = page.locator(f'a[href*="/web/"][href*="{snapshot["id"]}"]').first
             snapshot_link.click()
-            stack = page.get_by_role("button", name="Embedded media,", exact=False)
             transitions = None
             if plugin == "notion":
                 # The provider viewer can be the default when it is the only
@@ -136,8 +135,8 @@ def capture_and_replay(plugin, root, browser_runtime, *, headless=True):
                     observer.observe(document.getElementById('main-frame-wrapper'), {childList: true});
                     return {frames, observer};
                 }""")
-            stack.click()
-            card = page.locator(f'.thumb-card[data-plugin-name="{plugin}"]')
+            card = page.locator('.thumb-card[data-plugin-name="downloads"]')
+            card.locator('a[target="preview"]').first.click()
             if transitions is not None:
                 # Crossing from the sandboxed Files view to a trusted viewer must
                 # replace the frame once and navigate that connected frame.
@@ -193,6 +192,8 @@ def capture_and_replay(plugin, root, browser_runtime, *, headless=True):
                 # navigation. Clicking its card must still reopen the toolbar.
                 card.locator('a[target="preview"]').first.click()
                 expect(formats).to_have_count(len(manifest["files"]))
+                preview.get_by_role("link", name="View all files", exact=True).click()
+            else:
                 preview.get_by_role("link", name="View all files", exact=True).click()
             expect(preview.get_by_role("searchbox", name="Filter files")).to_be_visible()
 

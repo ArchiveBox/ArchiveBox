@@ -160,18 +160,16 @@ async def application(scope, receive, send):
             return await django_handler.send_response(response, send)
     if scope["type"] == "websocket":
         from django.urls import Resolver404, resolve
-        from archivebox.plugins.discovery import get_plugin_apps
-        from archivebox.plugins.host import host
+        from archivebox.plugins.discovery import plugin_module
 
         try:
-            name = resolve(scope["path"]).view_name
+            match = resolve(scope["path"])
         except Resolver404:
-            name = None
-        for app in get_plugin_apps().values():
-            views = getattr(app, "get_websocket_views", None)
-            view = views(host).get(name) if views is not None else None
-            if view is not None:
-                return await view(scope, receive, send)
+            match = None
+        if match is not None and match.func.__module__.startswith("abx_plugins.plugins."):
+            plugin = match.func.__module__.split(".")[2]
+            if module := plugin_module(plugin, "asgi"):
+                return await module.application(scope, receive, send)
         await send({"type": "websocket.close", "code": 1008})
         return
     return await django_application(scope, receive, send)

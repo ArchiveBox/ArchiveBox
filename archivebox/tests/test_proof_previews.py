@@ -278,11 +278,10 @@ def test_legacy_proof_cards_and_viewers_on_canonical_snapshot_origin(snapshot, l
         page.on("request", lambda request: requests.append(request.url))
         page.goto(f"http://{web_host}:{port}/{snapshot.url_path}/index.html")
         assert urlsplit(page.url).hostname == web_host
-        tls_status = page.frame_locator('.output-stack-metadata .stack-cover iframe[title="tlsnotary card"]').locator("#status.success")
+        tls_status = page.frame_locator('.thumb-grid iframe[title="tlsnotary card"]').locator("#status.success")
         tls_status.wait_for(state="visible")
         assert "trusted verifier key" in tls_status.inner_text()
-        page.locator(".output-stack-metadata").click()
-        stamp_status = page.frame_locator('.stack-tray iframe[title="opentimestamps card"]').locator("#status.legacy")
+        stamp_status = page.frame_locator('.thumb-grid iframe[title="opentimestamps card"]').locator("#status.legacy")
         stamp_status.wait_for(state="visible")
         assert "Legacy timestamp proof saved" in stamp_status.inner_text()
         assert all(urlsplit(url).hostname == snapshot_host for url in requests if "receipt.json" in url or "hashes.json" in url)

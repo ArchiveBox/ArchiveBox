@@ -43,12 +43,10 @@ html_description = f"""
 
 
 def register_urls(api: NinjaAPI) -> NinjaAPI:
-    from archivebox.plugins.discovery import get_plugin_apps
-    from archivebox.plugins.host import host
+    from archivebox.plugins.discovery import plugin_modules
 
-    for app in get_plugin_apps().values():
-        routers = getattr(app, "get_api_routers", None)
-        for prefix, router in routers(host) if routers is not None else ():
+    for _, module in plugin_modules("api"):
+        for prefix, router in module.routers:
             api.add_router(prefix, router)
     api.add_router("/auth/", "archivebox.api.v1_auth.router")
     api.add_router("/core/", "archivebox.api.v1_core.router")

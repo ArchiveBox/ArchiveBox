@@ -383,7 +383,7 @@ import abx_plugins
 config = Path(abx_plugins.__file__).parent / "plugins/chrome/config.json"
 resolved = json.loads(subprocess.check_output([
     "abxpkg", "env", "--install", "--json",
-    f"--deps-from={config}:required_binaries", "browsers",
+    f"--deps-from={config}:binaries", "browsers",
 ], text=True))
 print(resolved["CHROME_BINARY"])
 PY

@@ -2015,7 +2015,7 @@ def resolve_abxpkg_binary_env(
         f"--lib={lib_dir}",
     ]
     deps_configs = [deps_from] if isinstance(deps_from, Path) else list(deps_from or ())
-    command.extend(f"--deps-from={config}:required_binaries" for config in deps_configs)
+    command.extend(f"--deps-from={config}:binaries" for config in deps_configs)
     command.extend(binary_names)
     result = subprocess.run(
         command,
