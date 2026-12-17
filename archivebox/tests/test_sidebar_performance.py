@@ -390,3 +390,28 @@ def test_mobile_folder_search_keeps_tree_and_reveals_nested_results(live_server,
         expect(tree.get_by_role("button", name="Expand OneTab")).to_be_visible()
         expect(tree.get_by_role("link", name="2025")).to_have_count(0)
         browser.close()
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("path", ["/admin/core/snapshot/", "/admin/core/snapshot/grid/"])
+def test_folder_export_links_share_script_and_preserve_selection(admin_client, path):
+    from urllib.parse import parse_qs, urlsplit
+
+    from lxml.html import fromstring, tostring
+
+    from archivebox.core.models import Folder
+    from archivebox.tests.export_helpers import export_action_urls
+
+    folders = Folder.objects.bulk_create([Folder(name=f"Reading & research {i}") for i in range(30)])
+    response = admin_client.get(path, {"o": "-2"}, HTTP_HOST=ADMIN_TEST_HOST)
+    assert response.status_code == 200
+    document = fromstring(response.content)
+    for folder in folders:
+        menu = document.get_element_by_id(f"folder-menu-{folder.pk}")
+        links = export_action_urls(tostring(menu))
+        assert {fmt for url, fmt in links} == {"rss", "rss_public", "csv", "jsonl", "html_zip", "wacz"}
+        for url, fmt in links:
+            params = parse_qs(urlsplit(url).query)
+            assert params["folder"] == [str(folder.pk)]
+            assert ("public_only" in params) == (fmt == "rss_public")
+    assert len(document.xpath('//script[contains(@src, "/exports.js")]')) == 1

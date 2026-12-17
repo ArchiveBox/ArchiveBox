@@ -62,6 +62,44 @@ def snapshot_export_action(url, format):
     }
 
 
+@register.simple_tag(takes_context=True)
+def snapshot_export_actions(context, export_urls):
+    """Build each menu's own links, sharing only the script and static artwork."""
+    from django.template import Context
+
+    # Django includes push a new render context for every folder. Use the same
+    # render-local scope as IncludeNode so every menu sees the first one's icons.
+    render = context.render_context.dicts[0]
+    first = snapshot_export_actions not in render
+    labels = render.setdefault(snapshot_export_actions, {})
+    menu = bool(context.get("export_menu") or context.get("export_caption"))
+    user = getattr(context.get("request"), "user", None)
+    authenticated = user and user.is_authenticated
+    links = []
+    for name, url in (export_urls or {}).items():
+        if name == "rss" and (not user or not user.is_superuser or context.get("folder_readonly")):
+            continue
+        if (name, menu) not in labels:
+            template = context.template.engine.get_template("core/snapshot_export_links.html#export_label")
+            labels[name, menu] = template.render(Context({"format": name, "menu": menu}))
+        # Scope, visibility and query strings can differ even on adjacent rows.
+        # Anonymous visitors get an action descriptor without a crawlable href.
+        action = snapshot_export_action(url, name)
+        links.append(
+            format_html(
+                '<a {} data-export-route="{}" data-export-query="{}" data-export-format="{}"{} role="{}">{}</a>',
+                format_html('href="{}"', url) if authenticated else mark_safe('tabindex="0"'),
+                action["route"],
+                action["query"],
+                name,
+                mark_safe(' data-private-feed="1" referrerpolicy="no-referrer" rel="noreferrer"') if name == "rss" else "",
+                "menuitem" if menu else "link",
+                labels[name, menu],
+            ),
+        )
+    return {"first": first, "links": mark_safe("".join(links))}
+
+
 @register.filter
 def url_without_query(url):
     return urlunsplit(urlsplit(url)._replace(query="", fragment=""))
