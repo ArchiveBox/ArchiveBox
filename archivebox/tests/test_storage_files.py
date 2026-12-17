@@ -296,6 +296,24 @@ def test_cloud_replay_uses_catalog_for_range_head_and_directory(snapshot, client
     assert output.read_bytes() == original
 
 
+def test_cold_replay_folds_unicode_keys_for_ascii_requests(snapshot, settings, client, tmp_path):
+    from archivebox.core.routes_util import get_snapshot_host
+
+    settings.STORAGES = {
+        **settings.STORAGES,
+        "archive_remote": {"BACKEND": "django.core.files.storage.FileSystemStorage", "OPTIONS": {"location": tmp_path / "bucket"}},
+    }
+    snapshot.config = {"PERMISSIONS": "public"}
+    snapshot.save(update_fields=["config"])
+    prefix = snapshot.output_dir.relative_to(CONSTANTS.ARCHIVE_DIR).as_posix()
+    # Force the large-inventory lookup. The Kelvin sign folds to ASCII k.
+    names = ["K.txt", *[f"{i}.txt" for i in range(100)]]
+    File.objects.bulk_create([File(snapshot=snapshot, path=f"{prefix}/wget/{name}", size=27) for name in names])
+    response = client.head("/wget/k.txt?raw=1", HTTP_HOST=get_snapshot_host(str(snapshot.id)))
+    assert response.status_code == 200 and int(response["Content-Length"]) == 27
+    assert not (tmp_path / "bucket").exists()
+
+
 def test_s3_signs_create_only_on_object_publication(snapshot):
     from secrets import token_hex
     from urllib.parse import parse_qs, urlsplit

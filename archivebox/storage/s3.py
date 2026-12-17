@@ -6,6 +6,7 @@ from collections import OrderedDict
 from contextlib import closing
 from functools import cached_property
 from pathlib import PurePosixPath
+from threading import Lock
 from typing import Any
 from uuid import UUID
 
@@ -40,6 +41,7 @@ def linked_snapshot(root, target):
 
 class ArchiveS3Storage(S3Storage):
     bucket_name: str
+    _roots_lock = Lock()
 
     def _create_session(self):
         session = super()._create_session()
@@ -120,16 +122,20 @@ class ArchiveS3Storage(S3Storage):
         return OrderedDict()
 
     def _remember_root(self, root, resolved):
-        self._snapshot_roots[root] = resolved
-        self._snapshot_roots.move_to_end(root)
-        if len(self._snapshot_roots) > 4096:
-            self._snapshot_roots.popitem(last=False)
+        with self._roots_lock:
+            self._snapshot_roots[root] = resolved
+            self._snapshot_roots.move_to_end(root)
+            if len(self._snapshot_roots) > 4096:
+                self._snapshot_roots.popitem(last=False)
         return resolved
 
     def snapshot_root(self, root):
-        if resolved := self._snapshot_roots.get(root):
-            self._snapshot_roots.move_to_end(root)
-            return resolved
+        # A concurrent insert could evict this key between lookup and promotion.
+        # Only lock the in-memory operations, never the S3 request below.
+        with self._roots_lock:
+            if resolved := self._snapshot_roots.get(root):
+                self._snapshot_roots.move_to_end(root)
+                return resolved
         # A single rclone directory link covers all outputs for the snapshot.
         target = self.read_link(super()._normalize_name(root))
         return self._remember_root(root, linked_snapshot(root, target) if target is not None else root)
