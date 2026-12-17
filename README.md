@@ -128,7 +128,7 @@ The goal is to sleep soundly knowing the part of the internet you care about wil
 <br/>
 <ol>
 <li><a href="https://github.com/ArchiveBox/archivebox-windows/releases/download/windows/ArchiveBox-Windows-x64.zip">Download ArchiveBox for Windows</a>, extract the ZIP, and open <code>ArchiveBox.exe</code>.</li>
-<li>Choose <strong>Set up on this PC</strong> to run the built-in server and create an administrator account, or connect to an existing server with its URL and API key.</li>
+<li><strong>Start archiving.</strong> Create your administrator account, then paste a URL into <strong>Add URLs</strong> to save your first page.</li>
 </ol>
 <a href="https://windows.archivebox.io/">Windows setup guide</a> · <a href="https://windows.archivebox.io/screenshots/">Screenshots</a>
 <br/>
