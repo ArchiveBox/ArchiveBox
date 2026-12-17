@@ -207,6 +207,18 @@ def test_switch_folder_while_results_are_arriving(browser_runtime, live_server, 
         page.wait_for_url(destination)
         expect(bookmarks).to_have_attribute("aria-current", "page")
         assert requests == [destination]
+
+        # Switching the layout keeps the same sidebar. A second click must
+        # select the requested folder in the new view without switching back.
+        other_view = "/admin/core/snapshot/" if path else "/admin/core/snapshot/grid/"
+        reading_box = reading.bounding_box()
+        with page.expect_request(stylesheet):
+            page.locator("#snapshot-view-toggle").click(no_wait_after=True)
+        page.wait_for_url(destination.replace(library, other_view), wait_until="commit")
+        assert page.evaluate("document.querySelector('#folder-sidebar') === null")
+        page.mouse.click(reading_box["x"] + 35, reading_box["y"] + reading_box["height"] / 2)
+        page.wait_for_url(target.replace(library, other_view), timeout=5000)
+        expect(reading).to_have_attribute("aria-current", "page")
         browser.close()
 
 

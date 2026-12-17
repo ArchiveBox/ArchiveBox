@@ -16,15 +16,15 @@
     const libraryPaths = ['{% url "admin:core_snapshot_changelist" %}', '{% url "admin:grid" %}'];
     const isLibrary = url => url && libraryPaths.includes(new URL(url).pathname);
     // A captured frame cannot receive a second navigation. Only pair frames
-    // when switching to a different set of links or a different view.
-    const sameView = url => {
+    // when the sidebar changes. List and grid share the same links.
+    const sameSidebar = url => {
       const other = new URL(url);
-      return other.pathname === location.pathname &&
+      return libraryPaths.includes(other.pathname) &&
         other.searchParams.get('sidebar') === new URL(location.href).searchParams.get('sidebar');
     };
     // Chromium can still show the previous frame after committing the next
     // document. A click then targets <html>, before any link exists to hit.
-    // Carry only the visible link bounds across this one same-view navigation.
+    // Carry only the visible link bounds across this one navigation with the same sidebar.
     const sidebarKey = 'archivebox.sidebar-links';
     function saveLinks(from) {
       const tree = document.querySelector('#folder-sidebar .folder-tree');
@@ -46,16 +46,16 @@
     }
     window.addEventListener('pageswap', event => {
       const to = event.activation?.entry?.url;
-      if (event.activation?.navigationType === 'push' && event.activation.from && to && sameView(to)) {
+      if (event.activation?.navigationType === 'push' && event.activation.from && to && sameSidebar(to)) {
         saveLinks(event.activation.from.key);
       }
-      if (event.viewTransition && (!isLibrary(to) || sameView(to))) {
+      if (event.viewTransition && (!isLibrary(to) || sameSidebar(to))) {
         event.viewTransition.skipTransition();
       }
     });
     const activation = window.navigation?.activation;
     if ('onpagereveal' in window && isLibrary(activation?.from?.url) && activation.navigationType !== 'reload') {
-      if (activation.navigationType === 'push' && sameView(activation.from.url)) {
+      if (activation.navigationType === 'push' && sameSidebar(activation.from.url)) {
         function earlyClick(event) {
           if (event.target !== document.documentElement || !event.isTrusted || event.defaultPrevented ||
               event.button || !event.detail || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
@@ -64,6 +64,7 @@
             if (saved?.from !== activation.from.key) return;
             const hit = saved.links.find(([left, right, top, bottom]) =>
               event.clientX >= left && event.clientX < right && event.clientY >= top && event.clientY < bottom);
+            // Reuse the filter on the incoming path so a grid/list toggle sticks.
             if (hit) location.search = hit[4];
           } catch {}
         }
@@ -77,7 +78,7 @@
       link.rel = 'expect';
       // The toolbar is stable before the result stream finishes. Reveal it
       // with the sidebar so its links are immediately usable.
-      link.href = sameView(activation.from.url) ? '#snapshot-library-toolbar-ready' : '#snapshot-library-ready';
+      link.href = sameSidebar(activation.from.url) ? '#snapshot-library-toolbar-ready' : '#snapshot-library-ready';
       link.setAttribute('blocking', 'render');
       document.head.append(link);
     }
