@@ -20,8 +20,9 @@
         {% block admin_record_assets %}
         {# Login needs the shared styles, but none of the record editing controls. #}
         <script src="{% static 'zip-download.js' %}" defer></script>
-        <script src="{% static 'tag-color-hues.js' %}"></script>
-        <script src="{% static 'tag-colors.js' %}"></script>
+        {# Existing badges have server-rendered colors. Only edits need the hue table. #}
+        <script src="{% static 'tag-color-hues.js' %}" defer></script>
+        <script src="{% static 'tag-colors.js' %}" defer></script>
         {% include "core/record_picker_assets.html" %}
         {% api_token as api_token %}
         <script>

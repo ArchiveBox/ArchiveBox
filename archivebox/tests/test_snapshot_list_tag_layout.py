@@ -115,6 +115,59 @@ def test_sidebar_navigation_reveals_the_new_rows_together(browser_runtime, live_
         browser.close()
 
 
+@pytest.mark.usefixtures("configured_single_domain_admin")
+@pytest.mark.parametrize("path", ["", "grid/"])
+def test_switch_folder_while_results_are_arriving(browser_runtime, live_server, admin_user, crawl, path):
+    from archivebox.core.models import Folder, Snapshot
+
+    first = Folder.objects.create(name="Reading")
+    second = Folder.objects.create(name="Bookmarks")
+    for n in range(20):
+        Snapshot.objects.create(crawl=crawl, folder=first, status="sealed", url=f"https://news.ycombinator.com/item?id={1000 + n}")
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(executable_path=str(browser_runtime["chrome_binary"]), args=browser_runtime["chrome_args"])
+        page = browser.new_page(viewport={"width": 1440, "height": 900})
+        library = f"/admin/core/snapshot/{path}"
+        page.goto(f"{live_server.url}/admin/login/?next={library}")
+        page.locator("#id_username").fill(admin_user.username)
+        page.locator("#id_password").fill("testpassword")
+        page.locator('input[type="submit"]').click()
+        reading = page.locator(f'.folder-row[data-folder-id="{first.pk}"] .folder-link')
+        bookmarks = page.locator(f'.folder-row[data-folder-id="{second.pk}"] .folder-link')
+        expect(reading).to_be_visible()
+        target = reading.evaluate("link => link.href")
+        destination = bookmarks.evaluate("link => link.href")
+        box = bookmarks.bounding_box()
+        # Throttle only the real first document. Waiting for Playwright's normal
+        # click actionability checks would miss the frozen interval entirely.
+        network = page.context.new_cdp_session(page)
+        network.send("Network.enable")
+        network.send(
+            "Network.emulateNetworkConditionsByRule",
+            {
+                "offline": False,
+                "matchedNetworkConditions": [
+                    {"urlPattern": target, "latency": 0, "downloadThroughput": 64 * 1024, "uploadThroughput": -1},
+                ],
+            },
+        )
+        page.add_init_script("""addEventListener('pagereveal', event => {
+            window.reveal = {
+                transition: !!event.viewTransition,
+                sidebar: !!document.querySelector('#folder-sidebar')?.checkVisibility({visibilityProperty: true}),
+                rows: !!document.querySelector('.snapshot-library-ready'),
+            };
+        });""")
+        reading.click(no_wait_after=True)
+        page.wait_for_url(target, wait_until="commit")
+        page.wait_for_function("!!window.reveal")
+        assert page.evaluate("window.reveal") == {"transition": False, "sidebar": True, "rows": False}
+        page.mouse.click(box["x"] + 35, box["y"] + box["height"] / 2)
+        page.wait_for_url(destination)
+        expect(bookmarks).to_have_attribute("aria-current", "page")
+        browser.close()
+
+
 def check_snapshot_list_tag_layout(browser, origin, admin_user, few_tag):
     page = browser.new_page(viewport={"width": 1920, "height": 1000})
     page.goto(f"{origin}/admin/login/")

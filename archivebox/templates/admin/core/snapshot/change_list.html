@@ -5,6 +5,8 @@
 <style>
   @view-transition { navigation: auto; }
   ::view-transition-group(root), ::view-transition-old(root), ::view-transition-new(root) { animation: none; }
+  /* The captured frame must never receive a click intended for a live link. */
+  ::view-transition { pointer-events: none; }
   ::view-transition-old(root) { display: none; }
 </style>
 <script>
@@ -12,11 +14,16 @@
     // Keep incremental painting on direct visits, reloads and other admin pages.
     const libraryPaths = ['{% url "admin:core_snapshot_changelist" %}', '{% url "admin:grid" %}'];
     const isLibrary = url => url && libraryPaths.includes(new URL(url).pathname);
-    // Other admin pages and bulk confirmations posted to the same URL
-    // do not opt in. Only pair frames when the Library selection changes.
+    // A captured frame cannot receive a second navigation. Only pair frames
+    // when switching to a different set of links or a different view.
+    const sameView = url => {
+      const other = new URL(url);
+      return other.pathname === location.pathname &&
+        other.searchParams.get('sidebar') === new URL(location.href).searchParams.get('sidebar');
+    };
     window.addEventListener('pageswap', event => {
       const to = event.activation?.entry?.url;
-      if (event.viewTransition && (!isLibrary(to) || to.split('#')[0] === location.href.split('#')[0])) {
+      if (event.viewTransition && (!isLibrary(to) || sameView(to))) {
         event.viewTransition.skipTransition();
       }
     });
@@ -24,7 +31,9 @@
     if ('onpagereveal' in window && isLibrary(activation?.from?.url) && activation.navigationType !== 'reload') {
       const link = document.createElement('link');
       link.rel = 'expect';
-      link.href = '#snapshot-library-ready';
+      // The toolbar is stable before the result stream finishes. Reveal it
+      // with the sidebar so its links are immediately usable.
+      link.href = sameView(activation.from.url) ? '#snapshot-library-toolbar-ready' : '#snapshot-library-ready';
       link.setAttribute('blocking', 'render');
       document.head.append(link);
     }
