@@ -285,11 +285,11 @@ def update(
     from archivebox.workers.supervisord_util import run_runner_worker, stop_own_supervisord_process
 
     if rescan or migrate_only:
-        from archivebox.core.takeover_util import runtime_stack_owner, live_runner_processes
+        from archivebox.core.takeover_util import runtime_stack_owner, live_runner_processes, remote_runner_active
 
         owner = runtime_stack_owner(data_dir=CONSTANTS.DATA_DIR)
         runners = live_runner_processes(data_dir=CONSTANTS.DATA_DIR)
-        if owner is not None or runners:
+        if owner is not None or runners or remote_runner_active():
             from archivebox.core.models import Snapshot
 
             # A filtered --migrate-only request against current rows performs
@@ -321,8 +321,8 @@ def update(
             )
             if needs_migration:
                 raise click.ClickException(
-                    "Stop the local ArchiveBox server and runners before filesystem migration/rescan. "
-                    "Run archivebox update --rescan --migrate-only in a stopped collection, not docker exec against a serving container.",
+                    "Stop the local ArchiveBox server and all other servers and runners sharing this collection "
+                    "before filesystem migration/rescan. Run archivebox update --rescan --migrate-only in a stopped collection.",
                 )
 
     command = current_command(Process.TypeChoices.UPDATE, data_dir=CONSTANTS.DATA_DIR)

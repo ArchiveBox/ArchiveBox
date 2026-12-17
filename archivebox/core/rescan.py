@@ -254,21 +254,38 @@ def _reconcile_directory(directory: Path, *, repair_unattributed_size: bool = Fa
 
 def reconcile_known_snapshots(snapshots, wait_for_turn=None, *, repair_unattributed_size=False):
     """Explicit metadata / asset repair; normal updates never call this scan."""
+    from contextlib import nullcontext
+
+    import click
+
+    from archivebox.crawls.locks import crawl_lifecycle_lock
+    from archivebox.misc.db import uses_crawl_claims
+
     for snapshot in track(snapshots.filter(status="sealed").paged_iterator(), "Reconciling"):
         if wait_for_turn:
             wait_for_turn()
-        if snapshot.fs_migration_needed:
-            snapshot.migrate_filesystem_to_current_version()
-        directory = Path(snapshot.output_dir)
-        if not directory.is_dir():
-            # Canceling queued metadata can seal a row before the runner ever
-            # creates storage. There is nothing on disk to reconcile for it.
-            if snapshot.downloaded_at is None and not snapshot.archiveresult_set.exists():
-                continue
-            raise ValueError(f"Missing snapshot directory: {directory}")
-        _reconcile_directory(directory, repair_unattributed_size=repair_unattributed_size)
-        for result in snapshot.archiveresult_set.all():
-            result.update_output_metadata_from_filesystem(snapshot_dir=directory, full_scan=True)
+        # --index-only can run online. Reconciliation also writes files, and
+        # the prefetched owner can have changed since this page was loaded.
+        shared = uses_crawl_claims()
+        with (crawl_lifecycle_lock(str(snapshot.crawl_id), blocking=False) if shared else nullcontext(True)) as claimed:
+            if not claimed:
+                raise click.ClickException(f"Crawl {snapshot.crawl_id} is busy. Retry after its current operation finishes.")
+            if shared:
+                snapshot = Snapshot.objects.select_related("crawl__created_by").filter(pk=snapshot.pk, status="sealed", crawl_id=snapshot.crawl_id).first()
+                if snapshot is None:
+                    continue
+            if snapshot.fs_migration_needed:
+                snapshot.migrate_filesystem_to_current_version()
+            directory = Path(snapshot.output_dir)
+            if not directory.is_dir():
+                # Canceling queued metadata can seal a row before the runner ever
+                # creates storage. There is nothing on disk to reconcile for it.
+                if snapshot.downloaded_at is None and not snapshot.archiveresult_set.exists():
+                    continue
+                raise ValueError(f"Missing snapshot directory: {directory}")
+            _reconcile_directory(directory, repair_unattributed_size=repair_unattributed_size)
+            for result in snapshot.archiveresult_set.all():
+                result.update_output_metadata_from_filesystem(snapshot_dir=directory, full_scan=True)
 
 
 def rescan_snapshots(wait_for_turn=None, reverse=False, scan_legacy=None):

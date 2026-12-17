@@ -192,6 +192,9 @@ def renew_queued_crawls(process) -> Iterator[None]:
         try:
             while True:
                 try:
+                    # Offline rescan must see even an idle runner. Use the
+                    # database clock across machines, as for active claims.
+                    type(process).objects.filter(pk=process.pk, status=process.StatusChoices.RUNNING).update(modified_at=Now())
                     _queued_crawls().filter(machine_id=process.machine_id, retry_at__gt=Now()).update(
                         retry_at=Now() + timedelta(seconds=ACTIVE_STATE_LEASE_SECONDS),
                     )
