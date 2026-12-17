@@ -87,7 +87,7 @@ ENV CODE_DIR=/app \
     CHROME_HEADLESS=true \
     CHROME_SANDBOX=false \
     CHROME_ISOLATION=crawl \
-    CHROME_ARGS_EXTRA='["--disable-gpu","--disable-features=Translate,OptimizationGuideModelDownloading,MediaRouter"]'
+    CHROME_ARGS_EXTRA='["--disable-features=Translate,OptimizationGuideModelDownloading,MediaRouter"]'
 
 ENV TMP_DIR=/tmp/archivebox \
     PIP_VENV_PYTHON=/venv/bin/python3 \
@@ -234,6 +234,7 @@ RUN --mount=type=bind,source=.,target=/app,rw \
     && (asset_build_dir="$(mktemp -d)" && trap 'rm -rf "$asset_build_dir"' EXIT \
         && chown "$DEFAULT_ARCHIVEBOX_UID:$DEFAULT_ARCHIVEBOX_GID" "$asset_build_dir" && cd "$asset_build_dir" \
         && DJANGO_SETTINGS_MODULE=archivebox.core.settings /venv/bin/python -m archivebox.core.static_asset_build static.json \
+        && install -m 0644 snapshot-list.css snapshot-list.js "$ARCHIVEBOX_PY_DIR/templates/static/" \
         && install -m 0644 static.json "$ARCHIVEBOX_PY_DIR/STATIC_CACHE_KEY.json") \
     && /usr/bin/uv pip show archivebox | tee -a /VERSION.txt
 

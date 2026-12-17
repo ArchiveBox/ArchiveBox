@@ -2,6 +2,8 @@ import json
 
 from django.db import migrations
 
+from archivebox.misc.progress import migration_rows
+
 
 BATCH_SIZE = 1000
 
@@ -38,7 +40,7 @@ def freeze_existing_crawl_configs(apps, schema_editor):
 
     frozen_cache = {}
     pending = []
-    for crawl_id, persona_id, current_config in rows.iterator(chunk_size=BATCH_SIZE):
+    for crawl_id, persona_id, current_config in migration_rows(rows.iterator(chunk_size=BATCH_SIZE), len(rows), "crawls"):
         current_config = dict(current_config or {})
         cache_key = (persona_id, _config_cache_key(current_config))
         if cache_key not in frozen_cache:

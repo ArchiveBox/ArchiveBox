@@ -1,8 +1,22 @@
 <script id="archivebox-preview-height">
 (() => {
+    // The containing directory already shows the filename in its toolbar.
+    if (window.name === 'file-preview') document.querySelector('.archivebox-text-preview-header')?.style.setProperty('display', 'none');
     if (parent === window || window.name !== 'preview') return;
+    const directory = document.querySelector('main > .listing > .directory-list');
     let previousHeight = 0;
     const reportHeight = () => {
+        // Lists and grids should scroll with the snapshot. A split preview
+        // needs its own viewport so the selected file stays beside the list.
+        const split = directory && document.body.dataset.layout === 'split';
+        if (directory) document.documentElement.classList.toggle('embedded', !split);
+        // The rendered document owns a viewport. Feeding its viewport height
+        // back to the snapshot shell would grow the frame on each resize.
+        if (split || document.querySelector('body > iframe.document-preview')) {
+            previousHeight = 0;
+            parent.postMessage({type: 'archivebox-preview-height', bounded: true}, '*');
+            return;
+        }
         // These generated viewers use natural body height, independent of the
         // iframe viewport, so growing the frame cannot feed back into sizing.
         const height = Math.ceil(document.body.getBoundingClientRect().height);
@@ -13,7 +27,13 @@
     window.addEventListener('resize', reportHeight);
     const observer = new ResizeObserver(reportHeight);
     observer.observe(document.body);
-    window.addEventListener('pagehide', () => observer.disconnect(), {once: true});
+    // A layout switch can leave the body the same height until we change sizing.
+    const layout = directory && new MutationObserver(reportHeight);
+    layout?.observe(document.body, {attributeFilter: ['data-layout']});
+    window.addEventListener('pagehide', () => {
+        observer.disconnect();
+        layout?.disconnect();
+    }, {once: true});
     reportHeight();
 })();
 </script>

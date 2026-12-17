@@ -19,6 +19,7 @@ from archivebox.config.common import ServerConfig
 from archivebox.tests.conftest import ADMIN_TEST_HOST, localhost_session
 
 pytestmark = pytest.mark.django_db
+IPHONE_USER_AGENT = "Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X) ArchiveBoxNative/iOS"
 FIXTURE = Path(__file__).parent / "fixtures" / "consolelog_preview.html"
 IMAGE_FIXTURE = Path(__file__).parents[2] / "publicsite" / "assets" / "social-card.png"
 
@@ -564,6 +565,8 @@ def test_filesystem_fallback_uses_directory_size_for_equal_outputs(snapshot):
 
 
 def test_responses_html_card_requires_saved_html_and_keeps_gallery(snapshot):
+    from lxml.html import fromstring
+
     result = save_output(snapshot, "responses")
     outputs = snapshot.get_html_details_context()["archiveresults"]
     cards = {output["name"]: output for output in outputs}
@@ -581,11 +584,57 @@ def test_responses_html_card_requires_saved_html_and_keeps_gallery(snapshot):
     assert 'data-plugin-name="responses_html"' in html
     assert "responses/content.html?card=responses_html" in html
     assert "responses/content.html?preview=1" in html
+    card = fromstring(html).xpath('//*[@data-plugin-name="responses_html"]')[0]
+    (frame,) = card.xpath(".//iframe")
+    assert frame.get("src").endswith("/responses/content.html?preview=thumbnail")
+    assert frame.get("sandbox") == "allow-same-origin"
+    assert card.get("data-preview-url").endswith("/responses/content.html?card=responses_html")
     (Path(snapshot.output_dir) / "responses" / "data.json").write_text("{}")
     result.output_str = "data.json"
     result.output_files = {"data.json": {"size": 2, "mimetype": "application/json"}}
     result.save()
     assert "responses_html" not in {output["name"] for output in snapshot.get_html_details_context()["archiveresults"]}
+
+
+@pytest.mark.django_db(transaction=True)
+def test_responses_html_thumbnail_is_passive_until_selected(snapshot, live_server, browser_runtime):
+    from urllib.parse import urlsplit
+    from playwright.sync_api import expect, sync_playwright
+    from archivebox.machine.models import Machine
+
+    port = urlsplit(live_server.url).port
+    machine = Machine.current()
+    machine.config = {**machine.config, "BASE_URL": f"http://archivebox.localhost:{port}"}
+    machine.save(update_fields=["config"])
+    snapshot.permissions = "public"
+    snapshot.save(update_fields=["permissions"])
+    save_output(snapshot, "responses")
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(
+            executable_path=str(browser_runtime["chrome_binary"]),
+            args=[*browser_runtime["chrome_args"], "--host-resolver-rules=MAP *.archivebox.localhost 127.0.0.1"],
+        )
+        page = browser.new_page()
+        messages = []
+        page.on("console", lambda msg: messages.append(msg.text))
+        shell = f"http://web.archivebox.localhost:{port}{snapshot.get_absolute_url()}/index.html#responses/content.html"
+        page.goto(shell)
+        main = page.frame_locator("#main-frame")
+        card = page.locator('.output-stack-html iframe[title="responses_html preview"]')
+        expect(card.content_frame.locator("h1")).to_have_text("ArchiveBox consolelog preview fixture")
+        expect(main.locator("pre.archivebox-text-preview")).to_have_text(FIXTURE.read_text())
+        assert "archivebox-consolelog-preview-fixture" not in messages
+        page.get_by_role("link", name="Preview responses_html", exact=True).click(timeout=5000)
+        expect(page.locator("#main-frame").content_frame.locator("h1")).to_have_text("ArchiveBox consolelog preview fixture")
+        assert messages.count("archivebox-consolelog-preview-fixture") == 1
+        # The gallery must retain its own address after a click and reload.
+        page.locator(".output-stack-embedded_media").click()
+        expect(page).to_have_url(shell + "?preview=1")
+        expect(main.locator("#gallery")).to_be_attached()
+        page.reload()
+        expect(main.locator("#gallery")).to_be_attached()
+        assert messages.count("archivebox-consolelog-preview-fixture") == 1
+        browser.close()
 
 
 @pytest.mark.parametrize(
@@ -786,7 +835,12 @@ def test_mobile_snapshot_header_fits_short_title_tags_and_keeps_output_toggle_se
             executable_path=str(browser_runtime["chrome_binary"]),
             args=browser_runtime["chrome_args"],
         )
-        page = browser.new_page(viewport={"width": 1062, "height": 844})
+        # Let the embed script install the real Back control and all its
+        # layout classes together, just as it does in the phone WebView.
+        page = browser.new_page(
+            viewport={"width": 1062, "height": 844},
+            user_agent=IPHONE_USER_AGENT if native_app else None,
+        )
         page.goto(f"http://web.archivebox.localhost:{port}{snapshot.get_absolute_url()}/index.html", wait_until="domcontentloaded")
         summary = page.locator(".header-tags > summary")
         pills = summary.locator(".tag-pill:visible")
@@ -798,15 +852,16 @@ def test_mobile_snapshot_header_fits_short_title_tags_and_keeps_output_toggle_se
         expect(pills).to_have_count(len(tags))
         expect(counter).to_be_hidden()
         page.set_viewport_size({"width": 440, "height": 844})
-        if native_app:
-            page.evaluate(
-                "document.documentElement.classList.add('archivebox-native-app', 'archivebox-ios-app', 'archivebox-ios-phone')",
-            )
         page.evaluate("() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))")
         expect(pills.nth(2)).to_be_visible()
         assert all(pill.evaluate("el => el.scrollWidth <= el.clientWidth + 1") for pill in pills.all())
         expect(counter).to_have_text(f"+{len(tags) - pills.count()}")
         assert counter.is_visible()
+        logo = page.locator(".header-archivebox img")
+        expect(logo).to_be_visible()
+        assert logo.evaluate("async el => { await el.decode(); return el.naturalWidth > 0 }")
+        if native_app:
+            expect(page.locator(".header-archivebox")).to_have_attribute("href", "archivebox://back")
 
         toggle = page.get_by_role("button", name="Toggle saved outputs")
         assert toggle.evaluate("el => getComputedStyle(el).position") == "static"
@@ -1081,6 +1136,54 @@ def test_opening_files_from_queued_snapshot_stops_detached_progress_monitor(snap
         page.wait_for_timeout(2200)
         assert len(progress_requests) == count
         assert errors == []
+        browser.close()
+
+
+@pytest.mark.django_db(transaction=True)
+def test_archivewebpage_screenshot_fills_card_on_snapshot_origin(snapshot, live_server, browser_runtime):
+    from urllib.parse import urlsplit
+    from playwright.sync_api import sync_playwright
+    from archivebox.machine.models import Machine
+
+    port = urlsplit(live_server.url).port
+    machine = Machine.current()
+    machine.config = {
+        **machine.config,
+        "BASE_URL": f"http://archivebox.localhost:{port}",
+        "SERVER_SECURITY_MODE": "safe-onedomain-nojsreplay",
+    }
+    machine.save(update_fields=["config"])
+    snapshot.permissions = "public"
+    snapshot.status = snapshot.StatusChoices.SEALED
+    snapshot.save(update_fields=["permissions", "status"])
+    for plugin, filename, source, mime in (
+        ("archivewebpage", "archivewebpage.wacz", FIXTURE.parent / "memento/iframetest.wacz", "application/wacz"),
+        ("screenshot", "screenshot.png", IMAGE_FIXTURE, "image/png"),
+    ):
+        path = Path(snapshot.output_dir) / plugin / filename
+        path.parent.mkdir(parents=True)
+        shutil.copyfile(source, path)
+        ArchiveResult.objects.create(
+            snapshot=snapshot,
+            plugin=plugin,
+            status=ArchiveResult.StatusChoices.SUCCEEDED,
+            output_str=filename,
+            output_files={filename: {"size": path.stat().st_size, "mimetype": mime}},
+            output_size=path.stat().st_size,
+        )
+
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(executable_path=str(browser_runtime["chrome_binary"]), args=browser_runtime["chrome_args"])
+        page = browser.new_page(viewport={"width": 1280, "height": 900})
+        # Only a same-origin snapshot page can change the image inside the card on load.
+        page.goto(f"http://archivebox.localhost:{port}{snapshot.get_absolute_url()}/index.html#screenshot/screenshot.png")
+        page.locator(".output-stack-html").click()
+        for container in (".stack-cover", ".stack-tray"):
+            frame = page.locator(f'{container} iframe[title="archivewebpage card"]')
+            image = frame.content_frame.locator("img.screenshot-thumbnail")
+            image.evaluate("img => img.decode()")
+            assert image.evaluate("img => getComputedStyle(img).objectFit") == "cover"
+            assert image.bounding_box()["height"] == pytest.approx(frame.bounding_box()["height"], abs=1)
         browser.close()
 
 
@@ -1414,6 +1517,14 @@ def test_responsive_header_and_expanded_stack_scroll_with_page(
         ):
             page.set_viewport_size({"width": width, "height": height})
             assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+            assert page.locator(".stack-heading").evaluate_all("""headings => headings.length > 0 && headings.every(heading => {
+                const name = heading.querySelector('strong').getBoundingClientRect();
+                const count = heading.querySelector('.stack-count').getBoundingClientRect();
+                return heading.clientHeight === name.height && name.top === count.top && name.right <= count.left;
+            })"""), width
+            if width >= 1000:
+                article = page.locator(".output-stack-article_text")
+                assert article.locator(".stack-size").bounding_box()["y"] == article.locator("strong").first.bounding_box()["y"]
             logo = page.locator(".header-archivebox img").bounding_box()
             url = page.locator(
                 ".header-url" if width > 1100 else ".header-url-location" if width > 600 else ".header-url-text",
@@ -1630,14 +1741,12 @@ def test_ios_phone_header_keeps_actions_and_capture_date_on_one_row(snapshot, li
             executable_path=str(browser_runtime["chrome_binary"]),
             args=["--host-resolver-rules=MAP *.archivebox.localhost 127.0.0.1"],
         )
-        page = browser.new_page(viewport={"width": 390, "height": 844})
-        page.goto(f"http://web.archivebox.localhost:{port}{snapshot.get_absolute_url()}/index.html", wait_until="domcontentloaded")
         for native_app in (False, True):
-            if native_app:
-                # This is the marker the native WKWebView adds; CSS remains server-owned.
-                page.evaluate(
-                    "document.documentElement.classList.add('archivebox-native-app', 'archivebox-ios-app', 'archivebox-ios-phone')",
-                )
+            page = browser.new_page(
+                viewport={"width": 390, "height": 844},
+                user_agent=IPHONE_USER_AGENT if native_app else None,
+            )
+            page.goto(f"http://web.archivebox.localhost:{port}{snapshot.get_absolute_url()}/index.html", wait_until="domcontentloaded")
             for width in (390, 320, 768) if native_app else (390, 320):
                 page.set_viewport_size({"width": width, "height": 844})
                 actions = page.locator(".header-url-actions").bounding_box()
@@ -2146,12 +2255,10 @@ def test_mobile_snapshot_long_title_uses_space_before_tags(snapshot, live_server
             executable_path=str(browser_runtime["chrome_binary"]),
             args=browser_runtime["chrome_args"],
         )
-        page = browser.new_page(viewport={"width": 440, "height": 844})
-        if native_app:
-            page.add_init_script(
-                "document.addEventListener('DOMContentLoaded', () => document.documentElement.classList.add("
-                "'archivebox-native-app', 'archivebox-ios-app', 'archivebox-ios-phone'), { once: true })",
-            )
+        page = browser.new_page(
+            viewport={"width": 440, "height": 844},
+            user_agent=IPHONE_USER_AGENT if native_app else None,
+        )
         title = page.get_by_role("heading", name=snapshot.title)
         summary = page.locator(".header-tags > summary")
 

@@ -94,6 +94,7 @@ def test_archive_result_detail_uses_persisted_metadata_and_native_form(client, a
     assert "Exit 0" in page
     assert reverse("admin:machine_process_change", args=[result.process_id]) in page
     assert "this process log belongs on the process page" not in page
+    assert all('"machine_process"."env"' not in query["sql"] for query in captured)
     assert all('"machine_process"."stdout"' not in query["sql"] and '"machine_process"."stderr"' not in query["sql"] for query in captured)
     assert all('"crawls_crawl"."urls"' not in query["sql"] for query in captured)
     assert sum('FROM "core_archiveresult"' in query["sql"] for query in captured) == 1
@@ -189,7 +190,7 @@ def check_native_result_detail(browser, origin, admin_user, result, mode):
     for frame in frames.all():
         permissions = frame.get_attribute("sandbox").split()
         assert ("allow-same-origin" in permissions) is (mode != "single")
-    expect(page.frame_locator(".result-files-frame").locator(".directory-title")).to_contain_text("screenshot/")
+    expect(page.frame_locator(".result-files-frame").get_by_role("heading", name="screenshot/", level=1, exact=True)).to_be_visible()
     expect(page.frame_locator(".result-files-frame").get_by_text("main.png", exact=True)).to_be_visible()
     plugin_image = page.frame_locator(".result-frame iframe").locator("img").first
     expect(plugin_image).to_be_visible()

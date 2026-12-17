@@ -461,11 +461,13 @@ def _manifests_shipped(captured_queries):
         if connection.vendor == "sqlite":
             # The optimized transfer batches real rows per snapshot. Check the
             # complete batches, including unchanged manifest projection rules.
-            batches = [json.loads(row[0]) for row in rows]
-            assert all(batch and len({row[1] for row in batch}) == 1 for batch in batches)
-            rows = [row for batch in batches for row in batch]
-            assert len(batches) == len({row[1] for row in rows})
-        # values_list order: id, snapshot_id, plugin, status, output_size, output_str, output_files
+            batches = [(snapshot_id, json.loads(batch)) for snapshot_id, batch in rows]
+            assert len(batches) == len({snapshot_id for snapshot_id, _ in batches})
+            assert all(batch and all(len(row) == 7 for row in batch) for _, batch in batches)
+            rows = [(snapshot_id, *row) for snapshot_id, batch in batches for row in batch]
+            owners = ArchiveResult.objects.filter(pk__in=[row[1] for row in rows]).values_list("id", "snapshot_id")
+            assert {row[1]: row[0] for row in rows} == {pk.hex: owner.hex for pk, owner in owners}
+        # values_list order: snapshot_id, id, plugin, status, output_size, output_str, output_files
         return {(row[2], row[3]): row[6] for row in rows}
 
 
@@ -575,7 +577,8 @@ def test_admin_grid_keeps_running_and_sealed_cards_without_hidden_file_icons(cli
     # The compact grid shows both captures without the desktop table's file piles.
     Snapshot.objects.filter(pk=started.pk).update(bookmarked_at=sealed.bookmarked_at + timedelta(minutes=1))
     client.force_login(admin_user)
-    response = client.get(reverse("admin:grid"), HTTP_HOST=ADMIN_TEST_HOST)
+    with CaptureQueriesContext(connection) as queries:
+        response = client.get(reverse("admin:grid"), HTTP_HOST=ADMIN_TEST_HOST)
     assert response.status_code == 200
     html = response.content.decode()
     cards = fromstring(html).find_class("cards")[0].xpath("./div")
@@ -586,6 +589,30 @@ def test_admin_grid_keeps_running_and_sealed_cards_without_hidden_file_icons(cli
         thumbnails = card.find_class("card-thumbnail")
         assert len(thumbnails) == 1 and thumbnails[0].tag == "a" and thumbnails[0].get("href")
         assert not card.find_class("files-icons")
+    assert "2/3 hooks" in cards[0].text_content()
+    assert "screenshot.png" in cards[0].xpath(".//template/img/@src")[0]
+    assert "favicon.ico" in cards[1].find_class("link-favicon")[0].get("src")
+    shipped = _manifests_shipped(queries)
+    assert set(shipped) == {("screenshot", "succeeded"), ("favicon", "succeeded"), ("dom", "succeeded"), ("wget", "started")}
+    assert not any("json_each" in query["sql"] or "jsonb_each" in query["sql"] for query in queries)
+    if connection.vendor == "sqlite":
+        sql = next(query["sql"] for query in queries if 'FROM "core_archiveresult"' in query["sql"])
+        with connection.cursor() as cursor:
+            plan = " ".join(row[-1] for row in cursor.execute("EXPLAIN QUERY PLAN " + sql))
+        assert "USING COVERING INDEX" in plan and "USING INTEGER PRIMARY KEY" in plan, plan
+        # Grouping after a rowid union copies unprojected manifests into the
+        # sorter, even for active hooks which only contribute progress.
+        assert "TEMP B-TREE FOR GROUP BY" not in plan, plan
+
+
+def test_grid_sidebar_links_keep_the_grid_route(admin_client, list_collection):
+    grid = reverse("admin:grid")
+    response = admin_client.get(grid, {"sidebar": "tags"}, HTTP_HOST=ADMIN_TEST_HOST)
+    assert response.status_code == 200
+    sidebar = fromstring(response.content).get_element_by_id("folder-sidebar")
+    assert sidebar.find_class("library-root-link")[0].get("href") == grid + "?sidebar=tags"
+    modes = sidebar.xpath(".//a[@data-sidebar-mode-link]/@href")
+    assert modes and all(link.split("?")[0] == grid for link in modes)
 
 
 def test_admin_icon_order_counts_all_hook_files_once(client, admin_user, list_collection):
@@ -611,6 +638,7 @@ def test_admin_untitled_url_opens_snapshot_details(client, admin_user, list_coll
     visible_url = row.find_class("snapshot-original-url")[0]
     detail_url = row.find_class("snapshot-title-detail-hitbox")[0].get("href")
     assert visible_url.get("href") == (snapshot.url if title == "Saved title" else detail_url)
+    assert visible_url.get("data-original-url") == snapshot.url
     assert snapshot.url.removeprefix("https://") in visible_url.text_content()
 
 
@@ -646,6 +674,66 @@ def test_list_result_sizes_deduplicate_overlapping_failed_hooks_in_one_query(lis
     siblings = [row for row in summary.results if row.plugin == "dns"]
     assert len(siblings) == 2
     assert all(row._output_files is not None for row in siblings)
+
+
+def test_list_large_result_text_keeps_icon_path_checks(list_collection):
+    from archivebox.core.list_results_util import load_snapshot_list_results
+
+    snapshot = list_collection[0]
+    snapshot.archiveresult_set.filter(plugin="git").delete()
+    result = _result(snapshot, "git", output_str="repository " * 2000, output_files={"repo/source.py": {"size": 60}})
+
+    def icon():
+        summary = load_snapshot_list_results([snapshot], images_only=True)[snapshot.pk]
+        return next(row for row in summary.results if row.id == str(result.pk))
+
+    row = icon()
+    assert row.icon_anchor() == "git" and row.output_size == 60
+    if connection.vendor == "sqlite" and connection.get_database_version() >= (3, 43):
+        assert row.output_str == ""
+    ArchiveResult.objects.filter(pk=result.pk).update(output_str="\u2003" * 100 + "/old/archive/git")
+    assert icon().icon_anchor() is None
+    ArchiveResult.objects.filter(pk=result.pk).update(output_str="git/" + "dir/" * 50 + "index.html", output_files={})
+    assert icon().icon_anchor() == "git"
+
+
+def test_active_grid_only_reads_image_payloads(list_collection):
+    from archivebox.core.list_results_util import load_snapshot_list_results
+
+    snapshot = list_collection[1]
+    files = {f"src/{index}.py": {"size": 100} for index in range(BIG_MANIFEST_ENTRIES)}
+    _result(snapshot, "git", output_str="git/repo", output_files=files)
+    _result(snapshot, "responses", "failed", output_str="timed out", output_files=files)
+    with CaptureQueriesContext(connection) as queries:
+        summary = load_snapshot_list_results([snapshot], images_only=True, grid=True)[snapshot.pk]
+    assert len(queries) == 1
+    assert summary.status_counts == {"started": 1, "succeeded": 3, "failed": 1}
+    assert summary.thumbnail_image_paths == (("screenshot", "screenshot/screenshot.png"),)
+    assert {row.plugin for row in summary.results} == {"git", "responses", "screenshot", "dom", "wget"}
+    for row in summary.results:
+        if row.plugin != "screenshot":
+            assert (row.output_size, row.output_str, row.output_files_json) == (0, "", None)
+
+
+def test_admin_progress_avoids_reading_past_large_failed_manifests(list_collection):
+    from archivebox.core.list_results_util import load_snapshot_list_results
+
+    snapshot = list_collection[0]
+    failed = snapshot.archiveresult_set.get(plugin="title")
+    _result(snapshot, "dns", hook="01", output_files={"shared": {"size": 3}})
+    _result(snapshot, "dns", "failed", hook="02", output_files={"shared": {"size": 3}, "partial": {"size": 7}})
+    with CaptureQueriesContext(connection) as queries:
+        summary = load_snapshot_list_results([snapshot], images_only=True)[snapshot.pk]
+    assert len(queries) == 1
+    assert summary.status_counts["failed"] == 2
+    assert summary.output_sizes["dns"] == 10
+    row = next(r for r in summary.results if r.id == str(failed.pk))
+    assert (row.plugin, row.status, row.output_files_json) == ("title", "failed", None)
+    if connection.vendor == "sqlite" and connection.get_database_version() >= (3, 43):
+        assert (row.output_str, row.output_size) == ("", 0)
+        with connection.cursor() as cursor:
+            plan = " ".join(r[-1] for r in cursor.execute("EXPLAIN QUERY PLAN " + queries[0]["sql"]))
+        assert "SEARCH sibling USING COVERING INDEX" in plan, plan
 
 
 def test_list_results_order_references_without_sorting_manifest_payloads(list_collection):
@@ -729,6 +817,58 @@ def test_warm_public_list_reflects_result_save_without_modified_at(client, list_
     row = _row(response.content.decode(), f"/{snapshot.archive_path_from_db}")
     assert 'favicon/replacement.ico" data-fallbacks=""' in row
     assert 'favicon/favicon.ico"' not in row
+
+
+@pytest.mark.parametrize("public", [True, False])
+@override_settings(PUBLIC_INDEX=True)
+def test_favicon_fallbacks_request_each_saved_path_once(client, admin_user, list_collection, public):
+    from urllib.parse import urlsplit
+
+    from archivebox.core.routes_util import get_snapshot_host
+
+    public_snapshot = list_collection[0]
+    private_snapshot = Snapshot.objects.create(
+        url="https://list-results.example/private",
+        title="Private archived favicon",
+        crawl=public_snapshot.crawl,
+        status=Snapshot.StatusChoices.SEALED,
+        config={"PERMISSIONS": "private"},
+    )
+    snapshot = public_snapshot if public else private_snapshot
+    if not public:
+        client.force_login(admin_user)
+    _result(private_snapshot, "favicon", output_str="favicon/favicon.ico", output_files={"favicon.ico": {"size": 300}})
+    if public:
+        private_icon = client.get("/favicon/favicon.ico", HTTP_HOST=get_snapshot_host(str(private_snapshot.pk)))
+        assert private_icon.status_code == 302
+        assert urlsplit(private_icon["Location"]).path == "/admin/core/snapshot/replay-auth/"
+
+    for hook, name in (("option-1", "alternate.ico"), ("option-2", "alternate-two.ico")):
+        _result(snapshot, "favicon", hook=hook, output_str=f"favicon/{name}", output_files={name: {"size": 300}})
+
+    def render():
+        route = "/public/" if public else reverse("admin:core_snapshot_change", args=[snapshot.pk])
+        with CaptureQueriesContext(connection) as queries:
+            response = client.get(route, HTTP_HOST=WEB_TEST_HOST if public else ADMIN_TEST_HOST)
+        assert response.status_code == 200
+        document = fromstring(response.content)
+        if public:
+            assert not document.xpath(f'//tr[@data-snapshot-id="{private_snapshot.pk}"]')
+            (icon,) = document.xpath(f'//tr[@data-snapshot-id="{snapshot.pk}"]//template//img[@class="link-favicon"]')
+        else:
+            (icon,) = document.xpath('//img[@alt="Favicon"]')
+        assert urlsplit(icon.get("src")).hostname == get_snapshot_host(str(snapshot.pk)).split(":", 1)[0]
+        hrefs = [icon.get("src"), *icon.get("data-fallbacks", "").split(",")]
+        result_queries = sum('FROM "core_archiveresult"' in query["sql"] for query in queries.captured_queries)
+        return [urlsplit(href).path for href in hrefs], result_queries
+
+    expected = ["/favicon/favicon.ico", "/favicon/alternate.ico", "/favicon/alternate-two.ico"]
+    assert render()[0] == expected
+    _, baseline_count = render()
+    assert baseline_count > 0
+    for hook, name in (("same-as-first", "favicon.ico"), ("same-as-second", "alternate.ico")):
+        _result(snapshot, "favicon", hook=hook, output_str=f"favicon/{name}", output_files={name: {"size": 300}})
+    assert render() == (expected, baseline_count)
 
 
 def test_admin_detail_preserves_explicit_result_output_path(client, admin_user, list_collection):

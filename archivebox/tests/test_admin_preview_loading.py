@@ -129,13 +129,14 @@ def test_thumbnail_card_covers_the_initial_only_when_it_has_content(snapshot, ad
 def test_admin_previews_load_without_scrolling_and_after_panel_navigation(snapshot, admin_user, live_server, browser_runtime):
     from urllib.parse import urlsplit
     from playwright.sync_api import sync_playwright, expect
-    from archivebox.core.models import Snapshot
+    from archivebox.core.models import Folder, Snapshot
     from archivebox.machine.models import Machine
 
     port = urlsplit(live_server.url).port
     machine = Machine.current()
     machine.config = {**machine.config, "BASE_URL": f"http://archivebox.localhost:{port}"}
     machine.save(update_fields=["config"])
+    Folder.objects.create(name="Reading")
     for index in range(50):
         row = Snapshot.objects.create(url=f"https://example.com/preview/{index}", crawl=snapshot.crawl)
         from archivebox.core.models import ArchiveResult
@@ -171,6 +172,50 @@ def test_admin_previews_load_without_scrolling_and_after_panel_navigation(snapsh
         page.locator('input[type="submit"]').click()
         page.wait_for_url(f"{origin}/admin/")
         requests.clear()
+        # A normal sidebar click leaves the old document alive until the
+        # response starts. Throttle both requests so a preview slot frees up
+        # while navigation is pending. The destination itself has no rows.
+        navigating = browser.new_page(storage_state=page.context.storage_state())
+        previews = []
+        navigating.on("request", lambda request: previews.append(request.url) if "/preview/screenshot/" in request.url else None)
+        network = navigating.context.new_cdp_session(navigating)
+        network.send("Network.enable")
+        network.send(
+            "Network.emulateNetworkConditionsByRule",
+            {
+                "offline": False,
+                "matchedNetworkConditions": [
+                    {
+                        "urlPattern": f"{origin}/admin/core/snapshot/?folder=*",
+                        "latency": 700,
+                        "downloadThroughput": -1,
+                        "uploadThroughput": -1,
+                    },
+                    {
+                        "urlPattern": f"{origin}/admin/core/snapshot/*/preview/screenshot/*",
+                        "latency": 200,
+                        "downloadThroughput": -1,
+                        "uploadThroughput": -1,
+                    },
+                ],
+            },
+        )
+        with navigating.expect_request("**/preview/screenshot/**"):
+            navigating.goto(f"{origin}/admin/core/snapshot/", wait_until="load")
+        link = navigating.locator("#folder-sidebar").get_by_role("link", name="Reading", exact=True)
+        target = link.evaluate("node => node.href")
+        assert 0 < len(previews) < 50
+        with navigating.expect_request(target):
+            link.click(no_wait_after=True)
+        started = len(previews)
+        navigating.wait_for_url(target)
+        expect(navigating.locator(".library-empty")).to_be_visible()
+        assert len(previews) == started
+        # Returning to the list must resume the remaining previews.
+        navigating.go_back()
+        expect(navigating.locator(".snapshot-thumbnail img:not([hidden])")).to_have_count(50)
+        navigating.close()
+
         page.goto(f"{origin}/admin/core/snapshot/", wait_until="load")
         images = page.locator(".snapshot-thumbnail img:not([hidden])")
         expect(images).to_have_count(50)
@@ -187,6 +232,7 @@ def test_admin_previews_load_without_scrolling_and_after_panel_navigation(snapsh
         assert any("/screenshot/missing.png?" in url for url in requests)
         assert all("/_card/" not in url for url in requests)
         expect(last_thumbnail.locator(".snapshot-thumbnail-initial")).to_be_hidden()
+        expect(page.locator(".snapshot-thumbnail:has(img) .snapshot-thumbnail-initial")).to_have_count(0)
         assert page.evaluate("""() => {
             const paint = performance.getEntriesByName('first-contentful-paint')[0].startTime;
             const images = performance.getEntriesByType('resource').filter(entry => entry.name.includes('/preview/screenshot/'));
@@ -224,8 +270,13 @@ def test_admin_previews_load_without_scrolling_and_after_panel_navigation(snapsh
         browser.close()
 
 
-def test_admin_thumbnail_preserves_original_and_requires_login(admin_client, snapshot):
+@pytest.mark.parametrize(("asset", "dimensions"), [("social-card.png", (400, 210)), ("share-iphone.png", (400, 400))])
+def test_admin_thumbnail_preserves_original_and_requires_login(admin_client, snapshot, asset, dimensions):
+    import json
+    import subprocess
+    import sys
     from io import BytesIO
+    from django.conf import settings
     from django.db import connection
     from django.test import Client
     from django.test.utils import CaptureQueriesContext
@@ -235,7 +286,7 @@ def test_admin_thumbnail_preserves_original_and_requires_login(admin_client, sna
 
     path = snapshot.output_dir / "screenshot/capture.png"
     path.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(Path(__file__).parents[2] / "publicsite/assets/social-card.png", path)
+    shutil.copyfile(Path(__file__).parents[2] / "publicsite/assets" / asset, path)
     original = path.read_bytes()
     ArchiveResult.objects.create(
         snapshot=snapshot,
@@ -253,8 +304,21 @@ def test_admin_thumbnail_preserves_original_and_requires_login(admin_client, sna
     assert {"Cookie", "Authorization"} <= {s.strip() for s in response["Vary"].split(",")}
     assert len(response.content) < len(original) // 2
     with Image.open(BytesIO(response.content)) as image:
-        assert image.size == (400, 210)
+        assert image.size == dimensions
         image.verify()
+    # A second HTTP worker must see exactly the same encoded JPEG without
+    # repeating the PNG decode. Use a fresh interpreter with its own caches.
+    info = path.stat()
+    key = f"{info.st_dev}:{info.st_ino}:{info.st_size}:{info.st_mtime_ns}:{info.st_ctime_ns}"
+    code = """
+import json, sys
+from django.conf import settings
+from django.core.cache import caches
+settings.configure(CACHES={'thumbnails': json.loads(sys.argv[1])})
+sys.stdout.buffer.write(caches['thumbnails'].get(sys.argv[2]) or b'')
+"""
+    config = json.dumps(settings.CACHES["thumbnails"], default=str)
+    assert subprocess.check_output([sys.executable, "-c", code, config, key]) == response.content
     with CaptureQueriesContext(connection) as queries:
         assert admin_client.get(small, HTTP_HOST=ADMIN_TEST_HOST).content == response.content
     # A grid can request fifty previews. Resolving the owner for each path

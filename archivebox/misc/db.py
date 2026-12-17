@@ -15,7 +15,7 @@ import fcntl
 import os
 import time
 from collections.abc import Callable
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from sqlite3 import OperationalError as SQLiteOperationalError
 
 from archivebox.config import CONSTANTS
@@ -29,6 +29,25 @@ from archivebox.misc.util import enforce_types
 # section. Code elsewhere should call these helpers instead of checking
 # ``connection.vendor``, building ``DATABASES`` entries, or touching
 # ``CONSTANTS.DATABASE_FILE`` directly.
+
+
+@contextmanager
+def sqlite_immediate_transaction_mode(using: str):
+    """Reserve the SQLite writer when the caller starts its atomic write."""
+    from django.db import connections
+
+    connection = connections[using]
+    if connection.vendor != "sqlite":
+        yield
+        return
+
+    connection.ensure_connection()
+    previous_mode = connection.transaction_mode
+    connection.transaction_mode = "IMMEDIATE"
+    try:
+        yield
+    finally:
+        connection.transaction_mode = previous_mode
 
 
 _IS_POSTGRES: bool | None = None
@@ -47,6 +66,12 @@ def is_postgres(config: Any | None = None) -> bool:
         _IS_POSTGRES = str(config.DATABASE_ENGINE or "sqlite").strip().lower().startswith("postgres")
 
     return _IS_POSTGRES
+
+
+def uses_crawl_claims() -> bool:
+    # PostgreSQL can span hosts. SQLite replicas must explicitly identify
+    # each container so local takeover never mistakes a peer for a restart.
+    return is_postgres() or bool(os.environ.get("ARCHIVEBOX_MACHINE_ID", "").strip())
 
 
 def postgres_db_params() -> dict[str, str]:
@@ -397,9 +422,27 @@ def migration_lock(stdout: TextIO | None = None):
     from archivebox.config.paths import get_or_create_working_tmp_dir
     from rich.console import Console
 
-    tmp_dir = get_or_create_working_tmp_dir(autofix=True, quiet=False)
-    assert tmp_dir is not None
-    lock_path = tmp_dir / "migrate.lock"
+    if is_postgres():
+        # Each server has a private tmp directory. Serialize Django migration
+        # plans in the target database so a second init rechecks the applied
+        # migrations after the first finishes. Closing this dedicated session
+        # releases the lock, including on failure. No crawl holds this lock.
+        with _psycopg_connect() as db:
+            db.autocommit = True
+            db.execute("SELECT pg_advisory_lock(hashtext('archivebox.migrate'))")
+            yield
+        return
+
+    if uses_crawl_claims():
+        from archivebox.config.common import get_config
+
+        # Replicas have private temp and socket directories. Put the flock
+        # beside SQLite so every container opens the same inode, even on init.
+        lock_path = Path(get_config().DATABASE_NAME).resolve().with_name("migrate.lock")
+    else:
+        tmp_dir = get_or_create_working_tmp_dir(autofix=True, quiet=False)
+        assert tmp_dir is not None
+        lock_path = tmp_dir / "migrate.lock"
     lock_path.parent.mkdir(parents=True, exist_ok=True)
     with lock_path.open("a+") as lock_file:
         try:
@@ -722,6 +765,8 @@ def apply_migrations(
 ) -> list[str]:
     """Apply pending Django migrations"""
     from django.core.management import call_command
+    from django.core.management.commands.migrate import Command
+    from archivebox.misc.progress import migration_progress
 
     with migration_lock(stdout=stderr or stdout):
         # A completed original chain still needs Django's replacement record.
@@ -736,7 +781,28 @@ def apply_migrations(
         output = stdout if stdout is not None else StringIO()
         # Do not replay a whole migration run on an arbitrary lock error.
         # Django records completed migrations; the next explicit run resumes.
-        call_command("migrate", interactive=False, database="default", stdout=output, stderr=stderr, verbosity=verbosity)
+
+        with migration_progress("Applying migrations", database=True) as progress:
+
+            class Migrate(Command):
+                def migration_progress_callback(self, action, migration=None, fake=False):
+                    if action == "apply_start" and migration is not None:
+                        progress.read = None
+                        progress.migration = True
+                        progress.reset(f"{migration.app_label}.{migration.name.split('_')[0]}")
+                    elif action == "apply_success" and progress.read and progress.live:
+                        with suppress(Exception):
+                            progress.live.refresh()
+                    super().migration_progress_callback(action, migration, fake)
+
+            call_command(
+                Migrate(),
+                interactive=False,
+                database="default",
+                stdout=output,
+                stderr=stderr,
+                verbosity=0 if progress.live else verbosity,
+            )
         if isinstance(output, StringIO):
             return [line.strip() for line in output.getvalue().splitlines() if line.strip()]
         return []

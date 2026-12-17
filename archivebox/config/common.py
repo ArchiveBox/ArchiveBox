@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING, Any, cast
 from urllib.parse import quote, urlparse
 
 import archivebox
-from archivebox.plugins.selection import format_plugin_selection, parse_plugin_selection
+from archivebox.plugins.selection import AllCapturePluginsDisabledError, format_plugin_selection, parse_plugin_selection
 
 if TYPE_CHECKING:
     from .configset import COMPUTED_CONFIG_KEYS as COMPUTED_CONFIG_KEYS
@@ -321,7 +321,7 @@ def build_crawl_config_snapshot(
         selected = get_plugin_catalog().select(names, disabled_names=disabled)
         roots = [name for name in names if name in selected]
         if not roots:
-            raise ValueError("Plugin overrides disabled every selected capture plugin.")
+            raise AllCapturePluginsDisabledError("Plugin overrides disabled every selected capture plugin.")
         frozen["PLUGINS"] = format_plugin_selection(roots)
     # Persona-owned plugin values stay live unless the crawl explicitly overrides them.
     if persona is not None:
@@ -794,8 +794,12 @@ def get_config_with_sources(*, machine: Any = None) -> dict[str, dict[str, Any]]
     }
 
 
+_last_request_config: tuple[tuple[str, str], Any, dict[str, Any]] | None = None
+
+
 def get_request_config(request: Any, *, resolve_plugins: bool = False) -> archivebox.config.common.ArchiveBoxBaseConfig:
     """Return the per-request ArchiveBox config, upgrading to plugin resolution if needed."""
+    global _last_request_config
     request_state = request.__dict__
     request_config = request_state.get("archivebox_config")
     request_config_resolves_plugins = bool(request_state.get("_archivebox_config_resolves_plugins", False))
@@ -817,12 +821,28 @@ def get_request_config(request: Any, *, resolve_plugins: bool = False) -> archiv
             # The next request reads fresh DB state, independent of the file mirror.
             request._archivebox_config_machine = machine
         machine = request._archivebox_config_machine
-        request_config = get_config(
-            base_config=settings.CONFIG,
-            machine=machine,
-            include_machine=machine is not None,
-            resolve_plugins=resolve_plugins,
-        )
+        # Every card still reads the committed Machine row. Avoid revalidating
+        # the same settings hundreds of times during a replay, without sharing
+        # mutable lists or host-specific policy between requests. Plugin
+        # resolution has additional inputs and must run independently.
+        key = None if resolve_plugins else (settings.CONFIG.model_dump_json(), json.dumps(machine.config if machine else None))
+        cached = _last_request_config
+        if cached is not None and key == cached[0]:
+            # Pydantic already copies the field dictionary. Only descend into
+            # mutable values, not hundreds of scalar settings and field names.
+            request_config = cached[1].model_copy()
+            vars(request_config).update(copy.deepcopy(cached[2]))
+        else:
+            request_config = get_config(
+                base_config=settings.CONFIG,
+                machine=machine,
+                include_machine=machine is not None,
+                resolve_plugins=resolve_plugins,
+            )
+            if key is not None:
+                template = request_config.model_copy(deep=True)
+                mutable = {k: v for k, v in vars(template).items() if type(v) not in (str, int, bool, float, type(None))}
+                _last_request_config = (key, template, mutable)
         # First-run host checks still need the configured mode after the host
         # below resolves "auto" into its effective replay policy.
         request._archivebox_config_security_mode = request_config.SERVER_SECURITY_MODE

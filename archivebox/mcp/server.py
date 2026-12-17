@@ -404,6 +404,8 @@ class MCPServer:
         command_path: tuple[str, ...],
         tools: dict[str, MCPTool],
     ) -> None:
+        if command.hidden:
+            return
         if isinstance(command, click.Group):
             context = click.Context(command)
             for child_name in command.list_commands(context):

@@ -35,6 +35,16 @@ PERMISSIONS_META = {
 }
 
 
+def permits_snapshot_link(source: str, target: str) -> bool:
+    """A stored link must never make its target available to a wider audience."""
+    allowed = {
+        PERMISSIONS_PUBLIC: {PERMISSIONS_PUBLIC},
+        PERMISSIONS_UNLISTED: {PERMISSIONS_PUBLIC, PERMISSIONS_UNLISTED},
+        PERMISSIONS_PRIVATE: PERMISSIONS_VALUES,
+    }
+    return target in allowed.get(source, ())
+
+
 def normalize_permissions(permissions: object, *, default: str = PERMISSIONS_PRIVATE) -> str:
     permissions = str(permissions or "").strip().lower()
     if permissions not in PERMISSIONS_VALUES:

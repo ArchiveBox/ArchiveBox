@@ -139,6 +139,10 @@ class ConstantsDict:
 
     ALLOWDENYLIST_REGEX_FLAGS: int = re.IGNORECASE | re.UNICODE | re.MULTILINE
 
+    VIDEO_FILE_EXTS: frozenset[str] = frozenset(
+        (".mp4", ".webm", ".mkv", ".avi", ".mov", ".flv", ".wmv", ".m4v", ".mpg", ".mpeg", ".ts", ".m2ts", ".mts", ".3gp", ".3g2", ".ogv"),
+    )
+
     STATICFILE_EXTENSIONS: frozenset[str] = frozenset(
         (
             # 99.999% of the time, URLs ending in these extensions are static files
@@ -259,6 +263,7 @@ class ConstantsDict:
             SQL_INDEX_FILENAME,
             f"{SQL_INDEX_FILENAME}-wal",
             f"{SQL_INDEX_FILENAME}-shm",
+            "migrate.lock",
             "search.sqlite3",
             "queue.sqlite3",
             "queue.sqlite3-wal",

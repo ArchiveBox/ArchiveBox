@@ -172,6 +172,8 @@
       function openSearch(term = "") {
         input.hidden = false;
         choices.replaceChildren();
+        more.hidden = true;
+        next = "";
         panel.showPopover();
         // Anchor to the visible select (also the hit target over the Move
         // button). The top layer escapes the scrolling changelist and dialogs.
@@ -194,6 +196,8 @@
       select.addEventListener("pointerdown", event => {
         mousePress = event.pointerType === "mouse" && event.button === 0;
         if (mousePress) event.preventDefault();
+        // Touch opens the native chooser instead of focusing the search box.
+        else if (event.button === 0) search();
       });
       select.addEventListener("click", () => {
         // Opening on pointerdown lets the subsequent outside pointerup
@@ -237,10 +241,8 @@
       panel.addEventListener("toggle", () => {
         if (!panel.matches(":popover-open")) {
           input.hidden = true;
-          if (input.value) {
-            input.value = "";
-            search();
-          }
+          input.value = "";
+          search.cancel();
         }
       });
       choices.addEventListener("keydown", event => {
@@ -249,15 +251,6 @@
         const next = event.key === "ArrowDown" ? event.target.nextElementSibling : event.target.previousElementSibling;
         (next || input).focus();
       });
-      // Load just the first page when the control becomes visible. A selected
-      // row, opening an editor, or exposing filters can reveal it after mount.
-      const visible = new IntersectionObserver(entries => {
-        if (entries.some(entry => entry.isIntersecting)) {
-          visible.disconnect();
-          if (!input.value) search();
-        }
-      });
-      visible.observe(select);
     }
     input.addEventListener("focus", () => search());
     input.addEventListener("input", () => { more.hidden = true; choices.replaceChildren(); });
@@ -288,7 +281,6 @@
       status.textContent = "";
       more.hidden = true;
       next = "";
-      if (nativeFolder) search();
     };
     if (renderedInput) input.disabled = false;
     if (select.inert && select.getAttribute("aria-disabled") === "true") {

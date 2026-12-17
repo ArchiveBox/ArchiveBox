@@ -109,11 +109,41 @@ if sys.argv[1] == "cli":
     expected = -131072
 assert actual == expected, (sys.argv[1], actual, expected)
 
+from archivebox.core.sqlite_backend.base import prepare_list_query
+from django.test import override_settings
+from django.conf import settings
+
+# A list query may reuse more of SQLite's own pages only on a worker with
+# spare RAM. CLI settings and explicit connection budgets take precedence.
+with override_settings(CONFIG=settings.CONFIG.model_copy(update={"MEMORY_MIN_FREE": 0})):
+    from archivebox.workers.resource_admission import resource_admission
+    spare = resource_admission.memory_headroom(minimum_free=0, include_swap=False, respect_high=True)
+    prepare_list_query(connection)
+    after_list, = connection.connection.execute("PRAGMA cache_size").fetchone()
+    assert after_list == (-65536 if sys.argv[1] == "web" and spare >= 1024**3 else expected)
+    # A second simultaneous checkout cannot grow another list cache.
+    second = DatabaseWrapper(connection.settings_dict.copy(), alias=connection.alias)
+    second.ensure_connection()
+    prepare_list_query(second)
+    assert second.connection.execute("PRAGMA cache_size").fetchone() == (expected,)
+    warm = connection.connection
+    connection.close()
+    second.close()
+    connection.ensure_connection()
+    if after_list != expected:
+        assert connection.connection is warm
+with override_settings(CONFIG=settings.CONFIG.model_copy(update={"MEMORY_MIN_FREE": 2**60})):
+    connection.close()
+    connection.ensure_connection()
+    prepare_list_query(connection)
+    assert connection.connection.execute("PRAGMA cache_size").fetchone() == (expected,)
+
 options = {**connection.settings_dict["OPTIONS"]}
 options["init_command"] += "PRAGMA cache_size = -8192;"
 explicit = DatabaseWrapper({**connection.settings_dict, "OPTIONS": options}, alias="sqlite-explicit-test")
 try:
     with explicit.cursor() as cursor:
+        prepare_list_query(explicit)
         cursor.execute("PRAGMA cache_size")
         assert cursor.fetchone() == (-8192,)
 finally:

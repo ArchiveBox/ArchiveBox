@@ -26,8 +26,50 @@ class AcceleratedPaginator(Paginator):
         return super().count
 
 
+def field_has_index(field):
+    return (
+        field.db_index
+        or field.unique
+        or any(index.fields_orders and index.fields_orders[0][0] == field.name for index in field.model._meta.indexes)
+    )
+
+
+def indexed_order_field(queryset):
+    """Only probe an order that can start from an existing index."""
+    ordering = queryset.query.order_by or queryset.model._meta.ordering
+    if not ordering:
+        return None
+    first = ordering[0]
+    if isinstance(first, OrderBy) and isinstance(first.expression, F):
+        first = first.expression.name
+    if not isinstance(first, str):
+        return None
+    name = first.lstrip("-")
+    meta = queryset.model._meta
+    field = meta.pk if name == "pk" else next((f for f in meta.concrete_fields if f.name == name), None)
+    if field and field_has_index(field):
+        return field
+    return None
+
+
 def snapshot_page(queryset, *, base_queryset, start, size, count=None):
     return list(iter_snapshot_page(queryset, base_queryset=base_queryset, start=start, size=size, count=count))
+
+
+def has_correlated_lookup(expression):
+    # Only per-row subqueries pay the cost of visiting every related record
+    # before a sort. Independent IN queries can seek their own sparse matches.
+    if isinstance(expression, Exists):
+        return bool(expression.query.get_external_cols())
+    if getattr(expression, "subquery", False):
+        return False
+    if hasattr(expression, "get_cost_expressions"):
+        children = expression.get_cost_expressions()
+    elif hasattr(expression, "get_source_expressions"):
+        children = expression.get_source_expressions()
+    else:
+        return False
+    return any(has_correlated_lookup(child) for child in children)
 
 
 def iter_snapshot_page(queryset, *, base_queryset, start, size, count=None, chunk_size=128):
@@ -63,6 +105,7 @@ def iter_snapshot_page(queryset, *, base_queryset, start, size, count=None, chun
         queryset.query.where
         and start + size < 1000
         and not nulls_first_with_ties
+        and indexed_order_field(queryset) is not None
         and all(
             (isinstance(field, str) and field.lstrip("-") in fields)
             or (isinstance(field, OrderBy) and isinstance(field.expression, F) and field.expression.name in fields)
@@ -82,6 +125,14 @@ def iter_snapshot_page(queryset, *, base_queryset, start, size, count=None, chun
             stops = (min(16, size), size, initial_limit, min(total * 16, 8000), min(total * 24, 8000))
         candidate = queryset.filter(pk=OuterRef("pk"))
         candidate.query._archivebox_candidate_row = True
+        if connections[queryset.db].vendor == "sqlite" and has_correlated_lookup(queryset.query.where):
+            # A selective-looking equality can displace the order index. A
+            # full filtered sort then runs every correlated lookup before it
+            # yields anything. Walk the order index and test the entire scoped
+            # expression by PK, stopping as soon as this page is complete.
+            ordered = base_queryset.filter(Exists(candidate)).order_by(*ordering)
+            yield from ordered[start : start + size].iterator(chunk_size=chunk_size)
+            return
         lower = 0
         for upper in dict.fromkeys(stops):
             # With enough matches in the initial window, the next few index

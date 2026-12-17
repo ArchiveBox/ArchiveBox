@@ -646,10 +646,10 @@ class SnapshotTag(models.Model):
 class SnapshotQuerySet(PagedQuerySet):
     """Custom QuerySet for Snapshot model with export methods that persist through .filter() etc."""
 
-    def in_folder(self, folder_id):
+    def in_folder(self, folder_id, *, folders=None):
         from archivebox.core.smart_folders import RuleQuery
 
-        compiler = RuleQuery()
+        compiler = RuleQuery(folders)
         folder_id = compact_uuid(folder_id)
         queryset = self.filter(compiler.folder(folder_id))
         folder = compiler.folders.get(str(folder_id))
@@ -1560,8 +1560,11 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
         using = using or self._state.db or "default"
         if connections[using].in_atomic_block:
             raise RuntimeError("Snapshot filesystem deletion must run outside a database transaction")
-        type(self).objects.using(using).filter(pk=self.pk).request_delete()
-        self.status = self.DELETING_STATE
+        # A queued row is already durable. Rewriting modified_at here would
+        # turn every failed filesystem attempt into a fresh deletion request.
+        if self.status != self.DELETING_STATE:
+            type(self).objects.using(using).filter(pk=self.pk).request_delete()
+            self.status = self.DELETING_STATE
         from archivebox.machine.models import Process
 
         process_ids = self.archiveresult_set.filter(process__status=Process.StatusChoices.RUNNING).values_list("process_id", flat=True)
@@ -1589,16 +1592,30 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
             connection.transaction_mode = previous_mode
 
     @classmethod
-    def delete_requested(cls, *, batch_size=100, drain: bool = False):
+    def delete_requested(cls, *, batch_size=100, drain: bool = False, requested_after: datetime | None = None):
+        from archivebox.crawls.locks import crawl_lifecycle_lock, owned_crawl_ids
+        from archivebox.misc.db import uses_crawl_claims
+
         # Finish the bounded read before touching files: even an open SELECT
         # cursor can hold a SQLite read lock for the duration of slow cleanup.
         queryset = cls.objects.filter(status=cls.DELETING_STATE).select_related("crawl__created_by").order_by("pk")
+        if requested_after is not None:
+            queryset = queryset.filter(modified_at__gt=requested_after)
+        if uses_crawl_claims():
+            queryset = queryset.exclude(crawl_id__in=owned_crawl_ids())
         # The daemon's existing filesystem job can drain successive pages.
         # Keyset iteration advances past failed rows, attempting each only once.
         pending = queryset.paged_iterator(chunk_size=batch_size) if drain else list(queryset[:batch_size])
         for snapshot in pending:
             try:
-                snapshot.delete()
+                if not uses_crawl_claims():
+                    snapshot.delete()
+                    continue
+                # A peer may already be stopping writers or deleting the
+                # same objects. Recheck the request after admission.
+                with crawl_lifecycle_lock(str(snapshot.crawl_id), blocking=False) as claimed:
+                    if claimed and cls.objects.filter(pk=snapshot.pk, status=cls.DELETING_STATE).exists():
+                        snapshot.delete()
             except (OSError, ValueError):
                 logging.getLogger(__name__).exception("Snapshot %s file deletion failed; keeping its database row", snapshot.pk)
 
@@ -3032,7 +3049,12 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
         index_path = output_dir / CONSTANTS.JSONL_INDEX_FILENAME
         index_path.parent.mkdir(parents=True, exist_ok=True)
 
-        archive_results = list(self.archiveresult_set.select_related("process__binary").order_by("start_ts"))
+        # Sealing reads every hook, but the JSONL records only include execution metadata.
+        archive_results = list(
+            self.archiveresult_set.select_related("process__binary")
+            .defer("process__env", "process__stdout", "process__stderr")
+            .order_by("start_ts"),
+        )
 
         # Build canonical records before replacing the file so legacy records
         # without a corresponding DB row can be retained byte-for-byte.
@@ -3818,11 +3840,14 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
         except (OSError, TypeError, ValueError):
             return {}
 
-    def cache_candidates(self) -> list[dict[str, str]]:
+    def cache_candidates(self, *, shared: bool = False, config: dict | None = None) -> list[dict[str, str | bool]]:
         """Return scoped snapshot paths for hooks using a time-bounded database lookup."""
         from contextlib import ExitStack
         from time import monotonic
         from django.db import connections
+
+        from archivebox.config.common import parse_delete_after
+        from archivebox.misc.archive_ownership import same_archive_owner
 
         result = []
         deadline = monotonic() + 0.1
@@ -3830,6 +3855,9 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
             parsed = urlsplit(self.url)
             if parsed.scheme not in {"http", "https"} or not parsed.hostname or len(self.url) > 8192:
                 return []
+            schedule_id = (
+                self.crawl.schedule_id if self.depth == 0 and not parse_delete_after(self.get_delete_after_config_value()) else None
+            )
             alias = self._state.db
             db = connections[alias]
             scoped = (
@@ -3842,11 +3870,24 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
                 )
                 .exclude(pk=self.pk)
                 .select_related("crawl__created_by")
-                .only("url", "timestamp", "bookmarked_at", "created_at", "fs_version", "crawl__created_by__username")
+                .only(
+                    "url",
+                    "timestamp",
+                    "bookmarked_at",
+                    "created_at",
+                    "fs_version",
+                    "crawl__created_by__username",
+                    "depth",
+                    "delete_at",
+                    "crawl__schedule_id",
+                    "retry_at",
+                    "crawl__delete_at",
+                )
                 .order_by("-created_at", "-pk")
             )
             seen = set()
             size = 0
+            current_path = self.get_storage_path_for_version(self.fs_version) if shared else None
             with ExitStack() as stack, db.cursor() as cursor:
                 if db.vendor == "sqlite":
                     raw = db.connection
@@ -3874,7 +3915,30 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
                         path = row.get_storage_path_for_version(row.fs_version).relative_to(CONSTANTS.DATA_DIR)
                         if ".." in path.parts:
                             continue
-                        hint = {"url": row.url, "snapdir": str(path), "created_at": row.created_at.isoformat()}
+                        hint: dict[str, str | bool] = {"url": row.url, "snapdir": str(path), "created_at": row.created_at.isoformat()}
+                        # A link outlives the cache entry. Never point it at a
+                        # snapshot due for retry or automatic deletion.
+                        if (
+                            current_path is not None
+                            and not row.delete_at
+                            and not row.crawl.delete_at
+                            and not row.retry_at
+                            and same_archive_owner(
+                                CONSTANTS.USERS_DIR,
+                                current_path,
+                                CONSTANTS.DATA_DIR / path,
+                            )
+                        ):
+                            hint["shared"] = True
+                        if (
+                            schedule_id
+                            and row.crawl.schedule_id == schedule_id
+                            and row.depth == 0
+                            and row.url == self.url
+                            and not row.delete_at
+                            and not row.crawl.delete_at
+                        ):
+                            hint["same_schedule"] = True
                         size += len(json.dumps(hint))
                         if size > 32000:
                             raise OverflowError
@@ -3882,6 +3946,18 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
                         result.append(hint)
 
                 collect(scoped.filter(url=self.url), 20)
+                if len(result) == 20 and config:
+                    # Repeated visits can push the original file out of the
+                    # recent window. Cache paths only nominate IDs. Regenerate
+                    # every path after a fresh DB check of the live access scope.
+                    from abx_plugins.plugins.base.download_cache import cached_snapshot_dirs
+
+                    ids = set()
+                    for name in cached_snapshot_dirs(config, self.url):
+                        if isinstance(name, str) and re.fullmatch(r"[0-9a-f]{32}", Path(name).name):
+                            ids.add(uuid.UUID(hex=Path(name).name))
+                    if ids:
+                        collect(scoped.filter(pk__in=ids, url=self.url), len(ids))
                 root = f"{parsed.scheme}://{parsed.netloc}"
                 path = parsed.path.rstrip("/")
                 if not (parsed.query or parsed.fragment):
@@ -3920,22 +3996,16 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
     @property
     def output_dir(self) -> Path:
         """The filesystem path to the snapshot's output directory."""
-        paths = self.storage_path_candidates()
-        # A migrated snapshot already has its definitive path. Avoid FUSE probes.
-        if len(paths) == 1:
-            return paths[0]
-        for path in paths[:-1]:
-            if path.exists():
-                return path
-        legacy = paths[-1]
-        if legacy.is_symlink():
-            return legacy.resolve()
-        return legacy if legacy.exists() else paths[0]
+        from archivebox.misc.replay_open import select_output_root
+
+        return select_output_root(self.storage_path_candidates())
 
     def ensure_crawl_symlink(self, *, crawl_dir: Path | None = None, snapshot_dir: Path | None = None) -> None:
         """Ensure snapshot is symlinked under its crawl output directory."""
         import os
         from pathlib import Path
+
+        from archivebox.misc.archive_ownership import archive_path_owner
 
         if crawl_dir is None:
             if not self.crawl_id:
@@ -3957,21 +4027,34 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
 
         link_path = Path(crawl_dir) / CONSTANTS.SNAPSHOTS_DIR_NAME / domain / compact_uuid(self.id).hex
         link_parent = link_path.parent
-        link_parent.mkdir(parents=True, exist_ok=True)
-
         target = Path(snapshot_dir) if snapshot_dir is not None else Path(self.output_dir)
-        if link_path.exists() or link_path.is_symlink():
-            if link_path.is_symlink():
-                if link_path.resolve() == target.resolve():
+        username = self.created_by.username
+        users = CONSTANTS.USERS_DIR
+
+        try:
+            resolved_users = users.resolve()
+            resolved_parent = link_parent.resolve()
+            resolved_target = target.resolve()
+            if archive_path_owner(users, link_parent) != username or archive_path_owner(resolved_users, resolved_parent) != username:
+                return
+            # Historical timestamp directories never carried a username. Keep the
+            # DB's exact historical location, not a link pretending to be that tree.
+            legacy = CONSTANTS.ARCHIVE_DIR / self.timestamp
+            if target == legacy and legacy in self.storage_path_candidates():
+                if resolved_target != CONSTANTS.ARCHIVE_DIR.resolve() / self.timestamp:
                     return
-                link_path.unlink(missing_ok=True)
-            else:
+            elif archive_path_owner(users, target) != username or archive_path_owner(resolved_users, resolved_target) != username:
                 return
 
-        rel_target = os.path.relpath(target, link_parent)
-        try:
-            link_path.symlink_to(rel_target, target_is_directory=True)
-        except OSError:
+            link_parent.mkdir(parents=True, exist_ok=True)
+            if link_path.is_symlink():
+                if link_path.resolve() == resolved_target:
+                    return
+                link_path.unlink(missing_ok=True)
+            elif link_path.exists():
+                return
+            link_path.symlink_to(os.path.relpath(resolved_target, resolved_parent), target_is_directory=True)
+        except (OSError, RuntimeError, ValueError):
             return
 
     def remove_legacy_archive_symlink(self) -> None:
@@ -4924,7 +5007,12 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
 
         # Static exports must reflect files that still exist even when the
         # saved hash manifest is incomplete or stale.
-        filesystem_index = {} if discover_files or static_export_dir is not None else None
+        filesystem_index = {} if discover_files else None
+        if static_export_dir is not None:
+            # The export materializes authorized links. Scanning the original
+            # tree skips those links and drops their cards from the offline UI.
+            filesystem_index = ArchiveResult._scan_output_file_map(static_export_dir)
+            filesystem_index = {name: meta for name, meta in filesystem_index.items() if not name.startswith("_archivebox/")}
         # Live discovery (every detail-page view) of a sealed snapshot reads its
         # hashes manifest instead of walking the output dir, which on remote
         # archive storage stat'd every captured file per view.
@@ -5361,7 +5449,10 @@ class ArchiveResult(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithNotes):
         qs = cls.objects.filter(snapshot_id=models.OuterRef(outer_ref))
         if status is not None:
             qs = qs.filter(status=status)
-        return qs.order_by().values("snapshot_id").annotate(count=models.Count("*")).values("count")
+        # OuterRef already fixes the snapshot. A constant grouping key lets
+        # Django emit scalar COUNT(*) with no per-row UUID grouping. This
+        # returns zero even when the index probe finds no matching hooks.
+        return qs.order_by().values(_group=Value(1)).annotate(count=models.Count("*")).values("count")
 
     @classmethod
     def snapshot_half_count_subquery(cls, *, outer_ref: str = "snapshot_id") -> QuerySet:
@@ -5375,10 +5466,7 @@ class ArchiveResult(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithNotes):
 
     @classmethod
     def snapshot_count_expr(cls, *, status: str | None = None, outer_ref: str = "pk"):
-        return Coalesce(
-            models.Subquery(cls.snapshot_count_subquery(status=status, outer_ref=outer_ref), output_field=models.IntegerField()),
-            models.Value(0),
-        )
+        return models.Subquery(cls.snapshot_count_subquery(status=status, outer_ref=outer_ref), output_field=models.IntegerField())
 
     @classmethod
     def status_counts(cls, queryset: QuerySet | None = None, statuses: Iterable[str] | None = None) -> dict[str, int]:
@@ -5774,10 +5862,30 @@ class ArchiveResult(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithNotes):
         except (TypeError, ValueError):
             return 0
 
+    @staticmethod
+    def _replay_file_map(output_files: Any) -> dict[str, dict[str, Any]]:
+        # Hooks already validated canonical metadata. Only older path lists and
+        # incomplete records need to construct a model for each captured asset.
+        if isinstance(output_files, dict) and all(
+            isinstance(metadata, dict)
+            and isinstance(metadata.get("extension"), str)
+            and isinstance(metadata.get("mimetype"), str)
+            and type(metadata.get("size")) is int
+            and "path" not in metadata
+            for metadata in output_files.values()
+        ):
+            return output_files
+        return ArchiveResult._normalize_output_files(output_files)
+
     def output_file_map(self) -> dict[str, dict[str, Any]]:
         # Views opt into this cache on their read-only, request-local rows.
         # Runner-owned results must still reflect metadata changed during a hook.
         if "_render_output_file_map" in self.__dict__:
+            return self._render_output_file_map
+        if "_replay_primary_files" in self.__dict__:
+            # A path-only lookup can defer decoding until metadata is requested.
+            # Reuse the same DB value, even if the result was rewritten since.
+            self._render_output_file_map = self._replay_file_map(json.loads(self._replay_primary_files))
             return self._render_output_file_map
         return self._normalize_output_files(self.output_files)
 
@@ -5859,7 +5967,13 @@ class ArchiveResult(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithNotes):
 
         plugin_dir = snapshot_dir / self.plugin
         if (full_scan or not output_files) and plugin_dir.is_dir():
-            output_files = OutputManifest.scan(plugin_dir, containment_root=snapshot_dir).as_mapping()
+            from archivebox.core.collection_dedupe import permitted_shared_file
+            from abx_dl.services.process_service import ProcessService
+
+            options = {}
+            if hasattr(ProcessService, "shared_file"):
+                options["shared_file"] = lambda path: permitted_shared_file(snapshot_dir, path, path.resolve())
+            output_files = OutputManifest.scan(plugin_dir, containment_root=snapshot_dir, **options).as_mapping()
 
         if not output_files:
             return False
@@ -5950,10 +6064,10 @@ class ArchiveResult(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithNotes):
         )
         output_file_map = output_file_map or {}
         for group in ext_groups:
-            # Match only the final extension, preserving Path.suffix semantics.
-            suffixes = tuple(extension for extension in group if "." not in extension[1:])
+            # A plugin may explicitly prefer a compound suffix such as
+            # .mp4.part. Matching .mp4 alone still requires a finished file.
             group_candidates = [
-                path for path, normalized in candidates if normalized.endswith(suffixes) and normalized.rpartition("/")[2] not in group
+                path for path, normalized in candidates if normalized.endswith(group) and normalized.rpartition("/")[2] not in group
             ]
             if group_candidates:
                 return max(
@@ -6011,6 +6125,10 @@ class ArchiveResult(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithNotes):
         return file_map
 
     def embed_path_db(self, output_file_map: dict[str, dict[str, Any]] | None = None) -> str | None:
+        # Replay resolves this on its read-only row for both hook ownership
+        # and Memento headers. An explicit map always takes precedence.
+        if output_file_map is None and "_render_embed_path" in self.__dict__:
+            return self._render_embed_path
         output_file_map = output_file_map if output_file_map is not None else self.output_file_map()
 
         output_str = "" if "output_str" in self.get_deferred_fields() else self.output_str

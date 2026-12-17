@@ -25,6 +25,9 @@ jobs:
     secrets: inherit
 
   lint:
+    permissions:
+      contents: read
+      id-token: write
     needs: prepare
     if: needs.prepare.outputs.run_jobs == 'true'
     name: Linters

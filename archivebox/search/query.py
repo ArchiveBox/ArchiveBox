@@ -1,14 +1,16 @@
 __package__ = "archivebox.search"
 
 import json
+import time
 from copy import copy
 from subprocess import CalledProcessError
 from types import SimpleNamespace
 from typing import Any
 
 from django.core.exceptions import PermissionDenied
-from django.db import connection
+from django.db import connection, connections
 from django.db.models import Case, IntegerField, Q, QuerySet, Value, When
+from django.db.models.expressions import RawSQL
 
 from archivebox.config.common import ArchiveBoxBaseConfig, get_config
 from archivebox.misc.logging import stderr
@@ -18,6 +20,20 @@ from archivebox.search.config import get_search_mode, get_search_mode_backend, g
 
 MAX_SEARCH_RANK_IDS = 500
 SNAPSHOT_PROVENANCE_SCOPES = ("persona", "importer", "crawl_schedule", "crawl")
+
+
+def filter_search_ids(scope, ids):
+    """Intersect provider hits with the live queryset, including its permissions."""
+    # A provider supplies IDs, not a SQL predicate. For a large set, expose it
+    # as a relation with one binding instead of one placeholder per match.
+    if len(ids) > MAX_SEARCH_RANK_IDS:
+        vendor = connections[scope.db].vendor
+        if vendor == "sqlite":
+            compact = [str(pk).replace("-", "").lower() for pk in ids]
+            ids = RawSQL("SELECT value FROM json_each(%s)", (json.dumps(compact),), output_field=scope.model._meta.pk)
+        elif vendor == "postgresql":
+            ids = RawSQL("SELECT unnest(%s::uuid[])", (ids,), output_field=scope.model._meta.pk)
+    return scope.filter(pk__in=ids)
 
 
 def require_snapshot_provenance_permissions(provenance, *, user, request=None):
@@ -52,6 +68,7 @@ def apply_snapshot_filters(
     domain_search=None,
     site_scopes=(),
     folder_id=None,
+    folders_by_id=None,
     provenance=None,
     status=None,
     archive_state=None,
@@ -77,9 +94,12 @@ def apply_snapshot_filters(
     if folder_id == "unfiled":
         queryset = queryset.filter(folder__isnull=True)
     elif folder_id:
-        if not Folder.objects.filter(pk=folder_id).exists():
+        if folders_by_id is not None:
+            if Folder._meta.pk.to_python(folder_id) not in folders_by_id:
+                raise ValueError("Folder does not exist.")
+        elif not Folder.objects.filter(pk=folder_id).exists():
             raise ValueError("Folder does not exist.")
-        queryset = queryset.in_folder(folder_id)
+        queryset = queryset.in_folder(folder_id, folders=folders_by_id.values() if folders_by_id is not None else None)
     if provenance:
         if crawl_id := provenance.get("crawl"):
             queryset = queryset.filter(crawl_id=crawl_id)
@@ -350,7 +370,7 @@ def query_search_index(
         return Snapshot.objects.none()
 
     snapshot_pks = list(iter_query_search_ids(query, search_mode=search_mode, config=config, max_results=max_results, scope=scope))
-    return Snapshot.objects.filter(pk__in=list(dict.fromkeys(snapshot_pks)))
+    return filter_search_ids(Snapshot.objects.all(), list(dict.fromkeys(snapshot_pks)))
 
 
 def iter_query_search_ids(
@@ -397,10 +417,10 @@ def iter_query_search_ids(
         yield from islice(search.scan_content_ids(backend), max_results)
         return
     from archivebox.plugins.services import ensure_plugin_services
-    from archivebox.plugins.discovery import get_plugin_catalog
+    from archivebox.plugins.discovery import get_plugin_app, get_plugin_catalog
     from archivebox.config.constants import CONSTANTS
     from abx_dl.execution import iter_plugin_command
-    from contextlib import redirect_stdout
+    from contextlib import closing, redirect_stdout
     import sys
 
     try:
@@ -410,14 +430,55 @@ def iter_query_search_ids(
         if command is None:
             raise RuntimeError(f'Plugin "{backend.name}" does not expose a search command')
         limit = max(1, int(config.get("TIMEOUT", 60))) * 4
-        ids = iter_plugin_command(
-            command,
-            arguments={"query": query, "search_mode": "contents"},
-            env=search_backend_command_env(config=config),
-            cwd=CONSTANTS.DATA_DIR,
-            timeout=limit,
-            stop_event=stop_event,
-        )
+        command_env = search_backend_command_env(config=config)
+        # A provider can stream its own results in the web worker. The caller
+        # still applies the live collection scope before exposing a match.
+        app = get_plugin_app(backend.name) if stop_event is not None else None
+        native = getattr(app, "search_content_ids", None)
+        if native is not None:
+            ids = native(query, environ=command_env, timeout=limit, stop_event=stop_event)
+        elif (pages := getattr(app, "search_word_pages", None)) and len(query.split()) == 1:
+            # Sonic can answer a single word directly. Avoid starting a Python
+            # process before the first hit and stop fetching pages on disconnect.
+            def word_ids():
+                deadline = time.monotonic() + limit
+                first_trace = progress.first_result_trace if progress else None
+                options = {"environ": command_env, "timeout": limit}
+                native_pages = pages
+                if first_trace is not None and (observed := getattr(app, "search_word_pages_with_availability", None)):
+                    native_pages = observed
+                    options["observe"] = lambda connected: progress.mark_first_result(
+                        "native_handshake" if connected else "native_unavailable",
+                    )
+                with closing(native_pages(query, **options)) as results:
+                    while not stop_event.is_set():
+                        if time.monotonic() >= deadline:
+                            raise TimeoutError(f"{backend.name} search exceeded {limit}s")
+                        if first_trace is None:
+                            page = next(results, None)
+                        else:
+                            progress.mark_first_result("native_page_started")
+                            cpu_started = time.thread_time_ns()
+                            try:
+                                page = next(results, None)
+                            finally:
+                                first_trace["native_page_cpu_ns"] = time.thread_time_ns() - cpu_started
+                                progress.mark_first_result("native_page_returned")
+                            first_trace = None
+                        if page is None:
+                            return
+                        yield from page
+
+            ids = word_ids()
+        else:
+            ids = iter_plugin_command(
+                command,
+                arguments={"query": query, "search_mode": "contents"},
+                env=command_env,
+                cwd=CONSTANTS.DATA_DIR,
+                timeout=limit,
+                stop_event=stop_event,
+            )
         if progress:
             ids = progress.reading(ids, "provider", backend.name, timeout=limit)
         seen = set()

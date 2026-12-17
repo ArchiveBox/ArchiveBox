@@ -409,29 +409,49 @@ def test_progress_stays_visible_until_late_file_hit(archivebox_daemon_server, br
         page = browser.new_page()
         if view == "public":
             page.goto(f"http://web.archivebox.localhost:{port}/public/")
-            rows = page.locator("#table-bookmarks tbody tr[data-snapshot-id]")
+            row_selector = "#table-bookmarks tbody tr[data-snapshot-id]"
         else:
             origin = f"http://admin.archivebox.localhost:{port}"
-            page.goto(f"{origin}/admin/login/")
+            path = "/admin/core/snapshot/grid/" if view == "grid" else "/admin/core/snapshot/"
+            page.goto(f"{origin}/admin/login/?next={path}")
             page.locator("#id_username").fill(owner.username)
             page.locator("#id_password").fill("testpassword")
             page.get_by_role("button", name="Log in", exact=True).click()
-            path = "/admin/core/snapshot/grid/" if view == "grid" else "/admin/core/snapshot/"
-            page.goto(origin + path)
-            rows = page.locator(".cards > .card" if view == "grid" else "#result_list tbody tr[data-snapshot-id]")
+            page.wait_for_url(origin + path)
+            row_selector = ".cards > .card" if view == "grid" else "#result_list tbody tr[data-snapshot-id]"
+        rows = page.locator(row_selector)
         editor = page.locator("#changelist-search [role=combobox]")
         original_editor = editor.element_handle()
         editor.fill('title:Early OR "sunrise"')
         editor.press("Escape")
         # Capture the state in the submit event itself, before a fast response
         # can replace stale collection totals and mask this regression.
-        page.evaluate("""document.addEventListener('submit', () => {
-            window.pendingSearchFooter = [...document.querySelectorAll(
-                '.public-pagination, #changelist .paginator, #changelist .action-total-count'
-            )].map(node => node.textContent.trim()).join('');
-        }, {once: true})""")
+        page.evaluate(
+            """rowSelector => {
+                document.addEventListener('submit', () => {
+                    window.pendingSearchFooter = [...document.querySelectorAll(
+                        '.public-pagination, #changelist .paginator, #changelist .action-total-count'
+                    )].map(node => node.textContent.trim()).join('');
+                }, {once: true});
+                // Read the counter and label in the same browser turn. The
+                // final fragment can replace this state between Playwright calls.
+                const observer = new MutationObserver(() => {
+                    const earlyRows = document.querySelectorAll(rowSelector);
+                    if (earlyRows.length !== 1 || !earlyRows[0].textContent.includes('Early metadata')) return;
+                    const bar = document.querySelector('progress[aria-label="Snapshots checked"]');
+                    const status = bar?.closest('.archivebox-search-stream-status');
+                    if (!status || bar.max !== 14 || bar.value !== 13) return;
+                    if (!bar.checkVisibility({visibilityProperty: true}) || !bar.offsetWidth || !bar.offsetHeight) return;
+                    window.lateFileProgress = status.textContent;
+                    observer.disconnect();
+                });
+                observer.observe(document.body, {subtree: true, childList: true, characterData: true});
+            }""",
+            row_selector,
+        )
         with page.expect_response(lambda response: "/search-stream/" in response.url) as stream:
             editor.press("Enter")
+        assert stream.value.ok, f"Search stream returned HTTP {stream.value.status}"
         assert page.evaluate("window.pendingSearchFooter") == ""
         expect(rows).to_have_count(1)
         first = rows.filter(has_text="Early metadata")
@@ -460,13 +480,9 @@ def test_progress_stays_visible_until_late_file_hit(archivebox_daemon_server, br
         target = preview.get_attribute("src")
         repeat_requests = []
         page.on("request", lambda request: repeat_requests.append(request.url) if request.url.endswith(target) else None)
-        bar = page.get_by_role("progressbar", name="Snapshots checked")
-        expect(bar).to_be_visible()
-        expect(bar).to_have_attribute("max", "14")
-        expect(bar).to_have_attribute("value", "13")
-        status = page.locator(".archivebox-search-stream-status:visible")
-        expect(status).to_contain_text("SQLite · 13/14 checked")
-        expect(status).to_contain_text(re.compile(r"\d+s · idle \d+/30s"))
+        progress_text = page.wait_for_function("window.lateFileProgress", timeout=5000).json_value()
+        assert "SQLite · 13/14 checked" in progress_text
+        assert re.search(r"\d+s · idle \d+/30s", progress_text)
         expect(rows.filter(has_text="Late content")).to_be_visible(timeout=30000)
         expect(page.locator(".archivebox-search-stream-status:visible")).to_have_count(0)
         expect(rows).to_have_count(2)

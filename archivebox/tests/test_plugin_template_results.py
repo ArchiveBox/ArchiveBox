@@ -14,6 +14,20 @@ from archivebox.core.models import ArchiveResult
 pytestmark = pytest.mark.django_db
 
 
+def test_manifest_sources_preserves_escaped_paths_and_capture_order(snapshot):
+    paths = ["all/a'b</script>.png", "all/雪.png"]
+    result = ArchiveResult.objects.create(
+        snapshot=snapshot,
+        plugin="responses",
+        output_files={path: {"mimetype": "image/png", "root_relative": True, "size": 123} for path in paths},
+    )
+    other = ArchiveResult.objects.create(snapshot=snapshot, plugin="git", output_files={"skip": {}})
+    context = Context({"captures": [result, other]})
+    sources = Template("{% load core_tags %}{% manifest_sources captures 'responses,wget' %}").render(context)
+    assert sources == "".join(f"{{path:'{escapejs(path)}',plugin:'responses',root:true,mime:'image/png',size:123}}," for path in paths)
+    assert "</script>" not in sources
+
+
 @pytest.mark.parametrize("plugin", ["dom", "wget", "singlefile", "readability", "defuddle"])
 @pytest.mark.parametrize("static", [False, True])
 def test_only_scriptless_live_cards_select_passive_thumbnail(snapshot, plugin, static):
@@ -111,6 +125,22 @@ def test_plugin_cards_query_only_their_source_manifests(snapshot, plugin):
     assert '"output_str"' not in columns
     assert escapejs("archivewebpage/asset-") not in rendered
     assert escapejs("wget/asset-127.html") in rendered
+
+
+def test_plugin_card_reuses_compilation_but_renders_live_values(snapshot):
+    from archivebox.core.templatetags.core_tags import _compiled_plugin_template, render_plugin_card_document
+
+    first = ArchiveResult.objects.create(snapshot=snapshot, plugin="screenshot", status="succeeded", output_str="first.png")
+    before = render_plugin_card_document(Context({}), first)
+    first.output_str = "second.png"
+    first.save(update_fields=["output_str"])
+    second = ArchiveResult.objects.get(pk=first.pk)
+
+    hits = _compiled_plugin_template.cache_info().hits
+    after = render_plugin_card_document(Context({}), second)
+    assert "first.png" in before and "first.png" not in after
+    assert "second.png" in after and "second.png" not in before
+    assert _compiled_plugin_template.cache_info().hits > hits
 
 
 def test_full_repository_preview_normalizes_manifest_once_per_render(snapshot, client):

@@ -51,6 +51,47 @@ def test_replay_opens_legacy_output_without_existence_preflights(snapshot, hyphe
     assert preflights == []
 
 
+@pytest.mark.django_db
+@pytest.mark.parametrize("folder", ["wget/github.githubassets.com/assets", "responses/all"])
+def test_missing_replay_asset_stays_in_its_capture_directory(snapshot, folder):
+    import sys
+    from urllib.parse import urlsplit
+
+    from django.test import Client
+
+    from archivebox.core.routes_util import build_snapshot_url
+    from archivebox.misc.serve_static import _open_archive_path
+
+    snapshot.fs_version = "0.9.0"
+    snapshot.permissions = "public"
+    snapshot.save(update_fields=["fs_version", "permissions"])
+    root = snapshot.storage_path_candidates()[0]
+    directory = root / folder
+    directory.mkdir(parents=True, exist_ok=True)
+    asset = directory / "chunk.js"
+    url = urlsplit(build_snapshot_url(str(snapshot.id), f"{folder}/chunk.js"))
+    attempts = []
+
+    def observe(frame, event, arg):
+        if event == "call" and frame.f_code is _open_archive_path.__wrapped__.__code__:
+            attempts.append(Path(frame.f_locals["document_root"]) / frame.f_locals["rel_path"])
+
+    client = Client()
+    previous = sys.getprofile()
+    sys.setprofile(observe)
+    try:
+        assert client.get(url.path, HTTP_HOST=url.netloc).status_code == 404
+    finally:
+        sys.setprofile(previous)
+    assert attempts == [asset]
+    # Captures can still be in progress. The next request must see new files.
+    asset.write_bytes(b"window.loaded = true;")
+    response = client.get(url.path + "?raw=1", HTTP_HOST=url.netloc, HTTP_RANGE="bytes=0-5")
+    assert response.status_code == 206
+    assert b"".join(response.streaming_content) == b"window"
+    response.close()
+
+
 @pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize("fs_version", ["0.7.0", "0.8.0", "0.8.5"])
 def test_replay_searches_the_same_timestamp_directory_only_once(snapshot, fs_version):
@@ -370,10 +411,44 @@ def test_directory_index_omits_escaping_and_broken_symlinks(tmp_path):
     (root / "loop").symlink_to("loop")
     response = serve_static_with_byterange_support(RequestFactory().get("/?files=1"), "", document_root=root, show_indexes=True)
     assert response.status_code == 200
-    assert b'href="note.txt"' in response.content
-    assert b'href="alias.txt"' in response.content
+    assert b'href="note.txt?preview=1&amp;raw=1"' in response.content
+    assert b'href="alias.txt?preview=1&amp;raw=1"' in response.content
     for name in (b"outside", b"broken", b"loop"):
         assert b'href="' + name not in response.content
+
+
+def test_directory_index_resolves_shared_output_with_request_owned_open(tmp_path, monkeypatch):
+    import os
+
+    from archivebox.core.replay_timing import REPLAY_PREHEADER_CANCELLED, REPLAY_PREHEADER_OPERATION
+    from archivebox.misc import serve_static
+    from archivebox.misc.replay_open import REPLAY_OPEN_FILES
+
+    if not hasattr(os, "O_PATH"):
+        pytest.skip("Linux FUSE lookup requires O_PATH")
+    root = tmp_path.resolve()
+    (root / "note.txt").write_text("shared captured output")
+    alias = root / "alias.txt"
+    alias.symlink_to("note.txt")
+    observed = []
+    request = RequestFactory().get("/?files=1")
+    request.archivebox_replay_preheader_deadline = True
+
+    def open_file(path, flags, operation):
+        observed.append((path, operation.phase))
+        return os.open(path, flags)
+
+    request.scope = {
+        REPLAY_OPEN_FILES: open_file,
+        REPLAY_PREHEADER_CANCELLED: lambda: False,
+        REPLAY_PREHEADER_OPERATION: [None],
+    }
+    monkeypatch.setattr(serve_static, "is_fuse_path", lambda path: path == alias)
+    response = serve_static._render_directory_index(request, "", root, root)
+
+    assert response.status_code == 200
+    assert b"alias.txt" in response.content
+    assert observed == [(alias, "directory_scan")]
 
 
 @pytest.mark.parametrize("byte_range", [None, "bytes=2-5"])
@@ -692,7 +767,7 @@ def test_path_routed_directory_index_keeps_file_browsing_context(tmp_path: Path)
     nested_html = nested_response.content.decode()
     assert 'href="../?files=1"' in nested_html
     assert 'href="/snapshot/snapshot-id/"' in nested_html
-    assert 'href="archivewebpage.wacz"' in nested_html
+    assert 'href="archivewebpage.wacz?preview=1&amp;raw=1"' in nested_html
 
 
 def test_directory_preview_requests_content_fit_without_changing_saved_html(tmp_path: Path):
@@ -751,8 +826,32 @@ def test_raw_html_preview_shows_escaped_source_in_text_viewer(tmp_path: Path):
 
     inventory = ScriptInventory()
     inventory.feed(response.content.decode())
-    assert inventory.scripts == [{"id": "archivebox-preview-height"}]
+    assert inventory.scripts == [{"id": "archivebox-preview-mode"}, {"id": "archivebox-highlight"}, {"id": "archivebox-preview-height"}]
     assert html.escape(source.read_text()) in response.content.decode()
+
+
+def test_preview_of_oversize_html_source_never_executes_the_file(tmp_path):
+    source = tmp_path / "page.html"
+    with source.open("wb") as saved:
+        saved.write(b"<script>document.title='saved page'</script>")
+        saved.truncate(10 * 1024 * 1024 + 1)
+    request = RequestFactory().get("/page.html?preview=1&raw=1")
+    response = serve_static_with_byterange_support(request, source.name, document_root=tmp_path)
+    assert b"too large to preview" in response.content
+    assert b"document.title=" not in response.content
+
+
+def test_extensionless_file_preview_and_range_use_the_same_saved_bytes(tmp_path):
+    source = tmp_path / "LICENSE"
+    original = "Copyright © 2026".encode("utf-16")
+    source.write_bytes(original)
+    request = RequestFactory().get("/LICENSE?preview=1")
+    response = serve_static_with_byterange_support(request, source.name, document_root=tmp_path)
+    assert "Copyright © 2026" in response.content.decode()
+    request = RequestFactory().get("/LICENSE?preview=1&raw=1", HTTP_RANGE="bytes=0-5")
+    response = serve_static_with_byterange_support(request, source.name, document_root=tmp_path)
+    assert response.status_code == 206
+    assert b"".join(response.streaming_content) == original[:6]
 
 
 @pytest.mark.parametrize("byte_range", [None, "bytes=2-25"])
@@ -1066,7 +1165,7 @@ def test_directory_index_reads_each_entry_metadata_once(tmp_path, relative):
     import sys
     from collections import Counter
 
-    from archivebox.misc.serve_static import _render_directory_index
+    from archivebox.misc.replay_open import scan_directory_entries
 
     root = tmp_path.resolve()
     listing = root / relative
@@ -1084,7 +1183,7 @@ def test_directory_index_reads_each_entry_metadata_once(tmp_path, relative):
     native_resolution = hasattr(os, "O_PATH") and fd_directory.is_dir()
 
     def observe_stat(code, offset, callee, arg0):
-        if code is _render_directory_index.__code__ and callee is os.scandir:
+        if code is scan_directory_entries.__code__ and callee is os.scandir:
             scan_path = Path(arg0)
             via_fd = scan_path.parent == fd_directory
             scans.append((Path(os.readlink(scan_path)) if via_fd else scan_path, via_fd))
@@ -1092,7 +1191,7 @@ def test_directory_index_reads_each_entry_metadata_once(tmp_path, relative):
             opened_paths.append(arg0)
         if callee in (os.stat, os.lstat):
             path = Path(arg0) if isinstance(arg0, (str, bytes, os.PathLike)) else None
-        elif code is _render_directory_index.__code__ and callee is os.DirEntry.stat:
+        elif code is scan_directory_entries.__code__ and callee is os.DirEntry.stat:
             path = listing / arg0.name
         else:
             return
@@ -1117,7 +1216,7 @@ def test_directory_index_reads_each_entry_metadata_once(tmp_path, relative):
         sys.monitoring.free_tool_id(tool_id)
     assert response.status_code == 200
     for path in paths:
-        target = f"{path.name}/?files=1" if path == folder else path.name
+        target = f"{path.name}/?files=1" if path == folder else f"{path.name}?preview=1&amp;raw=1"
         assert f'href="{target}"'.encode() in response.content
     assert scans == [(listing, native_resolution)], scans
     assert opened_paths == ([listing] if native_resolution else []), opened_paths
@@ -1159,7 +1258,7 @@ def test_directory_index_resolves_document_root_once(tmp_path, linked_root):
         sys.monitoring.register_callback(tool_id, sys.monitoring.events.CALL, None)
         sys.monitoring.free_tool_id(tool_id)
     assert response.status_code == 200
-    assert b'href="note.txt"' in response.content
+    assert b'href="note.txt?preview=1&amp;raw=1"' in response.content
     native_resolution = hasattr(os, "O_PATH") and Path("/proc/self/fd").is_dir()
     assert len(root_lookups) == (0 if native_resolution else 1), root_lookups
 
@@ -1287,3 +1386,37 @@ def test_directory_zip_head_keeps_headers_without_generating_zip(tmp_path, use_a
     with zipfile.ZipFile(io.BytesIO(collect(get))) as archive:
         assert archive.namelist() == ["download/capture.txt"]
         assert archive.read("download/capture.txt") == payload
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize(
+    "mode",
+    ["auto", "safe-subdomains-fullreplay", "safe-onedomain-nojsreplay", "unsafe-onedomain-noadmin", "danger-onedomain-fullreplay"],
+)
+def test_document_mode_keeps_replay_policy(snapshot, client, mode):
+    from urllib.parse import urlsplit
+    from archivebox.core.routes_util import build_snapshot_url
+    from archivebox.machine.models import Machine
+
+    machine = Machine.current()
+    machine.config = {**machine.config, "BASE_URL": "http://archivebox.localhost:5797", "SERVER_SECURITY_MODE": mode}
+    machine.save(update_fields=["config"])
+    snapshot.permissions = "public"
+    snapshot.save(update_fields=["permissions"])
+    folder = snapshot.output_dir / "staticfile"
+    folder.mkdir(parents=True)
+    for filename in ("content.html", "content.md"):
+        original = (Path(__file__).parent / "fixtures/consolelog_preview.html").read_bytes()
+        (folder / filename).write_bytes(original)
+        url = urlsplit(build_snapshot_url(str(snapshot.id), f"staticfile/{filename}"))
+        for view in ("source", "preview"):
+            response = client.get(f"{url.path}?preview=1&raw=1&view={view}", HTTP_HOST=url.netloc)
+            assert response.status_code == 200
+            assert b"archivebox-preview-mode" in response.content
+            assert b"<script>\n        console.log" not in response.content
+            if mode == "safe-onedomain-nojsreplay":
+                assert "script-src 'none'" in response["Content-Security-Policy"]
+                if view == "preview":
+                    assert b'class="document-preview" sandbox=""' in response.content
+        raw = client.get(f"{url.path}?raw=1", HTTP_HOST=url.netloc)
+        assert b"".join(raw.streaming_content) == original

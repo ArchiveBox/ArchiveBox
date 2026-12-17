@@ -33,10 +33,13 @@
               </span>
             {% elif value == 'merge_tags' %}
               <span class="tag-merge-action" data-tag-merge-max="{{ cl.merge_max_tags }}">
-                <button type="button" class="button" data-tag-merge-open disabled>Merge Tags</button>
+                <button type="button" class="button" data-tag-merge-open aria-label="Merge Tags" disabled>{% include "admin/action_icon.html" with action=value %}Merge Tags</button>
                 <span data-tag-merge-editor hidden>{% tag_merge_input "bulk_tag_merge" "Final tag name…" %}</span>
               </span>
             {% elif value and value != 'add_tags' and value != 'remove_tags' %}
-              <button type="button" name="{{ value }}" class="button" aria-label="{{ label }}" title="{{ label }}" data-admin-action="{{ value }}">{% if value == 'delete_selected' or value == 'delete_tagged_snapshots' %}{% include "admin/action_icon.html" with action="delete_selected" %}{% if tagged_list %}{{ label }}{% else %}Delete{% endif %}{% else %}{% include "admin/action_icon.html" with action=value %}{{ label }}{% endif %}</button>
+              <button type="button" name="{{ value }}" class="button" aria-label="{{ label }}" title="{{ label }}" data-admin-action="{{ value }}">
+                {% if tagged_list and value == 'delete_selected' %}{% include "admin/action_icon.html" with action="delete_tag" %}{% else %}{% include "admin/action_icon.html" with action=value %}{% endif %}
+                {% if value == 'delete_selected' and not tagged_list %}Delete{% else %}{{ label }}{% endif %}
+              </button>
             {% endif %}
           {% endfor %}

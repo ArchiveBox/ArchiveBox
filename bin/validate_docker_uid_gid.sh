@@ -585,6 +585,44 @@ run_compose_fresh_up_case() {
     fi
 }
 
+run_sqlite_wal_uid_remap_case() (
+    local volume="archivebox-uid-gid-wal-$RUN_ID"
+    "$DOCKER_BINARY" volume create "$volume" >/dev/null || exit
+    trap '"$DOCKER_BINARY" volume rm "$volume" >/dev/null' EXIT
+
+    # Keep a committed row only in the WAL of a real Docker volume. A host
+    # bind mount can synthesize write access regardless of the displayed UID.
+    "${docker_base[@]}" -v "$volume:/data" --entrypoint /bin/bash "$IMAGE" -ec '
+        setpriv --reuid=911 --regid=911 --clear-groups /venv/bin/python -c "
+import os
+import sqlite3
+
+db = sqlite3.connect(\"/data/index.sqlite3\")
+assert db.execute(\"PRAGMA journal_mode=WAL\").fetchone() == (\"wal\",)
+db.execute(\"PRAGMA wal_autocheckpoint=0\")
+db.execute(\"CREATE TABLE wal_remap(value TEXT)\")
+db.execute(\"INSERT INTO wal_remap VALUES (?)\", (\"before remap\",))
+db.commit()
+os._exit(0)
+"
+        test -s /data/index.sqlite3-wal
+        test -s /data/index.sqlite3-shm
+    ' || exit
+
+    "${docker_base[@]}" -v "$volume:/data" -v "$ENTRYPOINT_PATH:/app/bin/docker_entrypoint.sh:ro" \
+        -e PUID=1101 -e PGID=1102 "$IMAGE" /venv/bin/python -c '
+import os
+import sqlite3
+
+assert (os.geteuid(), os.getegid()) == (1101, 1102)
+db = sqlite3.connect("/data/index.sqlite3")
+assert db.execute("SELECT value FROM wal_remap").fetchall() == [("before remap",)]
+db.execute("INSERT INTO wal_remap VALUES (?)", ("after remap",))
+db.commit()
+assert db.execute("SELECT value FROM wal_remap ORDER BY rowid").fetchall() == [("before remap",), ("after remap",)]
+'
+)
+
 log "Running UID/GID validation on ${HOSTNAME:-unknown-host} using image=$IMAGE entrypoint=$ENTRYPOINT_PATH root=$VALIDATION_ROOT platform=${DOCKER_PLATFORM:-native}"
 
 run_case "root-owned empty data auto-detect default" \
@@ -594,6 +632,17 @@ run_case "root-owned empty data auto-detect default" \
 run_case "501-owned data auto-detected" \
     "chown 501:20 /case/data && chmod 755 /case/data" \
     "-" "-" pass 501 20
+
+total=$((total + 1))
+wal_log="$VALIDATION_ROOT/sqlite-wal-uid-remap.log"
+if run_sqlite_wal_uid_remap_case >"$wal_log" 2>&1; then
+    passed=$((passed + 1))
+    log "PASS UID remap preserves uncheckpointed SQLite writes"
+else
+    failed=$((failed + 1))
+    log "FAIL UID remap preserves uncheckpointed SQLite writes (log=$wal_log)"
+    sed -n '1,160p' "$wal_log"
+fi
 
 run_case "non-root data with root-owned config files repaired" \
     "chown 501:20 /case/data && chmod 755 /case/data && touch /case/data/index.sqlite3 /case/data/ArchiveBox.conf && mkdir -p /case/data/archive/users && chown 0:0 /case/data/index.sqlite3 /case/data/ArchiveBox.conf /case/data/archive/users" \

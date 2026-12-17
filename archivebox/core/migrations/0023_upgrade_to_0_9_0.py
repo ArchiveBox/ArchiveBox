@@ -7,6 +7,7 @@ import django.utils.timezone
 from uuid import UUID
 from datetime import datetime
 import json
+from archivebox.misc.progress import current_progress, migration_rows
 
 
 PROGRESS_EVERY = 10000
@@ -152,7 +153,7 @@ def upgrade_core_tables(apps, schema_editor):
                 select_cols.append("notes")
             source_cursor = connection.cursor()
             source_cursor.execute(f"SELECT {', '.join(select_cols)} FROM core_archiveresult")
-            for i, record in enumerate(source_cursor, start=1):
+            for i, record in enumerate(migration_rows(source_cursor, row_count, "ArchiveResults"), start=1):
                 values = dict(zip(select_cols, record))
                 try:
                     new_uuid = UUID(str(values["uuid"])).hex
@@ -185,14 +186,14 @@ def upgrade_core_tables(apps, schema_editor):
                         values.get("notes") or "",
                     ),
                 )
-                if i % PROGRESS_EVERY == 0:
+                if i % PROGRESS_EVERY == 0 and not current_progress.get():
                     print(f"        copied {i}/{row_count} ArchiveResults...")
         elif has_abid and not has_uuid:
             # Migrating from v0.8.6rc0 (has abid instead of uuid)
             print(f"      copying {row_count} ArchiveResults...")
             source_cursor = connection.cursor()
             source_cursor.execute(f"SELECT {', '.join(archiveresult_select_cols)} FROM core_archiveresult")
-            for i, record in enumerate(source_cursor, start=1):
+            for i, record in enumerate(migration_rows(source_cursor, row_count, "ArchiveResults"), start=1):
                 values = dict(zip(archiveresult_select_cols, record))
                 try:
                     new_uuid = UUID(str(values["id"])).hex
@@ -224,14 +225,14 @@ def upgrade_core_tables(apps, schema_editor):
                         values.get("notes") or "",
                     ),
                 )
-                if i % PROGRESS_EVERY == 0:
+                if i % PROGRESS_EVERY == 0 and not current_progress.get():
                     print(f"        copied {i}/{row_count} ArchiveResults...")
         else:
             # Migrating from v0.7.2 (no uuid or abid column - generate fresh UUIDs)
             print(f"      copying {row_count} ArchiveResults...")
             source_cursor = connection.cursor()
             source_cursor.execute(f"SELECT {', '.join(archiveresult_select_cols)} FROM core_archiveresult")
-            for i, record in enumerate(source_cursor, start=1):
+            for i, record in enumerate(migration_rows(source_cursor, row_count, "ArchiveResults"), start=1):
                 values = dict(zip(archiveresult_select_cols, record))
                 new_uuid = uuid7().hex
                 start_ts = values["start_ts"] or datetime.now().isoformat()
@@ -261,7 +262,7 @@ def upgrade_core_tables(apps, schema_editor):
                         values.get("notes") or "",
                     ),
                 )
-                if i % PROGRESS_EVERY == 0:
+                if i % PROGRESS_EVERY == 0 and not current_progress.get():
                     print(f"        copied {i}/{row_count} ArchiveResults...")
         source_cursor.close()
         print(f"      copied {row_count} ArchiveResults")
@@ -491,7 +492,7 @@ def upgrade_core_tables(apps, schema_editor):
 
                 # Create mapping from old UUID to new INTEGER ID
                 uuid_to_int_map = {}
-                for i, tag in enumerate(tags, start=1):
+                for i, tag in enumerate(migration_rows(tags, len(tags), "Tags"), start=1):
                     values = dict(zip(tag_select_cols, tag))
                     old_id = values.pop("id")
                     uuid_to_int_map[old_id] = i
@@ -501,7 +502,7 @@ def upgrade_core_tables(apps, schema_editor):
                         f"INSERT INTO core_tag_new ({', '.join(insert_values)}) VALUES ({', '.join('%s' for _ in insert_values)})",
                         tuple(insert_values.values()),
                     )
-                    if i % PROGRESS_EVERY == 0:
+                    if i % PROGRESS_EVERY == 0 and not current_progress.get():
                         print(f"        copied {i}/{len(tags)} Tags...")
 
                 # Update snapshot_tags to use new INTEGER IDs
@@ -514,7 +515,10 @@ def upgrade_core_tables(apps, schema_editor):
                     cursor.execute("DELETE FROM core_snapshot_tags")
 
                     # Re-insert with new integer tag IDs
-                    for i, (st_id, snapshot_id, old_tag_id) in enumerate(snapshot_tags, start=1):
+                    for i, (st_id, snapshot_id, old_tag_id) in enumerate(
+                        migration_rows(snapshot_tags, len(snapshot_tags), "SnapshotTag rows"),
+                        start=1,
+                    ):
                         new_tag_id = uuid_to_int_map.get(old_tag_id)
                         if new_tag_id:
                             cursor.execute(
@@ -524,7 +528,7 @@ def upgrade_core_tables(apps, schema_editor):
                             """,
                                 (st_id, snapshot_id, new_tag_id),
                             )
-                        if i % PROGRESS_EVERY == 0:
+                        if i % PROGRESS_EVERY == 0 and not current_progress.get():
                             print(f"        copied {i}/{len(snapshot_tags)} SnapshotTag rows...")
                     cursor.execute("SELECT COUNT(*) FROM core_snapshot_tags")
                     copied_snapshot_tags = cursor.fetchone()[0]

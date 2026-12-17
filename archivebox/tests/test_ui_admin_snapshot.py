@@ -8,8 +8,8 @@ import shutil
 import warnings
 import zipfile
 from pathlib import Path
-from threading import Thread
-from urllib.parse import urlsplit
+from threading import Event, Thread
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from django.contrib.auth.models import AnonymousUser
@@ -247,11 +247,13 @@ def real_parse_projection(snapshot, cached_abxpkg_lib_dir):
 
 
 @pytest.fixture
-def running_wget_projection(snapshot, blocking_http_server):
+def running_wget_projection(snapshot, blocking_http_server, monkeypatch):
+    from django.db import transaction
     from django.utils import timezone
 
     from archivebox.core.models import ArchiveResult, Snapshot
     from archivebox.crawls.models import Crawl
+    from archivebox.services import archive_result_service
     from archivebox.workers.runner import run_due_snapshot
 
     now = timezone.now()
@@ -265,6 +267,15 @@ def running_wget_projection(snapshot, blocking_http_server):
     )
     snapshot.refresh_from_db()
     errors = []
+    result_started = Event()
+    save_result = archive_result_service.mark_archiveresult_started
+
+    def observe_result(event, *, snapshot_id, process_id):
+        save_result(event, snapshot_id=snapshot_id, process_id=process_id)
+        if str(snapshot_id) == str(snapshot.pk) and event.plugin_name == "wget":
+            transaction.on_commit(result_started.set)
+
+    monkeypatch.setattr(archive_result_service, "mark_archiveresult_started", observe_result)
 
     def run_snapshot():
         try:
@@ -276,14 +287,20 @@ def running_wget_projection(snapshot, blocking_http_server):
 
     runner = Thread(target=run_snapshot, name="archivebox-test-admin-wget-runner")
     runner.start()
-    blocking_http_server.request_started.wait()
-    assert errors == []
-    result = ArchiveResult.objects.get(snapshot=snapshot, plugin="wget")
-    assert result.status == ArchiveResult.StatusChoices.STARTED
-    yield result
-    blocking_http_server.release_response.set()
-    runner.join()
-    assert errors == []
+    try:
+        assert blocking_http_server.request_started.wait(timeout=20), "wget did not reach the local origin"
+        assert errors == []
+        # The child can reach HTTP before the asynchronous ProcessStarted
+        # handler commits the running ArchiveResult.
+        assert result_started.wait(timeout=10), "running wget result was not committed"
+        result = ArchiveResult.objects.get(snapshot=snapshot, plugin="wget")
+        assert result.status == ArchiveResult.StatusChoices.STARTED
+        yield result
+    finally:
+        blocking_http_server.release_response.set()
+        runner.join(timeout=30)
+        assert not runner.is_alive(), "wget runner did not exit after releasing the origin"
+        assert errors == []
 
 
 @pytest.fixture
@@ -736,16 +753,29 @@ class TestSnapshotProgressStats:
         assert stats["is_sealed"] is True
 
     @pytest.mark.parametrize(
-        "result_status,output_size,background",
+        "result_status,downloaded,output_size,background,label",
         [
-            (None, 0, "#f3f4f6"),
-            ("noresults", 0, "#f3f4f6"),
-            ("failed", 0, "#fee2e2"),
-            ("succeeded", 42, "#d1fae5"),
-            (None, 42, "#d1fae5"),
+            (None, False, 0, "#f3f4f6", "No capture"),
+            (None, True, 0, "#f3f4f6", "No outputs"),
+            ("noresults", True, 0, "#f3f4f6", "No outputs"),
+            ("noresults", False, 0, "#f3f4f6", "No outputs"),
+            ("failed", True, 0, "#fee2e2", "1 failed"),
+            ("succeeded", False, 42, "#d1fae5", "SEALED"),
+            (None, False, 42, "#d1fae5", "SEALED"),
         ],
     )
-    def test_sealed_status_does_not_imply_saved_outputs(self, snapshot, django_assert_num_queries, result_status, output_size, background):
+    def test_sealed_status_does_not_imply_saved_outputs(
+        self,
+        snapshot,
+        django_assert_num_queries,
+        result_status,
+        downloaded,
+        output_size,
+        background,
+        label,
+    ):
+        from django.utils import timezone
+
         from archivebox.core.admin_site import archivebox_admin
         from archivebox.core.admin_snapshots import SnapshotAdmin
         from archivebox.core.list_results_util import ListResult
@@ -754,6 +784,7 @@ class TestSnapshotProgressStats:
 
         snapshot.status = Snapshot.StatusChoices.SEALED
         snapshot.output_size = output_size
+        snapshot.downloaded_at = timezone.now() if downloaded else None
         # The changelist already projects these facts in one query for the page.
         snapshot._admin_output_results = [ListResult("", str(snapshot.pk), "wget", result_status, output_size, "")] if result_status else []
         admin = SnapshotAdmin(Snapshot, archivebox_admin)
@@ -762,7 +793,8 @@ class TestSnapshotProgressStats:
         with django_assert_num_queries(0):
             rendered = str(admin.status_with_progress(snapshot))
         assert f"background: {background}" in rendered
-        assert ">SEALED</span>" in rendered
+        assert f">{label}</span>" in rendered
+        assert ("snapshot-status-no-outputs" in rendered) == (label != "SEALED")
 
     def test_archive_size_uses_materialized_output_size(self, snapshot, real_hash_projection):
         """archive_size should trust the materialized DB size without touching disk."""
@@ -1518,6 +1550,7 @@ class TestAdminSnapshotListView:
         rendered_snapshot = next(obj for obj in response.context["cl"].result_list if obj.pk == snapshot.pk)
         assert rendered_snapshot.__dict__["_admin_progress_stats"] == {
             "total": 4,
+            "observed_total": 4,
             "succeeded": 1,
             "failed": 1,
             "running": 1,
@@ -1652,16 +1685,40 @@ class TestAdminSnapshotListView:
         assert "research" in body
 
     def test_view_mode_switcher_present(self, client, admin_user):
-        """Test that view mode switcher is present."""
+        """The same native control works with or without installed list views."""
+        from lxml.html import fromstring
+
+        from archivebox.plugins.discovery import get_snapshot_list_views
+
         client.force_login(admin_user)
         url = reverse("admin:core_snapshot_changelist")
         response = client.get(url, HTTP_HOST=ADMIN_TEST_HOST)
 
         assert response.status_code == 200
-        # Check for visible snapshot actions-bar controls
-        assert b"snapshot-view-toggle" in response.content
-        assert b"Grid" in response.content
+        document = fromstring(response.content)
+        (switcher,) = document.xpath('//select[@id="snapshot-view-toggle"]')
+        assert switcher.value == "list"
+        views = get_snapshot_list_views()
+        assert switcher.xpath("option/@value") == list(views)
+        assert switcher.xpath("option/text()") == [view["title"] for view in views.values()]
         assert reverse("admin:grid").encode() in response.content
+
+        assert list(views)[:2] == ["list", "grid"]
+        for name, mode in views.items():
+            if not mode["plugin"]:
+                continue
+            title = mode["template"].with_name("title.txt")
+            if title.is_file():
+                assert switcher.xpath("option[@value=$name]/text()", name=name) == [title.read_text().strip()]
+            query = mode["query"]
+            assert switcher.xpath("option[@value=$name]/@data-query", name=name) == [query]
+            view = client.get(url, {"view": name}, HTTP_HOST=ADMIN_TEST_HOST)
+            if query:
+                assert view.status_code == 302
+                assert parse_qs(urlsplit(view.url).query) == {"view": [name], "q": [query]}
+                view = client.get(view.url, HTTP_HOST=ADMIN_TEST_HOST)
+            assert view.status_code == 200
+            assert fromstring(view.content).get_element_by_id("snapshot-view-toggle").value == name
 
     def test_change_view_renders_real_redo_failed_action(self, client, admin_user, snapshot):
         client.force_login(admin_user)
@@ -2068,11 +2125,14 @@ def configured_snapshot_admin(live_server):
     return live_server
 
 
-def test_snapshot_rows_on_mobile_tablet_and_desktop(configured_snapshot_admin, browser_runtime, admin_user, crawl):
+def test_snapshot_rows_on_mobile_tablet_and_desktop(configured_snapshot_admin, browser_runtime, admin_user, crawl, client):
     from datetime import timedelta
+    from django.core.files.uploadedfile import SimpleUploadedFile
     from django.utils import timezone
     from playwright.sync_api import expect, sync_playwright
+    from archivebox.api.auth import get_or_create_api_token
     from archivebox.core.models import Snapshot, Tag
+    from archivebox.tests.conftest import api_auth_headers
 
     today = Snapshot.objects.create(
         url="https://www.example.com/today",
@@ -2081,6 +2141,23 @@ def test_snapshot_rows_on_mobile_tablet_and_desktop(configured_snapshot_admin, b
         status="sealed",
         permissions="public",
     )
+    # Only a capture with recorded output can hide its sealed badge in compact mode.
+    payload = b"<!DOCTYPE html><title>Saved snapshot</title><p>Archived content</p>"
+    token = get_or_create_api_token(admin_user)
+    assert token is not None
+    uploaded = client.post(
+        "/api/v1/core/archiveresults",
+        {
+            "snapshot_id": str(today.pk),
+            "plugin": "chrome_extension_singlefile",
+            "files": SimpleUploadedFile("singlefile.html", payload, content_type="text/html"),
+        },
+        **api_auth_headers(token.token, django_client=True),
+    )
+    assert uploaded.status_code == 200, uploaded.content
+    today.refresh_from_db()
+    assert today.status == Snapshot.StatusChoices.SEALED and today.output_size == len(payload)
+    assert (today.output_dir / "chrome_extension_singlefile" / "singlefile.html").read_bytes() == payload
     today.tags.set(
         [
             Tag.objects.get_or_create(name=name)[0]
@@ -2101,6 +2178,15 @@ def test_snapshot_rows_on_mobile_tablet_and_desktop(configured_snapshot_admin, b
         permissions="private",
     )
     Snapshot.objects.filter(pk=older.pk).update(created_at=timezone.now() - timedelta(days=2))
+    untouched = Snapshot.objects.create(
+        url="https://example.com/never-captured",
+        title="Untouched snapshot",
+        crawl=crawl,
+        status=Snapshot.StatusChoices.SEALED,
+    )
+    assert untouched.downloaded_at is None and not untouched.archiveresult_set.exists()
+    Snapshot.objects.filter(pk=untouched.pk).update(created_at=timezone.now() - timedelta(days=3))
+    untouched.tags.add(Tag.objects.get_or_create(name="saved-for-later")[0])
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(executable_path=str(browser_runtime["chrome_binary"]), args=browser_runtime["chrome_args"])
         page = browser.new_page()
@@ -2264,9 +2350,8 @@ def test_snapshot_rows_on_mobile_tablet_and_desktop(configured_snapshot_admin, b
                 assert len(buttons) == 5
                 tops = [button.bounding_box()["y"] for button in buttons]
                 assert max(tops) - min(tops) < 1
-                control_height = page.locator(".snapshot-mobile-mode").bounding_box()["height"]
                 for button in page.locator(".actions-top .action-buttons .button").all():
-                    assert button.bounding_box()["height"] == pytest.approx(control_height, abs=1)
+                    assert button.bounding_box()["height"] == pytest.approx(44, abs=1)
                 tag_toggle.click()
                 assert page.locator(".actions-top .actions-tags-with-buttons").is_visible()
             else:
@@ -2284,9 +2369,9 @@ def test_snapshot_rows_on_mobile_tablet_and_desktop(configured_snapshot_admin, b
             page.set_viewport_size({"width": width, "height": height})
             rows = page.locator("#result_list tbody tr .action-select")
             for column, ascending in (
-                ("title_str", [str(older.pk), str(today.pk)]),
-                ("created_at_display", [str(older.pk), str(today.pk)]),
-                ("tags_inline", [str(older.pk), str(today.pk)]),
+                ("title_str", [str(older.pk), str(today.pk), str(untouched.pk)]),
+                ("created_at_display", [str(untouched.pk), str(older.pk), str(today.pk)]),
+                ("tags_inline", [str(older.pk), str(untouched.pk), str(today.pk)]),
             ):
                 page.goto(f"{configured_snapshot_admin.url}/admin/core/snapshot/")
                 header = page.locator(f"#result_list thead th.column-{column}")
@@ -2302,6 +2387,17 @@ def test_snapshot_rows_on_mobile_tablet_and_desktop(configured_snapshot_admin, b
                         ascending if direction == "ascending" else ascending[::-1]
                     )
                 assert directions == {"ascending", "descending"}
+
+        page.set_viewport_size({"width": 320, "height": 900})
+        page.goto(f"{configured_snapshot_admin.url}/admin/core/snapshot/")
+        untouched_badge = page.locator("#result_list tbody tr").filter(has_text="Untouched snapshot").locator(".snapshot-status-sealed")
+        expect(untouched_badge).to_be_visible()
+        expect(untouched_badge).to_have_text("No capture")
+        expect(untouched_badge).to_have_attribute("title", "SEALED: No capture was recorded for this snapshot.")
+        expect(
+            page.locator("#result_list tbody tr").filter(has_text="Pokémon Legends: Z-A").locator(".snapshot-status-sealed"),
+        ).to_be_hidden()
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
         browser.close()
 
 
@@ -2595,12 +2691,16 @@ def test_mobile_selection_menu_preserves_django_scope(configured_snapshot_admin,
         route = reverse("admin:grid") if grid else reverse("admin:core_snapshot_changelist")
         page.goto(f"{configured_snapshot_admin.url}{route}?q=title:Selection&o=-1")
         summary = page.locator(".action-summary")
-        # The first page has a 51-row lower bound; the existing background count
-        # can already have filled its cache by the time the grid loads. Verify
-        # either value against its provenance, not the rounded button text.
-        expect(summary).to_have_attribute("data-count-exact", "false")
-        display_count = summary.get_attribute("data-display-count")
-        assert display_count == ("53" if summary.get_attribute("data-count-cached") == "true" else "51")
+        # Selection scope does not depend on whether the first page can report
+        # an exact count or only the lookahead until the full count is available.
+        exact, cached, display_count = summary.evaluate(
+            "(summary) => [summary.dataset.countExact, summary.dataset.countCached, summary.dataset.displayCount]",
+        )
+        assert (exact, cached, display_count) in {
+            ("true", "false", "53"),
+            ("false", "true", "53"),
+            ("false", "false", "51"),
+        }
         count = page.locator(".snapshot-count-toggle")
         menu = page.locator("#snapshot-count-menu")
         boxes = page.locator("#changelist-form input.action-select")

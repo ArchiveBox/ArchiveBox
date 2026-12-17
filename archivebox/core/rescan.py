@@ -16,6 +16,7 @@ from archivebox.config.common import SENSITIVE_CONFIG_VALUE_REDACTED
 from archivebox.core.models import ArchiveResult, Snapshot
 from archivebox.crawls.models import Crawl
 from archivebox.misc.util import parse_date
+from archivebox.misc.progress import current_progress, track
 from archivebox.uuid_compat import compact_uuid
 
 
@@ -253,27 +254,51 @@ def _reconcile_directory(directory: Path, *, repair_unattributed_size: bool = Fa
 
 def reconcile_known_snapshots(snapshots, wait_for_turn=None, *, repair_unattributed_size=False):
     """Explicit metadata / asset repair; normal updates never call this scan."""
-    for snapshot in snapshots.filter(status="sealed").paged_iterator():
+    from contextlib import nullcontext
+
+    import click
+
+    from archivebox.crawls.locks import crawl_lifecycle_lock
+    from archivebox.misc.db import uses_crawl_claims
+
+    for snapshot in track(snapshots.filter(status="sealed").paged_iterator(), "Reconciling"):
         if wait_for_turn:
             wait_for_turn()
-        if snapshot.fs_migration_needed:
-            snapshot.migrate_filesystem_to_current_version()
-        directory = Path(snapshot.output_dir)
-        if not directory.is_dir():
-            # Canceling queued metadata can seal a row before the runner ever
-            # creates storage. There is nothing on disk to reconcile for it.
-            if snapshot.downloaded_at is None and not snapshot.archiveresult_set.exists():
-                continue
-            raise ValueError(f"Missing snapshot directory: {directory}")
-        _reconcile_directory(directory, repair_unattributed_size=repair_unattributed_size)
-        for result in snapshot.archiveresult_set.all():
-            result.update_output_metadata_from_filesystem(snapshot_dir=directory, full_scan=True)
+        # --index-only can run online. Reconciliation also writes files, and
+        # the prefetched owner can have changed since this page was loaded.
+        shared = uses_crawl_claims()
+        with crawl_lifecycle_lock(str(snapshot.crawl_id), blocking=False) if shared else nullcontext(True) as claimed:
+            if not claimed:
+                raise click.ClickException(f"Crawl {snapshot.crawl_id} is busy. Retry after its current operation finishes.")
+            if shared:
+                snapshot = (
+                    Snapshot.objects.select_related("crawl__created_by")
+                    .filter(pk=snapshot.pk, status="sealed", crawl_id=snapshot.crawl_id)
+                    .first()
+                )
+                if snapshot is None:
+                    continue
+            if snapshot.fs_migration_needed:
+                snapshot.migrate_filesystem_to_current_version()
+            directory = Path(snapshot.output_dir)
+            if not directory.is_dir():
+                # Canceling queued metadata can seal a row before the runner ever
+                # creates storage. There is nothing on disk to reconcile for it.
+                if snapshot.downloaded_at is None and not snapshot.archiveresult_set.exists():
+                    continue
+                raise ValueError(f"Missing snapshot directory: {directory}")
+            _reconcile_directory(directory, repair_unattributed_size=repair_unattributed_size)
+            for result in snapshot.archiveresult_set.all():
+                result.update_output_metadata_from_filesystem(snapshot_dir=directory, full_scan=True)
 
 
 def rescan_snapshots(wait_for_turn=None, reverse=False, scan_legacy=None):
     stats = dict.fromkeys(("Imported", "Repaired", "Unchanged", "Skipped", "Errors"), 0)
     print("[*] Rescanning snapshot directories (O(N), orphans first; completed records are reused)...")
-    known = {str(pk) for pk in Snapshot.objects.values_list("pk", flat=True)}
+    # The set already retains all IDs. Stream them without also filling the
+    # QuerySet result cache before displaying the first count.
+    ids = Snapshot.objects.values_list("pk", flat=True).iterator(chunk_size=2000)
+    known = {str(pk) for pk in track(ids, "Reading")}
     # Two streaming passes avoid enumerating the entire archive before the
     # first import. Rows imported before interruption move to the second pass
     # next time; only one day's directory names are held in memory at a time.
@@ -286,7 +311,9 @@ def rescan_snapshots(wait_for_turn=None, reverse=False, scan_legacy=None):
             except (OSError, ValueError, KeyError, TypeError, ValidationError, IntegrityError) as err:
                 stats["Errors"] += 1
                 print(f"[yellow]    Unresolved legacy snapshot: {err}[/yellow]")
-        for directory in _snapshot_directories(reverse=reverse):
+        # Count directories as they stream past, without walking storage again.
+        label = "Checking" if existing else "Finding orphans in"
+        for directory in track(_snapshot_directories(reverse=reverse), label, unit="folders"):
             if (directory.name.replace("-", "") in known) != existing:
                 continue
             if wait_for_turn:
@@ -297,12 +324,12 @@ def rescan_snapshots(wait_for_turn=None, reverse=False, scan_legacy=None):
                     for result in ArchiveResult.objects.filter(snapshot_id=uuid.UUID(directory.name)):
                         result.update_output_metadata_from_filesystem(snapshot_dir=directory, full_scan=True)
                 stats[outcome] += 1
-                if outcome not in {"Unchanged", "Skipped"}:
+                if outcome not in {"Unchanged", "Skipped"} and not current_progress.get():
                     print(f"    {outcome}: {directory}")
             except (OSError, ValueError, KeyError, TypeError, ValidationError, IntegrityError) as err:
                 stats["Errors"] += 1
                 print(f"[yellow]    Unresolved: {directory}: {err}[/yellow]")
-            if sum(stats.values()) % 100 == 0:
+            if sum(stats.values()) % 100 == 0 and not current_progress.get():
                 print("    " + ", ".join(f"{key}: {value}" for key, value in stats.items()))
     print("    " + ", ".join(f"{key}: {value}" for key, value in stats.items()))
     if stats["Errors"]:

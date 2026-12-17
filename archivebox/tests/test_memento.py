@@ -1,3 +1,4 @@
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 import gzip
@@ -56,6 +57,56 @@ def fetch(client, url, method="get", **headers):
 
 def capture_url(snapshot):
     return build_snapshot_detail_url(snapshot.archive_path_from_db)
+
+
+@pytest.mark.django_db
+def test_card_config_is_request_local_and_follows_committed_edits(client, captures):
+    from archivebox.machine.models import Machine
+
+    snapshot = captures[0]
+    url = build_snapshot_url(str(snapshot.id), f"_card/{snapshot.archiveresult_set.get(plugin='singlefile').pk}")
+    machine = Machine.current()
+    Machine.objects.filter(pk=machine.pk).update(config={**machine.config, "FOOTER_INFO": "first"})
+    first = fetch(client, url)
+    assert first.status_code == 200
+    assert first.wsgi_request.archivebox_config.FOOTER_INFO == "first"
+    first.wsgi_request.archivebox_config.FOOTER_INFO = "local edit"
+    second = fetch(client, url)
+    assert second.status_code == 200
+    assert second.wsgi_request.archivebox_config.FOOTER_INFO == "first"
+    second.wsgi_request.archivebox_config.CHROME_ARGS.append("--request-local")
+    second.wsgi_request.archivebox_config.SOCIALACCOUNT_PROVIDERS["local"] = {"scope": ["read"]}
+    unchanged = fetch(client, url).wsgi_request.archivebox_config
+    assert "--request-local" not in unchanged.CHROME_ARGS
+    assert "local" not in unchanged.SOCIALACCOUNT_PROVIDERS
+    Machine.objects.filter(pk=machine.pk).update(config={**machine.config, "FOOTER_INFO": "second"})
+    third = fetch(client, url)
+    assert third.status_code == 200
+    assert third.wsgi_request.archivebox_config.FOOTER_INFO == "second"
+    assert second.wsgi_request.archivebox_config.FOOTER_INFO == "first"
+
+
+@pytest.mark.django_db
+def test_card_reads_current_result_and_owner_without_selecting_other_capture_data(client, captures):
+    snapshot = captures[0]
+    result = snapshot.archiveresult_set.get(plugin="singlefile")
+    url = build_snapshot_url(str(snapshot.id), f"_card/{result.pk}")
+    with CaptureQueriesContext(connection) as queries:
+        first = fetch(client, url)
+    assert first.status_code == 200
+    assert capture_url(snapshot) in first["Link"]
+    selected = [query["sql"].split(" FROM ")[0] for query in queries if 'FROM "core_snapshot"' in query["sql"]]
+    assert len(selected) == 1
+    assert '"password"' not in selected[0]
+    assert '"notes"' not in selected[0]
+    assert '"config"' not in selected[0]
+
+    ArchiveResult.objects.filter(pk=result.pk).update(output_str="replacement.html", output_files={"replacement.html": {"size": 20}})
+    second = fetch(client, url)
+    assert second.status_code == 200
+    assert b"replacement.html" in second.content and b"replacement.html" not in first.content
+    ArchiveResult.objects.filter(pk=result.pk).update(snapshot=captures[1], hook_name="on_Snapshot__51_singlefile")
+    assert fetch(client, url).status_code == 404
 
 
 @pytest.mark.django_db(transaction=True)
@@ -504,6 +555,12 @@ def test_raw_output_enclosures_only_resolve_archive_paths(client, captures, arch
     enclosure_query = manifest_queries[-1]
     assert '"output_str"' not in enclosure_query.split(" FROM ")[0]
     assert "\"status\" = 'succeeded'" in enclosure_query
+    # Filtering after ORM hydration still decodes every unrelated asset on
+    # each card, full viewer and raw response. Check the actual rows returned.
+    with connection.cursor() as cursor:
+        cursor.execute(enclosure_query)
+        rows = cursor.fetchall()
+    assert len(rows) == 1 and "webrecorder" in rows[0]
 
 
 @pytest.mark.django_db(transaction=True)
@@ -606,3 +663,96 @@ def test_timemap_projects_paths_and_preserves_legacy_manifests(captures, archive
     selected = " ".join(query["sql"].split(" FROM ")[0] for query in queries)
     for unwanted in ['"output_str"', '"output_json"', '"password"', '"urls"', '"config"']:
         assert unwanted not in selected
+
+
+@pytest.mark.django_db(transaction=True)
+def test_public_card_cache_through_uvicorn(initialized_archive, archivebox_daemon_server):
+    from archivebox.core.routes_util import get_snapshot_host
+    from archivebox.tests.test_orm_helpers import use_archivebox_db
+
+    base = "http://archivebox.localhost"
+    with use_archivebox_db(initialized_archive):
+        crawl = Crawl.objects.create(urls="https://news.ycombinator.com/", status="sealed", retry_at=None)
+        snapshot = Snapshot.objects.create(crawl=crawl, url=crawl.urls, status="sealed", retry_at=None, config={"PERMISSIONS": "public"})
+        result = ArchiveResult.objects.create(
+            snapshot=snapshot,
+            plugin="singlefile",
+            hook_name="on_Snapshot__50_singlefile",
+            status="succeeded",
+            output_files={"singlefile.html": {"size": 100}},
+        )
+        other = ArchiveResult.objects.create(
+            snapshot=snapshot,
+            plugin="screenshot",
+            hook_name="on_Snapshot__51_screenshot",
+            status="succeeded",
+            output_files={"screenshot.png": {"size": 100}},
+        )
+        host = get_snapshot_host(str(snapshot.pk), overrides={"BASE_URL": base})
+    server = archivebox_daemon_server(
+        BASE_URL=base,
+        ALLOWED_HOSTS="*",
+        SERVER_SECURITY_MODE="safe-subdomains-fullreplay",
+        WEB_CONCURRENCY="1",
+        SEARCH_BACKEND_ENGINE="sqlite",
+    )
+    server.wait_for_workers(("worker_uvicorn",))
+    url = f"http://127.0.0.1:{server.port}/_card/{result.pk}"
+    headers = {"Host": host}
+    with requests.Session() as client:
+        first = client.get(url, headers=headers, timeout=5)
+        assert first.status_code == 200 and b"singlefile.html" in first.content
+        second = client.get(url, headers=headers, timeout=5)
+        assert "card_cache" in second.headers["Server-Timing"]
+        assert second.content == first.content
+        for name in ("Content-Security-Policy", "Cache-Control", "Vary", "Link", "Referrer-Policy", "Content-Length"):
+            assert first.headers[name] == second.headers[name]
+        thumbnail = client.get(url + "?_abx_thumbnail=1", headers=headers, timeout=5)
+        assert thumbnail.status_code == 200 and thumbnail.content != first.content
+        for extra in ({"Cookie": "sessionid=unused"}, {"Cache-Control": "no-cache"}, {"User-Agent": "Googlebot"}):
+            response = client.get(url, headers={**headers, **extra}, timeout=5)
+            assert "card_cache" not in response.headers.get("Server-Timing", "")
+
+        # Browser frames include a build revision. Reuse only the exact variant,
+        # including the snapshot host and the crawler's User-Agent.
+        revision = url + "?_abx_rev=123.456-abc"
+        proxy = {**headers, "CF-Warp-Tag-Id": "1", "X-Forwarded-Proto": "https"}
+        original = client.get(revision, headers={**proxy, "CF-Ray": "a"}, timeout=5)
+        assert original.status_code == 200 and "card_cache" not in original.headers["Server-Timing"]
+        repeated = client.get(revision, headers={**proxy, "CF-Ray": "b"}, timeout=5)
+        assert "card_cache" in repeated.headers["Server-Timing"] and repeated.content == original.content
+        wrong_host = client.get(url, headers={"Host": "snap-000000000000.archivebox.localhost"}, timeout=5)
+        assert wrong_host.status_code == 404
+
+        # A page requests different documents from the same host together.
+        # Compare all of them to the regular Django path and include an ID
+        # that doesn't belong to this snapshot in the same burst.
+        image_url = f"http://127.0.0.1:{server.port}/_card/{other.pk}"
+        image = client.get(image_url, headers={**headers, "Cache-Control": "no-cache"}, timeout=5)
+        assert image.status_code == 200 and b"screenshot.png" in image.content
+        paths = (url, image_url, f"http://127.0.0.1:{server.port}/_card/{snapshot.pk}") * 3
+        with ThreadPoolExecutor(max_workers=len(paths)) as pool:
+            futures = [pool.submit(requests.get, f"{path}?_abx_rev={i}", headers=headers, timeout=5) for i, path in enumerate(paths)]
+            for path, future in zip(paths, futures, strict=True):
+                response = future.result()
+                if path not in (url, image_url):
+                    assert response.status_code == 404
+                    continue
+                expected = first if path == url else image
+                assert response.status_code == 200 and response.content == expected.content
+                for name in ("Link", "Content-Security-Policy", "Cache-Control", "Content-Length"):
+                    assert response.headers[name] == expected.headers[name]
+
+        # A separate writer can replace or revoke output without updating modified_at.
+        with use_archivebox_db(initialized_archive):
+            ArchiveResult.objects.filter(pk=result.pk).update(
+                output_str="replacement.html",
+                output_files={"replacement.html": {"size": 20}},
+            )
+        changed = client.get(url, headers=headers, timeout=5)
+        assert b"replacement.html" in changed.content and b"replacement.html" not in first.content
+        with use_archivebox_db(initialized_archive):
+            Snapshot.objects.filter(pk=snapshot.pk).update(config={"PERMISSIONS": "private"})
+        denied = client.get(url, headers=headers, timeout=5, allow_redirects=False)
+        assert denied.status_code == 302 and "/replay-auth/" in denied.headers["Location"]
+        assert b"replacement.html" not in denied.content

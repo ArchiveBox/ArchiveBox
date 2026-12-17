@@ -33,7 +33,9 @@ def _snapshot_hook_name(plugin_name: str) -> str:
 def _cleanup_machine_process_rows() -> None:
     from archivebox.machine.models import Process
 
-    Process.objects.all().delete()
+    # A run_crawl test also registers the writer of each ConfigSet. These
+    # rows are protected until Django flushes the transaction test database.
+    Process.objects.filter(config_sets__isnull=True).delete()
 
 
 def _run_shipped_snapshot_hook(
@@ -211,6 +213,17 @@ def test_process_completed_projects_inline_archiveresult(tmp_path, hermetic_lib_
         "hashes.sha256": {"extension": "sha256", "mimetype": "", "size": 65},
     }
     assert result.output_size == manifest.stat().st_size + checksum.stat().st_size
+
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
+    with CaptureQueriesContext(connection) as queries:
+        snapshot.write_index_jsonl(output_dir=tmp_path)
+    records = [json.loads(line) for line in (tmp_path / "index.jsonl").read_text().splitlines()]
+    assert [row for row in records if row["type"] == "Process"] == [process.to_json()]
+    assert [row for row in records if row["type"] == "ArchiveResult"] == [result.to_json()]
+    for query in queries:
+        assert all(f'"machine_process"."{field}"' not in query["sql"] for field in ("env", "stdout", "stderr"))
     _cleanup_machine_process_rows()
 
 

@@ -55,6 +55,16 @@ def test_process_completed_persists_with_uncached_network_interface(tmp_path, re
     assert process.started_at is not None
     assert process.ended_at is not None
     assert process.pid is not None
+    assert process.config_set.process == owner
+    assert process.config_set.created_from == crawl
+    assert process.config_set.parent.created_from == crawl
+    assert process.env["ABX_RUNTIME"] == "archivebox"
+    assert "ABX_RUNTIME" not in Process.objects.values_list("env", flat=True).get(pk=process.pk)
+    crawl.config = {"PLUGINS": "title"}
+    crawl.save(update_fields=["config"])
+    process.refresh_from_db()
+    assert process.env["ABX_RUNTIME"] == "archivebox"
+    assert process.config_set.parent.get_config()["PLUGINS"] == "headers"
 
 
 @pytest.mark.django_db(transaction=True)
@@ -81,7 +91,7 @@ def test_real_hook_persists_exact_runtime_logs_across_completion(tmp_path, cache
     (output_dir / "hashes.json").mkdir()
     unrelated = tmp_path / "unrelated.log"
     unrelated.write_text("This user-supplied path must never become a process log")
-    binary_env = resolve_abxpkg_binary_env(cached_abxpkg_lib_dir, deps_from=hook.path.parent / "config.json")
+    binary_env = resolve_abxpkg_binary_env(cached_abxpkg_lib_dir, deps_from=plugin.path / "config.json")
     started = []
     bus = create_bus(name=f"exact_runtime_logs_{tmp_path.name}")
     HookProcessService(bus, emit_jsonl=False, interactive_tty=False)

@@ -45,6 +45,36 @@ def test_manage_dbshell_command_exists(initialized_archive):
     assert "dbshell" in result.stdout or "database" in result.stdout.lower()
 
 
+def test_manage_vacuum_preserves_generated_domains(initialized_archive):
+    import sqlite3
+    from contextlib import closing
+
+    url = "https://docs.python.org/3/library/sqlite3.html"
+    added = run_archivebox_cmd(["snapshot", "create", url], cwd=initialized_archive)
+    assert added.returncode == 0, added.stderr
+    source = initialized_archive / "index.sqlite3"
+    copy = initialized_archive / "collection's copy.sqlite3"
+
+    def read(path):
+        with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
+            rows = db.execute("SELECT url, reversed_domain FROM core_snapshot WHERE url = ?", (url,)).fetchall()
+            assert rows == [(url, "org.python.docs")]
+            return db.execute("PRAGMA schema_version").fetchone()[0]
+
+    before = read(source)
+    result = run_archivebox_cmd(["manage", "vacuum", "--into", copy.name], cwd=initialized_archive)
+    assert result.returncode == 0, result.stderr
+    read(copy)
+    assert read(source) == before
+    duplicate = run_archivebox_cmd(["manage", "vacuum", "--into", copy.name], cwd=initialized_archive)
+    assert duplicate.returncode != 0
+    assert "already exists" in duplicate.stderr
+    read(copy)
+    result = run_archivebox_cmd(["manage", "vacuum"], cwd=initialized_archive)
+    assert result.returncode == 0, result.stderr
+    assert read(source) > before
+
+
 def test_manage_check_works(initialized_archive):
     """Test that manage check works."""
 

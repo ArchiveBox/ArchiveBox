@@ -9,7 +9,10 @@ import shutil
 import signal
 import json
 import sqlite3
+import subprocess
+import sys
 import uuid
+from textwrap import dedent
 
 from archivebox.core.models import ArchiveResult, Snapshot
 from archivebox.config import CONSTANTS
@@ -20,9 +23,9 @@ from archivebox.tests.test_orm_helpers import use_archivebox_db
 pytestmark = pytest.mark.django_db(transaction=True)
 
 
-@pytest.mark.parametrize("smart", [False, True])
-def test_update_folder_filter_scopes_maintenance_and_search(initialized_archive, smart):
-    env = cli_env(disable_extractors=True)
+@pytest.mark.parametrize("smart,command", [(False, "update"), (True, "update"), (False, "search"), (True, "list")])
+def test_update_folder_filter_scopes_maintenance_and_search(initialized_archive, smart, command, free_tcp_port_factory):
+    env = cli_env(disable_extractors=True, SEARCH_BACKEND_SONIC_PORT=str(free_tcp_port_factory()))
     selected_url = "https://example.com/selected-folder"
     excluded_url = "https://example.com/other-folder"
     run_archivebox_cmd(["add", "--index-only", selected_url, excluded_url], env=env, check=True)
@@ -47,7 +50,9 @@ def test_update_folder_filter_scopes_maintenance_and_search(initialized_archive,
     migrated = run_archivebox_cmd([*args, "--migrate-only"], env=env, check=True)
     assert "Found 1 matching snapshots" in migrated.stdout
     search_env = {**env, "PLUGINS": "search_backend_sqlite", "SEARCH_BACKEND_ENGINE": "sqlite"}
-    run_archivebox_cmd([*args, "--index-only"], env=search_env, check=True)
+    index_args = [*args, "--index-only"] if command == "update" else [command, "--reindex", "--folder-id", folder_id]
+    result = run_archivebox_cmd(index_args, env=search_env, check=True)
+    assert "Search Reindex Complete" in result.stdout
     with sqlite3.connect(initialized_archive / "search.sqlite3") as conn:
         assert conn.execute("SELECT snapshot_id FROM search_index WHERE search_index MATCH 'foldermaintenanceuniquetext'").fetchall() == [
             (str(selected_id),),
@@ -301,26 +306,74 @@ def test_rescan_resumes_after_real_interrupt_in_requested_order(initialized_arch
     run_archivebox_cmd(["init", "--quick"], cwd=destination, env=env, check=True)
     shutil.copytree(initialized_archive / "archive", destination / "archive", dirs_exist_ok=True, symlinks=True)
     args = ["update", "--rescan", *(["--reverse"] if reverse else [])]
-    process = run_archivebox_cmd(args, cwd=destination, env=env, wait=False)
+
+    def imported_rows():
+        with use_archivebox_db(destination):
+            return list(Snapshot.objects.order_by("id" if reverse else "-id").values_list("pk", "created_at", "crawl_id"))
+
+    # Redirected progress can omit per-directory messages. Observe the return
+    # after the real import and metadata updates, not the CLI's final summary.
+    checkpoint = dedent("""
+        import sys
+
+        from archivebox.cli import main
+
+        def after_import(frame, event, outcome):
+            if (
+                event == "return"
+                and frame.f_code.co_name == "_reconcile_directory"
+                and frame.f_globals.get("__name__") == "archivebox.core.rescan"
+                and outcome == "Imported"
+            ):
+                sys.setprofile(None)
+                print("RESCAN_IMPORT_COMMITTED", flush=True)
+                sys.stdin.read(1)
+
+        sys.setprofile(after_import)
+        main()
+    """)
+    process = subprocess.Popen(
+        [sys.executable, "-c", checkpoint, *args],
+        cwd=destination,
+        env=env,
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
     try:
+        interrupted = False
+        assert process.stdout is not None
         for line in process.stdout:
-            if "Imported:" in line:
+            if line == "RESCAN_IMPORT_COMMITTED\n":
+                # A separate database connection must see the complete row
+                # before the interrupt; the child cannot advance meanwhile.
+                assert imported_rows() == expected[:1]
                 process.send_signal(signal.SIGINT)
+                interrupted = True
                 break
         stdout, stderr = process.communicate(timeout=60)
-        assert process.returncode == 130, stdout + stderr
+        assert interrupted and process.returncode == 130, stdout + stderr
     finally:
         if process.poll() is None:
             process.terminate()
             process.wait(timeout=60)
-    with use_archivebox_db(destination):
-        partial = list(Snapshot.objects.order_by("id" if reverse else "-id").values_list("pk", "created_at", "crawl_id"))
-        assert 0 < len(partial) < len(expected)
-        assert partial == expected[: len(partial)]
+    assert imported_rows() == expected[:1]
     result = run_archivebox_cmd(args, cwd=destination, env=env, timeout=120)
     assert result.returncode == 0, result.stdout + result.stderr
-    with use_archivebox_db(destination):
-        assert list(Snapshot.objects.order_by("id" if reverse else "-id").values_list("pk", "created_at", "crawl_id")) == expected
+    assert imported_rows() == expected
+
+
+def test_update_records_rejected_migration_exit_code(initialized_archive):
+    from archivebox.machine.models import Process
+
+    result = run_archivebox_cmd(["update", "--migrate-only", "--rescan", "--resume", "0"], cwd=initialized_archive)
+    assert result.returncode == 2
+    assert "--rescan cannot be combined with --resume" in result.stderr
+    with use_archivebox_db(initialized_archive):
+        command = Process.objects.get(process_type=Process.TypeChoices.UPDATE)
+        assert command.status == Process.StatusChoices.EXITED
+        assert command.exit_code == result.returncode
 
 
 def test_update_runs_successfully_on_empty_archive(initialized_archive):
@@ -466,9 +519,14 @@ def test_update_seals_migrated_snapshots(initialized_archive):
 
 
 @pytest.mark.parametrize("captured", [False, True])
-def test_index_only_distinguishes_uncaptured_metadata_from_missing_archive(initialized_archive, recursive_test_site, captured):
+def test_index_only_distinguishes_uncaptured_metadata_from_missing_archive(
+    initialized_archive,
+    recursive_test_site,
+    captured,
+    free_tcp_port_factory,
+):
     url = recursive_test_site["root_url"]
-    env = cli_env(disable_extractors=True)
+    env = cli_env(disable_extractors=True, SEARCH_BACKEND_SONIC_PORT=str(free_tcp_port_factory()))
     if captured:
         result = run_archivebox_cmd(["add", "--plugins=wget", url], cwd=initialized_archive, env=env, timeout=120)
         assert result.returncode == 0, result.stdout + result.stderr

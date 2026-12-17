@@ -12,7 +12,7 @@ from typing import NamedTuple
 
 import psutil
 
-from archivebox.machine.detect import cgroup_paths
+from archivebox.machine.detect import DATA_DIR, LOW_DISK_THRESHOLD_GB, cgroup_paths
 
 
 RESOURCE_RECHECK_SECONDS = 2.0
@@ -112,11 +112,14 @@ class ResourceAdmission:
         self._checked_at = float("-inf")
         self._reason: str | None = None
         self.io_stall_diagnostic = ""
+        self._io_stalled = False
         self._pressure_percent: dict[str, float] = {}
         self._scoped_cpu_stalled: bool | None = None
         self._scoped_cpu_waiting = False
         self._cpu_quota_throttling = False
         self.http_sample: dict | None = None
+        self._http_pressure_since: float | None = None
+        self._last_http_sample: float | None = None
         self._http_cpu: dict[str, tuple[float, float]] = {}
         self.observed_snapshot_cost: int | None = None
         self._concurrency = 1
@@ -156,6 +159,35 @@ class ResourceAdmission:
         if previous is None or now - previous[1] < 0.25 or used < previous[0] or capacity <= 0:
             return None
         return 100 * (used - previous[0]) / (now - previous[1]) / capacity
+
+    def sustained_http_limit(self, limit: int | None, *, slow: int, now: float) -> int | None:
+        # A capture can saturate the shared quota even when HTTP is healthy.
+        # Require a backlog of slow responses for a full PSI window. A single
+        # stuck replay or a burst of newly arrived requests cannot trip this.
+        previous, self._last_http_sample = self._last_http_sample, now
+        if limit is None or slow < max(2, min(32, limit // 2)):
+            self._http_pressure_since = None
+            return None
+        if self._http_pressure_since is None or previous is None or now - previous > 2 * RESOURCE_RECHECK_SECONDS:
+            self._http_pressure_since = now
+        return limit if now - self._http_pressure_since >= 10 else None
+
+    def http_request_limit(self, workers: int, active: int) -> int | None:
+        from archivebox.workers.request_activity import slow_pending_requests
+
+        budget = self.http_limit(workers, active)
+        assert self.http_sample is not None
+        now = self.http_sample["sampled_at"]
+        limit = self.sustained_http_limit(budget, slow=slow_pending_requests(now), now=now)
+        if self.http_sample["memory_headroom_bytes"] <= 0:
+            from archivebox.config.django import CONFIG
+
+            # The automatic 10% margin follows the same sustained-load rule.
+            # Keep the operator's hard RAM floor: crossing it kills hook trees.
+            if not self.memory_headroom(minimum_free=int(getattr(CONFIG, "MEMORY_MIN_FREE", 0)), include_swap=False, respect_high=True):
+                limit = budget
+        self.http_sample["limit"] = limit
+        return limit
 
     def http_limit(self, workers: int, active: int) -> int | None:
         workers = max(1, workers)
@@ -237,6 +269,7 @@ class ResourceAdmission:
             "_memory_headroom_gaps": memory_gaps,
             "pressure": pressure,
             "pressure_percent": dict(self._pressure_percent),
+            "_io_stalled": self._io_stalled,
             "limiting_resource": pressure,
         }
         return limit
@@ -500,10 +533,20 @@ class ResourceAdmission:
         self._checked_at = now
         self._pressure_percent = {}
         self.io_stall_diagnostic = ""
+        self._io_stalled = False
         self._scoped_cpu_stalled = None
         self._scoped_cpu_waiting = False
         self._cpu_quota_throttling = False
         reasons = []
+        # SQLite needs local space even when captures go to a remote volume.
+        # Only capture admission consumes these reasons. HTTP and cleanup can
+        # keep running while queued work waits for the next pressure sample.
+        try:
+            free = psutil.disk_usage(DATA_DIR).free
+            if free < LOW_DISK_THRESHOLD_GB * 1024**3:
+                reasons.append(f"low disk space on {DATA_DIR} ({free} bytes free)")
+        except (OSError, psutil.Error):
+            pass
         cgroups = cgroup_paths()
         scoped_cpu_path = None
         for index, path in enumerate(cgroups):
@@ -563,6 +606,7 @@ class ResourceAdmission:
                     if stalled:
                         reasons.append(f"{resource} stalls")
                         if resource == "io":
+                            self._io_stalled = True
                             scope = (
                                 "host" if path == host_pressure else "nearest_cgroup" if path.parent == cgroups[0] else "ancestor_cgroup"
                             )

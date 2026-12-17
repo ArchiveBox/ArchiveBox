@@ -37,6 +37,31 @@ print("reconciled")
     assert "Unable to mirror file config to DB" not in stderr
 
 
+def test_init_preserves_newer_machine_settings(initialized_archive):
+    run_archivebox_cmd(["config", "--set", "TIMEOUT=123"], cwd=initialized_archive, check=True)
+    # A different server can edit this Machine in the admin. Its local file
+    # still contains the old value until this node starts again.
+    _, stderr, code = run_python_cwd(
+        """
+import django
+django.setup()
+from django.utils import timezone
+from archivebox.machine.models import Machine
+machine = Machine.current()
+Machine.objects.filter(pk=machine.pk).update(config={**machine.config, "TIMEOUT": "137"}, modified_at=timezone.now())
+""",
+        cwd=initialized_archive,
+    )
+    assert code == 0, stderr
+    config_file = initialized_archive / "ArchiveBox.conf"
+    assert read_ini_config(config_file)["TIMEOUT"] == "123"
+    run_archivebox_cmd(["init", "--quick"], cwd=initialized_archive, check=True)
+    assert read_ini_config(config_file)["TIMEOUT"] == "137"
+    mtime = config_file.stat().st_mtime_ns
+    run_archivebox_cmd(["init", "--quick"], cwd=initialized_archive, check=True)
+    assert config_file.stat().st_mtime_ns == mtime
+
+
 @pytest.mark.parametrize("legacy", [False, True])
 def test_secret_key_moves_to_db_without_invalidating_login(initialized_archive, legacy):
     config_file = initialized_archive / "ArchiveBox.conf"
@@ -245,6 +270,27 @@ def test_config_rejects_readonly_runtime_unknown_and_malformed_keys(initialized_
     assert isinstance(result.stdout, str) and isinstance(result.stderr, str)
 
     assert result.returncode != 0
+
+
+@pytest.mark.parametrize(
+    ("keys", "expected_failed"),
+    [
+        (["TIMEOUT", "NOT_A_REAL_KEY"], ["NOT_A_REAL_KEY"]),
+        (["NOT_A_REAL_KEY", "TIMEOUT"], ["NOT_A_REAL_KEY"]),
+        (["BOGUS_ONE", "TIMEOUT", "BOGUS_TWO"], ["BOGUS_ONE", "BOGUS_TWO"]),
+    ],
+)
+def test_config_get_lists_only_unknown_keys_as_failed(initialized_archive, keys, expected_failed):
+    """A valid key passed next to an unknown one must not be reported as failed."""
+    result = run_archivebox_cmd(["config", "--get", *keys], cwd=initialized_archive)
+    assert isinstance(result.stdout, str) and isinstance(result.stderr, str)
+
+    assert result.returncode != 0
+    lines = [line.strip() for line in result.stdout.splitlines()]
+    headers = [i for i, line in enumerate(lines) if "These options failed to get" in line]
+    assert len(headers) == 1, result.stdout
+    failed = [line for line in lines[headers[0] + 1 :] if line]
+    assert failed == expected_failed
 
 
 def test_config_set_update_get_preserves_other_keys(initialized_archive):

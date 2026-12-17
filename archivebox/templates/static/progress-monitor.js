@@ -1106,6 +1106,7 @@
     let frameOnScreen = false;
     let awayTimer = null;
     let backgroundPolling = false;
+    let summaryViewportPause = false;
     let firstSampleRetries = 2;
     function detailsVisible() {
         return onScreen && detailOnScreen && !isCollapsed && !document.hidden;
@@ -1356,9 +1357,12 @@
     visibilityChanged();
 
     function resumeVisiblePolling() {
+        const keepSummaryCadence = summaryViewportPause && pollMode === 'summary' && pollInterval !== null;
         clearTimeout(awayTimer);
         awayTimer = null;
+        summaryViewportPause = false;
         backgroundPolling = false;
+        if (keepSummaryCadence) return;
         idleTicks = 0;
         stopPolling();
         // A replay waiting on its snapshot needs prompt completion updates even
@@ -1369,17 +1373,28 @@
 
     function visibilityChanged() {
         const mode = detailsVisible() ? 'detail' : onScreen && isCollapsed && !document.hidden ? 'summary' : 'away';
-        if (mode === pollMode) return;
+        if (mode === pollMode) {
+            if (document.hidden && summaryViewportPause) {
+                summaryViewportPause = false;
+                stopPolling();
+            }
+            return;
+        }
+        const previousMode = pollMode;
         pollMode = mode;
         if (mode !== 'detail') delete screencastPanel.dataset.desiredFrameKey;
         if (mode !== 'away') {
             resumeVisiblePolling();
         } else if (!awayTimer && !backgroundPolling) {
-            // Stop detail work immediately. Brief scrolls/tab switches need
-            // no replacement request; sustained absences get a cheap heartbeat.
-            stopPolling();
+            const scoped = progressEndpoint.searchParams.has('snapshot_id') || progressEndpoint.searchParams.has('crawl_id');
+            // Form focus can briefly move the compact header out of view. Keep
+            // its next poll due as scheduled instead of competing with the form.
+            summaryViewportPause = previousMode === 'summary' && !scoped && !document.hidden && pollInterval !== null;
+            if (!summaryViewportPause) stopPolling();
             awayTimer = setTimeout(() => {
                 awayTimer = null;
+                summaryViewportPause = false;
+                stopPolling();
                 backgroundPolling = true;
                 pollDelayMs = 30000;
                 startPolling();

@@ -102,7 +102,7 @@
       var requestedStart = isSubmission ? 0 : Math.max(0, (Number(new URL(location.href).searchParams.get("p")) - 1) * {{ cl.list_per_page }});
       // A later page can already be populated by the previous stream. Keep
       // it usable while this navigation resumes the search from its beginning.
-      var searchMessage = !requestedStart || !document.querySelector("#result_list tbody tr[data-snapshot-id], .cards > .card")
+      var searchMessage = !requestedStart || !document.querySelector("#result_list tbody tr[data-snapshot-id], .cards > .card, [data-snapshot-rows] > [data-snapshot-id]")
         ? setChangelistSearchingState(controller) : null;
       var resultVersion = 0;
       var token;
@@ -167,7 +167,7 @@
             var doc = searchFragment(html);
             var nextMain = doc.getElementById("content-main");
             var currentMain = document.getElementById("content-main");
-            var rowsSelector = '#result_list tbody, .cards';
+            var rowsSelector = '#result_list tbody, .cards, [data-snapshot-rows]';
             var nextRows = nextMain?.querySelector(rowsSelector);
             if (renderedRows?.isConnected && nextRows && renderedRows.tagName === nextRows.tagName) {
               const across = currentMain.querySelector('input.select-across')?.value === '1';
@@ -237,6 +237,7 @@
               throw new Error("Missing snapshot results");
             }
             updateCount();
+            window.archiveboxLoadPagination?.();
         });
       }
 

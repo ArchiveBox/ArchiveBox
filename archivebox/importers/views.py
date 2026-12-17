@@ -271,7 +271,11 @@ def plugin_image(request, plugin, filename):
     stream = image.open("rb")
     response = FileResponse(stream)
     if _is_asgi_request(request):
-        response.streaming_content = _stream_ranged_file_async(RangedFileReader(stream))
+        # A client can follow the final Content-Length byte before Django
+        # releases its request slot, just as with run artifacts.
+        reader = RangedFileReader(stream, stop=int(response["Content-Length"]))
+        response.streaming_content = _stream_ranged_file_async(reader)
+        response._archivebox_fixed_length_file_stream = True
     response.headers["Content-Security-Policy"] = "default-src 'none'; sandbox"
     return response
 

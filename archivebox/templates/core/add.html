@@ -314,7 +314,7 @@
 
                 <!-- Advanced options (collapsible) -->
                 <div class="form-section">
-                    <details class="advanced-section">
+                    <details class="advanced-section"{% if form.config.errors %} open{% endif %}>
                         <summary><h3>Advanced Crawl Options</h3></summary>
                         <p class="section-description">Additional settings that control how this crawl processes URLs and creates snapshots.</p>
 

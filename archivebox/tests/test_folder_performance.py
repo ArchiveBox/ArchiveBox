@@ -10,7 +10,7 @@ from archivebox.tests.conftest import ADMIN_TEST_HOST
 pytestmark = pytest.mark.django_db
 
 
-@pytest.mark.parametrize("ordering", ["4.-2", "-8.-2", "-5.-2"])
+@pytest.mark.parametrize("ordering", ["4.-2", "-8.-2", "-5.-2", "-7.-2"])
 @pytest.mark.parametrize("filtered", [False, True])
 def test_admin_sort_pages_hydrate_only_displayed_snapshot_ids(admin_client, admin_user, settings, ordering, filtered):
     settings.CONFIG = settings.CONFIG.model_copy(update={"SNAPSHOTS_PER_PAGE": 10})
@@ -48,10 +48,15 @@ def test_admin_sort_pages_hydrate_only_displayed_snapshot_ids(admin_client, admi
             snapshot_tags = list(snapshot.tags.all())
             if ordering == "-5.-2":
                 assert snapshot.tag_count == len(snapshot_tags)
+            if ordering == "-7.-2":
+                assert snapshot.ar_succeeded_count == 0
     assert len(row_queries) == 0
     assert changelist.next_page_url
     page_reads = [query["sql"] for query in queries if 'FROM "core_snapshot"' in query["sql"] and "LIMIT 11 OFFSET 10" in query["sql"]]
     assert len(page_reads) == 1
+    # A correlated count already targets one snapshot. Grouping each probe
+    # by that same ID makes SQLite compare the UUID on every related row.
+    assert "GROUP BY" not in page_reads[0]
     selected_columns = page_reads[0].split(" FROM ")[0]
     assert '"url"' not in selected_columns, "Sorting and skipping rows must not read their payload columns"
     assert '"crawl_id"' not in selected_columns
@@ -80,6 +85,81 @@ def test_snapshot_page_does_not_count_all_matches(admin_client, admin_user, sett
         assert response.status_code == 200
         assert len(response.context["cl"].result_list) == expected
     assert response.context["cl"].display_result_count == len(snapshots)
+
+
+@pytest.mark.parametrize("value", ["public", "private", "unlisted"])
+def test_permission_smart_folder_pages_keep_search_semantics(admin_client, admin_user, settings, value):
+    settings.CONFIG = settings.CONFIG.model_copy(update={"SNAPSHOTS_PER_PAGE": 3})
+    crawl = Crawl.objects.create(urls="https://lobste.rs/", created_by=admin_user)
+    folder = Folder.objects.create(name=value.title(), rules={"query": f"permissions:{value}"})
+    rows = Snapshot.objects.bulk_create(
+        [
+            Snapshot(url=f"https://lobste.rs/s/{i}", timestamp=str(1900600000 + i), crawl=crawl, config={"PERMISSIONS": permission})
+            for i, permission in enumerate(["public", "private", "unlisted"] * 6 + [value.upper(), "legacy-" + value])
+        ],
+    )
+    expected = [r.pk for r in reversed(rows) if value in r.config["PERMISSIONS"].lower()]
+    params = {"folder": folder.pk, "folder_label": "Different name", "p": 2}
+    response = admin_client.get("/admin/core/snapshot/", params, HTTP_HOST=ADMIN_TEST_HOST)
+    assert response.status_code == 200
+    cl = response.context["cl"]
+    assert [obj.pk for obj in cl.result_list] == expected[3:6]
+    assert list(cl.queryset.values_list("pk", flat=True)) == expected
+    if connection.vendor == "sqlite":
+        plan = cl.queryset.order_by().values("pk").explain()
+        assert "SEARCH core_snapshot USING INDEX core_snapshot_permissions_" in plan, plan
+
+
+@pytest.mark.parametrize(
+    "rules",
+    [
+        {"query": "permissions:public"},
+        {"field": "output_size", "lookup": "gte", "value": {"amount": "1", "unit": "GB"}},
+        {
+            "op": "AND",
+            "rules": [
+                {"field": "output_size", "lookup": "gte", "value": {"amount": "1", "unit": "GB"}},
+                {"field": "output_size", "lookup": "lt", "value": {"amount": "2", "unit": "GB"}},
+            ],
+        },
+    ],
+)
+def test_indexed_smart_grid_has_exact_pages_on_first_request(admin_client, admin_user, rules):
+    from lxml.html import fromstring
+
+    crawl = Crawl.objects.create(urls="https://news.ycombinator.com/", created_by=admin_user)
+    folder = Folder.objects.create(name="Stored captures", rules=rules)
+    rows = Snapshot.objects.bulk_create(
+        [
+            Snapshot(
+                url=f"https://news.ycombinator.com/item?id={i}",
+                timestamp=str(1900905000 + i),
+                crawl=crawl,
+                config={"PERMISSIONS": "public"},
+                output_size=1_000_000_000,
+                status="sealed",
+            )
+            for i in range(74)
+        ],
+    )
+    Snapshot.objects.create(url="https://lobste.rs/", crawl=crawl, output_size=999_999_999, config={"PERMISSIONS": "private"})
+    path = "/admin/core/snapshot/grid/"
+    response = admin_client.get(path, {"folder": folder.pk, "folder_label": folder.name}, HTTP_HOST=ADMIN_TEST_HOST)
+    seen = []
+    for page, count in [(1, 50), (2, 24)]:
+        assert response.status_code == 200
+        document = fromstring(response.content)
+        cards = document.xpath('//section[@class="cards"]/div/@data-snapshot-id')
+        assert len(cards) == count
+        seen.extend(cards)
+        footer = document.find_class("snapshot-pagination")[0]
+        assert f"Page {page} of 2" in footer.text_content()
+        assert footer.xpath(".//*[@data-pagination-count]/text()") == ["74"]
+        if page == 1:
+            (href,) = footer.xpath('.//a[@aria-label="Page 2"]/@href')
+            assert "folder_label=Stored+captures" in href
+            response = admin_client.get(path + href, HTTP_HOST=ADMIN_TEST_HOST)
+    assert seen == [str(row.pk) for row in reversed(rows)]
 
 
 def test_tag_name_smart_folder_preserves_date_pages_and_empty_tag_semantics(admin_client, admin_user, settings):
@@ -341,13 +421,63 @@ def test_revisit_snapshot_list_reuses_only_unchanged_rows(admin_client, admin_us
     assert changed.index(b"Another release") < changed.index(b"Release notes")
 
 
-@pytest.mark.parametrize("mode", ["tag", "domain", "folder"])
+def test_dense_smart_folder_seeks_only_ordered_candidates(admin_client, admin_user):
+    from django.utils import timezone
+
+    crawl = Crawl.objects.create(urls="https://news.ycombinator.com/", created_by=admin_user)
+    folder = Folder.objects.create(name="Public", rules={"query": "permissions:public"})
+    rows = Snapshot.objects.bulk_create(
+        Snapshot(
+            url=f"https://news.ycombinator.com/item?id={i}",
+            timestamp=str(1920900000 + i),
+            crawl=crawl,
+            config={"PERMISSIONS": "public" if i % 4 else "private"},
+        )
+        for i in range(2048)
+    )
+    # Page two crosses the boundary between tied and distinct timestamps.
+    Snapshot.objects.filter(pk__in=[row.pk for row in rows[-120:]]).update(created_at=timezone.now())
+    if connection.vendor == "sqlite":
+        with connection.cursor() as cursor:
+            cursor.execute("ANALYZE core_snapshot")
+    with CaptureQueriesContext(connection) as queries:
+        response = admin_client.get("/admin/core/snapshot/", {"folder": folder.pk, "p": 2}, HTTP_HOST=ADMIN_TEST_HOST)
+    cl = response.context["cl"]
+    assert cl.result_count_exact and cl.result_count == 1536
+    # Ordering, the filter picker and the compiled rules share the sidebar tree.
+    assert len([q for q in queries if 'FROM "core_folder"' in q["sql"]]) == 1
+    expected = sorted((row.pk for i, row in enumerate(rows) if i % 4), reverse=True)
+    assert [row.pk for row in cl.result_list] == expected[50:100]
+    if connection.vendor == "sqlite":
+        sql = next(q["sql"] for q in queries if "LIMIT 51 OFFSET 50" in q["sql"])
+        with connection.cursor() as cursor:
+            cursor.execute("EXPLAIN QUERY PLAN " + sql)
+            plan = " ".join(row[-1] for row in cursor.fetchall())
+        assert "core_snapshot_created_at_" in plan, plan
+        assert "USING INTEGER PRIMARY KEY (rowid=?)" in plan, plan
+
+    # A single status fills the entire order index. Walking that index
+    # would still have to sort every matching UUID to resolve the ties.
+    folder.rules = {"query": "permissions:public", "sort": "-status"}
+    folder.save()
+    with CaptureQueriesContext(connection) as queries:
+        response = admin_client.get("/admin/core/snapshot/grid/", {"folder": folder.pk, "p": 2}, HTTP_HOST=ADMIN_TEST_HOST)
+    assert [row.pk for row in response.context["cl"].result_list] == expected[50:100]
+    if connection.vendor == "sqlite":
+        sql = next(q["sql"] for q in queries if "LIMIT 51 OFFSET 50" in q["sql"])
+        assert "EXISTS" not in sql and "rowid IN" not in sql, sql
+
+
+@pytest.mark.parametrize("mode", ["tag", "domain", "folder", "union"])
 def test_large_scope_reads_in_date_order_with_existing_indexes(admin_client, admin_user, mode):
     from django.utils import timezone
 
     crawl = Crawl.objects.create(urls="https://news.ycombinator.com/", created_by=admin_user)
     tag = Tag.objects.create(name="Technology")
-    folder = Folder.objects.create(name="News", rules={"field": "domain", "lookup": "exact", "value": "news.ycombinator.com"})
+    rule = {"field": "domain", "lookup": "exact", "value": "news.ycombinator.com"}
+    # Repeated alternatives are possible after editing a saved search.
+    # The result still has one entry per snapshot and one index to count.
+    folder = Folder.objects.create(name="News", rules={"op": "OR", "rules": [rule, rule]} if mode == "union" else rule)
     rows = Snapshot.objects.bulk_create(
         [Snapshot(url=f"https://news.ycombinator.com/item?id={i}", timestamp=str(1900900000 + i), crawl=crawl) for i in range(630)],
     )
@@ -357,10 +487,13 @@ def test_large_scope_reads_in_date_order_with_existing_indexes(admin_client, adm
     if connection.vendor == "sqlite":
         with connection.cursor() as cursor:
             cursor.execute("ANALYZE core_snapshot")
-    params = {mode: {"tag": tag.pk, "domain": "*.ycombinator.com", "folder": str(folder.pk)}[mode], "p": 2}
+    key = "folder" if mode == "union" else mode
+    params = {key: {"tag": tag.pk, "domain": "*.ycombinator.com", "folder": str(folder.pk)}[key], "p": 2}
     with CaptureQueriesContext(connection) as queries:
         response = admin_client.get("/admin/core/snapshot/", params, HTTP_HOST=ADMIN_TEST_HOST)
     assert response.status_code == 200
+    if mode == "union":
+        assert response.context["cl"].result_count_exact and response.context["cl"].result_count == 630
     assert [obj.pk for obj in response.context["cl"].result_list] == sorted((row.pk for row in rows), reverse=True)[50:100]
     if connection.vendor == "sqlite":
         sql = next(q["sql"] for q in queries if "LIMIT 51 OFFSET 50" in q["sql"])
@@ -398,3 +531,64 @@ def test_snapshot_sidebar_switch_preserves_return_url_and_uncached_fallback(admi
     assert not response.context["cl"].snapshot_cached_rows
     assert response.context["sidebar_entries"][0]["name"] == "Research"
     assert fromstring(response.content).xpath(link) == second.xpath(link)
+
+
+def test_sidebar_ordering_preserves_scope_and_uses_existing_indexes(admin_client, admin_user, settings):
+    from archivebox.core.models import ArchiveResult
+
+    settings.CONFIG = settings.CONFIG.model_copy(update={"SNAPSHOTS_PER_PAGE": 10})
+    crawl = Crawl.objects.create(urls="https://news.ycombinator.com/", created_by=admin_user)
+    folder = Folder.objects.create(name="Reading")
+    rows = Snapshot.objects.bulk_create(
+        [
+            Snapshot(
+                url=f"https://news.ycombinator.com/item?id={i}",
+                title=None if i % 7 == 0 else f"Story {i % 13}",
+                crawl=crawl,
+                folder=folder if i % 9 else None,
+                timestamp=str(1920300000 + i),
+                output_size=i % 41,
+                status="sealed" if i % 4 else "queued",
+                config={"PERMISSIONS": "public" if i % 3 else "private"},
+            )
+            for i in range(630)
+        ],
+    )
+    tag = Tag.objects.create(name="Articles")
+    SnapshotTag.objects.bulk_create([SnapshotTag(snapshot=s, tag=tag) for s in rows[::2]])
+    ArchiveResult.objects.bulk_create([ArchiveResult(snapshot=s, plugin="title", status="succeeded") for s in rows[::5]])
+    if connection.vendor == "sqlite":
+        with connection.cursor() as cursor:
+            cursor.execute("ANALYZE core_snapshot")
+
+    for column in (1, 2, 4, 5, 6, 7, 8):
+        # The first header click retains the previous sort as a tie-breaker.
+        for ordering in (str(column), f"-{column}", f"{column}.-2" if column != 2 else "2.-8"):
+            params = {"folder": folder.pk, "o": ordering, "p": 2}
+            with CaptureQueriesContext(connection) as queries:
+                response = admin_client.get("/admin/core/snapshot/", params, HTTP_HOST=ADMIN_TEST_HOST)
+            assert response.status_code == 200
+            cl = response.context["cl"]
+            assert cl.result_count_exact and cl.display_result_count == 560
+            assert [s.pk for s in cl.result_list] == list(cl.queryset.values_list("pk", flat=True)[10:20])
+            assert all(s.folder_id == folder.pk for s in cl.result_list)
+            if connection.vendor == "sqlite":
+                sql = next(q["sql"] for q in queries if "LIMIT 11 OFFSET 10" in q["sql"])
+                with connection.cursor() as cursor:
+                    cursor.execute("EXPLAIN QUERY PLAN " + sql)
+                    plan = " ".join(str(row[-1]) for row in cursor.fetchall())
+                if column in (5, 7):
+                    assert "USE TEMP B-TREE FOR GROUP BY" not in plan and 'GROUP BY "core_snapshot".' not in sql, plan
+                    assert "COVERING INDEX" in plan, plan
+                else:
+                    field = cl.queryset.query.order_by[0].lstrip("-")
+                    if field == "status":
+                        # Either index supplies the leading status order. SQLite
+                        # can choose the composite one without doing extra work.
+                        assert "USING INDEX core_snapshot_status_" in plan or "USING INDEX snapshot_status_modified_idx" in plan, (
+                            plan,
+                            sql,
+                        )
+                        assert "USING COVERING INDEX core_snapshot_folder_id_" in plan, (plan, sql)
+                    else:
+                        assert f"core_snapshot_{field}_" in plan, (plan, sql)

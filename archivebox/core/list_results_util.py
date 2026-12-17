@@ -26,6 +26,7 @@ from __future__ import annotations
 import json
 from collections import Counter
 from dataclasses import dataclass, field
+from operator import attrgetter
 from typing import TYPE_CHECKING, Any
 
 from django.db import connection
@@ -40,14 +41,16 @@ from django.db.models import (
     JSONField,
     OuterRef,
     Q,
+    Subquery,
     TextField,
     Value,
     When,
 )
+from django.db.models.expressions import Col, RawSQL
 from django.db.models.functions import Cast, JSONArray
 from django.db.models.base import DEFERRED
 
-from archivebox.core.models import ArchiveResult
+from archivebox.core.models import ArchiveResult, Snapshot
 from archivebox.core.routes_util import build_snapshot_url
 from archivebox.plugins.discovery import get_snapshot_role_names
 from archivebox.uuid_compat import compact_uuid
@@ -77,18 +80,34 @@ class _LinkManifest(Func):
         raw_path = "'$.' || json_quote(raw)"
         alternate = "substr(raw, length(prefix) + 1)"
         alternate_path = f"'$.' || json_quote({alternate})"
+        requested = self.extra.get("requested_paths", ())
+
+        def project(key, path):
+            if not requested:
+                return f"json_object({key}, json_extract({manifest}, {path}))"
+            # Only an explicit primary needs extra lookups. Keep present JSON
+            # nulls distinct from absent keys without scanning json_each().
+            return f"""(SELECT json_group_object(k, json_extract({manifest}, '$.' || json_quote(k)))
+                FROM (SELECT {key} AS k UNION ALL SELECT %s UNION ALL SELECT %s)
+                WHERE json_type({manifest}, '$.' || json_quote(k)) IS NOT NULL)"""
+
         sql = f"""(SELECT CASE
             WHEN substr(raw, 1, length(prefix)) = prefix
                 AND length(raw) > length(prefix)
                 AND instr('/' || raw || '/', '/../') = 0 THEN CASE
                 WHEN json_type({manifest}, {raw_path}) = 'object'
-                    THEN json_object(raw, json_extract({manifest}, {raw_path}))
+                    THEN {project("raw", raw_path)}
                 WHEN json_type({manifest}, {alternate_path}) = 'object'
-                    THEN json_object({alternate}, json_extract({manifest}, {alternate_path}))
+                    THEN {project(alternate, alternate_path)}
                 ELSE {manifest} END
             ELSE {manifest} END
             FROM (SELECT trim({output}, %s) AS raw, {plugin} || '/' AS prefix LIMIT 1)
         )"""
+        if requested:
+            # Replay reads the value directly. Avoid copying a full fallback
+            # manifest to clear the JSON subtype used only by packed list rows.
+            branch = [*manifest_params * 2, *requested, *manifest_params]
+            return sql, [*branch * 2, *manifest_params * 2, *output_params, self._whitespace, *plugin_params]
         # SQLite propagates json_object's JSON subtype through CASE. Clear it
         # before packing rows so the manifest stays undecoded text, just like
         # the full-manifest branches, rather than becoming a nested object.
@@ -99,19 +118,51 @@ class _LinkManifest(Func):
         plugin, plugin_params = compiler.compile(self.source_expressions[1])
         output, output_params = compiler.compile(self.source_expressions[2])
         alternate = "substr(raw, length(prefix) + 1)"
+        requested = self.extra.get("requested_paths", ())
+
+        def project(key):
+            if not requested:
+                return f"jsonb_build_object({key}, {manifest} -> {key})::text"
+            return f"""(SELECT jsonb_object_agg(k, {manifest} -> k)::text
+                FROM unnest(ARRAY[{key}, %s, %s]::text[]) AS keys(k) WHERE {manifest} ? k)"""
+
         sql = f"""(SELECT CASE
             WHEN left(raw, length(prefix)) = prefix
                 AND length(raw) > length(prefix)
                 AND strpos('/' || raw || '/', '/../') = 0 THEN CASE
                 WHEN jsonb_typeof({manifest} -> raw) = 'object'
-                    THEN jsonb_build_object(raw, {manifest} -> raw)::text
+                    THEN {project("raw")}
                 WHEN jsonb_typeof({manifest} -> {alternate}) = 'object'
-                    THEN jsonb_build_object({alternate}, {manifest} -> {alternate})::text
+                    THEN {project(alternate)}
                 ELSE {manifest}::text END
             ELSE {manifest}::text END
             FROM (SELECT btrim({output}, %s) AS raw, {plugin} || '/' AS prefix LIMIT 1) AS paths
         )"""
+        if requested:
+            branch = [*manifest_params * 2, *requested, *manifest_params]
+            return sql, [*branch * 2, *manifest_params * 2, *output_params, self._whitespace, *plugin_params]
         return sql, [*manifest_params * 6, *output_params, self._whitespace, *plugin_params]
+
+
+class _ListPlugin(Func):
+    """Read wide rows' plugin names from the index, including inside a grid subquery."""
+
+    output_field = CharField()
+
+    def as_sqlite(self, compiler, connection, **extra_context):
+        column, grid = self.source_expressions
+        table = compiler.quote_name(column.alias)
+        # Unary + prevents SQLite from doing a rowid lookup that would
+        # walk the same overflow chain to get the plugin after the manifest.
+        sql = f"""CASE WHEN (%s OR {table}.status != %s)
+                AND (octet_length({table}.output_files) > 4096
+                  OR octet_length({table}.output_json) > 4096
+                  OR octet_length({table}.output_str) > 4096)
+           THEN (SELECT sibling.plugin FROM core_archiveresult sibling
+                 WHERE sibling.snapshot_id = {table}.snapshot_id
+                   AND +sibling.rowid = {table}.rowid)
+           ELSE {table}.plugin END"""
+        return sql, (grid.value, ArchiveResult.StatusChoices.SUCCEEDED)
 
 
 class _HasSavedOutput(Func):
@@ -130,11 +181,12 @@ class _HasSavedOutput(Func):
 
     def as_sqlite(self, compiler, connection, **extra_context):
         sql, params = self._sql(compiler, "json_each", "files.type = 'object'")
-        if connection.get_database_version() < (3, 43):
+        column = self.source_expressions[0]
+        # Only a direct ArchiveResult column has a rowid for incremental I/O.
+        if connection.get_database_version() < (3, 43) or not isinstance(column, Col) or column.target.model is not ArchiveResult:
             return sql, params
         # octet_length reads the record header without copying the JSON. Keep
         # small manifests in native SQL to avoid acquiring the GIL per result.
-        column = self.source_expressions[0]
         manifest, _ = compiler.compile(column)
         table = compiler.quote_name(column.alias)
         prefix = f"CASE WHEN octet_length({manifest}) > 4096 THEN archivebox_saved_output_prefix({table}.rowid) END"
@@ -142,6 +194,30 @@ class _HasSavedOutput(Func):
 
     def as_postgresql(self, compiler, connection, **extra_context):
         return self._sql(compiler, "jsonb_each", "jsonb_typeof(files.value) = 'object'")
+
+
+def snapshot_output_files(snapshots, *, filetype=None):
+    """Batch saved output metadata for the authorized page, in display order."""
+    from archivebox.search.language import MatchingOutputFiles
+
+    snapshots = list(snapshots)
+    files = {snapshot.pk: {} for snapshot in snapshots}
+    manifest = MatchingOutputFiles(filetype) if filetype else "output_files"
+    results = ArchiveResult.objects.filter(snapshot_id__in=files).order_by().values_list("snapshot_id", "plugin", manifest)
+    for snapshot_id, plugin, outputs in results:
+        if not isinstance(outputs, dict):
+            continue
+        for path, metadata in outputs.items():
+            if not isinstance(metadata, dict) or str(metadata.get("size")) == "0":
+                continue
+            if resolved := ArchiveResult._resolve_output_file_path(plugin, path, outputs):
+                size = ArchiveResult._coerce_output_file_size(metadata.get("size"))
+                # Multiple hooks may reference the same snapshot-relative file.
+                if resolved not in files[snapshot_id] or files[snapshot_id][resolved].get("size", 0) < size:
+                    # An unknown size can still be played. Preserve the distinction
+                    # from a confirmed zero-byte body through card selection.
+                    files[snapshot_id][resolved] = {**metadata, "size": size} if "size" in metadata else metadata
+    return [(snapshot, files[snapshot.pk]) for snapshot in snapshots]
 
 
 def favicon_results():
@@ -155,7 +231,7 @@ def favicon_results():
 
 def snapshot_favicon_data(snapshot_id, results, *, request):
     icon_plugins = get_snapshot_role_names("list_icon")
-    urls = []
+    paths = {}
     for result in results:
         if result.plugin not in icon_plugins or result.status != ArchiveResult.StatusChoices.SUCCEEDED:
             continue
@@ -164,7 +240,10 @@ def snapshot_favicon_data(snapshot_id, results, *, request):
         except (TypeError, ValueError, OverflowError):
             continue
         if output_path:
-            urls.append(build_snapshot_url(str(snapshot_id), output_path, request=request))
+            paths[output_path] = None
+    # Different hooks can describe the same saved icon. On an image error,
+    # trying that same path again adds a request, not another candidate.
+    urls = [build_snapshot_url(str(snapshot_id), path, request=request) for path in paths]
     return {"url": urls[0], "fallbacks": ",".join(urls[1:])} if urls else None
 
 
@@ -246,15 +325,24 @@ class SnapshotListResults:
         return first
 
     def succeeded_paths(self, plugins: set[str]) -> list[str]:
-        """Embed paths of every successful result of these plugins, in result order."""
-        return [
-            output_path
-            for result in self.results
-            if result.plugin in plugins and result.status == ArchiveResult.StatusChoices.SUCCEEDED and (output_path := result.embed_path())
-        ]
+        """Distinct successful embed paths in first-result order."""
+        return list(
+            dict.fromkeys(
+                output_path
+                for result in self.results
+                if result.plugin in plugins
+                and result.status == ArchiveResult.StatusChoices.SUCCEEDED
+                and (output_path := result.embed_path())
+            ),
+        )
 
 
-def load_snapshot_list_results(snapshots: Iterable[Any], *, images_only: bool = False) -> dict[Any, SnapshotListResults]:
+def load_snapshot_list_results(
+    snapshots: Iterable[Any],
+    *,
+    images_only: bool = False,
+    grid: bool = False,
+) -> dict[Any, SnapshotListResults]:
     """Load a page of snapshots' results in one query, keyed by snapshot id.
 
     Embed paths and each snapshot's thumbnail card are resolved here, from the
@@ -275,52 +363,122 @@ def load_snapshot_list_results(snapshots: Iterable[Any], *, images_only: bool = 
         status=ArchiveResult.StatusChoices.SUCCEEDED,
         plugin__in=get_snapshot_role_names("list_icon"),
     )
-    path_plugins = [name for name in set(card_plugins) | set(get_snapshot_role_names("list_icon")) if not plugin_output_is_text(name)]
     icon_results = Q(status=ArchiveResult.StatusChoices.SUCCEEDED)
-    results = (
-        ArchiveResult.objects.filter(snapshot_id__in=[snapshot.id for snapshot in snapshots_by_hex.values()])
-        # A second hook is enough to require the full manifest. Skipping the
-        # first index entry avoids reading a sibling row just to compare its id.
-        .alias(
-            has_sibling_result=Exists(
-                ArchiveResult.objects.filter(snapshot_id=OuterRef("snapshot_id"), plugin=OuterRef("plugin"))[1:2],
-            ),
-        )
-        # Avoid copying full manifests into a database sort. Sort the small
-        # per-snapshot row references below to preserve first-result selection.
-        .order_by()
-    )
-    columns = (
+    # Avoid copying full manifests into a database sort. Sort the small
+    # per-snapshot row references below to preserve first-result selection.
+    results = ArchiveResult.objects.order_by()
+    page = Q(snapshot_id__in=[obj.id for obj in snapshots_by_hex.values()])
+    active = [obj.pk for obj in snapshots_by_hex.values() if grid and obj.status != Snapshot.StatusChoices.SEALED]
+    plugin, size, output = "plugin", "output_size", "output_str"
+    if images_only and connection.vendor == "sqlite" and connection.get_database_version() >= (3, 43):
+        from archivebox.core.sqlite_backend.base import prepare_list_query
+
+        prepare_list_query(connection)
+        # Sealed grids fetch only successful images. Their payloads are
+        # always used, so no conditional projection or sibling probe is needed.
+        if not grid or active:
+            results = results.alias(_list_plugin=_ListPlugin("plugin", Value(grid)))
+            plugin = "_list_plugin"
+        if not grid:
+            size = Case(When(icon_results, then="output_size"), default=Value(0))
+            # File piles link to plugin cards. A large text result needn't
+            # cross the SQLite/JSON boundary unless it can affect a legacy
+            # path, an image, or icon_anchor()'s absolute-path rejection.
+            # Keep short values on the straight-through path.
+            output = Case(
+                When(~icon_results, then=Value("")),
+                When(RawSQL("octet_length(output_str) <= 64", (), output_field=BooleanField()), then="output_str"),
+                When(links_output, then="output_str"),
+                default=RawSQL(
+                    """CASE WHEN octet_length(output_files) <= 2 THEN output_str
+                            WHEN substr(ltrim(output_str, %s), 1, 1) = '/' THEN output_str
+                            ELSE '' END""",
+                    (_LinkManifest._whitespace,),
+                ),
+                output_field=TextField(),
+            )
+    if grid:
+        image_plugins = (*card_plugins, *get_snapshot_role_names("list_icon"))
+        images = icon_results & Q(**{f"{plugin}__in": image_plugins})
+        manifest = Cast("output_files", output_field=TextField())
+        if active:
+            size = Case(When(images, then="output_size"), default=Value(0))
+            output = Case(When(images, then="output_str"), default=Value(""), output_field=TextField())
+            manifest = Case(When(images, then=manifest), output_field=TextField())
+    base_columns = (
         # Ids and manifests as text: the per-row UUID and JSON field
         # converters cost more than the rest of the page's row handling,
         # and most manifests are never decoded (see ListResult.embed_path).
         Cast("id", output_field=CharField()),
-        Cast("snapshot_id", output_field=CharField()),
-        "plugin",
+        plugin,
         "status",
-        "output_size",
-        "output_str",
-        Case(
-            When(has_sibling_result=True, then=Cast("output_files", output_field=TextField())),
-            # The admin may try another image from the same capture if its
-            # primary image is unavailable. These captures have small manifests.
-            When(plugin__in=list(card_plugins) if images_only else (), then=Cast("output_files", output_field=TextField())),
-            When(links_output & Q(plugin__in=path_plugins), then=_LinkManifest("output_files", "plugin", "output_str")),
-            When(links_output, then=Cast("output_files", output_field=TextField())),
-            default=Value(None),
-            output_field=TextField(),
-        ),
-        Cast(
-            # The icon selector only needs truthiness and a distinct NULL
-            # for legacy rows. Return that directly from both databases.
-            Case(
-                When(icon_results, then=_HasSavedOutput("output_files")),
-                default=Value(False),
-                output_field=BooleanField(null=True),
-            ),
-            output_field=IntegerField(),
-        ),
+        size,
+        output,
     )
+    if grid:
+        # The grid has no file piles. Keep every hook for live progress, but
+        # sealed cards only use successful screenshots and favicons. Neither
+        # needs sibling size deduplication or the saved-output existence scan.
+        if connection.vendor == "sqlite":
+            # The status index visits every successful hook. Reading plugin
+            # from the table can walk megabytes of overflow pages past each
+            # output manifest. The existing (snapshot_id, plugin, hook_name)
+            # index supplies rowids without touching those table rows.
+            rowid = RawSQL("rowid", (), output_field=IntegerField())
+            candidates = results.filter(
+                Q(plugin__in=image_plugins) | Q(snapshot_id__in=active),
+                snapshot_id=OuterRef(OuterRef("pk")),
+            ).values_list(rowid, flat=True)
+            # Unary + keeps SQLite from choosing a collection-wide status
+            # scan over these bounded rowids on mixed active/sealed pages.
+            succeeded = RawSQL("+status = %s", (ArchiveResult.StatusChoices.SUCCEEDED,), output_field=BooleanField())
+            results = results.alias(_rowid=rowid).filter(
+                Q(succeeded) | Q(snapshot_id__in=active),
+                _rowid__in=candidates,
+            )
+        else:
+            results = results.filter(page, images | Q(snapshot_id__in=active))
+        columns = (
+            *base_columns,
+            manifest,
+            Value(False),
+        )
+    else:
+        results = results.filter(page)
+        path_plugins = [name for name in set(card_plugins) | set(get_snapshot_role_names("list_icon")) if not plugin_output_is_text(name)]
+        # A second hook is enough to require the full manifest. Skipping the
+        # first index entry avoids reading a sibling row just to compare its id.
+        results = results.alias(
+            has_sibling_result=Exists(
+                ArchiveResult.objects.filter(snapshot_id=OuterRef("snapshot_id"), plugin=OuterRef(plugin))[1:2],
+            ),
+        )
+        columns = (
+            *base_columns,
+            Case(
+                When(has_sibling_result=True, then=Cast("output_files", output_field=TextField())),
+                # Keep failed siblings above for exact shared-file sizes.
+                # Other unsuccessful hooks cannot provide an admin preview.
+                *([When(~icon_results, then=Value(None))] if images_only else []),
+                # The admin may try another image from the same capture if its
+                # primary image is unavailable. These captures have small manifests.
+                When(plugin__in=list(card_plugins) if images_only else (), then=Cast("output_files", output_field=TextField())),
+                When(links_output & Q(plugin__in=path_plugins), then=_LinkManifest("output_files", "plugin", "output_str")),
+                When(links_output, then=Cast("output_files", output_field=TextField())),
+                default=Value(None),
+                output_field=TextField(),
+            ),
+            Cast(
+                # The icon selector only needs truthiness and a distinct NULL
+                # for legacy rows. Return that directly from both databases.
+                Case(
+                    When(icon_results, then=_HasSavedOutput("output_files")),
+                    default=Value(False),
+                    output_field=BooleanField(null=True),
+                ),
+                output_field=IntegerField(),
+            ),
+        )
     if connection.vendor == "sqlite":
         # sqlite3 releases/reacquires the GIL for every fetched row. A page
         # with thousands of hooks is cheap alone but stalls concurrent request
@@ -328,36 +486,46 @@ def load_snapshot_list_results(snapshots: Iterable[Any], *, images_only: bool = 
         # SQLite; the existing snapshot index also supplies the GROUP BY order.
         # Stream groups instead of one page-wide JSON value so a large retained
         # manifest does not multiply the temporary memory for the whole page.
-        batches = (
-            results.values("snapshot_id")
-            .annotate(rows=Aggregate(JSONArray(*columns), function="json_group_array", output_field=JSONField()))
-            .values_list("rows", flat=True)
-            .iterator(chunk_size=1)
-        )
-        rows = (row for batch in batches for row in batch)
+        packed = Aggregate(JSONArray(*columns), function="json_group_array", output_field=JSONField())
+        if grid:
+            # Grouping by snapshot after the rowid lookup makes SQLite sort
+            # entire raw manifests before CASE can discard them. Drive one
+            # aggregate per displayed PK instead, within the same SQL statement.
+            batch = results.values(_group=Value(1)).annotate(rows=packed).values("rows")
+            groups = Snapshot.objects.filter(pk__in=snapshots_by_hex).order_by().values_list("pk", Subquery(batch))
+        else:
+            groups = results.values("snapshot_id").annotate(rows=packed).values_list("snapshot_id", "rows")
+        # The outer group already identifies the snapshot. Avoid encoding,
+        # decoding and normalizing the same UUID once per hook (often 80+).
+        batches = ((pk.hex, batch) for pk, batch in groups.iterator(chunk_size=1))
     else:
-        rows = results.values_list(*columns)
-    for result_id, snapshot_id, plugin, status, output_size, output_str, output_files_json, has_saved_output in rows:
-        # PostgreSQL renders uuid as text with dashes; SQLite stores bare hex.
-        summary = summaries[snapshot_id.replace("-", "")]
-        if not plugin:
-            summary.unnamed_status_counts[status] += 1
-            continue
-        summary.results.append(
-            ListResult(
-                result_id.replace("-", ""),
-                snapshot_id.replace("-", ""),
-                plugin,
-                status,
-                output_size or 0,
-                output_str,
-                output_files_json,
-                has_saved_output,
-            ),
-        )
+        # A page can have thousands of hooks but only a few dozen parents.
+        # Use the same text projection as result IDs to avoid constructing a
+        # UUID and a CompactUUID for every repeated PostgreSQL foreign key.
+        rows = results.values_list(Cast("snapshot_id", output_field=CharField()), *columns)
+        batches = ((row[0].replace("-", ""), (row[1:],)) for row in rows)
+    for snapshot_id, batch in batches:
+        summary = summaries[snapshot_id]
+        for result_id, plugin, status, output_size, output_str, output_files_json, has_saved_output in batch:
+            if not plugin:
+                summary.unnamed_status_counts[status] += 1
+                continue
+            # PostgreSQL renders uuid as text with dashes; SQLite stores bare hex.
+            summary.results.append(
+                ListResult(
+                    result_id.replace("-", "") if "-" in result_id else result_id,
+                    snapshot_id,
+                    plugin,
+                    status,
+                    output_size or 0,
+                    output_str,
+                    output_files_json,
+                    has_saved_output,
+                ),
+            )
 
     for snapshot_hex, summary in summaries.items():
-        summary.results.sort(key=lambda result: (result.plugin, result.id))
+        summary.results.sort(key=attrgetter("plugin", "id"))
         plugin_counts = Counter(result.plugin for result in summary.results)
         for result in summary.results:
             # A single hook uses the stored size and caches its resolved link.

@@ -119,6 +119,8 @@ def _write_page(destination, snapshot_id, page_url, root, path, links, report_by
 
 
 def _snapshot_files(root):
+    from archivebox.core.collection_dedupe import permitted_shared_file
+
     # Discovery and copying must select the same files: collection-wide size
     # metadata includes other export formats and cannot enforce this limit.
     for current, directories, filenames in os.walk(root):
@@ -127,7 +129,8 @@ def _snapshot_files(root):
             source = Path(current) / filename
             if source.parent == root and filename in {"index.html", "index.json", "index.jsonl"}:
                 continue
-            if source.resolve().is_relative_to(root) and source.is_file():
+            resolved = source.resolve()
+            if (resolved.is_relative_to(root) or permitted_shared_file(root, source, resolved)) and source.is_file():
                 yield source
 
 
@@ -194,7 +197,8 @@ def write_static_site(destination, snapshots, *, title, progress, max_bytes=0):
         player_files[snapshot_id] = {}
         matched = {}
         # Include complete saved plugin output trees, including Git dotfiles.
-        # Never follow directory links or file links outside the snapshot.
+        # Materialize approved shared files even when their source snapshot
+        # was omitted from the export. An offline reader has no collection.
         for source in _snapshot_files(root):
             relative = source.relative_to(root)
             target = target_root / relative
@@ -207,6 +211,15 @@ def write_static_site(destination, snapshots, *, title, progress, max_bytes=0):
             if provider := file_players.get(source.suffix.lower()):
                 player_files[snapshot_id][path] = provider
                 continue
+            # OutputManifest omits shell scripts and logs as potential hook
+            # metadata. A saved source file still needs a portable text viewer.
+            # Use this existing copy pass and leave plugin-specific players first.
+            if (
+                source.suffix.lower() in {".sh", ".log"}
+                and ".hooks" not in relative.parts
+                and not path.endswith((".stdout.log", ".stderr.log"))
+            ):
+                player_files[snapshot_id][path] = ""
             for provider, matches, paths in providers:
                 if matches(path):
                     player_files[snapshot_id][path] = provider

@@ -528,6 +528,29 @@ def serve_plugin_replay_asset(path: str, config, response_class, *, provider: st
 
 
 @lru_cache(maxsize=1)
+def get_installed_replay_asset_provider():
+    # Only the first ordinary replay asset handler can make this promise
+    # without running another provider's view during admission.
+    for module in get_plugin_presentation_modules():
+        if callable(getattr(module, "serve_replay_asset_response", None)):
+            return module if callable(getattr(module, "installed_replay_asset", None)) else None
+    return None
+
+
+def prepare_installed_replay_assets(plugins, config):
+    from django.http import HttpResponse
+
+    from archivebox.core.staticfiles import MAX_CACHED_ASSET_BYTES
+
+    for name, plugin in plugins.items():
+        if not plugin.manifest.get("replay_assets"):
+            continue
+        module = get_plugin_presentation_module(name)
+        if prepare := getattr(module, "prepare_installed_replay_assets", None):
+            prepare(config, HttpResponse, max_asset_bytes=MAX_CACHED_ASSET_BYTES)
+
+
+@lru_cache(maxsize=1)
 def get_replay_document_providers():
     """Load declared document transforms without importing them during catalog discovery."""
     providers = []
@@ -777,6 +800,50 @@ DEFAULT_TEMPLATES = {
         </iframe>
     """,
 }
+
+
+@lru_cache(maxsize=1)
+def get_snapshot_list_views() -> dict[str, dict[str, Any]]:
+    """Each snapshot_list/<mode>/index.html owns one dropdown entry."""
+    modes = {}
+    builtin = Path(__file__).parents[1] / "templates/snapshot_list"
+    folders = [(None, path.parent) for path in builtin.glob("*/index.html")]
+    for name, folder in [*folders, *template_directories("snapshot_list", "index.html")]:
+        if folder.name in modes:
+            raise ValueError(f"Duplicate snapshot_list entry: {modes[folder.name]['template']} and {folder}")
+        # Keep saved view URLs stable when a plugin changes its menu label.
+        title = folder / "title.txt"
+        # An older collection template can predate a bundled display name.
+        # Only inherit the label. The selected template still owns its query.
+        if name and not title.is_file():
+            title = BUILTIN_PLUGINS_DIR / name / "templates" / "snapshot_list" / folder.name / "title.txt"
+        query = folder / "query.txt"
+        icon = folder / "icon.svg"
+        modes[folder.name] = {
+            "plugin": name,
+            "title": title.read_text().strip() if title.is_file() else folder.name.replace("_", " ").title(),
+            "query": query.read_text().strip() if query.is_file() else "",
+            "icon": mark_safe(icon.read_text().strip()) if icon.is_file() else "",
+            "template": folder / "index.html",
+        }
+    return dict(sorted(modes.items(), key=lambda pair: (pair[0] not in ("list", "grid"), pair[0] != "list", pair[0])))
+
+
+def template_directories(section, filename):
+    """A directory identifies a view independently of its distribution package."""
+    seen = {}
+    for name, plugin in get_plugin_catalog().items():
+        root = plugin.path / "templates" / section
+        for path in sorted(root.glob(f"*/{filename}")):
+            folder = path.parent
+            if not path.is_file() or not path.resolve().is_relative_to(plugin.path.resolve()):
+                raise ValueError(f"Invalid plugin template {path}")
+            if not re.fullmatch("[a-z0-9_-]+", folder.name):
+                raise ValueError(f"Invalid {section} name: {folder.name}")
+            if folder.name in seen:
+                raise ValueError(f"Duplicate {section} entry: {seen[folder.name]} and {folder}")
+            seen[folder.name] = folder
+            yield name, folder
 
 
 @lru_cache(maxsize=2048)

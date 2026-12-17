@@ -139,6 +139,13 @@ def test_capture_metadata_does_not_load_crawl_intake(client, api_admin_user, api
     # once per snapshot/result while serializing the response.
     assert not any(f'FROM "{Crawl._meta.db_table}"' in sql for sql in selected), selected
     assert sum('FROM "auth_user"' in sql for sql in selected) <= 1, selected
+    if endpoint.startswith("snapshot"):
+        # Nested results share the snapshot the API already loaded. A second
+        # count or owner join scales poorly when polling a capture per request.
+        result_reads = [sql for sql in selected if 'FROM "core_archiveresult"' in sql]
+        assert len(result_reads) == 1, result_reads
+        assert 'JOIN "core_snapshot"' not in result_reads[0], result_reads
+        assert '"env"' not in result_reads[0], result_reads
     crawl.refresh_from_db()
     assert crawl.urls == urls
 

@@ -52,6 +52,14 @@ def test_full_viewer_selects_only_needed_manifests(snapshot, plugin, source):
     with CaptureQueriesContext(connection) as queries:
         rendered = plugin_full(Context({}), results[plugin])
     manifest_queries = [query["sql"] for query in queries if '"core_archiveresult"' in query["sql"] and '"output_files"' in query["sql"]]
+    if plugin in {"gallerydl", "liteparse", "responses"}:
+        # Opening a directory loads the real listing, never a second copy
+        # of the complete snapshot manifest in the card document.
+        assert not manifest_queries
+        assert "layout=grid" in rendered
+        assert f"/{plugin}/" in rendered
+        assert "asset-127.html" not in rendered
+        return
     assert len(manifest_queries) == 1, manifest_queries
     assert '"plugin" IN (' in manifest_queries[0]
     assert '"output_str"' not in manifest_queries[0].split(" FROM ")[0]
@@ -126,12 +134,27 @@ def test_full_viewers_render_saved_sibling_files(snapshot, live_server, browser_
             response = page.goto(f"{origin}/{plugin}/{next(iter(outputs[plugin]))}?preview=1")
             assert response.status == 200
             if plugin in {"gallerydl", "responses", "liteparse"}:
+                expect(page.get_by_role("button", name="Icon grid")).to_have_attribute("aria-pressed", "true")
                 expect(page.locator("#gallery .tile")).to_have_count(1)
                 page.wait_for_function("document.querySelector('#gallery img')?.naturalWidth > 0")
                 if plugin == "gallerydl":
                     page.locator("#gallery .tile > a").click()
-                    expect(page.locator("#viewer")).to_be_visible()
-                    expect(page.locator("#viewer-name")).to_have_text("example.png")
+                    expect(page.locator("#preview")).to_be_visible()
+                    expect(page.locator("#filename")).to_have_text("example.png")
+                    expect(page.get_by_role("button", name="Split view")).to_have_attribute("aria-pressed", "true")
+                    page.frame_locator("#content iframe").locator("img").wait_for()
+                    page.get_by_role("button", name="List view").click()
+                    expect(page.locator("#preview")).to_be_hidden()
+                    expect(page.locator(".directory-list")).to_be_visible()
+                    page.get_by_role("button", name="Split view").click()
+                    expect(page.locator("#filename")).to_have_text("example.png")
+                    page.get_by_role("button", name="Icon grid").click()
+                    page.locator("#search").fill("missing")
+                    expect(page.locator("#gallery .tile:visible")).to_have_count(0)
+                    page.locator("#search").fill("example")
+                    expect(page.locator("#gallery .tile:visible")).to_have_count(1)
+                elif plugin == "responses":
+                    expect(page.locator("#gallery .source-url")).to_have_attribute("title", f"https://example.com/{source_name}")
                 elif plugin == "liteparse":
                     expect(page.locator(".text-preview")).to_have_text("Archived image transcription")
                     page.get_by_role("button", name="Images 1", exact=True).click()
@@ -145,7 +168,12 @@ def test_full_viewers_render_saved_sibling_files(snapshot, live_server, browser_
                 expect(page.locator(".link-copy")).to_contain_text("Saved social title")
                 page.wait_for_function("document.querySelector('.site-icon')?.naturalWidth > 0")
             elif plugin == "git":
-                expect(page.locator("#entries")).to_contain_text("README.md")
+                listing = page.frame_locator("#repository-archive iframe")
+                expect(listing.locator("#entries")).to_contain_text("README.md")
+                listing.get_by_role("button", name="Icon grid").click()
+                expect(listing.locator("#gallery .tile")).to_have_count(1)
+                listing.get_by_role("button", name="Split view").click()
+                expect(listing.locator("#filename")).to_have_text("README.md")
                 expect(page.locator("#description")).to_have_text("Saved repository description")
                 expect(page.locator("#readme iframe").content_frame.locator("body")).to_contain_text("Saved repository")
             else:
@@ -218,3 +246,110 @@ def test_ytdlp_viewer_pairs_trimmed_media_with_metadata(snapshot, live_server, b
         page.locator("audio").evaluate("audio => audio.play()")
         page.wait_for_function("document.querySelector('audio').currentTime > 0")
         browser.close()
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("suffix", [".mp4", ".mp4.part"])
+def test_files_streams_media_with_byte_ranges(snapshot, live_server, browser_runtime, suffix):
+    from pathlib import Path
+    from urllib.parse import urlsplit
+
+    from playwright.sync_api import expect, sync_playwright
+
+    from archivebox.core.routes_util import get_snapshot_host
+    from archivebox.core.templatetags.core_tags import _list_media_files
+    from archivebox.machine.models import Machine
+
+    machine = Machine.current()
+    machine.config = {**machine.config, "BASE_URL": f"http://archivebox.localhost:{urlsplit(live_server.url).port}"}
+    machine.save(update_fields=["config"])
+    snapshot.permissions = "public"
+    snapshot.save(update_fields=["permissions"])
+    # This fast-start MP4 keeps its playback index before the frames, so its
+    # first half is playable even when yt-dlp stops before the download ends.
+    data = (Path(__file__).parents[2] / "publicsite/assets/archivebox.mp4").read_bytes()
+    interrupted = suffix.endswith(".part")
+    if interrupted:
+        data = data[: len(data) // 2]
+    folder = snapshot.output_dir / "ytdlp"
+    folder.mkdir(parents=True, exist_ok=True)
+    video = folder / f"archivebox{suffix}"
+    video.write_bytes(data)
+    result = ArchiveResult.objects.create(
+        snapshot=snapshot,
+        plugin="ytdlp",
+        status="failed" if interrupted else "succeeded",
+        output_str="yt-dlp interrupted" if interrupted else video.name,
+        output_files={video.name: {"size": len(data)}},
+    )
+    origin = f"http://{get_snapshot_host(snapshot.archive_path_from_db)}"
+    url = f"{origin}/ytdlp/{video.name}?raw=1"
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(
+            executable_path=str(browser_runtime["chrome_binary"]),
+            args=["--host-resolver-rules=MAP *.archivebox.localhost 127.0.0.1"],
+        )
+        page = browser.new_page()
+        response = page.goto(f"{origin}/ytdlp/?files=1")
+        assert response and response.status == 200
+        row = page.locator("tr.directory-entry").filter(has_text=video.name)
+        expect(row.locator(".entry-type")).to_have_text("video/mp4")
+        with page.expect_response(lambda r: r.url == url and r.status == 206):
+            row.locator("a.entry").click()
+        player = page.locator("#content video")
+        assert player.evaluate("el => el.src") == url
+        player.evaluate("el => { el.muted = true; return el.play(); }")
+        page.wait_for_function("document.querySelector('video').currentTime > 0.1")
+        assert page.evaluate(
+            """async url => {
+            const response = await fetch(url, {headers: {Range: "bytes=16-31"}});
+            return [response.status, response.headers.get("Content-Type"), response.headers.get("Content-Range"),
+                    Array.from(new Uint8Array(await response.arrayBuffer()))];
+        }""",
+            url,
+        ) == [206, "video/mp4", f"bytes 16-31/{len(data)}", list(data[16:32])]
+        browser.close()
+    (saved,) = _list_media_files(result)
+    assert saved["is_video"] and saved["is_browser_playable"]
+    result.refresh_from_db()
+    assert result.status == ("failed" if interrupted else "succeeded")
+    assert video.read_bytes() == data
+
+
+@pytest.mark.django_db(transaction=True)
+def test_raw_package_download_preserves_compressed_bytes(snapshot, live_server):
+    import tarfile
+    from pathlib import Path
+    from urllib.parse import urlsplit
+
+    from archivebox.core.routes_util import get_snapshot_host
+    from archivebox.machine.models import Machine
+    from archivebox.tests.conftest import localhost_session
+
+    port = urlsplit(live_server.url).port
+    machine = Machine.current()
+    machine.config = {**machine.config, "BASE_URL": f"http://archivebox.localhost:{port}"}
+    machine.save(update_fields=["config"])
+    snapshot.permissions = "public"
+    snapshot.save(update_fields=["permissions"])
+    folder = snapshot.output_dir / "packageregistry"
+    folder.mkdir(parents=True, exist_ok=True)
+    package = folder / "archivebox.tar.gz"
+    with tarfile.open(package, "w:gz") as archive:
+        archive.add(Path(__file__).parents[2] / "pyproject.toml", arcname="pyproject.toml")
+    data = package.read_bytes()
+    url = f"http://{get_snapshot_host(snapshot.archive_path_from_db)}/packageregistry/{package.name}?raw=1"
+    with localhost_session() as session:
+        response = session.get(url)
+        assert response.status_code == 200
+        assert "Content-Encoding" not in response.headers
+        assert response.content == data
+        partial = session.get(url, headers={"Range": "bytes=0-31"})
+        assert partial.status_code == 206
+        assert partial.content == data[:32]
+        # A bounded thumbnail read can legitimately exceed a small file.
+        prefix = session.get(url, headers={"Range": "bytes=0-4194303"})
+        assert prefix.status_code == 206 and prefix.content == data
+        assert prefix.headers["Content-Range"] == f"bytes 0-{len(data) - 1}/{len(data)}"
+        past_end = session.get(url, headers={"Range": f"bytes={len(data)}-"})
+        assert past_end.status_code == 416

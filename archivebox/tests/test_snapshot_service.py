@@ -42,6 +42,98 @@ def _snapshot_state(cwd: Path, url: str) -> dict[str, object]:
         }
 
 
+@pytest.mark.parametrize("same_path", [True, False])
+def test_crawl_size_stop_counts_each_output_path_once(admin_user, same_path):
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    from archivebox.crawls.models import Crawl
+    from archivebox.services.snapshot_service import prepare_completed_snapshot
+
+    crawl = Crawl.objects.create(
+        urls="https://capture.invalid/one",
+        created_by=admin_user,
+        config={"CRAWL_MAX_SIZE": 100, "CRAWL_TIMEOUT": 0},
+    )
+    lease = timezone.now() + timedelta(minutes=10)
+    current = Snapshot.objects.create(url="https://capture.invalid/one", crawl=crawl, status=Snapshot.StatusChoices.STARTED, retry_at=lease)
+    sibling = Snapshot.objects.create(
+        url="https://capture.invalid/two",
+        crawl=crawl,
+        status=Snapshot.StatusChoices.QUEUED,
+        retry_at=timezone.now(),
+    )
+    root = Path(current.output_dir) / "screenshot"
+    root.mkdir(parents=True, exist_ok=True)
+    for seq, name in enumerate(("first.png", "first.png" if same_path else "second.png")):
+        (root / name).write_bytes(b"local observation" + bytes(63))
+        assert (root / name).stat().st_size == 80
+        ArchiveResult.objects.create(
+            snapshot=current,
+            plugin="screenshot",
+            hook_name=f"on_Snapshot__{10 + seq}_screenshot.js",
+            status=ArchiveResult.StatusChoices.SUCCEEDED,
+            output_str=name,
+            output_files={name: {"size": 80, "mimetype": "image/png"}},
+            output_size=80,
+        )
+    current.refresh_from_db()
+    assert current.output_size == 160
+    assert prepare_completed_snapshot(str(current.pk), owned_retry_at=lease, was_sealed=False) is not None
+    current.finalize_output_metadata()
+    current.refresh_from_db()
+    sibling.refresh_from_db()
+    assert current.output_size == (80 if same_path else 160)
+    assert sibling.status == (Snapshot.StatusChoices.QUEUED if same_path else Snapshot.StatusChoices.SEALED)
+
+
+def test_crawl_size_verification_uses_one_statement_only_at_the_limit(admin_user, django_assert_num_queries):
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    from archivebox.crawls.models import Crawl
+
+    crawl = Crawl.objects.create(
+        urls="https://capture.invalid/three",
+        created_by=admin_user,
+        config={"CRAWL_MAX_SIZE": 100, "CRAWL_TIMEOUT": 0},
+    )
+    other = Crawl.objects.create(urls="https://capture.invalid/four", created_by=admin_user)
+    Snapshot.objects.create(url=crawl.urls, crawl=crawl, status=Snapshot.StatusChoices.SEALED, retry_at=None, output_size=120)
+    Snapshot.objects.create(url=other.urls, crawl=other, status=Snapshot.StatusChoices.SEALED, retry_at=None, output_size=10_000)
+    with django_assert_num_queries(1):
+        assert crawl._crawl_output_size_from_results() == 120
+
+    active = Snapshot.objects.create(
+        url="https://capture.invalid/active",
+        crawl=crawl,
+        status=Snapshot.StatusChoices.STARTED,
+        retry_at=timezone.now(),
+    )
+    for hook in ("hook-one", "hook-two"):
+        ArchiveResult.objects.create(
+            snapshot=active,
+            plugin="screenshot",
+            hook_name=hook,
+            status=ArchiveResult.StatusChoices.SUCCEEDED,
+            output_files={"shared.png": {"size": 80}},
+            output_size=80,
+        )
+    with django_assert_num_queries(1):
+        assert crawl._crawl_output_size_from_results() == 200
+    controls = dict(crawl.config)
+    controls["CRAWL_MAX_SIZE"] = 1000
+    with django_assert_num_queries(2):  # The existing aggregate and snapshot count only.
+        assert crawl.limit_stop_reason(config=controls, verify_output_size=True) == ""
+
+    controls["CRAWL_TIMEOUT"] = 1
+    Snapshot.objects.filter(crawl=crawl).update(created_at=timezone.now() - timedelta(minutes=1))
+    with django_assert_num_queries(1):  # Existing timeout query wins before any size query.
+        assert crawl.limit_stop_reason(config=controls, verify_output_size=True) == "crawl_timeout"
+
+
 def test_snapshot_completion_preserves_retry_scheduled_during_active_run(tmp_path, admin_user):
     from datetime import timedelta
 

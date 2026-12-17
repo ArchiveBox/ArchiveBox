@@ -324,6 +324,26 @@ class PluginConfigFormMixin:
             self.add_error("config", f"URL_{error['field'].upper()}: {error['message']}")
         return merged
 
+    @classmethod
+    def get_plugin_groups(cls, *, include_system=False):
+        from archivebox.config.common import SYSTEM_PLUGIN_NAMES
+
+        grouped_plugins = get_plugin_catalog().groups()
+        category_specs = list(cls.plugin_group_specs)
+        known_categories = {category for category, _field_name, _title in category_specs}
+        # Importers are source commands rather than capture selections. Pages
+        # that expose their settings opt in through plugin_group_specs.
+        extra_categories = sorted(set(grouped_plugins) - known_categories - {"importers"})
+        category_specs.extend((category, "other_plugins", _config_label(category)) for category in extra_categories)
+        return [
+            (
+                field_name,
+                title,
+                tuple(plugin for plugin in grouped_plugins.get(category, []) if include_system or plugin.name not in SYSTEM_PLUGIN_NAMES),
+            )
+            for category, field_name, title in category_specs
+        ]
+
     def build_plugin_groups(
         self,
         runtime_config: Mapping[str, Any] | None = None,
@@ -341,18 +361,10 @@ class PluginConfigFormMixin:
         if binary_url_lookup is None:
             binary_url_lookup = build_required_binary_url_lookup(plugin_configs, [runtime_config])
         self.plugin_config_binary_urls = get_plugin_config_binary_urls(runtime_config, binary_url_lookup)
-        grouped_plugins = catalog.groups()
-
-        category_specs = list(self.plugin_group_specs)
-        known_categories = {category for category, _field_name, _title in category_specs}
-        # Importers are source commands rather than capture selections. Pages
-        # that expose their settings opt in through plugin_group_specs.
-        extra_categories = sorted(set(grouped_plugins) - known_categories - {"importers"})
-        category_specs.extend((category, "other_plugins", _config_label(category)) for category in extra_categories)
         group_specs = []
         field_choices: dict[str, list[tuple[str, str]]] = {}
-        for category, field_name, title in category_specs:
-            plugin_names = tuple(plugin.name for plugin in grouped_plugins.get(category, []) if plugin.name in all_plugins)
+        for field_name, title, plugins in self.get_plugin_groups(include_system=getattr(self, "system_settings", False)):
+            plugin_names = tuple(plugin.name for plugin in plugins)
             group_specs.append((field_name, title, "", "", "", plugin_names))
             if field_name in self.fields:
                 field_choices.setdefault(field_name, []).extend(

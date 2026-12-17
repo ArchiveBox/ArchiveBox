@@ -2,6 +2,7 @@ import json
 from datetime import datetime, timedelta
 from pathlib import Path
 from threading import Thread
+from time import monotonic
 from typing import cast
 
 import pytest
@@ -592,16 +593,23 @@ def test_rest_crawl_delete_stops_active_capture_without_waiting_for_origin(initi
         assert blocking_http_server.request_started.wait(35), "wget did not reach the live origin"
         state = get_crawl_runtime_state(initialized_archive, crawl_id)
         assert state["crawl_status"] == Crawl.StatusChoices.STARTED
-        assert any(result["plugin"] == "wget" and result["status"] == ArchiveResult.StatusChoices.STARTED for result in state["results"])
+        # Native wget can reach the origin before its STARTED result is persisted.
+        assert not blocking_http_server.request_peer_closed()
         with use_archivebox_db(initialized_archive):
             crawl = Crawl.objects.get(id=crawl_id)
             snapshot = crawl.snapshot_set.get()
             paths = (Path(crawl.output_dir), Path(snapshot.output_dir))
 
-        deleted = live_api_request(port, "delete", f"/api/v1/crawls/crawl/{crawl_id}", api_token=api_token, timeout=7)
+        delete_timeout = 7
+        delete_deadline = monotonic() + delete_timeout
+        deleted = live_api_request(port, "delete", f"/api/v1/crawls/crawl/{crawl_id}", api_token=api_token, timeout=delete_timeout)
         assert deleted.status_code == 200, deleted.text
         assert deleted.json()["deleted_snapshots"] == 1
         assert not blocking_http_server.release_response.is_set()
+        # The origin can observe the downloader's socket close just after DELETE returns.
+        assert blocking_http_server.request_peer_closed(timeout=max(0, delete_deadline - monotonic())), (
+            "wget is still connected to the blocked origin"
+        )
         with use_archivebox_db(initialized_archive):
             assert not Crawl.objects.filter(id=crawl_id).exists()
             assert not Snapshot.objects.filter(pk=snapshot.pk).exists()

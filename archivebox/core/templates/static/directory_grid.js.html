@@ -1,0 +1,299 @@
+{% load core_tags %}
+        // The same export can be opened via file:// or served over HTTP.
+        if (!viewParams.has("layout") && location.hash.startsWith("#layout=")) {
+          for (const [key, value] of new URLSearchParams(location.hash.slice(1))) {
+            if (["layout", "type"].includes(key)) viewParams.set(key, value);
+          }
+        }
+        const gallery = byId("gallery"), filters = byId("grid-filters");
+        let layout = "list", previousLayout = "list", lastFile;
+        let group = viewParams.get("type") || "All", domain = "", gridFiles, gridGroups;
+        const groups = ["All", "Video", "Audio", "Documents", "Images", "HTML", "Binary", "Fonts", "Code", "XHR / Fetch"];
+        const icons = ["📁", "🎞", "🎵", "📕", "🖼", "🌐", "📦", "Aa", "📄"];
+        function fileGroup(file) {
+          if (file.directory) return "";
+          const type = file.original?.type || file.type || mime(file.name);
+          if (file.open && /(?:^license$|^readme$|\.(?:txt|log|md|markdown|jsonl?|toml|ini|cfg|conf|xml|ya?ml|ts|tsx|jsx?|py|sh|css|go|rs|c|h|cpp|java|rb|php|swift|kt|lua|pl|sql|gitignore))$/i.test(file.name)) return "Code";
+          if (type.startsWith("video/")) return "Video";
+          if (type.startsWith("audio/")) return "Audio";
+          if (/pdf|epub|office|msword|presentation|spreadsheet/.test(type)) return "Documents";
+          if (type.startsWith("image/")) return "Images";
+          if (/html/.test(type)) return "HTML";
+          if (/font|woff/.test(type)) return "Fonts";
+          if (/^text\/|json|xml|javascript|ecmascript|sql|yaml|toml|graphql/.test(type) || file.row.querySelector("pre")) return "Code";
+          return "Binary";
+        }
+        // Keep the list and grid on one set of entries. The grid can group
+        // duplicate bodies, but the list always exposes every archived file.
+        async function prepareGrid(entries) {
+          let categories = groups;
+          {% if directory_plugin %}{% plugin_ui directory_plugin "directory_grid" %}{% endif %}
+          if (files !== entries) return;
+          const seen = new Map(), domains = new Map();
+          gridFiles = [];
+          for (const file of entries) {
+            if (file.companion) continue;
+            const prior = file.hash && seen.get(file.hash);
+            const item = prior || file;
+            if (!prior) {
+              file.group = fileGroup(file);
+              file.domains = new Set();
+              file.copies = 0;
+              file.keywords = "";
+              gridFiles.push(file);
+              if (file.hash) seen.set(file.hash, file);
+            }
+            item.copies++;
+            item.xhr ||= file.xhr;
+            item.keywords += [file.name, file.source, file.original?.name, file.type].join(" ").toLowerCase() + " ";
+            if (file.source) {
+              try {
+                const host = new URL(file.source).host;
+                if (host && !item.domains.has(host)) {
+                  item.domains.add(host);
+                  domains.set(host, (domains.get(host) || 0) + 1);
+                }
+              } catch { /* A malformed source URL has no domain. */ }
+            }
+          }
+          gridFiles.sort((a,b) => groups.indexOf(a.group) - groups.indexOf(b.group) || b.size - a.size);
+          gridGroups = categories.filter(key => key === "All" || categories !== groups ||
+            gridFiles.some(file => file.group === key || (key === "XHR / Fetch" && file.xhr)));
+          if (!gridGroups.includes(group)) group = "All";
+          filters.replaceChildren();
+          if (gridGroups.length > 2 || categories !== groups || viewParams.has("type")) {
+            for (const key of gridGroups) {
+              const button = el("button");
+              button.dataset.group = key;
+              button.onclick = () => {
+                group = key;
+                if (key === "All") viewParams.delete("type");
+                else viewParams.set("type", key);
+                saveLayout();
+                renderRows();
+              };
+              filters.append(button);
+            }
+          }
+          if (domains.size) {
+            const select = el("select");
+            select.setAttribute("aria-label", "Filter domains");
+            select.add(new Option("All domains", ""));
+            for (const [host, total] of [...domains].sort((a,b) => b[1] - a[1])) {
+              select.add(new Option(host + " (" + total + ")", host));
+            }
+            select.onchange = () => { domain = select.value; renderRows(); };
+            filters.append(select);
+          }
+          if (layout === "grid") renderRows();
+        }
+        // ZIP members have no independent URL. Read only small visible
+        // thumbnails through the same ranged, CRC-checked stream as split view.
+        const gridPreviews = new IntersectionObserver(items => {
+          for (const item of items) {
+            if (!item.isIntersecting) continue;
+            const pre = item.target;
+            gridPreviews.unobserve(pre);
+            const file = pre.file;
+            if (pre.tagName === "IMG") {
+              file.open().then(stream => new Response(stream).blob()).then(blob => {
+                const url = URL.createObjectURL(blob);
+                pre.addEventListener("load", () => URL.revokeObjectURL(url), {once: true});
+                pre.onerror = () => URL.revokeObjectURL(url);
+                pre.src = url;
+              }).catch(() => pre.replaceWith(el("span", "🖼")));
+              continue;
+            }
+            // Avoid a second transfer when the list already cached this small
+            // source. Only large text files need a bounded prefix.
+            const options = file.size > 150 * 1024 ? {headers: {Range: "bytes=0-153599"}} : {};
+            const response = file.url ? fetch(file.url, options) : file.open().then(stream => new Response(stream));
+            response
+              .then(response => {
+                if (!response.ok) throw new Error(response.status);
+                return response.text();
+              })
+              .then(text => {
+                if (file.text) text = file.text(text);
+                else if (/json/.test(file.type)) {
+                  try { text = JSON.stringify(JSON.parse(text), null, 2); } catch { /* A partial JSON document is still readable. */ }
+                }
+                pre.textContent = text.slice(0, 12000);
+                if (!file.text && !/\.txt$/i.test(file.name)) highlightCode(pre);
+              })
+              .catch(() => { pre.textContent = file.name; });
+          }
+        }, {rootMargin: "160px"});
+        function gridTile(file) {
+          const tile = el("figure", null, "tile");
+          const entry = file.row.querySelector(".entry");
+          const link = el(entry.href ? "a" : "button");
+          if (entry.href) link.href = entry.href;
+          link.title = file.name;
+          link.setAttribute("aria-label", file.name);
+          link.onclick = event => {
+            if (entry.href && (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey)) return;
+            event.preventDefault();
+            entry.click();
+          };
+          const caption = el("figcaption"), details = el("div", null, "details");
+          const label = el("span");
+          details.append(label);
+          const size = file.directory ? "Folder" : bytes(file.size);
+          const metadata = dimensions => {
+            label.textContent = [size, dimensions, file.copies > 1 && "×" + file.copies].filter(Boolean).join(" · ");
+            label.title = label.textContent;
+          };
+          metadata();
+          const original = file.original || file;
+          if (file.group === "Images" && (original.url || (file.open && file.size <= 2 * 1024 * 1024))) {
+            const img = el("img");
+            img.loading = "lazy";
+            img.decoding = "async";
+            img.alt = original.name;
+            img.onload = () => metadata(img.naturalWidth + " × " + img.naturalHeight);
+            if (original.url) img.src = original.url;
+            else {
+              img.file = file;
+              gridPreviews.observe(img);
+            }
+            link.append(img);
+          } else if (file.original?.type === "application/pdf") {
+            const pdf = el("iframe");
+            pdf.loading = "lazy";
+            pdf.title = original.name;
+            pdf.src = original.url + "#toolbar=0&navpanes=0";
+            link.append(pdf);
+          }
+          if ((file.url || file.open) && location.protocol !== "file:" && (file.text || (["Code", "HTML"].includes(file.group) && file.size < 150 * 1024))) {
+            const pre = el("pre", "…", "text-preview");
+            pre.file = file;
+            if (link.childElementCount) link.className = "comparison";
+            link.append(pre);
+            gridPreviews.observe(pre);
+          }
+          if (!link.childElementCount) link.append(icons[Math.max(0, groups.indexOf(file.group))] || "📄");
+          let source;
+          try {
+            const url = new URL(file.source);
+            if (["http:", "https:"].includes(url.protocol)) source = url;
+          } catch { /* Most saved files have no original URL. */ }
+          const name = file.original?.name || file.name;
+          if (source) {
+            const button = el("button", source.pathname.split("/").pop() || source.host, "filename source-url");
+            button.title = file.source;
+            button.setAttribute("aria-label", "Copy URL: " + file.source);
+            button.onclick = async () => {
+              try { await navigator.clipboard.writeText(file.source); }
+              catch { window.prompt("Copy URL", file.source); }
+            };
+            caption.append(button);
+            const visit = el("a", "↗");
+            visit.href = source.href;
+            visit.target = "_blank";
+            visit.rel = "noopener noreferrer";
+            visit.title = "Open original URL";
+            details.append(visit);
+          } else {
+            const filename = el("span", name, "filename");
+            filename.title = name;
+            caption.append(filename);
+          }
+          for (const [title, url] of Object.entries(file.links || {})) {
+            const action = el("a", title);
+            action.href = url;
+            details.append(action);
+          }
+          if (file.preview) {
+            const fullscreen = byId("fullscreen").cloneNode(true);
+            fullscreen.removeAttribute("id");
+            fullscreen.className = "fullscreen";
+            fullscreen.hidden = false;
+            fullscreen.href = file.preview;
+            details.append(fullscreen);
+          }
+          const save = file.row.querySelector(".entry-download");
+          if (save) {
+            const download = save.cloneNode(true);
+            if (!download.href) download.onclick = () => save.click();
+            details.append(download);
+          }
+          caption.append(details);
+          tile.append(link, caption);
+          return tile;
+        }
+        function renderGrid(query) {
+          if (!gridFiles) return;
+          const tiles = document.createDocumentFragment();
+          const totals = new Map(gridGroups.map(key => [key, 0]));
+          for (const file of gridFiles) {
+            if (!file.keywords.includes(query) || (domain && !file.domains.has(domain))) continue;
+            totals.set("All", totals.get("All") + 1);
+            if (totals.has(file.group)) totals.set(file.group, totals.get(file.group) + 1);
+            if (file.xhr) totals.set("XHR / Fetch", totals.get("XHR / Fetch") + 1);
+            if (group !== "All" && (group === "XHR / Fetch" ? !file.xhr : group !== file.group)) continue;
+            file.tile ??= gridTile(file);
+            tiles.append(file.tile);
+          }
+          for (const button of filters.querySelectorAll("button")) {
+            const key = button.dataset.group;
+            button.textContent = key + " " + totals.get(key);
+            button.setAttribute("aria-pressed", String(group === key));
+          }
+          const visible = tiles.childElementCount;
+          gallery.replaceChildren(tiles);
+          byId("visible-file-count").textContent = visible + " / " + gridFiles.length;
+          byId("empty").hidden = visible > 0;
+        }
+        function saveLayout() {
+          if (compact) return;
+          viewParams.set("layout", layout);
+          if (layout === "split" && selected) viewParams.set("file", selected.path);
+          else viewParams.delete("file");
+          const url = new URL(location.href);
+          if (url.protocol === "file:") url.hash = viewParams;
+          else url.search = viewParams;
+          history.replaceState(history.state, "", url);
+        }
+        function setLayout(next) {
+          if (next === "split" && layout !== "split") previousLayout = layout;
+          layout = document.body.dataset.layout = next;
+          for (const button of byId("layouts").children) {
+            button.setAttribute("aria-pressed", String(button.dataset.layout === layout));
+          }
+          saveLayout();
+          // Keep the chosen view when navigating folders without carrying a
+          // selected filename or type filter into the next directory.
+          if (!archivePath && location.protocol !== "file:") {
+            for (const link of document.querySelectorAll("tr.folder a.entry, tr.parent a.entry, header a.toolbar-link:not([data-snapshot-page])")) {
+              const folder = new URL(link.href);
+              if (!folder.searchParams.has("files") || folder.searchParams.has("download")) continue;
+              folder.searchParams.set("layout", layout);
+              link.href = folder.href;
+            }
+          }
+          if (layout === "grid" && !gridFiles) prepareGrid(files).catch(report);
+          else renderRows();
+        }
+        function switchLayout(next) {
+          if (next === "split") {
+            const available = file => file && file.row.isConnected && !file.directory && (file.preview || !file.row.querySelector(".entry").href);
+            const file = available(lastFile) ? lastFile : files.find(available);
+            if (file) {
+              if (file !== selected) openFile(file);
+              file.row.scrollIntoView({block: "nearest"});
+            } else {
+              setLayout(next);
+              byId("preview").hidden = false;
+              modeButtons.hidden = true;
+              byId("fullscreen").hidden = byId("download").hidden = true;
+              byId("filename").textContent = "Select a file";
+            }
+          } else {
+            if (selected || layout === "split") closePreview(next);
+            else setLayout(next);
+          }
+        }
+        for (const button of byId("layouts").children) {
+          button.onclick = () => switchLayout(button.dataset.layout);
+        }

@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% load static tz %}
+{% block bodyclass %} class="snapshot-library-page"{% endblock %}
 {% load core_tags %}
 
 {% load search_field %}
@@ -30,8 +31,8 @@
         .snapshot-tags-cell,.snapshot-status-cell,.snapshot-size-cell {display:none}
         .public-snapshot-toolbar form {flex-basis:100%}
     }
-    @media(min-width:768px){#content.flex:has(>.snapshot-library){display:flex}}
-    @media(max-width:767px){#content.flex:has(>.snapshot-library){display:block}}
+    @media(min-width:768px){body.snapshot-library-page #content.flex{display:flex}}
+    @media(max-width:767px){body.snapshot-library-page #content.flex{display:block}}
 
     .public-snapshot-list {
         width: 100%;
@@ -295,7 +296,7 @@
         margin-bottom: 1px;
     }
 
-    #content .snapshot-url .link-favicon {
+    #content .snapshot-url :is(.link-favicon, .snapshot-favicon-slot) {
         display: block;
         width: 1em;
         height: 1em;
@@ -305,6 +306,7 @@
         object-fit: contain; opacity: 0.75; font-size: inherit;
     }
 
+    #content .snapshot-url .snapshot-favicon-slot { opacity: 1; }
     #content .snapshot-url .link-favicon-empty { display: none; }
     #content .snapshot-url .snapshot-url-web-prefix { display: none; }
     .snapshot-url-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
@@ -685,7 +687,7 @@
 {% block body %}
     {% partialdef search-results inline %}
     <div class="snapshot-library public-library">
-        {% if not search_retained %}{% include "core/folder_sidebar.html" %}{% endif %}
+        {% if not search_fragment %}{% include "core/folder_sidebar.html" %}{% endif %}
     <div id="content-main" class="public-snapshot-list">
         <div class="public-snapshot-toolbar">
             {% if not search_fragment %}
@@ -697,19 +699,12 @@
                 <input type="submit" value="Search">
             </form>
             {% endif %}
-            {% comment %}
-                Missing/stale totals are intentional on large collections: show rows
-                immediately and let a later normal reload pick up the cached count.
-                Do not fill this in with an extra count request or paginator.count:
-                the unfiltered paginator only knows the rows needed for navigation.
-                Use the optional public_* totals here and in the footer below.
-            {% endcomment %}
             <div class="public-snapshot-count">
                 {% if public_search_stream_pending %}
                     <span class="archivebox-search-stream-status" role="status" aria-live="polite"><progress value="0" max="{{ paginator.per_page }}" aria-label="Matches found for first page"></progress> Searching...</span>
                 {% else %}
-                    {{ page_obj.start_index }}-{{ page_obj.end_index }}{% if public_snapshot_count != None %} of {{ public_snapshot_count }}{% endif %}
-                    <span>(page {{ page_obj.number }}{% if public_page_count != None %} of {{ public_page_count }}{% endif %})</span>
+                    {{ page_obj.start_index }}-{{ page_obj.end_index }}{% if public_snapshot_count != None %} of {{ public_snapshot_count }}{% else %}<span data-public-total></span>{% endif %}
+                    <span>(page {{ page_obj.number }}{% if public_page_count != None %} of {{ public_page_count }}{% else %}<span data-public-pages></span>{% endif %})</span>
                 {% endif %}
             </div>
         </div>
@@ -719,7 +714,7 @@
                     <tr>
                         <th scope="col" class="snapshot-time">Saved</th>
                         <th scope="col" class="snapshot-preview-cell">Preview</th>
-                        <th scope="col">Snapshot{% if public_snapshot_count != None %} ({{ public_snapshot_count }}){% endif %}</th>
+                        <th scope="col">Snapshot{% if public_snapshot_count != None %} ({{ public_snapshot_count }}){% else %}<span data-public-snapshots></span>{% endif %}</th>
                         <th scope="col" class="snapshot-tags-cell">Tags</th>
                         <th scope="col" class="snapshot-status-cell">Status</th>
                         <th scope="col" class="snapshot-files-cell">Files</th>
@@ -727,9 +722,9 @@
                     </tr>
                 </thead>
                 <tbody>
-                    {% for link in object_list %}
-                        {% snapshot_index_row link %}
-                    {% empty %}{% if not search_retained %}
+                    {% if object_list %}
+                        {% snapshot_index_rows object_list %}
+                    {% elif not search_retained %}
                         <tr>
                             <td colspan="7" class="public-search-empty">
                                 {% if public_search_stream_pending %}
@@ -742,12 +737,13 @@
                                 {% endif %}
                             </td>
                         </tr>
-                    {% endif %}{% endfor %}
+                    {% endif %}
                 </tbody>
             </table>
         </div>
         {% if not search_retained %}{% include "core/snapshot_export_links.html" with export_urls=snapshot_export_urls export_caption=True export_class="snapshot-list-exports" %}{% endif %}
-        <div class="public-pagination" role="navigation" aria-label="Snapshot pages">
+        {% partialdef pagination inline %}
+        <div class="public-pagination" role="navigation" aria-label="Snapshot pages"{% if public_snapshot_count == None and not public_search_stream_pending %} data-pagination-pending{% elif public_snapshot_count != None %} data-total="{{ public_snapshot_count }}" data-pages="{{ public_page_count }}"{% endif %}>
             Showing {{ page_obj.start_index }}-{{ page_obj.end_index }}{% if public_snapshot_count != None %} of {{ public_snapshot_count }} total{% endif %}
             <br>
             <span class="step-links">
@@ -768,6 +764,7 @@
                 {% endif %}
             </span>
         </div>
+        {% endpartialdef %}
     </div>
     </div>
     {% endpartialdef %}
@@ -777,6 +774,31 @@
             window.archiveboxPublicSearchStreamReady = true
 
             {% include "includes/search_stream.js" %}
+            const rows = document.querySelector('#table-bookmarks tbody')
+            if (rows && 'IntersectionObserver' in window) {
+                const selector = 'template[data-public-snapshot-media]'
+                const visible = new IntersectionObserver(entries => {
+                    for (const entry of entries) {
+                        if (!entry.target.isConnected || !entry.isIntersecting) continue
+                        visible.unobserve(entry.target)
+                        const template = entry.target.querySelector(selector)
+                        if (template) template.replaceWith(template.content)
+                    }
+                })
+                const observeMedia = (node, watch) => {
+                    if (node.nodeType !== Node.ELEMENT_NODE) return
+                    node.querySelectorAll(selector).forEach(template => watch(template.parentElement))
+                }
+                // Browser-native lazy iframes and images may request rows far
+                // below the fold. Leave each URL inert until its box is visible.
+                observeMedia(rows, slot => visible.observe(slot))
+                new MutationObserver(records => {
+                    for (const record of records) {
+                        record.removedNodes.forEach(node => observeMedia(node, slot => visible.unobserve(slot)))
+                        record.addedNodes.forEach(node => observeMedia(node, slot => visible.observe(slot)))
+                    }
+                }).observe(rows, {childList: true})
+            }
             let activeSearch = null
 
             function setSearchLoading(controller) {
@@ -880,7 +902,7 @@
                     const doc = searchFragment(html)
                     if (controller.signal.aborted) return
                     if (!exportsUpdated) {
-                        window.archiveboxRefreshLibraryExportLinks?.(doc)
+                        window.archiveboxRefreshLibraryExportLinks?.(doc, listUrl.searchParams)
                         exportsUpdated = true
                     }
                     if (!doc.querySelector('.public-snapshot-count .archivebox-search-stream-status')) {
@@ -888,7 +910,9 @@
                     }
                     replaceRegionFromDocument(doc, '#table-bookmarks thead th:nth-child(3)')
                     syncSearchRows(document.querySelector('#table-bookmarks tbody'), doc.querySelector('#table-bookmarks tbody'), Number(response.headers.get('X-ArchiveBox-Search-Retained')))
-                    replaceRegionFromDocument(doc, '.public-pagination')
+                    const footer = doc.querySelector('.public-pagination')
+                    if (footer) document.querySelector('.public-pagination')?.replaceWith(footer)
+                    window.archiveboxLoadPagination?.()
                     setSearchLoading(controller)
                 }
 

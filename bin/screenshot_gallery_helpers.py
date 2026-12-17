@@ -1760,10 +1760,22 @@ def recipes(plan, split):
         raise ValueError("Gallery recipe partition no longer covers the exact assigned views")
 
 
-def identity():
+CAPTURE_PACKAGES = ("abx-plugins", "abx-dl", "abxpkg", "abxbus")
+
+
+def locked_capture_pins():
+    packages = tomllib.loads((REPO_DIR / "uv.lock").read_text(encoding="utf-8"))["package"]
+    entries = [(package["name"], package["version"]) for package in packages if package["name"] in CAPTURE_PACKAGES]
+    pins = dict(entries)
+    if len(entries) != len(CAPTURE_PACKAGES) or pins.keys() != set(CAPTURE_PACKAGES):
+        raise ValueError("uv.lock must contain exactly one version of each capture package")
+    return pins
+
+
+def identity(pins):
     return {
         **{key: os.environ[key] for key in ("GITHUB_SHA", "GITHUB_RUN_ID", "GITHUB_RUN_ATTEMPT")},
-        "pins": {package: version(package) for package in ("abx-plugins", "abx-dl", "abxpkg", "abxbus")},
+        "pins": pins,
         # Package metadata still names the release pin when PYTHONPATH selects
         # current plugin source; include that source in the shard identity.
         **({"PLUGIN_REVISION": os.environ["PLUGIN_REVISION"]} if os.environ.get("PLUGIN_REVISION") else {}),
@@ -1855,7 +1867,7 @@ def validate(lane, rows, root, digests, unavailable=()):
 
 def pack(lane, manifest, screenshot_root, bundle, unavailable=()):
     build = json.loads((screenshot_root / "build.json").read_text())
-    current = identity()
+    current = identity({package: version(package) for package in CAPTURE_PACKAGES})
     if build["revision"] != current["GITHUB_SHA"] or build["capture_count"] != len(build["files"]):
         raise ValueError("Native build differs from checked-out source or is incomplete")
     rows = read_rows(manifest)
@@ -1872,7 +1884,9 @@ def pack(lane, manifest, screenshot_root, bundle, unavailable=()):
 
 
 def merge(artifact_root, output, manifest, unavailable_out=None):
-    current = identity()
+    # Capture jobs record what they ran; assembly compares those receipts with
+    # the lockfile that produced their environments without installing them.
+    current = identity(locked_capture_pins())
     attempt = int(current["GITHUB_RUN_ATTEMPT"])
     lanes = ("base", *PUBLIC_LANES)
     bundles = {}

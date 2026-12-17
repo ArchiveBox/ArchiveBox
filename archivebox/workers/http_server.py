@@ -27,7 +27,7 @@ class WorkerApplication:
         assert self.application is not None, "Worker startup has not completed"
         # Read local resource/cgroup measurements off the event loop, once per
         # sampling interval rather than adding filesystem work to each request.
-        limit = await asyncio.to_thread(resource_admission.http_limit, self.workers, self.application.active)
+        limit = await asyncio.to_thread(resource_admission.http_request_limit, self.workers, self.application.active)
         self.application.resource_sample = resource_admission.http_sample
         if limit != self.application.max_active:
             self.application.max_active = limit
@@ -46,6 +46,7 @@ class WorkerApplication:
         from archivebox.core.replay_admission import ReplayAdmission
         from archivebox.config import CONSTANTS
         from archivebox.machine.models import Process
+        from django.db import connection
         from django.urls import reverse
 
         # Uvicorn spawns these children directly, bypassing Django runserver's
@@ -63,12 +64,23 @@ class WorkerApplication:
         # symbols adds filesystem reads and SVG parsing to every HTTP worker.
         reverse("public-index")
 
+        if connection.vendor == "postgresql":
+            # ASGI closes each request's thread-local connection. Reuse the
+            # underlying sessions across requests (including thumbnail bursts)
+            # without multiplying idle connections in CLI and capture processes.
+            # Close the startup connection before Django starts using the pool.
+            connection.close()
+            options = connection.settings_dict["OPTIONS"]
+            options.setdefault("pool", {"min_size": 0, "max_size": 8, "timeout": options["connect_timeout"]})
+            connection.settings_dict["CONN_HEALTH_CHECKS"] = True
+
         assert isinstance(application, ReplayAdmission)
         return application
 
     @staticmethod
     def shutdown():
         from django.apps import apps
+        from django.db import connection
         from archivebox.machine.models import Process
 
         # A graceful lifespan shutdown ends this child, not its Supervisor or
@@ -84,6 +96,10 @@ class WorkerApplication:
                     shutdown()
                 except Exception:
                     logging.getLogger(__name__).exception("Application shutdown failed: %s", app.name)
+
+        if connection.vendor == "postgresql":
+            connection.close()
+            connection.close_pool()
 
     async def __call__(self, scope, receive, send):
         if scope["type"] != "lifespan":

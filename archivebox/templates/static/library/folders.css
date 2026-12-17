@@ -88,13 +88,15 @@ body.model-snapshot.change-list:not(.filters-collapsed) .snapshot-library:not(:h
     #changelist-form > .results, #result_list tr::after { visibility: hidden; }
   }
 }
+/* Match the page directly. Testing #container and #content with :has()
+   makes each preview insertion invalidate styles for the whole list. */
 /* Fill the scroll area below short result lists with the pagination surface. */
 .snapshot-library>#content-main{min-width:0;float:none;margin:0!important;background:var(--body-bg,#fff)}
 /* Grow the existing scroll content, not the pagination itself. A short list
    leaves free space before its footer; a long list keeps the footer in flow. */
-body.model-snapshot.change-list:not(.embedded-change-list) #container:has(.snapshot-library) { min-height: 100dvh; }
-body.model-snapshot.change-list #content:has(> .snapshot-library) { display: flex; flex-direction: column; flex: 1; }
-body.model-snapshot.change-list #content:has(> .snapshot-library) > .clear { display: none; }
+body.model-snapshot.change-list.snapshot-library-page #container { min-height: 100dvh; }
+body.model-snapshot.change-list.snapshot-library-page #content { display: flex; flex-direction: column; flex: 1; }
+body.model-snapshot.change-list.snapshot-library-page #content > .clear { display: none; }
 body.model-snapshot.change-list .snapshot-library { flex: 1; }
 body.model-snapshot.change-list .snapshot-library > #content-main { display: flex; flex-direction: column; }
 /* The main pane scrolls. Give its changelist the full height of the rows
@@ -208,7 +210,7 @@ body.model-snapshot.change-list .snapshot-library #changelist #changelist-form>.
 .folder-sidebar button:focus-visible,.folder-sidebar a:focus-visible,.folder-sidebar-reopen:focus-visible,.library-entry .folder-menu-toggle:focus-visible{outline:2px solid var(--archivebox-accent,#a51c50);outline-offset:1px}
 .folder-sidebar .folder-mobile-toggle{margin-left:4px;width:var(--library-control-size);height:var(--library-control-size);flex-basis:var(--library-control-size);border:1px solid var(--border-color,#d0d5dd);border-radius:4px}
 .folder-sidebar :is(a.library-link,.library-tag-rename-field,.folder-inline-editor){display:flex;align-items:center;gap:8px;box-sizing:border-box;min-height:var(--library-row-height);min-width:0;margin:0;padding:6px 8px;border-radius:4px;color:var(--body-quiet-color,#667085);font-size:12px;font-weight:400;line-height:20px;text-decoration:none!important}
-.folder-sidebar a.library-link:hover{background:var(--darkened-bg,#f7f8fa);color:var(--body-fg,#1d2939)}
+.folder-sidebar a.library-link:hover,.folder-sidebar .folder-row:hover{background:var(--darkened-bg,#f7f8fa);color:var(--body-fg,#1d2939)}
 .folder-sidebar a.library-link[aria-current=page],.folder-row:has(.folder-link[aria-current=page]){background:color-mix(in srgb,var(--archivebox-accent) 8%,var(--body-bg,#fff));color:var(--archivebox-accent);font-weight:600}
 .library-link span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .folder-sidebar .folder-count{margin-left:auto;min-width:18px;text-align:right;font-size:10px;font-weight:400;color:var(--body-quiet-color,#667085);font-variant-numeric:tabular-nums}
@@ -223,10 +225,14 @@ body.model-snapshot.change-list .snapshot-library #changelist #changelist-form>.
 .folder-sidebar .folder-row .folder-link{flex:1;gap:8px;padding:6px 4px}
 .folder-row>a.folder-link[hidden]{display:none}
 .folder-sidebar .folder-inline-name{field-sizing:content;box-sizing:border-box;width:auto;min-width:5ch;max-width:100%;padding:0 2px;border:1px solid var(--border-color,#d0d5dd);border-radius:4px;background:var(--body-bg,#fff);color:var(--body-fg,#1d2939);font:inherit}
+/* Match the hit area to the highlighted row, including the indentation and
+   the gap after a short name. Keep the caret and menus above the link. */
+.folder-row > :is(a, button).folder-link::after { content: ""; position: absolute; inset: 0; }
+.folder-row > .folder-toggle { position: relative; }
 .folder-row .folder-link[aria-current=page]{background:none!important}
 .folder-sidebar .folder-toggle{width:24px!important;flex:0 0 24px!important;height:var(--library-row-height)}
 .folder-sidebar .folder-row:has(>.folder-toggle)>.folder-link{flex:0 1 auto;padding-right:4px!important}
-.folder-row:has(>.folder-toggle)>.folder-row-actions{position:static;flex:none;margin-inline-start:auto}
+.folder-row:has(>.folder-toggle)>.folder-row-actions{position:relative;flex:none;margin-inline-start:auto}
 .folder-toggle[aria-expanded=true]>svg{transform:rotate(90deg)}
 @media(hover:hover){
   .folder-row:not(:hover):not(:has(>:focus-visible))>.folder-toggle[aria-expanded=true]>svg{visibility:hidden}
@@ -346,10 +352,10 @@ body.model-snapshot.change-list .snapshot-library #changelist #changelist-form>.
   .public-library #table-bookmarks thead th{box-sizing:border-box;height:var(--library-column-header-height);padding-top:6px;padding-bottom:6px;line-height:18px;white-space:nowrap}
 
   .snapshot-library.sidebar-hidden{grid-template-columns:minmax(0,1fr)}.snapshot-library.sidebar-hidden>.folder-sidebar{display:none}
-  #container:has(> #content > .snapshot-library){height:100dvh;overflow:hidden}
-  #container:has(> #content > .snapshot-library)>:not(#content){flex-shrink:0}
-  #content:has(> .snapshot-library){display:flex;flex-direction:column;flex:1;min-height:0}
-  #content:has(> .snapshot-library)>.clear{display:none}
+  body.snapshot-library-page #container{height:100dvh;overflow:hidden}
+  body.snapshot-library-page #container>:not(#content){flex-shrink:0}
+  body.snapshot-library-page #content{display:flex;flex-direction:column;flex:1;min-height:0}
+  body.snapshot-library-page #content>.clear{display:none}
   .snapshot-library{flex:1;min-height:0;grid-template-rows:minmax(0,1fr)}
   .snapshot-library>#content-main{overflow:auto}
   .folder-sidebar>*{flex-shrink:0}
@@ -387,7 +393,7 @@ body.model-snapshot.change-list .snapshot-library #changelist #changelist-form>.
     align-content: stretch;
   }
   /* Tablets stack the sidebar above the list and scroll the whole page. */
-  body.model-snapshot.change-list #container:has(> #content > .snapshot-library) {
+  body.model-snapshot.change-list.snapshot-library-page #container {
     height: auto;
     overflow: visible;
   }
@@ -422,7 +428,7 @@ body.model-snapshot.change-list .snapshot-library #changelist #changelist-form>.
   body.model-snapshot.change-list .folder-sidebar:not(.is-collapsed) .folder-mobile-toggle::before {
     transform: translateY(2px) rotate(225deg);
   }
-  body.model-snapshot.change-list:has(.snapshot-library) {
+  body.model-snapshot.change-list.snapshot-library-page {
     --folder-bar-gap: 6px;
     --library-control-size: 32px;
 
@@ -816,7 +822,7 @@ body.model-snapshot.change-list .snapshot-library #changelist #changelist-form>.
        on the 32px control, including on hover and tap. */
     .snapshot-mobile-mode, #changelist .snapshot-count-toggle { position: relative; }
     .snapshot-mobile-mode::after, .snapshot-count-toggle::after { content: ''; position: absolute; inset: -6px 0; }
-    .snapshot-mobile-mode svg, .snapshot-count-icon svg, .snapshot-mobile-views svg {
+    .snapshot-mobile-mode svg, .snapshot-count-icon svg {
       width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round;
     }
     #changelist #changelist-form > .actions-top .action-summary {
@@ -901,9 +907,7 @@ body.model-snapshot.change-list .snapshot-library #changelist #changelist-form>.
     .snapshot-mobile-views {
       display: flex !important; border-top: 1px solid #e4e7ec; margin-top: 5px; padding-top: 5px;
     }
-    .snapshot-mobile-views > button { flex: 1; justify-content: center; gap: 6px; min-width: 0; }
-    .snapshot-mobile-views > button + button { border-left: 1px solid #e4e7ec; border-radius: 0; }
-    .snapshot-mobile-views [aria-checked="true"] { color: #862447; background: #f4f5f7; }
+    .snapshot-mobile-views select { width: 100%; height: 36px; margin: 0; }
     #snapshot-count-menu { min-width: 270px; max-width: calc(100vw - 16px); text-align: left; }
     #snapshot-count-menu > [hidden] { display: none !important; }
     #snapshot-count-menu :is(button, a) { min-height: 44px; gap: 10px; }

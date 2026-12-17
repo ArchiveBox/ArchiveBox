@@ -1,3 +1,7 @@
+# ci-runner: hosted
+# ci-workers: 1
+# The one-second first-row budget measures a live Uvicorn and Sonic server.
+# Isolate it from concurrent crawls on the same host and other pytest workers.
 import json
 import os
 import re
@@ -1179,7 +1183,7 @@ class TestSearchBackendsE2E:
                 initialized_archive,
                 port=archivebox_port,
                 log_name="search-matrix-server.log",
-                env=env,
+                env={**env, "ARCHIVEBOX_PERF_TRACE": "1"},
             )
             get_http_response(
                 archivebox_port,
@@ -1306,25 +1310,41 @@ class TestSearchBackendsE2E:
                         stream=True,
                         timeout=(5, 30),
                     )
+                    headers_elapsed = time.monotonic() - stream_started
                     assert stream_response.status_code == 200, stream_response.text[:500]
                     assert stream_response.headers.get("X-Accel-Buffering") == "no"
 
                     counts = []
                     count_events = []
+                    work_events = []
                     first_positive_elapsed = None
                     fragments = []
                     streamed_urls = set()
                     for line in stream_response.iter_lines(decode_unicode=True):
-                        if not line or line.startswith("work "):
+                        if not line:
                             continue
                         now = time.monotonic()
+                        if line.startswith("work "):
+                            if len(work_events) < 12:
+                                work_events.append((now - stream_started, line.removeprefix("work ")))
+                            continue
                         if line.startswith(("first ", "rows ")):
                             fragment = json.loads(line.split(" ", 1)[1])
                             assert "No snapshots found." not in fragment["html"]
                             emitted_urls = {expected_url for expected_url in expected_urls if expected_url in fragment["html"]}
                             if not fragments:
                                 assert emitted_urls and fragment["count"] == 1 and not fragment["done"]
-                                assert now - stream_started < 1.0, (surface_name, search_mode, now - stream_started)
+                                assert now - stream_started < 1.0, (
+                                    surface_name,
+                                    search_mode,
+                                    query,
+                                    {
+                                        "first_fragment_s": now - stream_started,
+                                        "headers_s": headers_elapsed,
+                                        "counts": count_events[:12],
+                                        "work": work_events,
+                                    },
+                                )
                             streamed_urls.update(emitted_urls)
                             fragments.append(fragment)
                             continue

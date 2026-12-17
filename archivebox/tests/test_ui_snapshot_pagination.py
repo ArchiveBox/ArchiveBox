@@ -239,6 +239,27 @@ def test_related_tag_lookup_keeps_distinct_matches_for_multiple_values(admin_cli
     assert sorted(obj.pk for obj in response.context_data["cl"].result_list) == [first, second, third]
 
 
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [("tags__id__exact", "not-a-tag-id"), ("tags__id__in", "1,not-a-tag-id"), ("tags__id__in", "1,")],
+)
+def test_snapshot_tag_id_lookup_keeps_django_policy(admin_client, admin_user, rf, key, value):
+    from django.contrib.admin import ModelAdmin
+
+    from archivebox.core.admin_site import archivebox_admin
+    from archivebox.core.models import Snapshot
+
+    url = reverse("admin:core_snapshot_changelist")
+    malformed = admin_client.get(url, {key: value}, HTTP_HOST=ADMIN_TEST_HOST)
+    assert malformed.status_code == 400
+
+    model_admin = archivebox_admin.get_model_admin(Snapshot)
+    request = rf.get(url, HTTP_HOST=ADMIN_TEST_HOST)
+    request.user = admin_user
+    for lookup, value in (("title__exact", "Capture title"), ("tags__name__exact", "Tag name")):
+        assert model_admin.lookup_allowed(lookup, value, request) == ModelAdmin.lookup_allowed(model_admin, lookup, value, request)
+
+
 @pytest.mark.parametrize("scope", [None, "folder", "tag", "tags__id__exact"])
 def test_snapshot_page_links_navigate_real_rows(live_server, browser_runtime, admin_user, crawl, paginated_snapshots, scope):
     from playwright.sync_api import expect, sync_playwright
@@ -355,4 +376,103 @@ def test_snapshot_pagination_fits_the_table(live_server, browser_runtime, admin_
         expect(pager.get_by_role("link", name="Page 27", exact=True)).to_be_visible()
         pager.get_by_role("link", name="Page 13", exact=True).click()
         expect(pager.locator("[aria-current=page]")).to_have_text("13")
+        browser.close()
+
+
+@pytest.mark.parametrize("path", ["/admin/core/snapshot/", "/admin/core/snapshot/grid/"])
+def test_smart_folder_pagination_without_reloading_rows(admin_client, crawl, paginated_snapshots, path):
+    from lxml.html import fromstring
+    from archivebox.core.models import Folder, Snapshot
+
+    folder = Folder.objects.create(name="Titles", rules={"field": "title", "lookup": "icontains", "value": "capture"})
+    Snapshot.objects.create(url="https://lobste.rs/", title="Other", crawl=crawl)
+    params = {"folder": str(folder.pk), "folder_label": folder.name, "p": "2"}
+    with CaptureQueriesContext(connection) as queries:
+        first = admin_client.get(path, params, HTTP_HOST=ADMIN_TEST_HOST)
+    assert first.status_code == 200
+    assert not any("COUNT(" in q["sql"].upper() and "core_snapshot" in q["sql"] for q in queries)
+    assert fromstring(first.content).xpath("//nav[@data-pagination-pending]")
+    with CaptureQueriesContext(connection) as queries:
+        footer = admin_client.get(path, params, HTTP_HOST=ADMIN_TEST_HOST, HTTP_X_ARCHIVEBOX_SEARCH_FRAGMENT="pagination")
+    assert footer.status_code == 200
+    assert sum("COUNT(" in q["sql"].upper() and "core_snapshot" in q["sql"] for q in queries) == 1
+    assert not any('FROM "core_archiveresult"' in q["sql"] for q in queries)
+    nav = fromstring(footer.content)
+    assert nav.tag == "nav"
+    assert "Page 2 of 3" in nav.text_content()
+    assert nav.xpath(".//*[@data-pagination-count]/text()") == ["123"]
+    assert parse_qs(urlsplit(nav.xpath('.//a[@rel="next"]/@href')[0]).query) == {
+        "p": ["3"],
+        "folder": [str(folder.pk)],
+        "folder_label": [folder.name],
+    }
+
+
+def test_filtered_snapshot_cells_match_django_without_per_cell_field_discovery(admin_client, paginated_snapshots):
+    import cProfile
+    import pstats
+
+    from django.contrib.admin.templatetags.admin_list import results
+    from archivebox.core.models import Folder
+
+    folder = Folder.objects.create(name="Titles & URLs", rules={"field": "title", "lookup": "icontains", "value": "capture"})
+    params = {"folder": str(folder.pk), "folder_label": folder.name, "p": "2", "o": "-2"}
+    with cProfile.Profile() as profile:
+        response = admin_client.get("/admin/core/snapshot/", params, HTTP_HOST=ADMIN_TEST_HOST)
+    assert response.status_code == 200
+    cl = response.context["cl"]
+    native = list(results(cl))
+    assert len(native) == 50
+    assert all(str(cell).encode() in response.content for row in native for cell in row)
+    assert "_changelist_filters=" in "".join(native[0])
+    calls = sum(stats[0] for (_, _, name), stats in pstats.Stats(profile).stats.items() if name == "lookup_field")
+    assert calls < len(native)
+
+
+def test_switching_folders_reuses_toolbar_token_in_one_query(admin_client):
+    from archivebox.core.models import Folder
+
+    for permissions in ("public", "private"):
+        folder = Folder.objects.create(name=permissions, rules={"field": "permissions", "lookup": "exact", "value": permissions})
+        with CaptureQueriesContext(connection) as queries:
+            response = admin_client.get("/admin/core/snapshot/", {"folder": str(folder.pk)}, HTTP_HOST=ADMIN_TEST_HOST)
+        assert response.status_code == 200
+        assert sum('FROM "api_apitoken"' in q["sql"] for q in queries) == 1
+
+
+def test_live_smart_folder_totals_in_list_grid_and_public(live_server, browser_runtime, admin_user, crawl, paginated_snapshots):
+    from playwright.sync_api import expect, sync_playwright
+    from archivebox.core.models import Folder, Snapshot
+    from archivebox.machine.models import Machine
+
+    port = urlsplit(live_server.url).port
+    machine = Machine.current()
+    machine.config = {**machine.config, "BASE_URL": f"http://archivebox.localhost:{port}", "PUBLIC_INDEX": True}
+    machine.save(update_fields=["config"])
+    Snapshot.objects.update(config={"PERMISSIONS": "public"})
+    Snapshot.objects.create(url="https://lobste.rs/", title="Private Capture", crawl=crawl, config={"PERMISSIONS": "private"})
+    folder = Folder.objects.create(name="Saved", rules={"field": "title", "lookup": "icontains", "value": "capture"})
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(executable_path=str(browser_runtime["chrome_binary"]), args=browser_runtime["chrome_args"])
+        page = browser.new_page()
+        admin = f"http://admin.archivebox.localhost:{port}"
+        page.goto(f"{admin}/admin/login/?next=/admin/core/snapshot/")
+        page.locator("#id_username").fill(admin_user.username)
+        page.locator("#id_password").fill("testpassword")
+        page.get_by_role("button", name="Log in", exact=True).click()
+        page.wait_for_url(f"{admin}/admin/core/snapshot/")
+        for route in ("", "grid/"):
+            page.goto(f"{admin}/admin/core/snapshot/{route}?folder={folder.pk}")
+            expect(page.locator("input.action-select")).to_have_count(50)
+            expect(page.locator(".paginator")).to_contain_text("Page 1 of 3 · 124 snapshots")
+            expect(page.locator(".action-total-select").first).to_have_text("124")
+            page.get_by_role("link", name="Page 3", exact=True).click()
+            expect(page.locator("input.action-select")).to_have_count(24)
+            expect(page.locator(".paginator")).to_contain_text("Page 3 of 3 · 124 snapshots")
+        public = browser.new_page()
+        public.goto(f"http://web.archivebox.localhost:{port}/public/?domain=*.example.com&sidebar=domains")
+        expect(public.locator(".public-pagination")).to_contain_text("Page 1 of 3")
+        expect(public.locator(".public-snapshot-count")).to_contain_text("1-50 of 123 (page 1 of 3)")
+        public.get_by_role("link", name="last »").click()
+        expect(public.locator("tr.snapshot-row")).to_have_count(23)
         browser.close()

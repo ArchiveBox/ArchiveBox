@@ -10,6 +10,7 @@ from django.contrib import admin, messages
 from django.contrib.admin.views.main import ChangeList
 from django.core.paginator import Paginator
 from django.db import transaction
+from django.core.exceptions import PermissionDenied, ValidationError
 from django.db.models import Case, Count, F, IntegerField, OuterRef, Prefetch, Q, Subquery, Value, When
 from django.db.models.functions import Coalesce
 from django.http import HttpRequest, HttpResponseBadRequest, HttpResponseNotAllowed, JsonResponse
@@ -804,6 +805,10 @@ class CrawlAdmin(ConfigEditorMixin, BaseModelAdmin):
         self.request = request
         return super().add_view(request, form_url, extra_context)
 
+    def get_readonly_fields(self, request, obj=None):
+        fields = super().get_readonly_fields(request, obj)
+        return (*fields, "created_by") if obj is not None else fields
+
     def get_fieldsets(self, request, obj=None):
         return self.fieldsets if obj else self.add_fieldsets
 
@@ -826,7 +831,45 @@ class CrawlAdmin(ConfigEditorMixin, BaseModelAdmin):
                 name="crawls_crawl_set_permissions",
             ),
         ]
+        custom_urls.append(
+            path(
+                "<path:object_id>/transfer-owner/",
+                self.admin_site.admin_view(self.transfer_owner_view),
+                name="crawls_crawl_transfer_owner",
+            ),
+        )
         return custom_urls + urls
+
+    def transfer_owner_view(self, request, object_id):
+        from django.contrib.auth import get_user_model
+
+        from archivebox.workers.archive_jobs import enqueue_crawl_owner_transfer
+
+        if not request.user.is_superuser:
+            raise PermissionDenied
+        crawl = get_object_or_404(Crawl, pk=object_id)
+        if not self.has_change_permission(request, crawl):
+            raise PermissionDenied
+        if request.method == "GET":
+            return TemplateResponse(
+                request,
+                "admin/crawls/crawl/transfer_owner.html",
+                {**self.admin_site.each_context(request), "title": "Transfer Crawl ownership", "crawl": crawl},
+            )
+        if request.method != "POST":
+            return HttpResponseNotAllowed(["GET", "POST"])
+        owner = get_object_or_404(get_user_model(), username=request.POST.get("username", "").strip(), is_active=True)
+        try:
+            process = enqueue_crawl_owner_transfer(crawl, owner.pk)
+        except ValidationError as error:
+            return HttpResponseBadRequest(error.messages[0])
+        if request.POST.get("return_to_admin"):
+            messages.success(
+                request,
+                "Ownership transfer queued. The current owner will not change until the worker finishes moving the archive files.",
+            )
+            return redirect("admin:machine_process_change", process.pk)
+        return JsonResponse({"process_id": str(process.pk), "status": process.status}, status=202)
 
     def get_actions(self, request):
         actions = super().get_actions(request)

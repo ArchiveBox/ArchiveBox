@@ -8,6 +8,7 @@ import asyncio
 import shlex
 import time
 from itertools import islice
+from contextlib import suppress
 
 from typing import TYPE_CHECKING, Any
 from collections.abc import Iterable
@@ -17,6 +18,7 @@ from uuid import UUID
 import rich_click as click
 
 from archivebox.misc.util import enforce_types, docstring
+from archivebox.misc.progress import current_progress, migration_progress, track
 from archivebox.cli.archivebox_snapshot import snapshot_filter_options
 
 if TYPE_CHECKING:
@@ -83,11 +85,17 @@ def reindex_snapshots(
     reverse: bool = False,
     wait_for_turn=None,
     owner_process_id: UUID | None = None,
+    command=None,
 ) -> dict[str, Any]:
-    from archivebox.cli.archivebox_extract import run_plugins
-    from archivebox.core.models import ArchiveResult, Snapshot
     from django.db.models import Exists, OuterRef, Q
     from django.utils import timezone
+
+    from archivebox.cli.archivebox_extract import run_plugins
+    from archivebox.config import CONSTANTS
+    from archivebox.config.common import get_config
+    from archivebox.core.models import ArchiveResult, Snapshot
+    from archivebox.core.takeover_util import command_owns_foreground_runner, foreground_extraction, runtime_stack_starting
+    from archivebox.plugins.services import get_plugin_services
 
     # Search backfill is the one maintenance hook allowed to execute without
     # reopening a Snapshot. Restrict that exception to already-sealed rows;
@@ -100,7 +108,10 @@ def reindex_snapshots(
     completed_statuses = [ArchiveResult.StatusChoices.SUCCEEDED, ArchiveResult.StatusChoices.NORESULTS]
     if owner_process_id is not None:
         stats["failed"] = 0
+    result_owner_id = command.id if command is not None else owner_process_id
+
     for plugin_name in search_plugins:
+        service_backed = command is not None and bool(get_plugin_services(get_config(), context="command", plugin_names={plugin_name}))
         completed_result = ArchiveResult.objects.filter(
             snapshot_id=OuterRef("pk"),
             plugin=plugin_name,
@@ -109,51 +120,83 @@ def reindex_snapshots(
         candidates = snapshots.annotate(has_completed_index=Exists(completed_result)).filter(has_completed_index=False)
         candidates = candidates.order_by("created_at", "id") if reverse else candidates.order_by("-created_at", "-id")
         remaining = candidates.select_related(None).only("id", "timestamp", "created_at").paged_iterator(chunk_size=batch_size)
-        while True:
-            if wait_for_turn:
-                wait_for_turn()
-            batch = list(islice(remaining, batch_size))
-            if not batch:
-                break
-            records = [{"type": "Snapshot", "id": str(snapshot.id)} for snapshot in batch]
-            stats["processed"] += len(batch)
-            stats["requested"] += len(batch)
-            if collect_ids:
-                stats["snapshot_ids"].extend(str(snapshot.id) for snapshot in batch)
-            batch_started_at = timezone.now() if owner_process_id is not None else None
-            exit_code = run_plugins(
-                args=(),
-                records=records,
-                plugins=plugin_name,
-                wait=True,
-                emit_results=False,
-                show_progress=False,
-            )
-            if exit_code != 0:
-                raise SystemExit(exit_code)
-            # The driver waits for hooks but its exit code is not their result.
-            outcomes = Q(status__in=completed_statuses)
-            if batch_started_at is not None:
-                # Exclude old failures and failures owned by other invocations.
-                outcomes |= Q(
-                    status=ArchiveResult.StatusChoices.FAILED,
-                    process__parent_id=owner_process_id,
-                    process__started_at__gte=batch_started_at,
-                )
-            results = ArchiveResult.objects.filter(
-                outcomes,
-                snapshot_id__in=[snapshot.id for snapshot in batch],
-                plugin=plugin_name,
-            ).values_list("snapshot_id", "status")
-            completed = set()
-            failed = set()
-            for snapshot_id, status in results:
-                (completed if status in completed_statuses else failed).add(snapshot_id)
-            failed.difference_update(completed)
-            stats["reindexed"] += len(completed)
-            if owner_process_id is not None:
-                stats["failed"] += len(failed)
-            print(f"    [{plugin_name}] completed {len(completed)} of {len(batch)} requested index runs")
+        backend = plugin_name.removeprefix("search_backend_")
+        # Keep the same reporting clock when individual batches finish in
+        # less than one reporting interval but the full reindex takes hours.
+        with migration_progress(f"Queueing {backend}", unit="snapshots") as progress:
+            while True:
+                progress.reset(f"Queueing {backend}")
+                if wait_for_turn:
+                    wait_for_turn()
+                batch = []
+                for snapshot in islice(remaining, batch_size):
+                    batch.append(snapshot)
+                    progress.done = len(batch)
+                if not batch:
+                    break
+                snapshot_ids = {snapshot.id for snapshot in batch}
+                stats["processed"] += len(batch)
+                stats["requested"] += len(batch)
+                if collect_ids:
+                    stats["snapshot_ids"].extend(str(snapshot.id) for snapshot in batch)
+                completed = set()
+                failed = set()
+                pending = snapshot_ids
+                while pending:
+                    interrupted = False
+
+                    def keep_running() -> bool:
+                        nonlocal interrupted
+                        interrupted = (
+                            interrupted
+                            or not command_owns_foreground_runner(command, data_dir=CONSTANTS.DATA_DIR)
+                            or runtime_stack_starting(data_dir=CONSTANTS.DATA_DIR)
+                        )
+                        return not interrupted
+
+                    if service_backed and wait_for_turn is not None:
+                        wait_for_turn(services=True)
+                    batch_started_at = timezone.now() if result_owner_id is not None else None
+                    # The candidate query changes as results are saved. Use the
+                    # bounded request we actually have, without rerunning it for COUNT.
+                    progress.reset(f"Indexing {backend} batch", len(pending))
+                    exit_code = run_plugins(
+                        args=(),
+                        records=[{"type": "Snapshot", "id": str(snapshot.id)} for snapshot in batch if snapshot.id in pending],
+                        plugins=plugin_name,
+                        wait=True,
+                        emit_results=False,
+                        show_progress=False,
+                        keep_running=keep_running if service_backed else None,
+                        service_scope=foreground_extraction(command) if service_backed else None,
+                    )
+                    if exit_code != 0:
+                        raise SystemExit(exit_code)
+
+                    # A takeover leaves only work without a terminal fact unfinished.
+                    # Count a real hook failure before yielding, even in a mixed batch.
+                    outcomes = Q(status__in=completed_statuses)
+                    if batch_started_at is not None:
+                        outcomes |= Q(
+                            status=ArchiveResult.StatusChoices.FAILED,
+                            process__parent_id=result_owner_id,
+                            process__started_at__gte=batch_started_at,
+                        )
+                    results = ArchiveResult.objects.filter(outcomes, snapshot_id__in=pending, plugin=plugin_name).values_list(
+                        "snapshot_id",
+                        "status",
+                    )
+                    for snapshot_id, result_status in results:
+                        (completed if result_status in completed_statuses else failed).add(snapshot_id)
+                    failed.difference_update(completed)
+                    if not interrupted:
+                        break
+                    pending = pending - completed - failed
+                stats["reindexed"] += len(completed)
+                if owner_process_id is not None:
+                    stats["failed"] += len(failed)
+                if not progress.live:
+                    print(f"    [{plugin_name}] completed {len(completed)} of {len(batch)} requested index runs")
     return stats
 
 
@@ -204,12 +247,15 @@ def update(
     """
     Update the database without forcing a filesystem scan by default.
 
-    --migrate-only: eagerly finish pending filesystem migrations for known rows.
-    --index-only: reconcile known snapshot assets/metadata and backfill search.
-    --rescan: discover filesystem orphans first, then repair known snapshots.
-              With filters, repair only the selected database snapshots.
-    Explicit scans default to newest first; --reverse selects oldest first.
-    Filters select existing database snapshots for targeted updates.
+    Use --migrate-only to migrate known snapshot directories or --index-only
+    to reconcile snapshot assets and metadata and backfill search.
+
+    Use --rescan to discover orphan directories and repair known snapshots.
+    With filters, --rescan repairs only the selected snapshots.
+
+    Without snapshot filters, --migrate-only and --rescan also migrate saved
+    process environments. Snapshot scans run newest first by default.
+    Use --reverse to start with the oldest snapshots.
     """
 
     from rich import print
@@ -234,15 +280,16 @@ def update(
         command_owns_foreground_runner,
         current_command,
         standby_until_foreground_runner_needed,
+        runtime_stack_starting,
     )
     from archivebox.workers.supervisord_util import run_runner_worker, stop_own_supervisord_process
 
     if rescan or migrate_only:
-        from archivebox.core.takeover_util import runtime_stack_owner, live_runner_processes
+        from archivebox.core.takeover_util import runtime_stack_owner, live_runner_processes, remote_runner_active
 
         owner = runtime_stack_owner(data_dir=CONSTANTS.DATA_DIR)
         runners = live_runner_processes(data_dir=CONSTANTS.DATA_DIR)
-        if owner is not None or runners:
+        if owner is not None or runners or remote_runner_active():
             from archivebox.core.models import Snapshot
 
             # A filtered --migrate-only request against current rows performs
@@ -274,8 +321,8 @@ def update(
             )
             if needs_migration:
                 raise click.ClickException(
-                    "Stop the local ArchiveBox server and runners before filesystem migration/rescan. "
-                    "Run archivebox update --rescan --migrate-only in a stopped collection, not docker exec against a serving container.",
+                    "Stop the local ArchiveBox server and all other servers and runners sharing this collection "
+                    "before filesystem migration/rescan. Run archivebox update --rescan --migrate-only in a stopped collection.",
                 )
 
     command = current_command(Process.TypeChoices.UPDATE, data_dir=CONSTANTS.DATA_DIR)
@@ -288,9 +335,13 @@ def update(
         finally:
             connections.close_all()
 
-    def wait_for_turn() -> None:
+    def wait_for_turn(*, services: bool = False) -> None:
         raise_if_shutdown_requested()
-        standby_until_foreground_runner_needed(command, data_dir=CONSTANTS.DATA_DIR)
+        standby_until_foreground_runner_needed(
+            command,
+            data_dir=CONSTANTS.DATA_DIR,
+            ready=(lambda: not runtime_stack_starting(data_dir=CONSTANTS.DATA_DIR)) if services else None,
+        )
         raise_if_shutdown_requested()
 
     def run_scoped_runner(*args: str) -> None:
@@ -324,7 +375,9 @@ def update(
         ),
     )
     touched_snapshot_ids: set[str] = set()
-    exit_code = 0
+    # A database error can escape mid-batch. Record success only after the
+    # command finishes, so a failed migration isn't reported as successful.
+    exit_code = 1
 
     try:
         if rescan and (resume or continuous):
@@ -334,6 +387,15 @@ def update(
         wait_for_turn()
 
         with foreground_shutdown_signals(), foreground_parent_watchdog():
+            # A Process can be unrelated to any Snapshot. Only a collection-wide
+            # migration may touch those rows. Do this once, even in continuous mode.
+            if migrate_only and not is_filtered_update:
+                from archivebox.machine.env_util import migrate_process_env
+
+                print("[*] Migrating Process.env...")
+                with migration_progress("Process.env", database=True):
+                    migrated = migrate_process_env(batch_size=batch_size, wait_for_turn=wait_for_turn)
+                print(f"[*] Migrated {migrated} process environments.")
             while True:
                 if rescan:
                     from archivebox.core.rescan import reconcile_known_snapshots, rescan_snapshots
@@ -471,6 +533,7 @@ def update(
                             reverse=reverse,
                             wait_for_turn=wait_for_turn,
                             owner_process_id=command.id if _fail_on_index_error else None,
+                            command=command,
                         )
                         print_index_stats(stats)
                         touched_snapshot_ids.update(stats.get("snapshot_ids", []))
@@ -529,12 +592,18 @@ def update(
         print("[yellow]Hint: resume this idempotent update with:[/yellow]")
         print(f"    [green]{shlex.join(resume_cmd)}[/green]")
         raise SystemExit(exit_code)
-    except SystemExit as err:
-        if isinstance(err.code, int):
-            exit_code = err.code
-        elif err.code:
-            exit_code = 1
+    except (click.ClickException, click.exceptions.Exit) as err:
+        exit_code = err.exit_code
         raise
+    except ValueError:
+        # main() presents invalid filter values as Click parameter errors.
+        exit_code = click.BadParameter.exit_code
+        raise
+    except SystemExit as err:
+        exit_code = err.code if isinstance(err.code, int) else int(err.code is not None)
+        raise
+    else:
+        exit_code = 0
     finally:
         command.mark_exited(exit_code=exit_code)
         if stop_daemon_stack:
@@ -591,8 +660,8 @@ def drain_old_archive_dirs(resume_from: str | None = None, batch_size: int = 500
 
     # Compatibility timestamp projections are harmful in portable exports and
     # duplicate the obsolete 0.7.x-looking namespace without containing data.
-    all_entries = list(os.scandir(archive_dir))
-    for entry in all_entries:
+    all_entries = list(track(os.scandir(archive_dir), "Scanning archive", unit="entries"))
+    for entry in track(all_entries, "Checking", len(all_entries), "entries"):
         entry_path = Path(entry.path)
         if entry.is_symlink() and Snapshot.is_legacy_archive_dir(entry_path):
             try:
@@ -614,7 +683,7 @@ def drain_old_archive_dirs(resume_from: str | None = None, batch_size: int = 500
     entries.sort(reverse=not reverse)  # Newest first
     print(f"[*] Found {len(entries)} old directories to drain")
 
-    for mtime, entry_path in entries:
+    for mtime, entry_path in track(entries, "Migrating", len(entries), "folders"):
         entry_path = Path(entry_path)
 
         # Resume from timestamp if specified
@@ -664,7 +733,8 @@ def drain_old_archive_dirs(resume_from: str | None = None, batch_size: int = 500
                         dirty_crawl_ids.add(crawl_cache_key)
 
                 stats["migrated"] += 1
-                print(f"    [{stats['processed']}] Imported orphaned snapshot: {entry_path.name}")
+                if not current_progress.get():
+                    print(f"    [{stats['processed']}] Imported orphaned snapshot: {entry_path.name}")
             except Exception as e:
                 stats["skipped"] += 1
                 stats["errors"] += 1
@@ -700,7 +770,8 @@ def drain_old_archive_dirs(resume_from: str | None = None, batch_size: int = 500
                     extra_filter={"modified_at": snapshot.modified_at},
                 ):
                     stats["queued"] += 1
-                    print(f"    [{stats['processed']}] Queued filesystem migration: {entry_path.name}")
+                    if not current_progress.get():
+                        print(f"    [{stats['processed']}] Queued filesystem migration: {entry_path.name}")
                 else:
                     stats["skipped"] += 1
                     print(f"    [{stats['processed']}] Skipped stale filesystem migration row: {entry_path.name}")
@@ -759,33 +830,43 @@ def process_all_db_snapshots(
     # The maintenance worker loads one full snapshot at a time; queue-only
     # updates need only the CAS version and ordering keys.
     remaining = ordered.only("id", "created_at", "fs_version").paged_iterator(chunk_size=batch_size)
-    while True:
-        if wait_for_turn:
-            wait_for_turn()
-        batch = list(islice(remaining, batch_size))
-        if not batch:
-            break
-        now = timezone.now()
-        updated = 0
-        for snapshot in batch:
-            if migrate:
-                from archivebox.workers.runner import run_snapshot_maintenance
+    label = "Migrating" if migrate else "Queueing"
+    with migration_progress(label, unit="snapshots") as progress:
+        # The unfiltered migration can count stale rows from the fs_version
+        # index alone. Never count again as batches change the result set.
+        if progress.live and migrate and not resume:
+            with suppress(Exception):
+                progress.total = rows_to_wake.count()
+        while True:
+            if wait_for_turn:
+                wait_for_turn()
+            batch = list(islice(remaining, batch_size))
+            if not batch:
+                break
+            now = timezone.now()
+            updated = 0
+            for offset, snapshot in enumerate(batch):
+                progress.done = stats["processed"] + offset
+                if migrate:
+                    from archivebox.workers.runner import run_snapshot_maintenance
 
-                if wait_for_turn:
-                    wait_for_turn()
-                run_snapshot_maintenance(str(snapshot.id))
-                continue
-            updated += int(
-                snapshot.safe_update(
-                    {"retry_at": now, "modified_at": now},
-                    refresh=False,
-                    extra_filter={"fs_version": snapshot.fs_version},
-                ),
-            )
-        stats["processed"] += len(batch)
-        stats["updated_db"] += updated
-        stats["queued"] += updated
-        print(f"    Queued {stats['queued']} stale filesystem snapshots so far...")
+                    if wait_for_turn:
+                        wait_for_turn()
+                    run_snapshot_maintenance(str(snapshot.id))
+                    continue
+                updated += int(
+                    snapshot.safe_update(
+                        {"retry_at": now, "modified_at": now},
+                        refresh=False,
+                        extra_filter={"fs_version": snapshot.fs_version},
+                    ),
+                )
+            stats["processed"] += len(batch)
+            stats["updated_db"] += updated
+            stats["queued"] += updated
+            progress.done = stats["processed"]
+            if not progress.live:
+                print(f"    Queued {stats['queued']} stale filesystem snapshots so far...")
     stats["snapshots"] = stats["processed"]
     return stats
 
@@ -839,7 +920,8 @@ def process_filtered_snapshots(
     total = snapshots.count()
     print(f"[*] Found {total} matching snapshots")
 
-    for snapshot in snapshots.paged_iterator(chunk_size=batch_size):
+    label = "Queueing" if queue_for_archiving else "Migrating"
+    for snapshot in track(snapshots.paged_iterator(chunk_size=batch_size), label, total):
         if wait_for_turn and stats["processed"] % batch_size == 0:
             wait_for_turn()
         stats["processed"] += 1
@@ -897,7 +979,7 @@ def process_filtered_snapshots(
             print(f"    [!] Skipping snapshot {snapshot.id}: {e}")
             continue
 
-        if stats["processed"] % batch_size == 0:
+        if stats["processed"] % batch_size == 0 and not current_progress.get():
             print(f"    [{stats['processed']}/{total}] Processed...")
 
     return stats
@@ -964,7 +1046,7 @@ def print_index_stats(stats: dict[str, Any]) -> None:
 @click.option("--batch-size", type=click.IntRange(min=1), default=500, help="Read at most N database rows per maintenance page")
 @click.option("--continuous", is_flag=True, help="Run continuously as background worker")
 @click.option("--index-only", is_flag=True, help="Backfill available search indexes from existing archived content")
-@click.option("--migrate-only", is_flag=True, help="Only migrate filesystem and update database/index state")
+@click.option("--migrate-only", is_flag=True, help="Migrate snapshot directories and, when unfiltered, saved process environments")
 @click.option("--reverse", is_flag=True, help="Process oldest first instead of newest first for explicit scans")
 @click.option(
     "--rescan",

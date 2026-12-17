@@ -9,13 +9,14 @@ from functools import lru_cache, reduce
 from operator import and_, or_
 
 from django.db import connections
-from django.db.models import BinaryField, BooleanField, Case, Exists, Func, OuterRef, Q, QuerySet, TextField, Value, When
+from django.db.models import BinaryField, BooleanField, Case, Exists, Func, JSONField, OuterRef, Q, QuerySet, TextField, Value, When
 from django.db.models.expressions import RawSQL
 from django.db.models.functions import Cast, Coalesce, Length, Lower, StrIndex
 from django.db.models.lookups import Exact, GreaterThan, IContains, IRegex, Regex
 from django.db.models.sql import Query
 from django.db.models.sql.where import WhereNode
 
+from archivebox.config import CONSTANTS
 from archivebox.core.models import ArchiveResult, Snapshot, SnapshotQuerySet
 from archivebox.core.tag_util import tag_assignments_matching
 
@@ -52,7 +53,7 @@ OPERATORS = {
     "before": ("calendar", "Bookmarked before a date"),
     "bookmarked": ("calendar", "Bookmarked in a year, month or day"),
     "status": ("check", "Snapshot state"),
-    "filetype": ("file", "Saved file extension contains this text"),
+    "filetype": ("file", "Saved file type or extension"),
     "permissions": ("lock", "Snapshot visibility"),
     "title": ("type", "Title contains this text"),
     "meta": ("database", "Search database metadata"),
@@ -533,7 +534,7 @@ def url_prefix_upper_bound(prefix):
     return prefix[:-1] + chr(ord(prefix[-1]) + 1) if prefix else prefix
 
 
-def json_substring_guard(column, params, needles, *, match_case):
+def json_substring_guard(column, params, needles, *, match_case, keys_only=False):
     # A string/boolean match needs these letters in the serialized JSON too,
     # unless an ASCII letter was escaped. Four letters exclude SQLite's numeric
     # renderings (including Inf). For case-insensitive matches, avoid I/K/S:
@@ -543,8 +544,10 @@ def json_substring_guard(column, params, needles, *, match_case):
     anchors = []
     unicode_case = False
     for needle in needles:
-        anchor = max(re.findall(f"[{letters}{letters.upper()}]{{4,}}", needle), key=len, default="")
-        if not anchor:
+        # Object keys are always strings. A three-letter extension can
+        # reject a whole manifest before json_each visits any paths.
+        anchor = max(re.findall(f"[{letters}{letters.upper()}]+", needle), key=len, default="")
+        if len(anchor) < (3 if keys_only else 4):
             # Keep the existing broad prefilter for words without a safe run
             # (e.g. coding). Such runs may also come from Unicode case folding.
             anchor = max(re.findall(r"[A-Za-z]{4,}", needle), key=len, default="")
@@ -603,6 +606,56 @@ class ConfigContains(Func):
         return f"EXISTS ({sql})", (*lhs_params, *rhs_params)
 
 
+# Named file types are native search predicates. A collection view can request
+# the same subset of each manifest without knowing which plugin saved a file.
+FILETYPE_EXTENSIONS = {
+    "video": CONSTANTS.VIDEO_FILE_EXTS,
+    "audio": frozenset(
+        {".mp3", ".m4a", ".aac", ".ogg", ".oga", ".opus", ".wav", ".flac", ".alac", ".aiff", ".wma", ".mka", ".ac3", ".eac3", ".dts"},
+    ),
+}
+
+
+class MatchingOutputFiles(Func):
+    """Test for matching output or return the matching manifest entries."""
+
+    sql_cost = (1, 0, 0)
+
+    def __init__(self, filetype, *, exists=False):
+        self.filetype = filetype
+        self.exists = exists
+        super().__init__("output_files", output_field=BooleanField() if exists else JSONField())
+
+    def as_sql(self, compiler, connection, **extra_context):
+        column, params = compiler.compile(self.source_expressions[0])
+        # A response manifest can have thousands of paths. Stop at the first
+        # match for search and transfer just the requested files for rendering.
+        if connection.vendor == "postgresql":
+            entries = f"jsonb_each(CASE WHEN jsonb_typeof({column}) = 'object' THEN {column} ELSE '{{}}'::jsonb END)"
+            params = (*params, *params)
+            aggregate = "jsonb_object_agg(f.key, f.value)"
+            valid = "jsonb_typeof(f.value) = 'object'"
+            size, mime = "f.value ->> 'size'", "f.value ->> 'mimetype'"
+            match = "f.key ~* %s"
+        else:
+            entries = f"json_each({column})"
+            aggregate = "json_group_object(f.key, json(f.value))"
+            valid = "typeof(f.key) = 'text' AND f.type = 'object'"
+            size, mime = "json_extract(f.value, '$.size')", "json_extract(f.value, '$.mimetype')"
+            match = "f.key REGEXP %s"
+        # MIME types cover extensionless responses. Older captures may have
+        # only filenames. Keep absent sizes distinct from known empty files.
+        extensions = FILETYPE_EXTENSIONS.get(self.filetype, (f".{self.filetype}",))
+        pattern = "|".join(map(re.escape, sorted(extensions)))
+        predicate = f"""CASE WHEN {valid} THEN
+            COALESCE(CAST({size} AS TEXT), '1') <> '0'
+            AND (lower({mime}) LIKE %s OR {match})
+            ELSE FALSE END"""
+        select = "1" if self.exists else aggregate
+        sql = f"(SELECT {select} FROM {entries} AS f WHERE {predicate})"
+        return ("EXISTS " + sql if self.exists else sql), (*params, f"{self.filetype}/%", rf"(?i)(?:{pattern})\Z")
+
+
 class OutputPathExists(Func):
     """Apply a text predicate to recorded paths, which are JSON keys, never metadata values."""
 
@@ -624,7 +677,7 @@ class OutputPathExists(Func):
         else:
             keys = f"json_each({column}) AS j"
             predicate = f"typeof(j.key) = 'text' AND ({predicate})"
-            if guard := json_substring_guard(column, params, self.needles, match_case=self.match_case):
+            if guard := json_substring_guard(column, params, self.needles, match_case=self.match_case, keys_only=True):
                 return f"(CASE WHEN {guard[0]} THEN EXISTS (SELECT 1 FROM {keys} WHERE {predicate}) ELSE 0 END)", (
                     *guard[1],
                     *params,
@@ -678,7 +731,11 @@ def tags_predicate(term, *, exact=False):
     if not all(parts):
         raise ValueError("Empty list item")
     match_case = has_uppercase(term.value)
-    predicates = (Q(name=part) if exact else substring("name", part, match_case=match_case) for part in parts)
+    if exact:
+        # The small index probe always starts from names. Expose the IN
+        # directly so SQLite can seek the snapshot PK for each assignment.
+        return reduce(and_, (Q(pk__in=tag_assignments_matching(Q(name=part)).values("snapshot_id")) for part in parts))
+    predicates = (substring("name", part, match_case=match_case) for part in parts)
     return reduce(and_, (snapshots_with_matching_tags(predicate) for predicate in predicates))
 
 
@@ -733,19 +790,27 @@ def sql_leaf(term, db, *, rules=None, stack=(), public=False):
         return (rules or RuleQuery()).named_folders(v, stack, public=public)
     if f == "domain":
         return domain_substring(v, db)
-    if f in {"permissions", "status", "title", "url"}:
+    if f == "permissions":
+        # Match the distinct stored values (normally three) then seek the
+        # existing permissions index. LIMIT prevents SQLite from pushing the
+        # regex down to every snapshot. Preserve partial terms and legacy case.
+        pattern = ("" if has_uppercase(v) else "(?i)") + re.escape(v)
+        if connections[db].vendor == "sqlite":
+            matches = "SELECT permissions FROM (SELECT DISTINCT permissions FROM core_snapshot LIMIT -1) WHERE permissions REGEXP %s"
+        else:
+            matches = "SELECT permissions FROM (SELECT DISTINCT permissions FROM core_snapshot OFFSET 0) AS levels WHERE permissions ~ %s"
+        return Q(permissions__in=RawSQL(matches, (pattern,)))
+    if f in {"status", "title", "url"}:
         return substring(f, v)
     if f == "owner":
-        owner = substring("crawl__created_by__username", v)
-        if connections[db].vendor == "sqlite":
-            from django.contrib.auth import get_user_model
+        from django.contrib.auth import get_user_model
+        from archivebox.crawls.models import Crawl
 
-            # SQLite can otherwise walk every snapshot and evaluate the other
-            # branches before joining its crawl to a matching owner. The
-            # independent EXISTS checks the small username index once.
-            users = get_user_model().objects.using(db).filter(substring("username", v))
-            owner = Q(Exists(users)) & owner
-        return owner
+        # Match each username once. Keep both joins inside SQL so an OR
+        # with an unrelated term never forces every snapshot through them.
+        users = get_user_model().objects.filter(substring("username", v)).order_by()
+        crawls = Crawl.objects.filter(created_by_id__in=users.values("pk")).order_by()
+        return Q(Exists(users)) & Q(crawl_id__in=crawls.values("pk"))
     if f in {"after", "before", "bookmarked"}:
         formats = {4: "%Y", 7: "%Y-%m", 10: "%Y-%m-%d"}
         if len(v) not in formats:
@@ -786,11 +851,15 @@ def sql_leaf(term, db, *, rules=None, stack=(), public=False):
                     for s in parts
                 ),
             )
+        grouped = Q()
+        for filetype in FILETYPE_EXTENSIONS.keys() & set(parts):
+            grouped |= Q(Exists(results.filter(MatchingOutputFiles(filetype, exists=True))))
+        parts = [part for part in parts if part not in FILETYPE_EXTENSIONS]
         # Recorded paths include directories and compound filenames. Anchor
         # the match to the last extension so e.g. report.pdf.html is HTML.
         extensions = [part for part in parts if "." not in part and "/" not in part]
         if not extensions:
-            return Q(pk__in=[])
+            return grouped | Q(pk__in=[])
         pattern = rf"\.[^./]*(?:{'|'.join(map(re.escape, extensions))})[^./]*\Z"
         lookup = Regex if match_case else IRegex
         path = RawSQL("j.key", (), output_field=TextField())
@@ -803,7 +872,7 @@ def sql_leaf(term, db, *, rules=None, stack=(), public=False):
             possible = reduce(or_, (Q(IContains(path, part)) for part in extensions))
             unicode_path = Q(GreaterThan(Length(Cast(path, BinaryField())), Length(path)))
             keys = (possible | unicode_path) & keys
-        return Q(Exists(results.filter(OutputPathExists("output_files", keys, needles=extensions, match_case=match_case))))
+        return grouped | Q(Exists(results.filter(OutputPathExists("output_files", keys, needles=extensions, match_case=match_case))))
     if f == "meta":
         fields = (
             "url",
@@ -829,10 +898,25 @@ def sql_leaf(term, db, *, rules=None, stack=(), public=False):
         )
         if public:
             fields = ("url", "title", "timestamp", "status", "permissions", "bookmarked_at", "created_at", "output_size")
-        base = reduce(
-            or_,
-            (substring(Cast(field, TextField()), v) for field in (*fields, "pk")),
-        ) | snapshots_with_matching_tags(substring("name", v))
+        fields = (*fields, "pk")
+        if connections[db].vendor == "sqlite" and re.search("[g-zG-Z]", v):
+            from django.db.models import DateTimeField, IntegerField, UUIDField
+
+            # Ordinary words can't occur in the textual representation of
+            # integers or compact UUIDs. Avoid casting and case-folding each
+            # of those values for every row. Retain ISO date separators.
+            def possible(name):
+                field = Snapshot._meta.pk if name == "pk" else Snapshot._meta.get_field(name)
+                if field.is_relation:
+                    field = field.target_field
+                if isinstance(field, DateTimeField):
+                    return not re.search("[a-su-yA-SU-Y]", v)
+                return not isinstance(field, (IntegerField, UUIDField))
+
+            fields = tuple(filter(possible, fields))
+        base = reduce(or_, (substring(Cast(field, TextField()), v) for field in fields)) | snapshots_with_matching_tags(
+            substring("name", v),
+        )
         if public:
             return base
         from archivebox.crawls.models import Crawl

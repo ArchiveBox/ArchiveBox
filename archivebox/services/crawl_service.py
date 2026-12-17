@@ -7,6 +7,7 @@ from django.utils import timezone
 
 from abx_dl.events import CrawlCleanupEvent, CrawlCompletedEvent, CrawlSetupEvent, CrawlStartEvent
 from abx_dl.services.base import BaseService
+from archivebox.crawls.locks import crawl_claim_lost
 from archivebox.workers.models import ACTIVE_STATE_LEASE_SECONDS
 
 
@@ -25,6 +26,8 @@ class CrawlService(BaseService):
     async def on_CrawlSetupEvent__save_to_db(self, event: CrawlSetupEvent) -> None:
         from archivebox.crawls.models import Crawl
 
+        if crawl_claim_lost():
+            return
         await (
             Crawl.objects.filter(id=self.crawl_id)
             .exclude(
@@ -40,6 +43,8 @@ class CrawlService(BaseService):
     async def on_CrawlStartEvent__save_to_db(self, event: CrawlStartEvent) -> None:
         from archivebox.crawls.models import Crawl
 
+        if crawl_claim_lost():
+            return
         await (
             Crawl.objects.filter(id=self.crawl_id)
             .exclude(
@@ -55,6 +60,8 @@ class CrawlService(BaseService):
     async def on_CrawlCleanupEvent__save_to_db(self, event: CrawlCleanupEvent) -> None:
         from archivebox.crawls.models import Crawl
 
+        if crawl_claim_lost():
+            return
         # Cleanup is still inside the active crawl lifecycle. Snapshot hooks may
         # have just written discovery output that the runner consumes before the
         # completion phase, so only the CrawlCompleted projection can retire
@@ -78,6 +85,10 @@ class CrawlService(BaseService):
         from django.db.models import F, Value
         from django.db.models.functions import Concat
 
+        # Cancellation after a lost renewal can still emit completion events.
+        # They must never seal or requeue the successor's crawl.
+        if crawl_claim_lost():
+            return
         crawl = await Crawl.objects.aget(id=self.crawl_id)
         if event.error:
             # abx-dl reports a settled failed execution through the same terminal

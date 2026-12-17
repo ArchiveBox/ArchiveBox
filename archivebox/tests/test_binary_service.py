@@ -116,7 +116,10 @@ def test_binary_request_installs_env_binary_and_recovers_stale_cache(initialized
     assert binary.binprovider == "env"
     assert binary.binproviders == "env"
     assert first_abspath.exists()
-    assert first_abspath == Path(host_binary)
+    # CI links .venv to the worker's uv environment. Normalize the directory
+    # but keep the launcher name so a managed env/bin alias cannot pass.
+    assert first_abspath == Path(host_binary).parent.resolve() / name
+    assert first_abspath.samefile(host_binary)
     assert (provider_bin_dir / name).resolve() == first_abspath.resolve()
     assert (provider_bin_dir / name).is_symlink()
     assert (initialized_archive / "lib" / "env" / "bin" / name).exists()

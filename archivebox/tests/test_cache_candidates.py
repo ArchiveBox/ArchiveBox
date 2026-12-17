@@ -51,7 +51,28 @@ def test_snapshot_payload_includes_candidate_hints(admin_user):
     try:
         runner.load_run_state()
         payload = async_to_sync(runner.load_snapshot_payload)(str(snap.id))
+        assert payload["config"]["PLUGIN_CACHE_DIR"] == str(CONSTANTS.CACHE_DIR / "users" / admin_user.username / "plugins")
         hints = json.loads(payload["config"]["CACHE_CANDIDATES"])
         assert [(hint["url"], CONSTANTS.DATA_DIR / hint["snapdir"]) for hint in hints] == [(sibling.url, sibling.output_dir)]
     finally:
         asyncio.run(runner.bus.destroy(clear=False))
+
+
+@pytest.mark.django_db(transaction=True)
+def test_only_matching_retained_schedule_roots_can_skip_another_copy(admin_user):
+    from archivebox.crawls.models import CrawlSchedule
+
+    url = "https://github.com/ArchiveBox/ArchiveBox"
+    template = Crawl.objects.create(created_by=admin_user, urls=url)
+    schedule = CrawlSchedule.objects.create(created_by=admin_user, template=template, schedule="hourly")
+    prior = Snapshot.objects.create(crawl=schedule.enqueue(), url=url, status="sealed")
+    manual = Snapshot.objects.create(crawl=Crawl.objects.create(created_by=admin_user, urls=url), url=url, status="sealed")
+    root = Snapshot.objects.create(crawl=schedule.enqueue(), url=url)
+    hints = {hint["snapdir"]: hint for hint in root.cache_candidates()}
+    assert len(hints) == 2
+    for path, hint in hints.items():
+        assert bool(hint.get("same_schedule")) == path.endswith(prior.pk.hex)
+    assert not any(hint.get("same_schedule") for hint in manual.cache_candidates())
+    schedule.config = {"DELETE_AFTER": "1d"}
+    expiring = Snapshot.objects.create(crawl=schedule.enqueue(), url=url)
+    assert not any(hint.get("same_schedule") for hint in expiring.cache_candidates())

@@ -4,6 +4,7 @@
 from django.db import migrations, models
 from uuid import UUID
 from archivebox.uuid_compat import uuid7
+from archivebox.misc.progress import current_progress, migration_rows
 
 
 PROGRESS_EVERY = 10000
@@ -118,7 +119,7 @@ def migrate_archiveresult_id_to_uuid(apps, schema_editor):
     source_cursor = schema_editor.connection.cursor()
     source_cursor.execute("SELECT * FROM core_archiveresult ORDER BY id")
     inserted_count = 0
-    for record in source_cursor:
+    for record in migration_rows(source_cursor, row_count, "ArchiveResults"):
         existing_uuid = record[col_names.index("uuid")] if has_uuid_column else None
         new_uuid = unique_uuid(existing_uuid)
 
@@ -161,7 +162,7 @@ def migrate_archiveresult_id_to_uuid(apps, schema_editor):
             insert_values,
         )
         inserted_count += 1
-        if inserted_count % PROGRESS_EVERY == 0:
+        if inserted_count % PROGRESS_EVERY == 0 and not current_progress.get():
             print(f"      copied {inserted_count}/{row_count} ArchiveResults...")
 
     source_cursor.close()

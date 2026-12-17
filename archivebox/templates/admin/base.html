@@ -15,13 +15,18 @@
             <meta name="robots" content="NONE,NOARCHIVE">
         {% endblock %}
         
+        {% if snapshot_list_assets %}
+        <link rel="stylesheet" href="{% static 'snapshot-list.css' %}">
+        {% else %}
         <link rel="stylesheet" type="text/css" href="{% block stylesheet %}{% static "admin/css/base.css" %}{% endblock %}">
         <link rel="stylesheet" href="{% static 'tag-badges.css' %}" />
+        {% endif %}
         {% block admin_record_assets %}
         {# Login needs the shared styles, but none of the record editing controls. #}
         <script src="{% static 'zip-download.js' %}" defer></script>
-        <script src="{% static 'tag-color-hues.js' %}"></script>
-        <script src="{% static 'tag-colors.js' %}"></script>
+        {# Existing badges have server-rendered colors. Only edits need the hue table. #}
+        <script src="{% static 'tag-color-hues.js' %}" defer></script>
+        <script src="{% static 'tag-colors.js' %}" defer></script>
         {% include "core/record_picker_assets.html" %}
         {% api_token as api_token %}
         <script>
@@ -30,7 +35,7 @@
         {% endblock %}
         {% block extrastyle %}
         {# Keep shared styles at this cascade position relative to Django's stylesheets. #}
-        <link rel="stylesheet" href="{% static 'admin-base.css' %}">
+        {% if not snapshot_list_assets %}<link rel="stylesheet" href="{% static 'admin-base.css' %}">{% endif %}
         {% endblock %}
         
         {% if LANGUAGE_BIDI %}
@@ -39,7 +44,7 @@
         
         {% block responsive %}
             <meta name="viewport" content="user-scalable=no, width=device-width, initial-scale=1.0, maximum-scale=1.0">
-            <link rel="stylesheet" type="text/css" href="{% static "admin/css/responsive.css" %}">
+            {% if not snapshot_list_assets %}<link rel="stylesheet" type="text/css" href="{% static "admin/css/responsive.css" %}">{% endif %}
             {% if LANGUAGE_BIDI %}
                 <link rel="stylesheet" type="text/css" href="{% static "admin/css/responsive_rtl.css" %}">
             {% endif %}
@@ -54,36 +59,52 @@
         <script src="{% static 'select2.min.js' %}"></script>
         {% endblock %}
 
-        <link rel="stylesheet" type="text/css" href="{% static "admin.css" %}">
+        {% if not snapshot_list_assets %}<link rel="stylesheet" type="text/css" href="{% static "admin.css" %}">{% endif %}
         
         {% block admin_changelist_assets %}
         <script>
-            function selectSnapshotListView(e) {
-                e && e.stopPropagation()
-                e && e.preventDefault()
-                console.log('Switching to Snapshot list view...')
-                localStorage.setItem('preferred_snapshot_view_mode', 'list')
-                window.location = "{% url 'admin:core_snapshot_changelist' %}" + document.location.search
-                return false
-            }
-            function selectSnapshotGridView(e) {
-                e && e.stopPropagation()
-                e && e.preventDefault()
-                console.log('Switching to Snapshot grid view...')
-                localStorage.setItem('preferred_snapshot_view_mode', 'grid')
-                window.location = "{% url 'admin:grid' %}" + document.location.search
-                return false
+            function snapshotViewQuery(query, filter) {
+                if (!filter || query === filter || query.startsWith(filter + ' ')) return query
+                // Preserve the precedence of an existing query containing OR.
+                return query ? filter + ' (' + query + ')' : filter
             }
 
-            const preferred_view = localStorage.getItem('preferred_snapshot_view_mode') || 'unset'
-            const current_view = (
-                window.location.pathname === "{% url 'admin:core_snapshot_changelist' %}"
-                    ? 'list'
-                    : 'grid')
-            console.log('Preferred snapshot view is:', preferred_view, 'Current view mode is:', current_view)
-            
-            if (preferred_view === 'grid' && current_view !== 'grid') {  
-                selectSnapshotGridView()
+            function selectSnapshotView(select) {
+                const option = select.selectedOptions[0]
+                const url = new URL(location.href)
+                const params = url.searchParams
+                // The URL already reflects the submitted search while the previous
+                // toolbar is still visible during a streamed response.
+                const previous = Array.from(select.options).find(item => item.value === params.get('view'))
+                let query = (params.get('q') || '').trim()
+                // A typed filter can look exactly like an automatic one. Only
+                // restore the original text for the unchanged query we seeded.
+                const key = 'snapshot_view_search'
+                const saved = JSON.parse(sessionStorage.getItem(key) || 'null')
+                if (saved && previous?.value === saved.view && query === saved.seeded) query = saved.original
+                sessionStorage.removeItem(key)
+                params.delete('view')
+                if (option.dataset.query !== undefined) params.set('view', option.value)
+                if (previous || params.has('view')) {
+                    params.delete('p')
+                    const original = query
+                    query = snapshotViewQuery(original, option.dataset.query)
+                    if (query !== original) sessionStorage.setItem(key, JSON.stringify({view: option.value, original, seeded: query}))
+                    if (query) params.set('q', query)
+                    else params.delete('q')
+                    if (option.dataset.query) params.delete('search_mode')
+                }
+                if (!params.has('view')) {
+                    localStorage.setItem('preferred_snapshot_view_mode', option.value)
+                    url.pathname = option.value === 'grid' ? "{% url 'admin:grid' %}" : "{% url 'admin:core_snapshot_changelist' %}"
+                }
+                location.assign(url.pathname + url.search)
+            }
+
+            if (location.pathname === "{% url 'admin:core_snapshot_changelist' %}" &&
+                !new URLSearchParams(location.search).has('view') &&
+                localStorage.getItem('preferred_snapshot_view_mode') === 'grid') {
+                location.replace("{% url 'admin:grid' %}" + location.search)
             }
         </script>
 
@@ -91,7 +112,7 @@
         {% endblock %}
         {% block extrahead %}{% endblock %}
         {% if has_permission and not is_popup %}
-        <link rel="stylesheet" href="{% static 'progress-monitor.css' %}">
+        {% if not snapshot_list_assets %}<link rel="stylesheet" href="{% static 'progress-monitor.css' %}">{% endif %}
         {% endif %}
     </head>
 
@@ -99,10 +120,11 @@
     {% get_current_timezone as TIME_ZONE %}
     <body data-time-zone="{{ TIME_ZONE }}" class="{% if is_popup %}popup {% endif %}{% block bodyclass %}{% endblock %}" data-admin-utc-offset="{% now "Z" %}">
         <a class="skip-to-content-link" href="#content">Skip to main content</a>
-        {% system_warnings_banner %}
         {% include 'progressbar.html' %}
 
         <div id="container">
+            {# On narrow screens the warning takes up space. Include it in the viewport height so it cannot push pagination offscreen. #}
+            {% system_warnings_banner %}
             {% if not is_popup %}
                 <div id="header" role="banner">
                     <div id="branding">
