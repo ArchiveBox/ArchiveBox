@@ -321,6 +321,14 @@ jobs:
             test -f "$test_path"
             test_args+=("$GITHUB_WORKSPACE/$test_path")
           done
+          # The preview test opens two new profiles at once. Keep their cold
+          # writes off the volume serving Django and the browser binaries.
+          # Only this hosted Linux VM owns these disposable test personas.
+          if [[ "$CI_RUNNER_ENVIRONMENT" == github-hosted && "$RUNNER_OS" == Linux && "$TEST_PATHS" == archivebox/tests/test_opencode_browser_panel.py ]]; then
+            PERSONAS_DIR="$(mktemp -d /dev/shm/abx-personas-XXXXXXXX)"
+            export PERSONAS_DIR CHROME_USER_DATA_DIR="$PERSONAS_DIR/Default/chrome_profile"
+            export CHROME_LOG_SUBPROCESS_OUTPUT=true
+          fi
           # Each test still gets isolated DB/filesystem state from conftest.
           # Keep one worker pool per batch instead of starting it for every file.
           mkdir -p "$DATA_DIR" "$PERSONAS_DIR" "$RUNNER_TEMP/pytest"

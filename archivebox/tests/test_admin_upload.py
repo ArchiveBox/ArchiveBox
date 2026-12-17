@@ -1,3 +1,7 @@
+# ci-runner: hosted
+# ci-workers: 1
+# The upload round trips each run a server, worker and browser. Competing
+# collections on the shared disk can stall navigation between imports.
 import pytest
 
 from archivebox.crawls.models import Crawl
@@ -298,7 +302,8 @@ def test_upload_browser_and_native_parser(initialized_archive, browser_runtime, 
                 expect(page.locator("#id_url")).to_have_value(files["txt"].read_text())
                 # Drag actual selected text with native mouse events, without
                 # dispatching synthetic drop events or replacing a handler.
-                page.goto(base + "/admin/crawls/crawl/add/")
+                response = page.goto(base + "/admin/crawls/crawl/add/")
+                assert response is not None and response.status == 200 and response.url == base + "/admin/crawls/crawl/add/", response
                 text = page.locator("#id_urls")
                 text.fill("https://example.com/dropped-text")
                 text.select_text()
