@@ -1,9 +1,13 @@
 """Output discovery preserves real files without repeating filesystem metadata reads."""
 
 import cProfile
+import os
 import pstats
 import shutil
+import sys
 from pathlib import Path
+
+import pytest
 
 
 def test_output_scan_reuses_directory_entry_metadata(tmp_path):
@@ -99,3 +103,46 @@ def test_unbounded_output_scan_never_classifies_excluded_targets(tmp_path):
     # WHY: is_dir follows alias targets even though none may become previews.
     # On FUSE this adds remote metadata work for every excluded response alias.
     assert classifications == 1, classifications
+
+
+@pytest.mark.parametrize("kind", ["directory", "file"])
+def test_output_scan_keeps_siblings_when_an_output_disappears(tmp_path, kind):
+    from archivebox.core.models import ArchiveResult
+
+    root = tmp_path / "snapshot"
+    (root / "other-plugin").mkdir(parents=True)
+    (root / "other-plugin" / "saved.txt").write_bytes(b"preserved")
+    candidates = {str(root / "first"), str(root / "second")}
+    for name in candidates:
+        path = Path(name)
+        if kind == "directory":
+            path.mkdir()
+            (path / "saved.txt").write_bytes(b"also preserved")
+        else:
+            path.write_bytes(b"also preserved")
+    removed = None
+
+    def remove_during_scan(_frame, event, operation):
+        nonlocal removed
+        entry = getattr(operation, "__self__", None)
+        if removed is not None or not isinstance(entry, os.DirEntry) or entry.path not in candidates:
+            return
+        if kind == "directory" and event == "c_return" and operation.__name__ == "is_dir":
+            removed = entry.path
+            shutil.rmtree(removed)
+        elif kind == "file" and event == "c_call" and operation.__name__ == "stat":
+            removed = entry.path
+            Path(removed).unlink()
+
+    # Synchronize with real enumeration instead of relying on a racing sleep.
+    previous_profile = sys.getprofile()
+    sys.setprofile(remove_during_scan)
+    try:
+        files = ArchiveResult._scan_output_file_map(root)
+    finally:
+        sys.setprofile(previous_profile)
+
+    assert removed is not None and not Path(removed).exists()
+    (surviving,) = candidates - {removed}
+    entry = f"{Path(surviving).name}/saved.txt" if kind == "directory" else Path(surviving).name
+    assert files == {"other-plugin/saved.txt": {"size": 9}, entry: {"size": 14}}
