@@ -694,3 +694,88 @@ assert Process.objects.filter(process_type="hook", env__icontains="True").count(
 assert Process.objects.get(process_type="hook", env__icontains="False").pk == hooks[0].pk
 """
     run_archivebox_cmd(["manage", "shell", "-c", verify], cwd=tmp_path, env=env, check=True)
+
+
+def test_postgres_storage_workers_share_upload_claims(pg_server, tmp_path):
+    dbname = unique_dbname()
+    nodes = []
+    for machine in ("cabbage", "lime", "lemon"):
+        data = tmp_path / machine
+        data.mkdir()
+        env = pg_cli_env(pg_server, dbname, ARCHIVEBOX_MACHINE_ID=machine)
+        result = run_archivebox_cmd(["init", "--quick"], cwd=data, env=env, timeout=300)
+        assert result.returncode == 0, result.stderr
+        nodes.append((data, env))
+
+    # Each node has its own writable local archive. Only PostgreSQL and the
+    # remote destination are shared. Keep one uploader active while a peer
+    # tries the same snapshot, then publish from the third node.
+    common = f"""
+from archivebox.crawls.models import Crawl
+from archivebox.core.models import Snapshot
+from archivebox.storage.models import File
+from archivebox.storage.workers import UploadBusy, upload, upload_claim
+from django.conf import settings
+from django.test import override_settings
+from django.db import connection
+from pathlib import Path
+bucket = Path({str(tmp_path / "bucket")!r})
+backend = dict(BACKEND="django.core.files.storage.FileSystemStorage", OPTIONS=dict(location=bucket))
+override_settings(STORAGES=dict(settings.STORAGES, archive_remote=backend)).enable()
+"""
+    owner = (
+        common
+        + """
+import sys
+crawl = Crawl.objects.create(urls="https://www.postgresql.org/docs/current/")
+snapshot = Snapshot.objects.create(crawl=crawl, url=crawl.urls, status="started")
+assert snapshot.seal()
+with upload_claim(snapshot):
+    assert not connection.in_atomic_block
+    print("OWNED", flush=True)
+    sys.stdin.readline()
+"""
+    )
+    data, env = nodes[0]
+    running = run_archivebox_cmd(["manage", "shell", "-c", owner], cwd=data, env=env, wait=False, stdin=subprocess.PIPE)
+    write = (
+        common
+        + """
+snapshot = Snapshot.objects.get()
+path = snapshot.output_dir / "title/title.txt"
+path.parent.mkdir(parents=True, exist_ok=True)
+path.write_text(snapshot.url)
+"""
+    )
+    try:
+        assert running.stdout is not None and running.stderr is not None
+        assert any(line.strip() == "OWNED" for line in running.stdout), running.stderr.read()
+        data, env = nodes[1]
+        contender = (
+            write
+            + """
+try:
+    upload("snapshot", snapshot.pk)
+except UploadBusy:
+    assert not File.objects.filter(snapshot=snapshot).exists()
+    assert not bucket.exists()
+else:
+    raise AssertionError("A second worker acquired the active upload")
+"""
+        )
+        result = run_archivebox_cmd(["manage", "shell", "-c", contender], cwd=data, env=env)
+        assert result.returncode == 0, result.stderr
+    finally:
+        running.communicate(input="done\n", timeout=15)
+    assert running.returncode == 0, running.stderr
+    publish = (
+        write
+        + """
+upload("snapshot", snapshot.pk)
+entry = File.objects.get(snapshot=snapshot, path__endswith="/title/title.txt")
+assert (bucket / entry.path.name).read_text() == snapshot.url
+"""
+    )
+    for data, env in reversed(nodes[1:]):
+        result = run_archivebox_cmd(["manage", "shell", "-c", publish], cwd=data, env=env)
+        assert result.returncode == 0, result.stderr

@@ -2,8 +2,9 @@
 
 import hashlib
 import posixpath
-from functools import lru_cache
+from collections import OrderedDict
 from contextlib import closing
+from functools import cached_property
 from pathlib import PurePosixPath
 from typing import Any
 from uuid import UUID
@@ -62,7 +63,14 @@ class ArchiveS3Storage(S3Storage):
                 raise FileExistsError(name) from exc
             raise
 
-    def existing_outputs(self, prefix):
+    def existing_outputs(self, prefix, *, new=False):
+        if new:
+            # A new UUID has no historical rclone alias. Seed the root before
+            # starting the transfer threads so normal key handling does no GET.
+            root = prefix.rstrip("/")
+            self._remember_root(root, root)
+            return set()
+
         # Some S3-compatible stores ignore conditional writes. A listing also
         # protects rclone aliases, which occupy a different key than the PUT.
         remote_prefix = self._normalize_name(prefix)
@@ -104,11 +112,22 @@ class ArchiveS3Storage(S3Storage):
         with closing(response["Body"]) as body:
             return body.read().decode("utf-8")
 
-    @lru_cache(maxsize=4096)
+    @cached_property
+    def _snapshot_roots(self):
+        return OrderedDict()
+
+    def _remember_root(self, root, resolved):
+        if len(self._snapshot_roots) >= 4096:
+            self._snapshot_roots.popitem(last=False)
+        self._snapshot_roots[root] = resolved
+        return resolved
+
     def snapshot_root(self, root):
+        if resolved := self._snapshot_roots.get(root):
+            return resolved
         # A single rclone directory link covers all outputs for the snapshot.
         target = self.read_link(super()._normalize_name(root))
-        return linked_snapshot(root, target) if target is not None else root
+        return self._remember_root(root, linked_snapshot(root, target) if target is not None else root)
 
     def linked_output(self, name):
         from archivebox.core.collection_dedupe import snapshot_location

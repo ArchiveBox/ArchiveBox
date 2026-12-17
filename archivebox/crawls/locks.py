@@ -272,7 +272,7 @@ def _claim_crawl(key, process):
         return claimed
 
 
-def _renew_claim(key, process_id, stop, lost):
+def _renew_claim(owner, stop, lost):
     from django.db import connections
     from django.db.models.functions import Now
 
@@ -283,22 +283,33 @@ def _renew_claim(key, process_id, stop, lost):
     # owner, and close this thread's connection before returning to the queue.
     try:
         while not stop.wait(10):
-            renewed = (
-                _crawl_owners()
-                .filter(pk=process_id, env__CRAWL_ID=key, retry_at__gt=Now())
-                .update(
-                    retry_at=Now() + timedelta(seconds=ACTIVE_STATE_LEASE_SECONDS),
-                    modified_at=Now(),
-                )
+            renewed = owner.filter(retry_at__gt=Now()).update(
+                retry_at=Now() + timedelta(seconds=ACTIVE_STATE_LEASE_SECONDS),
+                modified_at=Now(),
             )
             if not renewed:
                 lost.set()
                 break
     except Exception:
         lost.set()
-        logging.getLogger(__name__).exception("Could not renew crawl %s", key)
+        logging.getLogger(__name__).exception("Could not renew process claim")
     finally:
         connections.close_all()
+
+
+@contextmanager
+def renew_process_claim(owner, *, name):
+    """Renew a specific running Process claim without holding a transaction."""
+    stop = threading.Event()
+    lost = threading.Event()
+    worker = threading.Thread(target=_renew_claim, args=(owner, stop, lost), name=name, daemon=True)
+    try:
+        worker.start()
+        yield lost
+    finally:
+        stop.set()
+        if worker.ident is not None:
+            worker.join()
 
 
 _claim_lost: ContextVar[threading.Event | None] = ContextVar("archivebox.crawl_claim_lost", default=None)
@@ -342,20 +353,17 @@ def crawl_lifecycle_lock(crawl_id: str, *, blocking: bool = True) -> Iterator[bo
             raise_if_shutdown_requested()
             time.sleep(0.2)
 
-        stop = threading.Event()
-        lost = threading.Event()
-        token = _claim_lost.set(lost)
-        worker = threading.Thread(target=_renew_claim, args=(key, process.pk, stop, lost), name="crawl-heartbeat", daemon=True)
+        owner = _crawl_owners().filter(pk=process.pk, env__CRAWL_ID=key)
         try:
-            worker.start()
-            yield True
-            if lost.is_set():
-                raise RuntimeError(f"Lost ownership of crawl {key}")
+            with renew_process_claim(owner, name="crawl-heartbeat") as lost:
+                token = _claim_lost.set(lost)
+                try:
+                    yield True
+                    if lost.is_set():
+                        raise RuntimeError(f"Lost ownership of crawl {key}")
+                finally:
+                    _claim_lost.reset(token)
         finally:
-            stop.set()
-            _claim_lost.reset(token)
-            if worker.ident is not None:
-                worker.join()
             from django.db import transaction
 
             with sqlite_immediate_transaction_mode("default"), transaction.atomic():

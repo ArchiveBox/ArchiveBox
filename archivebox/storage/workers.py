@@ -7,8 +7,11 @@ import logging
 import os
 import stat
 import sys
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from contextlib import ExitStack, contextmanager
+from datetime import timedelta
 from itertools import batched, chain
 from pathlib import Path
 
@@ -128,7 +131,55 @@ def save_checkpoint(path, completed):
 _uploads = ThreadPoolExecutor(max_workers=4, thread_name_prefix="archive-upload")
 
 
+class UploadBusy(RuntimeError):
+    """Another worker is already publishing this capture."""
+
+
+@contextmanager
+def upload_claim(capture):
+    from archivebox.misc.db import sqlite_immediate_transaction_mode, uses_crawl_claims
+
+    if not uses_crawl_claims():
+        yield threading.Event()
+        return
+
+    from django.db import transaction
+    from django.db.models.functions import Now
+    from archivebox.crawls.locks import renew_process_claim
+    from archivebox.machine.models import Process
+    from archivebox.workers.models import ACTIVE_STATE_LEASE_SECONDS
+
+    # Uploads must not occupy the crawler's lease while the bucket is slow.
+    # Serialize only the claim on the shared row, before reading the catalog.
+    key = f"{capture._meta.label_lower}:{capture.pk}"
+    process = Process.current()
+    running = Process.objects.filter(status=Process.StatusChoices.RUNNING)
+    owners = running.filter(env__STORAGE_UPLOAD=key)
+    with sqlite_immediate_transaction_mode("default"), transaction.atomic():
+        if not settled(type(capture)).select_for_update(no_key=True).filter(pk=capture.pk).exists():
+            raise UploadBusy(key)
+        if owners.select_for_update().exists() and owners.filter(retry_at__gt=Now()).exists():
+            raise UploadBusy(key)
+        # Keep inherited ConfigSet data out of the inline process environment.
+        current = running.select_for_update().filter(pk=process.pk)
+        previous, retry_at = current.values_list("env", "retry_at").get()
+        current.update(env={**previous, "STORAGE_UPLOAD": key}, retry_at=Now() + timedelta(seconds=ACTIVE_STATE_LEASE_SECONDS))
+    owner = owners.filter(pk=process.pk)
+    try:
+        with renew_process_claim(owner, name="storage-heartbeat") as lost:
+            yield lost
+            if lost.is_set():
+                raise RuntimeError(f"Lost upload claim for {key}")
+    finally:
+        owner.update(env=previous, retry_at=retry_at)
+
+
 def upload_capture(capture, storage, since=0, *, candidates=None):
+    with ExitStack() as stack:
+        _upload_capture(capture, storage, since, candidates, stack)
+
+
+def _upload_capture(capture, storage, since, candidates, stack):
     from abx_dl.output_files import guess_mimetype
     from archivebox.core.models import ArchiveResult, Snapshot
     from archivebox.storage.inventory import register_snapshots
@@ -148,6 +199,8 @@ def upload_capture(capture, storage, since=0, *, candidates=None):
     completed = read_checkpoint(checkpoint)
     known = None
     existing = None
+    claim = None
+    new = False
     failure = None
     total = last_used = 0
     for batch in batched(chain((first,), paths), 64):
@@ -166,9 +219,23 @@ def upload_capture(capture, storage, since=0, *, candidates=None):
         # A page can take time to drain. A plugin rerun may now hold the lease.
         if not settled(type(capture)).filter(pk=capture.pk).exists():
             return
+        if claim is None:
+            claim = stack.enter_context(upload_claim(capture))
+        if claim.is_set():
+            raise RuntimeError(f"Lost upload claim for {capture.pk}")
         if isinstance(capture, Snapshot):
             if known is None:
-                register_snapshots([capture], ArchiveResult, File, capture._state.db)
+                # Publish the catalog before any PUT. A crash, a late file or
+                # another host with no local checkpoint must reconcile that
+                # prefix. Legacy paths may already contain rclone aliases.
+                registered = register_snapshots([capture], ArchiveResult, File, capture._state.db)
+                new = (
+                    not completed
+                    and capture.pk not in registered
+                    and capture.fs_version == Snapshot._fs_current_version()
+                    and capture.pk.version == 7
+                    and not root.is_symlink()
+                )
                 known = set(File.objects.filter(snapshot=capture).values_list("path", flat=True))
             File.objects.bulk_create(
                 [
@@ -177,10 +244,10 @@ def upload_capture(capture, storage, since=0, *, candidates=None):
                     if name not in known
                 ],
             )
-        # Pay for a listing only when this capture has pending uploads.
-        # Reuse even an empty result across all batches and upload threads.
+        # Reuse the prefix inventory across batches, including the empty
+        # inventory for a first upload.
         if existing is None and hasattr(storage.remote, "existing_outputs"):
-            existing = storage.remote.existing_outputs(prefix)
+            existing = storage.remote.existing_outputs(prefix, new=new)
         jobs = {_uploads.submit(upload_file, storage, name, signature, existing): name for name, signature in pending.items()}
         # Drain the batch even on a conflict. Otherwise retries redo successful
         # siblings and a failed task can race the next pass for the same key.
@@ -355,6 +422,9 @@ def reconcile(storage, verified, *, since=None, max_bytes=0, min_age=300):
             # pass the same stat supplies both upload and eviction decisions.
             upload_capture(capture, storage, 0 if candidates is not None else verified.get(key, 0), candidates=candidates)
             verified[key] = before
+        except UploadBusy:
+            # Leave the watermark alone so late files on this node are retried.
+            continue
         except Exception:
             # A single conflict must not strand the next sealed capture.
             # The next reconciliation retries without advancing this key.

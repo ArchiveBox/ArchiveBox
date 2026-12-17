@@ -437,6 +437,11 @@ def test_s3_signs_create_only_on_object_publication(snapshot):
     )
     client = storage.bucket.meta.client
     key = (snapshot.output_dir / "wget/index.html").relative_to(CONSTANTS.ARCHIVE_DIR).as_posix()
+    # Preparing a new UUID prefix and resolving its first key must also work
+    # offline. In particular, neither operation needs an rclone link probe.
+    prefix = snapshot.output_dir.relative_to(CONSTANTS.ARCHIVE_DIR).as_posix() + "/"
+    assert storage.existing_outputs(prefix, new=True) == set()
+    assert storage._normalize_name(key) == key
     params = {"Bucket": storage.bucket_name, "Key": key}
 
     def signed_headers(operation, **extra):
