@@ -4,6 +4,7 @@ import asyncio
 import json
 import logging
 import os
+import re
 import sys
 import threading
 from contextlib import contextmanager
@@ -157,9 +158,19 @@ def replay_io_sample(thread_id, *, include_parent_groups=False):
     # Only sample slow calls. Avoid logging every entry in a directory
     # that may contain thousands of outputs.
     frame = sys._current_frames().get(thread_id)
+    rewrite_stage = ""
     while frame is not None:
         module = frame.f_globals.get("__name__")
         caller = frame.f_back
+        if module == "archivebox.plugins.discovery" and frame.f_code.co_name == "rewrite_plugin_replay_document":
+            state = frame.f_locals
+            name = state.get("_active_plugin")
+            if name is not None:
+                rewrite_stage = " rewrite_stage=hook"
+                if type(name) is str and re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,47}", name):
+                    rewrite_stage += f" rewrite_plugin={name}"
+            else:
+                rewrite_stage = " rewrite_stage=dispatch" if "matched" in state else " rewrite_stage=provider_resolution"
         # A legacy root lookup can wait in several Path probes. Only name the
         # direct probe so deeper work and other models keep the existing fallback.
         if (
@@ -178,6 +189,8 @@ def replay_io_sample(thread_id, *, include_parent_groups=False):
         ):
             path = frame.f_locals.get("fullpath") if include_parent_groups and frame.f_code.co_name == "_open_archive_path" else None
             callsite = f"{frame.f_code.co_name}:{frame.f_lineno}"
+            if frame.f_code.co_name == "_rewrite_replay_document_for_request":
+                callsite += rewrite_stage
             # The same containment open can check the directory or one of its links.
             if (
                 module == "archivebox.misc.serve_static"

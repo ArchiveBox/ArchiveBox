@@ -1,4 +1,5 @@
 import os
+import signal
 import stat
 import sys
 import threading
@@ -108,6 +109,9 @@ def test_owned_replay_file_worker_reuses_and_cancels_one_lookup(tmp_path):
         read()
         worker = workers._idle[0][1]
         pid = worker.pid
+        assert os.getpgid(pid) != os.getpgrp()
+        # stop_own_supervisord_process also targets descendants outside the group.
+        os.kill(pid, signal.SIGTERM)
         stage = worker.lookup_stage
         read()
         assert workers._idle[0][1].pid == pid

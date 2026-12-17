@@ -467,15 +467,14 @@ class ReplayAdmission:
         timeout_response = timeout_span = None
         timeout_at = None
         headers_started = finished = client_disconnected = False
-        replay_classified_at = None
+        replay_classified_at = arm_scheduled_at = armed_at = None
         replay_built = False
         current_operation = [None]
 
         def classify_replay():
-            nonlocal replay_classified_at
-            if replay_classified_at is None:
-                replay_classified_at = loop.time()
-            loop.call_soon_threadsafe(arm, active_replay_http_span())
+            classified_at = loop.time()
+            span = active_replay_http_span()
+            loop.call_soon_threadsafe(arm, span, classified_at, loop.time())
 
         def mark_replay_built():
             nonlocal replay_built
@@ -500,7 +499,7 @@ class ReplayAdmission:
                 callsite += f" lookup_stage={stage}"
             return callsite
 
-        async def send_timeout(operation, observed_at, callsite, boundary):
+        async def send_timeout(operation, observed_at, callsite, stage, timing):
             body = b"Archive replay timed out before the response started.\n"
             headers = [
                 (b"content-type", b"text/plain; charset=utf-8"),
@@ -518,23 +517,27 @@ class ReplayAdmission:
                 pass
             if operation is not None:
                 logging.getLogger("uvicorn.error").info(
-                    "Replay preheader timeout during %s after %.1f ms in operation at %s wait=%s",
+                    "Replay preheader timeout during %s after %.1f ms in operation at %s wait=%s %s",
                     operation.phase,
                     (observed_at - operation.started_at) * 1000,
                     callsite,
                     operation.wait_id,
+                    timing,
                 )
-            elif boundary is not None:
+            else:
                 logging.getLogger("uvicorn.error").info(
-                    "Replay preheader timeout outside a measured operation: stage=%s admission_to_replay_ms=%s callback_late_ms=%.1f",
-                    *boundary,
+                    "Replay preheader timeout outside a measured operation: stage=%s %s",
+                    stage,
+                    timing,
                 )
 
         def expire():
             nonlocal timeout_response, timeout_at
             # Stop only the process that owns this lookup. Django keeps its
             # admission slot until the process is reaped and the view unwinds.
+            # Capture callback entry before callsite sampling and cancellation.
             timeout_at = time.perf_counter()
+            callback_at = loop.time()
             operation = current_operation[0]
             if operation is not None:
                 # The prior slow-call log may have been rate limited. Keep the
@@ -545,18 +548,20 @@ class ReplayAdmission:
                 callsite = "operation-finished"
             elif operation is not None:
                 operation.cancel()
-            boundary = None
+            stage = None
             if operation is None:
                 # Record the inner response boundary before discard erases the
                 # pending headers and before scheduling a separate send task.
                 stage = "buffered_headers" if buffered.headers_buffered else "built_no_headers" if replay_built else "replay_preheaders"
-                boundary = (
-                    stage,
-                    f"{(replay_classified_at - admitted_at) * 1000:.1f}" if replay_classified_at is not None else "unknown",
-                    max(0.0, (loop.time() - deadline) * 1000),
-                )
             buffered.discard()
-            timeout_response = loop.create_task(send_timeout(operation, timeout_at, callsite, boundary))
+            # All offsets use the same monotonic clock as call_at(), never the log time.
+            timing = (
+                f"admission_to_replay_ms={(replay_classified_at - admitted_at) * 1000:.1f}"
+                f" callback_late_ms={max(0.0, (callback_at - deadline) * 1000):.1f}"
+                f" pid={os.getpid()} admit_to_schedule_ms={(arm_scheduled_at - admitted_at) * 1000:.1f}"
+                f" admit_to_arm_ms={(armed_at - admitted_at) * 1000:.1f}"
+            )
+            timeout_response = loop.create_task(send_timeout(operation, timeout_at, callsite, stage, timing))
             record_replay_preheader_timeout(timeout_span, operation, timeout_at, loop.time() - admitted_at)
 
         def report_storage_wait():
@@ -592,10 +597,11 @@ class ReplayAdmission:
             if loop.time() + _SLOW_STORAGE_WAIT_SECONDS < deadline:
                 storage_timer = loop.call_later(_SLOW_STORAGE_WAIT_SECONDS, report_storage_wait)
 
-        def arm(span):
-            nonlocal timer, storage_timer, timeout_span
+        def arm(span, classified_at, scheduled_at):
+            nonlocal timer, storage_timer, timeout_span, replay_classified_at, arm_scheduled_at, armed_at
             if not headers_started and not finished and not client_disconnected and timer is None:
                 timeout_span = span
+                replay_classified_at, arm_scheduled_at, armed_at = classified_at, scheduled_at, loop.time()
                 timer = loop.call_at(deadline, expire)
                 if logging.getLogger("uvicorn.error").isEnabledFor(logging.INFO):
                     storage_timer = loop.call_later(_SLOW_STORAGE_WAIT_SECONDS, report_storage_wait)

@@ -61,7 +61,10 @@ def snapshot_files(snapshot, results):
                         if not metadata.get("size"):
                             metadata["size"] = info.get("size")
                 elif entry.name not in files and valid_name(entry.name) and entry.is_file(follow_symlinks=False):
-                    files[entry.name] = (None, {"size": entry.stat(follow_symlinks=False).st_size})
+                    try:
+                        files[entry.name] = (None, {"size": entry.stat(follow_symlinks=False).st_size})
+                    except FileNotFoundError:
+                        continue  # Retention can remove an output during the scan.
 
     for name, (owner, info) in files.items():
         yield {
@@ -119,8 +122,12 @@ def register_files(batch, file_model, using):
     manager = file_model.objects.using(using)
     with sqlite_immediate_transaction_mode(using), transaction.atomic(using=using):
         live = set(Snapshot.objects.using(using).select_for_update().filter(pk__in=ids).order_by("pk").values_list("pk", flat=True))
+        # The scan deliberately runs outside the transaction. Retention can
+        # remove one snapshot without invalidating the rest of the page.
         if live != ids:
-            raise Snapshot.DoesNotExist("Snapshot removed during file registration")
+            batch = [item for item in batch if item["snapshot_id"] in live]
+            if not batch:
+                return set()
         rows = manager.filter(snapshot_id__in=live)
         # A concurrent rescan may have found different keys in this prefix.
         registered = set(rows.order_by().values_list("snapshot_id", flat=True).distinct())

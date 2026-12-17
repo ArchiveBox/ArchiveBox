@@ -13,11 +13,17 @@ from .conftest import cli_env, create_admin_and_token, get_free_port, run_archiv
 
 def test_documentation_matches_installed_gallery_metadata():
     catalog = get_plugin_catalog()
-    assert {"puppeteer", "screenshot", "mobilesize", "ssl"} <= set(catalog)
+    assert {"puppeteer", "screenshot", "mobilesize", "ssl", "vidgrid"} <= set(catalog)
     for name, plugin in catalog.items():
         links = get_plugin_documentation(name)
         assert links["docs_url"] == f"https://plugins.archivebox.io/#{name}"
-        schema = json.loads((plugin.path / "config.json").read_text())
+        config = plugin.path / "config.json"
+        if config.is_file():
+            schema = json.loads(config.read_text())
+        else:
+            assert (plugin.path / "templates" / "snapshot_list" / name / "index.html").is_file()
+            assert plugin.manifest == {}
+            schema = {}
         recipe = json.loads((plugin.path / schema["screenshot"]).read_text()) if schema.get("screenshot") else {}
         templates = plugin.path / "templates"
         expected = bool(
@@ -31,6 +37,7 @@ def test_documentation_matches_installed_gallery_metadata():
     assert get_plugin_documentation("mobilesize")["screenshot_url"].endswith("/snapshot-view-mobilesize-desktop.png")
     assert get_plugin_documentation("screenshot")["screenshot_url"].endswith("/snapshot-view-screenshot-desktop.png")
     assert get_plugin_documentation("ssl")["screenshot_url"] == ""
+    assert get_plugin_documentation("vidgrid")["screenshot_url"] == ""
 
 
 def test_settings_advanced_search_and_native_validation(initialized_archive, browser_runtime):

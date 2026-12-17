@@ -210,6 +210,14 @@ jobs:
         run: |
           lib="$HOME/.cache/abxpkg/$GITHUB_REPOSITORY/$RUNNER_NAME/$CI_PYTHON"
           mkdir -p "$lib"
+          # A cancelled uv install can leave a partial distribution. uv then
+          # fails reading METADATA before it can resolve the next install.
+          # Set aside only the broken managed venv for normal provisioning.
+          for dist in "$lib"/uv/packages/*/venv/lib/python*/site-packages/*.dist-info; do
+            [[ -d "$dist" && ! -s "$dist/METADATA" ]] || continue
+            echo "Incomplete cached distribution: $dist"
+            mv "${dist%/lib/python*/site-packages/*}" "$(mktemp -d "$RUNNER_TEMP/incomplete-uv.XXXXXXXX")/"
+          done
           echo "ABXPKG_LIB_DIR=$lib" >> "$GITHUB_ENV"
 
       # Restored binaries still pass normal abxpkg resolution/version checks.

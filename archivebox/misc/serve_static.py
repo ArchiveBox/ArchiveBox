@@ -116,28 +116,34 @@ def _hash_for_path(document_root: Path, rel_path: str) -> str | None:
     return file_map.get(rel_path, {}).get("hash")
 
 
-def _resolve_existing_path(path: Path, *, request=None, operation=None) -> Path | None:
+def _resolve_existing_path(path: Path, *, request=None, operation=None, strict: bool = False) -> Path | None:
     # Linux can resolve an existing path in one kernel lookup. Path.resolve()
     # instead lstats every ancestor, turning each range request into repeated
     # FUSE metadata calls. O_PATH never opens a device/FIFO for reading.
     if not hasattr(os, "O_PATH"):
-        return None
+        return path.resolve(strict=True) if strict else None
+    isolated = False
     try:
         flags = os.O_PATH | os.O_CLOEXEC
-        if _use_replay_open_process(request, operation, path):
+        isolated = _use_replay_open_process(request, operation, path)
+        if isolated:
             fd = request.scope[REPLAY_OPEN_FILES](path, flags, operation)
         else:
             fd = os.open(path, flags)
     except (FileNotFoundError, NotADirectoryError):
-        return None
-    try:
+        # A failed isolated lookup must not fall back to blocking the web thread.
+        if strict and isolated:
+            raise
+    else:
         try:
             return Path(os.readlink(f"/proc/self/fd/{fd}"))
         except FileNotFoundError:
             # Linux environments without procfs retain the portable check.
-            return None
-    finally:
-        os.close(fd)
+            if strict and isolated:
+                raise
+        finally:
+            os.close(fd)
+    return path.resolve(strict=True) if strict else None
 
 
 def _resolve_contained_path(root: Path, path: Path, *, resolved: Path | None = None, request=None, operation=None) -> Path:
@@ -290,7 +296,7 @@ def _open_archive_path(
                         fd = os.open(fullpath, flags)
                 handles.callback(os.close, fd)
                 pinned = Path(f"/proc/self/fd/{fd}")
-                with measure_replay_io(request, "validate_output_target"):
+                with measure_replay_io(request, "validate_output_target") as operation:
                     resolved = Path(os.readlink(pinned))
                     original_root = root
                     if not rel_path:
@@ -298,7 +304,7 @@ def _open_archive_path(
                     elif not resolved.is_relative_to(root):
                         # Resolve a legacy root alias only when the opened inode differs
                         # from its lexical path. Ordinary roots need no separate lookup.
-                        root = _resolve_existing_path(root) or root.resolve(strict=True)
+                        root = cast(Path, _resolve_existing_path(root, request=request, operation=operation, strict=True))
                     _validate_archive_root(request, original_root, root)
                     fullpath = _resolve_contained_path(root, fullpath, resolved=resolved)
                 with measure_replay_io(request, "output_inode_stat"):

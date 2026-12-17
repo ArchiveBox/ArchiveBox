@@ -819,3 +819,36 @@ def test_app_and_host_toolchain_settings_only_render_and_resolve_on_machine(arch
     # The Snapshot payload adds the trusted owner cache after building the base runtime config.
     assert "PLUGIN_CACHE_DIR" not in wire
     assert all(wire[key] != value for key, value in forged.items() if key != "PLUGIN_CACHE_DIR")
+
+
+@pytest.mark.django_db
+def test_crawl_filters_save_with_masked_stagehand_variables(client, admin_user):
+    import json
+
+    from archivebox.crawls.models import Crawl
+
+    variables = {"fixture": {"value": "typed"}}
+    crawl = Crawl.objects.create(
+        created_by=admin_user,
+        urls="https://archivebox.io/",
+        config={"STAGEHAND_VARIABLES": variables},
+    )
+    client.force_login(admin_user)
+    response = client.post(
+        crawl.admin_change_url,
+        {
+            "status": crawl.status,
+            "max_depth": crawl.max_depth,
+            "label": "Updated Crawl",
+            "urls": crawl.urls,
+            "config": json.dumps({"STAGEHAND_VARIABLES": ""}),
+            "url_filters_allowlist": "",
+            "url_filters_denylist": "",
+            "_continue": "Save",
+        },
+        HTTP_HOST="admin.archivebox.localhost:5797",
+    )
+    assert response.status_code == 302
+    crawl.refresh_from_db()
+    assert crawl.label == "Updated Crawl"
+    assert crawl.config["STAGEHAND_VARIABLES"] == variables

@@ -1474,8 +1474,9 @@ async function replayHarness(page, exportedWacz, directory, baseUrl, adminUrl, o
 async function exportPlayer(page, siteUrl, directory, baseUrl, originalUrl) {
   const row = await findDomainRow(page, siteUrl, originalUrl);
   const snapshotsUrl = await row.$eval('.field-count a', link => link.href);
-  await row.hover();
-  await (await row.$('.folder-menu-toggle')).click();
+  const identity = await row.$('.domain-identity');
+  await identity.hover();
+  await (await identity.$('.folder-menu-toggle')).click();
   const {file} = await downloadExport(page, directory, () => page.click('#library-entry-menu:popover-open [data-export-format="wacz"]'));
   return replayHarness(page, file, directory, baseUrl, siteUrl, originalUrl, snapshotsUrl);
 }

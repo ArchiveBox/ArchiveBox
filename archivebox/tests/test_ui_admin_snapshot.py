@@ -1685,7 +1685,7 @@ class TestAdminSnapshotListView:
         assert "research" in body
 
     def test_view_mode_switcher_present(self, client, admin_user):
-        """The same native control works with or without installed list views."""
+        """Desktop and mobile offer the same installed snapshot views."""
         from lxml.html import fromstring
 
         from archivebox.plugins.discovery import get_snapshot_list_views
@@ -1701,6 +1701,16 @@ class TestAdminSnapshotListView:
         views = get_snapshot_list_views()
         assert switcher.xpath("option/@value") == list(views)
         assert switcher.xpath("option/text()") == [view["title"] for view in views.values()]
+        (menu,) = document.xpath('//*[@id="library-mode-menu"]')
+        assert not menu.xpath(".//select")
+        buttons = menu.xpath('./*[@role="group"][last()]/button[@role="menuitemradio"]')
+        assert [button.get("value") for button in buttons] == sorted(views)
+        assert [button.findtext("span") for button in buttons] == [views[name]["title"] for name in sorted(views)]
+        for button in buttons:
+            name = button.get("value")
+            if name in ("grid", "list", "vidgrid") or views[name]["icon"]:
+                assert button.xpath('./svg[@aria-hidden="true"]')
+        assert [button.get("value") for button in buttons if button.get("aria-checked") == "true"] == ["list"]
         assert reverse("admin:grid").encode() in response.content
 
         assert list(views)[:2] == ["list", "grid"]
@@ -1714,13 +1724,16 @@ class TestAdminSnapshotListView:
                 assert switcher.xpath("option[@value=$name]/text()", name=name) == ["Video Grid"]
             query = mode["query"]
             assert switcher.xpath("option[@value=$name]/@data-query", name=name) == [query]
+            assert menu.xpath(".//button[@value=$name]/@data-query", name=name) == [query]
             view = client.get(url, {"view": name}, HTTP_HOST=ADMIN_TEST_HOST)
             if query:
                 assert view.status_code == 302
                 assert parse_qs(urlsplit(view.url).query) == {"view": [name], "q": [query]}
                 view = client.get(view.url, HTTP_HOST=ADMIN_TEST_HOST)
             assert view.status_code == 200
-            assert fromstring(view.content).get_element_by_id("snapshot-view-toggle").value == name
+            document = fromstring(view.content)
+            assert document.get_element_by_id("snapshot-view-toggle").value == name
+            assert document.xpath('//*[@id="library-mode-menu"]//button[@aria-checked="true"]/@value') == [name]
 
     def test_change_view_renders_real_redo_failed_action(self, client, admin_user, snapshot):
         client.force_login(admin_user)

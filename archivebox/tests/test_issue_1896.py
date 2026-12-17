@@ -1,3 +1,6 @@
+# ci-runner: hosted
+# The CLI must finish the capture in both Chrome isolation modes. The shared
+# host can hit its memory reserve and kill snapshot Chrome during startup.
 """Regression coverage for collection cookie paths and config edits on upgrade."""
 
 import json

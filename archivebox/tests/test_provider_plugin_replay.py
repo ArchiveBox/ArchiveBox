@@ -1,3 +1,6 @@
+# ci-runner: hosted
+# ci-workers: 1
+# Chrome hits the shared host memory reserve even with one document capture at a time.
 """Capture real public provider documents with the CLI, then replay through the UI.
 
 These network acceptance tests deliberately fail when a public fixture changes

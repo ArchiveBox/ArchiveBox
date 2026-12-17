@@ -609,6 +609,9 @@ def test_responses_html_thumbnail_is_passive_until_selected(snapshot, live_serve
     snapshot.permissions = "public"
     snapshot.save(update_fields=["permissions"])
     save_output(snapshot, "responses")
+    # The responses hook creates the gallery directory before collecting
+    # any subresources, even when the only saved file is the main document.
+    (Path(snapshot.output_dir) / "responses" / "all").mkdir()
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(
             executable_path=str(browser_runtime["chrome_binary"]),
@@ -631,8 +634,10 @@ def test_responses_html_thumbnail_is_passive_until_selected(snapshot, live_serve
         page.locator(".output-stack-embedded_media").click()
         expect(page).to_have_url(shell + "?preview=1")
         expect(main.locator("#gallery")).to_be_attached()
+        expect(main.get_by_role("button", name="Icon grid")).to_have_attribute("aria-pressed", "true")
         page.reload()
         expect(main.locator("#gallery")).to_be_attached()
+        expect(main.get_by_role("button", name="Icon grid")).to_have_attribute("aria-pressed", "true")
         assert messages.count("archivebox-consolelog-preview-fixture") == 1
         browser.close()
 

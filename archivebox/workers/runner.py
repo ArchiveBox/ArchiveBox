@@ -889,12 +889,14 @@ class CrawlRunner:
         if self.snapshot_tasks:
             return
         # Persist the batch's largest per-capture measurement when it drains.
-        # Slow decay keeps one expensive batch from becoming a lifetime cap.
         if self._memory_baseline is not None and self._memory_baseline > 0:
             # A short child between 2s samples or shared Chrome heap shrinkage can hide growth; reserve the measured whole-tree baseline.
             observed_cost = self._memory_peak_cost or self._memory_baseline
             prior_cost = resource_admission.observed_snapshot_cost
-            resource_admission.observed_snapshot_cost = max(observed_cost, int((prior_cost or 0) * 0.9))
+            # Reserve a larger peak immediately. After a smaller batch, halve
+            # the gap to its measured cost: a single heavy page otherwise
+            # prices ordinary pages like it for many more complete captures.
+            resource_admission.observed_snapshot_cost = max(observed_cost, ((prior_cost or 0) + observed_cost) // 2)
             self._observed_snapshot_cost = resource_admission.observed_snapshot_cost
 
             # Admission can retain a peak long after the winning process tree
@@ -976,7 +978,7 @@ class CrawlRunner:
                 raise task_errors[0]
             raise ExceptionGroup("One or more snapshot tasks failed", task_errors)
 
-    async def _snapshot_admission_capacity(self, *, minimum_free: int) -> tuple[list[str], int] | None:
+    async def _snapshot_admission_capacity(self, *, minimum_free: int) -> tuple[list[str], int, str | None] | None:
         # Let the owning wait loop settle finished work and record its cost
         # before admission can replace the memory baseline.
         if any(task.done() for task in self.snapshot_tasks.values()):
@@ -985,7 +987,7 @@ class CrawlRunner:
         active_memory = await self._observe_snapshot_memory() if active_snapshot_ids else None
         if any(task.done() for task in self.snapshot_tasks.values()):
             return None
-        available_slots = resource_admission.additional_snapshot_slots(
+        available_slots, pressure = resource_admission.snapshot_slot_decision(
             self.max_concurrent_snapshots,
             len(active_snapshot_ids),
             self._observed_snapshot_cost,
@@ -993,7 +995,7 @@ class CrawlRunner:
             minimum_free=minimum_free,
             active_memory=active_memory,
         )
-        return active_snapshot_ids, available_slots
+        return active_snapshot_ids, available_slots, pressure
 
     async def enqueue_pending_snapshots_from_projection(self) -> None:
         from abx_dl.events import CrawlStartEvent
@@ -1018,12 +1020,15 @@ class CrawlRunner:
         admission = await self._snapshot_admission_capacity(minimum_free=int(config["MEMORY_MIN_FREE"]))
         if admission is None:
             return
-        active_snapshot_ids, available_slots = admission
+        active_snapshot_ids, available_slots, pressure = admission
         if available_slots <= 0:
-            if not active_snapshot_ids:
+            if not active_snapshot_ids and pressure:
+                # Refill's measured decision owns this scheduling turn. A
+                # second sample can recover without admitting anything, making
+                # the foreground runner mistake pending work for an empty queue.
                 self._resource_deferred = await sync_to_async(defer_crawl_for_resources, thread_sensitive=True)(
                     self.crawl,
-                    config_overrides=self.config_overrides,
+                    pressure_reason=pressure,
                     requeue=self._requeue_on_pressure,
                 )
             return
@@ -1539,7 +1544,7 @@ class CrawlRunner:
                         # cleanup has finished or the wait loop has observed it.
                         if admission is None or any(task.cancelling() for task in self.snapshot_tasks.values()):
                             return
-                        _, slots = admission
+                        _, slots, _ = admission
                         await enqueue_explicit_batch(slots)
 
                     while next_snapshot < len(snapshot_ids):
@@ -2074,6 +2079,7 @@ def defer_crawl_for_resources(
     config_overrides=None,
     claimed_snapshot: tuple[str, str, datetime] | None = None,
     requeue: bool = True,
+    pressure_reason: str | None = None,
 ) -> bool:
     """Leave extraction durable; never delay cancellation or final cleanup."""
     from archivebox.core.models import Snapshot
@@ -2081,15 +2087,18 @@ def defer_crawl_for_resources(
 
     if crawl.status not in (crawl.StatusChoices.QUEUED, crawl.StatusChoices.STARTED):
         return False
-    if required_memory is None:
-        required_memory = snapshot_memory_requirement(
-            resource_admission.observed_snapshot_cost or 0,
-            active=bool(excluded_snapshot_ids),
+    reason = pressure_reason
+    if reason is None:
+        if required_memory is None:
+            required_memory = snapshot_memory_requirement(
+                resource_admission.observed_snapshot_cost or 0,
+                active=bool(excluded_snapshot_ids),
+            )
+        reason = resource_admission.resource_pressure(
+            active_snapshots=len(excluded_snapshot_ids),
+            required_memory=required_memory,
+            minimum_free=int(get_config(crawl=crawl, overrides=config_overrides)["MEMORY_MIN_FREE"]),
         )
-    reason = resource_admission.resource_pressure(
-        required_memory=required_memory,
-        minimum_free=int(get_config(crawl=crawl, overrides=config_overrides)["MEMORY_MIN_FREE"]),
-    )
     if reason is None:
         return False
     io_stall = resource_admission.io_stall_diagnostic if "io stalls" in reason.split(", ") else ""

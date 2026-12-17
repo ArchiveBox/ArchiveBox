@@ -9,6 +9,15 @@ from archivebox.workers import resource_admission as resources
 from archivebox.workers.resource_admission import ResourceAdmission, disk_backed_swap_free_bytes
 
 
+def test_idle_capture_can_progress_during_replay_io_without_admitting_parallel_work():
+    # A busy replay process shares io.pressure with the idle capture worker.
+    assert resources.snapshot_pressure("io stalls", active=0, io_full_percent=54.72) is None
+    assert resources.snapshot_pressure("io stalls", active=1, io_full_percent=54.72) == "io stalls"
+    assert resources.snapshot_pressure("io stalls", active=0, io_full_percent=90) == "io stalls"
+    for reason in ("memory stalls, io stalls", "cpu quota throttling", "memory headroom 0 bytes", "disk space"):
+        assert resources.snapshot_pressure(reason, active=0, io_full_percent=54.72) == reason
+
+
 def test_cpu_and_io_admission_uses_visible_cgroup_pressure():
     admission = ResourceAdmission()
     admission.resource_pressure()
@@ -642,3 +651,19 @@ def test_parallel_capture_leaves_the_same_memory_reserve_as_http(monkeypatch):
     assert admission.additional_snapshot_slots(3, 0, observed) == 1
     protected = 2_325_680_128
     assert admission.additional_snapshot_slots(3, 2, observed, active_memory=active_memory) == 1
+
+
+def test_partial_io_stalls_block_parallel_starts_without_restarting_recovery():
+    admission = ResourceAdmission()
+    assert admission.concurrency_limit(4, pressure=False, now=0) == 2
+    assert admission.concurrency_limit(4, pressure=False, now=10) == 3
+    # Repeated checks during a long stall still allow at most one capture.
+    for now in range(12, 32, 2):
+        assert admission.concurrency_limit(4, pressure=True, partial_io=True, now=now) == 1
+    assert admission.concurrency_limit(4, pressure=False, now=32) == 2
+    assert admission.concurrency_limit(4, pressure=False, now=34) == 2
+    # A subsequent partial stall must not erase the full-pressure cooldown.
+    assert admission.concurrency_limit(4, pressure=True, now=35) == 1
+    assert admission.concurrency_limit(4, pressure=True, partial_io=True, now=37) == 1
+    assert admission.concurrency_limit(4, pressure=False, now=39) == 1
+    assert admission.concurrency_limit(4, pressure=False, now=45) == 2

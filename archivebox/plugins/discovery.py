@@ -551,8 +551,7 @@ def prepare_installed_replay_assets(plugins, config):
 
 
 @lru_cache(maxsize=1)
-def get_replay_document_providers():
-    """Load declared document transforms without importing them during catalog discovery."""
+def _named_replay_document_providers():
     providers = []
     for name, plugin in sorted(get_plugin_catalog().items()):
         declarations = plugin.manifest.get("replay_document_patterns", {})
@@ -561,18 +560,27 @@ def get_replay_document_providers():
             hook = getattr(module, "rewrite_replay_document", None)
             if not callable(hook):
                 raise ValueError(f"{name}: replay document patterns require a rewrite_replay_document hook")
-            providers.append((content_type.lower(), tuple(patterns), hook))
+            providers.append((name, content_type.lower(), tuple(patterns), hook))
     return tuple(providers)
+
+
+def get_replay_document_providers():
+    """Load declared document transforms without importing them during catalog discovery."""
+    return tuple((mime, patterns, hook) for _, mime, patterns, hook in _named_replay_document_providers())
+
+
+def _matching_replay_document_hooks(rel_path: str, content_type: str):
+    return (
+        (name, hook)
+        for name, mime, patterns, hook in _named_replay_document_providers()
+        if content_type == mime and any(fnmatchcase(rel_path, pattern) for pattern in patterns)
+    )
 
 
 def get_replay_document_hooks(rel_path: str, content_type: str):
     """Select transforms without reading a captured document or its dependencies."""
     content_type = content_type.partition(";")[0].strip().lower()
-    return tuple(
-        hook
-        for mime, patterns, hook in get_replay_document_providers()
-        if content_type == mime and any(fnmatchcase(rel_path, pattern) for pattern in patterns)
-    )
+    return tuple(hook for _, hook in _matching_replay_document_hooks(rel_path, content_type))
 
 
 def rewrite_plugin_replay_document(
@@ -588,16 +596,24 @@ def rewrite_plugin_replay_document(
     """Transform a served/exported document without modifying captured bytes."""
     content_type = content_type.partition(";")[0].strip().lower()
     count = 0
-    for hook in get_replay_document_hooks(rel_path, content_type):
-        text, changed = hook(
-            text,
-            snapshot_root=snapshot_root,
-            rel_path=rel_path,
-            content_type=content_type,
-            page_url=page_url,
-            replay_url=replay_url,
-            source_text=source_text,
-        )
+    # The existing slow-request stack sampler reads only this installed name
+    # and whether provider resolution has completed, never the hook's inputs.
+    _active_plugin = None
+    matched = tuple(_matching_replay_document_hooks(rel_path, content_type))
+    for name, hook in matched:
+        _active_plugin = name
+        try:
+            text, changed = hook(
+                text,
+                snapshot_root=snapshot_root,
+                rel_path=rel_path,
+                content_type=content_type,
+                page_url=page_url,
+                replay_url=replay_url,
+                source_text=source_text,
+            )
+        finally:
+            _active_plugin = None
         count += changed
     return text, count
 
