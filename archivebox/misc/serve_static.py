@@ -1269,10 +1269,13 @@ def screenshot_thumbnail(request, path, document_root):
                     # cover. Bound decoded pixels before loading or cropping.
                     if image.width <= 400 or image.width * image.height > 8_000_000:
                         return None
-                    # Landscape captures need no full-resolution copy. Passing
-                    # the original to thumbnail also allows JPEG decoder scaling.
-                    top = image.crop((0, 0, image.width, image.width)) if image.height > image.width else image
-                    top.thumbnail((400, 400), Image.Resampling.BILINEAR)
+                    # Resize from the visible box directly. A separate crop
+                    # copies a full-width square for every portrait screenshot.
+                    if image.height > image.width:
+                        top = image.resize((400, 400), Image.Resampling.BILINEAR, box=(0, 0, image.width, image.width), reducing_gap=2)
+                    else:
+                        image.thumbnail((400, 400), Image.Resampling.BILINEAR)
+                        top = image
                     output = BytesIO()
                     top.convert("RGB").save(output, "JPEG", quality=82)
                     data = output.getvalue()

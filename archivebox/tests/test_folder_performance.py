@@ -444,6 +444,8 @@ def test_dense_smart_folder_seeks_only_ordered_candidates(admin_client, admin_us
         response = admin_client.get("/admin/core/snapshot/", {"folder": folder.pk, "p": 2}, HTTP_HOST=ADMIN_TEST_HOST)
     cl = response.context["cl"]
     assert cl.result_count_exact and cl.result_count == 1536
+    # Ordering, the filter picker and the compiled rules share the sidebar tree.
+    assert len([q for q in queries if 'FROM "core_folder"' in q["sql"]]) == 1
     expected = sorted((row.pk for i, row in enumerate(rows) if i % 4), reverse=True)
     assert [row.pk for row in cl.result_list] == expected[50:100]
     if connection.vendor == "sqlite":

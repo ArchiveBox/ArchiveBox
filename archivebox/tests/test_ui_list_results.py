@@ -598,6 +598,9 @@ def test_admin_grid_keeps_running_and_sealed_cards_without_hidden_file_icons(cli
         with connection.cursor() as cursor:
             plan = " ".join(row[-1] for row in cursor.execute("EXPLAIN QUERY PLAN " + sql))
         assert "USING COVERING INDEX" in plan and "USING INTEGER PRIMARY KEY" in plan, plan
+        # Grouping after a rowid union copies unprojected manifests into the
+        # sorter, even for active hooks which only contribute progress.
+        assert "TEMP B-TREE FOR GROUP BY" not in plan, plan
 
 
 def test_grid_sidebar_links_keep_the_grid_route(admin_client, list_collection):

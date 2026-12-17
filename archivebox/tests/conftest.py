@@ -515,6 +515,7 @@ def isolate_test_runtime(tmp_path, wayback_server, settings):
         **settings.CACHES,
         "default": {**settings.CACHES["default"], "LOCATION": str(tmp_path / "default-cache")},
         "search_results": {**settings.CACHES["search_results"], "LOCATION": tmp_path / "tmp" / "search-results"},
+        "thumbnails": {**settings.CACHES["thumbnails"], "LOCATION": tmp_path / "tmp" / "thumbnails"},
         "progress": {**settings.CACHES["progress"], "LOCATION": tmp_path / "tmp" / "progress"},
     }
     wayback_server.clear()

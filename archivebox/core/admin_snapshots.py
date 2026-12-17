@@ -13,7 +13,7 @@ from django.urls import path, reverse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.http import JsonResponse, HttpResponseBadRequest, HttpResponseNotAllowed, Http404
 from django.utils import timezone
-from django.utils.formats import date_format
+from django.utils.dateformat import DateFormat
 from django.utils.html import format_html
 from django.utils.safestring import mark_safe
 from django.utils.cache import patch_vary_headers
@@ -132,6 +132,9 @@ class SnapshotFolderListFilter(admin.SimpleListFilter):
         if not self.value():
             return [("", "")]
         try:
+            if (folders := getattr(request, "_archivebox_folders_by_id", None)) is not None:
+                folder = folders.get(Folder._meta.pk.to_python(self.value()))
+                return [(str(folder.pk), folder.path_label)] if folder else [("", "")]
             folders = Folder.objects.filter(pk=self.value()).only("name", "parent")
             return [(item["id"], item["name"]) for item in Folder.picker_choices(folders)] or [("", "")]
         except ValidationError:
@@ -139,7 +142,8 @@ class SnapshotFolderListFilter(admin.SimpleListFilter):
 
     def queryset(self, request, queryset):
         try:
-            return apply_snapshot_filters(queryset, folder_id=self.value())
+            folders = getattr(request, "_archivebox_folders_by_id", None)
+            return apply_snapshot_filters(queryset, folder_id=self.value(), folders_by_id=folders)
         except (ValueError, ValidationError):
             return queryset.none()
 
@@ -894,10 +898,13 @@ class SnapshotAdmin(SearchResultsAdminMixin, ConfigEditorMixin, BaseModelAdmin):
         now = timezone.now()
         minutes_ago = max(0, int((now - obj.created_at).total_seconds() // 60))
         relative_time = "just now" if minutes_ago == 0 else f"{minutes_ago}m ago" if minutes_ago < 60 else f"{minutes_ago // 60}hr ago"
-        date = date_format(created_at, "Y-m-d")
-        time = date_format(created_at, "g:i A")
+        # These fixed formats repeat on every card. Keep Django's localized
+        # meridiem and timezone without parsing three format strings per row.
+        formatted = DateFormat(created_at)
+        date = created_at.date().isoformat()
+        time = f"{formatted.g()}:{formatted.i()} {formatted.A()}"
         permissions = normalize_permissions(obj.__dict__.get("snapshot_permissions", obj.permissions))
-        _, permission_label, _, _ = SNAPSHOT_PERMISSION_META[permissions]
+        permission_icon, permission_label, _, _ = SNAPSHOT_PERMISSION_META[permissions]
         return format_html(
             '<span class="snapshot-created-at{}"><span class="snapshot-row-permission" role="img" title="{}" aria-label="{}">{}</span>'
             '<span class="snapshot-created-at__date">{}</span><span class="snapshot-created-at__time">{}</span>'
@@ -905,10 +912,10 @@ class SnapshotAdmin(SearchResultsAdminMixin, ConfigEditorMixin, BaseModelAdmin):
             " snapshot-created-at--today" if created_at.date() == timezone.localdate(now) else "",
             permission_label,
             permission_label,
-            render_permission_icon(permissions),
+            permission_icon,
             date,
             time,
-            f"{date} {time} {date_format(created_at, 'T')}",
+            f"{date} {time} {formatted.T()}",
             relative_time,
         )
 
@@ -928,7 +935,11 @@ class SnapshotAdmin(SearchResultsAdminMixin, ConfigEditorMixin, BaseModelAdmin):
             from archivebox.core.smart_folders import RuleQuery
 
             try:
-                folder = Folder.objects.filter(pk=folder_id).first()
+                folders = getattr(request, "_archivebox_folders_by_id", None)
+                if folders is None:
+                    folder = Folder.objects.filter(pk=folder_id).first()
+                else:
+                    folder = folders.get(Folder._meta.pk.to_python(folder_id))
             except (ValueError, ValidationError):
                 folder = None
             if folder and folder.is_smart:
@@ -1040,6 +1051,10 @@ class SnapshotAdmin(SearchResultsAdminMixin, ConfigEditorMixin, BaseModelAdmin):
                 extra_context.update(sidebar_context(request, folder_tree=folder_tree))
             selected = next((folder for folder in extra_context["folder_tree"] if str(folder.pk) == extra_context["selected_folder"]), None)
             folders_by_id = {folder.pk: folder for folder in extra_context["folder_tree"]}
+            # The picker, both Django ordering passes and the smart folder
+            # compiler need the very same tree the sidebar just read.
+            if folder_tree is not None:
+                request._archivebox_folders_by_id = folders_by_id
             breadcrumbs = []
             while selected:
                 breadcrumbs.append(selected)
@@ -1116,7 +1131,11 @@ class SnapshotAdmin(SearchResultsAdminMixin, ConfigEditorMixin, BaseModelAdmin):
         return super().lookup_allowed(lookup, value, request=request)
 
     def get_snapshot_view_url(self, obj: Snapshot) -> str:
-        return build_snapshot_detail_url(obj.archive_path_from_db, request=self.request)
+        # Preview, title and every file pile point to the same request host.
+        urls = self.request.__dict__.setdefault("_archivebox_snapshot_urls", {})
+        if obj.archive_path_from_db not in urls:
+            urls[obj.archive_path_from_db] = build_snapshot_detail_url(obj.archive_path_from_db, request=self.request)
+        return urls[obj.archive_path_from_db]
 
     def get_snapshot_files_url(self, obj: Snapshot) -> str:
         request = self.request

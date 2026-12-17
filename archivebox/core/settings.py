@@ -337,10 +337,12 @@ DATABASE_ROUTERS = []
 
 CACHES = {
     "default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"},
-    # Keep disposable JPEGs separate so scrolling cannot evict search results.
+    # A repeat visit can land on any HTTP worker. Share disposable JPEGs
+    # on local scratch without letting scrolling evict search results.
     "thumbnails": {
-        "BACKEND": "django.core.cache.backends.locmem.LocMemCache",
-        "LOCATION": "thumbnails",
+        "BACKEND": "django.core.cache.backends.filebased.FileBasedCache",
+        "LOCATION": CONFIG.TMP_DIR / "thumbnails",
+        "KEY_PREFIX": hashlib.sha256(str(CONSTANTS.DATA_DIR).encode()).hexdigest(),
         "OPTIONS": {"MAX_ENTRIES": 256},
     },
     # Collection totals must survive requests moving between HTTP workers.

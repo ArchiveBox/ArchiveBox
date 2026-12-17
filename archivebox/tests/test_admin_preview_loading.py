@@ -224,8 +224,13 @@ def test_admin_previews_load_without_scrolling_and_after_panel_navigation(snapsh
         browser.close()
 
 
-def test_admin_thumbnail_preserves_original_and_requires_login(admin_client, snapshot):
+@pytest.mark.parametrize(("asset", "dimensions"), [("social-card.png", (400, 210)), ("share-iphone.png", (400, 400))])
+def test_admin_thumbnail_preserves_original_and_requires_login(admin_client, snapshot, asset, dimensions):
+    import json
+    import subprocess
+    import sys
     from io import BytesIO
+    from django.conf import settings
     from django.db import connection
     from django.test import Client
     from django.test.utils import CaptureQueriesContext
@@ -235,7 +240,7 @@ def test_admin_thumbnail_preserves_original_and_requires_login(admin_client, sna
 
     path = snapshot.output_dir / "screenshot/capture.png"
     path.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(Path(__file__).parents[2] / "publicsite/assets/social-card.png", path)
+    shutil.copyfile(Path(__file__).parents[2] / "publicsite/assets" / asset, path)
     original = path.read_bytes()
     ArchiveResult.objects.create(
         snapshot=snapshot,
@@ -253,8 +258,21 @@ def test_admin_thumbnail_preserves_original_and_requires_login(admin_client, sna
     assert {"Cookie", "Authorization"} <= {s.strip() for s in response["Vary"].split(",")}
     assert len(response.content) < len(original) // 2
     with Image.open(BytesIO(response.content)) as image:
-        assert image.size == (400, 210)
+        assert image.size == dimensions
         image.verify()
+    # A second HTTP worker must see exactly the same encoded JPEG without
+    # repeating the PNG decode. Use a fresh interpreter with its own caches.
+    info = path.stat()
+    key = f"{info.st_dev}:{info.st_ino}:{info.st_size}:{info.st_mtime_ns}:{info.st_ctime_ns}"
+    code = """
+import json, sys
+from django.conf import settings
+from django.core.cache import caches
+settings.configure(CACHES={'thumbnails': json.loads(sys.argv[1])})
+sys.stdout.buffer.write(caches['thumbnails'].get(sys.argv[2]) or b'')
+"""
+    config = json.dumps(settings.CACHES["thumbnails"], default=str)
+    assert subprocess.check_output([sys.executable, "-c", code, config, key]) == response.content
     with CaptureQueriesContext(connection) as queries:
         assert admin_client.get(small, HTTP_HOST=ADMIN_TEST_HOST).content == response.content
     # A grid can request fifty previews. Resolving the owner for each path

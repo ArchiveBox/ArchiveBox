@@ -646,10 +646,10 @@ class SnapshotTag(models.Model):
 class SnapshotQuerySet(PagedQuerySet):
     """Custom QuerySet for Snapshot model with export methods that persist through .filter() etc."""
 
-    def in_folder(self, folder_id):
+    def in_folder(self, folder_id, *, folders=None):
         from archivebox.core.smart_folders import RuleQuery
 
-        compiler = RuleQuery()
+        compiler = RuleQuery(folders)
         folder_id = compact_uuid(folder_id)
         queryset = self.filter(compiler.folder(folder_id))
         folder = compiler.folders.get(str(folder_id))

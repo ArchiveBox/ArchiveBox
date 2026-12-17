@@ -67,6 +67,7 @@ def apply_snapshot_filters(
     domain_search=None,
     site_scopes=(),
     folder_id=None,
+    folders_by_id=None,
     provenance=None,
     status=None,
     archive_state=None,
@@ -92,9 +93,12 @@ def apply_snapshot_filters(
     if folder_id == "unfiled":
         queryset = queryset.filter(folder__isnull=True)
     elif folder_id:
-        if not Folder.objects.filter(pk=folder_id).exists():
+        if folders_by_id is not None:
+            if Folder._meta.pk.to_python(folder_id) not in folders_by_id:
+                raise ValueError("Folder does not exist.")
+        elif not Folder.objects.filter(pk=folder_id).exists():
             raise ValueError("Folder does not exist.")
-        queryset = queryset.in_folder(folder_id)
+        queryset = queryset.in_folder(folder_id, folders=folders_by_id.values() if folders_by_id is not None else None)
     if provenance:
         if crawl_id := provenance.get("crawl"):
             queryset = queryset.filter(crawl_id=crawl_id)

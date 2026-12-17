@@ -40,6 +40,7 @@ from django.db.models import (
     JSONField,
     OuterRef,
     Q,
+    Subquery,
     TextField,
     Value,
     When,
@@ -48,7 +49,7 @@ from django.db.models.expressions import Col, RawSQL
 from django.db.models.functions import Cast, JSONArray
 from django.db.models.base import DEFERRED
 
-from archivebox.core.models import ArchiveResult
+from archivebox.core.models import ArchiveResult, Snapshot
 from archivebox.core.routes_util import build_snapshot_url
 from archivebox.plugins.discovery import get_snapshot_role_names
 from archivebox.uuid_compat import compact_uuid
@@ -113,6 +114,27 @@ class _LinkManifest(Func):
             FROM (SELECT btrim({output}, %s) AS raw, {plugin} || '/' AS prefix LIMIT 1) AS paths
         )"""
         return sql, [*manifest_params * 6, *output_params, self._whitespace, *plugin_params]
+
+
+class _ListPlugin(Func):
+    """Read wide rows' plugin names from the index, including inside a grid subquery."""
+
+    output_field = CharField()
+
+    def as_sqlite(self, compiler, connection, **extra_context):
+        column, grid = self.source_expressions
+        table = compiler.quote_name(column.alias)
+        # Unary + prevents SQLite from doing a rowid lookup that would
+        # walk the same overflow chain to get the plugin after the manifest.
+        sql = f"""CASE WHEN (%s OR {table}.status != %s)
+                AND (octet_length({table}.output_files) > 4096
+                  OR octet_length({table}.output_json) > 4096
+                  OR octet_length({table}.output_str) > 4096)
+           THEN (SELECT sibling.plugin FROM core_archiveresult sibling
+                 WHERE sibling.snapshot_id = {table}.snapshot_id
+                   AND +sibling.rowid = {table}.rowid)
+           ELSE {table}.plugin END"""
+        return sql, (grid.value, ArchiveResult.StatusChoices.SUCCEEDED)
 
 
 class _HasSavedOutput(Func):
@@ -294,32 +316,18 @@ def load_snapshot_list_results(
     # per-snapshot row references below to preserve first-result selection.
     results = ArchiveResult.objects.order_by()
     page = Q(snapshot_id__in=[obj.id for obj in snapshots_by_hex.values()])
+    active = [obj.pk for obj in snapshots_by_hex.values() if grid and obj.status != Snapshot.StatusChoices.SEALED]
     plugin, size, output = "plugin", "output_size", "output_str"
     if images_only and connection.vendor == "sqlite" and connection.get_database_version() >= (3, 43):
-        # SQLite must traverse every overflow page of output_files to read
-        # later columns. Active cards count every hook towards progress,
-        # but only image results need payloads. Get wide rows' plugin
-        # names from the covering snapshot/plugin index instead. Unary + keeps
-        # the rowid comparison from opening the same wide table row again.
-        results = results.alias(
-            _list_plugin=RawSQL(
-                """CASE WHEN (%s OR core_archiveresult.status != %s)
-                         AND (octet_length(core_archiveresult.output_files) > 4096
-                           OR octet_length(core_archiveresult.output_json) > 4096
-                           OR octet_length(core_archiveresult.output_str) > 4096)
-                    THEN (SELECT sibling.plugin FROM core_archiveresult sibling
-                          WHERE sibling.snapshot_id = core_archiveresult.snapshot_id
-                            AND +sibling.rowid = core_archiveresult.rowid)
-                    ELSE core_archiveresult.plugin END""",
-                (grid, ArchiveResult.StatusChoices.SUCCEEDED),
-                output_field=CharField(),
-            ),
-        )
-        plugin = "_list_plugin"
-        if not grid:
-            from archivebox.core.sqlite_backend.base import prepare_list_query
+        from archivebox.core.sqlite_backend.base import prepare_list_query
 
-            prepare_list_query(connection)
+        prepare_list_query(connection)
+        # Sealed grids fetch only successful images. Their payloads are
+        # always used, so no conditional projection or sibling probe is needed.
+        if not grid or active:
+            results = results.alias(_list_plugin=_ListPlugin("plugin", Value(grid)))
+            plugin = "_list_plugin"
+        if not grid:
             size = Case(When(icon_results, then="output_size"), default=Value(0))
             # File piles link to plugin cards. A large text result needn't
             # cross the SQLite/JSON boundary unless it can affect a legacy
@@ -340,8 +348,11 @@ def load_snapshot_list_results(
     if grid:
         image_plugins = (*card_plugins, *get_snapshot_role_names("list_icon"))
         images = icon_results & Q(**{f"{plugin}__in": image_plugins})
-        size = Case(When(images, then="output_size"), default=Value(0))
-        output = Case(When(images, then="output_str"), default=Value(""), output_field=TextField())
+        manifest = Cast("output_files", output_field=TextField())
+        if active:
+            size = Case(When(images, then="output_size"), default=Value(0))
+            output = Case(When(images, then="output_str"), default=Value(""), output_field=TextField())
+            manifest = Case(When(images, then=manifest), output_field=TextField())
     base_columns = (
         # Ids and manifests as text: the per-row UUID and JSON field
         # converters cost more than the rest of the page's row handling,
@@ -354,19 +365,19 @@ def load_snapshot_list_results(
         output,
     )
     if grid:
-        from archivebox.core.models import Snapshot
-
         # The grid has no file piles. Keep every hook for live progress, but
         # sealed cards only use successful screenshots and favicons. Neither
         # needs sibling size deduplication or the saved-output existence scan.
-        active = [obj.pk for obj in snapshots_by_hex.values() if obj.status != Snapshot.StatusChoices.SEALED]
         if connection.vendor == "sqlite":
             # The status index visits every successful hook. Reading plugin
             # from the table can walk megabytes of overflow pages past each
             # output manifest. The existing (snapshot_id, plugin, hook_name)
             # index supplies rowids without touching those table rows.
             rowid = RawSQL("rowid", (), output_field=IntegerField())
-            candidates = results.filter(page, Q(plugin__in=image_plugins) | Q(snapshot_id__in=active)).values_list(rowid, flat=True)
+            candidates = results.filter(
+                Q(plugin__in=image_plugins) | Q(snapshot_id__in=active),
+                snapshot_id=OuterRef(OuterRef("pk")),
+            ).values_list(rowid, flat=True)
             # Unary + keeps SQLite from choosing a collection-wide status
             # scan over these bounded rowids on mixed active/sealed pages.
             succeeded = RawSQL("+status = %s", (ArchiveResult.StatusChoices.SUCCEEDED,), output_field=BooleanField())
@@ -378,7 +389,7 @@ def load_snapshot_list_results(
             results = results.filter(page, images | Q(snapshot_id__in=active))
         columns = (
             *base_columns,
-            Case(When(images, then=Cast("output_files", output_field=TextField())), output_field=TextField()),
+            manifest,
             Value(False),
         )
     else:
@@ -424,12 +435,16 @@ def load_snapshot_list_results(
         # SQLite; the existing snapshot index also supplies the GROUP BY order.
         # Stream groups instead of one page-wide JSON value so a large retained
         # manifest does not multiply the temporary memory for the whole page.
-        batches = (
-            results.values("snapshot_id")
-            .annotate(rows=Aggregate(JSONArray(*columns), function="json_group_array", output_field=JSONField()))
-            .values_list("rows", flat=True)
-            .iterator(chunk_size=1)
-        )
+        packed = Aggregate(JSONArray(*columns), function="json_group_array", output_field=JSONField())
+        if grid:
+            # Grouping by snapshot after the rowid lookup makes SQLite sort
+            # entire raw manifests before CASE can discard them. Drive one
+            # aggregate per displayed PK instead, within the same SQL statement.
+            batch = results.values(_group=Value(1)).annotate(rows=packed).values("rows")
+            groups = Snapshot.objects.filter(pk__in=snapshots_by_hex).order_by().values_list(Subquery(batch), flat=True)
+        else:
+            groups = results.values("snapshot_id").annotate(rows=packed).values_list("rows", flat=True)
+        batches = groups.iterator(chunk_size=1)
         rows = (row for batch in batches for row in batch)
     else:
         rows = results.values_list(*columns)
