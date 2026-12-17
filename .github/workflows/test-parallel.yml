@@ -200,15 +200,17 @@ jobs:
       - name: Install uv from the project lock
         run: bash .github/scripts/setup_locked_uv.sh
 
-      # Self-hosted tool storage survives jobs. Normal abxpkg validation and
-      # install locks allow reuse across files; cold-install tests use tmp_path.
+      # Chrome's --install-deps installs libraries into the runner container.
+      # Its home survives jobs but, unlike the mounted tool cache, is replaced
+      # with those libraries so a fresh container cannot reuse a broken Chrome.
       - name: Reuse persistent runner tools
         if: strategy.job-index != 0 && runner.environment == 'self-hosted'
         env:
-          PERSISTENT_ABXPKG_LIB: ${{ runner.tool_cache }}/abxpkg/${{ github.repository }}/${{ steps.python.outputs.python-version }}
+          CI_PYTHON: ${{ steps.python.outputs.python-version }}
         run: |
-          mkdir -p "$PERSISTENT_ABXPKG_LIB"
-          echo "ABXPKG_LIB_DIR=$PERSISTENT_ABXPKG_LIB" >> "$GITHUB_ENV"
+          lib="$HOME/.cache/abxpkg/$GITHUB_REPOSITORY/$RUNNER_NAME/$CI_PYTHON"
+          mkdir -p "$lib"
+          echo "ABXPKG_LIB_DIR=$lib" >> "$GITHUB_ENV"
 
       # Restored binaries still pass normal abxpkg resolution/version checks.
       # Installation and isolation tests explicitly choose fresh temporary libs.
