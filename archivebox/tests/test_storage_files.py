@@ -31,20 +31,29 @@ def test_file_field_uses_existing_archive(snapshot):
 
 
 @pytest.mark.django_db(transaction=True)
-def test_backfill_keeps_live_files_when_snapshot_deleted_after_scan(snapshot):
+def test_backfill_keeps_live_files_when_snapshot_and_result_deleted_after_scan(snapshot):
     from archivebox.storage.inventory import register_files, snapshot_files
 
     removed = type(snapshot).objects.create(crawl=snapshot.crawl, url="https://www.postgresql.org/docs/current/")
-    batch = []
-    for capture in (snapshot, removed):
-        capture.write_index_jsonl()
-        batch.extend(snapshot_files(capture, []))
+    results = [
+        ArchiveResult.objects.create(snapshot=snapshot, plugin=plugin, status="succeeded", output_files={name: {"size": 20}})
+        for plugin, name in (("title", "title.txt"), ("wget", "page.html"))
+    ]
+    removed.write_index_jsonl()
+    snapshot.write_index_jsonl()
+    batch = list(snapshot_files(removed, []))
+    batch.extend(snapshot_files(snapshot, [(result.pk, result.plugin, result.output_files) for result in results]))
     assert {item["snapshot_id"] for item in batch} == {removed.pk, snapshot.pk}
-    removed.delete()
-    register_files(batch, File, "default")
-    assert set(File.objects.values_list("snapshot_id", "path")) == {
-        (snapshot.pk, item["path"]) for item in batch if item["snapshot_id"] == snapshot.pk
+    assert {item["archiveresult_id"] for item in batch} == {None, results[0].pk, results[1].pk}
+    expected = {
+        (item["path"], item["archiveresult_id"])
+        for item in batch
+        if item["snapshot_id"] == snapshot.pk and item["archiveresult_id"] != results[0].pk
     }
+    removed.delete()
+    results[0].delete()
+    register_files(batch, File, "default")
+    assert set(File.objects.values_list("path", "archiveresult_id")) == expected
 
 
 @pytest.mark.parametrize("version", ["0.7.0", "0.9.5"])
