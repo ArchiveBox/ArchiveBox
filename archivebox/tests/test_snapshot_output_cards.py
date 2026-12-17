@@ -358,7 +358,7 @@ def test_snapshot_groups_prefer_requested_plugins_and_keep_unclassified_outputs(
     assert len(names("article_text")) == 2
     assert "liteparse" not in names("embedded_media")
     assert "papersdl" in names("embedded_media")
-    assert "custom_output" not in names("other")
+    assert "custom_output" not in {output["name"] for output in outputs}
     assert context["best_result"]["name"] == "singlefile"
 
 
@@ -576,7 +576,8 @@ def test_responses_html_card_requires_saved_html_and_keeps_gallery(snapshot):
     assert cards["responses"]["output_group"] == "embedded_media"
     assert cards["responses_html"]["output_group"] == "html"
     assert cards["responses_html"]["path"] == "responses/content.html"
-    assert cards["responses_html"]["direct_preview_path"] == "responses/content.html?card=responses_html"
+    assert cards["responses_html"]["direct_preview_path"] == "responses/content.html"
+    assert cards["responses_html"]["preview_query"] == "card=responses_html"
     assert cards["responses_html"]["result"] is None
     assert sum(output["size"] for output in outputs) == result.output_size
     request = RequestFactory().get(f"/{snapshot.url_path}/index.html", HTTP_HOST=ADMIN_TEST_HOST)
@@ -1598,13 +1599,13 @@ def test_responsive_header_and_cards_scroll_with_page(
             for file_list in page.locator(".other-files-preview > .loose-items").all():
                 assert file_list.evaluate("e => getComputedStyle(e).overflowY") == "clip"
                 assert file_list.evaluate("e => { e.scrollTop = 50; return e.scrollTop === 0 }")
-            stack = page.locator(".header-bottom")
-            assert stack.evaluate("e => getComputedStyle(e).overflowY") == "visible"
+            header = page.locator(".header-bottom")
+            assert header.evaluate("e => getComputedStyle(e).overflowY") == "visible"
             frame = page.locator("#main-frame-wrapper").bounding_box()
-            assert frame["y"] >= stack.bounding_box()["y"] + stack.bounding_box()["height"] - 1
+            assert frame["y"] >= header.bounding_box()["y"] + header.bounding_box()["height"] - 1
             assert frame["height"] > 0
             assert frame["height"] >= height * 0.4 - 1
-            assert stack.evaluate("e => e.scrollHeight === e.clientHeight && e.scrollTop === 0")
+            assert header.evaluate("e => e.scrollHeight === e.clientHeight && e.scrollTop === 0")
             page.locator("#main-frame-wrapper").scroll_into_view_if_needed()
             bounds = page.locator("#main-frame-wrapper").evaluate(
                 "e => ({bottom: e.getBoundingClientRect().bottom + scrollY, pageHeight: document.documentElement.scrollHeight})",
@@ -1615,7 +1616,7 @@ def test_responsive_header_and_cards_scroll_with_page(
         # Rotation must keep all inputs reachable without wrapping the row.
         page.set_viewport_size({"width": 390, "height": 844})
         group = page.locator(".header-toggle")
-        stack = page.locator(".header-bottom")
+        header = page.locator(".header-bottom")
         bottom_card = page.locator('.thumb-card[data-plugin-name="article"]')
         header_position = """e => ({
             top: e.getBoundingClientRect().top,
@@ -1629,7 +1630,7 @@ def test_responsive_header_and_cards_scroll_with_page(
             baseline_header = page.locator(".header-top").evaluate(header_position)
             assert abs(baseline_header["top"] + baseline_header["scrollY"]) <= 1, baseline_header
             bottom_card.scroll_into_view_if_needed()
-            assert stack.evaluate("e => e.scrollTop === 0 && e.scrollHeight === e.clientHeight")
+            assert header.evaluate("e => e.scrollTop === 0 && e.scrollHeight === e.clientHeight")
             assert bottom_card.evaluate("el => el.getBoundingClientRect().right <= innerWidth + 1")
             link = bottom_card.locator('a[target="preview"]').first
             link.click()

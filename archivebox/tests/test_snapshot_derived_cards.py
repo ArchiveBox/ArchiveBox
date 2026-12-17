@@ -1,4 +1,4 @@
-"""Derived snapshot cards use the native card stack without representing saved files."""
+"""Derived snapshot cards can share files or link to related snapshots."""
 
 import pytest
 from django.contrib.auth.models import AnonymousUser
@@ -96,3 +96,59 @@ def test_neighborhood_resolves_exact_capture_urls_and_discovered_parents(rf, adm
     saved_outputs.assert_not_called()
     assert selected_record["saved_url_outputs"]()[1] == []
     saved_outputs.assert_called_once()
+
+
+@pytest.mark.django_db(transaction=True)
+def test_urls_card_merges_two_parser_outputs(snapshot, live_server, browser_runtime, cached_abxpkg_lib_dir):
+    import json
+    from pathlib import Path
+    from urllib.parse import urlsplit
+
+    from playwright.sync_api import expect, sync_playwright
+
+    from archivebox.machine.models import Machine
+    from archivebox.tests.test_archive_result_service import _run_shipped_snapshot_hook
+
+    port = urlsplit(live_server.url).port
+    machine = Machine.current()
+    machine.config = {**machine.config, "BASE_URL": f"http://archivebox.localhost:{port}"}
+    machine.save(update_fields=["config"])
+    snapshot.url = "https://crontab.guru/"
+    snapshot.permissions = "public"
+    snapshot.save(update_fields=["url", "permissions"])
+    html = (Path(__file__).parent / "fixtures/crontab-resources/page.html").read_bytes()
+    folder = snapshot.output_dir / "readability"
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "content.html").write_bytes(html)
+    links = fromstring(html).xpath('//a[starts-with(@href, "https://")]/@href')
+    (folder / "content.txt").write_text("\n".join(links))
+    observed = []
+    for plugin, order in (("parse_html_urls", 70), ("parse_txt_urls", 71)):
+        _, result = _run_shipped_snapshot_hook(
+            snapshot,
+            plugin=plugin,
+            hook_name=f"on_Snapshot__{order}_{plugin}.py",
+            lib_dir=cached_abxpkg_lib_dir,
+        )
+        assert result.status == "succeeded"
+        lines = (snapshot.output_dir / plugin / "urls.jsonl").read_text().splitlines()
+        observed.append({json.loads(line)["url"] for line in lines})
+
+    shared = "https://github.com/cronitorio/cronitor-cli"
+    assert shared in observed[0] & observed[1]
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(
+            executable_path=str(browser_runtime["chrome_binary"]),
+            args=[*browser_runtime["chrome_args"], "--host-resolver-rules=MAP *.archivebox.localhost 127.0.0.1"],
+        )
+        page = browser.new_page()
+        page.goto(f"http://web.archivebox.localhost:{port}{snapshot.get_absolute_url()}#parse_txt_urls")
+        expect(page.locator('.thumb-card[data-plugin-name="urls"].selected-card')).to_have_count(1)
+        frame = page.frame_locator("#main-frame")
+        rows = frame.locator("article.row")
+        expect(rows).to_have_count(len(observed[0] | observed[1]))
+        row = rows.filter(has_text=shared)
+        expect(row).to_have_count(1)
+        expect(row).to_contain_text("parse_txt_urls/urls.jsonl")
+        expect(row).to_contain_text("parse_html_urls/urls.jsonl")
+        browser.close()

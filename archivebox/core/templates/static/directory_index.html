@@ -616,7 +616,7 @@
 
             {% for entry in entries %}
               {% with f=entry.name %}
-              <tr class="directory-entry{% if entry.is_dir %} folder{% endif %}" data-name="{{ f }}" data-size="{{ entry.size_bytes|default:entry.size }}" data-type="{{ entry.mimetype }}"{% if entry.inline_preview or entry.raw_url %} data-preview{% endif %}><td class="name">
+              <tr class="directory-entry{% if entry.is_dir %} folder{% endif %}" data-name="{{ f }}" data-size="{% if entry.size_bytes != None %}{{ entry.size_bytes }}{% else %}{{ entry.size }}{% endif %}" data-type="{{ entry.mimetype }}"{% if entry.inline_preview or entry.raw_url %} data-preview{% endif %}><td class="name">
                 <a class="directory-link entry" href="{% if entry.preview_url %}{{ entry.preview_url }}{% if entry.raw_url and not static_export %}&amp;raw=1{% endif %}{% else %}{{ f|urlencode }}{% if f|slice:'-1:' == '/' %}{{ directory_query }}{% elif entry.preview %}?preview=1&amp;raw=1{% endif %}{% endif %}"{% if not static_export %}{% if entry.is_dir or entry.preview %} rel="nofollow"{% endif %}{% endif %}>
                   {% if entry.preview_kind == "image" or entry.raw_url %}
                     <img class="entry-preview" src="{% if entry.raw_url %}{{ entry.raw_url }}{% else %}{{ f|urlencode }}?raw=1{% endif %}" alt="" loading="lazy" decoding="async">

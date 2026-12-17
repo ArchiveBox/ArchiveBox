@@ -1,5 +1,6 @@
 import hashlib
 import json
+import logging
 import mimetypes
 import os
 import re
@@ -44,6 +45,7 @@ from archivebox.plugins.discovery import (
     plugin_has_custom_full_response,
 )
 
+logger = logging.getLogger(__name__)
 register = template.Library()
 register.filter("permission_icon", render_permission_icon)
 register.filter("plugin_card_is_interactive", plugin_card_is_interactive)
@@ -201,10 +203,14 @@ def plugin_ui(context, plugin: str, slot: str | None = None):
     slot = slot if slot is not None else plugin
     fragments = []
     for name in plugins:
-        source = get_plugin_template(name, slot, fallback=False)
-        if source:
-            compiled = _compiled_plugin_template(template.Engine.get_default(), source)
-            fragments.append(compiled.render(context.new(context.flatten())))
+        try:
+            source = get_plugin_template(name, slot, fallback=False)
+            if source:
+                compiled = _compiled_plugin_template(template.Engine.get_default(), source)
+                fragments.append(compiled.render(context.new(context.flatten())))
+        except Exception:
+            # One optional fragment must not take down unrelated pages.
+            logger.exception("Could not render %s template in %s", slot, name)
     return mark_safe("".join(fragments))
 
 
@@ -1143,8 +1149,13 @@ def _version_card_url(context, result, url: str) -> str:
 
 @register.simple_tag(takes_context=True)
 def card_preview_url(context, snapshot, card):
-    url = _snapshot_url_for_context(context, snapshot, card["direct_preview_path"])
-    if not (modified := card.get("modified_at")) or context.get("STATIC_EXPORT"):
+    if context.get("STATIC_EXPORT"):
+        return _snapshot_url_for_context(context, snapshot, card["direct_preview_path"])
+    # A saved filename may itself contain a ? or #. Keep the query separate
+    # until the URL builder has quoted the entire path exactly once.
+    url = build_snapshot_url(str(_snapshot_id(snapshot)), card["path"], request=context.get("request"), config=context.get("CONFIG"))
+    url += "?" + card["preview_query"]
+    if not (modified := card.get("modified_at")):
         return url
     return _version_card_url({"card_modified_at": modified}, snapshot, url)
 

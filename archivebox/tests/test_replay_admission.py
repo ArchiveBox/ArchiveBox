@@ -1812,34 +1812,22 @@ def test_replay_kernel_wait_only_reports_allowlisted_labels(monkeypatch, wchan, 
     assert replay_timing.replay_io_kernel_wait(123) == expected
 
 
-def test_installed_replay_asset_does_not_take_an_ordinary_slot_or_skip_snapshot_auth(snapshot, initialized_archive, tmp_path, monkeypatch):
-    from types import SimpleNamespace
-
+def test_installed_replay_asset_does_not_take_an_ordinary_slot_or_skip_snapshot_auth(snapshot, initialized_archive, tmp_path):
     from django.test import override_settings
 
-    from archivebox.core import installed_replay_assets
     from archivebox.core.asgi import ArchiveBoxASGIHandler
+    from archivebox.plugins.discovery import installed_replay_asset_routes, prepare_installed_replay_assets
 
     scope = replay_scope(snapshot)
-    library = tmp_path / "library"
-    binary = library / "cache/prepared.js.gz"
-    binary.parent.mkdir(parents=True)
-    wire = gzip.compress(b"const ownedReplayAsset = true;", mtime=0)
-    binary.write_bytes(wire)
-    response_headers = {
-        "Content-Type": "application/javascript",
-        "Content-Encoding": "gzip",
-        "Vary": "Accept-Encoding",
-        "Cache-Control": "public, no-cache",
-        "ETag": '"prepared-gzip"',
-        "Service-Worker-Allowed": "/",
-    }
-    provider = SimpleNamespace(
-        INSTALLED_REPLAY_ASSET_ROUTES=(("replay/prepared.js", b"serveIndex=1"),),
-        installed_replay_asset=lambda config, path: (binary, response_headers) if path == "replay/prepared.js" else None,
-    )
-    monkeypatch.setattr(installed_replay_assets, "get_installed_replay_asset_provider", lambda: provider)
-    path = "/replay/prepared.js"
+    library = (tmp_path / "library").resolve()
+    config = settings.CONFIG.model_copy(update={"ABXPKG_LIB_DIR": library})
+    prepare_installed_replay_assets(["wacz"], {"ABXPKG_LIB_DIR": library})
+    path = "/replay/sw-index.js"
+    provider = installed_replay_asset_routes()[path[1:], b"serveIndex=1"]
+    binary, response_headers = provider.installed_replay_asset(config, path[1:])
+    wire = binary.read_bytes()
+    assert gzip.decompress(wire)
+    etag = response_headers["ETag"].encode()
     request = {
         **scope,
         "path": path,
@@ -1863,7 +1851,7 @@ def test_installed_replay_asset_does_not_take_an_ordinary_slot_or_skip_snapshot_
                 return
 
             assert b"".join(message.get("body", b"") for message in result) == wire
-            conditional = {**request, "headers": [*request["headers"], (b"if-none-match", b'"prepared-gzip"')]}
+            conditional = {**request, "headers": [*request["headers"], (b"if-none-match", etag)]}
             checked = await exchange(app, conditional)
             assert checked[0]["status"] == 304
             headers = {name.lower(): value for name, value in checked[0]["headers"]}
@@ -1882,7 +1870,7 @@ def test_installed_replay_asset_does_not_take_an_ordinary_slot_or_skip_snapshot_
             await busy.send_input({"type": "http.disconnect"})
             await busy.wait(timeout=5)
 
-    with override_settings(CONFIG=settings.CONFIG.model_copy(update={"ABXPKG_LIB_DIR": library})):
+    with override_settings(CONFIG=config):
         asyncio.run(check_visibility(200))
         snapshot.config = {**snapshot.config, "PERMISSIONS": "private"}
         snapshot.save(update_fields=["config"])

@@ -340,7 +340,7 @@
     "archivebox/tests/test_snapshot_list_tag_layout.py": 23,
     "archivebox/tests/test_snapshot_membership_rules.py": 20,
     "archivebox/tests/test_snapshot_natural_preview_height.py": 68,
-    "archivebox/tests/test_snapshot_output_stacks.py": 63,
+    "archivebox/tests/test_snapshot_output_cards.py": 63,
     "archivebox/tests/test_snapshot_preparation.py": 18,
     "archivebox/tests/test_snapshot_provenance_scopes.py": 10,
     "archivebox/tests/test_snapshot_reader_height.py": 61,

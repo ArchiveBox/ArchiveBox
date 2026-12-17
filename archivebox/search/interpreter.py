@@ -1682,7 +1682,7 @@ class SnapshotSearch:
         ):
             return ()
         postings_module = plugin_module(self.backend.name, "postings")
-        pages = postings_module.search_word_pages if postings_module else None
+        pages = getattr(postings_module, "search_word_pages", None)
         if not (
             pages
             and self.streaming
@@ -1774,7 +1774,7 @@ class SnapshotSearch:
         # worker. Its positives need no second subprocess to verify the same
         # term. Legacy search commands supply hints for candidate verification.
         postings_module = plugin_module(self.backend.name, "postings")
-        lookup = postings_module.search_word_hits if postings_module else None
+        lookup = getattr(postings_module, "search_word_hits", None)
         options = {"environ": self.env, "timeout": timeout}
         if self.sonic_handshake is False:
             return

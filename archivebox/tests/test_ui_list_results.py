@@ -249,7 +249,7 @@ def test_plugin_icon_anchors_open_the_same_previews(snapshot, live_server, brows
     from playwright.sync_api import expect, sync_playwright
 
     from archivebox.machine.models import Machine
-    from archivebox.tests.test_snapshot_output_stacks import save_output
+    from archivebox.tests.test_snapshot_output_cards import save_output
 
     port = urlsplit(live_server.url).port
     machine = Machine.current()

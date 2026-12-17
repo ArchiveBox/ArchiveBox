@@ -1171,7 +1171,7 @@
                     sandbox="allow-same-origin allow-top-navigation-by-user-activation allow-scripts allow-forms allow-downloads allow-popups allow-popups-to-escape-sandbox"
                     class="full-page-iframe"
                     src="about:blank"
-                    data-default-src="{% if best_result.direct_preview_path %}{% snapshot_url snapshot best_result.direct_preview_path %}{% elif best_result.path %}{% snapshot_preview_url snapshot best_result.path %}{% else %}{% snapshot_files_url snapshot %}{% endif %}"
+                    data-default-src="{% if best_result.direct_preview_path %}{% card_preview_url snapshot best_result %}{% elif best_result.path %}{% snapshot_preview_url snapshot best_result.path %}{% else %}{% snapshot_files_url snapshot %}{% endif %}"
                     {% if not STATIC_EXPORT and best_result.result %}data-output-revision="{{best_result.result.modified_at|date:'U.u'}}"{% endif %}
                     name="preview"
                     loading="eager"
@@ -1857,6 +1857,7 @@
                     return false
                 }
 
+                if (selectedPreviewHash && !location.hash) discoverOtherFiles()
                 // A new snapshot has only the synthetic "Browse all files" card.
                 // Selecting it would replace the live monitor with an empty index.
                 // Keep progress/empty state until the user explicitly opens a file.
@@ -1864,7 +1865,7 @@
                     return false
                 }
 
-                const selectedCard = defaultCard || document.querySelector('.thumb-card[data-output-path], .thumb-card[data-other-files]')
+                const selectedCard = defaultCard || document.querySelector('.thumb-card[data-output-path]{% if not STATIC_EXPORT %}, .thumb-card[data-other-files]{% endif %}')
                 const selectedLink = selectedCard && (selectedCard.querySelector('a[target=preview]') || selectedCard.querySelector('a'))
                 if (selectedCard && selectedLink) {
                     return activateCardPreview(selectedCard, selectedLink, false)
@@ -2053,7 +2054,8 @@
                     }
                     status.textContent = '';
                     discoveryState = 'done';
-                    if (location.hash && findPreviewLinkForHash(location.hash.slice(1))) selectInitialPreview(false);
+                    const selected = location.hash.slice(1) || new URLSearchParams(location.search).get('card');
+                    if (selected && findPreviewLinkForHash(selected)) selectInitialPreview(false);
                 } catch (error) {
                     discoveryState = 'error';
                     status.textContent = 'Could not scan files. ';

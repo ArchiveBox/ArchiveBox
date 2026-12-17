@@ -106,6 +106,7 @@ def test_extract_runs_on_existing_snapshots(archive_with_extractors):
 
 def test_wget_literal_percent_output_url_serves_captured_file(initialized_archive, snapshot, live_server, browser_runtime):
     """Replay the real HedgeDoc link-interstitial file saved by wget."""
+    import re
     import shutil
     from urllib.parse import quote
     from playwright.sync_api import expect, sync_playwright
@@ -185,13 +186,9 @@ def test_wget_literal_percent_output_url_serves_captured_file(initialized_archiv
         page = browser.new_page()
         page.goto(f"http://web.archivebox.localhost:{port}{ui_snapshot.get_absolute_url()}/index.html", wait_until="domcontentloaded")
         expected_path = quote(str(output_path), safe="/@=")
-        page.evaluate("""() => {
-            window.__previewHashChanges = 0;
-            window.addEventListener('hashchange', () => window.__previewHashChanges++);
-        }""")
-        page.wait_for_function("window.__previewHashChanges > 0")
-
         link = page.locator('.thumb-grid .thumb-card[data-plugin-name="wget"] a[target="preview"]').first
+        link.click()
+        expect(page).to_have_url(re.compile(r"[?&]card=wget(?:&|$)"))
         assert expected_path in link.get_attribute("href")
         frame = page.locator("#main-frame")
         assert expected_path in frame.get_attribute("src")

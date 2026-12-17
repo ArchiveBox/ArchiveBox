@@ -29,7 +29,7 @@
                                 </div>
                                 {% if result.fragment %}
                                     <div class="card-img-top thumbnail-wrapper">
-                                        {% if display_path %}<a class="thumbnail-click-overlay" href="{{preview_url}}" target="preview" aria-label="Preview {{result.name|plugin_name}}"></a>{% endif %}
+                                        {% if display_path %}<a class="thumbnail-click-overlay" href="{{preview_url}}"{% if not STATIC_EXPORT %}{% if "preview=" in preview_url or "files=" in preview_url %} rel="nofollow"{% endif %}{% endif %} target="preview" aria-label="Preview {{result.name|plugin_name}}"></a>{% endif %}
                                         {{ result.fragment }}
                                     </div>
                                 {% elif result.result and display_path %}

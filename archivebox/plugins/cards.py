@@ -83,7 +83,7 @@ def specificity(path, mime, types):
     for kind in types:
         if kind.startswith(".") and path.endswith(kind):
             score = max(score, len(kind) + 1)
-        elif kind == mime or ("*" in kind and (fnmatchcase(path, kind) or fnmatchcase("/" + path, kind))):
+        elif kind == mime or ("*" in kind and (fnmatchcase(mime, kind) or fnmatchcase(path, kind) or fnmatchcase("/" + path, kind))):
             score = max(score, 2)
         elif mime.startswith(kind + "/") or path.endswith(tuple(FILETYPE_EXTENSIONS.get(kind, ()))):
             score = max(score, 1)
@@ -218,5 +218,6 @@ def matching_cards(snapshot, outputs, existing, context):
             "output_group": group,
             "output_order": 1000 if group == "html" else 0,
             "full": full,
-            "direct_preview_path": f"{path}?preview=1&card={name}" if preview else f"{path}?card={name}",
+            "direct_preview_path": path,
+            "preview_query": f"preview=1&card={name}" if preview else f"card={name}",
         }

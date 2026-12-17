@@ -719,7 +719,9 @@ class ArchiveBoxHost:
 
         self._require_collection_admin(request)
         return {
-            name: module.completed_downloads for name in dict.fromkeys(plugins) if (module := plugin_module(name, "downloads")) is not None
+            name: report
+            for name in dict.fromkeys(plugins)
+            if callable(report := getattr(plugin_module(name, "downloads"), "completed_downloads", None))
         }
 
     def process_log_tails(self, request, ids):

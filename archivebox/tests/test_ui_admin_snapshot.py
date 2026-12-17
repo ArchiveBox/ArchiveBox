@@ -1267,7 +1267,7 @@ class TestSnapshotProgressStats:
         # server-side Graph view because it is not an exported artifact.
         static_cards = re.findall(r'data-plugin-name="([^"]+)"', static_html)
         live_cards = re.findall(r'data-plugin-name="([^"]+)"', live_html)
-        assert static_cards == [wget_result.plugin]
+        assert static_cards == [wget_result.plugin, "wacz", "gallery"]
         assert live_cards == [*static_cards, "networkgraph"]
         assert f'data-plugin-name="{wget_result.plugin}"' in static_html
         assert f'href="./{output_path}"' in static_html

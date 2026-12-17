@@ -636,7 +636,7 @@ class TestLiveProgressView:
         from archivebox.core.routes_util import get_snapshot_host
         from archivebox.crawls.models import Crawl
         from archivebox.config.constants import CONSTANTS
-        from archivebox.tests.test_snapshot_output_stacks import save_output
+        from archivebox.tests.test_snapshot_output_cards import save_output
 
         Crawl.objects.filter(pk=crawl.pk).update(status=Crawl.StatusChoices.STARTED)
         Snapshot.objects.filter(pk=snapshot.pk).update(status=Snapshot.StatusChoices.STARTED, config={"PERMISSIONS": "public"})

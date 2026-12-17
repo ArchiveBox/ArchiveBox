@@ -313,7 +313,7 @@ def test_empty_snapshot_loads_finished_results_from_scoped_poll(snapshot, live_s
     from django.db import connections
     from archivebox.core.models import Snapshot
     from archivebox.machine.models import Machine
-    from archivebox.tests.test_snapshot_output_stacks import save_output
+    from archivebox.tests.test_snapshot_output_cards import save_output
 
     port = urlsplit(live_server.url).port
     machine = Machine.current()
@@ -389,7 +389,7 @@ def test_sealing_snapshot_preserves_open_output_or_files(snapshot, live_server, 
     from concurrent.futures import ThreadPoolExecutor
     from django.db import connections
     from archivebox.machine.models import Machine
-    from archivebox.tests.test_snapshot_output_stacks import save_output
+    from archivebox.tests.test_snapshot_output_cards import save_output
 
     port = urlsplit(live_server.url).port
     machine = Machine.current()

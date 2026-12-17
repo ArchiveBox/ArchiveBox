@@ -29,7 +29,12 @@ def get_importers() -> dict[tuple[str, str], ImporterDefinition]:
     catalog = get_plugin_catalog()
     definitions = {}
     for plugin in catalog.values():
-        declarations = {path.stem: json.loads(path.read_text()) for path in sorted((plugin.path / "importers").glob("*.json"))}
+        declarations = {}
+        for path in sorted((plugin.path / "importers").glob("*.json")):
+            try:
+                declarations[path.stem] = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, ValueError) as err:
+                logger.warning("Cannot read importer %s: %s", path, err)
         if not declarations:
             continue
         if catalog.command(plugin.name, "import") is None:

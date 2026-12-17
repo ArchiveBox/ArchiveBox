@@ -5106,10 +5106,15 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
             for name, output in outputs_by_name.items()
             if get_plugin_name(name) in definitions and definitions[get_plugin_name(name)][1] is None
         }
-        for card in matching_cards(self, available, cards, card_context):
+        # The extension and the server can save distinct documents with the
+        # same template. Each keeps its path without adding an empty third card.
+        for card in matching_cards(self, available, {get_plugin_name(name) for name in cards}, card_context):
             cards[card["name"]] = card
         ordered_cards = order_snapshot_outputs(list(cards.values()))
-        best_result = next((card for card in ordered_cards if card["path"]), {"path": "about:blank", "result": None})
+        # A portable snapshot can consist solely of its own index. Keep it
+        # browsable even when there is no installed viewer for the capture.
+        fallback = "index.jsonl" if static_export_dir is not None and "index.jsonl" in available else "about:blank"
+        best_result = next((card for card in ordered_cards if card["path"]), {"path": fallback, "result": None})
         # Start with a responsive saved document, not a screenshot covering a
         # replay that may never work in an embedded browser. Card ordering stays
         # unchanged; the browser can promote WACZ only after it actually loads.
