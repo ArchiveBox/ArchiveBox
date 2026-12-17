@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# ci-runner: hosted
+# This measures memory before admitting parallel captures. The shared host
+# can hit the reserve and stop Chrome before the first measurement finishes.
 """Integration tests for recursive crawling functionality."""
 
 import os
