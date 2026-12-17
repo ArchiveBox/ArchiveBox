@@ -21,6 +21,7 @@ from django.utils.translation import gettext
 from django.db.models import BooleanField, Count, Prefetch
 from django.db.models.expressions import Col, RawSQL
 from django.db.models.lookups import Lookup
+from django.db.models.sql.where import WhereNode
 from django import forms
 from django.template import Context, Template, RequestContext
 from django.template.loader import render_to_string
@@ -316,6 +317,21 @@ class SnapshotChangeList(SearchResultsChangeList):
             and (leaf.rhs_is_direct_value() or isinstance(leaf.rhs, RawSQL))
         )
 
+    @staticmethod
+    def _indexed_scope_field(where, *, allow_union=True):
+        # Ranges and alternatives on one column share an index. A second
+        # field can force a table read for every matching index entry.
+        # Django wraps a top-level OR in an AND, and the folder compiler
+        # seeds unions with pk__in=[] which Django omits from the SQL.
+        if not where.negated and len(where.children) == 1 and isinstance(where.children[0], WhereNode):
+            where = where.children[0]
+        if where.negated or not (where.connector == "AND" or (allow_union and where.connector == "OR")):
+            return None
+        if not all(SnapshotChangeList._indexed_lookup(leaf) for leaf in where.children):
+            return None
+        fields = {leaf.lhs.target for leaf in where.children if not (leaf.lookup_name == "in" and leaf.rhs == [])}
+        return fields.pop() if len(fields) == 1 else None
+
     def _indexed_scope_page(self, queryset, root, offset, limit, count, *, count_matches=False):
         from django.db import connections
         from archivebox.misc.db import approximate_row_counts
@@ -332,11 +348,20 @@ class SnapshotChangeList(SearchResultsChangeList):
         if (
             not count_matches
             and count is None
-            and not all(SnapshotChangeList._indexed_lookup(leaf) for leaf in queryset.query.where.leaves())
+            and (order_field is not None or not all(SnapshotChangeList._indexed_lookup(leaf) for leaf in queryset.query.where.leaves()))
         ):
-            # Arbitrary smart rules can require expensive per-row work. Keep
-            # their short-circuiting ordered probes.
+            # Indexed children do not guarantee an indexed union. SQLite can
+            # scan the entire table for an OR. Start with the paginator's
+            # bounded probes when we don't know the size of the result.
             return None
+        if (
+            not count_matches
+            and order_field is not None
+            and order_field == SnapshotChangeList._indexed_scope_field(queryset.query.where, allow_union=False)
+        ):
+            # A range ordered by the same column can seek straight to its
+            # boundary, even when it starts far down the index.
+            return list(queryset[offset : offset + limit])
         rows = approximate_row_counts(db).get(Snapshot._meta.db_table, 0)
         if count is not None and count < 512 and (count <= limit or count * 8 < rows):
             # A sparse scope costs less to sort directly than walking the
@@ -347,11 +372,27 @@ class SnapshotChangeList(SearchResultsChangeList):
                 return None
         elif not 512 <= rows <= 100_000:
             return None
+        seek = False
+        if not count_matches and order_field is not None and count is not None and count >= 1024:
+            # With long runs of equal keys SQLite must visit the whole run
+            # and sort by the remaining keys before LIMIT can stop it. Read
+            # only the leading index, stopping at eight distinct keys. For
+            # large ties, let SQLite filter first and do a bounded top-N sort.
+            if not order_field.unique and len(ordering) > 1:
+                prefix = Snapshot.objects.using(queryset.db).order_by(ordering[0]).values(order_field.attname)[:1024]
+                sql, params = prefix.query.get_compiler(using=queryset.db).as_sql()
+                with db.cursor() as cursor:
+                    cursor.execute(f"SELECT 1 FROM (SELECT DISTINCT * FROM ({sql}) LIMIT 1 OFFSET 7)", params)
+                    if cursor.fetchone() is None:
+                        return list(queryset[offset : offset + limit])
+            # Expect (offset + limit) * rows / count visits. Allow for
+            # random seeks costing more than sequential index entries.
+            seek = count * count > 8 * rows * (offset + limit)
         # For medium collections, intersect the two existing indexes by
         # SQLite rowid. A normal IN drives random table reads and a sort
         # for every match. Unary + lets the requested order drive instead,
         # fetching UUIDs only for matches up to the requested page.
-        members = queryset.order_by().values_list(RawSQL('"core_snapshot".rowid', ()))
+        members = queryset.order_by().values(rid=RawSQL('"core_snapshot".rowid', ()))
         try:
             members_sql, members_params = members.query.get_compiler(using=queryset.db).as_sql()
         except EmptyResultSet:
@@ -359,11 +400,16 @@ class SnapshotChangeList(SearchResultsChangeList):
         # A completed stream still needs live visibility and folder checks.
         # Share the exact same rowids between the sorted page and its count,
         # even if records moved or were deleted while the stream was open.
-        matching = RawSQL(
-            "+rowid IN (SELECT rid FROM matches)" if count_matches else f"+rowid IN ({members_sql})",
-            () if count_matches else members_params,
-            output_field=BooleanField(),
-        )
+        if count_matches:
+            predicate = "+rowid IN (SELECT rid FROM matches)"
+        elif seek:
+            # SQLite flattens the subquery into one integer PK seek per visit.
+            # Keep the indexed set for small scopes, deep pages and sorts
+            # that need every match before they can return the first row.
+            predicate = f'EXISTS (SELECT 1 FROM ({members_sql}) WHERE rid = "core_snapshot".rowid)'
+        else:
+            predicate = f"+rowid IN ({members_sql})"
+        matching = RawSQL(predicate, () if count_matches else members_params, output_field=BooleanField())
         # Provenance filters are already part of the membership subquery.
         # Repeating them outside it makes SQLite sort by crawl again.
         if root.query.where and not root.query.annotations:
@@ -479,9 +525,7 @@ class SnapshotChangeList(SearchResultsChangeList):
                 # Use the compiled predicate so this applies to any indexed field.
                 # A subquery or a child union can itself require a full scan, even
                 # when its outer lookup is indexed. Defer those totals to the footer.
-                where = self.queryset.query.where
-                leaf = where.children[0] if len(where.children) == 1 and not where.negated else None
-                if self._indexed_lookup(leaf):
+                if self._indexed_scope_field(self.queryset.query.where) is not None:
                     indexed_count = self.queryset.order_by().values("pk").count()
 
         self.snapshot_page_key = None

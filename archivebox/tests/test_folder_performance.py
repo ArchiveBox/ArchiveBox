@@ -115,6 +115,13 @@ def test_permission_smart_folder_pages_keep_search_semantics(admin_client, admin
     [
         {"query": "permissions:public"},
         {"field": "output_size", "lookup": "gte", "value": {"amount": "1", "unit": "GB"}},
+        {
+            "op": "AND",
+            "rules": [
+                {"field": "output_size", "lookup": "gte", "value": {"amount": "1", "unit": "GB"}},
+                {"field": "output_size", "lookup": "lt", "value": {"amount": "2", "unit": "GB"}},
+            ],
+        },
     ],
 )
 def test_indexed_smart_grid_has_exact_pages_on_first_request(admin_client, admin_user, rules):
@@ -414,13 +421,61 @@ def test_revisit_snapshot_list_reuses_only_unchanged_rows(admin_client, admin_us
     assert changed.index(b"Another release") < changed.index(b"Release notes")
 
 
-@pytest.mark.parametrize("mode", ["tag", "domain", "folder"])
+def test_dense_smart_folder_seeks_only_ordered_candidates(admin_client, admin_user):
+    from django.utils import timezone
+
+    crawl = Crawl.objects.create(urls="https://news.ycombinator.com/", created_by=admin_user)
+    folder = Folder.objects.create(name="Public", rules={"query": "permissions:public"})
+    rows = Snapshot.objects.bulk_create(
+        Snapshot(
+            url=f"https://news.ycombinator.com/item?id={i}",
+            timestamp=str(1920900000 + i),
+            crawl=crawl,
+            config={"PERMISSIONS": "public" if i % 4 else "private"},
+        )
+        for i in range(2048)
+    )
+    # Page two crosses the boundary between tied and distinct timestamps.
+    Snapshot.objects.filter(pk__in=[row.pk for row in rows[-120:]]).update(created_at=timezone.now())
+    if connection.vendor == "sqlite":
+        with connection.cursor() as cursor:
+            cursor.execute("ANALYZE core_snapshot")
+    with CaptureQueriesContext(connection) as queries:
+        response = admin_client.get("/admin/core/snapshot/", {"folder": folder.pk, "p": 2}, HTTP_HOST=ADMIN_TEST_HOST)
+    cl = response.context["cl"]
+    assert cl.result_count_exact and cl.result_count == 1536
+    expected = sorted((row.pk for i, row in enumerate(rows) if i % 4), reverse=True)
+    assert [row.pk for row in cl.result_list] == expected[50:100]
+    if connection.vendor == "sqlite":
+        sql = next(q["sql"] for q in queries if "LIMIT 51 OFFSET 50" in q["sql"])
+        with connection.cursor() as cursor:
+            cursor.execute("EXPLAIN QUERY PLAN " + sql)
+            plan = " ".join(row[-1] for row in cursor.fetchall())
+        assert "core_snapshot_created_at_" in plan, plan
+        assert "USING INTEGER PRIMARY KEY (rowid=?)" in plan, plan
+
+    # A single status fills the entire order index. Walking that index
+    # would still have to sort every matching UUID to resolve the ties.
+    folder.rules = {"query": "permissions:public", "sort": "-status"}
+    folder.save()
+    with CaptureQueriesContext(connection) as queries:
+        response = admin_client.get("/admin/core/snapshot/grid/", {"folder": folder.pk, "p": 2}, HTTP_HOST=ADMIN_TEST_HOST)
+    assert [row.pk for row in response.context["cl"].result_list] == expected[50:100]
+    if connection.vendor == "sqlite":
+        sql = next(q["sql"] for q in queries if "LIMIT 51 OFFSET 50" in q["sql"])
+        assert "EXISTS" not in sql and "rowid IN" not in sql, sql
+
+
+@pytest.mark.parametrize("mode", ["tag", "domain", "folder", "union"])
 def test_large_scope_reads_in_date_order_with_existing_indexes(admin_client, admin_user, mode):
     from django.utils import timezone
 
     crawl = Crawl.objects.create(urls="https://news.ycombinator.com/", created_by=admin_user)
     tag = Tag.objects.create(name="Technology")
-    folder = Folder.objects.create(name="News", rules={"field": "domain", "lookup": "exact", "value": "news.ycombinator.com"})
+    rule = {"field": "domain", "lookup": "exact", "value": "news.ycombinator.com"}
+    # Repeated alternatives are possible after editing a saved search.
+    # The result still has one entry per snapshot and one index to count.
+    folder = Folder.objects.create(name="News", rules={"op": "OR", "rules": [rule, rule]} if mode == "union" else rule)
     rows = Snapshot.objects.bulk_create(
         [Snapshot(url=f"https://news.ycombinator.com/item?id={i}", timestamp=str(1900900000 + i), crawl=crawl) for i in range(630)],
     )
@@ -430,10 +485,13 @@ def test_large_scope_reads_in_date_order_with_existing_indexes(admin_client, adm
     if connection.vendor == "sqlite":
         with connection.cursor() as cursor:
             cursor.execute("ANALYZE core_snapshot")
-    params = {mode: {"tag": tag.pk, "domain": "*.ycombinator.com", "folder": str(folder.pk)}[mode], "p": 2}
+    key = "folder" if mode == "union" else mode
+    params = {key: {"tag": tag.pk, "domain": "*.ycombinator.com", "folder": str(folder.pk)}[key], "p": 2}
     with CaptureQueriesContext(connection) as queries:
         response = admin_client.get("/admin/core/snapshot/", params, HTTP_HOST=ADMIN_TEST_HOST)
     assert response.status_code == 200
+    if mode == "union":
+        assert response.context["cl"].result_count_exact and response.context["cl"].result_count == 630
     assert [obj.pk for obj in response.context["cl"].result_list] == sorted((row.pk for row in rows), reverse=True)[50:100]
     if connection.vendor == "sqlite":
         sql = next(q["sql"] for q in queries if "LIMIT 51 OFFSET 50" in q["sql"])
