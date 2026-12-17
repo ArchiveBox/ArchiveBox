@@ -200,14 +200,17 @@ def test_admin_previews_load_without_scrolling_and_after_panel_navigation(snapsh
                 ],
             },
         )
+        # A slow unrelated image can delay window.load until every preview
+        # has finished. Navigate as soon as the list starts fetching previews.
         with navigating.expect_request("**/preview/screenshot/**"):
-            navigating.goto(f"{origin}/admin/core/snapshot/", wait_until="load")
+            navigating.goto(f"{origin}/admin/core/snapshot/", wait_until="domcontentloaded")
         link = navigating.locator("#folder-sidebar").get_by_role("link", name="Reading", exact=True)
         target = link.evaluate("node => node.href")
         assert 0 < len(previews) < 50
         with navigating.expect_request(target):
             link.click(no_wait_after=True)
         started = len(previews)
+        assert started < 50
         navigating.wait_for_url(target)
         expect(navigating.locator(".library-empty")).to_be_visible()
         assert len(previews) == started

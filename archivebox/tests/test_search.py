@@ -400,6 +400,122 @@ class TestAdminSnapshotSearch:
         assert metadata_snapshot.pk not in result_ids
         assert result_ids[:1] == [fulltext_snapshot.pk]
 
+    def test_sqlite_contents_uses_the_same_stream_for_public_admin_and_api(
+        self,
+        client,
+        admin_user,
+        api_headers,
+        crawl,
+        cached_abxpkg_lib_dir,
+    ):
+        import sys
+
+        from abx_plugins.plugins.search_backend_sqlite.postings import search_content_ids
+
+        from archivebox.core.models import Snapshot
+        from archivebox.crawls.models import Crawl
+
+        configure_sqlite_search_backend()
+        other_crawl = Crawl.objects.create(urls="https://sqlite.org/fts5.html", created_by=admin_user)
+        match = Snapshot.objects.create(
+            url="https://sqlite.org/arch.html",
+            title="Architecture",
+            crawl=crawl,
+            config={"PERMISSIONS": "public"},
+            status=Snapshot.StatusChoices.SEALED,
+        )
+        outside = Snapshot.objects.create(
+            url="https://sqlite.org/fts5.html",
+            title="Full Text",
+            crawl=other_crawl,
+            config={"PERMISSIONS": "private"},
+            status=Snapshot.StatusChoices.SEALED,
+        )
+        for snapshot in (match, outside):
+            index_text(snapshot, "journalingtree storagepage")
+
+        query = "journalingtree AND storagepage"
+        native_without_cancellation = False
+
+        def observe_sqlite_call(frame, event, _arg):
+            nonlocal native_without_cancellation
+            if event == "call" and frame.f_code is search_content_ids.__code__:
+                native_without_cancellation |= frame.f_locals["stop_event"] is None
+
+        # Correct results alone would also pass with the old subprocess path.
+        prior_profile = sys.getprofile()
+        sys.setprofile(observe_sqlite_call)
+        try:
+            response = client.get(
+                "/api/v1/core/snapshots",
+                {"search": query, "search_mode": "contents:sqlite", "crawl_id": str(crawl.pk)},
+                **api_headers,
+            )
+        finally:
+            sys.setprofile(prior_profile)
+        assert response.status_code == 200, response.content
+        assert [item["id"] for item in response.json()["items"]] == [str(match.pk)]
+        assert native_without_cancellation
+
+        params = {"q": query, "search_mode": "contents:sqlite"}
+        stream_response = client.get(
+            "/public/search-stream/",
+            {**params, "search_url": f"/public/?{urlencode(params)}"},
+            HTTP_HOST=WEB_HOST,
+        )
+        assert stream_response.status_code == 200
+        assert consume_streaming_response(stream_response)
+        public_response = client.get("/public/", params, HTTP_HOST=WEB_HOST)
+        assert match.url.encode() in public_response.content
+        assert outside.url.encode() not in public_response.content
+
+        client.force_login(admin_user)
+        response = populate_admin_search_cache(client, reverse("admin:core_snapshot_changelist"), params)
+        assert {snapshot.pk for snapshot in response.context["cl"].result_list} == {match.pk, outside.pk}
+
+    def test_sqlite_stream_distinguishes_timeout_from_cancellation(self, crawl, cached_abxpkg_lib_dir):
+        import sqlite3
+        from contextlib import closing
+        from subprocess import TimeoutExpired
+        from threading import Event
+
+        from abx_plugins.plugins.search_backend_sqlite.search import get_db_path
+
+        from archivebox.core.models import Snapshot
+        from archivebox.plugins.discovery import get_plugin_catalog
+        from archivebox.search.backends import iter_backend_content_ids, search_backend_command_env
+
+        configure_sqlite_search_backend()
+        for path in ("fts5.html", "arch.html"):
+            snapshot = Snapshot.objects.create(
+                url=f"https://sqlite.org/{path}",
+                crawl=crawl,
+                status=Snapshot.StatusChoices.SEALED,
+            )
+            index_text(snapshot, "indexdeadline")
+
+        command = get_plugin_catalog().command("search_backend_sqlite", "search")
+        assert command is not None
+        environ = search_backend_command_env()
+        timeout = 2
+        with closing(iter_backend_content_ids(command, "indexdeadline", environ=environ, timeout=timeout)) as ids:
+            assert next(ids)
+            # Promises to stream must not turn an elapsed deadline after
+            # the first hit into a successful, silently truncated result.
+            time.sleep(timeout)
+            with pytest.raises(TimeoutExpired, match="SQLite content search"):
+                next(ids)
+        with closing(sqlite3.connect(get_db_path(environ), timeout=0)) as writer:
+            writer.execute("BEGIN EXCLUSIVE")
+
+        stop = Event()
+        with closing(iter_backend_content_ids(command, "indexdeadline", environ=environ, timeout=timeout, stop_event=stop)) as ids:
+            assert next(ids)
+            stop.set()
+            assert list(ids) == []
+        with closing(sqlite3.connect(get_db_path(environ), timeout=0)) as writer:
+            writer.execute("BEGIN EXCLUSIVE")
+
     def test_manual_admin_sort_applies_to_cached_search_results(self, client, admin_user, crawl):
         from archivebox.core.models import Snapshot
 

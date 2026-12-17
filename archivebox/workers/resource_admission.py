@@ -293,24 +293,45 @@ class ResourceAdmission:
         minimum_free: int = 0,
         active_memory: int | None = None,
     ) -> int:
+        slots, _ = self.snapshot_slot_decision(
+            configured,
+            active,
+            observed_cost,
+            crawl_id=crawl_id,
+            minimum_free=minimum_free,
+            active_memory=active_memory,
+        )
+        return slots
+
+    def snapshot_slot_decision(
+        self,
+        configured: int,
+        active: int,
+        observed_cost: int | None,
+        *,
+        crawl_id: str | None = None,
+        minimum_free: int = 0,
+        active_memory: int | None = None,
+    ) -> tuple[int, str | None]:
         pressure = self.resource_pressure()
         headroom = self.memory_headroom(minimum_free=minimum_free)
         if pressure or headroom <= 0:
+            reason = pressure or f"memory headroom {headroom} bytes"
             self.concurrency_limit(configured, pressure=True, now=time.monotonic())
             # Active captures also reset recovery; idle-only runner logging
             # otherwise hides the measured reason for later serial admission.
             logging.getLogger(__name__).warning(
                 "Capture admission deferred for crawl %s: %s (active=%s slots=0 adaptive=%s)",
                 crawl_id,
-                pressure or f"memory headroom {headroom} bytes",
+                reason,
                 active,
                 self._concurrency,
             )
-            return 0
+            return 0, reason
         if not observed_cost:
             # Stage one complete real capture before spending memory on parallel
             # hook trees. Even this warmup must wait for resource pressure to clear.
-            return self.slots_for_headroom(configured, active, observed_cost, headroom)
+            return self.slots_for_headroom(configured, active, observed_cost, headroom), None
         previous_limit = self._concurrency
         ceiling = self.concurrency_limit(configured, pressure=False, now=time.monotonic())
         slots = self.slots_for_headroom(ceiling, active, observed_cost, headroom, active_memory=active_memory)
@@ -335,7 +356,10 @@ class ResourceAdmission:
                 parallel_headroom,
                 pressure or "none",
             )
-        return slots
+        if not slots and not active:
+            required_memory = snapshot_memory_requirement(observed_cost, active=False)
+            return slots, f"memory headroom {headroom} bytes below capture requirement {required_memory} bytes"
+        return slots, None
 
     @staticmethod
     def slots_for_headroom(

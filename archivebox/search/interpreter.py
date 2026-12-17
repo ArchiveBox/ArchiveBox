@@ -29,7 +29,7 @@ from archivebox.config.common import get_config
 from archivebox.config.constants import CONSTANTS
 from archivebox.core.tag_util import tag_assignments_matching
 from archivebox.plugins.discovery import plugin_module, get_plugin_catalog
-from archivebox.search.backends import get_backend, normalize_search_backend_name, search_backend_command_env
+from archivebox.search.backends import get_backend, iter_backend_content_ids, normalize_search_backend_name, search_backend_command_env
 from archivebox.search.language import (
     OPERATORS,
     Expr,
@@ -938,7 +938,6 @@ class SnapshotSearch:
 
     def provider(self, backend, terms, rows):
         """Yield evidence from registered commands. An omitted answer is unknown."""
-        from abx_dl.execution import iter_plugin_command
 
         if not backend or not rows or not terms or not self.active():
             return
@@ -955,11 +954,10 @@ class SnapshotSearch:
                 if not command or term.field != "word" or has_uppercase(term.value):
                     continue
                 if term not in self.legacy_hits:
-                    iterator = iter_plugin_command(
+                    iterator = iter_backend_content_ids(
                         command,
-                        arguments={"query": term.value, "search_mode": "contents"},
-                        env=self.env,
-                        cwd=CONSTANTS.DATA_DIR,
+                        term.value,
+                        environ=self.env,
                         timeout=MAX_SECONDS if self.streaming else max(0.01, self.deadline - time.monotonic()),
                         stop_event=self.stop_event,
                     )
@@ -1763,7 +1761,6 @@ class SnapshotSearch:
         return matches()
 
     def word_postings(self, qs, flags, word, limit, confirmed):
-        from abx_dl.execution import iter_plugin_command
         from archivebox.search.views import normalize_search_result_id
 
         command = get_plugin_catalog().command(self.backend.name, "search")
@@ -1794,11 +1791,10 @@ class SnapshotSearch:
         if not self.active():
             return
         if postings is None:
-            postings = iter_plugin_command(
+            postings = iter_backend_content_ids(
                 command,
-                arguments={"query": word.value, "search_mode": "contents"},
-                env=self.env,
-                cwd=CONSTANTS.DATA_DIR,
+                word.value,
+                environ=self.env,
                 timeout=timeout,
                 stop_event=self.stop_event,
             )

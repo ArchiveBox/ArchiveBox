@@ -137,8 +137,7 @@ def test_direct_url_crawl_measures_first_snapshot_before_parallel_admission(
     )
     if not overlapping:
         # A shared host can have memory for one capture without having enough
-        # for two after reserving RAM for HTTP. Unexplained serialization must
-        # still fail. The full
-        # depth-two crawl separately requires actual cross-snapshot overlap.
+        # for two after reserving RAM for HTTP. The scheduler-yield test
+        # separately requires overlap; unexplained serialization fails here.
         starts = [min(start for sid, start, _end in later_intervals if sid == snapshot.id) for snapshot in snapshots[1:]]
         assert_explained_serial_admission(result.stderr, str(crawl.id), starts)

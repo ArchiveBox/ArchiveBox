@@ -1,5 +1,7 @@
+# ci-runner: hosted
 # ci-workers: 2
-# Independent Chrome and OpenCode stacks compete for the same hosted CPUs.
+# With the shared host at its memory reserve, the OpenCode event stream
+# occupies the only ordinary HTTP slot and PTY creation gets a 429.
 
 """Run plugin-owned host integration cases in the ArchiveBox CI matrix."""
 

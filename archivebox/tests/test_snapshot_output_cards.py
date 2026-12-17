@@ -638,8 +638,10 @@ def test_responses_html_thumbnail_is_passive_until_selected(snapshot, live_serve
         page.locator('[data-plugin-name="responses"] .thumb-body a[target=preview]').click()
         expect(page).to_have_url(shell.split("#")[0] + "?card=responses")
         expect(main.locator("#gallery")).to_be_attached()
+        expect(main.get_by_role("button", name="Icon grid")).to_have_attribute("aria-pressed", "true")
         page.reload()
         expect(main.locator("#gallery")).to_be_attached()
+        expect(main.get_by_role("button", name="Icon grid")).to_have_attribute("aria-pressed", "true")
         assert messages.count("archivebox-consolelog-preview-fixture") == 1
         browser.close()
 

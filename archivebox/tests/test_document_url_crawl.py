@@ -1,3 +1,6 @@
+# ci-runner: hosted
+# ci-workers: 1
+# Chrome hits the shared host memory reserve even with one document capture at a time.
 """Real CLI recursion from a downloaded workbook, including labeled hyperlinks."""
 
 import io
