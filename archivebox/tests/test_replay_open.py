@@ -44,12 +44,19 @@ def test_archive_casefold_preserves_resolved_relative_path(tmp_path):
 
     try:
         check_open("subdirectory/index.html")
-        pid = workers._idle[0][1].pid
+        worker = workers._idle[0][1]
+        stage = worker.lookup_stage
+        if stage is not None:
+            assert stage[0] == 0
         with pytest.raises(FileNotFoundError):
             workers.casefold(tmp_path, "subdirectory/missing", flags, operation())
+        if stage is not None:
+            assert stage[0] == 0
         check_open(requested)
         check_open("SubDirectory/Index.HTML")
-        assert workers._idle[0][1].pid == pid
+        assert workers._idle[0][1] is worker
+        if stage is not None:
+            assert stage[0] == 0
     finally:
         workers.close()
 
@@ -67,9 +74,11 @@ def test_exact_casefold_open_does_not_list_parent(tmp_path, monkeypatch):
 
     with monkeypatch.context() as patch:
         patch.setattr(replay_open.os, "scandir", unexpected_scan)
-        relative, fd = replay_open._open_casefold_archive_path(tmp_path, "outputs/Note.txt", os.O_PATH | os.O_CLOEXEC)
+        stage = bytearray(1)
+        relative, fd = replay_open._open_casefold_archive_path(tmp_path, "outputs/Note.txt", os.O_PATH | os.O_CLOEXEC, stage)
     try:
         assert relative == "outputs/Note.txt"
+        assert replay_open.LOOKUP_STAGES[stage[0]] == "exact_leaf"
         assert Path(f"/proc/self/fd/{fd}").read_bytes() == b"output"
     finally:
         os.close(fd)
@@ -97,7 +106,9 @@ def test_owned_replay_file_worker_reuses_and_cancels_one_lookup(tmp_path):
 
     try:
         read()
-        pid = workers._idle[0][1].pid
+        worker = workers._idle[0][1]
+        pid = worker.pid
+        stage = worker.lookup_stage
         read()
         assert workers._idle[0][1].pid == pid
         with pytest.raises(FileNotFoundError):
@@ -133,6 +144,8 @@ def test_owned_replay_file_worker_reuses_and_cancels_one_lookup(tmp_path):
             with pytest.raises(ReplayOpenCancelled):
                 wait.result(timeout=2)
         assert blocked.process_id is None
+        if stage is not None:
+            assert stage.closed
         read()
         assert workers._idle[0][1].pid == sibling
     finally:

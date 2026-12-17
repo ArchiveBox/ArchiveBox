@@ -483,6 +483,8 @@ class ReplayAdmission:
                 callsite += f" syscall={number} arch={arch}"
             if kernel_wait:
                 callsite += f" kernel_wait={kernel_wait}"
+            if operation.phase == "output_path_open" and (stage := operation.lookup_stage()):
+                callsite += f" lookup_stage={stage}"
             return callsite
 
         async def send_timeout(operation, observed_at, callsite):

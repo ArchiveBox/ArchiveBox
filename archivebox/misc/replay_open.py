@@ -3,6 +3,7 @@
 import array
 import ctypes
 import errno
+import mmap
 import os
 import re
 import signal
@@ -22,7 +23,27 @@ if __name__ != "__main__":
 
     DirectoryEntryStat = namedtuple("DirectoryEntryStat", "st_mode st_size st_mtime target", defaults=(None,))
 
+LOOKUP_STAGES = ("", "parent_open", "exact_leaf", "casefold_scan", "matched_leaf")
 _PR_SET_PDEATHSIG = 1
+
+
+def _shared_lookup_stage():
+    # Optional diagnostics cannot make a sandbox that disallows memfd fail to replay.
+    try:
+        fd = os.memfd_create("replay-opener-stage")
+    except (AttributeError, OSError):
+        return None, None
+    try:
+        os.ftruncate(fd, 1)
+        return fd, mmap.mmap(fd, 1)
+    except (OSError, ValueError):
+        os.close(fd)
+        return None, None
+    except BaseException:
+        os.close(fd)
+        raise
+
+
 _WORKER_SCRIPT = Path(__file__).absolute()
 REPLAY_CASEFOLD_PATH = "archivebox.replay_casefold_path"
 REPLAY_OPEN_FILES = "archivebox.replay_open_files"
@@ -99,12 +120,13 @@ def _casefold_entry_name(entries, requested):
     return candidate
 
 
-def _open_casefold_archive_path(root, relative, flags):
+def _open_casefold_archive_path(root, relative, flags, step):
     relative = Path(relative)
     if not relative.parts:
         raise FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT), root)
     parent = root / relative.parent
     directory_flags = os.O_PATH | os.O_DIRECTORY | os.O_CLOEXEC
+    step[0] = 1
     try:
         directory = os.open(parent, directory_flags)
     except (FileNotFoundError, NotADirectoryError):
@@ -113,11 +135,13 @@ def _open_casefold_archive_path(root, relative, flags):
         parent, _ = casefold_archive_path(root, relative.parent.as_posix())
         directory = os.open(parent, directory_flags)
     try:
+        step[0] = 2
         try:
             fd = os.open(relative.name, flags, dir_fd=directory)
         except (FileNotFoundError, NotADirectoryError):
             # A miss must not repeat its ancestor lookups before scanning.
             # O_PATH keeps exact opens possible in search-only directories.
+            step[0] = 3
             listing = os.open(".", os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC, dir_fd=directory)
             try:
                 with os.scandir(listing) as entries:
@@ -126,6 +150,7 @@ def _open_casefold_archive_path(root, relative, flags):
                 os.close(listing)
             if name is None:
                 raise FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT), parent / relative.name)
+            step[0] = 4
             return (parent / name).relative_to(root).as_posix(), os.open(name, flags, dir_fd=directory)
         return (parent / relative.name).relative_to(root).as_posix(), fd
     finally:
@@ -147,17 +172,25 @@ class ReplayOpenWorkers:
     def _start(self, ready):
         try:
             receiver, sender = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+            phase_fd = phase = None
             try:
                 with sender:
-                    process = subprocess.Popen(
-                        [sys.executable, "-I", "-S", "-B", str(_WORKER_SCRIPT), str(sender.fileno()), str(os.getpid())],
-                        pass_fds=(sender.fileno(),),
-                        stdin=subprocess.DEVNULL,
-                        stdout=subprocess.DEVNULL,
-                    )
+                    phase_fd, phase = _shared_lookup_stage()
+                    args = [sys.executable, "-I", "-S", "-B", str(_WORKER_SCRIPT), str(sender.fileno()), str(os.getpid())]
+                    pass_fds = (sender.fileno(),)
+                    if phase_fd is not None:
+                        args.append(str(phase_fd))
+                        pass_fds += (phase_fd,)
+                    process = subprocess.Popen(args, pass_fds=pass_fds, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
             except BaseException:
                 receiver.close()
+                if phase is not None:
+                    phase.close()
                 raise
+            finally:
+                if phase_fd is not None:
+                    os.close(phase_fd)
+            process.lookup_stage = phase
         except BaseException as exc:
             ready.set_exception(exc)
         else:
@@ -222,10 +255,14 @@ class ReplayOpenWorkers:
                 if not self._closed and len(self._idle) < limit:
                     self._idle.append((receiver, process))
                     return
-        receiver.close()
-        if not reusable:
-            process.kill()
-        process.wait()
+        try:
+            receiver.close()
+            if not reusable:
+                process.kill()
+            process.wait()
+        finally:
+            if process.lookup_stage is not None:
+                process.lookup_stage.close()
 
     def open(self, path, flags, operation):
         return self._exchange(b"F" + struct.pack("!I", flags) + os.fsencode(path), path, operation)
@@ -375,7 +412,7 @@ def _send_lookup_descriptor(channel, fd, payload=b""):
         os.close(fd)
 
 
-def _serve_lookup_channel(channel_fd, parent_pid):
+def _serve_lookup_channel(channel_fd, parent_pid, step):
     # EOF cannot interrupt a child blocked in open(2) if its web worker dies.
     libc = ctypes.CDLL(None, use_errno=True)
     if libc.prctl(_PR_SET_PDEATHSIG, ctypes.c_ulong(signal.SIGKILL), ctypes.c_ulong(0), ctypes.c_ulong(0), ctypes.c_ulong(0)):
@@ -424,7 +461,11 @@ def _serve_lookup_channel(channel_fd, parent_pid):
                 (mode,) = struct.unpack_from("!I", request, 1)
                 root, _, relative = request[5:].partition(b"\0")
                 try:
-                    matched, fd = _open_casefold_archive_path(Path(os.fsdecode(root)), os.fsdecode(relative), mode)
+                    try:
+                        matched, fd = _open_casefold_archive_path(Path(os.fsdecode(root)), os.fsdecode(relative), mode, step)
+                    finally:
+                        # Clear before replying; a pooled worker must never publish the previous request's stage.
+                        step[0] = 0
                 except OSError as exc:
                     channel.send(struct.pack("!I", exc.errno or errno.EIO))
                 else:
@@ -443,4 +484,13 @@ def _serve_lookup_channel(channel_fd, parent_pid):
 
 
 if __name__ == "__main__":
-    _serve_lookup_channel(int(sys.argv[1]), int(sys.argv[2]))
+    step = bytearray(1)
+    if len(sys.argv) == 4:
+        phase_fd = int(sys.argv[3])
+        try:
+            step = mmap.mmap(phase_fd, 1)
+        except (OSError, ValueError):
+            pass
+        finally:
+            os.close(phase_fd)
+    _serve_lookup_channel(int(sys.argv[1]), int(sys.argv[2]), step)

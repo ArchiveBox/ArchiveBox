@@ -77,6 +77,18 @@ class ReplayIOOperation:
         process = self._process
         return process.pid if process is not None else None
 
+    def lookup_stage(self):
+        from archivebox.misc.replay_open import LOOKUP_STAGES
+
+        process = self._process
+        if process is None or process.lookup_stage is None:
+            return ""
+        try:
+            stage = LOOKUP_STAGES[process.lookup_stage[0]]
+        except ValueError:  # The worker retired during this slow-path sample.
+            return ""
+        return stage if self._process is process else ""
+
     @property
     def wait_id(self):
         return f"{self.native_thread_id}:{round(self.started_at * 1_000_000)}"
