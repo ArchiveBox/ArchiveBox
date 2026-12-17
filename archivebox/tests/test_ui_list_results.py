@@ -633,6 +633,7 @@ def test_admin_untitled_url_opens_snapshot_details(client, admin_user, list_coll
     visible_url = row.find_class("snapshot-original-url")[0]
     detail_url = row.find_class("snapshot-title-detail-hitbox")[0].get("href")
     assert visible_url.get("href") == (snapshot.url if title == "Saved title" else detail_url)
+    assert visible_url.get("data-original-url") == snapshot.url
     assert snapshot.url.removeprefix("https://") in visible_url.text_content()
 
 

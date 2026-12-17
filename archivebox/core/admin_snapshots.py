@@ -1595,11 +1595,12 @@ class SnapshotAdmin(SearchResultsAdminMixin, ConfigEditorMixin, BaseModelAdmin):
             '<a class="snapshot-title-detail-hitbox" href="{}" aria-label="Open snapshot details"></a>'
             "{}"
             '<div class="snapshot-title-url">'
-            '<a class="snapshot-original-url" href="{}">{}<code style="user-select: all;">{}</code></a>'
+            '<a class="snapshot-original-url" href="{}" data-original-url="{}">{}<code style="user-select: all;">{}</code></a>'
             "</div>",
             detail_url,
             title_html,
             (url_raw or obj.url) if show_title else detail_url,
+            url_raw or obj.url,
             favicon_html,
             snapshot_url_text(url_raw or obj.url),
         )
@@ -2087,7 +2088,8 @@ class SnapshotAdmin(SearchResultsAdminMixin, ConfigEditorMixin, BaseModelAdmin):
     )
     def url_str(self, obj):
         return format_html(
-            '<a class="snapshot-original-url" href="{}"><code style="user-select: all;">{}</code></a>',
+            '<a class="snapshot-original-url" href="{}" data-original-url="{}"><code style="user-select: all;">{}</code></a>',
+            obj.url,
             obj.url,
             snapshot_url_text(obj.url),
         )

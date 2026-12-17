@@ -1,7 +1,11 @@
 import importlib.util
+import json
+import os
+import subprocess
 from pathlib import Path
 
 import pytest
+from django.urls import reverse
 
 from archivebox.core.models import ArchiveResult, Snapshot
 
@@ -92,3 +96,57 @@ def test_gallery_captures_new_and_saved_importer_configuration(admin_client, mon
     saved = ImporterSource.objects.get()
     assert saved.next_run_at is None and not saved.enabled
     assert not ImporterRun.objects.exists()
+
+
+@pytest.mark.django_db(transaction=True)
+def test_gallery_replay_selects_the_untitled_original_url(configured_single_domain_admin, live_server, browser_runtime, admin_user):
+    from archivebox.crawls.models import Crawl
+
+    original = "https://news.ycombinator.com/news?p=2"
+    homepage = "https://news.ycombinator.com/"
+    crawl = Crawl.objects.create(urls=f"{original}\n{homepage}", created_by=admin_user)
+    intended = Snapshot.objects.create(url=original, crawl=crawl, status=Snapshot.StatusChoices.SEALED)
+    other = Snapshot.objects.create(url=homepage, title="Hacker News", crawl=crawl, status=Snapshot.StatusChoices.SEALED)
+    helper = Path(__file__).resolve().parents[2] / "bin/screenshot_gallery_helpers.js"
+    listing = live_server.url + reverse("admin:core_snapshot_changelist") + "?domain=news.ycombinator.com"
+    probe = r"""
+const assert = require('node:assert/strict');
+const {replayAuthUrl} = require(process.argv[1]);
+const {listing, original, intended, other, username, chrome} = JSON.parse(require('node:fs').readFileSync(0, 'utf8'));
+(async () => {
+  const browser = await require('puppeteer').launch({executablePath: chrome, headless: true, args: ['--no-sandbox', '--disable-dev-shm-usage', '--disable-background-networking']});
+  try {
+    const page = await browser.newPage();
+    await page.goto(listing, {waitUntil: 'domcontentloaded'});
+    await page.type('[name="username"]', username);
+    await page.type('[name="password"]', 'testpassword');
+    await Promise.all([page.waitForNavigation({waitUntil: 'domcontentloaded'}), page.click('input[type="submit"]')]);
+    const auth = await replayAuthUrl(page, listing, original);
+    const rows = await page.$$eval('#result_list input.action-select', inputs => inputs.map(input => input.value));
+    assert.deepEqual(rows, [other, intended]);
+    assert.equal(auth.searchParams.get('snapshot'), intended);
+    assert.equal(auth.searchParams.get('next'), '/news?p=2');
+    await assert.rejects(replayAuthUrl(page, listing, 'https://news.ycombinator.com/newest'), /no matching capture/);
+  } finally {
+    await browser.close();
+  }
+})().catch(error => { console.error(error); process.exitCode = 1; });
+"""
+    result = subprocess.run(
+        [str(browser_runtime["node_binary"]), "-e", probe, str(helper)],
+        env={**os.environ, "NODE_PATH": str(browser_runtime["node_path"])},
+        input=json.dumps(
+            {
+                "listing": listing,
+                "original": original,
+                "intended": str(intended.pk),
+                "other": str(other.pk),
+                "username": admin_user.username,
+                "chrome": str(browser_runtime["chrome_binary"]),
+            },
+        ),
+        capture_output=True,
+        text=True,
+        timeout=45,
+    )
+    assert result.returncode == 0, result.stderr

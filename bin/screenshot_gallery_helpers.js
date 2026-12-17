@@ -1226,11 +1226,11 @@ async function replayAuthUrl(page, snapshotsUrl, originalUrl) {
   await page.goto(snapshotsUrl, {waitUntil: 'domcontentloaded'});
   const snapshot = await page.$$eval('#result_list tbody tr', (rows, url) => {
     const original = new URL(url);
-    const matched = rows.find(row => row.querySelector('.snapshot-original-url')?.href === original.href) ||
-      rows.find(row => {
-        const href = row.querySelector('.snapshot-original-url')?.href;
-        return href && new URL(href).host === original.host;
-      });
+    // Untitled rows link to snapshot details, but still represent the original URL.
+    const matched = rows.find(row => {
+      const capturedUrl = row.querySelector('.snapshot-original-url')?.dataset.originalUrl;
+      return capturedUrl && URL.canParse(capturedUrl) && new URL(capturedUrl).href === original.href;
+    });
     return matched?.querySelector('input.action-select')?.value;
   }, originalUrl);
   if (!snapshot) throw new Error('The selected domain has no matching capture to replay.');
@@ -1748,5 +1748,5 @@ if (require.main === module) {
 
 module.exports = {
   waitForVisibleCardPreviews, prepareLibrary, prepareSmartFolder,
-  prepareDomain, replayViews, domainExportViews, waczExportViews, safeReplayUrl, replayFailureDetails,
+  prepareDomain, replayAuthUrl, replayViews, domainExportViews, waczExportViews, safeReplayUrl, replayFailureDetails,
 };
