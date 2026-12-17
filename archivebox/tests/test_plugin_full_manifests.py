@@ -286,3 +286,36 @@ def test_files_streams_media_with_byte_ranges(snapshot, live_server, browser_run
     result.refresh_from_db()
     assert result.status == ("failed" if interrupted else "succeeded")
     assert video.read_bytes() == data
+
+
+@pytest.mark.django_db(transaction=True)
+def test_raw_package_download_preserves_compressed_bytes(snapshot, live_server):
+    import tarfile
+    from pathlib import Path
+    from urllib.parse import urlsplit
+
+    from archivebox.core.routes_util import get_snapshot_host
+    from archivebox.machine.models import Machine
+    from archivebox.tests.conftest import localhost_session
+
+    port = urlsplit(live_server.url).port
+    machine = Machine.current()
+    machine.config = {**machine.config, "BASE_URL": f"http://archivebox.localhost:{port}"}
+    machine.save(update_fields=["config"])
+    snapshot.permissions = "public"
+    snapshot.save(update_fields=["permissions"])
+    folder = snapshot.output_dir / "packageregistry"
+    folder.mkdir(parents=True, exist_ok=True)
+    package = folder / "archivebox.tar.gz"
+    with tarfile.open(package, "w:gz") as archive:
+        archive.add(Path(__file__).parents[2] / "pyproject.toml", arcname="pyproject.toml")
+    data = package.read_bytes()
+    url = f"http://{get_snapshot_host(snapshot.archive_path_from_db)}/packageregistry/{package.name}?raw=1"
+    with localhost_session() as session:
+        response = session.get(url)
+        assert response.status_code == 200
+        assert "Content-Encoding" not in response.headers
+        assert response.content == data
+        partial = session.get(url, headers={"Range": "bytes=0-31"})
+        assert partial.status_code == 206
+        assert partial.content == data[:32]

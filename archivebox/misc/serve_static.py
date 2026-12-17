@@ -1454,6 +1454,11 @@ def _serve_static_response(
     # Available captured assets can change without changing the CSS source.
     # Raw/ranges keep stored bytes; HEAD must not fetch a cold payload.
     content_type, encoding = _file_type(display_path.name)
+    if encoding and request.GET.get("raw") and not request.GET.get("preview"):
+        # A compressed archive is itself the requested file. Content-Encoding
+        # would decompress it in the browser and invalidate digests and ranges.
+        content_type = "application/gzip" if encoding == "gzip" else "application/octet-stream"
+        encoding = None
     enrich_document = bool(
         document_root
         and content_type != "text/html"
