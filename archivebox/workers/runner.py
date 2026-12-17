@@ -2819,17 +2819,20 @@ def run_pending_crawls(
     last_retention_repair_at = 0.0
     retention_backfill_cursors: dict = {}
     deletion_thread: threading.Thread | None = None
+    last_deletion_started: datetime | None = None
+    next_deletion_check = 0.0
+    idle_seconds = 2.0
     last_optimize_at = 0.0
     orchestrator_started_at = time.monotonic()
 
-    def delete_in_background() -> None:
+    def delete_in_background(requested_after: datetime | None) -> None:
         from django.db import connections
 
         from archivebox.workers.archive_jobs import run_next_archive_job
 
         try:
             with plugin_operation("Snapshot.delete_requested", operation_config, attributes=operation_attributes):
-                Snapshot.delete_requested(batch_size=100, drain=True)
+                Snapshot.delete_requested(batch_size=100, drain=True, requested_after=requested_after)
             run_next_archive_job()
         finally:
             connections.close_all()
@@ -2845,19 +2848,31 @@ def run_pending_crawls(
 
                 if tick_importers(daemon=daemon):
                     continue
-            if crawl_id is None and now_monotonic - last_retention_at >= (60.0 if daemon else 1.0):
-                if daemon:
-                    # At most one job can be doing filesystem I/O. A stuck mount
-                    # must not block capture scheduling or runner shutdown; rows
-                    # remain pending until cleanup succeeds, including on restart.
+            retention_due = crawl_id is None and now_monotonic - last_retention_at >= (60.0 if daemon else 1.0)
+            if daemon and crawl_id is None and (retention_due or now_monotonic >= next_deletion_check):
+                # Check the indexed queue on the normal idle cadence. A busy
+                # capture loop must not query it for every dispatched hook.
+                next_deletion_check = now_monotonic + idle_seconds
+                if deletion_thread is None or not deletion_thread.is_alive():
                     from archivebox.workers.archive_jobs import pending_archive_jobs
 
-                    if (deletion_thread is None or not deletion_thread.is_alive()) and (
-                        Snapshot.objects.filter(status=Snapshot.DELETING_STATE).exists() or pending_archive_jobs().exists()
-                    ):
-                        deletion_thread = threading.Thread(target=delete_in_background, name="snapshot-delete", daemon=True)
+                    # New requests need not wait for retention. Only revisit
+                    # locked crawls or failed removals on the full sweep.
+                    requested_after = None if retention_due else last_deletion_started
+                    pending = Snapshot.objects.filter(status=Snapshot.DELETING_STATE)
+                    if requested_after is not None:
+                        pending = pending.filter(modified_at__gt=requested_after)
+                    if pending.exists() or (retention_due and pending_archive_jobs().exists()):
+                        last_deletion_started = timezone.now()
+                        deletion_thread = threading.Thread(
+                            target=delete_in_background,
+                            args=(requested_after,),
+                            name="snapshot-delete",
+                            daemon=True,
+                        )
                         deletion_thread.start()
-                else:
+            if retention_due:
+                if not daemon:
                     Snapshot.delete_requested(batch_size=100)
                 for model in (ArchiveResult, Snapshot, Crawl, Process):
                     # Keep the tight scheduler loop anchored on indexed delete_at
@@ -3092,4 +3107,4 @@ def run_pending_crawls(
                     last_optimize_at = now_monotonic
             else:
                 return 0
-        time.sleep(2.0)
+        time.sleep(idle_seconds)

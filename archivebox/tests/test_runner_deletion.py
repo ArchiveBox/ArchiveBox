@@ -70,6 +70,26 @@ def test_runner_retries_failed_deletion_without_blocking_captures(initialized_ar
             assert not Process.objects.filter(worker_type="worker_snapshot_delete").exists()
             assert Snapshot.objects.filter(pk=fixture["id"], status="deleting").exists()
             assert ArchiveResult.objects.filter(snapshot_id=fixture["id"]).exists()
+            # Queue another snapshot after the runner's startup maintenance.
+            # A failed removal must not delay an unrelated request until retention.
+            previous = Snapshot.objects.get(pk=fixture["id"])
+            fresh = Snapshot.objects.create(
+                url="https://www.postgresql.org/docs/current/sql-delete.html",
+                crawl=previous.crawl,
+                status="sealed",
+            )
+            path = fresh.output_dir
+            path.mkdir(parents=True, exist_ok=True)
+            (path / "index.html").write_text("saved output")
+            assert Snapshot.objects.filter(pk=fresh.pk).request_delete() == 1
+            deadline = time.monotonic() + 12
+            while Snapshot.objects.filter(pk=fresh.pk).exists() and time.monotonic() < deadline:
+                time.sleep(0.1)
+            assert not Snapshot.objects.filter(pk=fresh.pk).exists()
+            assert not path.exists()
+            previous.refresh_from_db()
+            assert previous.status == Snapshot.DELETING_STATE
+            assert worker_log.read_text().count("file deletion failed; keeping its database row") == 1
         assert (protected / "index.html").is_file()
         added = run_archivebox_cmd(
             ["add", "--bg", "--plugins=title", recursive_test_site["root_url"]],

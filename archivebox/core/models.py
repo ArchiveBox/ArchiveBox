@@ -1560,8 +1560,11 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
         using = using or self._state.db or "default"
         if connections[using].in_atomic_block:
             raise RuntimeError("Snapshot filesystem deletion must run outside a database transaction")
-        type(self).objects.using(using).filter(pk=self.pk).request_delete()
-        self.status = self.DELETING_STATE
+        # A queued row is already durable. Rewriting modified_at here would
+        # turn every failed filesystem attempt into a fresh deletion request.
+        if self.status != self.DELETING_STATE:
+            type(self).objects.using(using).filter(pk=self.pk).request_delete()
+            self.status = self.DELETING_STATE
         from archivebox.machine.models import Process
 
         process_ids = self.archiveresult_set.filter(process__status=Process.StatusChoices.RUNNING).values_list("process_id", flat=True)
@@ -1589,13 +1592,15 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
             connection.transaction_mode = previous_mode
 
     @classmethod
-    def delete_requested(cls, *, batch_size=100, drain: bool = False):
+    def delete_requested(cls, *, batch_size=100, drain: bool = False, requested_after: datetime | None = None):
         from archivebox.crawls.locks import crawl_lifecycle_lock, owned_crawl_ids
         from archivebox.misc.db import uses_crawl_claims
 
         # Finish the bounded read before touching files: even an open SELECT
         # cursor can hold a SQLite read lock for the duration of slow cleanup.
         queryset = cls.objects.filter(status=cls.DELETING_STATE).select_related("crawl__created_by").order_by("pk")
+        if requested_after is not None:
+            queryset = queryset.filter(modified_at__gt=requested_after)
         if uses_crawl_claims():
             queryset = queryset.exclude(crawl_id__in=owned_crawl_ids())
         # The daemon's existing filesystem job can drain successive pages.
