@@ -214,6 +214,26 @@ def renew_queued_crawls(process) -> Iterator[None]:
         thread.join()
 
 
+def queue_crawl_on_machine(key, machine_id):
+    """Called while inserting the crawl or holding its row for a runner claim."""
+    from django.db.models.functions import Now
+
+    from archivebox.core.takeover_util import RUNNER_ACTIVE_WORKER_TYPE
+    from archivebox.machine.models import Process
+    from archivebox.workers.models import ACTIVE_STATE_LEASE_SECONDS
+
+    deadline = Now() + timedelta(seconds=ACTIVE_STATE_LEASE_SECONDS)
+    if not _queued_crawls().filter(env__CRAWL_ID=key).update(machine_id=machine_id, retry_at=deadline):
+        Process.objects.create(
+            machine_id=machine_id,
+            process_type=Process.TypeChoices.ORCHESTRATOR,
+            worker_type=RUNNER_ACTIVE_WORKER_TYPE,
+            cmd=["run", "--crawl-id", key],
+            env={"CRAWL_ID": key},
+            retry_at=deadline,
+        )
+
+
 def _claim_crawl(key, process):
     from django.db import transaction
     from django.db.models.functions import Now
@@ -243,20 +263,9 @@ def _claim_crawl(key, process):
             .update(env={**process.env, "CRAWL_ID": key}, retry_at=Now() + timedelta(seconds=ACTIVE_STATE_LEASE_SECONDS)),
         )
         if claimed and crawl.status != Crawl.StatusChoices.SEALED and process.process_type == Process.TypeChoices.ORCHESTRATOR:
-            from archivebox.core.takeover_util import RUNNER_ACTIVE_WORKER_TYPE
-
             # Publish both claims together. Even a hard local process kill
             # leaves the machine time to resume via the replacement runner.
-            deadline = Now() + timedelta(seconds=ACTIVE_STATE_LEASE_SECONDS)
-            if not queued.update(machine_id=process.machine_id, retry_at=deadline):
-                Process.objects.create(
-                    machine_id=process.machine_id,
-                    process_type=Process.TypeChoices.ORCHESTRATOR,
-                    worker_type=RUNNER_ACTIVE_WORKER_TYPE,
-                    cmd=["run", "--crawl-id", key],
-                    env={"CRAWL_ID": key},
-                    retry_at=deadline,
-                )
+            queue_crawl_on_machine(key, process.machine_id)
         return claimed
 
 

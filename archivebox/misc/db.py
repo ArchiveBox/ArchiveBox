@@ -433,9 +433,16 @@ def migration_lock(stdout: TextIO | None = None):
             yield
         return
 
-    tmp_dir = get_or_create_working_tmp_dir(autofix=True, quiet=False)
-    assert tmp_dir is not None
-    lock_path = tmp_dir / "migrate.lock"
+    if uses_crawl_claims():
+        from archivebox.config.common import get_config
+
+        # Replicas have private temp and socket directories. Put the flock
+        # beside SQLite so every container opens the same inode, even on init.
+        lock_path = Path(get_config().DATABASE_NAME).resolve().with_name("migrate.lock")
+    else:
+        tmp_dir = get_or_create_working_tmp_dir(autofix=True, quiet=False)
+        assert tmp_dir is not None
+        lock_path = tmp_dir / "migrate.lock"
     lock_path.parent.mkdir(parents=True, exist_ok=True)
     with lock_path.open("a+") as lock_file:
         try:

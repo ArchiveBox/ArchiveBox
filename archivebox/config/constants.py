@@ -259,6 +259,7 @@ class ConstantsDict:
             SQL_INDEX_FILENAME,
             f"{SQL_INDEX_FILENAME}-wal",
             f"{SQL_INDEX_FILENAME}-shm",
+            "migrate.lock",
             "search.sqlite3",
             "queue.sqlite3",
             "queue.sqlite3-wal",
