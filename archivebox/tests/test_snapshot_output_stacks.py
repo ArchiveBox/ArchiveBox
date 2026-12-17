@@ -1510,6 +1510,14 @@ def test_responsive_header_and_expanded_stack_scroll_with_page(
         ):
             page.set_viewport_size({"width": width, "height": height})
             assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+            assert page.locator(".stack-heading").evaluate_all("""headings => headings.length > 0 && headings.every(heading => {
+                const name = heading.querySelector('strong').getBoundingClientRect();
+                const count = heading.querySelector('.stack-count').getBoundingClientRect();
+                return heading.clientHeight === name.height && name.top === count.top && name.right <= count.left;
+            })"""), width
+            if width >= 1000:
+                article = page.locator(".output-stack-article_text")
+                assert article.locator(".stack-size").bounding_box()["y"] == article.locator("strong").first.bounding_box()["y"]
             logo = page.locator(".header-archivebox img").bounding_box()
             url = page.locator(
                 ".header-url" if width > 1100 else ".header-url-location" if width > 600 else ".header-url-text",
