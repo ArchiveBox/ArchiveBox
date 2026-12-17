@@ -885,12 +885,28 @@
               let blob;
               if (savedImages.has(img)) {
                 const response = await fetch(savedImages.get(img), {signal, redirect: "error"});
-                const size = Number(response.headers.get("Content-Length"));
-                if (!response.ok || !response.headers.get("Content-Type")?.startsWith("image/") || !(size > 0 && size <= remaining)) {
+                const type = response.headers.get("Content-Type");
+                if (!response.ok || !type?.startsWith("image/") || !response.body) {
                   await response.body?.cancel();
                   continue;
                 }
-                blob = await response.blob();
+                // A proxy can compress SVGs and omit Content-Length, or
+                // report the encoded size. Bound the decoded stream instead.
+                const reader = response.body.getReader();
+                const chunks = [];
+                let size = 0;
+                while (true) {
+                  const {value, done} = await reader.read();
+                  if (done) break;
+                  size += value.byteLength;
+                  if (size > remaining) {
+                    await reader.cancel();
+                    break;
+                  }
+                  chunks.push(value);
+                }
+                if (!size || size > remaining) continue;
+                blob = new Blob(chunks, {type});
               } else {
                 const url = new URL(src, base);
                 if (url.origin !== base.origin) continue;
