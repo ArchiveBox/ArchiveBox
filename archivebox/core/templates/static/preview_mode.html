@@ -57,7 +57,7 @@
     if (window.name === "preview" && window !== parent)
       parent.postMessage({type: "archivebox-preview-mode", mode, path}, "*");
   }
-  function showDocument(pre, name, mode) {
+  async function showDocument(pre, name, mode, resolveImages) {
     pre.hidden = mode === "preview";
     if (pre.nextElementSibling?.matches("iframe.document-preview")) pre.nextElementSibling.remove();
     if (!pre.hidden) return;
@@ -70,11 +70,23 @@
     frame.referrerPolicy = "no-referrer";
     const markdown = /\.(md|markdown)$/i.test(name);
     const text = pre.textContent;
+    let body = markdown ? marked.parse(text) : text;
+    // Parse in an inert template. Attaching captured markup to the viewer
+    // would start requests before we could resolve the archived images.
+    if (resolveImages && /<img\b/i.test(body)) {
+      const template = document.createElement("template");
+      template.innerHTML = body;
+      // A second Source/Preview toggle can supersede a pending range read.
+      pre.after(frame);
+      await resolveImages(template);
+      if (!frame.isConnected) return;
+      body = template.innerHTML;
+    }
     frame.srcdoc = `<!doctype html><meta charset="utf-8">
       <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
       <style>body{margin:16px;overflow-wrap:anywhere}img{max-width:100%}pre{overflow:auto}</style>` +
-      (markdown ? '<style>body{font:15px/1.6 system-ui;color:#1f2328}pre{background:#f6f8fa;padding:12px}table{border-collapse:collapse}td,th{border:1px solid #dfe4eb;padding:5px 10px}</style>' + marked.parse(text) : text);
-    pre.after(frame);
+      (markdown ? '<style>body{font:15px/1.6 system-ui;color:#1f2328}pre{background:#f6f8fa;padding:12px}table{border-collapse:collapse}td,th{border:1px solid #dfe4eb;padding:5px 10px}</style>' : '') + body;
+    if (!frame.isConnected) pre.after(frame);
   }
   {% if standalone %}
   document.addEventListener("DOMContentLoaded", () => {

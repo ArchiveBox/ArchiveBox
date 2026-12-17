@@ -406,6 +406,9 @@ def test_git_repository_fits_listing_and_readme(snapshot, live_server, browser_r
 
 @pytest.mark.django_db(transaction=True)
 def test_document_modes_share_urls_and_keep_text_plain(snapshot, live_server, browser_runtime):
+    import re
+    from pathlib import Path
+
     from archivebox.core.routes_util import get_snapshot_host
     from archivebox.machine.models import Machine
 
@@ -418,11 +421,12 @@ def test_document_modes_share_urls_and_keep_text_plain(snapshot, live_server, br
     folder = snapshot.output_dir / "staticfile"
     folder.mkdir(parents=True)
     files = {
-        "notes & links.md": "# ArchiveBox\n\nA **saved** article.",
+        "notes & links.md": "# ArchiveBox\n\nA **saved** article.\n\n![Card](../images/social%20card.png)",
         "article.html": '<h1>ArchiveBox</h1><script>document.querySelector("h1").remove()</script>',
         "summary.TXT": '# Title\n{"count": 123}',
     }
     with zipfile.ZipFile(folder / "docs.zip", "w", zipfile.ZIP_DEFLATED) as archive:
+        archive.write(Path(__file__).parents[2] / "publicsite/assets/social-card.png", "images/social card.png")
         for name, text in files.items():
             (folder / name).write_text(text)
             archive.write(folder / name, "docs/" + name)
@@ -461,6 +465,10 @@ def test_document_modes_share_urls_and_keep_text_plain(snapshot, live_server, br
                 expect(rendered.locator("h1")).to_have_text("ArchiveBox")
                 if name.endswith(".md"):
                     expect(rendered.locator("strong")).to_have_text("saved")
+                    if kind == "zip":
+                        picture = rendered.get_by_role("img", name="Card")
+                        expect(picture).to_have_attribute("src", re.compile("^data:image/png"))
+                        assert picture.evaluate("async img => { await img.decode(); return img.naturalWidth; }") > 0
                 assert "view=preview" in page.url
                 page.reload()
                 expect(rendered.locator("h1")).to_have_text("ArchiveBox")

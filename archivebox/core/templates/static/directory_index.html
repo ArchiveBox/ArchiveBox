@@ -719,6 +719,7 @@
           if (layout === "grid") return renderGrid(query);
           const rows = document.createDocumentFragment();
           if (parentRow && !query) rows.append(parentRow);
+          // Bound both tiny range requests and total decompressed bytes.
           let count = 0;
           for (const file of files) {
             if (!(file.keywords || file.name.toLowerCase()).includes(query)) continue;
@@ -825,6 +826,7 @@
             gif: "image/gif",
             webp: "image/webp",
             avif: "image/avif",
+            svg: "image/svg+xml",
             pdf: "application/pdf",
             mp3: "audio/mpeg",
             ogg: "audio/ogg",
@@ -840,6 +842,80 @@
           const text = new TextDecoder(encoding).decode(bytes);
           return /[\x00-\x08\x0e-\x1a\x1c-\x1f]/.test(text) ? null : text;
         }
+        {% if output_path %}
+        async function resolveZipImages(template, path, signal) {
+          // The projected README has already gone through the snapshot's
+          // replay hooks, including GitHub's canonical URL -> saved image mapping.
+          // Keep using the ZIP for the source, downloads and repository files.
+          const images = template.content.querySelectorAll("img[src]");
+          const savedImages = new Map();
+          if (zipView === "repository-tree" && /^readme\.md$/i.test(path)) {
+            try {
+              const response = await fetch(new URL("README.md", output), {signal, redirect: "error"});
+              if (response.ok && response.headers.get("Content-Type")?.startsWith("text/html")) {
+                const saved = document.createElement("template");
+                saved.innerHTML = await response.text();
+                // Import only resolved images. The two Markdown renderers may
+                // differ, and the projection also includes standalone page CSS.
+                const matches = saved.content.querySelectorAll("img[src]");
+                if (matches.length === images.length) matches.forEach((match, i) => {
+                  const src = match.getAttribute("src");
+                  if (match.alt === images[i].alt && src.startsWith("../responses/")) {
+                    const url = new URL(src, output);
+                    if (url.href.startsWith(new URL("../responses/", output).href)) savedImages.set(images[i], url);
+                  }
+                });
+              }
+            } catch { /* Older captures may have only the ZIP. */ }
+          }
+
+          // Keep the sandbox data-only. Resolve member paths against the
+          // document's directory, never against the live site or the server.
+          const base = new URL(path.split("/").map(encodeURIComponent).join("/"), "https://archive.invalid/");
+          let remaining = MAX_PREVIEW;
+          for (const node of template.content.querySelectorAll("source[srcset], img[srcset]")) node.removeAttribute("srcset");
+          let count = 0;
+          for (const img of images) {
+            if (signal.aborted) return;
+            const src = img.getAttribute("src");
+            if (/^data:image\//i.test(src)) continue;
+            img.removeAttribute("src");
+            if (++count > 64 || remaining <= 0) continue;
+            try {
+              let blob;
+              if (savedImages.has(img)) {
+                const response = await fetch(savedImages.get(img), {signal, redirect: "error"});
+                const size = Number(response.headers.get("Content-Length"));
+                if (!response.ok || !response.headers.get("Content-Type")?.startsWith("image/") || !(size > 0 && size <= remaining)) {
+                  await response.body?.cancel();
+                  continue;
+                }
+                blob = await response.blob();
+              } else {
+                const url = new URL(src, base);
+                if (url.origin !== base.origin) continue;
+                const member = decodeURIComponent(url.pathname.slice(1));
+                const type = mime(member);
+                if (!type.startsWith("image/")) continue;
+                const files = listDirectory(member.slice(0, member.lastIndexOf("/") + 1));
+                const file = files.find(entry => !entry.directory && entry.path === member);
+                if (!file || file.size > remaining) continue;
+                const data = await new Response(await file.open(signal)).blob();
+                blob = data.slice(0, data.size, type);
+              }
+              remaining -= blob.size;
+              if (remaining < 0) continue;
+              img.src = await new Promise((resolve, reject) => {
+                const reader = new FileReader();
+                reader.onload = () => resolve(reader.result);
+                reader.onerror = reject;
+                reader.readAsDataURL(blob);
+              });
+            } catch { /* Missing or malformed images leave their alt text. */ }
+          }
+          for (const img of images) if (!img.hasAttribute("src")) img.replaceWith(img.alt);
+        }
+        {% endif %}
         function displayMode(mode) {
           const content = byId("content");
           if (selected.preview) {
@@ -849,7 +925,10 @@
             byId("fullscreen").href = url.href;
             content.querySelector("iframe").src = url.href;
           } else if (content.querySelector("pre")) {
-            showDocument(content.querySelector("pre"), selected.name, mode);
+            {% if output_path %}
+            showDocument(content.querySelector("pre"), selected.name, mode,
+              template => resolveZipImages(template, selected.path, controller.signal));
+            {% endif %}
           }
         }
         modeButtons.onclick = event => {
