@@ -108,18 +108,33 @@ def register_snapshots(snapshots, result_model, file_model, using):
                     yield fields
 
     # Keep archive I/O outside transactions, even on a cold remote mount.
+    seen = set()
     for batch in batched(missing(), 1000):
-        # The CLI and an uploader can discover the same files while either
-        # is walking the archive. Recheck under a short, ordered DB lock.
-        ids = {item["snapshot_id"] for item in batch}
-        with sqlite_immediate_transaction_mode(using), transaction.atomic(using=using):
-            live = set(Snapshot.objects.using(using).select_for_update().filter(pk__in=ids).order_by("pk").values_list("pk", flat=True))
-            paths = {item["path"] for item in batch}
-            present = set(manager.filter(snapshot_id__in=live, path__in=paths).values_list("snapshot_id", "path"))
-            fresh = [item for item in batch if item["snapshot_id"] in live and (item["snapshot_id"], item["path"]) not in present]
-            registered.update(pk for pk, _ in present)
-            if fresh:
-                insert_files(manager, file_model, using, fresh)
+        # Later batches see our own inserts. Only the first locked observation
+        # of each snapshot can classify it as an existing remote prefix.
+        registered.update(register_files(batch, file_model, using) - seen)
+        seen.update(item["snapshot_id"] for item in batch)
+    return registered
+
+
+def register_files(batch, file_model, using):
+    """Serialize manifest and late-file inserts under the same snapshot lock."""
+    if not batch:
+        return set()
+    ids = {item["snapshot_id"] for item in batch}
+    manager = file_model.objects.using(using)
+    with sqlite_immediate_transaction_mode(using), transaction.atomic(using=using):
+        live = set(Snapshot.objects.using(using).select_for_update().filter(pk__in=ids).order_by("pk").values_list("pk", flat=True))
+        if live != ids:
+            raise Snapshot.DoesNotExist("Snapshot removed during file registration")
+        rows = manager.filter(snapshot_id__in=live)
+        # A concurrent rescan may have found different keys in this prefix.
+        registered = set(rows.order_by().values_list("snapshot_id", flat=True).distinct())
+        paths = {item["path"] for item in batch}
+        present = set(rows.filter(path__in=paths).values_list("snapshot_id", "path")) if registered else set()
+        fresh = [item for item in batch if (item["snapshot_id"], item["path"]) not in present]
+        if fresh:
+            insert_files(manager, file_model, using, fresh)
     return registered
 
 

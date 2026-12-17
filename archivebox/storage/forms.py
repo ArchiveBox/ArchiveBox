@@ -113,17 +113,27 @@ class ConnectionForm(forms.Form):
 
     def clean(self):
         data = super().clean()
-        module = {"sftp": "paramiko", "azure": "azure", "gcloud": "google", "libcloud": "libcloud", "dropbox": "dropbox"}.get(self.provider)
-        if module and not find_spec(module):
+        module = {
+            "sftp": "paramiko",
+            "azure": "azure.storage.blob",
+            "gcloud": "google.cloud.storage",
+            "libcloud": "libcloud",
+            "dropbox": "dropbox",
+        }.get(self.provider)
+        try:
+            available = not module or find_spec(module)
+        except ModuleNotFoundError:
+            available = False
+        if not available:
             raise forms.ValidationError("Install archivebox[storage] to use this provider.")
         if self.errors:
             return data
         if self.provider == "s3" and data["endpoint_url"] and not data["region_name"]:
-            # Many regional endpoints follow s3.<region>.<domain>. Respect
-            # explicit regions, including "auto", and leave other hosts alone.
+            # A private endpoint can contain any DNS label. Only infer the
+            # region from documented regional service hostnames.
             host = urlsplit(data["endpoint_url"]).hostname or ""
             parts = host.split(".")
-            if len(parts) >= 4 and parts[0] == "s3" and "-" in parts[1]:
+            if parts[0] == "s3" and ".".join(parts[2:]) in {"backblazeb2.com", "amazonaws.com"}:
                 data["region_name"] = parts[1]
         if self.provider == "gcloud":
             import json

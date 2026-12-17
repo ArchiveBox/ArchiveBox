@@ -59,7 +59,7 @@ def test_storage_requires_explicit_backend(initialized_archive):
     assert "Storage backfill completed" in result.stdout
     result = run_archivebox_cmd(["update", "--storage", "rescan", "--limit", "1"], env=env, cwd=initialized_archive)
     assert result.returncode != 0
-    assert isinstance(result.stderr, str) and "/admin/storage/" in result.stderr
+    assert isinstance(result.stderr, str) and "/admin/storage/setup/" in result.stderr
     result = run_archivebox_cmd(["update", "--storage", "upload", "--rescan"], env=env, cwd=initialized_archive)
     assert result.returncode != 0
     assert isinstance(result.stderr, str) and "Run --storage separately" in result.stderr
@@ -282,7 +282,11 @@ def test_active_upload_defers_deletion_on_default_database(snapshot, bucket, set
         drain_deletions(storages["archive"])
         assert remote.read_text() == snapshot.url
     assert not active_upload(key)
-    assert Process.objects.filter(worker_type="storage-delete", status="queued").exists()
+    pending = Process.objects.filter(worker_type="storage-delete", status="queued")
+    assert pending.exists()
+    drain_deletions(storages["archive"])
+    assert not remote.exists()
+    assert not pending.exists()
 
 
 @pytest.mark.django_db(transaction=True)
@@ -293,7 +297,7 @@ def test_storage_setup(admin_client, settings):
     from archivebox.tests.conftest import ADMIN_TEST_HOST
 
     host = {"HTTP_HOST": ADMIN_TEST_HOST}
-    url = "/admin/storage/"
+    url = "/admin/storage/setup/"
     assert Client().get(url, **host).status_code == 302
     assert admin_client.get(url, **host).status_code == 200
     for provider in BACKENDS:
@@ -320,6 +324,21 @@ def test_storage_setup(admin_client, settings):
     assert remote.location == "captures"
     assert remote.region_name == "us-west-004"
     assert remote.secret_key == data["secret_key"]
+    cached = Machine.objects.get(pk=machine.pk)
+    response = admin_client.post(configure, {**data, "endpoint_url": "https://s3.minio-server.example.com"}, **host)
+    assert response.status_code == 302
+    cached.save(update_fields=["config"])
+    cached.refresh_from_db()
+    options = storage_settings([cached.config], settings.SECRET_KEY)["remote"]["OPTIONS"]
+    assert options["endpoint_url"] == "https://s3.minio-server.example.com"
+    assert "region_name" not in options
+    response = admin_client.post(
+        f"{url}configure/?provider=gcloud",
+        {"bucket_name": "archive", "project_id": "archive", "credentials": "{}"},
+        **host,
+    )
+    assert response.status_code == 200
+    assert b"valid service account key" in response.content or b"Install archivebox[storage]" in response.content
     for page in (url, configure):
         assert data["secret_key"].encode() not in admin_client.get(page, **host).content
     for endpoint, region in [

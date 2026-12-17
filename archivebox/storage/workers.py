@@ -244,7 +244,7 @@ def upload_capture(capture, storage, since=0, *, candidates=None):
 def _upload_capture(capture, storage, since, candidates, stack):
     from abx_dl.output_files import guess_mimetype
     from archivebox.core.models import ArchiveResult, Snapshot
-    from archivebox.storage.inventory import register_snapshots
+    from archivebox.storage.inventory import register_files, register_snapshots
     from archivebox.storage.models import File
 
     root = capture.output_dir
@@ -312,13 +312,17 @@ def _upload_capture(capture, storage, since, candidates, stack):
                 known = {
                     name: (size, mime) for name, size, mime in catalog.filter(snapshot=capture).values_list("path", "size", "mimetype")
                 }
-            catalog.bulk_create(
+            prior = register_files(
                 [
-                    File(snapshot=capture, path=name, size=signature[2], mimetype=guess_mimetype(name))
+                    dict(snapshot_id=capture.pk, archiveresult_id=None, path=name, size=signature[2], mimetype=guess_mimetype(name))
                     for name, signature in pending.items()
                     if name not in known
                 ],
+                File,
+                capture._state.db,
             )
+            if not known and capture.pk in prior:
+                new = False
         # Reuse the prefix inventory across batches, including the empty
         # inventory for a first upload.
         if existing is None and hasattr(storage.remote, "existing_outputs"):
@@ -375,7 +379,7 @@ def upload(kind, pk):
 
     storage = archive_storage()
     if storage.remote is None:
-        raise ImproperlyConfigured("Configure remote storage in /admin/storage/ before uploading")
+        raise ImproperlyConfigured("Configure remote storage in /admin/storage/setup/ before uploading")
     capture = settled({"crawl": Crawl, "snapshot": Snapshot}[kind]).get(pk=pk)
     if kind == "crawl":
         if capture.snapshot_set.exclude(pk__in=settled(Snapshot).values("pk")).exists():

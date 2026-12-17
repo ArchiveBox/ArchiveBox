@@ -109,7 +109,7 @@ def update_storage(snapshots, action, *, batch_size):
 
     storage = archive_storage()
     if storage.remote is None:
-        raise click.ClickException("Configure remote storage in /admin/storage/ before running --storage.")
+        raise click.ClickException("Configure remote storage in /admin/storage/setup/ before running --storage.")
     completed = failed = 0
     for snapshot in selected.paged_iterator(chunk_size=batch_size):
         try:

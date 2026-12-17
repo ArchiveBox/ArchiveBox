@@ -180,8 +180,13 @@ def drain_deletions(storage):
     for job in list(pending[:50]):
         try:
             target, model, pk, plugin, names = signing.loads(job.cmd[0], salt=job.worker_type)
-            if target != destination() or active_upload(f"{model}:{pk}"):
+            if target != destination():
                 job.safe_update({"retry_at": Now() + timedelta(seconds=10)}, refresh=False)
+                continue
+            if active_upload(f"{model}:{pk}"):
+                # Move busy captures behind other due jobs. The next poll can
+                # pick them up immediately after the upload releases its claim.
+                job.safe_update({"retry_at": Now()}, refresh=False)
                 continue
             with deletion_claim(job) as lost:
                 if lost is not None:
