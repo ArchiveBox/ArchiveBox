@@ -16,6 +16,7 @@ from django.conf import settings
 from django.utils.crypto import salted_hmac
 
 _SCOPE_KEY = "archivebox.replay_timing"
+REPLAY_PREHEADER_BUILT = "archivebox.replay_preheader_built"
 REPLAY_PREHEADER_CANCELLED = "archivebox.replay_preheader_cancelled"
 REPLAY_PREHEADER_OPERATION = "archivebox.replay_preheader_operation"
 REPLAY_PREHEADER_TIMEOUT_AT = "archivebox.replay_preheader_timeout_at"
@@ -23,7 +24,10 @@ logger = logging.getLogger(__name__)
 
 
 def mark_replay_phase(request, phase):
-    timing = getattr(request, "scope", {}).get(_SCOPE_KEY)
+    scope = getattr(request, "scope", {})
+    if phase == "replay_built" and (built := scope.get(REPLAY_PREHEADER_BUILT)) is not None:
+        built()
+    timing = scope.get(_SCOPE_KEY)
     if timing is not None:
         timing[0].setdefault(phase, perf_counter())
 

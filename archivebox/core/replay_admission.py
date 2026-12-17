@@ -15,6 +15,7 @@ from asgiref.sync import sync_to_async
 
 from archivebox.core.health import is_liveness_request
 from archivebox.core.replay_timing import (
+    REPLAY_PREHEADER_BUILT,
     REPLAY_PREHEADER_CANCELLED,
     REPLAY_PREHEADER_OPERATION,
     REPLAY_PREHEADER_TIMEOUT_AT,
@@ -95,7 +96,7 @@ class _BufferedResponse:
         self._ordinary_full = ordinary_full
         self.admin_started_at = admin_started_at
         self.admin_inner_headers_at = None
-        self.admin_headers_buffered = False
+        self.headers_buffered = False
         self._pending = []
         self._context = None
         self._enabled = self._discarded = self._stream_end = False
@@ -161,7 +162,7 @@ class _BufferedResponse:
                     await send(message)
                     return
                 if not self._pending and kind == "http.response.start" and not message.get("trailers"):
-                    self.admin_headers_buffered = True
+                    self.headers_buffered = True
                     self._pending.append(message)
                     # The transport logs the response when it is sent, after
                     # the request middleware has released its trace context.
@@ -466,7 +467,19 @@ class ReplayAdmission:
         timeout_response = timeout_span = None
         timeout_at = None
         headers_started = finished = client_disconnected = False
+        replay_classified_at = None
+        replay_built = False
         current_operation = [None]
+
+        def classify_replay():
+            nonlocal replay_classified_at
+            if replay_classified_at is None:
+                replay_classified_at = loop.time()
+            loop.call_soon_threadsafe(arm, active_replay_http_span())
+
+        def mark_replay_built():
+            nonlocal replay_built
+            replay_built = True
 
         def operation_site(operation, *, include_parent_groups=False):
             output_path = operation.phase in ("output_path_open", "output_root_lookup")
@@ -487,7 +500,7 @@ class ReplayAdmission:
                 callsite += f" lookup_stage={stage}"
             return callsite
 
-        async def send_timeout(operation, observed_at, callsite):
+        async def send_timeout(operation, observed_at, callsite, boundary):
             body = b"Archive replay timed out before the response started.\n"
             headers = [
                 (b"content-type", b"text/plain; charset=utf-8"),
@@ -511,8 +524,11 @@ class ReplayAdmission:
                     callsite,
                     operation.wait_id,
                 )
-            else:
-                logging.getLogger("uvicorn.error").info("Replay preheader timeout outside a measured operation")
+            elif boundary is not None:
+                logging.getLogger("uvicorn.error").info(
+                    "Replay preheader timeout outside a measured operation: stage=%s admission_to_replay_ms=%s callback_late_ms=%.1f",
+                    *boundary,
+                )
 
         def expire():
             nonlocal timeout_response, timeout_at
@@ -529,8 +545,18 @@ class ReplayAdmission:
                 callsite = "operation-finished"
             elif operation is not None:
                 operation.cancel()
+            boundary = None
+            if operation is None:
+                # Record the inner response boundary before discard erases the
+                # pending headers and before scheduling a separate send task.
+                stage = "buffered_headers" if buffered.headers_buffered else "built_no_headers" if replay_built else "replay_preheaders"
+                boundary = (
+                    stage,
+                    f"{(replay_classified_at - admitted_at) * 1000:.1f}" if replay_classified_at is not None else "unknown",
+                    max(0.0, (loop.time() - deadline) * 1000),
+                )
             buffered.discard()
-            timeout_response = loop.create_task(send_timeout(operation, timeout_at, callsite))
+            timeout_response = loop.create_task(send_timeout(operation, timeout_at, callsite, boundary))
             record_replay_preheader_timeout(timeout_span, operation, timeout_at, loop.time() - admitted_at)
 
         def report_storage_wait():
@@ -603,7 +629,8 @@ class ReplayAdmission:
                 {
                     **scope,
                     # The resolved replay is inside the HTTP span, unlike admission.
-                    REPLAY_PREHEADER_DEADLINE: lambda: loop.call_soon_threadsafe(arm, active_replay_http_span()),
+                    REPLAY_PREHEADER_DEADLINE: classify_replay,
+                    REPLAY_PREHEADER_BUILT: mark_replay_built,
                     REPLAY_PREHEADER_TIMEOUT_AT: lambda: timeout_at,
                     REPLAY_PREHEADER_CANCELLED: lambda: timeout_at is not None or client_disconnected,
                     REPLAY_PREHEADER_OPERATION: current_operation,
@@ -641,7 +668,7 @@ class ReplayAdmission:
                     "Slow HTTP headers family=admin ingress_to_inner_ms=%.1f inner_to_outer_ms=%.1f buffered=%s",
                     (inner_at - buffered.admin_started_at) * 1000,
                     (outer_at - inner_at) * 1000,
-                    buffered.admin_headers_buffered,
+                    buffered.headers_buffered,
                 )
 
         return observe

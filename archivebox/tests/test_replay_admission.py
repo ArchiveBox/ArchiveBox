@@ -2,8 +2,10 @@ import asyncio
 import gzip
 import json
 import logging
+import re
 import sys
 from datetime import timedelta
+from unittest import TestCase
 from urllib.parse import urlsplit
 
 import httpx
@@ -349,16 +351,103 @@ def test_deferred_replay_headers_still_time_out_during_cleanup(snapshot, initial
 
         request_finished.connect(wait_during_cleanup, sender=ArchiveBoxASGIHandler)
         client = ApplicationCommunicator(app, scope)
-        try:
-            await client.send_input({"type": "http.request", "body": b"", "more_body": False})
-            await asyncio.wait_for(entered_cleanup.wait(), 5)
-            assert (await client.receive_output(timeout=3))["status"] == 504
-            assert (await client.receive_output())["type"] == "http.response.body"
-            assert app.active == 1
-        finally:
-            finish_cleanup.set()
-            request_finished.disconnect(wait_during_cleanup, sender=ArchiveBoxASGIHandler)
-            await client.wait(timeout=5)
+        with TestCase().assertLogs("uvicorn.error", level=logging.INFO) as logs:
+            try:
+                await client.send_input({"type": "http.request", "body": b"", "more_body": False})
+                await asyncio.wait_for(entered_cleanup.wait(), 5)
+                assert (await client.receive_output(timeout=3))["status"] == 504
+                assert (await client.receive_output())["type"] == "http.response.body"
+                assert app.active == 1
+            finally:
+                finish_cleanup.set()
+                request_finished.disconnect(wait_during_cleanup, sender=ArchiveBoxASGIHandler)
+                await client.wait(timeout=5)
+        assert _outside_timeout_boundary(logs.records)[0] == "buffered_headers"
+        assert app.active == 0 and client.output_queue.empty()
+
+    asyncio.run(run())
+
+
+def _outside_timeout_boundary(records):
+    messages = [record.getMessage() for record in records if record.getMessage().startswith("Replay preheader timeout")]
+    assert len(messages) == 1
+    match = re.fullmatch(
+        r"Replay preheader timeout outside a measured operation: stage=([a-z_]+) admission_to_replay_ms=([0-9.]+) callback_late_ms=([0-9.]+)",
+        messages[0],
+    )
+    assert match
+    return match[1], float(match[2]), float(match[3])
+
+
+@pytest.mark.parametrize("hold", ["replay_preheaders", "built_no_headers", "late_classification"])
+def test_preheader_timeout_reports_reached_replay_boundary(snapshot, initialized_archive, monkeypatch, hold):
+    from threading import Event
+
+    from django.core.signals import request_started
+
+    from archivebox.core import views
+    from archivebox.core.asgi import ArchiveBoxASGIHandler
+
+    monkeypatch.setattr("archivebox.core.replay_admission._REPLAY_PREHEADER_TIMEOUT_SECONDS", 1.0)
+    scope = replay_scope(snapshot)
+    original_build = views._build_snapshot_replay_response
+
+    async def run():
+        loop = asyncio.get_running_loop()
+        classification_waiting, build_waiting = asyncio.Event(), asyncio.Event()
+        release_classification, release_build = Event(), Event()
+        release_built = asyncio.Event()
+
+        def hold_before_classification(**_kwargs):
+            loop.call_soon_threadsafe(classification_waiting.set)
+            assert release_classification.wait(5)
+
+        def hold_during_build(*args, **kwargs):
+            loop.call_soon_threadsafe(build_waiting.set)
+            assert release_build.wait(5)
+            return original_build(*args, **kwargs)
+
+        class Handler(ArchiveBoxASGIHandler):
+            async def run_get_response(self, request):
+                response = await super().run_get_response(request)
+                if hold == "built_no_headers":
+                    build_waiting.set()
+                    await release_built.wait()
+                return response
+
+        if hold != "built_no_headers":
+            monkeypatch.setattr(views, "_build_snapshot_replay_response", hold_during_build)
+        if hold == "late_classification":
+            request_started.connect(hold_before_classification, sender=Handler)
+        app = ReplayAdmission(RequestActivityObserver(Handler()), max_active=2)
+        client = ApplicationCommunicator(app, scope)
+        with TestCase().assertLogs("uvicorn.error", level=logging.INFO) as logs:
+            try:
+                await client.send_input({"type": "http.request", "body": b"", "more_body": False})
+                if hold == "late_classification":
+                    await asyncio.wait_for(classification_waiting.wait(), 5)
+                    # The deadline clock is already running but not yet armed.
+                    # Schedule one release after it has expired, with the actual
+                    # request still blocked before replay classification.
+                    elapsed = asyncio.Event()
+                    loop.call_later(1.05, elapsed.set)
+                    await asyncio.wait_for(elapsed.wait(), 2)
+                    assert client.output_queue.empty()
+                    release_classification.set()
+                await asyncio.wait_for(build_waiting.wait(), 5)
+                assert (await client.receive_output(timeout=3))["status"] == 504
+                assert (await client.receive_output())["type"] == "http.response.body"
+                assert app.active == 1
+            finally:
+                release_classification.set()
+                release_build.set()
+                release_built.set()
+                request_started.disconnect(hold_before_classification, sender=Handler)
+                await client.wait(timeout=5)
+        stage, classification_ms, callback_late_ms = _outside_timeout_boundary(logs.records)
+        assert stage == ("built_no_headers" if hold == "built_no_headers" else "replay_preheaders")
+        assert (classification_ms >= 1000) == (hold == "late_classification")
+        assert callback_late_ms >= 0
         assert app.active == 0 and client.output_queue.empty()
 
     asyncio.run(run())
