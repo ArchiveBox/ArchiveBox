@@ -4,7 +4,6 @@ import asyncio
 import stat
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
-from itertools import chain, islice
 from pathlib import Path
 
 from abx_plugins.plugins.base.django import RangedFileReader
@@ -20,6 +19,7 @@ class RecordedOutput:
 
 
 def recorded_output(request, snapshot, root, relative, *, case_sensitive=False):
+    from django.db.models import Q
     from .models import File
 
     if relative and not valid_name(relative):
@@ -29,23 +29,25 @@ def recorded_output(request, snapshot, root, relative, *, case_sensitive=False):
     prefix = root.relative_to(archive_storage().location).as_posix() + "/"
     timestamp = snapshot.modified_at.timestamp()
     rows = File.objects.filter(snapshot=snapshot)
-    # The common case needs only one scalar, even for huge wget captures.
-    # After a miss, reuse the snapshot inventory across replay fallbacks.
+    # Cache only small inventories for repeated fallback probes. Once we
+    # know the capture is large, always query exact keys before case folding.
     cache = request.__dict__.setdefault("_archivebox_recorded_files", {})
-    if snapshot.pk not in cache:
+    files = cache.get(snapshot.pk)
+    if files is None:
+        name = prefix + relative
         if relative:
-            size = rows.filter(path=prefix + relative).values_list("size", flat=True).first()
+            size = rows.filter(path=name).values_list("size", flat=True).first()
             if size is not None:
                 return relative, RecordedOutput(stat.S_IFREG, size, timestamp)
-        # Bound memory per request. Stream large inventories without
-        # repeating the initial query or holding a cursor across network I/O.
-        iterator = rows.values_list("path", "size").iterator()
-        page = list(islice(iterator, 4096))
-        cache[snapshot.pk] = page if len(page) < 4096 else None
-        files = chain(page, iterator)
-    else:
-        files = cache[snapshot.pk]
+        if snapshot.pk not in cache:
+            page = list(rows.values_list("path", "size")[:65])
+            files = cache[snapshot.pk] = page if len(page) <= 64 else None
         if files is None:
+            if case_sensitive or not relative:
+                rows = rows.filter(path__startswith=name + "/" if relative else prefix)
+            elif relative.isascii():
+                rows = rows.filter(Q(path__iexact=name) | Q(path__istartswith=name + "/"))
+            # SQLite LIKE only folds ASCII. Keep Python casefold for Unicode.
             files = rows.values_list("path", "size").iterator()
     folded = relative.casefold()
     depth = relative.count("/") + 1 if relative else 0

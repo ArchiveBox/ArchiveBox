@@ -17,8 +17,14 @@ class File(models.Model):
     def save(self, *args, **kwargs):
         # FileField.save() commits the bytes before calling the model's save().
         # Manifest imports use bulk_create, so they never touch file contents.
-        if self.path and (kwargs.get("update_fields") is None or "path" in kwargs["update_fields"]):
-            self.size = self.path.size
+        if self.path and self.path.name and (kwargs.get("update_fields") is None or "path" in kwargs["update_fields"]):
+            # Backfill can register manifest entries before their bytes are
+            # available. An unrelated metadata save must retain that size.
+            try:
+                self.size = self.path.size
+            except FileNotFoundError:
+                if self._state.adding:
+                    raise
             self.mimetype = self.mimetype or guess_mimetype(self.path.name)
             if kwargs.get("update_fields") is not None:
                 kwargs["update_fields"] = {*kwargs["update_fields"], "size", "mimetype"}

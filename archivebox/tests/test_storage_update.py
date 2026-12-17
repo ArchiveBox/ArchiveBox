@@ -201,7 +201,8 @@ def test_storage_delete_requires_original_destination(snapshot, bucket, settings
 
 
 @pytest.mark.django_db(transaction=True)
-def test_local_cleanup_preserves_restored_archive(snapshot, bucket, settings, tmp_path):
+@pytest.mark.parametrize("pending", [False, True])
+def test_local_cleanup_preserves_restored_archive(snapshot, bucket, settings, tmp_path, pending):
     import shutil
 
     from archivebox.core.rescan import rescan_snapshots
@@ -225,16 +226,21 @@ def test_local_cleanup_preserves_restored_archive(snapshot, bucket, settings, tm
     reconcile(storage, {})
     assert title.read_text() == snapshot.url
 
-    # Once the queue drains a backup can be imported at the same path.
+    # An explicit import may also happen before remote cleanup runs.
     backup = shutil.copytree(root, tmp_path / "backup")
+    remote = bucket / title.relative_to(CONSTANTS.ARCHIVE_DIR)
+    assert remote.is_file()
     snapshot.delete()
-    drain_deletions(storage)
+    if not pending:
+        drain_deletions(storage)
+        assert not remote.exists()
     backup.rename(root)
-    drain_deletions(storage)
     reconcile(storage, {})
     assert title.read_text() == snapshot.url
     assert not type(snapshot).objects.filter(pk=original_id).exists()
     rescan_snapshots()
     assert type(snapshot).objects.get(pk=original_id).url == snapshot.url
+    drain_deletions(storage)
+    assert remote.exists() == pending
     reconcile(storage, {})
     assert title.read_text() == snapshot.url

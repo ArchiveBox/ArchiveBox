@@ -765,6 +765,16 @@ except UploadBusy:
     # Even during a competing publication this node's own bytes are usable.
     with storage.open(key) as local:
         assert local.read().decode() == snapshot.url
+    # A crawl upload must keep going when a peer owns just one snapshot.
+    sibling = Snapshot.objects.create(crawl=snapshot.crawl, url="https://www.postgresql.org/about/", status="started")
+    other = sibling.output_dir / "title/title.txt"
+    other.parent.mkdir(parents=True, exist_ok=True)
+    other.write_text(sibling.url)
+    assert sibling.seal() and snapshot.crawl.seal()
+    upload("crawl", snapshot.crawl_id)
+    assert not (bucket / key).exists()
+    assert (bucket / other.relative_to(storage.location)).read_text() == sibling.url
+    sibling.delete()
     path.unlink()
     try:
         storage.open(key)
@@ -864,6 +874,11 @@ assert not Snapshot.objects.exists()
         local = data / "archive" / name
         assert local.is_file()
         local.touch()
+        if remaining:
+            # A peer may run only the standard runner with no cloud credentials.
+            result = run_archivebox_cmd(["run", "--no-stdin"], cwd=data, env=env)
+            assert result.returncode == 0, result.stderr
+            assert not local.parent.parent.exists()
         result = run_archivebox_cmd(["manage", "shell", "-c", restart], cwd=data, env=env)
         assert result.returncode == 0, result.stderr
         assert int(result.stdout.strip().splitlines()[-1]) == remaining

@@ -264,12 +264,18 @@ def _upload_capture(capture, storage, since, candidates, stack):
     paths = local_outputs(root, Path(storage.location), since=since)
     first = next(paths, None)
     if first is None:
+        if not since:
+            checkpoint_path(storage, capture).unlink(missing_ok=True)
         return
     checkpoint = checkpoint_path(storage, capture)
     # A snapshot can contain thousands of keys with the same long prefix.
     # Only the suffix is needed because each checkpoint covers one root.
     prefix = root.relative_to(storage.location).as_posix() + "/"
     completed = read_checkpoint(checkpoint)
+    # Only an unfiltered walk can establish that a previously uploaded file
+    # disappeared. Do not prune on incremental, interrupted or failed walks.
+    missing = set(completed) if not since else set()
+    catalog = File.objects.using(capture._state.db)
     known = None
     marker = checkpoint.with_suffix(".rerun")
     reruns = {}
@@ -283,6 +289,7 @@ def _upload_capture(capture, storage, since, candidates, stack):
         for name, info in batch:
             signature = fingerprint(info)
             relative = name.removeprefix(prefix)
+            missing.discard(relative)
             if candidates is not None and isinstance(capture, Snapshot) and info.st_nlink == 1:
                 if "/" in relative and not relative.startswith("hashes/"):
                     total += info.st_size
@@ -313,8 +320,10 @@ def _upload_capture(capture, storage, since, candidates, stack):
                     and capture.pk.version == 7
                     and not root.is_symlink()
                 )
-                known = set(File.objects.filter(snapshot=capture).values_list("path", flat=True))
-            File.objects.bulk_create(
+                known = {
+                    name: (size, mime) for name, size, mime in catalog.filter(snapshot=capture).values_list("path", "size", "mimetype")
+                }
+            catalog.bulk_create(
                 [
                     File(snapshot=capture, path=name, size=signature[2], mimetype=guess_mimetype(name))
                     for name, signature in pending.items()
@@ -342,12 +351,22 @@ def _upload_capture(capture, storage, since, candidates, stack):
                 completed.pop(name.removeprefix(prefix), None)
                 failure = failure or exc
             else:
-                if name in replacements:
-                    File.objects.filter(snapshot=capture, path=name).update(archiveresult_id=replacements[name][0], size=pending[name][2])
+                if known is not None and name in known:
+                    # A conflict must leave the published metadata untouched.
+                    size, mime = pending[name][2], guess_mimetype(name)
+                    if name in replacements or known[name] != (size, mime):
+                        fields = {"size": size, "mimetype": mime}
+                        if name in replacements:
+                            fields["archiveresult_id"] = replacements[name][0]
+                        catalog.filter(snapshot=capture, path=name).update(**fields)
                 completed[name.removeprefix(prefix)] = pending[name]
         save_checkpoint(checkpoint, completed)
     if failure:
         raise failure
+    if missing:
+        for name in missing:
+            completed.pop(name, None)
+        save_checkpoint(checkpoint, completed)
     if reruns:
         marker.unlink(missing_ok=True)
     if total and candidates is not None:
@@ -376,19 +395,25 @@ def upload(kind, pk):
         remaining = snapshots
         while page := list(remaining[:64]):
             for snapshot in page:
-                upload_capture(snapshot, storage)
+                try:
+                    upload_capture(snapshot, storage)
+                except UploadBusy:
+                    # A peer publishing this snapshot does not own its siblings.
+                    logger.info("Skipping active snapshot upload %s", snapshot.pk)
             remaining = snapshots.filter(pk__gt=page[-1].pk)
     upload_capture(capture, storage)
 
 
-def sealed_captures(since):
+def sealed_captures(since, retry):
+    from django.db.models import Q
     from archivebox.core.models import Snapshot
     from archivebox.crawls.models import Crawl
 
     for model in (Snapshot, Crawl):
         rows = settled(model)
         if since is not None:
-            rows = rows.filter(modified_at__gte=since)
+            # Failed captures need another turn even without a model change.
+            rows = rows.filter(Q(modified_at__gte=since) | Q(pk__in=[pk for cls, pk in retry if cls is model]))
         # Limit each query to one page. An iterator with an open database cursor
         # can hold a SQLite read transaction throughout a slow remote upload.
         if model is Snapshot:
@@ -413,24 +438,38 @@ def sealed_captures(since):
 def remove_uploaded(path, info):
     from uuid import uuid4
 
-    # A producer can replace a pathname between lstat and unlink. Move the
-    # entry aside atomically and check which inode we actually obtained.
-    # Rename changes ctime, so compare the remaining identity fields.
-    staged = path.with_name(f".archivebox-{uuid4().hex}")
-    path.rename(staged)
-    current = staged.lstat()
-    if fingerprint(current)[:-1] != fingerprint(info)[:-1] or current.st_nlink != 1:
-        # Never overwrite a second concurrent write. If the path has already
-        # been reused, leave the displaced file intact for manual recovery.
-        try:
-            os.link(staged, path, follow_symlinks=False)
-        except OSError:
-            logger.exception("Retained concurrent write to %s at %s", path, staged)
+    # Rename changes ctime. Pin the local inode and compare its contents
+    # across the rename so a writer restoring size and mtime cannot fool us.
+    # This only runs for eviction and never reads from the bucket.
+    with path.open("rb") as source:
+        if fingerprint(os.fstat(source.fileno())) != fingerprint(info):
             return False
-        staged.unlink()
-        return False
-    staged.unlink()
-    return True
+        before = hashlib.file_digest(source, "sha256").digest()
+        if fingerprint(os.fstat(source.fileno())) != fingerprint(info):
+            return False
+        staged = path.with_name(f".archivebox-{uuid4().hex}")
+        path.rename(staged)
+        removed = False
+        try:
+            current = staged.lstat()
+            if fingerprint(current)[:-1] != fingerprint(info)[:-1] or current.st_nlink != 1:
+                return False
+            source.seek(0)
+            if hashlib.file_digest(source, "sha256").digest() != before or fingerprint(staged.lstat()) != fingerprint(current):
+                return False
+            staged.unlink()
+            removed = True
+            return True
+        finally:
+            if not removed:
+                # Never overwrite another producer's replacement. Keep the
+                # displaced entry for recovery if the original path is busy.
+                try:
+                    os.link(staged, path, follow_symlinks=False)
+                except OSError:
+                    logger.exception("Retained concurrent write to %s at %s", path, staged)
+                else:
+                    staged.unlink()
 
 
 def trim_snapshot(storage, pk, checkpoint, excess, cutoff):
@@ -490,29 +529,38 @@ def trim_snapshot(storage, pk, checkpoint, excess, cutoff):
     return freed
 
 
-def reconcile(storage, verified, *, since=None, max_bytes=0, min_age=300):
+def reconcile(storage, verified, *, since=None, retry=None, max_bytes=0, min_age=300):
     from django.utils import timezone
 
+    if retry is None:
+        retry = set()
+    elif since is None:
+        # Full scans rebuild the set and drop deleted or unsealed captures.
+        retry.clear()
     started = timezone.now()
     candidates = [] if max_bytes > 0 and since is None else None
     next_poll = time.monotonic() + 2
-    for capture in sealed_captures(since):
+    for capture in sealed_captures(since, retry):
         # A restart can mean hours of old work. Give new seals priority
         # between captures without letting two uploads race for a key.
         if since is None and time.monotonic() >= next_poll:
-            started = reconcile(storage, verified, since=started)
+            started = reconcile(storage, verified, since=started, retry=retry)
             next_poll = time.monotonic() + 2
         key = (storage.remote, type(capture), capture.pk)
+        identity = (type(capture), capture.pk)
         try:
             before = time.time_ns()
             # Only a complete pass can establish the cache size. On such a
             # pass the same stat supplies both upload and eviction decisions.
-            upload_capture(capture, storage, 0 if candidates is not None else verified.get(key, 0), candidates=candidates)
+            upload_capture(capture, storage, 0 if since is None else verified.get(key, 0), candidates=candidates)
             verified[key] = before
+            retry.discard(identity)
         except UploadBusy:
+            retry.add(identity)
             # Leave the watermark alone so late files on this node are retried.
             continue
         except Exception:
+            retry.add(identity)
             # A single conflict must not strand the next sealed capture.
             # The next reconciliation retries without advancing this key.
             logger.exception("Upload failed for %s %s", type(capture).__name__, capture.pk)
@@ -523,7 +571,7 @@ def reconcile(storage, verified, *, since=None, max_bytes=0, min_age=300):
             if excess <= 0 or last_used > cutoff:
                 break
             if time.monotonic() >= next_poll:
-                started = reconcile(storage, verified, since=started)
+                started = reconcile(storage, verified, since=started, retry=retry)
                 next_poll = time.monotonic() + 2
             try:
                 excess -= trim_snapshot(storage, pk, checkpoint, excess, cutoff)
@@ -543,13 +591,14 @@ def run():
     storage = archive_storage()
     # In-memory timestamps avoid opening checkpoints for unchanged captures.
     verified = {}
+    retry = set()
     since = None
     next_scan = 0
     while True:
         full = time.monotonic() >= next_scan
         close_old_connections()
         drain_deletions(storage)
-        since = reconcile(storage, verified, since=None if full else since, max_bytes=CONFIG.ARCHIVE_S3_CACHE_MAX_BYTES)
+        since = reconcile(storage, verified, since=None if full else since, retry=retry, max_bytes=CONFIG.ARCHIVE_S3_CACHE_MAX_BYTES)
         if full:
             next_scan = time.monotonic() + 180
         time.sleep(2)

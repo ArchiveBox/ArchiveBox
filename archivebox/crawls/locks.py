@@ -292,7 +292,7 @@ def _renew_claim(owner, stop, lost):
                 break
     except Exception:
         lost.set()
-        logging.getLogger(__name__).exception("Could not renew process claim")
+        logging.getLogger(__name__).exception("Could not renew process claim for %s", threading.current_thread().name)
     finally:
         connections.close_all()
 

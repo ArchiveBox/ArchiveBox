@@ -443,6 +443,7 @@ def _build_directory_zip_response(
     is_archive_replay: bool,
     use_async_stream: bool,
     head_only: bool,
+    mtime: float,
     config=None,
 ) -> StreamingHttpResponse:
     root_name = _safe_zip_stem(fullpath.name or Path(path).name or "archivebox")
@@ -604,7 +605,7 @@ def _build_directory_zip_response(
     response._resource_closers.append(close_stream)
     response.headers["Content-Disposition"] = content_disposition_header(True, f"{root_name}.zip")
     response.headers["Cache-Control"] = f"{_cache_policy(config=config)}, max-age=60, stale-while-revalidate=300"
-    response.headers["Last-Modified"] = http_date(fullpath.stat().st_mtime)
+    response.headers["Last-Modified"] = http_date(mtime)
     response.headers["X-Accel-Buffering"] = "no"
     return _apply_archive_replay_headers(
         response,
@@ -1476,6 +1477,7 @@ def _serve_static_response(
                 is_archive_replay=is_archive_replay,
                 use_async_stream=_is_asgi_request(request),
                 head_only=request.method == "HEAD",
+                mtime=statobj.st_mtime,
                 config=config,
             )
             response.headers["Cache-Control"] = f"{cache_policy}, max-age=60, stale-while-revalidate=300"

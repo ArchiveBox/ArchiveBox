@@ -2816,8 +2816,13 @@ def run_pending_crawls(
     from archivebox.core.models import ArchiveResult, Snapshot
     from archivebox.machine.models import Process
 
+    from archivebox.misc.db import is_postgres
+    from archivebox.storage.cleanup import drain_deletions, pending_deletions
+
     crawl_claim_lock_seconds = 10
     runtime_config = get_config()
+    # Local cleanup must work even when Supervisor has no S3 worker.
+    local_cleanup = is_postgres() and not (runtime_config.ARCHIVE_S3_BUCKET_NAME and runtime_config.ARCHIVE_S3_UPLOAD)
     operation_config = normalize_runtime_config(runtime_config)
     operation_attributes = current_process_attributes()
     if crawl_id is not None:
@@ -2842,6 +2847,8 @@ def run_pending_crawls(
         try:
             with plugin_operation("Snapshot.delete_requested", operation_config, attributes=operation_attributes):
                 Snapshot.delete_requested(batch_size=100, drain=True, requested_after=requested_after)
+            if local_cleanup:
+                drain_deletions()
             run_next_archive_job()
         finally:
             connections.close_all()
@@ -2871,7 +2878,9 @@ def run_pending_crawls(
                     pending = Snapshot.objects.filter(status=Snapshot.DELETING_STATE)
                     if requested_after is not None:
                         pending = pending.filter(modified_at__gt=requested_after)
-                    if pending.exists() or (retention_due and pending_archive_jobs().exists()):
+                    if pending.exists() or (
+                        retention_due and (pending_archive_jobs().exists() or (local_cleanup and pending_deletions().exists()))
+                    ):
                         last_deletion_started = timezone.now()
                         deletion_thread = threading.Thread(
                             target=delete_in_background,
@@ -2883,6 +2892,8 @@ def run_pending_crawls(
             if retention_due:
                 if not daemon:
                     Snapshot.delete_requested(batch_size=100)
+                    if local_cleanup:
+                        drain_deletions()
                 for model in (ArchiveResult, Snapshot, Crawl, Process):
                     # Keep the tight scheduler loop anchored on indexed delete_at
                     # columns only. Backfilling missing delete_at values has to read

@@ -141,13 +141,15 @@ class ArchiveS3Storage(S3Storage):
         return OrderedDict()
 
     def _remember_root(self, root, resolved):
-        if len(self._snapshot_roots) >= 4096:
-            self._snapshot_roots.popitem(last=False)
         self._snapshot_roots[root] = resolved
+        self._snapshot_roots.move_to_end(root)
+        if len(self._snapshot_roots) > 4096:
+            self._snapshot_roots.popitem(last=False)
         return resolved
 
     def snapshot_root(self, root):
         if resolved := self._snapshot_roots.get(root):
+            self._snapshot_roots.move_to_end(root)
             return resolved
         # A single rclone directory link covers all outputs for the snapshot.
         target = self.read_link(super()._normalize_name(root))
