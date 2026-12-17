@@ -1,11 +1,11 @@
+# ci-runner: hosted
 # ci-workers: 1
 
 """Large-collection CLI regression tests.
 
-Keep the million-row export in its own discovered CI job: competing CLI tests
-initialize collections and launch captures, making its unchanged 60-second
-command deadline depend on other xdist workers rather than export performance.
-The real database, complete output count, and command deadline remain required.
+The 60-second export benchmark reads a gigabyte of SQLite data and writes
+roughly 700 MB of JSONL. Use a dedicated runner because one pytest worker
+still shares CPU and storage with other jobs on the self-hosted machines.
 """
 
 from django.contrib.auth import get_user_model
