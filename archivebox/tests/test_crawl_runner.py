@@ -13,6 +13,68 @@ from archivebox.tests.conftest import install_real_binary, resolve_abxpkg_binary
 pytestmark = pytest.mark.django_db
 
 
+@pytest.mark.parametrize("replacement_mb", [4, 64])
+def test_runner_relearns_capture_cost_while_slots_refill(crawl, replacement_mb):
+    from archivebox.workers.runner import CrawlRunner, resource_admission
+
+    runner = CrawlRunner(crawl)
+    previous = resource_admission.observed_snapshot_cost
+    children = {}
+
+    async def start(name, size):
+        child = await asyncio.create_subprocess_exec(
+            sys.executable,
+            "-c",
+            "import sys; data=bytearray(int(sys.argv[1])); print(len(data), flush=True); sys.stdin.read()",
+            str(size),
+            stdin=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.PIPE,
+        )
+        children[name] = child
+        runner.snapshot_tasks[name] = asyncio.create_task(child.wait())
+        assert child.stdout is not None
+        assert (await asyncio.wait_for(child.stdout.readline(), 10)).strip() == str(size).encode()
+        growth = await runner._observe_snapshot_memory()
+        assert growth
+        return growth
+
+    async def finish(name):
+        child = children[name]
+        assert child.stdin is not None
+        child.stdin.close()
+        assert await asyncio.wait_for(runner.snapshot_tasks.pop(name), 10) == 0
+        del children[name]
+        runner._finish_warmup_snapshot(name)
+
+    async def measure():
+        try:
+            runner._memory_baseline = resource_admission.process_tree_memory()
+            assert runner._memory_baseline
+            resource_admission.observed_snapshot_cost = None
+            peak = await start("heavy", 96 * 1024 * 1024)
+            await finish("heavy")
+            assert runner._observed_snapshot_cost == peak
+            # With continuous work a replacement is already running when
+            # the capture responsible for the previous peak exits.
+            growth = await start("lighter", 32 * 1024 * 1024)
+            await start("replacement", replacement_mb * 1024 * 1024)
+            assert runner._observed_snapshot_cost == peak
+            await finish("lighter")
+            assert not runner.snapshot_tasks["replacement"].done()
+            assert growth <= runner._observed_snapshot_cost < peak
+            assert resource_admission.observed_snapshot_cost == runner._observed_snapshot_cost
+            await finish("replacement")
+        finally:
+            for child in children.values():
+                if child.returncode is None:
+                    child.kill()
+                await child.wait()
+            resource_admission.observed_snapshot_cost = previous
+            await runner.bus.destroy(clear=False)
+
+    asyncio.run(measure())
+
+
 def test_runner_measures_active_growth_without_crediting_idle_memory(crawl):
     from archivebox.workers.runner import CrawlRunner, resource_admission
 

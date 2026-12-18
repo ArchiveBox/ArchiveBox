@@ -356,6 +356,7 @@ class CrawlRunner:
         self._warmup_snapshot_id: str | None = None
         self._memory_baseline: int | None = None
         self._memory_peak_cost = 0
+        self._memory_batch: set[str] = set()
         self._memory_peak_sample: tuple[ProcessTreeMemorySample, int, int, int | None] | None = None
         self._observed_snapshot_cost: int | None = None
         self._resource_deferred = False
@@ -755,6 +756,7 @@ class CrawlRunner:
             self._memory_baseline = resource_admission.process_tree_memory()
             self._memory_peak_cost = 0
             self._memory_peak_sample = None
+            self._memory_batch.clear()
             if self._observed_snapshot_cost is None:
                 self._warmup_snapshot_id = snapshot_id
         else:
@@ -878,6 +880,8 @@ class CrawlRunner:
             tracked = len(snapshot_ids)
             peak = growth // max(1, tracked)
             if peak > self._memory_peak_cost:
+                if not self._memory_batch:
+                    self._memory_batch = snapshot_ids
                 self._memory_peak_cost = peak
                 self._memory_peak_sample = sample, tracked, growth, self._observed_snapshot_cost
             if self._observed_snapshot_cost is not None:
@@ -886,9 +890,13 @@ class CrawlRunner:
         return None
 
     def _finish_warmup_snapshot(self, snapshot_id: str) -> None:
-        if self.snapshot_tasks:
+        # Refilling a slot immediately can keep the runner busy for the
+        # entire crawl. Learn when the original group finishes, including
+        # peaks during overlap. A replacement must not move that boundary
+        # every time it uses slightly more memory than its predecessor.
+        self._memory_batch.discard(snapshot_id)
+        if self.snapshot_tasks and (self._memory_batch or not self._memory_peak_cost):
             return
-        # Persist the batch's largest per-capture measurement when it drains.
         if self._memory_baseline is not None and self._memory_baseline > 0:
             # A short child between 2s samples or shared Chrome heap shrinkage can hide growth; reserve the measured whole-tree baseline.
             observed_cost = self._memory_peak_cost or self._memory_baseline
@@ -927,6 +935,11 @@ class CrawlRunner:
                 sample.swap_bytes if sample is not None else None,
                 sample.rss_fallback_bytes if sample is not None else None,
             )
+        # Keep the original idle baseline: taking a new one now would
+        # subtract the replacements' resident memory from future samples.
+        self._memory_peak_cost = 0
+        self._memory_peak_sample = None
+        self._memory_batch.clear()
         self._warmup_snapshot_id = None
 
     async def heartbeat_active_leases(self) -> None:

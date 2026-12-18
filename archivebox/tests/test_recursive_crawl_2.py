@@ -218,11 +218,13 @@ def test_parallel_capture_growth_is_not_reused_as_one_snapshot_cost(heavy_overla
                 await children.enter_async_context(allocation(runner, index, allocation_size))
                 prior = runner._observed_snapshot_cost
                 assert all(not task.done() for task in runner.snapshot_tasks.values())
-                assert await runner._observe_snapshot_memory() is not None
+                growth = await runner._observe_snapshot_memory()
+                assert growth is not None
                 measurements.append(
                     {
                         "index": index,
                         "active_allocations": len(runner.snapshot_tasks),
+                        "growth": growth,
                         "previous_cost": prior,
                         "cost": runner._observed_snapshot_cost,
                     },
@@ -231,7 +233,9 @@ def test_parallel_capture_growth_is_not_reused_as_one_snapshot_cost(heavy_overla
 
     runner = CrawlRunner(crawl, show_progress=False)
     asyncio.run(measure_batch(runner, [(0, size)]))
-    asyncio.run(measure_batch(runner, [(1, size), (2, 3 * size if heavy_overlap else size)]))
+    # Ensure that the lighter overlap really does lower the average even
+    # when one interpreter faults in more pages than another.
+    asyncio.run(measure_batch(runner, [(1, size), (2, 3 * size if heavy_overlap else size // 2)]))
     learned_before_heavy = resource_admission.observed_snapshot_cost
     capture_started_ns = time.time_ns()
     caplog.clear()
@@ -242,8 +246,12 @@ def test_parallel_capture_growth_is_not_reused_as_one_snapshot_cost(heavy_overla
     assert [sample["active_allocations"] for sample in measurements] == [1, 1, 2, 1]
     isolated_cost = measurements[1]["cost"]
     assert isolated_cost > size // 2, measurements
+    # Verify the exact cost from both children, including interpreter overhead.
+    overlap = measurements[2]
+    assert overlap["cost"] == max(overlap["previous_cost"], overlap["growth"] // 2), measurements
+    assert overlap["cost"] < overlap["growth"], measurements
     if heavy_overlap:
-        assert measurements[2]["cost"] > measurements[1]["previous_cost"] + size // 2, measurements
+        assert overlap["cost"] > measurements[1]["previous_cost"] + size // 2, measurements
     else:
         assert measurements[2]["cost"] == measurements[2]["previous_cost"], measurements
     assert measurements[3]["previous_cost"] == learned_before_heavy, measurements
