@@ -667,6 +667,26 @@ class TestProcessModel:
         self.binary = binary
         self.pwd = str(tmp_path)
 
+    def test_process_binary_uses_one_lookup_for_all_references(self):
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+
+        # Resolve a configured binary name before the launcher's exact path.
+        shell = Binary.objects.create(machine=self.machine, name="sh", abspath="/bin/sh")
+        script = str(Path(__file__).parents[1] / "cli" / "archivebox_manage.py")
+        for configured, command, expected in (
+            (self.binary.name, shell.abspath, self.binary),
+            (script, self.binary.abspath, self.binary),
+            ("", script, None),
+        ):
+            process = Process(machine=self.machine, cmd=[command], env={"PYTHON_BINARY": configured})
+            with CaptureQueriesContext(connection) as queries:
+                match = process.hydrate_binary_from_context(plugin_name="python", hook_path=script)
+            assert match == expected
+            assert process.binary_id == (expected.pk if expected else None)
+            lookups = [q for q in queries if 'FROM "machine_binary"' in q["sql"]]
+            assert len(lookups) == 1
+
     def test_process_creation(self):
         """Process should be created with default values."""
         process = Process.objects.create(

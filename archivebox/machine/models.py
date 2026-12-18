@@ -95,26 +95,6 @@ def _default_exit_code_for_unowned_process(process_type: str) -> int:
     return 128 + signal.SIGTERM if process_type == Process.TypeChoices.HOOK else 0
 
 
-def _find_existing_binary_for_reference(machine: Machine, reference: str) -> Binary | None:
-    reference = str(reference or "").strip()
-    if not reference:
-        return None
-
-    qs = Binary.objects.filter(machine=machine)
-
-    direct_match = qs.filter(abspath=reference).order_by("-modified_at").first()
-    if direct_match:
-        return direct_match
-
-    ref_name = Path(reference).name
-    if ref_name:
-        named_match = qs.filter(name=ref_name).order_by("-modified_at").first()
-        if named_match:
-            return named_match
-
-    return qs.filter(name=reference).order_by("-modified_at").first()
-
-
 def _canonical_binary_name(name: Any) -> str:
     name = str(name or "").strip()
     if "/" in name or "\\" in name or name.startswith("~"):
@@ -1455,12 +1435,25 @@ class Process(ModelWithDeleteAfter, models.Model):
             if cmd_0 and cmd_0 not in references:
                 references.append(cmd_0)
 
+        if not references:
+            return None
+
+        # Every hook start shares the runner's DB thread. Fetch the candidates
+        # together so a miss doesn't cost three round trips per reference.
+        names = {name for ref in references for name in (Path(ref).name, ref) if name}
+        candidates = Binary.objects.filter(Q(abspath__in=references) | Q(name__in=names), machine=machine).order_by("-modified_at")
+        # The first configured reference wins, even when a later launcher
+        # matches by exact path. Break ties with the newest installation.
+        paths = {}
+        named = {}
+        for binary in candidates:
+            paths.setdefault(binary.abspath, binary)
+            named.setdefault(binary.name, binary)
         for reference in references:
-            binary = _find_existing_binary_for_reference(machine, reference)
+            binary = paths.get(reference) or named.get(Path(reference).name) or named.get(reference)
             if binary:
                 self.binary = binary
                 return binary
-
         return None
 
     @classmethod
