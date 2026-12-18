@@ -339,8 +339,9 @@ def delete_crawls(yes: bool = False, dry_run: bool = False) -> int:
         rprint("[red]Use --yes to confirm deletion[/red]", file=sys.stderr)
         return 1
 
-    # Perform deletion
-    deleted_count, _ = crawls.delete()
+    # Django's total includes cascaded rows such as files and results.
+    _, deleted = crawls.delete()
+    deleted_count = deleted.get(Crawl._meta.label, 0)
     rprint(f"[green]Deleted {deleted_count} crawls[/green]", file=sys.stderr)
     return 0
 
