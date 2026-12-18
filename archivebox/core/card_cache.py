@@ -42,7 +42,8 @@ def _key(scope):
         or not _QUERY.fullmatch(query)
         or settings.DEBUG
         or settings.CUSTOM_TEMPLATES_ENABLED
-        or middleware not in (
+        or middleware
+        not in (
             builtin,
             (*builtin, "abx_plugins.plugins.sentry.app.RequestAttributesMiddleware"),
             (*builtin, "abx_plugins.plugins.sentry.middleware.RequestAttributesMiddleware"),
