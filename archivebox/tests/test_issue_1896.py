@@ -142,22 +142,15 @@ def test_add_with_empty_autodiscovered_persona_auth(initialized_archive, httpser
             hook_env = hook.env
             assert not hook_env.get("AUTH_STORAGE_FILE")
             hook_name = Path(hook.cmd[0]).name
-            # CrawlSetup runs before the snapshot persona is prepared. Only
-            # snapshot hooks receive the isolated copy; setup uses the template.
+            # Crawl setup and cleanup use the crawl's own copy. Snapshot
+            # isolation adds another private directory for each capture.
+            runtime = Path(hook_env["TMP_DIR"]) / "personas" / Path(hook_env["CRAWL_DIR"]).name
             if isolation == "snapshot" and hook_name.startswith("on_Snapshot__"):
-                expected_personas = (
-                    Path(hook_env["TMP_DIR"])
-                    / "personas"
-                    / Path(hook_env["CRAWL_DIR"]).name
-                    / "snapshots"
-                    / Path(hook_env["SNAP_DIR"]).name
-                    / ".persona"
-                )
-                assert hook_env["PERSONAS_DIR"] == str(expected_personas.resolve())
-                expected_cookies = expected_personas / "Default" / "cookies.txt"
-            else:
-                expected_cookies = cookies_file
-            assert hook_env["COOKIES_FILE"] == str(expected_cookies)
+                runtime = runtime / "snapshots" / Path(hook_env["SNAP_DIR"]).name
+            expected_personas = (runtime / ".persona").resolve()
+            # macOS exposes /private/tmp through the /tmp symlink.
+            assert Path(hook_env["PERSONAS_DIR"]).resolve() == expected_personas
+            assert Path(hook_env["COOKIES_FILE"]).resolve() == expected_personas / "Default" / "cookies.txt"
             # The crawl wait hook explicitly skips when each snapshot owns Chrome.
             assert hook.exit_code == (10 if isolation == "snapshot" and hook_name == "on_CrawlSetup__91_chrome_wait.js" else 0)
 

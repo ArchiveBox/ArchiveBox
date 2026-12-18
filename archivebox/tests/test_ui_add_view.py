@@ -832,7 +832,12 @@ def test_add_view_selected_persona_wins_over_stale_config_override(client, admin
     snapshot = crawl.snapshot_set.get(id=snapshot_ids[0], url="https://example.com/private")
     runtime_config = async_to_sync(runner.load_snapshot_payload)(str(snapshot.id))["config"]
     assert runtime_config["ACTIVE_PERSONA"] == "Private"
-    assert runtime_config["COOKIES_FILE"] == str(private_cookies_file)
+    # Hooks receive a crawl-local copy. Check both its owner and the actual
+    # contents so a fallback to Default cannot pass by using the right name.
+    runtime_cookies = private_persona.local_runtime_root_for_crawl(crawl) / "cookies.txt"
+    assert runtime_config["COOKIES_FILE"] == str(runtime_cookies)
+    assert runtime_cookies.read_bytes() == private_cookies_file.read_bytes() == b"# Private cookies\n"
+    assert not runtime_cookies.samefile(private_cookies_file)
 
 
 @pytest.mark.django_db(transaction=True)

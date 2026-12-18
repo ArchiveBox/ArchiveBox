@@ -1,3 +1,5 @@
+# ci-workers: 2
+# Reserve CPU for real Supervisor and Uvicorn startup on the test runner.
 """Private diagnostic files remain backpressured through real ASGI requests."""
 
 import hashlib

@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# ci-workers: 2
+# Reserve CPU for real Supervisor and Uvicorn startup on the test runner.
 """Takeover utility tests and live command handoff flows."""
 
 import signal

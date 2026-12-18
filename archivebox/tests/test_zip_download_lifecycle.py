@@ -1,3 +1,5 @@
+# ci-workers: 2
+# Reserve CPU for real Supervisor and Uvicorn startup on the test runner.
 """Directory ZIPs release their real file handles when HTTP clients leave."""
 
 import hashlib

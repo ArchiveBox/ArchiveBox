@@ -1,3 +1,5 @@
+# ci-workers: 2
+# Reserve CPU for real Supervisor and Uvicorn startup on the test runner.
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
