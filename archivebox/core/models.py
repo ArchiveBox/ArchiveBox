@@ -4494,11 +4494,13 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
                 create_kwargs["created_at"] = created_at
             snapshot = Snapshot.objects.create(**create_kwargs)
 
-        # Update tags
         if tag_list:
-            existing_tags = set(snapshot.tags.values_list("name", flat=True))
-            new_tags = set(tag_list) | existing_tags
-            snapshot.save_tags(new_tags)
+            # Import is additive. Re-normalizing stored names can resolve a
+            # different tag, so only canonicalize the incoming names.
+            tag_ids = {Tag.get_or_create_by_name(tag)[0].pk for tag in tag_list}
+            existing_tag_ids = SnapshotTag.objects.filter(snapshot_id=snapshot.pk, tag_id__in=tag_ids).values_list("tag_id", flat=True)
+            if added_tag_ids := tag_ids.difference(existing_tag_ids):
+                snapshot.add_tag_ids(added_tag_ids)
 
         # Queue for extraction and update additional fields
         update_fields = []

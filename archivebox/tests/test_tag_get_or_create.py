@@ -5,7 +5,7 @@ from django.db import connection
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 
-from archivebox.core.models import Snapshot, Tag
+from archivebox.core.models import Snapshot, SnapshotTag, Tag
 from archivebox.core.tag_util import get_or_create_tag
 from archivebox.tests.conftest import api_client_request
 
@@ -96,3 +96,28 @@ def test_snapshot_save_tags_and_api_reuse_ampersand_tags(client, api_admin_user,
         assert transaction_queries == []
 
     assert Tag.objects.filter(name="Arts & Crafts").count() == 1
+
+
+def test_snapshot_from_json_only_adds_incoming_tag_ids(snapshot):
+    plain, _ = get_or_create_tag("a")
+    literal, _ = get_or_create_tag("a &lt;b&gt;")
+    ampersand, _ = get_or_create_tag("R&D")
+    assert literal.name == "a <b>"
+    assert literal.pk != plain.pk
+    snapshot.add_tag_ids([literal.pk])
+    original_links = dict(SnapshotTag.objects.filter(snapshot=snapshot).values_list("tag_id", "pk"))
+    record = {"url": snapshot.url, "tags": ["R&amp;D", "New Tag"]}
+    overrides = {"crawl": snapshot.crawl}
+
+    imported = Snapshot.from_json(record, overrides, queue_for_extraction=False)
+
+    assert imported.pk == snapshot.pk
+    added = Tag.objects.get(name="New Tag")
+    links = dict(SnapshotTag.objects.filter(snapshot=snapshot).values_list("tag_id", "pk"))
+    assert set(links) == {*original_links, ampersand.pk, added.pk}
+    assert all(links[tag_id] == link_id for tag_id, link_id in original_links.items())
+    assert plain.pk not in links
+    assert Tag.objects.filter(name="R&D").count() == 1
+
+    Snapshot.from_json(record, overrides, queue_for_extraction=False)
+    assert dict(SnapshotTag.objects.filter(snapshot=snapshot).values_list("tag_id", "pk")) == links
