@@ -72,40 +72,67 @@
         {% if detail.process.started_at %}<time datetime="{{ detail.process.started_at|date:'c' }}">{{ detail.process.started_at|date:"Y-m-d H:i:s" }}</time>{% endif %}
       {% endif %}
     </li>
+    <li class="result-output">
+      <span class="result-timeline-label" title="output_str">{% include "admin/action_icon.html" with action="book" %}Output</span>
+      <code>{{ detail.output_preview|default:"—" }}{% if detail.output_truncated %}…{% endif %}</code>
+    </li>
   </ol>
 
+  {% partialdef replay_frame %}
+    {% if detail.isolated_frames %}
+      {# Only snap-* may run same-origin scripts to fetch this capture's files. #}
+      <iframe class="result-frame {{ frame_class }}" title="{{ frame_title }}" src="{{ frame_url }}"
+              loading="lazy" referrerpolicy="no-referrer" sandbox="allow-scripts allow-same-origin{% if downloads %} allow-downloads{% endif %}"></iframe>
+    {% elif detail.public_replay %}
+      {# Never issue a same-host navigation before checking credentialless support. #}
+      <iframe class="result-frame {{ frame_class }}" title="{{ frame_title }}" data-src="{{ frame_url }}" hidden
+              loading="lazy" referrerpolicy="no-referrer" credentialless sandbox="allow-scripts{% if downloads %} allow-downloads{% endif %}"></iframe>
+    {% endif %}
+  {% endpartialdef %}
   <div class="result-output-grid">
-    <section class="result-panel" aria-labelledby="result-output-heading">
-      <header>{% include "admin/action_icon.html" with action="terminal" %}<h3 id="result-output-heading">Output summary</h3></header>
-      {% if detail.primary %}
-        <p class="result-main-file"><b>Main file</b> <a href="{{ detail.output_url }}"><code>{{ detail.primary }}</code></a>{% if detail.primary_size %} <span>{{ detail.primary_size }}</span>{% endif %}</p>
-      {% endif %}
-      {% if detail.output_preview %}<pre>{{ detail.output_preview }}</pre>{% else %}<p class="result-muted result-empty">No text output recorded.</p>{% endif %}
-      {% if detail.output_truncated %}<p class="result-muted result-empty">Showing the first 20 KiB. The full output is in the fields below.</p>{% endif %}
-    </section>
-    <section class="result-panel" aria-labelledby="result-preview-heading">
-      <header>{% include "admin/action_icon.html" with action="view" %}<h3 id="result-preview-heading">Plugin preview</h3><a href="{{ detail.output_url }}" target="_blank" rel="noopener">Open output ↗</a></header>
-      {% if detail.isolated_frames %}
-        <div class="result-frame">{% plugin_card original %}</div>
-      {% else %}
-        <div class="result-frame">{% with opaque_plugin_card=True %}{% plugin_card original %}{% endwith %}</div>
-      {% endif %}
-    </section>
     <section class="result-panel" aria-labelledby="result-files-heading">
-      <header>{% include "admin/action_icon.html" with action="folder" %}<h3 id="result-files-heading">Output files</h3><a href="{{ detail.files_url }}" target="_blank" rel="noopener">Open files ↗</a></header>
-      {% if detail.file_count or detail.total_size or detail.mimes %}<div class="result-file-meta">
+      <header>{% include "admin/action_icon.html" with action="folder" %}<h3 id="result-files-heading">Output files</h3><a href="{{ detail.files_url }}" target="_blank" rel="noopener noreferrer">Open files ↗</a></header>
+      {% if detail.primary or detail.file_count or detail.total_size or detail.mimes %}<div class="result-file-meta">
+        {% if detail.primary %}
+          <a href="{{ detail.output_url }}"><code>{{ detail.primary }}</code></a>
+          {% if detail.primary_size and detail.file_count != 1 %}<span>{{ detail.primary_size }}</span>{% endif %}
+        {% endif %}
         {% if detail.file_count %}<span>{{ detail.file_count }} recorded file{{ detail.file_count|pluralize }}</span>{% endif %}
         {% if detail.total_size %}<b>{{ detail.total_size }}</b>{% endif %}
         {% for mime in detail.mimes %}<code>{{ mime }}</code>{% endfor %}
         {% if detail.more_mimes %}<span title="{{ detail.more_mimes }} more recorded types">+{{ detail.more_mimes }}</span>{% endif %}
       </div>{% endif %}
       {% if detail.file_count or detail.primary %}
-        <iframe class="result-frame result-files-frame" title="Browse result output directory" src="{{ detail.files_url }}" loading="lazy" fetchpriority="low" referrerpolicy="no-referrer" sandbox="allow-scripts allow-downloads{% if detail.isolated_frames %} allow-same-origin{% endif %}"></iframe>
+        {% with frame_url=detail.files_url frame_class="result-files-frame" frame_title="Browse result output directory" downloads=True %}
+          {% partial replay_frame %}
+        {% endwith %}
       {% else %}
         <p class="result-muted result-empty">No file manifest recorded.</p>
       {% endif %}
     </section>
+    <section class="result-panel" aria-labelledby="result-preview-heading">
+      {% if detail.primary %}{% snapshot_preview_url detail.snapshot detail.primary original as preview_url %}{% endif %}
+      <header>{% include "admin/action_icon.html" with action="view" %}<h3 id="result-preview-heading">Plugin preview</h3><a href="{{ preview_url|default:detail.output_url }}" target="_blank" rel="noopener noreferrer">Open output ↗</a></header>
+      {% if preview_url %}
+        {% with frame_url=preview_url frame_class="result-preview-frame" frame_title=original.plugin %}
+          {% partial replay_frame %}
+        {% endwith %}
+
+      {% endif %}
+    </section>
   </div>
+  {% if not detail.isolated_frames and detail.public_replay %}
+    <script>
+      // A sandbox restricts document access but doesn't omit request cookies.
+      // Unsupported browsers retain just the two top-level links.
+      for (const frame of document.currentScript.previousElementSibling.querySelectorAll('iframe[data-src]')) {
+        if (frame.credentialless === true) {
+          frame.src = frame.dataset.src;
+          frame.hidden = false;
+        }
+      }
+    </script>
+  {% endif %}
 </section>
 {% endwith %}
 <details class="result-fields"{% if errors %} open{% endif %}>

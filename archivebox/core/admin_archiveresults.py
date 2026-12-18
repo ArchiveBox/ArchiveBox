@@ -25,6 +25,7 @@ from django.utils.text import smart_split
 
 from archivebox.base_models.admin import BaseModelAdmin
 from archivebox.core.models import ArchiveResult, Snapshot
+from archivebox.core.permissions import PERMISSIONS_PRIVATE, get_snapshot_permissions
 from archivebox.core.routes_util import (
     build_snapshot_detail_url,
     build_snapshot_files_url,
@@ -674,6 +675,9 @@ class ArchiveResultAdmin(BaseModelAdmin):
             "files_url": self.get_output_files_url(result, request=request),
             "output_url": self.get_output_view_url(result, request=request),
             "isolated_frames": request.archivebox_config.USES_SUBDOMAIN_ROUTING,
+            # Anonymous single-host frames cannot complete a private replay
+            # handoff. Leave the authenticated top-level links available.
+            "public_replay": get_snapshot_permissions(snapshot) != PERMISSIONS_PRIVATE,
         }
 
     def get_admin_toolbar_actions(self, request, obj):
