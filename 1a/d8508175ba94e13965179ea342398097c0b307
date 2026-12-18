@@ -1,0 +1,20 @@
+archivebox/misc/util.py
+  h_923c208e183a7b 328,338-346
+archivebox/tests/test_capture_limit_defaults.py
+  h_923c208e183a7b 42-63
+archivebox/tests/test_ui_add_view.py
+  h_923c208e183a7b 443-454
+archivebox/tests/test_util.py
+  h_923c208e183a7b 10-17,277-287
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "1ad8508175ba94e13965179ea342398097c0b307",
+  "prompts": {},
+  "humans": {
+    "h_923c208e183a7b": {
+      "author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
