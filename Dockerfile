@@ -130,13 +130,38 @@ FROM archivebox-runtime-base AS archivebox-dependencies
 RUN --mount=type=bind,source=pyproject.toml,target=/app/pyproject.toml \
     --mount=type=bind,source=uv.lock,target=/app/uv.lock \
     /usr/bin/uv export --project /app --locked --no-cache --no-sources \
-        --no-dev --extra saml --extra storage --no-emit-project --no-emit-workspace \
-        --no-emit-package abxbus --no-emit-package abxpkg \
+        --no-dev --extra ldap --extra saml --extra storage --no-emit-project --no-emit-workspace \
+        --no-emit-package python-ldap --no-emit-package abxbus --no-emit-package abxpkg \
         --no-emit-package abx-plugins --no-emit-package abx-dl \
         --format pylock.toml --no-header --no-annotate \
         --output-file /tmp/pylock.toml >/dev/null
 
+# Export the source hash separately so an ArchiveBox version bump alone
+# doesn't invalidate the native build or the server dependency layer.
+RUN --mount=type=bind,source=uv.lock,target=/app/uv.lock <<'EOF'
+uv run --no-project python - > /tmp/ldap.txt <<'PY'
+import tomllib
+from pathlib import Path
+
+packages = tomllib.loads(Path("uv.lock").read_text())["package"]
+sdist = next(pkg["sdist"] for pkg in packages if pkg["name"] == "python-ldap")
+print(f"python-ldap @ {sdist['url']} --hash={sdist['hash']}")
+PY
+EOF
+
+# python-ldap ships as source. Installing its headers can upgrade libc and
+# duplicate the base image's system libraries even after purging the compiler.
+# Build just the locked extension here and keep those changes out of the runtime.
+FROM archivebox-runtime-base AS archivebox-ldap
+RUN --mount=type=bind,source=archivebox/ldap/build-dependencies.json,target=/tmp/ldap.json \
+    abxpkg env --install --binproviders=env,apt --overrides='{"apt":{"install_args":["build-essential"]}}' cc \
+    && abxpkg env --install --deps-from=/tmp/ldap.json:required_binaries
+RUN --mount=type=bind,from=archivebox-dependencies,source=/tmp/ldap.txt,target=/tmp/ldap.txt \
+    uv pip install --target /tmp/ldap --no-deps --require-hashes -r /tmp/ldap.txt \
+    && strip --strip-unneeded /tmp/ldap/_ldap*.so
+
 FROM archivebox-runtime-base AS archivebox-builder
+COPY --from=archivebox-ldap /tmp/ldap/ /venv/lib/python${PYTHON_VERSION}/site-packages/
 
 WORKDIR "$CODE_DIR"
 RUN --mount=type=cache,target=/var/cache/apt,sharing=locked,id=apt-$TARGETARCH$TARGETVARIANT \
@@ -148,7 +173,7 @@ echo "[+] UV Installing ArchiveBox dependencies from pyproject.toml..."
 # artifact hashes in pylock.toml when another dependency changes.
 rm -f /etc/apt/apt.conf.d/docker-clean
 apt-get update -qq
-apt-get install -qq -y --no-install-recommends x11-utils
+apt-get install -qq -y --no-install-recommends x11-utils libldap2
 # Extend abx-dl's existing venv instead of clearing it. Clearing and later
 # copying a complete replacement over the base duplicates every venv byte in
 # the final overlay history even when most packages are unchanged.
@@ -344,6 +369,13 @@ RUN for forbidden_bin in gcc g++ make; do ! abxpkg load --binproviders=env "$for
         /venv/bin/python3 -c 'import os; from pathlib import Path; from abxpkg.config import load_derived_cache, save_derived_cache; path = Path(os.environ["ABXPKG_LIB_DIR"]) / "env/derived.env"; records = load_derived_cache(path); [record.update(request_exec_projections={key: projection for key, projection in record["request_exec_projections"].items() if projection["validation"]["euid"] == os.geteuid()}) for record in records.values() if "request_exec_projections" in record]; save_derived_cache(path, records)' \
     && setpriv --reuid="$ARCHIVEBOX_USER" --regid="$ARCHIVEBOX_USER" --init-groups archivebox version 2>&1 | tee -a /VERSION.txt \
     && rm -rf /root/.cache /var/cache/apt/* /var/lib/apt/lists/*
+
+# Django can start without the LDAP backend when an import fails. Verify the
+# enabled backend offline as the runtime user after removing build dependencies.
+RUN --network=none setpriv --reuid="$ARCHIVEBOX_USER" --regid="$ARCHIVEBOX_USER" --init-groups \
+    env LDAP_ENABLED=True LDAP_SERVER_URI=ldap://ldap-test.localhost:389 \
+        LDAP_BIND_DN=cn=admin,dc=example,dc=com LDAP_BIND_PASSWORD=test LDAP_USER_BASE=ou=users,dc=example,dc=com \
+    archivebox manage shell -c 'from django.contrib.auth import get_backends; from django_auth_ldap.backend import LDAPBackend; assert isinstance(get_backends()[0], LDAPBackend)'
 
 # ArchiveBox-only plugins must reuse abx-dl's Node, including after installation
 # as the runtime user. Symlink projections do not contain a second executable.
