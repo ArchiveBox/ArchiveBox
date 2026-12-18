@@ -171,7 +171,8 @@ def test_storage_requires_explicit_backend(initialized_archive):
 
 
 @pytest.mark.django_db
-def test_rerun_replaces_only_successful_declared_outputs(snapshot, bucket):
+def test_rerun_replaces_only_successful_declared_outputs(snapshot, bucket, tmp_path, browser_runtime):
+    from archivebox.tests.conftest import cli_env, run_archivebox_cmd
     from django.utils import timezone
     from archivebox.core.models import ArchiveResult
     from archivebox.storage.workers import prepare_rerun, upload
@@ -190,8 +191,20 @@ def test_rerun_replaces_only_successful_declared_outputs(snapshot, bucket):
     name = path.relative_to(CONSTANTS.ARCHIVE_DIR).as_posix()
     remote = bucket / name
     prepare_rerun(snapshot)
+    # Exercise a real capture between the hook timestamps. An immediate
+    # in-process write can predate start_ts on a coarse filesystem clock.
+    capture = tmp_path / "capture"
+    capture.mkdir()
     result.start_ts = timezone.now()
-    path.write_text(snapshot.url + snapshot.url)
+    run_archivebox_cmd(
+        ["oneshot", "--plugins=title", snapshot.url],
+        cwd=capture,
+        env=cli_env(ABXPKG_LIB_DIR=str(browser_runtime["lib_dir"]), CHROME_BINARY=str(browser_runtime["chrome_binary"])),
+        check=True,
+    )
+    title = (capture / "title/title.txt").read_text()
+    assert title.strip() == "Example Domain"
+    path.write_text(title)
     result.end_ts = timezone.now()
     result.output_files = {"title.txt": {"size": path.stat().st_size}}
     result.status = "failed"
@@ -204,10 +217,10 @@ def test_rerun_replaces_only_successful_declared_outputs(snapshot, bucket):
     upload("snapshot", snapshot.pk)
     assert remote.read_text() == path.read_text()
     assert File.objects.get(snapshot=snapshot, path=name).size == path.stat().st_size
-    path.write_text(snapshot.url.upper() * 2)
+    path.write_text(title.upper())
     with pytest.raises(FileExistsError):
         upload("snapshot", snapshot.pk)
-    assert remote.read_text() == snapshot.url * 2
+    assert remote.read_text() == title
 
 
 @pytest.mark.django_db(transaction=True)
