@@ -325,7 +325,7 @@ def parse_filesize_to_bytes(value: str | int | float | None) -> int:
     if raw_value.isdigit():
         return int(raw_value)
 
-    match = re.fullmatch(r"(?i)(\d+(?:\.\d+)?)\s*([a-z]+)", raw_value)
+    match = re.fullmatch(r"(?i)(\d+(?:\.\d+)?)\s*([a-z]*)", raw_value)
     if not match:
         raise ValueError(f"Invalid size value: {value}")
 
