@@ -1,0 +1,14 @@
+archivebox/tests/test_replay_browser_cache.py
+  h_923c208e183a7b 16,116,164-165,167-171,173,189,200-203,206
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "db673f34d46cd1590dfd8c05108fd9a3670cb598",
+  "prompts": {},
+  "humans": {
+    "h_923c208e183a7b": {
+      "author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}

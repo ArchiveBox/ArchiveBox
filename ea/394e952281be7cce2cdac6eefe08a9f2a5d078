@@ -1,0 +1,20 @@
+archivebox/core/replay_admission.py
+  h_923c208e183a7b 27-33,601
+archivebox/misc/replay_open.py
+  h_923c208e183a7b 18,23-24,29,210-219,228-232,269-305,315-336,369
+archivebox/misc/serve_static.py
+  h_923c208e183a7b 39-47,588-602
+archivebox/tests/test_replay_open.py
+  h_923c208e183a7b 2,148-180
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "ea394e952281be7cce2cdac6eefe08a9f2a5d078",
+  "prompts": {},
+  "humans": {
+    "h_923c208e183a7b": {
+      "author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}

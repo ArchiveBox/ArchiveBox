@@ -1,0 +1,14 @@
+archivebox/tests/test_native_embedded_pages.py
+  h_923c208e183a7b 1,5,158-187,189-223
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "403d2f540ea7a3a07e11805e8663086747c1b83c",
+  "prompts": {},
+  "humans": {
+    "h_923c208e183a7b": {
+      "author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}

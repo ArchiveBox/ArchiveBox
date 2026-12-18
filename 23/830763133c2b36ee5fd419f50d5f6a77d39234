@@ -1,0 +1,14 @@
+archivebox/search/query.py
+  h_923c208e183a7b 415,428-442
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "23830763133c2b36ee5fd419f50d5f6a77d39234",
+  "prompts": {},
+  "humans": {
+    "h_923c208e183a7b": {
+      "author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}

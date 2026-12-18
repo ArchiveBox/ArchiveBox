@@ -1,0 +1,16 @@
+archivebox/templates/core/progressbar.html
+  h_923c208e183a7b 7,9,38
+archivebox/tests/test_snapshot_list_tag_layout.py
+  h_923c208e183a7b 391-429
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "421f0da8166e7a039690c9eeb5f0108dda26612a",
+  "prompts": {},
+  "humans": {
+    "h_923c208e183a7b": {
+      "author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}

@@ -1,0 +1,14 @@
+archivebox/tests/test_folder_performance.py
+  h_923c208e183a7b 525-534
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "a05dcc4fc4609e1d516fb48d24fa380d82a40eb5",
+  "prompts": {},
+  "humans": {
+    "h_923c208e183a7b": {
+      "author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
