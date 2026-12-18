@@ -18,6 +18,7 @@ jobs:
       packages: read
       actions: read
       contents: read
+      id-token: write
 
     strategy:
       fail-fast: false
@@ -28,6 +29,18 @@ jobs:
         - language: javascript-typescript
           build-mode: none
     steps:
+    - name: Set up archivebox-proxy
+      if: >-
+        github.repository == 'ArchiveBox/ArchiveBox' && (github.ref_name == 'dev' || github.ref_name == 'main') &&
+        (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+      uses: ArchiveBox/monorepo/.github/actions/setup-archivebox-proxy@f91164d859e94809c97b1df8d0d45bac01fb89d3
+      with:
+        proxy: ${{ vars[runner.environment == 'self-hosted' && 'ARCHIVEBOX_PROXY_LAN_URL' || 'ARCHIVEBOX_PROXY_TAILNET_URL'] }}
+        ca: ${{ vars.ARCHIVEBOX_PROXY_CA }}
+        tailscale-tags: ${{ vars.ARCHIVEBOX_PROXY_TAILSCALE_TAGS }}
+        tailscale-client-id: ${{ vars[github.ref_name == 'dev' && 'ARCHIVEBOX_PROXY_TAILSCALE_CLIENT_ID_DEV' || 'ARCHIVEBOX_PROXY_TAILSCALE_CLIENT_ID'] }}
+        tailscale-audience: ${{ vars[github.ref_name == 'dev' && 'ARCHIVEBOX_PROXY_TAILSCALE_AUDIENCE_DEV' || 'ARCHIVEBOX_PROXY_TAILSCALE_AUDIENCE'] }}
+
     - name: Checkout repository
       uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 

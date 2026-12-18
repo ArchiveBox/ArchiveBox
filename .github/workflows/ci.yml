@@ -59,6 +59,12 @@ jobs:
     secrets: inherit
 
   codeql:
+    permissions:
+      actions: read
+      contents: read
+      id-token: write
+      packages: read
+      security-events: write
     needs: prepare
     if: needs.prepare.outputs.run_jobs == 'true'
     name: CodeQL

@@ -32,11 +32,9 @@ jobs:
         include: ${{ fromJSON(inputs.platform == 'macos' && '[{"os":"macos-15","os_name":"macOS","python":"3.13"},{"os":"macos-15","os_name":"macOS","python":"3.14"}]' || '[{"os":"ubuntu-26.04","os_name":"linux","python":"3.14"}]') }}
 
     steps:
-      # Linux install checks fetch public packages directly, like the build.
-      # A busy shared proxy can stall cold PyPI and pnpm downloads together.
       - name: Set up archivebox-proxy
         if: >-
-          runner.os == 'macOS' && github.repository == 'ArchiveBox/ArchiveBox' && (github.ref_name == 'dev' || github.ref_name == 'main') &&
+          github.repository == 'ArchiveBox/ArchiveBox' && (github.ref_name == 'dev' || github.ref_name == 'main') &&
           (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
         uses: ArchiveBox/monorepo/.github/actions/setup-archivebox-proxy@f91164d859e94809c97b1df8d0d45bac01fb89d3
         with:
