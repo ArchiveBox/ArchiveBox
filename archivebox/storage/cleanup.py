@@ -89,12 +89,30 @@ def queue_peer_cleanup(capture, *, plugin="", replaced=None, using="default"):
     )
 
 
+def delete_snapshot_files(snapshot, using):
+    """Drain a durable snapshot deletion before Django collects its children."""
+    from archivebox.machine.models import Machine
+
+    if "archive_remote" in settings.STORAGES:
+        # The snapshot is already marked for deletion. Publish all keys
+        # before dropping their only catalog record, even on a fresh CLI.
+        queue_remote_deletion(snapshot, using, machine=Machine.current())
+
+    # Global Django delete receivers cause the collector to instantiate and
+    # signal every File in a single transaction. Limit each collector instead.
+    rows = File.objects.using(using).filter(snapshot=snapshot)
+    removed = 0
+    while ids := list(rows.values_list("pk", flat=True)[:500]):
+        with sqlite_immediate_transaction_mode(using):
+            count, _ = rows.filter(pk__in=ids).delete()
+        removed += count
+    return removed
+
+
 def queue_deletion(sender, instance, using, origin, **kwargs):
     if "archive_remote" not in settings.STORAGES:
         return
-    from archivebox.config.constants import CONSTANTS
     from archivebox.core.models import ArchiveResult, Snapshot
-    from archivebox.machine.models import Machine, Process
 
     plugin = ""
     capture = instance
@@ -108,6 +126,18 @@ def queue_deletion(sender, instance, using, origin, **kwargs):
         if not valid_name(plugin) or "/" in plugin or capture.archiveresult_set.filter(plugin=plugin).exists():
             return
 
+    queue_peer_cleanup(capture, plugin=plugin, using=using)
+    if sender is Snapshot and getattr(instance, "_output_files_deleted", False):
+        return  # Direct deletion already queued the manifest and catalog.
+    queue_remote_deletion(capture, using, result=instance if plugin else None)
+
+
+def queue_remote_deletion(capture, using, *, result=None, machine=None):
+    from archivebox.config.constants import CONSTANTS
+    from archivebox.core.models import ArchiveResult, Snapshot
+    from archivebox.machine.models import Machine, Process
+
+    plugin = result.plugin if result else ""
     roots = capture.storage_path_candidates() if isinstance(capture, Snapshot) else capture.output_dir_candidates
     prefixes = tuple(root.relative_to(CONSTANTS.ARCHIVE_DIR).as_posix() + "/" for root in roots)
     if plugin:
@@ -115,10 +145,8 @@ def queue_deletion(sender, instance, using, origin, **kwargs):
 
     # Machine.current() can probe hardware and reconcile ArchiveBox.conf.
     # Delete signals run inside the collector transaction, so use SQL only.
-    machine = Machine.current_readonly(fields=("pk",))
+    machine = machine or Machine.current_readonly(fields=("pk",))
     jobs = Process.objects.using(using)
-
-    queue_peer_cleanup(capture, plugin=plugin, using=using)
 
     def enqueue(batches):
         commands = [cleanup_command("storage-delete", capture, plugin, names) for names in batches]
@@ -153,8 +181,8 @@ def queue_deletion(sender, instance, using, origin, **kwargs):
     # A deletion can precede or interrupt the explicit backfill. Recover
     # declared keys from SQL only, without scanning or deleting unknown files.
     results = (
-        [(instance.pk, plugin, instance.output_files)]
-        if plugin
+        [(result.pk, plugin, result.output_files)]
+        if result is not None
         else ArchiveResult.objects.using(using).filter(snapshot=capture).values_list("pk", "plugin", "output_files")
     )
     for name in manifest_files(results):
@@ -197,6 +225,7 @@ def drain_deletions(storage):
         return
     from archivebox.machine.models import Machine, Process
     from .workers import active_upload
+    from archivebox.core.models import Snapshot
 
     # Filter before limiting so an offline peer cannot stall other workers.
     eligible = Q(worker_type="storage-delete") | Q(worker_type__in=["storage-delete-local", "storage-refresh"], machine=Machine.current())
@@ -207,7 +236,10 @@ def drain_deletions(storage):
             if target != destination():
                 job.safe_update({"retry_at": Now() + timedelta(seconds=10)}, refresh=False)
                 continue
-            if active_upload(f"{model}:{pk}"):
+            # A direct deletion can still be committing catalog pages.
+            # Keep the job queued until the parent row has gone.
+            deleting = model == "core.snapshot" and Snapshot.objects.filter(pk=pk, status=Snapshot.DELETING_STATE).exists()
+            if deleting or active_upload(f"{model}:{pk}"):
                 # Move busy captures behind other due jobs. The next poll can
                 # pick them up immediately after the upload releases its claim.
                 job.safe_update({"retry_at": Now()}, refresh=False)

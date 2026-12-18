@@ -81,6 +81,33 @@ def test_storage_update(snapshot, bucket):
 
 
 @pytest.mark.django_db(transaction=True)
+def test_snapshot_delete_batches_catalog_and_queues_every_key(snapshot, bucket):
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+    from archivebox.storage.cleanup import drain_deletions
+    from archivebox.storage.maintenance import rescan_snapshot
+    from archivebox.machine.models import Machine, Process
+
+    Machine.current()
+    assert snapshot.seal()
+    remote = bucket / snapshot.output_dir.relative_to(CONSTANTS.ARCHIVE_DIR) / "attachments"
+    remote.mkdir(parents=True)
+    for number in range(1001):
+        (remote / f"{number}.txt").write_text(snapshot.url)
+    rescan_snapshot(snapshot, storages["archive"])
+    pk = snapshot.pk
+    with CaptureQueriesContext(connection) as queries:
+        total, counts = snapshot.delete()
+    assert sum(query["sql"] == "COMMIT" for query in queries) >= 4
+    assert counts["storage.File"] == 1001 and total == sum(counts.values())
+    assert not File.objects.filter(snapshot_id=pk).exists()
+    assert Process.objects.filter(worker_type="storage-delete", status="queued").count() == 3
+    assert len(list(remote.iterdir())) == 1001
+    drain_deletions(storages["archive"])
+    assert not list(remote.iterdir())
+
+
+@pytest.mark.django_db(transaction=True)
 def test_snapshot_files_without_a_plugin(snapshot, bucket, client):
     from archivebox.core.models import ArchiveResult
     from archivebox.core.routes_util import get_snapshot_host
