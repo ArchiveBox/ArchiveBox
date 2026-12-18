@@ -677,3 +677,25 @@ def test_large_replay_keeps_exact_lookup_after_miss(snapshot, settings, tmp_path
         result = recorded_output(request, snapshot, root, "wget/4096.html")
         assert result and result[1].st_size == 4096
     assert "LIMIT 1" in queries[0]["sql"]
+
+
+@pytest.mark.parametrize("component", ["paper\nsubtitle.pdf", "page\r\n01.png", "a%0A\tβ.pdf"])
+def test_b2_round_trips_control_characters_in_paper_titles(snapshot, component):
+    from archivebox.storage.s3 import ArchiveS3Storage
+
+    storage = ArchiveS3Storage(
+        bucket_name="archivebox",
+        endpoint_url="https://s3.us-west-004.backblazeb2.com",
+        region_name="us-west-004",
+    )
+    root = snapshot.output_dir.relative_to(CONSTANTS.ARCHIVE_DIR).as_posix() + "/"
+    storage.existing_outputs(root, new=True)
+    path = f"papersdl/{component}"
+    key = storage._normalize_name(root + path)
+    assert key.startswith(root)
+    assert not any(ord(c) < 32 for c in key)
+    assert storage._listed_name(key.removeprefix(root)) == path
+    # A literal percent escape can already exist as an independent B2 object.
+    literal = root + "papersdl/paper%0Asubtitle.pdf"
+    assert storage._normalize_name(literal) == literal != key
+    assert storage._listed_name(literal) == literal
