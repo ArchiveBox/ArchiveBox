@@ -496,6 +496,13 @@ def _assert_icons_drawn_from_one_sprite(html):
     assert html.index("<symbol ") < html.index("<use href=")
 
 
+def _assert_hook_progress(container):
+    (bar,) = container.xpath(".//progress")
+    assert (bar.get("value"), bar.get("max"), bar.get("title")) == ("2", "3", "2/3")
+    assert not container.find_class("snapshot-progress-spinner")
+    assert "2/3" not in container.text_content()
+
+
 @override_settings(PUBLIC_INDEX=True)
 def test_public_index_links_match_model_instances_and_skip_unrendered_manifests(client, list_collection):
     sealed, started = list_collection
@@ -525,7 +532,7 @@ def test_public_index_links_match_model_instances_and_skip_unrendered_manifests(
 
     _, started_card_id, _ = _expected_links(started)
     assert f"_card/{started_card_id}" in started_row
-    assert "2/3 hooks" in started_row
+    _assert_hook_progress(fromstring(started_row))
     assert _rendered_fragments(started_row) == {"screenshot": "#screenshot", "dom": "#dom"}
     assert 'data-tooltip="Images"' in started_row and 'data-tooltip="Web"' in started_row
 
@@ -557,6 +564,9 @@ def test_admin_changelist_links_match_model_instances_and_skip_unrendered_manife
     assert not fromstring(row).find_class("files-icon-pile-popup")
     assert "snapshot-thumbnail-initial" in row and "data-admin-preview" not in row
     started_row = _row(response.content.decode(), f'value="{started.pk}"')
+    status = fromstring(started_row).find_class("field-status_with_progress")[0]
+    _assert_hook_progress(status)
+    assert not status.text_content().strip()
     assert "screenshot/screenshot.png?" in started_row and "<iframe" not in started_row
     assert re.search(r'class="snapshot-url-favicon" src="[^"]*favicon/favicon\.ico"', row)
 
@@ -589,7 +599,7 @@ def test_admin_grid_keeps_running_and_sealed_cards_without_hidden_file_icons(cli
         thumbnails = card.find_class("card-thumbnail")
         assert len(thumbnails) == 1 and thumbnails[0].tag == "a" and thumbnails[0].get("href")
         assert not card.find_class("files-icons")
-    assert "2/3 hooks" in cards[0].text_content()
+    _assert_hook_progress(cards[0])
     assert "screenshot.png" in cards[0].xpath(".//template/img/@src")[0]
     assert "favicon.ico" in cards[1].find_class("link-favicon")[0].get("src")
     shipped = _manifests_shipped(queries)

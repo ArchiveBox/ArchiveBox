@@ -64,7 +64,38 @@ function needsNoSandbox() {
 }
 
 function addLaunchArg(args, arg) {
-  if (!args.includes(arg)) args.push(arg);
+  const name = arg.split('=', 1)[0];
+  const index = args.findIndex((existing) => existing.split('=', 1)[0] === name);
+  if (index === -1) args.push(arg);
+  else args[index] = arg;
+}
+
+function screenshotChromeArgs() {
+  let extra;
+  try {
+    extra = JSON.parse(process.env.CHROME_ARGS_EXTRA || '[]');
+  } catch {
+    throw new Error('CHROME_ARGS_EXTRA must be a JSON array of strings');
+  }
+  if (!Array.isArray(extra) || extra.some((arg) => typeof arg !== 'string')) {
+    throw new Error('CHROME_ARGS_EXTRA must be a JSON array of strings');
+  }
+  const args = [];
+  // These separate Puppeteer launches must use the gallery's configured
+  // WebGL backend and proxy without inheriting extractor profile or sandbox flags.
+  for (const arg of extra) {
+    if (arg === '--enable-unsafe-swiftshader' || /^--(?:use-gl|use-angle|proxy-server|proxy-bypass-list)=/.test(arg)) {
+      addLaunchArg(args, arg);
+    }
+  }
+  if (process.env.SCREENSHOT_HOST_RESOLVER_RULES) {
+    addLaunchArg(args, `--host-resolver-rules=${process.env.SCREENSHOT_HOST_RESOLVER_RULES}`);
+  }
+  if (needsNoSandbox()) {
+    addLaunchArg(args, '--no-sandbox');
+    addLaunchArg(args, '--disable-setuid-sandbox');
+  }
+  return args;
 }
 
 async function waitForVisibleCardPreviews(page, timeout = 45000) {
@@ -278,6 +309,39 @@ async function waitForLiveProgress(page, deadline, screencastResponses) {
 
 class NativePreviewAssertionError extends Error {}
 
+function modelPreviewState(retainFailure) {
+  const canvas = document.querySelector('#model');
+  if (canvas?.dataset.state !== 'error') {
+    return canvas?.dataset.state === 'ready' && Number(canvas.dataset.renderedTriangles) > 0 && canvas.clientWidth > 0 && canvas.clientHeight > 0;
+  }
+  if (!retainFailure) return {failure: 'unknown'};
+
+  // The viewer catches errors itself; classify its alert in the frame so the
+  // raw message (which can contain an asset URL) never leaves the page.
+  const message = document.querySelector('#status[role="alert"]')?.textContent?.slice(0, 512) || '';
+  const prefix = 'Unable to render model: ';
+  if (!message.startsWith(prefix)) return {failure: 'unknown'};
+  const detail = message.slice(prefix.length);
+  if (/^THREE\.WebGLRenderer: Error creating WebGL context(?: with your selected attributes)?\.$/.test(detail)) {
+    return {failure: 'webgl_context'};
+  }
+  if (/^fetch for "[^"\r\n]+" responded with [1-5]\d{2}:/.test(detail)) {
+    return {failure: 'fetch_http_error'};
+  }
+  if (detail === 'Failed to fetch') return {failure: 'fetch_network_error'};
+  if (/^(?:Offset is outside the bounds of the DataView|Invalid DataView length: -?\d+|Invalid typed array length: -?\d+)$/.test(detail)) {
+    return {failure: 'invalid_model_data'};
+  }
+  if (/^Model contains no (?:geometry|meshes|bounded geometry)$/.test(detail)) {
+    return {failure: 'empty_geometry'};
+  }
+  return {failure: 'unknown'};
+}
+
+const MODEL_PREVIEW_FAILURES = new Set([
+  'webgl_context', 'fetch_http_error', 'fetch_network_error', 'invalid_model_data', 'empty_geometry', 'unknown',
+]);
+
 async function takeScreenshot() {
   if (process.argv.includes('--help') || process.argv.includes('-h')) {
     usage();
@@ -313,17 +377,10 @@ async function takeScreenshot() {
     headless: true,
     defaultViewport: { width, height },
     executablePath: chromePath(),
-    args: [],
+    args: screenshotChromeArgs(),
   };
   if (process.env.SCREENSHOT_USER_DATA_DIR) {
     launchOptions.userDataDir = path.resolve(process.env.SCREENSHOT_USER_DATA_DIR);
-  }
-  if (process.env.SCREENSHOT_HOST_RESOLVER_RULES) {
-    addLaunchArg(launchOptions.args, `--host-resolver-rules=${process.env.SCREENSHOT_HOST_RESOLVER_RULES}`);
-  }
-  if (needsNoSandbox()) {
-    addLaunchArg(launchOptions.args, '--no-sandbox');
-    addLaunchArg(launchOptions.args, '--disable-setuid-sandbox');
   }
   const browser = await require('puppeteer').launch(launchOptions);
   let page;
@@ -349,6 +406,7 @@ async function takeScreenshot() {
   }
   const documentRequests = new Map();
   const pageErrors = [];
+  let modelPreviewFailure = null;
   try {
     // Persistent persona profiles can restore tabs left by earlier launches.
     // Close them before navigating so repeated captures do not multiply live
@@ -616,14 +674,13 @@ async function takeScreenshot() {
           await entry.dispose();
           viewer = await (await directory.waitForSelector('#content iframe')).contentFrame();
         }
-        const state = await viewer.waitForFunction(() => {
-          const canvas = document.querySelector('#model');
-          if (canvas?.dataset.state === 'error') return 'error';
-          return canvas?.dataset.state === 'ready' && Number(canvas.dataset.renderedTriangles) > 0 && canvas.clientWidth > 0 && canvas.clientHeight > 0;
-        }, {timeout: 45000});
-        const failed = await state.jsonValue() === 'error';
+        const state = await viewer.waitForFunction(
+          modelPreviewState, {timeout: 45000}, Boolean(process.env.SCREENSHOT_FAILURE_DIR)
+        );
+        const result = await state.jsonValue();
         await state.dispose();
-        if (failed) {
+        if (result !== true) {
+          modelPreviewFailure = MODEL_PREVIEW_FAILURES.has(result?.failure) ? result.failure : 'unknown';
           const message = 'Selected model preview reported a rendering error.';
           if (navigationResponse?.status() === 200 && page.url() === new URL(url).href) {
             throw new NativePreviewAssertionError(message);
@@ -673,6 +730,7 @@ async function takeScreenshot() {
       fs.mkdirSync(failureDir, {recursive: true});
       fs.writeFileSync(path.join(failureDir, `${path.basename(output)}.json`), JSON.stringify({
         error: error.name,
+        ...(modelPreviewFailure ? {modelPreviewFailure} : {}),
         pageErrors,
         url: safeUrl(page?.url()),
         frames: page?.frames().map((frame) => ({url: safeUrl(frame.url()), detached: frame.detached})),
@@ -1652,12 +1710,8 @@ async function setupGallery(adminBaseUrl, username, phase) {
       height: Number(process.env.SCREENSHOT_HEIGHT || 1000),
     },
     protocolTimeout: 300000,
-    args: [],
+    args: screenshotChromeArgs(),
   };
-  if (needsNoSandbox()) {
-    addLaunchArg(launchOptions.args, '--no-sandbox');
-    addLaunchArg(launchOptions.args, '--disable-setuid-sandbox');
-  }
   const executablePath = process.env.CHROME_BINARY || process.env.PUPPETEER_EXECUTABLE_PATH;
   if (executablePath && fs.existsSync(executablePath)) launchOptions.executablePath = executablePath;
 
@@ -1761,6 +1815,6 @@ if (require.main === module) {
 }
 
 module.exports = {
-  waitForVisibleCardPreviews, prepareLibrary, prepareSmartFolder,
+  waitForVisibleCardPreviews, modelPreviewState, prepareLibrary, prepareSmartFolder,
   prepareDomain, replayAuthUrl, replayViews, domainExportViews, waczExportViews, safeReplayUrl, replayFailureDetails,
 };

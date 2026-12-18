@@ -4,7 +4,6 @@
     if (window.archiveboxSnapshotSearchStreamReady) return;
     window.archiveboxSnapshotSearchStreamReady = true;
     {% include "includes/search_stream.js" %}
-    var activeSearch = null;
 
     function setSearchLoading(controller) {
       if (activeSearch !== controller) return;
@@ -35,20 +34,6 @@
       form.removeAttribute('aria-busy');
     }
 
-    function cancelActiveSearch(event) {
-      if (!event.target || (event.target.name !== "q" && event.target.name !== "search_mode")) return;
-      if (activeSearch) {
-        var controller = activeSearch;
-        activeSearch.abort();
-        clearSearchLoading(controller);
-        var message = document.querySelector(".search-empty-state [data-search-pending]");
-        if (message) {
-          message.removeAttribute("data-search-pending");
-          message.textContent = "Search canceled. Press Enter to search again.";
-        }
-      }
-    }
-
     function setChangelistSearchingState(controller) {
       if (activeSearch !== controller) return;
       var changelist = document.getElementById("changelist");
@@ -67,7 +52,6 @@
       results.className = "results search-empty-state";
       while (results.firstChild) results.removeChild(results.firstChild);
       var message = document.createElement("p");
-      message.setAttribute("data-search-pending", "");
       message.textContent = "Searching matching snapshots...";
       results.appendChild(message);
 
@@ -77,29 +61,13 @@
       return message;
     }
 
-    function streamSnapshotSearch(eventOrForm) {
-      var form = eventOrForm && eventOrForm.target ? eventOrForm.target : eventOrForm;
-      if (!form || form.id !== "changelist-search") return;
-
-      var formData = new FormData(form);
-      var mode = String(formData.get("search_mode") || "query");
-      var query = String(formData.get("q") || "").trim();
-      if (!query) return;
-
-      var isSubmission = Boolean(eventOrForm && eventOrForm.preventDefault);
-      if (isSubmission) eventOrForm.preventDefault();
-      var listUrl = buildListUrl();
-      // A submit can arrive while the initial document is starting the same
-      // stream. Both use the same results and pagination for this list URL.
-      if (activeSearch && !activeSearch.signal.aborted && activeSearch.listUrl === listUrl.href) return;
-      if (activeSearch) activeSearch.abort();
-
-      var controller = new AbortController();
-      controller.listUrl = listUrl.href;
+    function streamSnapshotSearch(eventOrForm, automatic = false) {
+      var search = startSearch(eventOrForm, automatic);
+      if (!search) return;
+      var {controller, listUrl} = search;
       controller.progress = searchProgress({{ cl.list_per_page }});
-      activeSearch = controller;
       setSearchLoading(controller);
-      var requestedStart = isSubmission ? 0 : Math.max(0, (Number(new URL(location.href).searchParams.get("p")) - 1) * {{ cl.list_per_page }});
+      var requestedStart = Math.max(0, (Number(listUrl.searchParams.get("p")) - 1) * {{ cl.list_per_page }});
       // A later page can already be populated by the previous stream. Keep
       // it usable while this navigation resumes the search from its beginning.
       var searchMessage = !requestedStart || !document.querySelector("#result_list tbody tr[data-snapshot-id], .cards > .card, [data-snapshot-rows] > [data-snapshot-id]")
@@ -120,7 +88,6 @@
         controller.abort();
         clearSearchLoading(controller);
         if (searchMessage?.isConnected) {
-          searchMessage.removeAttribute("data-search-pending");
           searchMessage.textContent = error.message || "Search could not finish.";
         } else {
           var status = document.querySelector("#changelist .archivebox-search-stream-status");
@@ -129,14 +96,6 @@
             status.hidden = false;
           }
         }
-      }
-
-      function buildListUrl() {
-        var url = new URL(window.location.href);
-        url.searchParams.set("q", query);
-        url.searchParams.set("search_mode", mode);
-        if (isSubmission) url.searchParams.delete("p");
-        return url;
       }
 
       function updateCount() {
@@ -211,7 +170,17 @@
               var selectedIds = new Set(Array.from(currentMain.querySelectorAll('input.action-select:checked'), function(input) { return input.value; }));
               var selectAcross = currentMain.querySelector('input.select-across')?.value === '1';
               window.archiveboxRefreshLibraryExportLinks?.(doc, listUrl.searchParams);
-              currentMain.replaceWith(nextMain);
+              if (automatic) {
+                // Keep the live editor, caret, undo stack and mobile keyboard
+                // attached. The filter toggles close over one another.
+                for (const selector of ['#changelist-form', '#changelist-filter', '#changelist-toolbar-filter-toggle']) {
+                  currentMain.querySelector(selector)?.replaceWith(nextMain.querySelector(selector));
+                }
+                currentMain.querySelector('#changelist').className = nextMain.querySelector('#changelist').className;
+                nextMain = currentMain;
+              } else {
+                currentMain.replaceWith(nextMain);
+              }
               renderedRows = nextRows;
               previousSize = nextRows?.children.length || 0;
               actionCheckboxes = Array.from(nextMain.querySelectorAll("tr input.action-select"));
@@ -250,7 +219,7 @@
           if (response.status === 204) {
             finished = true;
             const headers = {"X-Requested-With": "XMLHttpRequest", "X-ArchiveBox-Search-Fragment": "rows"};
-            return renderResults(await fetch(listUrl, {headers, signal: controller.signal}));
+            return renderResults(await fetch(listUrl, {headers, signal: controller.signal, priority: automatic ? 'low' : 'auto'}));
           }
           if (response.status === 400) throw new Error(await response.text());
           if (!response.ok || !response.body || !(response.headers.get("Content-Type") || "").startsWith("text/plain")) {
@@ -283,15 +252,10 @@
           return read();
         })
         .catch(failSearch)
-        .finally(function() {
-          if (!failed) clearSearchLoading(controller);
-          controller.progress.stop();
-          if (activeSearch === controller) activeSearch = null;
-        });
+        .finally(() => finishSearch(controller, failed));
     }
 
-    document.addEventListener("input", cancelActiveSearch);
-    document.addEventListener("change", cancelActiveSearch);
+    watchSearchInput(streamSnapshotSearch);
     document.addEventListener("submit", streamSnapshotSearch);
     {% if request.GET.q and not cl.search_stream_complete %}
     var initialForm = document.getElementById("changelist-search");

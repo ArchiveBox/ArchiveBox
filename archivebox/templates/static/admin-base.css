@@ -1527,7 +1527,7 @@ body.change-list #changelist .actions .actions-tags-with-buttons[hidden] {
     max-width: 140px;
     height: 22px;
     padding: 0 6px;
-    border: 1px solid #e2e8f0;
+    border: 1px solid transparent;
     outline: none;
     font-size: 12px;
     font-family: inherit;
@@ -1537,6 +1537,10 @@ body.change-list #changelist .actions .actions-tags-with-buttons[hidden] {
     text-align: center;
     cursor: text;
     transition: width 0.15s ease, color 0.15s ease, border-color 0.15s ease, background 0.15s ease;
+}
+
+#content .tag-editor-inline input.tag-inline-input-sm:hover {
+    border-color: #e2e8f0;
 }
 
 #content .tag-editor-inline input.tag-inline-input-sm:focus {

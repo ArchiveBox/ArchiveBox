@@ -330,11 +330,42 @@ def test_editor_searches_only_within_active_view(live_server, admin_user, crawl,
         expect(rows).to_have_count(len(expected))
         editor.fill("title:")
         expect(page.locator("#changelist-search [role=option] .suggestion-name")).to_have_text(expected)
-        editor.fill("title:Match OR title:Wrong OR title:Private")
-        editor.press("Escape")
-        editor.press("Enter")
+        # Let typing start the real stream. Results must leave the caret in
+        # place so the next keystroke continues the same expression.
+        streams = []
+        page.on("request", lambda req: streams.append(parse_qs(urlsplit(req.url).query)["q"][0]) if "/search-stream/" in req.url else None)
+        # Keep typing across a tick. A trailing debounce would still have
+        # made no request when the last character is entered.
+        editor.press("End")
+        page.keyboard.type("Match", delay=420)
+        assert len(streams) == 1
+        assert "title:Match".startswith(streams[0]) and streams[0] != "title:Match"
+        with page.expect_request("**/search-stream/?*", timeout=5000):
+            editor.press("Escape")
+        expect(rows).to_have_count(1)
+        expect(rows.first).to_contain_text("Match")
+        expect(editor).to_be_focused()
+        assert streams[1:] == ["title:Match"]
+        # Hold the next real HTTP response in Chrome so Enter must cancel
+        # the in-flight automatic stream, even for an identical query.
+        network = page.context.new_cdp_session(page)
+        network.send("Network.enable")
+        network.send(
+            "Network.emulateNetworkConditions",
+            {"offline": False, "latency": 1000, "downloadThroughput": -1, "uploadThroughput": -1},
+        )
+        query = "title:Match OR title:Wrong OR title:Private"
+        with page.expect_request("**/search-stream/?*", timeout=5000) as automatic:
+            page.keyboard.type(" OR title:Wrong OR title:Private")
+            editor.press("Escape")
+        assert streams[1:] == ["title:Match", query]
+        with page.expect_event("requestfailed", predicate=lambda req: req == automatic.value, timeout=5000):
+            editor.press("Enter")
+        assert "ABORTED" in automatic.value.failure
+        network.detach()
         expect(rows).to_have_count(len(expected) - 1)
         expect(rows.filter(has_text="Match")).to_have_count(1)
+        assert streams[1:] == ["title:Match", query, query]
         # Enter on an empty editor uses a normal GET, unlike the streamed search.
         # It must restore the complete scoped list and all its active filter keys.
         page.get_by_role("button", name="Clear search", exact=True).click()

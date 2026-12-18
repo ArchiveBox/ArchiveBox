@@ -181,4 +181,5 @@ def test_machine_and_persona_save_at_both_right_edges(live_server, admin_user, b
         expect(top).not_to_be_in_viewport()
         page.goto(live_server.url + "/add/")
         expect(page.locator("[data-settings-submit]")).to_have_count(1)
-        expect(page.locator("#submit")).to_contain_text("Create Crawl")
+        expect(page.locator("#submit")).to_have_text("Save pages")
+        expect(page.locator("#submit")).to_have_attribute("title", "Create Crawl and Start Archiving")
