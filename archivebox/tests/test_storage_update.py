@@ -450,6 +450,16 @@ def test_storage_setup(admin_client, settings):
     options = storage_settings([cached.config], settings.SECRET_KEY)["remote"]["OPTIONS"]
     assert options["endpoint_url"] == "https://s3.minio-server.example.com"
     assert "region_name" not in options
+    assert "if_none_match" not in options
+    # Branded S3 endpoints carry no provider information in the hostname.
+    custom = {**data, "endpoint_url": "https://storage.example.org", "region_name": "us-west-004", "if_none_match": "never"}
+    assert admin_client.post(configure, custom, HTTP_HOST=ADMIN_TEST_HOST).status_code == 302
+    machine.refresh_from_db()
+    config = storage_settings([machine.config], settings.SECRET_KEY)
+    assert config["remote"]["OPTIONS"]["if_none_match"] is False
+    branded = storages.create_storage(config["remote"])
+    assert isinstance(branded, ArchiveS3Storage)
+    assert not branded.if_none_match
     response = admin_client.post(
         f"{url}configure/?provider=gcloud",
         {"bucket_name": "archive", "project_id": "archive", "credentials": "{}"},

@@ -530,16 +530,18 @@ def test_cold_replay_folds_unicode_keys_for_ascii_requests(snapshot, settings, c
 
 
 @pytest.mark.parametrize(
-    ("endpoint", "conditional"),
+    ("endpoint", "override", "conditional"),
     [
-        (None, True),
-        ("https://s3.us-west-002.backblazeb2.com", False),
-        ("https://s3.eu-central-003.backblazeb2.com:443/", False),
-        ("https://s3.us-west-002.backblazeb2.com.example.org", True),
-        ("http://minio:9000", True),
+        (None, None, True),
+        ("https://s3.us-west-002.backblazeb2.com", None, False),
+        ("https://s3.eu-central-003.backblazeb2.com:443/", None, False),
+        ("https://s3.us-west-002.backblazeb2.com.example.org", None, True),
+        ("http://minio:9000", None, True),
+        ("https://storage.example.org", False, False),
+        ("https://s3.eu-central-003.backblazeb2.com", True, True),
     ],
 )
-def test_s3_signs_create_only_on_object_publication(snapshot, endpoint, conditional):
+def test_s3_signs_create_only_on_object_publication(snapshot, endpoint, override, conditional):
     from secrets import token_hex
     from urllib.parse import parse_qs, urlsplit
 
@@ -554,6 +556,7 @@ def test_s3_signs_create_only_on_object_publication(snapshot, endpoint, conditio
         access_key=token_hex(12),
         secret_key=token_hex(24),
         endpoint_url=endpoint,
+        if_none_match=override,
         client_config=Config(signature_version="s3v4"),
     )
     client = storage.bucket.meta.client

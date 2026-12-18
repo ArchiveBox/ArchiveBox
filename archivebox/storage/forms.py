@@ -33,6 +33,11 @@ class ConnectionForm(forms.Form):
                 choices=[("auto", "Automatic"), ("path", "Path style"), ("virtual", "Virtual hosted")],
                 required=False,
             )
+            fields["if_none_match"] = forms.ChoiceField(
+                label="If-None-Match on upload",
+                choices=[("", "Automatic"), ("always", "Always"), ("never", "Never")],
+                required=False,
+            )
             fields["access_key"] = password("Access key ID")
             fields["secret_key"] = password("Secret access key")
         elif provider == "azure":
@@ -155,6 +160,8 @@ class ConnectionForm(forms.Form):
 
     def connection(self):
         options = {key: value for key, value in self.cleaned_data.items() if value != ""}
+        if "if_none_match" in options:
+            options["if_none_match"] = options["if_none_match"] == "always"
         data = {"provider": self.provider, "upload": options.pop("upload", False)}
         data["cache_max_bytes"] = options.pop("cache_max_bytes", 0) or 0
         if self.provider == "sftp":
