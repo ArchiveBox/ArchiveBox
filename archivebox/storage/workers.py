@@ -149,6 +149,11 @@ def upload_file(storage, name, expected, existing, replacement=None):
     with path.open("rb") as source:
         if fingerprint(os.fstat(source.fileno())) != expected:
             raise OSError(f"Changed before upload: {name}")
+        # Save the digest for eviction. A same-size rewrite can
+        # restore mtime inside a single filesystem ctime tick. Hash the
+        # opened upload source, never a later replacement at this path.
+        digest = hashlib.file_digest(source, "sha256").hexdigest()
+        source.seek(0)
         exists = name in existing if existing is not None else remote.exists(name)
         if exists and replacement:
             replace_output(remote, name, source, existing, replacement[2])
@@ -166,6 +171,7 @@ def upload_file(storage, name, expected, existing, replacement=None):
                     raise OSError(f"Storage changed the archive key: {name}")
     if fingerprint(path.lstat()) != expected:
         raise OSError(f"Changed during upload: {name}")
+    return digest
 
 
 def checkpoint_path(storage, capture):
@@ -303,7 +309,15 @@ def _upload_capture(capture, storage, since, candidates, stack):
                 if "/" in relative and not relative.startswith("hashes/"):
                     total += info.st_size
                     last_used = max(last_used, info.st_atime, info.st_mtime, info.st_ctime)
-            if completed.get(relative) != signature:
+            # Existing metadata-only checkpoints are still valid for
+            # incremental scans. Verify them against remote storage before
+            # admitting files to eviction on a full cache-limited pass.
+            prior_signature = completed.get(relative, [])
+            if (
+                not isinstance(prior_signature, list)
+                or prior_signature[:5] != signature
+                or (candidates is not None and len(prior_signature) != 6)
+            ):
                 pending[name] = signature
         if not pending:
             continue
@@ -361,7 +375,7 @@ def _upload_capture(capture, storage, since, candidates, stack):
         for job in as_completed(jobs):
             name = jobs[job]
             try:
-                job.result()
+                digest = job.result()
             except Exception as exc:
                 completed.pop(name.removeprefix(prefix), None)
                 failure = failure or exc
@@ -375,7 +389,7 @@ def _upload_capture(capture, storage, since, candidates, stack):
                             replaced.append(name)
                             fields["archiveresult_id"] = replacements[name][0]
                         catalog.filter(snapshot=capture, path=name).update(**fields)
-                completed[name.removeprefix(prefix)] = pending[name]
+                completed[name.removeprefix(prefix)] = [*pending[name], digest]
         if replaced:
             # One queue entry per peer and batch, only after successful
             # publication. Local reads never need to ask another machine.
@@ -455,7 +469,7 @@ def sealed_captures(since, retry):
             remaining = rows.filter(pk__lt=page[-1].pk)
 
 
-def remove_uploaded(path, info):
+def remove_uploaded(path, info, digest):
     from uuid import uuid4
 
     # Rename changes ctime. Pin the local inode and compare its contents
@@ -464,7 +478,8 @@ def remove_uploaded(path, info):
     with path.open("rb") as source:
         if fingerprint(os.fstat(source.fileno())) != fingerprint(info):
             return False
-        before = hashlib.file_digest(source, "sha256").digest()
+        if hashlib.file_digest(source, "sha256").hexdigest() != digest:
+            return False
         if fingerprint(os.fstat(source.fileno())) != fingerprint(info):
             return False
         staged = path.with_name(f".archivebox-{uuid4().hex}")
@@ -475,7 +490,7 @@ def remove_uploaded(path, info):
             if fingerprint(current)[:-1] != fingerprint(info)[:-1] or current.st_nlink != 1:
                 return False
             source.seek(0)
-            if hashlib.file_digest(source, "sha256").digest() != before or fingerprint(staged.lstat()) != fingerprint(current):
+            if hashlib.file_digest(source, "sha256").hexdigest() != digest or fingerprint(staged.lstat()) != fingerprint(current):
                 return False
             staged.unlink()
             removed = True
@@ -526,7 +541,10 @@ def trim_snapshot(storage, pk, checkpoint, excess, cutoff):
             continue
         if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_size != size:
             continue
-        if max(info.st_atime, info.st_mtime, info.st_ctime) > cutoff or fingerprint(info) != completed[key]:
+        signature = completed[key]
+        if not isinstance(signature, list) or len(signature) != 6:
+            continue
+        if max(info.st_atime, info.st_mtime, info.st_ctime) > cutoff or fingerprint(info) != signature[:5]:
             continue
         # The upload already succeeded for this destination and fingerprint.
         # Recheck only local state in case a rerun or writer took over.
@@ -534,9 +552,9 @@ def trim_snapshot(storage, pk, checkpoint, excess, cutoff):
             break
         if not outputs.filter(path=name, size=size).exists():
             continue
-        if fingerprint(path.lstat()) != completed[key]:
+        if fingerprint(path.lstat()) != signature[:5]:
             continue
-        if not remove_uploaded(path, info):
+        if not remove_uploaded(path, info, signature[5]):
             continue
         completed.pop(key)
         freed += size

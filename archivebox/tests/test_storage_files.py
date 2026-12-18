@@ -1,5 +1,6 @@
 """Archive names are relative to the existing archive mount on every backend."""
 
+import hashlib
 import json
 from pathlib import Path
 
@@ -431,11 +432,14 @@ def test_cache_reclaims_uploaded_sealed_outputs_without_remote_io(snapshot, sett
     reconcile(storage, {})
     remote = bucket / output.relative_to(CONSTANTS.ARCHIVE_DIR)
     assert remote.read_bytes() == output.read_bytes() == original
+    from archivebox.storage.workers import checkpoint_path, read_checkpoint
+
+    assert read_checkpoint(checkpoint_path(storage, snapshot))["screenshot/Preview.png"][-1] == hashlib.sha256(original).hexdigest()
     reconcile(storage, {}, max_bytes=1)
     assert output.exists()
     # Make the bucket unreachable after the upload. Completed files need
     # neither a HEAD nor a GET to repeat the command or reclaim local space.
-    from archivebox.storage.workers import checkpoint_path, read_checkpoint, upload
+    from archivebox.storage.workers import upload
 
     offline = bucket.rename(tmp_path / "offline")
     bucket.touch()
@@ -474,7 +478,7 @@ def test_eviction_keeps_a_concurrent_replacement(tmp_path):
     replacement = tmp_path / "replacement"
     replacement.write_bytes(b"new")
     replacement.replace(output)
-    assert not remove_uploaded(output, before)
+    assert not remove_uploaded(output, before, hashlib.sha256(b"old").hexdigest())
     assert output.read_bytes() == b"new"
     assert list(tmp_path.iterdir()) == [output]
 
@@ -637,7 +641,10 @@ def test_eviction_preserves_in_place_rewrite(tmp_path):
     uploaded = path.stat()
     path.write_bytes(b"new")
     os.utime(path, ns=(uploaded.st_atime_ns, uploaded.st_mtime_ns))
-    assert not remove_uploaded(path, uploaded)
+    digest = hashlib.sha256(b"old").hexdigest()
+    assert not remove_uploaded(path, uploaded, digest)
+    # Even when all metadata matches, the recorded bytes must match too.
+    assert not remove_uploaded(path, path.stat(), digest)
     assert path.read_bytes() == b"new"
 
 

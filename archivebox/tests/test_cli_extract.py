@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# ci-workers: 2
+# The extract commands each start a supervisor and Chrome. Bound simultaneous
+# cold browser launches on the same runner without changing readiness limits.
 """Tests for archivebox extract command."""
 
 import shutil
