@@ -50,7 +50,7 @@ class ArchiveS3Storage(S3Storage):
     secret_key: str | None
     _roots_lock = Lock()
 
-    def __init__(self, **options):
+    def __init__(self, *, if_none_match: bool | None = None, **options):
         options.setdefault("file_overwrite", True)
         options.setdefault("max_memory_size", 8 * 1024 * 1024)
         options.setdefault(
@@ -65,16 +65,19 @@ class ArchiveS3Storage(S3Storage):
         )
         super().__init__(**options)
 
+        # B2 rejects conditional creates with 501. Branded endpoints have
+        # no provider suffix, so an explicit setting wins over detection.
+        # Never downgrade a failed conditional write and retry it unconditionally.
+        if if_none_match is None:
+            host = (urlsplit(self.endpoint_url or "").hostname or "").rstrip(".")
+            parts = host.split(".")
+            if_none_match = not (len(parts) == 4 and parts[0] == "s3" and parts[1] and parts[2:] == ["backblazeb2", "com"])
+        self.if_none_match = if_none_match
+
     def _create_session(self):
         session = super()._create_session()
-        # B2 returns 501 for If-None-Match on writes. Its worker still claims
-        # the capture and reconciles existing prefixes before publishing.
-        # Decide before sending data. Never retry a failed conditional PUT
-        # as an unconditional overwrite on an unknown S3 endpoint.
-        host = (urlsplit(self.endpoint_url or "").hostname or "").rstrip(".")
-        match host.split("."):
-            case ["s3", region, "backblazeb2", "com"] if region:
-                return session
+        if not self.if_none_match:
+            return session
 
         # The managed transfer API rejects IfNoneMatch in ExtraArgs. Apply
         # the condition before signing, only to operations publishing a key.
