@@ -164,6 +164,52 @@ def test_settings_streaming_preserves_the_complete_form(client, admin_user, page
 
 
 @pytest.mark.django_db(transaction=True)
+def test_add_stream_builds_plugin_choices_only_after_the_url_field(client, admin_user, monkeypatch):
+    from archivebox.core.forms import AddLinkForm
+
+    persona = Persona.get_or_create_default()
+    persona.config = {**persona.config, "WGET_ENABLED": False, "SINGLEFILE_ENABLED": True}
+    persona.save(update_fields=["config"])
+    client.force_login(admin_user)
+    buffered = client.get("/add/", HTTP_HOST=ADMIN_TEST_HOST)
+    assert buffered.status_code == 200 and not buffered.streaming
+    eager_form = buffered.context["form"]
+
+    calls = []
+    original = AddLinkForm.build_plugin_groups
+
+    def track(form, *args, **kwargs):
+        before = str(form.media)
+        result = original(form, *args, **kwargs)
+        calls.append((before, str(form.media), form))
+        return result
+
+    monkeypatch.setattr(AddLinkForm, "build_plugin_groups", track)
+    browser = AsyncClient()
+    browser.cookies.update(client.cookies)
+
+    async def read():
+        response = await browser.request(method="GET", path="/add/", headers=[(b"host", ADMIN_TEST_HOST.encode())])
+        assert response.status_code == 200 and response.streaming
+        assert not calls
+        body = response.streaming_content
+        prefix = await anext(body)
+        assert b'id="id_url"' in prefix and b'id="plugin-settings"' not in prefix
+        assert not calls
+        return prefix + b"".join([chunk async for chunk in body])
+
+    streamed = async_to_sync(read)()
+    assert len(calls) == 1
+    before, after, deferred_form = calls[0]
+    assert before == after == str(eager_form.media)
+    assert deferred_form.initial["config"] == eager_form.initial["config"]
+    assert settings_grid(streamed) == settings_grid(buffered.content)
+    document = html.fromstring(streamed)
+    assert not document.xpath('//input[contains(@class, "plugin-section-toggle") and @value="wget"]')[0].get("checked")
+    assert document.xpath('//input[contains(@class, "plugin-section-toggle") and @value="singlefile" and @checked]')
+
+
+@pytest.mark.django_db(transaction=True)
 def test_settings_streaming_leaves_timing_custom_templates_and_validation_buffered(client, admin_user, settings):
     Persona.get_or_create_default()
     client.force_login(admin_user)

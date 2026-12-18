@@ -37,6 +37,20 @@ def _csrf_callback(callback, request):
 
 def render_settings_grid(context, form):
     template = context.template.engine.get_template("plugins/plugin_config_grid.html")
+    if prepare := context.get("prepare_add_plugin_groups"):
+        if defer := context.get("defer_settings_grid"):
+            values = context.flatten()
+            values.pop("defer_settings_grid", None)
+            values.pop("prepare_add_plugin_groups", None)
+            render_context = context.new(values)
+
+            def render_add_grid():
+                prepare()
+                with render_context.push(plugin_groups=form.plugin_groups):
+                    return template.render(render_context)
+
+            return defer(render_add_grid)
+        prepare()
     # Resolve settings and binary links before sending headers. The deferred
     # callback only renders the built-in settings grid from this request's data.
     with context.push(plugin_groups=form.plugin_groups):
@@ -48,6 +62,16 @@ def render_settings_grid(context, form):
 
 
 def stream_ui_response(request, response):
+    streamed = _stream_ui_response(request, response)
+    if (context := getattr(response, "context_data", None)) and "defer_settings_grid" not in context:
+        # The ordinary render must see the same populated form even when an
+        # existing streaming guard rejects this response.
+        if prepare := context.pop("prepare_add_plugin_groups", None):
+            prepare()
+    return streamed
+
+
+def _stream_ui_response(request, response):
     if (
         not isinstance(request, ASGIRequest)
         or request.method != "GET"

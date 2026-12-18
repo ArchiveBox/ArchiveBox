@@ -24,6 +24,7 @@ from django.contrib.sessions.models import Session
 from django.contrib.sessions.backends.db import SessionStore
 from django.core import signing
 from django.core.exceptions import ValidationError
+from django.core.handlers.asgi import ASGIRequest
 from django.core.paginator import InvalidPage
 from django.db import connection
 from django.db.models import Case, Q, When
@@ -2461,8 +2462,7 @@ class AddView(UserPassesTestMixin, FormView):
             if can_override_crawl_config
             else {}
         )
-        if can_override_crawl_config and self.request.method in {"GET", "HEAD"} and not form.is_bound:
-            form.build_plugin_groups(form.default_config, binary_url_lookup=binary_url_lookup)
+        build_groups = can_override_crawl_config and self.request.method in {"GET", "HEAD"} and not form.is_bound
         persona_config_map = {
             persona.name: self._persona_config_data(persona, config, binary_url_lookup, can_override=can_override_crawl_config)
             for persona, config in persona_configs
@@ -2475,11 +2475,22 @@ class AddView(UserPassesTestMixin, FormView):
                 form.initial["config"] = {
                     key: value for key, value in persona_config_map[selected]["config"].items() if value not in (None, "")
                 }
+
+        def prepare_plugin_groups():
+            if build_groups:
+                form.build_plugin_groups(form.default_config, binary_url_lookup=binary_url_lookup)
+            if resolve_on_selection and configured_personas and can_override_crawl_config:
                 for group in form.plugin_groups:
                     for card in group["plugins"]:
                         key = card["enabled_config_key"]
                         if key in form.default_config:
                             card["checked"] = bool(form.default_config[key])
+
+        if build_groups and resolve_on_selection and self.request.method == "GET" and isinstance(self.request, ASGIRequest):
+            # Only the built-in grid uses the plugin choices and cards during rendering.
+            context["prepare_add_plugin_groups"] = prepare_plugin_groups
+        else:
+            prepare_plugin_groups()
         recent_personas = sorted(personas, key=operator.attrgetter("created_at"), reverse=True)[:5]
         return {
             **context,
