@@ -292,10 +292,7 @@ def delete_crawl(request: HttpRequest, crawl_id: str):
     with transaction.atomic():
         # The runner must stop these output writers before normal cancellation
         # cleanup, or DELETE waits for their graceful shutdown under the crawl lock.
-        crawl.snapshot_set.filter(status=Snapshot.StatusChoices.STARTED).request_delete()
-        # Count inside this transaction. As soon as we commit, the runner
-        # can remove these snapshots before we acquire the crawl lock.
-        snapshot_count = crawl.snapshot_set.count()
+        requested = crawl.snapshot_set.filter(status=Snapshot.StatusChoices.STARTED).request_delete()
         crawl.cancel()
 
     from archivebox.crawls.locks import crawl_lifecycle_lock
@@ -305,8 +302,12 @@ def delete_crawl(request: HttpRequest, crawl_id: str):
         # Cancellation still needs to settle open children, but a sealed
         # child awaiting a plugin retry is already safe to remove.
         run_pending_crawls(crawl_id=crawl_id_str, daemon=False, skip_sealed_snapshot_maintenance=True)
-        crawl = get_crawl_by_ref(crawl_id_str)
-        deleted_count, _ = crawl.delete()
+    # The worker may already have removed the requested rows. Count the
+    # other children after writers stop, including any added during cancellation.
+    # Directory resolution and removal must run outside the lifecycle lock.
+    crawl = get_crawl_by_ref(crawl_id_str)
+    snapshot_count = requested + crawl.snapshot_set.exclude(status=Snapshot.DELETING_STATE).count()
+    deleted_count, _ = crawl.delete()
     return {
         "success": True,
         "crawl_id": crawl_id_str,

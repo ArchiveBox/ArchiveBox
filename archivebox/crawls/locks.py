@@ -19,6 +19,7 @@ from archivebox.misc.db import sqlite_immediate_transaction_mode, uses_crawl_cla
 class _LifecycleLockState:
     def __init__(self) -> None:
         self.thread_lock = threading.RLock()
+        self.claim_key: str | None = None
         self.users = 0
         self.depth = 0
         self.file: IO[str] | None = None
@@ -265,7 +266,12 @@ def _claim_crawl(key, process):
             .exclude(env__has_key="CRAWL_ID")
             .update(env={**process.env, "CRAWL_ID": key}, retry_at=Now() + timedelta(seconds=ACTIVE_STATE_LEASE_SECONDS)),
         )
-        if claimed and crawl.status != Crawl.StatusChoices.SEALED and process.process_type == Process.TypeChoices.ORCHESTRATOR:
+        if (
+            claimed
+            and uses_crawl_claims()
+            and crawl.status != Crawl.StatusChoices.SEALED
+            and process.process_type == Process.TypeChoices.ORCHESTRATOR
+        ):
             # Publish both claims together. Even a hard local process kill
             # leaves the machine time to resume via the replacement runner.
             queue_crawl_on_machine(key, process.machine_id)
@@ -311,16 +317,26 @@ def crawl_claim_lost() -> bool:
 
 @contextmanager
 def crawl_lifecycle_lock(crawl_id: str, *, blocking: bool = True) -> Iterator[bool]:
+    from django.conf import settings
     from archivebox.uuid_compat import compact_uuid
 
-    key = str(compact_uuid(crawl_id)) if uses_crawl_claims() else str(crawl_id)
-    with _lifecycle_lock(f"crawl:{key}", crawl_lifecycle_lock_path(key)):
-        # Direct execution, child admission and API cleanup nest for the same
-        # crawl. Only the outermost operation publishes and releases ownership.
-        if not uses_crawl_claims() or _held_locks.get()[-1].depth > 1:
+    if not uses_crawl_claims() and "archive_remote" not in settings.STORAGES:
+        with _lifecycle_lock(f"crawl:{crawl_id}", crawl_lifecycle_lock_path(crawl_id)):
             yield True
-            return
+        return
 
+    # A renewable Process claim already serializes admission. Keep the
+    # callback scope for nested runners, without pinning a thread or file
+    # lock while a cold snapshot is materialized.
+    key = str(compact_uuid(crawl_id))
+    if any(state.claim_key == key and state.depth for state in _held_locks.get()):
+        yield True
+        return
+    state = _LifecycleLockState()
+    state.claim_key = key
+    state.depth = 1
+    context_token = _held_locks.set((*_held_locks.get(), state))
+    try:
         from archivebox.crawls.models import Crawl
         from archivebox.machine.models import Process
         from archivebox.core.shutdown_util import raise_if_shutdown_requested
@@ -365,6 +381,12 @@ def crawl_lifecycle_lock(crawl_id: str, *, blocking: bool = True) -> Iterator[bo
                 if status is None or status == Crawl.StatusChoices.SEALED:
                     _queued_crawls().filter(env__CRAWL_ID=key).delete()
                 Process.objects.filter(pk=process.pk, env__CRAWL_ID=key).update(env=previous_env, retry_at=previous_retry)
+    finally:
+        with _registry_lock:
+            state.depth = 0
+        _held_locks.reset(context_token)
+        for callback in state.after_release:
+            callback()
 
 
 @contextmanager

@@ -201,7 +201,9 @@ def restore_snapshot(snapshot, prefix=""):
     storage = archive_storage()
     root = snapshot.output_dir.relative_to(CONSTANTS.ARCHIVE_DIR).as_posix()
     name = f"{root}/{prefix}" if prefix else root
-    for relative, _ in storage.children(name):
+    # Exhaust the catalog query before downloading. An open SQLite cursor
+    # can hold a read transaction for the duration of every cold transfer.
+    for relative, _ in list(storage.children(name)):
         # The listing already selected recorded paths. Avoid a second SQL
         # lookup per file, and match a local walk when old receipts mention
         # vanished runtime files. Other remote errors must propagate.

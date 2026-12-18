@@ -302,17 +302,18 @@ class Crawl(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelWith
         from django.db import connections, router
         from django.db.models.deletion import Collector
         from archivebox.core.models import ArchiveResult
+        from archivebox.misc.db import sqlite_immediate_transaction_mode
 
         using = using or router.db_for_write(type(self), instance=self)
         connection = connections[using]
-        if connection.vendor != "sqlite" or connection.in_atomic_block or self.pk is None:
+        if connection.in_atomic_block or self.pk is None:
             return super().delete(using=using, keep_parents=keep_parents)
         collector = Collector(using=using, origin=self)
         collector.collect([self], keep_parents=keep_parents)
         prepared = []
         try:
             # Resolving an archive path can touch remote storage. Preserve the
-            # existing containment check without pinning SQLite's writer.
+            # existing containment check before opening the delete transaction.
             for _model, obj in collector.instances_with_model():
                 if isinstance(obj, ModelWithOutputDir):
                     # The snapshot owns its entire plugin tree. Looking it up
@@ -324,12 +325,8 @@ class Crawl(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelWith
                     prepared.append(obj)
             # Signals read inside the collector's transaction before its first
             # UPDATE. SQLite cannot upgrade that snapshot after another commit.
-            previous_mode = connection.transaction_mode
-            connection.transaction_mode = "IMMEDIATE"
-            try:
+            with sqlite_immediate_transaction_mode(using):
                 return collector.delete()
-            finally:
-                connection.transaction_mode = previous_mode
         finally:
             for obj in prepared:
                 del obj._prepared_delete_paths

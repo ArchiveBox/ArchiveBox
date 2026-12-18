@@ -223,6 +223,40 @@ def test_worker_uses_seals_and_recovers_late_subprocess_writes(snapshot, setting
     assert dest.read_bytes() == path.read_bytes()
 
 
+@pytest.mark.django_db(transaction=True)
+def test_remote_restore_releases_database_and_filesystem_locks(snapshot, settings, tmp_path):
+    import fcntl
+
+    from django.db import connection
+    from archivebox.crawls.locks import crawl_lifecycle_lock, crawl_lifecycle_lock_path
+    from archivebox.storage.backends import restore_snapshot
+    from archivebox.storage.workers import reconcile
+
+    settings.STORAGES = {
+        **settings.STORAGES,
+        "archive_remote": {"BACKEND": "django.core.files.storage.FileSystemStorage", "OPTIONS": {"location": tmp_path / "bucket"}},
+    }
+    output = snapshot.output_dir / "notes.txt"
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_text(snapshot.url)
+    assert snapshot.seal()
+    reconcile(storages["archive"], {})
+    output.unlink()
+    key = str(snapshot.crawl_id)
+    with crawl_lifecycle_lock(key) as claimed:
+        assert claimed and not connection.in_atomic_block
+        with crawl_lifecycle_lock(key, blocking=False) as nested:
+            assert nested
+            # A second descriptor must be able to acquire the file lock
+            # while the runner still owns its renewable database claim.
+            lock = crawl_lifecycle_lock_path(key)
+            lock.parent.mkdir(parents=True, exist_ok=True)
+            with lock.open("a") as handle:
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            restore_snapshot(snapshot)
+    assert output.read_text() == snapshot.url
+
+
 def test_recorded_metadata_needs_no_remote_access(snapshot, settings, tmp_path):
     # A real filesystem with a regular file where the bucket directory should
     # be causes any attempted listing or open underneath it to fail.

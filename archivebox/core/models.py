@@ -5790,18 +5790,21 @@ class ArchiveResult(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithNotes):
             raise ValueError(f"Invalid plugin directory: {plugin!r}")
         # Legacy results without a plugin own no directory, but their bytes
         # and index entries still belong to the snapshot until deletion.
-        paths = self._delete_cleanup_paths() if plugin else ()
         if getattr(self, "_prepared_delete_paths", None) == ():
             return  # The enclosing crawl already scheduled the snapshot directory.
 
         def cleanup() -> None:
-            results = type(self).objects.using(using) if using else type(self).objects
-            if paths and not results.filter(snapshot_id=snapshot_id, plugin=plugin).exists():
-                type(self).delete_output_paths(paths)
+            # Legacy layout selection can stat remote mounts. Resolve the
+            # surviving snapshot only after the deletion has committed.
+            snapshot = Snapshot.objects.using(using).filter(pk=snapshot_id).first()
+            if snapshot is None:
+                return
+            results = type(self).objects.using(using)
+            if plugin and not results.filter(snapshot_id=snapshot_id, plugin=plugin).exists():
+                type(self).delete_output_paths((snapshot.output_dir / plugin,))
             type(self).refresh_snapshot_output_sizes({snapshot_id})
-            snapshot = Snapshot.objects.filter(pk=snapshot_id).first()
-            if snapshot:
-                snapshot.write_index_jsonl(deleted_result_id=result_id)
+            snapshot.refresh_from_db(fields=["output_size", "modified_at"])
+            snapshot.write_index_jsonl(deleted_result_id=result_id)
 
         transaction.on_commit(cleanup, using=using)
 
