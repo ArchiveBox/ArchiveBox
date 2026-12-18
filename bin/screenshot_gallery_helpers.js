@@ -64,7 +64,38 @@ function needsNoSandbox() {
 }
 
 function addLaunchArg(args, arg) {
-  if (!args.includes(arg)) args.push(arg);
+  const name = arg.split('=', 1)[0];
+  const index = args.findIndex((existing) => existing.split('=', 1)[0] === name);
+  if (index === -1) args.push(arg);
+  else args[index] = arg;
+}
+
+function screenshotChromeArgs() {
+  let extra;
+  try {
+    extra = JSON.parse(process.env.CHROME_ARGS_EXTRA || '[]');
+  } catch {
+    throw new Error('CHROME_ARGS_EXTRA must be a JSON array of strings');
+  }
+  if (!Array.isArray(extra) || extra.some((arg) => typeof arg !== 'string')) {
+    throw new Error('CHROME_ARGS_EXTRA must be a JSON array of strings');
+  }
+  const args = [];
+  // These separate Puppeteer launches must use the gallery's configured
+  // WebGL backend and proxy without inheriting extractor profile or sandbox flags.
+  for (const arg of extra) {
+    if (arg === '--enable-unsafe-swiftshader' || /^--(?:use-gl|use-angle|proxy-server|proxy-bypass-list)=/.test(arg)) {
+      addLaunchArg(args, arg);
+    }
+  }
+  if (process.env.SCREENSHOT_HOST_RESOLVER_RULES) {
+    addLaunchArg(args, `--host-resolver-rules=${process.env.SCREENSHOT_HOST_RESOLVER_RULES}`);
+  }
+  if (needsNoSandbox()) {
+    addLaunchArg(args, '--no-sandbox');
+    addLaunchArg(args, '--disable-setuid-sandbox');
+  }
+  return args;
 }
 
 async function waitForVisibleCardPreviews(page, timeout = 45000) {
@@ -346,17 +377,10 @@ async function takeScreenshot() {
     headless: true,
     defaultViewport: { width, height },
     executablePath: chromePath(),
-    args: [],
+    args: screenshotChromeArgs(),
   };
   if (process.env.SCREENSHOT_USER_DATA_DIR) {
     launchOptions.userDataDir = path.resolve(process.env.SCREENSHOT_USER_DATA_DIR);
-  }
-  if (process.env.SCREENSHOT_HOST_RESOLVER_RULES) {
-    addLaunchArg(launchOptions.args, `--host-resolver-rules=${process.env.SCREENSHOT_HOST_RESOLVER_RULES}`);
-  }
-  if (needsNoSandbox()) {
-    addLaunchArg(launchOptions.args, '--no-sandbox');
-    addLaunchArg(launchOptions.args, '--disable-setuid-sandbox');
   }
   const browser = await require('puppeteer').launch(launchOptions);
   let page;
@@ -1686,12 +1710,8 @@ async function setupGallery(adminBaseUrl, username, phase) {
       height: Number(process.env.SCREENSHOT_HEIGHT || 1000),
     },
     protocolTimeout: 300000,
-    args: [],
+    args: screenshotChromeArgs(),
   };
-  if (needsNoSandbox()) {
-    addLaunchArg(launchOptions.args, '--no-sandbox');
-    addLaunchArg(launchOptions.args, '--disable-setuid-sandbox');
-  }
   const executablePath = process.env.CHROME_BINARY || process.env.PUPPETEER_EXECUTABLE_PATH;
   if (executablePath && fs.existsSync(executablePath)) launchOptions.executablePath = executablePath;
 

@@ -67,6 +67,79 @@ assert.equal(alertReads, previousReads);
     assert result.returncode == 0, result.stderr
 
 
+@pytest.mark.parametrize("setup", [False, True])
+def test_gallery_puppeteer_launch_uses_configured_webgl_and_proxy(tmp_path, setup):
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("Node is required to test the gallery helper")
+    helper = Path(__file__).resolve().parents[2] / "bin/screenshot_gallery_helpers.js"
+    preload = tmp_path / "puppeteer-stub.cjs"
+    preload.write_text(
+        """
+const Module = require('node:module');
+const load = Module._load;
+Module._load = function(name, ...args) {
+  if (name !== 'puppeteer') return load.call(this, name, ...args);
+  return {
+    launch(options) {
+      console.log(JSON.stringify(options.args));
+      throw new Error('owned Puppeteer launch stub');
+    },
+  };
+};
+""",
+    )
+    proxy = "--proxy-server=http://proxy.invalid:3128"
+    bypass = "--proxy-bypass-list=*.invalid;*.test"
+    rules = "MAP *.archivebox.localhost 127.0.0.1,MAP archivebox.localhost 127.0.0.1"
+    env = {
+        **os.environ,
+        "CHROME_BINARY": node,
+        "CHROME_ARGS_EXTRA": json.dumps(
+            [
+                "--use-angle=default",
+                "--use-gl=angle",
+                "--proxy-server=http://old-proxy.invalid:3128",
+                "--use-angle=swiftshader-webgl",
+                "--enable-unsafe-swiftshader",
+                "--enable-unsafe-swiftshader",
+                proxy,
+                bypass,
+                "--no-proxy-server",
+                "--no-sandbox",
+                "--host-resolver-rules=MAP * 127.0.0.1",
+            ],
+        ),
+        "DISPLAY": ":1",
+        "NODE_OPTIONS": "",
+        "SCREENSHOT_HOST_RESOLVER_RULES": rules,
+        "SCREENSHOT_USER_DATA_DIR": str(tmp_path / "profile"),
+    }
+    base_url = "http://admin.archivebox.localhost:5797"
+    args = ["setup", base_url, "fixture", "prepare"] if setup else [base_url, str(tmp_path / "output.png")]
+    result = subprocess.run(
+        [node, "--require", str(preload), str(helper), *args],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=15,
+        check=False,
+    )
+    assert result.returncode == 1
+    assert "owned Puppeteer launch stub" in result.stderr
+    assert sorted(json.loads(result.stdout)) == sorted(
+        [
+            "--use-angle=swiftshader-webgl",
+            "--use-gl=angle",
+            "--enable-unsafe-swiftshader",
+            proxy,
+            bypass,
+            f"--host-resolver-rules={rules}",
+        ],
+    )
+    assert not (tmp_path / "profile").exists()
+
+
 def test_gallery_recipe_settings_reach_the_running_supervisor():
     helper = Path(__file__).resolve().parents[2] / "bin/screenshot_gallery_helpers.py"
     spec = importlib.util.spec_from_file_location("screenshot_gallery_helpers", helper)
