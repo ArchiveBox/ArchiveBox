@@ -575,3 +575,35 @@ def test_storage_check_validates_without_saving(admin_client, django_user_model)
     assert response.json() == {"error": "Invalid bucket name.", "field": "bucket_name"}
     assert secret.encode() not in response.content
     assert not Machine.objects.filter(config__has_key=TOKEN).exists()
+
+
+@pytest.mark.django_db(transaction=True)
+def test_html_thumbnail_during_upload(snapshot, bucket, client):
+    from archivebox.core.routes_util import get_snapshot_host
+    from archivebox.storage.workers import upload_claim
+
+    snapshot.config = {"PERMISSIONS": "public"}
+    snapshot.save(update_fields=["config"])
+    local = snapshot.output_dir / "dom/output.html"
+    local.parent.mkdir(parents=True, exist_ok=True)
+    local.write_text(f"<html><body>{snapshot.url}</body></html>")
+    assert snapshot.seal()
+    name = local.relative_to(CONSTANTS.ARCHIVE_DIR).as_posix()
+    File.objects.get_or_create(snapshot=snapshot, path=name)
+    # A peer can see the inventory before it has local bytes or a published object.
+    source = local.rename(local.with_suffix(".pending"))
+    host = get_snapshot_host(str(snapshot.pk))
+    url = "/dom/output.html?preview=thumbnail"
+    with upload_claim(snapshot):
+        pending = client.get(url, HTTP_HOST=host)
+        assert pending.status_code == 503
+        assert pending["Retry-After"] == "2"
+        assert pending["Cache-Control"] == "private, no-store"
+    assert client.get(url, HTTP_HOST=host).status_code == 404
+    remote = bucket / name
+    remote.parent.mkdir(parents=True, exist_ok=True)
+    source.rename(remote)
+    response = client.get(url, HTTP_HOST=host)
+    assert response.status_code == 200
+    assert snapshot.url.encode() in response.content
+    assert local.read_bytes() == remote.read_bytes()

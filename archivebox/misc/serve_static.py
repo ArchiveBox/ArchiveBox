@@ -171,7 +171,7 @@ def _resolve_contained_path(root: Path, path: Path, *, resolved: Path | None = N
                 for part in parts:
                     current /= part
                     try:
-                        is_link = stat.S_ISLNK(current.lstat().st_mode)
+                        is_link = stat.S_ISLNK(os.lstat(current).st_mode)
                     except (FileNotFoundError, NotADirectoryError):
                         # No descendant of a missing/non-directory component can
                         # be a symlink. Preserve the lexical path for the normal
@@ -1826,10 +1826,14 @@ def _serve_static_response(
     # Heuristic fix: some archived HTML outputs are stored with HTML-escaped markup
     # or markdown sources. If so, render sensibly.
     if not request.GET.get("raw") and not preserve_plain_text and content_type.startswith(("text/plain", "text/html", "text/markdown")):
+        # Read before handling render errors. A peer may see the inventory
+        # before publication, so the normal upload and missing-file handlers
+        # must still distinguish pending bytes from a permanent miss.
+        max_unescape_size = 10 * 1024 * 1024
+        raw = read_source() if statobj.st_size <= max_unescape_size else None
         thumbnail_error = None
         try:
-            max_unescape_size = 10 * 1024 * 1024  # 10MB cap to avoid heavy memory use
-            if statobj.st_size <= max_unescape_size:
+            if raw is not None:
                 if thumbnail and request.method == "HEAD":
                     # Metadata is sufficient. Do not open a cold FUSE payload
                     # or advertise the source size/range support for generated
@@ -1848,7 +1852,6 @@ def _serve_static_response(
                         original_url=getattr(request, "archivebox_snapshot_url", ""),
                         config=config,
                     )
-                raw = read_source()
                 decoded = raw.decode("utf-8", errors="replace")
                 source_html = decoded if content_type.startswith("text/html") else None
                 escaped_count = decoded.count("&lt;") + decoded.count("&gt;")
