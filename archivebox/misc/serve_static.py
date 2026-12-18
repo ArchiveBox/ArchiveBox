@@ -1316,7 +1316,10 @@ def screenshot_thumbnail(request, path, document_root):
         # Recheck the saved file even on a hit. Use the same pinned inode and
         # containment checks as replay, including for legacy archive layouts.
         with _open_archive_path(document_root, path, request=request) as (_, _, _, pinned, info):
-            if pinned is None or not stat.S_ISREG(info.st_mode) or not 8192 < info.st_size <= 8 * 1024 * 1024:
+            # Only a local stat has the inode identity required by the cache.
+            if pinned is None or not isinstance(info, os.stat_result):
+                return None
+            if not stat.S_ISREG(info.st_mode) or not 8192 < info.st_size <= 8 * 1024 * 1024:
                 return None
             key = f"{info.st_dev}:{info.st_ino}:{info.st_size}:{info.st_mtime_ns}:{info.st_ctime_ns}"
             try:
@@ -1983,10 +1986,12 @@ def _serve_static_response(
     # HEAD must not open the payload: a FUSE open can start remote downloads,
     # and ASGI consumes a streaming iterator even when no wire body is needed.
     remote_stream = pinned is None and request.method != "HEAD" and statobj.st_size and not enrich_document and not fullpath.is_file()
+    remote_reader = None
     if remote_stream:
         from archivebox.storage.replay import RemoteFileReader
 
-        ranged_file = RemoteFileReader(fullpath)
+        remote_reader = RemoteFileReader(fullpath)
+        ranged_file = remote_reader
         stream = ranged_file.stream() if _is_asgi_request(request) else ranged_file
     else:
         source = open_source()
@@ -1994,7 +1999,7 @@ def _serve_static_response(
         stream = _stream_ranged_file_async(ranged_file) if ranged_file is not None and _is_asgi_request(request) else ranged_file
     response = (
         HttpResponse(content_type=content_type)
-        if ranged_file is None
+        if stream is None
         else StreamingHttpResponse(
             stream,
             content_type=content_type,
@@ -2056,8 +2061,8 @@ def _serve_static_response(
                 response["Content-Range"] = f"bytes {start}-{stop - 1}/{size}"
                 response["Content-Length"] = stop - start
                 response.status_code = 206
-        if remote_stream:
-            ranged_file.open()
+        if remote_reader is not None:
+            remote_reader.open()
         if is_archive_replay and ranged_file is not None and response.is_async and response.status_code == 200:
             # Only this reader owns a regular full-file body bounded by Content-Length.
             response._archivebox_fixed_length_file_stream = True
