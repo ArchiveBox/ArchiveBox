@@ -1023,6 +1023,32 @@ def reap_foreground_supervisord_process() -> None:
         _supervisord_proc = None
 
 
+def _log_supervisord_startup_failure(proc: subprocess.Popen, sock_file: Path) -> None:
+    # A missing socket and a listener that never answers have different causes.
+    # Capture state before cleanup can erase the evidence.
+    exit_code = proc.poll()
+    state = "exited" if exit_code is not None else "unknown"
+    if exit_code is None:
+        try:
+            state = psutil.Process(proc.pid).status()
+        except psutil.Error:
+            pass
+    try:
+        sock_file.lstat()
+        socket_present = True
+    except FileNotFoundError:
+        socket_present = False
+    except OSError:
+        socket_present = None
+    logger.warning(
+        "Supervisord did not become ready (pid=%s, process_status=%s, exit_code=%s, socket_present=%s)",
+        proc.pid,
+        state,
+        exit_code,
+        socket_present,
+    )
+
+
 def start_new_supervisord_process(daemonize=False):
     if os.environ.get("SUPERVISOR_SERVER_URL"):
         raise RuntimeError("Refusing to start a nested supervisord from inside a supervisord-managed worker")
@@ -1067,6 +1093,8 @@ def start_new_supervisord_process(daemonize=False):
             current_started_at = psutil.Process(proc.pid).create_time()
             _record_supervisord_process(proc, CONFIG_FILE, supervisord_binary)
             supervisor = wait_for_supervisord_ready()
+            if supervisor is None:
+                _log_supervisord_startup_failure(proc, SOCK_FILE)
             _stop_older_supervisord_processes(current_pid=proc.pid, current_started_at=current_started_at, timeout=stop_grace_seconds)
             return supervisor
 
@@ -1089,6 +1117,8 @@ def start_new_supervisord_process(daemonize=False):
         _record_supervisord_process(proc, CONFIG_FILE, supervisord_binary)
 
         supervisor = wait_for_supervisord_ready()
+        if supervisor is None:
+            _log_supervisord_startup_failure(proc, SOCK_FILE)
         _stop_older_supervisord_processes(current_pid=proc.pid, current_started_at=current_started_at, timeout=stop_grace_seconds)
         return supervisor
 

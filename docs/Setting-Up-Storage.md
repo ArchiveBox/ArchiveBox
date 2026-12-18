@@ -281,6 +281,8 @@ rclone mount \
     --checkers=4
 ```
 
+`--dir-cache-time` controls cached directory listings, not file contents. Changes made through this mount update or invalidate its directory cache. On remotes without change notifications, changes made directly on the remote or through another rclone mount may not appear here until the cache expires.
+
 See [Rclone's `rclone mount` documentation](https://rclone.org/commands/rclone_mount/) for service-manager and cache-size configuration.
 
 > [!TIP]
@@ -352,6 +354,8 @@ volumes:
             checkers: 4
 ```
 
+
+Recreating the ArchiveBox container does not update driver options on an existing named volume.
 
 To start the container and verify the filesystem is accessible within it:
 ```bash
