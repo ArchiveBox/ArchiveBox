@@ -35,7 +35,7 @@ class SettingsControls(HTMLParser):
         attrs = dict(attributes)
         if tag == "div" and attrs.get("class") == "plugin-settings-category":
             self.in_category = True
-        if tag == "button" and attrs.get("role") == "tab":
+        if tag == "button" and attrs.get("role") == "tab" and (attrs.get("aria-controls") or "").startswith("plugin-panel-"):
             self.tabs[attrs["data-plugin"]] = self.category
         if "data-plugin-name" in attrs:
             self.panels.append(attrs["data-plugin-name"])
