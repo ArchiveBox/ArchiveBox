@@ -1372,7 +1372,10 @@
     }
 
     function visibilityChanged() {
-        const mode = detailsVisible() ? 'detail' : onScreen && isCollapsed && !document.hidden ? 'summary' : 'away';
+        // A visible snapshot header must still see its own completion when
+        // the expanded details are outside the viewport.
+        const snapshotPoll = progressEndpoint.searchParams.has('snapshot_id');
+        const mode = detailsVisible() ? 'detail' : onScreen && (isCollapsed || snapshotPoll) && !document.hidden ? 'summary' : 'away';
         if (mode === pollMode) {
             if (document.hidden && summaryViewportPause) {
                 summaryViewportPause = false;

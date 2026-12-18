@@ -306,10 +306,21 @@ def test_progress_poll_serializes_slow_requests_and_recovers_after_disconnect(ad
 
 
 @pytest.mark.django_db(transaction=True)
-@pytest.mark.parametrize("collapsed", [False, True])
-@pytest.mark.parametrize("with_output", [False, True])
-def test_empty_snapshot_loads_finished_results_from_scoped_poll(snapshot, live_server, browser_runtime, tmp_path, collapsed, with_output):
+@pytest.mark.parametrize(
+    "collapsed,with_output,details_offscreen",
+    [(False, False, False), (False, True, False), (True, False, False), (True, True, False), (False, False, True)],
+)
+def test_empty_snapshot_loads_finished_results_from_scoped_poll(
+    snapshot,
+    live_server,
+    browser_runtime,
+    tmp_path,
+    collapsed,
+    with_output,
+    details_offscreen,
+):
     from concurrent.futures import ThreadPoolExecutor
+    from urllib.parse import parse_qs
     from django.db import connections
     from archivebox.core.models import Snapshot
     from archivebox.machine.models import Machine
@@ -353,6 +364,17 @@ def test_empty_snapshot_loads_finished_results_from_scoped_poll(snapshot, live_s
         expect(page.get_by_role("heading", name="Queued for archiving")).to_be_visible()
         if collapsed:
             page.locator("#progress-collapse").click()
+        if details_offscreen:
+            with page.expect_response(
+                lambda response: (
+                    (query := parse_qs(urlsplit(response.url).query)).get("tree") == ["0"]
+                    and "background" not in query
+                    and urlsplit(response.url).path == "/progress.json"
+                ),
+            ):
+                page.add_style_tag(content="#progress-monitor .progress-content { margin-top: 150vh; }")
+                expect(page.locator("#progress-monitor .header-bar")).to_be_in_viewport()
+                expect(page.locator("#progress-monitor .progress-content")).not_to_be_in_viewport()
         initial_navigations = len(navigations)
         # A different completed snapshot must not refresh this still-queued page.
         writer.submit(finish_capture, True).result()
@@ -379,7 +401,7 @@ def test_empty_snapshot_loads_finished_results_from_scoped_poll(snapshot, live_s
         # A terminal empty capture must not reload repeatedly.
         page.wait_for_timeout(2200)
         assert len(navigations) == initial_navigations + 1
-        page.screenshot(path=str(tmp_path / f"finished-{with_output}-{collapsed}.png"))
+        page.screenshot(path=str(tmp_path / f"finished-{with_output}-{collapsed}-{details_offscreen}.png"))
         browser.close()
 
 
