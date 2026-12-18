@@ -305,7 +305,7 @@ class Persona(ModelWithConfig):
             self.ensure_dirs()
 
         template_dir = Path(self.CHROME_USER_DATA_DIR) if use_template else None
-        # Even a compatibility symlink is an archive object on rclone --links.
+        # Even a compatibility symlink is an archive object on mounts that store links as objects.
         # Give hooks the local path directly so no profile enters archive storage.
         runtime_root = self.local_runtime_root_for_crawl(crawl)
         if template_dir is not None:

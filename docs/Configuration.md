@@ -592,6 +592,8 @@ When `True`, every LDAP user who successfully authenticates is auto-promoted to 
 
 ## Storage Settings
 
+To choose a provider, test the connection or set a local cache limit, open [Tools → Storage setup](Setting-Up-Storage.md) as a superuser. Restart each server after saving the connection.
+
 *Options for the on-disk layout, file permissions, and temp/lib directories that ArchiveBox reads and writes during archiving.*
 
 > [!NOTE]

@@ -1,4 +1,4 @@
-"""S3 keys for an existing archive mounted with rclone --links."""
+"""S3 object keys and symbolic links in existing archives."""
 
 import hashlib
 import posixpath
@@ -48,6 +48,9 @@ class ArchiveS3Storage(S3Storage):
     region_name: str | None
     endpoint_url: str | None
     secret_key: str | None
+    # Older buckets represent symbolic links as objects containing relative
+    # paths. Recognize them both on read and before claiming an upload key.
+    link_suffix = ".rclonelink"
     _roots_lock = Lock()
 
     def __init__(self, *, if_none_match: bool | None = None, **options):
@@ -101,18 +104,18 @@ class ArchiveS3Storage(S3Storage):
 
     def existing_outputs(self, prefix, *, new=False):
         if new:
-            # A new UUID has no historical rclone alias. Seed the root before
+            # A new UUID has no historical alias. Seed the root before
             # starting the transfer threads so normal key handling does no GET.
             root = prefix.rstrip("/")
             self._remember_root(root, root)
             return set()
 
         # Some S3-compatible stores ignore conditional writes. A listing also
-        # protects rclone aliases, which occupy a different key than the PUT.
+        # protects stored aliases, which occupy a different key than the PUT.
         objects = dict(self.iter_objects(prefix))
         for name in list(objects):
-            if name.endswith(".rclonelink"):
-                objects.setdefault(name.removesuffix(".rclonelink"), None)
+            if name.endswith(self.link_suffix):
+                objects.setdefault(name.removesuffix(self.link_suffix), None)
         return objects
 
     def replace(self, name, content, etag):
@@ -164,7 +167,7 @@ class ArchiveS3Storage(S3Storage):
 
     def read_link(self, key):
         try:
-            response = self.bucket.Object(key + ".rclonelink").get(Range="bytes=0-4095")
+            response = self.bucket.Object(key + self.link_suffix).get(Range="bytes=0-4095")
         except ClientError as exc:
             if exc.response["Error"]["Code"] in {"NoSuchKey", "404"}:
                 return None
@@ -191,7 +194,7 @@ class ArchiveS3Storage(S3Storage):
             if resolved := self._snapshot_roots.get(root):
                 self._snapshot_roots.move_to_end(root)
                 return resolved
-        # A single rclone directory link covers all outputs for the snapshot.
+        # A single directory link covers all outputs for the snapshot.
         target = self.read_link(super()._normalize_name(root))
         return self._remember_root(root, linked_snapshot(root, target) if target is not None else root)
 
@@ -211,7 +214,7 @@ class ArchiveS3Storage(S3Storage):
         return relative
 
     def _read(self, name, read):
-        # rclone may store a chain, e.g. article image -> response by URL ->
+        # Stored links may form a chain, e.g. article image -> response by URL ->
         # response by ID. Validate *each* hop and bound even malformed chains.
         seen = set()
         for _ in range(16):
@@ -238,7 +241,7 @@ class ArchiveS3Storage(S3Storage):
 
     def exists(self, name):
         # A materialized link must never be written back as a second object.
-        return super().exists(name) or super().exists(name + ".rclonelink")
+        return super().exists(name) or super().exists(name + self.link_suffix)
 
     def open_range(self, name, start, stop):
         def fetch(key):

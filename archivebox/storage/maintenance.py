@@ -22,7 +22,7 @@ def remote_files(remote, prefix):
         for name, obj in remote.iter_objects(prefix):
             # A link's object size measures the target string, not the output.
             # Keep the manifest's size for links instead of exposing link bodies.
-            if valid_name(name) and not name.endswith(".rclonelink"):
+            if valid_name(name) and not name.endswith(remote.link_suffix):
                 yield name, obj["Size"]
         return
 

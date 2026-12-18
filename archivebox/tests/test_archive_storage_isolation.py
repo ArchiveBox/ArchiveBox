@@ -3,7 +3,7 @@
 Single-object detail views may fall back to disk for rows not yet migrated,
 but for a sealed row at the latest fs_version they must render from the DB too.
 
-WHY: data/archive may be slow remote storage (e.g. an rclone FUSE mount of
+WHY: data/archive may be slow remote storage (e.g. a FUSE mount of
 Backblaze B2) where every stat/listdir/open is a network round trip. Once
 ``archivebox update --rescan --migrate-only`` has moved old layouts into place,
 the DB is the source of truth for everything list/progress/search/index views

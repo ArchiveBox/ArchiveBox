@@ -293,7 +293,7 @@ def test_recorded_metadata_needs_no_remote_access(snapshot, settings, tmp_path):
     assert blocked.read_bytes() == b"not a directory"
 
 
-def test_rclone_alias_stays_within_snapshot(snapshot):
+def test_storage_alias_stays_within_snapshot(snapshot):
     from django.core.exceptions import SuspiciousFileOperation
     from archivebox.storage.s3 import linked_snapshot
 
@@ -562,7 +562,7 @@ def test_s3_signs_create_only_on_object_publication(snapshot, endpoint, override
     client = storage.bucket.meta.client
     key = (snapshot.output_dir / "wget/index.html").relative_to(CONSTANTS.ARCHIVE_DIR).as_posix()
     # Preparing a new UUID prefix and resolving its first key must also work
-    # offline. In particular, neither operation needs an rclone link probe.
+    # offline. In particular, neither operation needs a remote link probe.
     prefix = snapshot.output_dir.relative_to(CONSTANTS.ARCHIVE_DIR).as_posix() + "/"
     assert storage.existing_outputs(prefix, new=True) == set()
     assert storage._normalize_name(key) == key

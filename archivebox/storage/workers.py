@@ -132,7 +132,7 @@ def replace_output(remote, name, source, existing, started):
             raise OSError(f"Storage changed the archive key: {name}")
         return
     obj = existing.get(name) if existing else None
-    # Never replace a materialized rclone alias or an object that was
+    # Never replace a materialized alias or an object that was
     # published after this hook began. If-Match protects the LIST/PUT gap.
     if not obj or not obj.get("ETag") or obj["LastModified"].timestamp() > started:
         return compare_remote(remote, name, source)
@@ -313,7 +313,7 @@ def _upload_capture(capture, storage, since, candidates, stack):
             if known is None:
                 # Publish the catalog before any PUT. A crash, a late file or
                 # another host with no local checkpoint must reconcile that
-                # prefix. Legacy paths may already contain rclone aliases.
+                # prefix. Legacy paths may already contain stored aliases.
                 if started := read_checkpoint(marker).get("started"):
                     reruns = rerun_outputs(capture, started, prefix)
                 registered = register_snapshots([capture], ArchiveResult, File, capture._state.db)

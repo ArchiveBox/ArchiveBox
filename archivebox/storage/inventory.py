@@ -43,7 +43,7 @@ def snapshot_files(snapshot, results):
         raise ValueError(f"Invalid snapshot directory for {snapshot.pk}")
 
     files = manifest_files(results)
-    # This may be an rclone mount. Only read the inventory if its directory
+    # This may be a remote mount. Only read the inventory if its directory
     # exists, and never descend into plugin trees to fill historical gaps.
     try:
         entries = os.scandir(root)
