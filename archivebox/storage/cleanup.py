@@ -138,7 +138,7 @@ def queue_deletion(sender, instance, using, origin, **kwargs):
     results = (
         [(instance.pk, plugin, instance.output_files)]
         if plugin
-        else capture.archiveresult_set.using(using).values_list("pk", "plugin", "output_files")
+        else ArchiveResult.objects.using(using).filter(snapshot=capture).values_list("pk", "plugin", "output_files")
     )
     for name in manifest_files(results):
         if plugin and not name.startswith(plugin + "/"):

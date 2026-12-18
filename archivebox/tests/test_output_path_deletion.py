@@ -78,6 +78,24 @@ def test_delete_rejects_collection_root_and_parent_traversal(tmp_path, tmp_path_
     assert external.read_bytes() == b"keep external"
 
 
+def test_crawl_delete_rejects_result_outside_snapshot(snapshot):
+    from archivebox.core.models import ArchiveResult
+
+    result = ArchiveResult.objects.create(snapshot=snapshot, plugin="../other", status="succeeded")
+    snapshot.output_dir.mkdir(parents=True, exist_ok=True)
+    sibling = snapshot.output_dir.parent / "other"
+    sibling.mkdir()
+    sentinel = sibling / "saved.txt"
+    sentinel.write_bytes(b"keep sibling")
+
+    with pytest.raises(ValueError, match="plugin"):
+        snapshot.crawl.delete()
+
+    assert ArchiveResult.objects.filter(pk=result.pk).exists()
+    assert snapshot.output_dir.is_dir()
+    assert sentinel.read_bytes() == b"keep sibling"
+
+
 def test_scheduled_deletion_preserves_unsafe_row_and_continues_next_page(admin_user, tmp_path_factory):
     from archivebox.core.models import Snapshot
     from archivebox.crawls.models import Crawl

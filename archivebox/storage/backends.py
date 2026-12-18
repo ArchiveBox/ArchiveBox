@@ -1,7 +1,7 @@
 import os
 import tempfile
 from datetime import timedelta
-from functools import cache
+from functools import cache, cached_property
 from pathlib import Path
 from threading import BoundedSemaphore, local
 from typing import cast
@@ -76,9 +76,8 @@ _clients = local()
 class ArchiveStorage(FileSystemStorage):
     """Write locally. Only missing reads fall through to the same remote key."""
 
-    @property
+    @cached_property
     def location(self):
-        # Django caches storage instances even when ArchiveBox switches collections.
         return str(CONSTANTS.ARCHIVE_DIR)
 
     @property
@@ -116,9 +115,9 @@ class ArchiveStorage(FileSystemStorage):
             raise SuspiciousFileOperation(str(name))
         return path
 
-    def _open(self, name, mode="rb"):
+    def open(self, name, mode="rb"):
         try:
-            return super()._open(name, mode)
+            return super().open(name, mode)
         except FileNotFoundError:
             if mode not in ("r", "rb", "rt"):
                 raise
@@ -181,8 +180,9 @@ class ArchiveStorage(FileSystemStorage):
             if prefix:
                 # SQLite LIKE folds case, but these are literal object keys.
                 rows = rows.alias(parent=Substr("path", 1, len(prefix))).filter(parent=prefix)
-            rows = rows.annotate(relative=Substr("path", len(prefix) + 1), slash=StrIndex("relative", Value("/")))
-            child = Case(When(slash__gt=0, then=Substr("relative", 1, F("slash"))), default=F("relative"), output_field=CharField())
+            slash = StrIndex("relative", Value("/"))
+            rows = rows.annotate(relative=Substr("path", len(prefix) + 1), slash=slash)
+            child = Case(When(slash__gt=0, then=Substr("relative", 1, slash)), default=F("relative"), output_field=CharField())
             for entry in rows.values_list(child, flat=True).distinct().iterator():
                 name = entry.rstrip("/")
                 if valid_name(name) and name not in names and name not in directories:

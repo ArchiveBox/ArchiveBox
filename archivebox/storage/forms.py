@@ -112,7 +112,8 @@ class ConnectionForm(forms.Form):
         return value
 
     def clean(self):
-        data = super().clean()
+        super().clean()
+        data = self.cleaned_data
         module = {
             "sftp": "paramiko",
             "azure": "azure.storage.blob",
@@ -137,12 +138,13 @@ class ConnectionForm(forms.Form):
                 data["region_name"] = parts[1]
         if self.provider == "gcloud":
             import json
+            from google.auth.exceptions import GoogleAuthError
             from google.oauth2.service_account import Credentials
 
             try:
                 data["credentials"] = json.loads(data["credentials"])
                 Credentials.from_service_account_info(data["credentials"])
-            except (ValueError, TypeError, KeyError, AttributeError):
+            except (GoogleAuthError, ValueError, TypeError, KeyError, AttributeError):
                 raise forms.ValidationError("Enter a valid service account key.") from None
         if self.provider == "libcloud":
             from libcloud.storage.types import Provider

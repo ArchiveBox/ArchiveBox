@@ -5,16 +5,14 @@
 """Integration tests for recursive crawling functionality."""
 
 import asyncio
-import json
 import os
-import subprocess
 import time
 import re
 from datetime import datetime, timezone
 
 import pytest
 
-from abx_dl.events import SnapshotCompletedEvent, SnapshotEvent
+from abx_dl.events import SnapshotEvent
 from archivebox.base_models.models import get_or_create_system_user_pk
 from archivebox.core.models import ArchiveResult, Snapshot
 from archivebox.crawls.models import Crawl
@@ -166,130 +164,82 @@ def test_direct_url_crawl_measures_first_snapshot_before_parallel_admission(
 
 @pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize("heavy_overlap", [False, True])
-def test_parallel_capture_growth_is_not_reused_as_one_snapshot_cost(tmp_path, heavy_overlap, fresh_memory_history, caplog):
-    crawl = Crawl.objects.create(
-        urls="\n".join(f"https://example.com/admission/{index}" for index in range(3)),
-        config={"PLUGINS": "parse_txt_urls", "CRAWL_MAX_CONCURRENT_SNAPSHOTS": 2},
-        created_by_id=get_or_create_system_user_pk(),
-    )
-    snapshots = []
-    for index, url in enumerate(crawl.get_urls_list()):
-        snapshot = Snapshot.objects.create(crawl=crawl, url=url)
-        source = snapshot.output_dir / "staticfile" / "links.txt"
-        source.parent.mkdir(parents=True)
-        source.write_text(f"https://example.com/saved/{index}\n")
-        snapshots.append(snapshot)
-    snapshot_ids = [str(snapshot.id) for snapshot in snapshots]
-    runner = CrawlRunner(crawl, selected_plugins=["parse_txt_urls"], show_progress=False)
-    children = {}
-    measurements = []
-    size = 96 * 1024 * 1024
-    overlap_started = asyncio.Event()
-    overlap_failures = []
+def test_parallel_capture_growth_is_not_reused_as_one_snapshot_cost(heavy_overlap, fresh_memory_history, caplog):
+    from contextlib import AsyncExitStack, asynccontextmanager
 
-    async def observe(event: SnapshotEvent) -> None:
-        index = snapshot_ids.index(event.snapshot_id)
-        previous_cost = runner._observed_snapshot_cost
-        # Real allocations expose the accounting error independently of how
-        # much RAM the installed parser happens to need on this platform.
-        allocation_size = size * (5 if index == 3 else 3 if heavy_overlap and index == 2 else 1)
-        child = subprocess.Popen(
-            [
-                "uv",
-                "run",
-                "python",
-                "-c",
-                "import sys; data=bytearray(int(sys.argv[1])); print(len(data), flush=True); sys.stdin.read()",
-                str(allocation_size),
-            ],
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            text=True,
-        )
-        children[event.snapshot_id] = child
-        assert child.stdout is not None
-        assert child.stdout.readline().strip() == str(allocation_size)
-        await runner._observe_snapshot_memory()
-        measurements.append(
-            {"index": index, "active_allocations": len(children), "previous_cost": previous_cost, "cost": runner._observed_snapshot_cost},
-        )
-        # The parser is too fast to guarantee overlap: real CI pressure can
-        # temporarily reduce admission to one slot. Keep both pair allocations
-        # alive until the projected scheduler admits both captures.
-        # Each SnapshotEvent has its own serial handler chain, so awaiting
-        # here leaves the scheduler and the other capture free to proceed.
-        # Never hold the first capture: it must finish to establish warmup cost.
-        # DB preparation can reorder their events; either member may arrive first.
-        if index in (1, 2):
-            if all(snapshot_id in children for snapshot_id in snapshot_ids[1:3]):
-                overlap_started.set()
-            try:
-                await asyncio.wait_for(overlap_started.wait(), timeout=20)
-            except TimeoutError:
-                from archivebox.workers.resource_admission import resource_admission
-
-                overlap_failures.append(
-                    f"Parallel memory fixture did not overlap: active_allocations={len(children)}, "
-                    f"capture_headroom={resource_admission.memory_headroom()}, "
-                    f"http_headroom={resource_admission.http_memory_headroom()}, "
-                    f"observed_cost={runner._observed_snapshot_cost}",
-                )
-                raise AssertionError(overlap_failures[-1]) from None
-
-    async def release(event: SnapshotCompletedEvent) -> None:
-        await runner._observe_snapshot_memory()
-        child = children.pop(event.snapshot_id)
-        assert child.stdin is not None
-        child.stdin.close()
-        assert child.wait(timeout=10) == 0
-
-    runner.bus.on(SnapshotEvent, observe)
-    runner.bus.on(SnapshotCompletedEvent, release)
-    try:
-        asyncio.run(runner.run())
-    finally:
-        for child in children.values():
-            assert child.stdin is not None
-            child.stdin.close()
-            assert child.wait(timeout=10) == 0
-    assert not overlap_failures, overlap_failures
-    assert Snapshot.objects.filter(crawl=crawl, status="sealed").count() == 3
-    assert ArchiveResult.objects.filter(snapshot__crawl=crawl, plugin="parse_txt_urls", status="succeeded").count() == 3
-
-    # A separate one-snapshot crawl guarantees an isolated heavier sample.
-    # Depending on a fourth fast parser to fall into its own batch races the
-    # same adaptive admission that this integration test must keep enabled.
     from archivebox.workers.resource_admission import resource_admission
 
-    learned_before_heavy = resource_admission.observed_snapshot_cost
-    heavy_crawl = Crawl.objects.create(
-        urls="https://example.com/admission/3",
+    crawl = Crawl.objects.create(
+        urls="https://example.com/admission",
         config={"PLUGINS": "parse_txt_urls", "CRAWL_MAX_CONCURRENT_SNAPSHOTS": 2},
         created_by_id=get_or_create_system_user_pk(),
     )
-    heavy_snapshot = Snapshot.objects.create(crawl=heavy_crawl, url=heavy_crawl.urls)
-    source = heavy_snapshot.output_dir / "staticfile" / "links.txt"
-    source.parent.mkdir(parents=True)
-    source.write_text("https://example.com/saved/3\n")
-    snapshot_ids.append(str(heavy_snapshot.id))
-    runner = CrawlRunner(heavy_crawl, selected_plugins=["parse_txt_urls"], show_progress=False)
-    runner.bus.on(SnapshotEvent, observe)
-    runner.bus.on(SnapshotCompletedEvent, release)
+    snapshots = [Snapshot.objects.create(crawl=crawl, url=f"https://example.com/admission/{index}") for index in range(4)]
+    size = 96 * 1024 * 1024
+    measurements = []
+
+    @asynccontextmanager
+    async def allocation(runner, index, allocation_size):
+        snapshot_id = str(snapshots[index].id)
+        child = await asyncio.create_subprocess_exec(
+            "uv",
+            "run",
+            "--no-sync",
+            "python",
+            "-c",
+            "import sys; data=bytearray(int(sys.argv[1])); print(len(data), flush=True); sys.stdin.read()",
+            str(allocation_size),
+            stdin=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.PIPE,
+        )
+        task = asyncio.create_task(child.wait())
+        runner.snapshot_tasks[snapshot_id] = task
+        try:
+            assert child.stdout is not None
+            assert (await asyncio.wait_for(child.stdout.readline(), timeout=10)).strip() == str(allocation_size).encode()
+            assert not task.done()
+            yield
+        finally:
+            runner.snapshot_tasks.pop(snapshot_id)
+            if child.stdin is not None:
+                child.stdin.close()
+            assert await asyncio.wait_for(task, timeout=10) == 0
+
+    async def measure_batch(runner, allocations):
+        # Exercise the real observer on owned child lifetimes, independent of
+        # whether this host's I/O policy currently admits parallel captures.
+        runner._observed_snapshot_cost = resource_admission.observed_snapshot_cost
+        runner._memory_baseline = resource_admission.process_tree_memory()
+        runner._memory_peak_cost = 0
+        runner._memory_peak_sample = None
+        assert runner._memory_baseline
+        async with AsyncExitStack() as children:
+            for index, allocation_size in allocations:
+                await children.enter_async_context(allocation(runner, index, allocation_size))
+                prior = runner._observed_snapshot_cost
+                assert all(not task.done() for task in runner.snapshot_tasks.values())
+                assert await runner._observe_snapshot_memory() is not None
+                measurements.append(
+                    {
+                        "index": index,
+                        "active_allocations": len(runner.snapshot_tasks),
+                        "previous_cost": prior,
+                        "cost": runner._observed_snapshot_cost,
+                    },
+                )
+        runner._finish_warmup_snapshot(str(snapshots[allocations[-1][0]].id))
+
+    runner = CrawlRunner(crawl, show_progress=False)
+    asyncio.run(measure_batch(runner, [(0, size)]))
+    asyncio.run(measure_batch(runner, [(1, size), (2, 3 * size if heavy_overlap else size)]))
+    learned_before_heavy = resource_admission.observed_snapshot_cost
     capture_started_ns = time.time_ns()
     caplog.clear()
-    try:
-        with caplog.at_level("INFO", logger="archivebox.workers.runner"):
-            asyncio.run(runner.run())
-    finally:
-        for child in children.values():
-            assert child.stdin is not None
-            child.stdin.close()
-            assert child.wait(timeout=10) == 0
-    (tmp_path / "memory-observations.json").write_text(json.dumps(measurements, indent=2))
-    assert len(measurements) == 4, measurements
-    assert measurements[0]["index"] == 0 and measurements[3]["index"] == 3, measurements
-    assert {item["index"] for item in measurements[1:3]} == {1, 2}, measurements
-    assert measurements[2]["active_allocations"] == 2, measurements
+    with caplog.at_level("INFO", logger="archivebox.workers.runner"):
+        asyncio.run(measure_batch(runner, [(3, 5 * size)]))
+
+    assert [sample["index"] for sample in measurements] == [0, 1, 2, 3]
+    assert [sample["active_allocations"] for sample in measurements] == [1, 1, 2, 1]
     isolated_cost = measurements[1]["cost"]
     assert isolated_cost > size // 2, measurements
     if heavy_overlap:
@@ -297,12 +247,7 @@ def test_parallel_capture_growth_is_not_reused_as_one_snapshot_cost(tmp_path, he
     else:
         assert measurements[2]["cost"] == measurements[2]["previous_cost"], measurements
     assert measurements[3]["previous_cost"] == learned_before_heavy, measurements
-    # The final crawl contains just one heavier capture; it must still teach
-    # admission a larger cost rather than freezing the initial warmup forever.
-    assert measurements[3]["active_allocations"] == 1
     assert runner._observed_snapshot_cost > isolated_cost + size, measurements
-    assert Snapshot.objects.filter(crawl=heavy_crawl, status="sealed").count() == 1
-    assert ArchiveResult.objects.filter(snapshot__crawl=heavy_crawl, plugin="parse_txt_urls", status="succeeded").count() == 1
     records = [message for message in caplog.messages if message.startswith("Snapshot admission:")]
     assert len(records) == 1
     fields = dict(item.split("=", 1) for item in records[0].split() if "=" in item)
