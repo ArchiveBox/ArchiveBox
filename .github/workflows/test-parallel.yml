@@ -333,6 +333,10 @@ jobs:
             # bus before exposing its debugging endpoint.
             session=(dbus-run-session --)
             browser=$(command -v chromium || command -v chromium-browser || command -v google-chrome)
+            # /usr/bin/chromium links to the Chromium snapshot on hosted
+            # Ubuntu. Read that binary sequentially, before its first launch,
+            # to avoid random disk faults while the desktop bus is starting.
+            dd if="$browser" of=/dev/null bs=4M
             profile=$(mktemp -d "$RUNNER_TEMP/chrome-install-XXXXXXXX")
             "$browser" --version
             timeout 60 "${session[@]}" "$browser" --headless --no-sandbox --disable-background-networking \
