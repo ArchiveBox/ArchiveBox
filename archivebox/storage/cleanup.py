@@ -17,6 +17,8 @@ from django.db.models.functions import Now
 from django.utils import timezone
 
 from .backends import valid_name
+from archivebox.misc.db import sqlite_immediate_transaction_mode
+
 from .models import File
 
 logger = logging.getLogger(__name__)
@@ -41,7 +43,6 @@ def destination():
 
 def register_storage_worker():
     from archivebox.machine.models import Machine
-    from archivebox.misc.db import sqlite_immediate_transaction_mode
 
     # A Machine row can come from an imported archive or a one-off CLI.
     # Only servers that actually ran storage for this destination participate.
@@ -66,10 +67,11 @@ def queue_peer_cleanup(capture, *, plugin="", replaced=None, using="default"):
 
     # Offline workers drain their own queue when they return. The writer
     # already owns the new bytes or has handled its own local deletion.
+    local = Machine.current_readonly(fields=("pk",))
     peers = list(
         Machine.objects.using(using)
         .filter(config___ARCHIVE_STORAGE_WORKER=destination())
-        .exclude(pk=Machine.current().pk)
+        .exclude(pk=local.pk if local else None)
         .values_list("pk", flat=True),
     )
     if not peers:
@@ -111,23 +113,38 @@ def queue_deletion(sender, instance, using, origin, **kwargs):
     if plugin:
         prefixes = tuple(f"{prefix}{plugin}/" for prefix in prefixes)
 
-    machine = Machine.current()
+    # Machine.current() can probe hardware and reconcile ArchiveBox.conf.
+    # Delete signals run inside the collector transaction, so use SQL only.
+    machine = Machine.current_readonly(fields=("pk",))
     jobs = Process.objects.using(using)
 
     queue_peer_cleanup(capture, plugin=plugin, using=using)
 
-    def enqueue(names):
-        jobs.create(
-            machine=machine,
-            process_type=Process.TypeChoices.WORKER,
-            worker_type="storage-delete",
-            cmd=cleanup_command("storage-delete", capture, plugin, names),
-        )
+    def enqueue(batches):
+        commands = [cleanup_command("storage-delete", capture, plugin, names) for names in batches]
+        if not commands:
+            return
+
+        def save_jobs():
+            owner = machine or Machine.current()
+            jobs.bulk_create(
+                [
+                    Process(machine=owner, process_type=Process.TypeChoices.WORKER, worker_type="storage-delete", cmd=cmd)
+                    for cmd in commands
+                ],
+            )
+
+        if machine:
+            save_jobs()
+        else:
+            # An unregistered CLI host has no Process.machine FK yet. Only
+            # this first registration needs to wait for the collector to exit.
+            transaction.on_commit(save_jobs, using=using)
 
     if not isinstance(capture, Snapshot):
         # Crawl files have no snapshot FK. Only these UUID directories are
         # owned by this crawl, never a parent domain or another snapshot.
-        enqueue(prefixes)
+        enqueue([prefixes])
         return
     from .inventory import manifest_files
 
@@ -147,10 +164,10 @@ def queue_deletion(sender, instance, using, origin, **kwargs):
             key = (root / name).relative_to(CONSTANTS.ARCHIVE_DIR).as_posix()
             if valid_name(key):
                 entries.setdefault(key, None)
-    for batch in batched(entries, 500):
-        enqueue(list(batch))
-        if plugin:
-            rows.filter(pk__in=[entries[key] for key in batch if entries[key] is not None]).delete()
+    enqueue(batched(entries, 500))
+    if plugin:
+        for batch in batched((pk for pk in entries.values() if pk is not None), 500):
+            rows.filter(pk__in=batch).delete()
 
 
 @contextmanager
@@ -172,10 +189,7 @@ def deletion_claim(job):
     with renew_process_claim(owner, name="storage-delete-heartbeat") as lost:
         yield lost
         if not lost.is_set():
-            with transaction.atomic():
-                current = owner.select_for_update().filter(retry_at__gt=Now()).first()
-                if current:
-                    current.mark_exited(exit_code=0)
+            owner.filter(retry_at__gt=Now()).update(status="exited", exit_code=0, ended_at=Now(), retry_at=None, modified_at=Now())
 
 
 def drain_deletions(storage):

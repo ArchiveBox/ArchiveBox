@@ -445,6 +445,10 @@ def test_storage_setup(admin_client, settings):
 
 @pytest.mark.django_db(transaction=True)
 def test_delete_before_backfill(snapshot, bucket, settings):
+    import sys
+
+    from django.db import connection
+    from archivebox.machine.models import Machine
     from archivebox.core.models import ArchiveResult
     from archivebox.storage.cleanup import drain_deletions
 
@@ -462,7 +466,21 @@ def test_delete_before_backfill(snapshot, bucket, settings):
         output_files={"title.txt": {"size": file.stat().st_size}},
     )
     assert not File.objects.filter(snapshot=snapshot).exists()
-    snapshot.delete()
+    # A fresh CLI can have no Machine row. Registration runs real host
+    # probes, and must never happen inside Django's deletion transaction.
+    probes = []
+
+    def observe_registration(frame, event, arg):
+        if event == "call" and frame.f_code is Machine.current.__func__.__code__:
+            probes.append(connection.in_atomic_block)
+
+    previous = sys.getprofile()
+    sys.setprofile(observe_registration)
+    try:
+        snapshot.delete()
+    finally:
+        sys.setprofile(previous)
+    assert not any(probes)
     assert file.exists()
     drain_deletions(storages["archive"])
     assert not file.exists()
