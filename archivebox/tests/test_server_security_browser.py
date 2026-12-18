@@ -1,7 +1,4 @@
 #!/usr/bin/env python3
-# ci-workers: 1
-# These tests each launch Chrome and wait for readiness on a real server.
-# Running several at once can time out before the DevTools socket opens.
 """Browser-level security mode tests using the existing Node/Puppeteer runtime."""
 
 from __future__ import annotations
