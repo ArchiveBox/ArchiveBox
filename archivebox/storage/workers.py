@@ -201,6 +201,10 @@ def save_checkpoint(path, completed):
 
 # Reuse connections across captures. Only the supervising thread touches the ORM.
 _uploads = ThreadPoolExecutor(max_workers=4, thread_name_prefix="archive-upload")
+# An S3 capture can include thousands of small response bodies. Their PUT
+# latency dominates wall time, while multipart transfers already parallelize
+# internally and need substantially more buffer space per file.
+_small_s3_uploads = ThreadPoolExecutor(max_workers=16, thread_name_prefix="archive-s3")
 
 
 class UploadBusy(RuntimeError):
@@ -261,6 +265,7 @@ def _upload_capture(capture, storage, since, candidates, stack):
     from archivebox.storage.cleanup import queue_peer_cleanup
     from archivebox.storage.inventory import register_files, register_snapshots
     from archivebox.storage.models import File
+    from archivebox.storage.s3 import ArchiveS3Storage
 
     root = capture.output_dir
     if not root.is_dir():
@@ -348,7 +353,8 @@ def _upload_capture(capture, storage, since, candidates, stack):
             result = reruns.get(name)
             if result and (result[0] is None or result[1] == signature[2]) and result[2] <= signature[4] / 1e9 <= result[3]:
                 replacements[name] = result
-            jobs[_uploads.submit(upload_file, storage, name, signature, existing, replacements.get(name))] = name
+            pool = _small_s3_uploads if signature[2] <= 256 * 1024 and isinstance(storage.remote, ArchiveS3Storage) else _uploads
+            jobs[pool.submit(upload_file, storage, name, signature, existing, replacements.get(name))] = name
         # Drain the batch even on a conflict. Otherwise retries redo successful
         # siblings and a failed task can race the next pass for the same key.
         replaced = []
