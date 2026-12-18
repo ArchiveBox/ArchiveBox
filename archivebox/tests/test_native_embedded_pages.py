@@ -32,7 +32,7 @@ def test_native_add_header_and_tip_dismissal(admin_user, live_server, browser_ru
         logo = back.locator("img").bounding_box()
         assert logo["x"] >= back.bounding_box()["x"] + 18
         label = page.locator(".persona-field label")
-        expect(label.locator("small")).to_have_text("(configuration profile)")
+        expect(label.locator("small")).to_have_text("(logins & configuration profile)")
         assert label.get_attribute("for") == "id_persona"
         assert label.locator("small").evaluate("e => parseFloat(getComputedStyle(e).fontSize)") < label.evaluate(
             "e => parseFloat(getComputedStyle(e).fontSize)",

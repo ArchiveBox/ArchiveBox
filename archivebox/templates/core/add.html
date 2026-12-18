@@ -67,7 +67,7 @@
                             <p>Paste URLs, markdown, JSON, or prose to preview matches here.</p>
                             <pre>{{ form.url.field.widget.attrs.placeholder }}</pre>
                             <p>Tags will be applied to all snapshots created by this crawl.</p>
-                            <p><strong>Persona</strong> (configuration profile) selects authentication and configuration settings for saving URLs (cookies, user agent, resolution, timeouts, etc.)</p>
+                            <p><strong>Persona</strong> (logins &amp; configuration profile) selects authentication and configuration settings for saving URLs (cookies, user agent, resolution, timeouts, etc.)</p>
                             <p><strong>Permissions</strong> control access to snapshots. Public lists snapshots. Unlisted allows access by direct link. Private requires admin login.</p>
                         </div>
                     </details>
@@ -76,7 +76,7 @@
                 <div class="form-field persona-field">
                     <div class="field-label-with-icon">
                         <svg class="add-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg>
-                        <label for="{{ form.persona.id_for_label }}">Persona<small> (configuration profile)</small>:</label>
+                        <label for="{{ form.persona.id_for_label }}">Persona<small> (logins &amp; configuration profile)</small>:</label>
                     </div>
                     {{ form.persona }}
                     {% if form.persona.errors %}
