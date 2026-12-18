@@ -546,8 +546,9 @@ def delete_snapshots(yes: bool = False, dry_run: bool = False) -> int:
         rprint("[red]Use --yes to confirm deletion[/red]", file=sys.stderr)
         return 1
 
-    # Perform deletion
-    deleted_count, _ = snapshots.delete()
+    # Django's total includes cascaded rows such as files and results.
+    _, deleted = snapshots.delete()
+    deleted_count = deleted.get(Snapshot._meta.label, 0)
     rprint(f"[green]Deleted {deleted_count} snapshots[/green]", file=sys.stderr)
     return 0
 
