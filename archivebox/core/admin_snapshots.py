@@ -1916,10 +1916,12 @@ class SnapshotAdmin(SearchResultsAdminMixin, ConfigEditorMixin, BaseModelAdmin):
         """Show status with progress bar for in-progress snapshots."""
         stats = self._get_progress_stats(obj)
 
+        if obj.status == obj.StatusChoices.STARTED:
+            return obj.progress_bar(stats)
+
         # Status badge colors
         status_colors = {
             "queued": ("#f59e0b", "#fef3c7"),  # amber
-            "started": ("#3b82f6", "#dbeafe"),  # blue
             "paused": ("#1d4ed8", "#dbeafe"),  # blue
             "sealed": ("#10b981", "#d1fae5"),  # green
             "succeeded": ("#10b981", "#d1fae5"),  # green
@@ -1943,40 +1945,6 @@ class SnapshotAdmin(SearchResultsAdminMixin, ConfigEditorMixin, BaseModelAdmin):
             status_class += " snapshot-status-no-outputs"
         fg_color, bg_color = status_colors.get(color_status, ("#6b7280", "#f3f4f6"))
 
-        # For started snapshots, show progress bar
-        if obj.status == "started" and stats["total"] > 0:
-            percent = stats["percent"]
-            running = stats["running"]
-            succeeded = stats["succeeded"]
-            failed = stats["failed"]
-
-            return format_html(
-                """<div style="min-width: 90px;">
-                    <div style="display: flex; align-items: center; gap: 6px; margin-bottom: 4px;">
-                        <span class="snapshot-progress-spinner"></span>
-                        <span style="font-size: 11px; color: #64748b;">{}/{} hooks</span>
-                    </div>
-                    <div style="background: #e2e8f0; border-radius: 4px; height: 6px; overflow: hidden;">
-                        <div style="background: linear-gradient(90deg, #10b981 0%, #10b981 {}%, #ef4444 {}%, #ef4444 {}%, #3b82f6 {}%, #3b82f6 100%);
-                                    width: {}%; height: 100%; transition: width 0.3s;"></div>
-                    </div>
-                    <div style="font-size: 10px; color: #94a3b8; margin-top: 2px;">
-                        ✓{} ✗{} ⏳{}
-                    </div>
-                </div>""",
-                succeeded + failed + stats["skipped"],
-                stats["total"],
-                int(succeeded / stats["total"] * 100) if stats["total"] else 0,
-                int(succeeded / stats["total"] * 100) if stats["total"] else 0,
-                int((succeeded + failed) / stats["total"] * 100) if stats["total"] else 0,
-                int((succeeded + failed) / stats["total"] * 100) if stats["total"] else 0,
-                percent,
-                succeeded,
-                failed,
-                running,
-            )
-
-        # For other statuses, show simple badge
         return format_html(
             '<span class="{}" title="{}" style="display: inline-block; padding: 2px 8px; border-radius: 12px; '
             'font-size: 11px; font-weight: 500; background: {}; color: {};">{}</span>',

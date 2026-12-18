@@ -3444,6 +3444,22 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
                 return output_path
         return None
 
+    @staticmethod
+    def progress_bar(stats):
+        from django.utils.html import format_html
+
+        # Count every finished hook, including those that produced no output.
+        completed = stats["succeeded"] + stats["failed"] + stats["skipped"] + stats["noresults"]
+        total = stats["total"]
+        # HTML requires a positive max even before the first hook is scheduled.
+        return format_html(
+            '<progress value="{}" max="{}" title="{}/{}" style="display: block; width: 90px; height: 12px; accent-color: #3b82f6;"></progress>',
+            completed,
+            total or 1,
+            completed,
+            total,
+        )
+
     def icons(self, path: str | None = None, prefix: str = "/", quote_paths: bool = False) -> str:
         """Generate HTML icons showing which extractor plugins have succeeded for this snapshot"""
         from django.utils.html import format_html
@@ -3487,14 +3503,6 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
             ordered_plugins = order_output_plugins(archive_results, output_sizes)
             if compact_icons and self.status == self.StatusChoices.STARTED:
                 progress_stats = self.__dict__.get("_icons_progress_stats") or self.get_progress_stats()
-                total = int(progress_stats.get("total") or 0)
-                succeeded = int(progress_stats.get("succeeded") or 0)
-                failed = int(progress_stats.get("failed") or 0)
-                skipped = int(progress_stats.get("skipped") or 0)
-                noresults = int(progress_stats.get("noresults") or 0)
-                running = int(progress_stats.get("running") or 0)
-                completed = succeeded + failed + skipped + noresults
-                percent = int((completed / total * 100) if total > 0 else 0)
                 successful_icons = format_html(
                     '<div class="snapshot-successful-plugin-icons files-icons">{}</div>',
                     self._public_icon_renderer(self)
@@ -3508,30 +3516,7 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
                         ),
                     ),
                 )
-                return format_html(
-                    '<div class="snapshot-files-progress" title="{} of {} hooks complete" style="min-width: 96px;">'
-                    '<div style="display: flex; align-items: center; gap: 6px; margin-bottom: 4px;">'
-                    '<span class="snapshot-progress-spinner" style="display: inline-block; width: 12px; height: 12px; border: 2px solid #e2e8f0; border-top-color: #3b82f6; border-radius: 50%; animation: snapshot-spin 0.8s linear infinite;"></span>'
-                    '<span style="font-size: 11px; color: #64748b;">{}/{} hooks</span>'
-                    "</div>"
-                    '<div style="background: #e2e8f0; border-radius: 4px; height: 6px; overflow: hidden;">'
-                    '<div style="background: #3b82f6; width: {}%; height: 100%; transition: width 0.3s;"></div>'
-                    "</div>"
-                    '<div style="font-size: 10px; color: #94a3b8; margin-top: 2px;">'
-                    "✓{} ✗{} ⏳{}"
-                    "</div>"
-                    "{}"
-                    "</div>",
-                    completed,
-                    total,
-                    completed,
-                    total,
-                    percent,
-                    succeeded,
-                    failed,
-                    running,
-                    successful_icons,
-                )
+                return format_html("{}{}", self.progress_bar(progress_stats), successful_icons)
 
             if compact_icons and "_public_icon_renderer" in self.__dict__:
                 return self._public_icon_renderer(self)

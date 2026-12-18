@@ -740,7 +740,8 @@ class TestSnapshotProgressStats:
         assert stats["running"] == 1
         assert stats["pending"] == expected_total - 1
         assert stats["percent"] == 0
-        assert f"0/{expected_total} hooks" in html
+        assert f'title="0/{expected_total}"' in html
+        assert re.fullmatch(r"<progress [^>]+></progress>", html)
 
     def test_get_progress_stats_sealed(self, snapshot):
         """Test progress stats for sealed snapshot."""
