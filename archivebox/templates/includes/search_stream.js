@@ -2,32 +2,41 @@ let activeSearch = null;
 let searchTimer;
 let interrupted = false;
 
+function stopSearchTimer() {
+    clearInterval(searchTimer);
+    searchTimer = null;
+}
+
 function watchSearchInput(streamSearch) {
     // The operator editor emits input on q for committed edits, including
     // paste, undo, and suggestions. Ignore its provisional composition text.
     document.addEventListener('input', ({target}) => {
         const form = target.form;
         if (form?.id !== 'changelist-search' || target.name !== 'q') return;
-        clearTimeout(searchTimer);
-        const params = new URL(location.href).searchParams;
-        // Editing back to a completed query needs no work. An aborted stream
-        // can have the same URL but only a partial page of results.
-        if (!interrupted && target.value.trim() === (params.get('q') || '') &&
-            (form.elements.search_mode?.value || 'query') === (params.get('search_mode') || 'query')) return;
-        if (activeSearch) {
+        // A manual response can replace the editor. Automatic results keep it
+        // attached, so let those arrive until the next query supersedes them.
+        if (activeSearch && !activeSearch.automatic) {
             interrupted = true;
             activeSearch.abort();
             clearSearchLoading(activeSearch);
         }
-        searchTimer = setTimeout(() => {
-            if (!form.isConnected) return;
-            if (target.value.trim()) streamSearch(form, true);
+        if (searchTimer) return;
+        // Read the latest text on a fixed cadence, even during continuous
+        // typing. The first tick without a change stops the interval.
+        searchTimer = setInterval(() => {
+            if (!form.isConnected) return stopSearchTimer();
+            const params = new URL(location.href).searchParams;
+            const query = target.value.trim();
+            if (!interrupted && query === (params.get('q') || '') &&
+                (form.elements.search_mode?.value || 'query') === (params.get('search_mode') || 'query')) return stopSearchTimer();
+            if (query) streamSearch(form, true);
             // Clearing a search uses the list's normal, filter-preserving GET.
             else if (params.get('q')) form.requestSubmit();
+            else stopSearchTimer();
         }, 1500);
     });
     document.addEventListener('compositionstart', ({target}) => {
-        if (target.closest('#changelist-search')) clearTimeout(searchTimer);
+        if (target.closest('#changelist-search')) stopSearchTimer();
     });
 }
 
@@ -35,7 +44,7 @@ function startSearch(eventOrForm, automatic) {
     const submitted = eventOrForm instanceof Event;
     const form = submitted ? eventOrForm.target : eventOrForm;
     if (form?.id !== 'changelist-search') return;
-    clearTimeout(searchTimer);
+    if (submitted) stopSearchTimer();
     const query = form.elements.q.value.trim();
     if (!query) return;
 
