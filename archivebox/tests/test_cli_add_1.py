@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# ci-workers: 1
+# Concurrent Chrome launches on hosted runners can exhaust the hook
+# startup window before navigation begins. Keep each real capture isolated.
 """
 Comprehensive tests for archivebox add command.
 Verify add creates snapshots in DB, crawls, source files, and archive directories.
