@@ -651,6 +651,60 @@ def _render_directory_index(
     except TemplateDoesNotExist:
         return static.directory_index(path, fullpath)
 
+    # Only the snapshot root can aggregate files. Ordinary directories, ZIP
+    # members and raw responses must keep their existing paths and semantics.
+    views = {}
+    if (
+        not path.strip("/")
+        and request is not None
+        and request.GET.get("files")
+        and (owner := getattr(request, "archivebox_snapshot", None))
+    ):
+        from archivebox.core.list_results_util import snapshot_output_files
+        from archivebox.plugins.cards import file_references, file_views
+
+        [(owner, outputs)] = snapshot_output_files([owner], succeeded_only=True)
+        views = file_views(list(file_references(owner, outputs, {"request": request})))
+        if key := request.GET.get("card"):
+            # Query values select a declared view, never a filesystem path or
+            # template. The per-file URLs still go through normal replay checks.
+            if key not in views:
+                raise Http404
+            view = views[key]
+            # Grid grouping can reuse the existing inventory. Never open or
+            # digest response bodies to decide what belongs in a browser.
+            hashes = _load_file_inventory(document_root) or {}
+            entries = [
+                {
+                    "name": file["path"],
+                    "hash": hashes.get(file["path"], {}).get("hash"),
+                    "mimetype": file["mimetype"],
+                    "size_bytes": file["size"],
+                    "size": printable_filesize(file["size"]),
+                    "preview_url": file["preview_url"] + "&raw=1",
+                    "raw_url": file["raw_url"],
+                    "preview_kind": "image" if file["mimetype"].startswith("image/") else "",
+                    "inline_preview": True,
+                }
+                for file in view["files"]
+            ]
+            return HttpResponse(
+                template.render(
+                    {
+                        "directory": "/",
+                        "snapshot_page_url": request.path,
+                        "file_views": views,
+                        "file_view": key,
+                        "file_list": entries,
+                        "entries": entries,
+                        "layout": view["layout"],
+                        "initial_file": entries[0]["name"] if view["layout"] in ("preview", "split") else "",
+                        "initial_view": "preview",
+                        "title": view["title"],
+                    },
+                ),
+            )
+
     entries = []
     file_list = []
     visible_entries = []
@@ -774,6 +828,7 @@ def _render_directory_index(
             snapshot_page_url = snapshot_page_url[: -len(path_suffix)]
     context = {
         "directory": f"{path}/",
+        "file_views": views,
         # Only the owning plugin may enrich a grid with saved metadata.
         # Never select templates using a client-supplied query parameter.
         "directory_plugin": path.strip("/").split("/")[0] if snapshot else "",
@@ -857,7 +912,15 @@ def _looks_like_markdown(text: str) -> bool:
     return md_markers >= 6
 
 
-def _render_text_preview_document(text: str, title: str, *, download_url: str = "?raw=1", passive_preview: bool = False) -> str:
+def _render_text_preview_document(
+    text: str,
+    title: str,
+    *,
+    download_url: str = "?raw=1",
+    passive_preview: bool = False,
+    saved_images=None,
+    original_url="",
+) -> str:
     escaped_title = html.escape(title)
     escaped_text = html.escape(text)
     suffix = Path(title).suffix.lower()
@@ -865,7 +928,10 @@ def _render_text_preview_document(text: str, title: str, *, download_url: str = 
     highlight = "" if plain else loader.render_to_string("static/highlight.html")
     controls = ""
     if suffix in {".md", ".markdown", ".html", ".htm"}:
-        controls = loader.render_to_string("static/preview_mode.html", {"standalone": True, "markdown": suffix in {".md", ".markdown"}})
+        controls = loader.render_to_string(
+            "static/preview_mode.html",
+            {"standalone": True, "markdown": suffix in {".md", ".markdown"}, "saved_images": saved_images, "original_url": original_url},
+        )
         icon = loader.render_to_string("static/download_icon.html")
         controls += f'<a href="{html.escape(download_url)}" download="{escaped_title}" aria-label="Download" style="color:inherit;display:flex">{icon}</a>'
     body = f'<pre class="archivebox-text-preview">\n{escaped_text}</pre>'
@@ -1752,9 +1818,31 @@ def _serve_static_response(
             decoded = source.decode(charset, errors="replace")
             if unknown_source and re.search(r"[\x00-\x08\x0e-\x1a\x1c-\x1f]", decoded):
                 decoded = "Preview unavailable for this file type. Use Download."
+        saved_images = {}
+        original_url = getattr(request, "archivebox_snapshot_url", "")
+        if (
+            original_url
+            and document_root
+            and display_path.suffix.lower() in {".md", ".markdown", ".html", ".htm"}
+            and ("<img" in decoded or "![" in decoded)
+        ):
+            # A host/path projection is independent of the tool that saved it.
+            # Use only literal saved names, never URLs extracted from the text.
+            for name in _load_file_inventory(document_root) or {}:
+                relative = name.partition("/")[2]
+                if (
+                    "/" in relative
+                    and (_file_type(name)[0] or "").startswith("image/")
+                    and ".." not in name.split("/")
+                    and not name.startswith(("/", "\\"))
+                ):
+                    root = "../" * rel_path.count("/")
+                    saved_images[relative] = root + quote(name, safe="/") + "?raw=1"
         wrapped = _render_text_preview_document(
             decoded,
             display_path.name,
+            saved_images=saved_images,
+            original_url=original_url,
             passive_preview=is_archive_replay and config.SHOULD_NEUTER_RISKY_REPLAY and request.GET.get("view") == "preview",
         )
         response = HttpResponse(wrapped, content_type="text/html; charset=utf-8")

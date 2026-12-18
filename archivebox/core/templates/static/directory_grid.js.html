@@ -2,11 +2,15 @@
         // The same export can be opened via file:// or served over HTTP.
         if (!viewParams.has("layout") && location.hash.startsWith("#layout=")) {
           for (const [key, value] of new URLSearchParams(location.hash.slice(1))) {
-            if (["layout", "type"].includes(key)) viewParams.set(key, value);
+            if (["layout", "type", "view", "file"].includes(key)) viewParams.set(key, value);
           }
         }
         const gallery = byId("gallery"), filters = byId("grid-filters");
-        let layout = "list", previousLayout = "list", lastFile;
+        const defaultLayout = "{{ layout|default:'list'|escapejs }}";
+        const previewLayout = value => value === "split" || value === "preview";
+        const canPreview = file => file && !file.directory && (file.preview || archivePath);
+        let layout = "list", previousLayout = defaultLayout === "grid" ? "grid" : "list", lastFile;
+        let ready = false;
         let group = viewParams.get("type") || "All", domain = "", gridFiles, gridGroups;
         const groups = ["All", "Video", "Audio", "Documents", "Images", "HTML", "Binary", "Fonts", "Code", "XHR / Fetch"];
         const icons = ["📁", "🎞", "🎵", "📕", "🖼", "🌐", "📦", "Aa", "📄"];
@@ -233,6 +237,7 @@
             if (file.xhr) totals.set("XHR / Fetch", totals.get("XHR / Fetch") + 1);
             if (group !== "All" && (group === "XHR / Fetch" ? !file.xhr : group !== file.group)) continue;
             file.tile ??= gridTile(file);
+            file.tile.classList.toggle("selected", file === lastFile);
             tiles.append(file.tile);
           }
           for (const button of filters.querySelectorAll("button")) {
@@ -246,17 +251,28 @@
           byId("empty").hidden = visible > 0;
         }
         function saveLayout() {
-          if (compact) return;
+          if (compact || !ready) return;
           viewParams.set("layout", layout);
-          if (layout === "split" && selected) viewParams.set("file", selected.path);
+          if (lastFile) viewParams.set("file", lastFile.path);
           else viewParams.delete("file");
+          if (!selected || modeButtons.hidden) viewParams.delete("view");
           const url = new URL(location.href);
           if (url.protocol === "file:") url.hash = viewParams;
           else url.search = viewParams;
-          history.replaceState(history.state, "", url);
+          if (url.href === location.href) return;
+          // Only one history entry per action. The snapshot owns Back and
+          // Forward when embedded, even after a plugin redirects to a folder.
+          if (window.name === "preview" && window !== parent) {
+            history.replaceState(history.state, "", url);
+            parent.postMessage({type: "archivebox-directory-navigate", href: url.href, layout}, "*");
+          } else {
+            history.pushState(null, "", url);
+          }
         }
         function setLayout(next) {
-          if (next === "split" && layout !== "split") previousLayout = layout;
+          // On reload the initial list is just the uninitialized DOM. Close
+          // should return to the view's default until the user chooses a layout.
+          if (ready && previewLayout(next) && !previewLayout(layout)) previousLayout = layout;
           layout = document.body.dataset.layout = next;
           for (const button of byId("layouts").children) {
             button.setAttribute("aria-pressed", String(button.dataset.layout === layout));
@@ -276,13 +292,19 @@
           else renderRows();
         }
         function switchLayout(next) {
-          if (next === "split") {
-            const available = file => file && file.row.isConnected && !file.directory && (file.preview || !file.row.querySelector(".entry").href);
+          if (previewLayout(next)) {
+            const available = file => canPreview(file) && file.row.isConnected;
+            // Resizing the pane must not restart a player or reset the document.
+            if (selected) {
+              setLayout(next);
+              selected.row.scrollIntoView({block: "nearest"});
+              return;
+            }
             const file = available(lastFile) ? lastFile : files.find(available);
             if (file) {
-              if (file !== selected) openFile(file);
+              openFile(file, next);
               file.row.scrollIntoView({block: "nearest"});
-            } else {
+            } else if (next === "split") {
               setLayout(next);
               byId("preview").hidden = false;
               modeButtons.hidden = true;
@@ -290,7 +312,7 @@
               byId("filename").textContent = "Select a file";
             }
           } else {
-            if (selected || layout === "split") closePreview(next);
+            if (previewLayout(layout)) closePreview(next);
             else setLayout(next);
           }
         }

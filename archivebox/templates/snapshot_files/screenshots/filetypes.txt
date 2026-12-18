@@ -1,0 +1,4 @@
+*/screenshot.png
+*/screenshot.jpg
+*/screenshot.webp
+*/screenshot-*.png

@@ -1433,7 +1433,7 @@ def test_responsive_header_and_expanded_stack_scroll_with_page(
     snapshot_status,
 ):
     import zipfile
-    from urllib.parse import urlsplit
+    from urllib.parse import parse_qs, urlsplit
     from playwright.sync_api import sync_playwright
     from archivebox.machine.models import Machine
 
@@ -1648,7 +1648,10 @@ def test_responsive_header_and_expanded_stack_scroll_with_page(
             link.click()
             assert "selected-card" in bottom_card.get_attribute("class")
             selected_path = bottom_card.get_attribute("data-output-path")
-            assert selected_path in page.locator("#main-frame").get_attribute("src")
+            selection = parse_qs(urlsplit(page.locator("#main-frame").get_attribute("src")).query)
+            assert selection["file"] == [selected_path]
+            assert selection["card"] == ["article"]
+            assert selection["layout"] == ["preview"]
             assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
             # Preview sizing can scroll-anchor the page between browser calls.
             # Read viewport position and scroll offset in the same JS execution.

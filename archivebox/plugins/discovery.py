@@ -849,6 +849,32 @@ def get_snapshot_list_views() -> dict[str, dict[str, Any]]:
     return dict(sorted(modes.items(), key=lambda pair: (pair[0] not in ("list", "grid"), pair[0] != "list", pair[0])))
 
 
+@lru_cache(maxsize=1)
+def get_snapshot_file_views():
+    """Each templates/snapshot_files/<name>/filetypes.txt selects files for the shared browser.
+
+    Lines match a MIME type, its top-level type, or a snapshot-relative path
+    glob. An optional layout.txt sets the initial layout. As in snapshot_list,
+    the directory name is the URL key, independent of title.txt or the plugin.
+    """
+    views = {}
+    builtin = Path(__file__).parents[1] / "templates/snapshot_files"
+    folders = [path.parent for path in sorted(builtin.glob("*/filetypes.txt"))]
+    folders.extend(folder for _, folder in template_directories("snapshot_files", "filetypes.txt"))
+    for folder in folders:
+        title = folder / "title.txt"
+        layout = folder / "layout.txt"
+        types = (folder / "filetypes.txt").read_text().lower().splitlines()
+        if folder.name in views:
+            raise ValueError(f"Duplicate snapshot_files entry: {folder}")
+        views[folder.name] = {
+            "title": title.read_text().strip() if title.is_file() else folder.name.replace("_", " ").title(),
+            "layout": layout.read_text().strip() if layout.is_file() else "list",
+            "filetypes": tuple(line.strip() for line in types if line.strip()),
+        }
+    return views
+
+
 def template_directories(section, filename):
     """A directory identifies a view independently of its distribution package."""
     seen = {}

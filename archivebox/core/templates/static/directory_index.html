@@ -6,14 +6,19 @@
     {% include "core/typography.html" %}
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
-    <title>{% if output_path %}{{ title }}{% else %}{% blocktranslate %}Index of {{ directory }}{% endblocktranslate %}{% endif %}</title>
+    <title>{% if output_path or file_view %}{{ title }}{% else %}{% blocktranslate %}Index of {{ directory }}{% endblocktranslate %}{% endif %}</title>
     {% if not static_export and not output_path %}<script src="{% static 'zip-download.js' %}" defer></script>{% endif %}
     <style>
       :root {
-        color-scheme: light;
-        --line: #dfe4eb;
-        --muted: #667085;
-        --blue: #245dc1;
+        color-scheme: light dark;
+        --paper: light-dark(#fff, #1b1e23);
+        --base: light-dark(#f6f8fa, #24272d);
+        --line: light-dark(#dce2e9, #393f49);
+        --ink: light-dark(#192539, #ebedf3);
+        --muted: light-dark(#596a80, #a8b6ca);
+        --blue: light-dark(#245dc1, #92b9ff);
+        --selected: light-dark(#edf4ff, #203756);
+        --hint: light-dark(#e9eef5, #333c47);
       }
       * {
         box-sizing: border-box;
@@ -25,8 +30,8 @@
       }
       body {
         font: 13px/1.5 var(--font-family-primary);
-        color: #253247;
-        background: white;
+        color: var(--ink);
+        background: var(--paper);
         display: flex;
         flex-direction: column;
       }
@@ -43,13 +48,13 @@
         cursor: pointer;
         border: 1px solid var(--line);
         border-radius: 5px;
-        background: white;
+        background: var(--paper);
         padding: 5px 10px;
-        color: #344054;
+        color: var(--ink);
       }
       button:hover,
       a.action:hover {
-        background: #f0f5ff;
+        background: var(--selected);
       }
       header {
         display: flex;
@@ -83,9 +88,11 @@
       .toolbar {
         display: flex;
         align-items: center;
-        gap: 12px;
-        padding: 9px 16px;
-        background: #f8fafc;
+        padding: 6px 10px;
+        gap: 8px;
+        min-height: 44px;
+        flex: none;
+        background: var(--base);
         border-bottom: 1px solid var(--line);
       }
       #breadcrumbs {
@@ -130,21 +137,18 @@
         border-collapse: collapse;
         text-align: left;
       }
-      th,
-      .preview-head {
+      th {
         height: 38px;
         border-bottom: 1px solid var(--line);
-      }
-      th {
         position: sticky;
         top: 0;
-        background: #fff;
+        background: var(--paper);
         color: var(--muted);
         font-weight: 500;
         padding: 8px 16px;
       }
       td {
-        border-bottom: 1px solid #eef1f5;
+        border-bottom: 1px solid var(--line);
         padding: 8px 16px;
       }
       .size {
@@ -180,7 +184,7 @@
       .preview-head [hidden] { display: none; }
       #fullscreen:not([hidden]),
       .entry-download,
-      .preview-head button {
+      #download:not([hidden]), #close {
         display: grid;
         place-items: center;
         width: 28px;
@@ -193,7 +197,7 @@
       }
       #fullscreen:hover,
       .entry-download:hover,
-      .preview-head button:hover {
+      #download:hover, #close:hover {
         color: var(--blue);
       }
       #close {
@@ -212,7 +216,7 @@
         display: flex;
         align-items: center;
         gap: 10px;
-        color: #253247;
+        color: var(--ink);
         text-align: left;
         max-width: 100%;
       }
@@ -228,10 +232,10 @@
         font-size: 12px;
       }
       tr.selected {
-        background: #eaf2ff;
+        background: var(--selected);
       }
       tr:not(.selected):hover {
-        background: #f6f9fc;
+        background: var(--base);
       }
       #preview {
         width: 65%;
@@ -246,16 +250,18 @@
         display: none;
       }
       .preview-head {
-        padding: 0 8px 0 16px;
         display: flex;
         align-items: center;
-        gap: 4px;
-        flex: none;
+        gap: 8px;
+        flex: 1;
+        min-width: 0;
       }
-      #filename {
-        font-weight: 600;
-        margin-right: auto;
-      }
+      .preview-head::before { content: "/"; color: var(--muted); }
+      #filename { max-width: 60ch; font-weight: 500; margin-right: auto; }
+      body:has(#preview[hidden]) .toolbar :is(.preview-head, #fullscreen, #download, #close),
+      body[data-layout=preview] :is(.listing, #search) { display: none; }
+      body[data-layout=preview] #preview { width: 100%; border: 0; }
+      #content iframe { background: white; }
       #content {
         overflow: auto;
         padding: 16px;
@@ -406,7 +412,7 @@
       .directory-link .entry-icon { font-size: 20px; }
       .entry-preview {
         border: 1px solid var(--line);
-        background: white;
+        background: var(--paper);
         border-radius: 3px;
         object-fit: contain;
         overflow: hidden;
@@ -424,7 +430,7 @@
       .toolbar-link { white-space: nowrap; }
       nav { flex-wrap: wrap; max-width: 100%; }
       a.entry-download { border-radius: 5px; }
-      a.entry-download:hover { background: #f0f5ff; }
+      a.entry-download:hover { background: var(--selected); }
       .archivebox-zip-spinner { display: none; width: 12px; height: 12px; border: 2px solid var(--blue); border-right-color: transparent; border-radius: 50%; animation: archivebox-zip-spin .75s linear infinite; }
       .archivebox-zip-button.is-loading { pointer-events: none; opacity: .7; }
       .archivebox-zip-button.is-loading .archivebox-zip-spinner { display: inline-block; }
@@ -436,7 +442,7 @@
         gap: 2px;
         border-radius: 7px;
         border: 1px solid var(--line);
-        background: #eef1f6;
+        background: var(--hint);
       }
       #layouts button {
         display: grid;
@@ -446,20 +452,62 @@
         padding: 0;
         border: 0;
         background: none;
-        color: #526079;
+        color: var(--muted);
       }
       #layouts button:hover { color: var(--blue); background: #ffffff80; }
-      #layouts button[aria-pressed=true] { background: white; color: var(--blue); box-shadow: 0 1px 3px #22365030; }
+      #layouts button[aria-pressed=true] { background: var(--paper); color: var(--blue); box-shadow: 0 1px 3px #22365030; }
       #layouts svg { width: 18px; height: 18px; stroke: currentColor; fill: none; stroke-width: 1.5; stroke-linecap: round; }
-      .toolbar { flex-wrap: wrap; }
-      #search { min-width: 0; }
-      @media (max-width: 430px) {
-        #breadcrumbs { flex: 1 0 60%; }
-        #search { flex: 1; }
+
+      #search { min-width: 0; height: 31px; background: var(--paper); }
+      #breadcrumbs { font-size: 14px; font-weight: 600; }
+      #file-views {
+        font: inherit;
+        color: var(--ink);
+        background: var(--base);
+        max-width: 145px;
+        border: 0;
+        cursor: pointer;
+      }
+      #file-count { font-size: 12px; font-variant-numeric: tabular-nums; }
+      #layouts button:disabled { opacity: .42; cursor: default; }
+      .toolbar .preview-mode { background: var(--hint); border-color: var(--line); }
+      .toolbar .preview-mode a { color: var(--muted); line-height: 25px; }
+      .toolbar .preview-mode a[aria-pressed=true] { background: var(--paper); color: var(--blue); }
+      @media (max-width: 860px) {
+        .toolbar, .preview-head { gap: 5px; }
+        #search { width: 100px; }
+        #layouts button { width: 28px; }
+        .toolbar .preview-mode a { padding: 0 5px; }
+        #filename { font-size: 12px; }
+        body:has(#preview:not([hidden])) #file-count { display: none; }
+      }
+      @media (max-width: 660px) {
+        .toolbar { padding: 6px; flex-wrap: nowrap; }
+        #preview { min-height: 0; }
+        body[data-layout=split] .listing { flex: 0 1 34%; min-height: 98px; }
+        body:has(#preview:not([hidden])) #breadcrumbs, .preview-head::before { display: none; }
+        .toolbar .preview-mode a { padding: 0 4px; font-size: 11px; }
+        #layouts { gap: 1px; }
+        #layouts button { width: 26px; }
+        #search { flex: 1 1 90px; }
+        body[data-layout=split] #search { flex: 0 1 72px; }
+      }
+      @media (max-width: 510px) {
+        .toolbar { gap: 3px; }
+        .toolbar :is(#download, #close, #fullscreen:not([hidden])) { width: 22px; }
+        #breadcrumbs { font-size: 12px; }
+        #file-count { display: none; }
+        body[data-layout=split] #search { display: none; }
+        #filename { direction: rtl; text-align: left; }
+        #filename::before { content: "\200E"; }
+      }
+      @media (max-width: 375px) {
+        .preview-head:has(.preview-mode:not([hidden])) #filename { display: none; }
+        #layouts button { width: 23px; }
       }
       #gallery, #grid-filters { display: none; }
       body[data-layout=grid] .directory-list { display: none; }
-      body[data-layout=grid] .listing { background: #f6f8fa; }
+      body[data-layout=grid] .listing { background: var(--base); }
       body[data-layout=grid] #gallery {
         display: grid;
         grid-template-columns: repeat(auto-fill, minmax(min(100%, 209px), 1fr));
@@ -480,25 +528,25 @@
         overflow: auto;
       }
       #grid-filters button { font-size: 12px; padding: 3px 8px; }
-      #grid-filters button[aria-pressed=true] { border-color: #aec8f2; color: var(--blue); background: #edf4ff; }
-      #grid-filters select { max-width: 100%; font: inherit; color: inherit; border: 1px solid var(--line); background: white; border-radius: 5px; padding: 3px; }
+      #grid-filters button[aria-pressed=true] { border-color: #aec8f2; color: var(--blue); background: var(--selected); }
+      #grid-filters select { max-width: 100%; font: inherit; color: inherit; border: 1px solid var(--line); background: var(--paper); border-radius: 5px; padding: 3px; }
       .tile {
         margin: 0;
         min-width: 0;
         border: 1px solid var(--line);
         border-radius: 9px;
         overflow: hidden;
-        background: white;
+        background: var(--paper);
         box-shadow: 0 1px 2px #25324708;
       }
-      .tile:focus-within, .tile:hover { border-color: #8ab2f1; box-shadow: 0 2px 6px #22365014; }
+      .tile.selected, .tile:focus-within, .tile:hover { border-color: #8ab2f1; box-shadow: 0 2px 6px #22365014; }
       .tile > a, .tile > button {
         display: flex;
         align-items: center;
         justify-content: center;
         height: 154px;
         width: 100%;
-        background: white;
+        background: var(--paper);
         padding: 0;
         overflow: hidden;
         border: 0;
@@ -542,7 +590,7 @@
     </style>
   </head>
   <body{% if output_path %} data-output="{{ output_path }}" data-size="{{ archive_size }}"{% endif %}>
-    <header>
+    {% if not file_view %}<header>
       <h1 id="title">{% if output_path %}{{ title }}{% else %}{{ directory }}{% endif %}</h1>
       {% if output_path %}
       <nav id="actions" aria-label="Output actions">
@@ -564,12 +612,23 @@
         {% if authenticated %}</a>{% else %}</button>{% endif %}{% endif %}
       {% endif %}
       </nav>
-    </header>
+    </header>{% endif %}
     <div class="toolbar">
       <div id="breadcrumbs">
-        {% if not output_path %}<a class="directory-link" href="{% if static_export %}{{ snapshot_page_url }}{% else %}{{ snapshot_page_url }}?files=1{% endif %}">{% translate "Files" %}</a>{% endif %}
+        {% if file_views %}
+        <select id="file-views" aria-label="{% translate 'Files' %}">
+          <option value="?files=1">{% translate "Files" %}</option>
+          {% for key, view in file_views.items %}
+          <option value="?files=1&amp;card={{ key|urlencode }}" {% if key == file_view %}selected{% endif %}>{{ view.title }}</option>
+          {% endfor %}
+        </select>
+        {% elif not output_path %}<a class="directory-link" href="{% if static_export %}{{ snapshot_page_url }}{% else %}{{ snapshot_page_url }}?files=1{% endif %}">{% translate "Files" %}</a>{% endif %}
       </div>
-      <span id="file-count" aria-live="polite">{% translate "Items" %}: <span id="count"><span id="visible-file-count">{{ file_list|length }}</span></span></span>
+      <div class="preview-head">
+        <span id="filename"></span>
+        {% include "static/preview_mode.html" %}
+      </div>
+      <span id="file-count" aria-live="polite">{% if not file_view %}{% translate "Items" %}: {% endif %}<span id="count"><span id="visible-file-count">{{ file_list|length }}</span></span>{% if file_view %} {% blocktranslate count total=file_list|length %}file{% plural %}files{% endblocktranslate %}{% endif %}</span>
       <div id="layouts" role="group" aria-label="{% translate "File view" %}">
         <button type="button" data-layout="grid" title="{% translate "Icon grid" %}" aria-label="{% translate "Icon grid" %}" aria-pressed="false">
           <svg viewBox="0 0 20 20"><rect x="3" y="3" width="5.5" height="5.5" rx="1"/><rect x="11.5" y="3" width="5.5" height="5.5" rx="1"/><rect x="3" y="11.5" width="5.5" height="5.5" rx="1"/><rect x="11.5" y="11.5" width="5.5" height="5.5" rx="1"/></svg>
@@ -580,8 +639,18 @@
         <button type="button" data-layout="split" title="{% translate "Split view" %}" aria-label="{% translate "Split view" %}" aria-pressed="false">
           <svg viewBox="0 0 20 20"><rect x="2" y="3" width="16" height="14" rx="2"/><path d="M9 3v14M4.5 7h2M4.5 10h2M4.5 13h2"/></svg>
         </button>
+        <button type="button" data-layout="preview" title="{% translate "Full preview" %}" aria-label="{% translate "Full preview" %}" aria-pressed="false">
+          <svg viewBox="0 0 20 20"><rect x="2" y="3" width="16" height="14" rx="2"/><path d="M5 6h10"/></svg>
+        </button>
       </div>
       <input id="search" type="search" aria-label="{% translate "Filter files" %}" placeholder="{% translate "Filter files" %}">
+      <a id="fullscreen" target="_blank" rel="noopener" aria-label="{% translate "Open fullscreen preview" %}" title="{% translate "Open fullscreen preview" %}" hidden>
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 9V3h6m6 0h6v6m0 6v6h-6m-6 0H3v-6"/></svg>
+      </a>
+      <button id="download" aria-label="Download" title="Download">
+        {% include "static/download_icon.html" %}
+      </button>
+      <button id="close" aria-label="Close preview">×</button>
     </div>
     <div id="grid-filters"></div>
     <p id="error" role="alert"></p>
@@ -616,10 +685,10 @@
 
             {% for entry in entries %}
               {% with f=entry.name %}
-              <tr class="directory-entry{% if entry.is_dir %} folder{% endif %}" data-name="{{ f }}" data-size="{{ entry.size_bytes }}" data-type="{{ entry.mimetype }}"{% if entry.inline_preview %} data-preview{% endif %}><td class="name">
+              <tr class="directory-entry{% if entry.is_dir %} folder{% endif %}" data-name="{{ f }}"{% if entry.hash %} data-hash="{{ entry.hash }}"{% endif %} data-size="{{ entry.size_bytes }}" data-type="{{ entry.mimetype }}"{% if entry.inline_preview %} data-preview{% endif %}><td class="name">
                 <a class="directory-link entry" href="{% if entry.preview_url %}{{ entry.preview_url }}{% else %}{{ f|urlencode }}{% if f|slice:'-1:' == '/' %}{{ directory_query }}{% elif entry.preview %}?preview=1&amp;raw=1{% endif %}{% endif %}"{% if not static_export %}{% if entry.is_dir or entry.preview %} rel="nofollow"{% endif %}{% endif %}>
                   {% if entry.preview_kind == "image" %}
-                    <img class="entry-preview" src="{{ f|urlencode }}?raw=1" alt="" loading="lazy" decoding="async">
+                    <img class="entry-preview" src="{% if entry.raw_url %}{{ entry.raw_url }}{% else %}{{ f|urlencode }}?raw=1{% endif %}" alt="" loading="lazy" decoding="async">
                   {% elif entry.preview_kind == "text" and not static_export %}
                     <pre class="entry-preview" data-url="{{ f|urlencode }}?raw=1" aria-hidden="true">…</pre>
                   {% else %}
@@ -628,7 +697,7 @@
                   <span class="entry-name" title="{{ f }}">{{ f }}</span>
                 </a>
                 </td><td class="size entry-size">{{ entry.size }}</td><td class="entry-type type" title="{{ entry.mimetype }}">{{ entry.mimetype }}</td><td class="download-column">
-                {% if entry.is_dir %}{% if not static_export %}{% if authenticated %}<a href="{{ f|urlencode }}?files=1&amp;download=zip"{% else %}<button type="button" data-zip-path="{{ f|urlencode }}"{% endif %} class="entry-download archivebox-zip-button" onclick="return window.archiveboxHandleZipClick(this, event);" aria-label="{% blocktranslate %}Download {{ f }}{% endblocktranslate %}" title="{% blocktranslate %}Download {{ f }}{% endblocktranslate %}">{% include "static/download_icon.html" %}{% if authenticated %}</a>{% else %}</button>{% endif %}{% endif %}{% else %}<a class="entry-download" aria-label="{% blocktranslate %}Download {{ f }}{% endblocktranslate %}" title="{% blocktranslate %}Download {{ f }}{% endblocktranslate %}" href="{{ f|urlencode }}?raw=1" download>{% include "static/download_icon.html" %}</a>{% endif %}
+                {% if entry.is_dir %}{% if not static_export %}{% if authenticated %}<a href="{{ f|urlencode }}?files=1&amp;download=zip"{% else %}<button type="button" data-zip-path="{{ f|urlencode }}"{% endif %} class="entry-download archivebox-zip-button" onclick="return window.archiveboxHandleZipClick(this, event);" aria-label="{% blocktranslate %}Download {{ f }}{% endblocktranslate %}" title="{% blocktranslate %}Download {{ f }}{% endblocktranslate %}">{% include "static/download_icon.html" %}{% if authenticated %}</a>{% else %}</button>{% endif %}{% endif %}{% else %}<a class="entry-download" aria-label="{% blocktranslate %}Download {{ f }}{% endblocktranslate %}" title="{% blocktranslate %}Download {{ f }}{% endblocktranslate %}" href="{% if entry.raw_url %}{{ entry.raw_url }}{% else %}{{ f|urlencode }}?raw=1{% endif %}" download>{% include "static/download_icon.html" %}</a>{% endif %}
               </td></tr>
               {% endwith %}
             {% endfor %}
@@ -638,17 +707,6 @@
         <div class="empty" id="empty"{% if file_list or output_path %} hidden{% endif %}>{% translate "This directory is empty." %}</div>
       </section>
       <section id="preview" aria-label="File preview" hidden>
-        <div class="preview-head">
-          <span id="filename"></span>
-          {% include "static/preview_mode.html" %}
-          <a id="fullscreen" target="_blank" rel="noopener" aria-label="{% translate "Open fullscreen preview" %}" title="{% translate "Open fullscreen preview" %}" hidden>
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 9V3h6m6 0h6v6m0 6v6h-6m-6 0H3v-6"/></svg>
-          </a>
-          <button id="download" aria-label="Download" title="Download">
-            {% include "static/download_icon.html" %}
-          </button>
-          <button id="close" aria-label="Close preview">×</button>
-        </div>
         <div id="content"></div>
       </section>
     </main>
@@ -671,7 +729,7 @@
         if (repository) document.body.dataset.zipView = compact ? "repository-card" : zipView || "repository-tree";
         if (parent !== window && repository && !compact && window.name === "repository") {
           document.documentElement.classList.add("embedded");
-          if (!archivePath) document.querySelector("header").remove();
+          if (!archivePath) document.querySelector("header")?.remove();
         }
         const rootReadme = /^(readme(?:\.(?:md|markdown|rst|txt))?)$/i;
         const MAX_PREVIEW = compact ? 64 * 1024 : 16 * 1024 * 1024;
@@ -794,11 +852,13 @@
             const save = file.row.querySelector(".entry-download");
             if (save && !file.directory && !save.href) save.onclick = () => downloadFile(file);
           }
+          byId("layouts").querySelector('[data-layout="preview"]').disabled = !files.some(canPreview);
           sortRows();
           if (layout === "grid") prepareGrid(files).catch(report);
         }
         function browse(next) {
-          if (layout === "split") closePreview();
+          if (previewLayout(layout)) closePreview();
+          if (ready) viewParams.delete("view");
           search.value = "";
           const prefix = next;
           const crumbs = byId("breadcrumbs");
@@ -891,29 +951,8 @@
             try {
               let blob;
               if (savedImages.has(img)) {
-                const response = await fetch(savedImages.get(img), {signal, redirect: "error"});
-                const type = response.headers.get("Content-Type");
-                if (!response.ok || !type?.startsWith("image/") || !response.body) {
-                  await response.body?.cancel();
-                  continue;
-                }
-                // A proxy can compress SVGs and omit Content-Length, or
-                // report the encoded size. Bound the decoded stream instead.
-                const reader = response.body.getReader();
-                const chunks = [];
-                let size = 0;
-                while (true) {
-                  const {value, done} = await reader.read();
-                  if (done) break;
-                  size += value.byteLength;
-                  if (size > remaining) {
-                    await reader.cancel();
-                    break;
-                  }
-                  chunks.push(value);
-                }
-                if (!size || size > remaining) continue;
-                blob = new Blob(chunks, {type});
+                blob = await savedImage(savedImages.get(img), remaining, signal);
+                if (!blob) continue;
               } else {
                 const url = new URL(src, base);
                 if (url.origin !== base.origin) continue;
@@ -928,12 +967,7 @@
               }
               remaining -= blob.size;
               if (remaining < 0) continue;
-              img.src = await new Promise((resolve, reject) => {
-                const reader = new FileReader();
-                reader.onload = () => resolve(reader.result);
-                reader.onerror = reject;
-                reader.readAsDataURL(blob);
-              });
+              img.src = await imageData(blob);
             } catch { /* Missing or malformed images leave their alt text. */ }
           }
           for (const img of images) if (!img.hasAttribute("src")) img.replaceWith(img.alt);
@@ -946,7 +980,11 @@
             if (url.protocol === "file:") url.hash = "view=" + mode;
             else url.searchParams.set("view", mode);
             byId("fullscreen").href = url.href;
-            content.querySelector("iframe").src = url.href;
+            // A second iframe navigation would add a separate history entry.
+            const frame = content.querySelector("iframe");
+            const next = frame.cloneNode(false);
+            next.src = url.href;
+            frame.replaceWith(next);
           } else if (content.querySelector("pre")) {
             {% if output_path %}
             showDocument(content.querySelector("pre"), selected.name, mode,
@@ -958,15 +996,31 @@
           const mode = event.target.dataset.view;
           if (!mode || !selected) return;
           event.preventDefault();
-          setView(mode, selected.path);
+          selectView(mode);
+          viewParams.set("view", mode);
+          saveLayout();
           displayMode(mode);
         };
         function restoreFile() {
-          const file = files.find(file => !file.directory && file.path === viewParams.get("file") &&
-            (isDocument(file.name) || (viewParams.get("layout") === "split" && (file.preview || archivePath))));
-          if (file) openFile(file);
-          return Boolean(file);
+          // Resolve URL selections against the current listing, never a path
+          // supplied directly to the server or to an iframe.
+          const requested = viewParams.get("layout") || defaultLayout;
+          const file = files.find(file => canPreview(file) && file.path === viewParams.get("file"));
+          const initial = file || files.find(file => canPreview(file) && file.path === "{{ initial_file|escapejs }}");
+          lastFile = initial;
+          lastFile?.row.classList.add("selected");
+          if (!compact && initial && (previewLayout(requested) || !viewParams.has("layout"))) {
+            openFile(initial, previewLayout(requested) ? requested : "split");
+          } else if (!compact && ["grid", "split", "preview"].includes(requested)) {
+            switchLayout(requested);
+          } else if (!viewParams.has("layout")) {
+            return false;
+          }
+          return true;
         }
+        // Standalone browsers own their history. Embedded browsers are restored
+        // by the snapshot shell from the same URL.
+        if (parent === window) window.addEventListener("popstate", () => location.reload());
         function mediaPlayer(type) {
           const player = el(type.startsWith("audio/") ? "audio" : "video");
           player.controls = true;
@@ -974,17 +1028,18 @@
           player.playsInline = true;
           return player;
         }
-        async function openFile(file) {
-          if (selected && viewParams.has("view") && selected !== file) setView(null);
+        async function openFile(file, next = "split") {
+          if (lastFile && lastFile !== file) viewParams.delete("view");
           clearPreview();
-          selected?.row.classList.remove("selected");
+          lastFile?.row.classList.remove("selected");
           lastFile = selected = file;
-          if (layout !== "split") setLayout("split");
-          else saveLayout();
-          if (previousLayout === "grid") file.row.scrollIntoView({block: "nearest"});
-          const mode = viewParams.get("view") === "preview" ? "preview" : "source";
+          const mode = ["preview", "source"].includes(viewParams.get("view"))
+            ? viewParams.get("view") : "{{ initial_view|default:'source'|escapejs }}";
           modeButtons.hidden = !isDocument(file.name);
+          if (!modeButtons.hidden) viewParams.set("view", mode);
           selectView(mode);
+          setLayout(next);
+          if (previousLayout === "grid") file.row.scrollIntoView({block: "nearest"});
           file.row.classList.add("selected");
           controller = new AbortController();
           const signal = controller.signal;
@@ -1065,14 +1120,13 @@
           }
         }
         function closePreview(next = previousLayout) {
-          if (selected && viewParams.has("view")) setView(null);
           clearPreview();
-          selected?.row.classList.remove("selected");
           selected = null;
           byId("error").textContent = "";
           byId("preview").hidden = true;
           setLayout(next);
-          if (next === "grid") lastFile?.tile?.scrollIntoView({block: "nearest"});
+          const entry = next === "grid" ? lastFile?.tile : lastFile?.row;
+          entry?.scrollIntoView({block: "nearest"});
         }
         byId("close").onclick = () => closePreview();
         byId("download").onclick = () => selected && downloadFile(selected);
@@ -1081,7 +1135,7 @@
           if (file.url) {
             const a = el("a");
             a.href = file.url;
-            a.download = file.name;
+            a.download = file.name.split("/").pop();
             a.click();
             return;
           }
@@ -1108,7 +1162,7 @@
                 url = URL.createObjectURL(blob.slice(0, blob.size, "application/octet-stream")),
                 a = el("a");
               a.href = url;
-              a.download = file.name;
+              a.download = file.name.split("/").pop();
               a.click();
               setTimeout(() => URL.revokeObjectURL(url), 60000);
             }
@@ -1158,11 +1212,9 @@
             }
             const path = viewParams.get("file") || "";
             browse(path.slice(0, path.lastIndexOf("/") + 1));
-            if (restoreFile()) return;
-            if (!compact && ["grid", "split"].includes(viewParams.get("layout"))) {
-              switchLayout(viewParams.get("layout"));
-              return;
-            }
+            const restored = restoreFile();
+            ready = true;
+            if (restored) return;
             if (repository && !zipView.endsWith("-tree")) {
               const readmes = files.filter(file => !file.directory && rootReadme.test(file.path));
               const readme = readmes.find(file => file.path === "README.md") ||
@@ -1176,11 +1228,18 @@
           const {name, size, type} = row.dataset;
           const directory = row.classList.contains("folder");
           const url = row.querySelector("a.entry-download")?.href;
-          const file = {row, name, path: name, size: Number(size), type, directory, url};
+          const file = {row, name, path: name, hash: row.dataset.hash, size: Number(size), type, directory, url};
           if (row.hasAttribute("data-preview")) file.preview = row.querySelector(".entry").href;
           return file;
         }));
-        if (!restoreFile() && ["grid", "split"].includes(viewParams.get("layout"))) switchLayout(viewParams.get("layout"));
+        restoreFile();
+        ready = true;
+        const views = byId("file-views");
+        if (views) views.onchange = () => {
+          const url = new URL(views.value, location.href);
+          if (window.parent === window || window.name !== "preview") location.assign(url);
+          else parent.postMessage({type: "archivebox-directory-navigate", href: url.href}, "*");
+        };
         // The snapshot shell owns navigation when this browser is its preview.
         // Downloads and modified clicks retain their ordinary link behavior.
         document.addEventListener("click", (event) => {

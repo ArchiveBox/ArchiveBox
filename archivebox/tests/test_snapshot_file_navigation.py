@@ -63,12 +63,26 @@ def test_snapshot_file_navigation(snapshot, live_server, browser_runtime, surfac
         source = preview.frame_locator('iframe[name="file-preview"]').locator("pre.archivebox-text-preview")
         expect(source).to_be_visible()
         expect(source).to_have_text("saved folder content")
-        expect(page).to_have_url(nested_url)
-        preview.get_by_role("button", name="Close preview", exact=True).click()
+        split_url = nested_url + "&layout=split&file=note.txt"
+        expect(page).to_have_url(split_url)
+        files.get_by_role("button", name="Full preview", exact=True).click()
+        expect(page).to_have_url(nested_url + "&layout=preview&file=note.txt")
+        page.reload()
+        expect(source).to_have_text("saved folder content")
+        expect(files.locator(".listing")).to_be_hidden()
+        page.go_back()
+        expect(page).to_have_url(split_url)
+        expect(files.locator(".listing")).to_be_visible()
+        files.get_by_role("button", name="Close preview", exact=True).click()
         expect(preview).not_to_be_visible()
         expect(frame).to_have_attribute("data-size-mode", "content")
-        # An inline preview leaves history alone; a direct file URL still
-        # restores the archived file on reload and the folder on Back.
+        expect(page).to_have_url(nested_url + "&layout=list&file=note.txt")
+        page.go_back()
+        expect(source).to_have_text("saved folder content")
+        page.go_back()
+        expect(page).to_have_url(nested_url)
+        expect(preview).not_to_be_visible()
+        # A direct file URL still restores the file and the folder on Back.
         page.goto(f"{shell}#ytdlp/{quote(nested.name)}/note.txt")
         page.reload()
         expect(files.locator("body")).to_contain_text("saved folder content")
@@ -140,4 +154,93 @@ def test_snapshot_file_navigation(snapshot, live_server, browser_runtime, surfac
         expect(page).to_have_url(shell)
         expect(page.locator("header .header-toggle")).to_have_count(1)
         assert page.frame_locator("#main-frame").locator("#main-frame").count() == 0
+        browser.close()
+
+
+@pytest.mark.django_db(transaction=True)
+def test_scoped_file_browser_keeps_originals_and_only_previews_saved_images(snapshot, live_server, browser_runtime):
+    import hashlib
+    import json
+    from pathlib import Path
+
+    from archivebox.core.models import ArchiveResult
+    from archivebox.core.routes_util import get_snapshot_host
+    from archivebox.machine.models import Machine
+
+    port = urlsplit(live_server.url).port
+    machine = Machine.current()
+    machine.config = {**machine.config, "BASE_URL": f"http://archivebox.localhost:{port}"}
+    machine.save(update_fields=["config"])
+    snapshot.permissions = "public"
+    snapshot.save(update_fields=["permissions"])
+    host = get_snapshot_host(str(snapshot.id)).split(":")[0]
+    root = f"http://{host}:{port}/"
+    image = (Path(__file__).parents[2] / "publicsite/assets/social-card.png").read_bytes()
+    markdown = b"# Saved article\n\n![Saved](https://archivebox.io/social%20card.png)\n\n<iframe src='https://archivebox.io/'></iframe>"
+    documents = {
+        "defuddle": {"content.md": markdown, "content.txt": b"Saved article"},
+        "readability": {"content.txt": b"Another extraction"},
+        "wget": {"archivebox.io/social card.png": image},
+        "screenshot": {"screenshot.png": image},
+        "mercury": {"content.txt": b"Incomplete"},
+    }
+    inventory = []
+    for plugin, outputs in documents.items():
+        for name, body in outputs.items():
+            path = snapshot.output_dir / plugin / name
+            path.parent.mkdir(exist_ok=True, parents=True)
+            path.write_bytes(body)
+            inventory.append({"path": f"{plugin}/{name}", "hash": hashlib.sha256(body).hexdigest(), "size": len(body)})
+        ArchiveResult.objects.create(
+            snapshot=snapshot,
+            plugin=plugin,
+            status="failed" if plugin == "mercury" else "succeeded",
+            output_str=next(iter(outputs)),
+            output_files={name: {"size": len(body)} for name, body in outputs.items()},
+        )
+    hashes = snapshot.output_dir / "hashes/hashes.json"
+    hashes.parent.mkdir(exist_ok=True)
+    hashes.write_text(json.dumps({"files": inventory}))
+
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(
+            executable_path=str(browser_runtime["chrome_binary"]),
+            args=[*browser_runtime["chrome_args"], f"--host-resolver-rules=MAP {host} 127.0.0.1"],
+        )
+        page = browser.new_page()
+        requests = []
+        page.on("request", lambda req: requests.append(req.url))
+        # A selection outside this view cannot expand the scope.
+        page.goto(root + "?files=1&card=article&file=mercury%2Fcontent.txt")
+        expect(page.locator("#filename")).to_have_text("defuddle/content.md")
+        reader = page.frame_locator("#content iframe").frame_locator("iframe.document-preview")
+        expect(reader.locator("h1")).to_have_text("Saved article")
+        assert reader.locator("img").evaluate("async img => { await img.decode(); return img.naturalWidth > 0; }")
+        assert reader.locator("iframe").count() == 0
+        assert all(url.startswith(root) for url in requests)
+        page.get_by_role("button", name="Split view").click()
+        expect(page.locator("#entries .entry-name")).to_have_text(
+            ["defuddle/content.md", "defuddle/content.txt", "readability/content.txt"],
+        )
+        with page.expect_download() as download:
+            page.get_by_role("button", name="Download", exact=True).click()
+        assert download.value.suggested_filename == "content.md"
+        assert download.value.path().read_bytes() == markdown
+        page.get_by_text("readability/content.txt", exact=True).click()
+        expect(page.frame_locator("#content iframe").locator("pre")).to_have_text("Another extraction")
+        page.locator("#file-views").select_option(label="Gallery")
+        expect(page.locator("#gallery .tile")).to_have_count(1)
+        expect(page.locator("#gallery .details")).to_contain_text("×2")
+        # Reopening a shared Gallery preview should still close back to the grid.
+        page.locator("#gallery .tile > a").click()
+        expect(page.locator("#content iframe")).to_be_visible()
+        page.reload()
+        expect(page.locator("#content iframe")).to_be_visible()
+        page.locator("#close").click()
+        expect(page.locator("body")).to_have_attribute("data-layout", "grid")
+        page.get_by_role("button", name="List view").click()
+        expect(page.locator("#entries .entry-name")).to_have_text(["screenshot/screenshot.png", "wget/archivebox.io/social card.png"])
+        page.locator("#file-views").select_option(label="Files")
+        expect(page.get_by_text("defuddle/", exact=True)).to_be_visible()
+        assert page.locator("#entries .entry-name").filter(has_text="content.md").count() == 0
         browser.close()

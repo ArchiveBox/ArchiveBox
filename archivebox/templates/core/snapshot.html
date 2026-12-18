@@ -1569,7 +1569,7 @@
                     const basePath = (base.pathname || '').replace(/\/+$/, '')
                     const targetPath = (target.pathname || '').replace(/\/+$/, '')
                     return (
-                        target.search !== "{% if STATIC_EXPORT %}{% else %}?files=1{% endif %}"
+                        {% if STATIC_EXPORT %}target.search !== ""{% else %}target.searchParams.get('files') !== '1'{% endif %}
                         && (
                             targetPath === basePath
                             || targetPath === `${basePath}/index.html`
@@ -1587,12 +1587,20 @@
                     const target = new URL(urlValue, window.location.href)
                     const base = new URL(snapshotBaseUrl, window.location.href)
                     const basePath = (base.pathname || '').replace(/\/+$/, '')
+                    {% if not STATIC_EXPORT %}
+                    // Only a generated browser on the isolated snapshot root
+                    // can embed PDFs. Nested saved HTML remains sandboxed.
+                    if (target.origin === base.origin && base.origin !== location.origin
+                        && target.pathname === basePath + '/' && target.searchParams.get('files') === '1'
+                        && target.searchParams.has('card') && !target.searchParams.has('raw')
+                        && !target.searchParams.has('download')) return true
+                    {% endif %}
                     // Installed full templates can embed native PDFs, which cannot load
                     // through an ancestor sandbox. Only exact server-declared previews
                     // on this snapshot's separate origin qualify.
                     const trustedViewer = [...document.querySelectorAll('.thumb-card[data-full-preview="1"][data-preview-url]')].some(card => {
                         const preview = new URL(card.dataset.previewUrl, window.location.href)
-                        return preview.origin === target.origin && preview.pathname === target.pathname
+                        return !preview.searchParams.has('files') && preview.origin === target.origin && preview.pathname === target.pathname
                     })
                     {% if STATIC_EXPORT %}
                     return trustedViewer && target.origin === base.origin
@@ -1743,7 +1751,7 @@
                 const existingFrame = document.getElementById('main-frame')
                 let currentSrc = ''
                 try {
-                    currentSrc = existingFrame ? new URL(existingFrame.getAttribute('src') || existingFrame.src || '', window.location.href).href : ''
+                    currentSrc = existingFrame ? new URL(existingFrame.dataset.browserUrl || existingFrame.getAttribute('src') || existingFrame.src || '', window.location.href).href : ''
                 } catch (err) {}
                 let nextSrcAbs = nextSrc
                 try {
@@ -1825,8 +1833,10 @@
                     // An explicit file hash must never fall back to the default card.
                     // Preserve path case, query parameters and the nested document fragment.
                     const path = selectedPreviewHash.split(/[?#]/)[0].replace(/^\/+/, '')
+                    const params = new URLSearchParams(selectedPreviewHash.split('?')[1])
+                    const output = params.has('files') && params.has('card') ? params.get('file') || path : path
                     const card = matchingLink?.closest('.thumb-card') || [...document.querySelectorAll('.thumb-card[data-output-path]')].find(card =>
-                        path === card.dataset.outputPath || path.startsWith(`${card.dataset.outputPath.split('/')[0]}/`))
+                        output === card.dataset.outputPath || output.startsWith(`${card.dataset.outputPath.split('/')[0]}/`))
                     let target = matchingLink ? matchingLink.getAttribute('href') :
                         selectedPreviewHash === 'all' ? snapshotFilesUrl : resolvePreviewUrl(selectedPreviewHash)
                     {% if not STATIC_EXPORT %}
@@ -2051,7 +2061,8 @@
                     else target.searchParams.delete('file')
                     const destination = new URL(location.href)
                     destination.hash = getPreviewHashValueFromHref(target.href, false, false)
-                    history.replaceState(history.state, '', destination)
+                    frame.dataset.browserUrl = target.href
+                    if (location.href !== destination.href) history.pushState(null, '', destination)
                     return
                 }
                 if (event.data?.type !== 'archivebox-directory-navigate') return
@@ -2072,6 +2083,12 @@
                 destination.hash = getPreviewHashValueFromHref(target.href, false, false)
                 if (destination.href === window.location.href) return
                 window.history.pushState(null, '', destination)
+                // Layout changes already happened inside this frame. Preserve
+                // the running player and remember its URL for Back/Forward.
+                if (['list', 'grid', 'split', 'preview'].includes(event.data.layout)) {
+                    frame.dataset.browserUrl = target.href
+                    return
+                }
                 selectInitialPreview(false)
             })
             window.addEventListener('popstate', () => selectInitialPreview(false))

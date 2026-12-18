@@ -33,6 +33,7 @@
   <a role="button" data-view="source" href="?preview=1&amp;raw=1&amp;view=source">{% translate "Source" %}</a>
 </div>
 {% if output_path or markdown %}<script id="archivebox-marked">{% include "static/marked.umd.min.js" %}</script>{% endif %}
+{% if saved_images %}{{ saved_images|json_script:"saved-images" }}{% endif %}
 <script id="archivebox-preview-mode">
   // Both file URLs and ZIP members select a view without changing the download.
   const modeButtons = document.querySelector(".preview-mode");
@@ -57,6 +58,41 @@
     if (window.name === "preview" && window !== parent)
       parent.postMessage({type: "archivebox-preview-mode", mode, path}, "*");
   }
+  // Never let captured markup resolve image requests against the live site.
+  // A saved image is fetched only from the authorized inventory or ZIP.
+  async function savedImage(url, remaining, signal) {
+    const response = await fetch(url, {signal, redirect: "error"});
+    const type = response.headers.get("Content-Type");
+    if (!response.ok || !type?.startsWith("image/") || !response.body) {
+      await response.body?.cancel();
+      return null;
+    }
+    // A proxy can compress SVGs and omit Content-Length, or
+    // report the encoded size. Bound the decoded stream instead.
+    const reader = response.body.getReader();
+    const chunks = [];
+    let size = 0;
+    while (true) {
+      const {value, done} = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > remaining) {
+        await reader.cancel();
+        break;
+      }
+      chunks.push(value);
+    }
+    if (!size || size > remaining) return null;
+    return new Blob(chunks, {type});
+  }
+  function imageData(blob) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result);
+      reader.onerror = reject;
+      reader.readAsDataURL(blob);
+    });
+  }
   async function showDocument(pre, name, mode, resolveImages) {
     pre.hidden = mode === "preview";
     if (pre.nextElementSibling?.matches("iframe.document-preview")) pre.nextElementSibling.remove();
@@ -73,18 +109,21 @@
     let body = markdown ? marked.parse(text) : text;
     // Parse in an inert template. Attaching captured markup to the viewer
     // would start requests before we could resolve the archived images.
-    if (resolveImages && /<img\b/i.test(body)) {
+    if (/<(?:img|iframe|object|embed)\b/i.test(body)) {
       const template = document.createElement("template");
       template.innerHTML = body;
       // A second Source/Preview toggle can supersede a pending range read.
       pre.after(frame);
-      await resolveImages(template);
+      // Active embeds cannot run inside a passive preview. Preserve their
+      // fallback text instead of showing broken plugin and iframe panes.
+      for (const node of template.content.querySelectorAll("iframe,object,embed")) node.replaceWith(node.textContent);
+      if (resolveImages) await resolveImages(template);
       if (!frame.isConnected) return;
       body = template.innerHTML;
     }
     frame.srcdoc = `<!doctype html><meta charset="utf-8">
       <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
-      <style>body{margin:16px;overflow-wrap:anywhere}img{max-width:100%}pre{overflow:auto}</style>` +
+      <style>body{margin:16px;overflow-wrap:anywhere}img{max-width:100%;height:auto!important}pre{overflow:auto}</style>` +
       (markdown ? '<style>body{font:15px/1.6 system-ui;color:#1f2328}pre{background:#f6f8fa;padding:12px}table{border-collapse:collapse}td,th{border:1px solid #dfe4eb;padding:5px 10px}</style>' : '') + body;
     if (!frame.isConnected) pre.after(frame);
   }
@@ -92,10 +131,35 @@
   document.addEventListener("DOMContentLoaded", () => {
     const pre = document.querySelector("pre.archivebox-text-preview");
     if (!pre) return;
+    {% if saved_images %}
+    async function resolveImages(template) {
+      const images = JSON.parse(document.getElementById("saved-images").textContent);
+      let remaining = 16 * 1024 * 1024;
+      let count = 0;
+      for (const node of template.content.querySelectorAll("[srcset]")) node.removeAttribute("srcset");
+      for (const img of template.content.querySelectorAll("img[src]")) {
+        const src = img.getAttribute("src");
+        if (/^data:image\//i.test(src)) continue;
+        try {
+          const original = new URL(src, "{{ original_url|escapejs }}");
+          const path = images[original.host + decodeURIComponent(original.pathname)];
+          if (path && remaining && ++count <= 64) {
+            const blob = await savedImage(path, remaining);
+            if (blob) {
+              remaining -= blob.size;
+              img.src = await imageData(blob);
+              continue;
+            }
+          }
+        } catch { /* The snapshot may contain only part of a page. */ }
+        img.replaceWith(img.alt);
+      }
+    }
+    {% endif %}
     function display(params) {
       const mode = params.get("view") === "preview" ? "preview" : "source";
       selectView(mode);
-      showDocument(pre, document.title, mode);
+      showDocument(pre, document.title, mode{% if saved_images %}, resolveImages{% endif %});
     }
     display(viewParams);
     // Changing the mode in an exported folder updates the child fragment
@@ -106,7 +170,7 @@
       if (!mode || event.metaKey || event.ctrlKey || event.shiftKey) return;
       event.preventDefault();
       setView(mode);
-      showDocument(pre, document.title, mode);
+      showDocument(pre, document.title, mode{% if saved_images %}, resolveImages{% endif %});
     };
   });
   {% endif %}
