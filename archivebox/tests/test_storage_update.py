@@ -82,6 +82,78 @@ def test_storage_update(snapshot, bucket):
 
 
 @pytest.mark.django_db(transaction=True)
+def test_snapshot_delete_batches_catalog_and_queues_every_key(snapshot, bucket):
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+    from archivebox.storage.cleanup import drain_deletions
+    from archivebox.storage.maintenance import rescan_snapshot
+    from archivebox.machine.models import Machine, Process
+
+    Machine.current()
+    assert snapshot.seal()
+    remote = bucket / snapshot.output_dir.relative_to(CONSTANTS.ARCHIVE_DIR) / "attachments"
+    remote.mkdir(parents=True)
+    for number in range(1001):
+        (remote / f"{number}.txt").write_text(snapshot.url)
+    rescan_snapshot(snapshot, storages["archive"])
+    pk = snapshot.pk
+    with CaptureQueriesContext(connection) as queries:
+        total, counts = snapshot.delete()
+    assert sum(query["sql"] == "COMMIT" for query in queries) >= 4
+    assert counts["storage.File"] == 1001 and total == sum(counts.values())
+    assert not File.objects.filter(snapshot_id=pk).exists()
+    assert Process.objects.filter(worker_type="storage-delete", status="queued").count() == 3
+    assert len(list(remote.iterdir())) == 1001
+    drain_deletions(storages["archive"])
+    assert not list(remote.iterdir())
+
+
+@pytest.mark.django_db(transaction=True)
+def test_snapshot_files_without_a_plugin(snapshot, bucket, client):
+    from archivebox.core.models import ArchiveResult
+    from archivebox.core.routes_util import get_snapshot_host
+    from archivebox.storage.cleanup import drain_deletions
+    from archivebox.storage.maintenance import update_storage
+    from archivebox.storage.workers import reconcile
+
+    snapshot.config = {"PERMISSIONS": "public"}
+    snapshot.save(update_fields=["config"])
+    result = ArchiveResult.objects.create(snapshot=snapshot, plugin="title", status="succeeded")
+    root = snapshot.output_dir
+    root.mkdir(parents=True, exist_ok=True)
+    notes = root / "research notes.txt"
+    notes.write_text(snapshot.url)
+    assert snapshot.seal()
+    selected = type(snapshot).objects.filter(pk=snapshot.pk)
+    update_storage(selected, "backfill", batch_size=1)
+    name = notes.relative_to(CONSTANTS.ARCHIVE_DIR).as_posix()
+    assert File.objects.filter(snapshot=snapshot, path=name, archiveresult__isnull=True).exists()
+
+    storage = storages["archive"]
+    verified = {}
+    reconcile(storage, verified)
+    # A user can add files without touching the snapshot row or a manifest.
+    addition = root / "references" / "reading.txt"
+    addition.parent.mkdir()
+    addition.write_text(snapshot.url)
+    reconcile(storage, verified)
+    result.delete()
+    drain_deletions(storage)
+    for path in (notes, addition):
+        key = path.relative_to(CONSTANTS.ARCHIVE_DIR).as_posix()
+        assert File.objects.filter(snapshot=snapshot, path=key, archiveresult__isnull=True).count() == 1
+        assert (bucket / key).read_bytes() == path.read_bytes()
+        path.unlink()
+        response = client.get(f"/{path.relative_to(root)}?raw=1", HTTP_HOST=get_snapshot_host(str(snapshot.pk)))
+        assert response.status_code == 200
+        assert b"".join(response.streaming_content) == snapshot.url.encode()
+
+    snapshot.delete()
+    drain_deletions(storage)
+    assert all(not (bucket / path.relative_to(CONSTANTS.ARCHIVE_DIR)).exists() for path in (notes, addition))
+
+
+@pytest.mark.django_db(transaction=True)
 def test_storage_requires_explicit_backend(initialized_archive):
     from archivebox.tests.conftest import cli_env, run_archivebox_cmd
 
@@ -96,6 +168,119 @@ def test_storage_requires_explicit_backend(initialized_archive):
     result = run_archivebox_cmd(["update", "--storage", "upload", "--rescan"], env=env, cwd=initialized_archive)
     assert result.returncode != 0
     assert isinstance(result.stderr, str) and "Run --storage separately" in result.stderr
+
+
+@pytest.mark.django_db
+def test_rerun_replaces_only_successful_declared_outputs(snapshot, bucket):
+    from django.utils import timezone
+    from archivebox.core.models import ArchiveResult
+    from archivebox.storage.workers import prepare_rerun, upload
+
+    path = snapshot.output_dir / "title/title.txt"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(snapshot.url)
+    result = ArchiveResult.objects.create(
+        snapshot=snapshot,
+        plugin="title",
+        status="succeeded",
+        output_files={"title.txt": {"size": path.stat().st_size}},
+    )
+    assert snapshot.seal()
+    upload("snapshot", snapshot.pk)
+    name = path.relative_to(CONSTANTS.ARCHIVE_DIR).as_posix()
+    remote = bucket / name
+    prepare_rerun(snapshot)
+    result.start_ts = timezone.now()
+    path.write_text(snapshot.url + snapshot.url)
+    result.end_ts = timezone.now()
+    result.output_files = {"title.txt": {"size": path.stat().st_size}}
+    result.status = "failed"
+    result.save()
+    with pytest.raises(FileExistsError):
+        upload("snapshot", snapshot.pk)
+    assert remote.read_text() == snapshot.url
+    result.status = "succeeded"
+    result.save()
+    upload("snapshot", snapshot.pk)
+    assert remote.read_text() == path.read_text()
+    assert File.objects.get(snapshot=snapshot, path=name).size == path.stat().st_size
+    path.write_text(snapshot.url.upper() * 2)
+    with pytest.raises(FileExistsError):
+        upload("snapshot", snapshot.pk)
+    assert remote.read_text() == snapshot.url * 2
+
+
+@pytest.mark.django_db(transaction=True)
+def test_local_deletion_needs_no_storage_worker(snapshot, settings):
+    from archivebox.machine.models import Process
+
+    assert "archive_remote" not in settings.STORAGES
+    path = snapshot.output_dir / "title/title.txt"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(snapshot.url)
+    snapshot.delete()
+    assert not path.parent.parent.exists()
+    assert not Process.objects.filter(worker_type__in=["storage-delete", "storage-delete-local"]).exists()
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("expired", [False, True])
+@pytest.mark.parametrize("automatic", [False, True])
+def test_storage_delete_queued_and_scoped(snapshot, bucket, settings, expired, automatic):
+    import json
+
+    from django.utils import timezone
+    from archivebox.storage.cleanup import drain_deletions
+    from archivebox.storage.workers import upload
+    from archivebox.machine.models import Process
+    from archivebox.core.models import ArchiveResult
+
+    settings.ARCHIVE_STORAGE_UPLOAD = automatic
+    root = snapshot.output_dir
+    path = root / "title/title.txt"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(snapshot.url)
+    result = ArchiveResult.objects.create(
+        snapshot=snapshot,
+        plugin="title",
+        status="succeeded",
+        output_files={"title.txt": {"size": path.stat().st_size}},
+    )
+    other = root / "wget/index.html"
+    other.parent.mkdir(exist_ok=True)
+    other.write_text(snapshot.url)
+    assert snapshot.seal()
+    snapshot.write_index_jsonl()
+    index = root / CONSTANTS.JSONL_INDEX_FILENAME
+    remote_index = bucket / index.relative_to(CONSTANTS.ARCHIVE_DIR)
+    result_id = str(result.pk)
+    upload("snapshot", snapshot.pk)
+    assert result_id in remote_index.read_text()
+    remote = bucket / path.relative_to(CONSTANTS.ARCHIVE_DIR)
+    retained = bucket / other.relative_to(CONSTANTS.ARCHIVE_DIR)
+    unknown = retained.with_name("unregistered.html")
+    unknown.write_text(snapshot.url)
+    result.delete()
+    assert remote.exists()
+    drain_deletions(storages["archive"])
+    assert not remote.exists() and retained.exists()
+    assert not File.objects.filter(snapshot=snapshot, path__endswith="/title.txt").exists()
+    upload("snapshot", snapshot.pk)
+    assert remote_index.read_bytes() == index.read_bytes()
+    records = [json.loads(line) for line in remote_index.read_text().splitlines()]
+    assert not any(row.get("id") == result_id for row in records)
+    if expired:
+        type(snapshot).objects.filter(pk=snapshot.pk).update(delete_at=timezone.now())
+        assert type(snapshot).delete_expired(backfill_missing=False) == 1
+        assert not type(snapshot).objects.filter(pk=snapshot.pk).exists()
+    else:
+        snapshot.delete()
+    assert retained.exists()
+    pending = Process.objects.filter(worker_type="storage-delete", status="queued")
+    assert pending.exists()
+    drain_deletions(storages["archive"])
+    assert not retained.exists() and unknown.exists()
+    assert not pending.exists()
 
 
 @pytest.mark.django_db(transaction=True)
@@ -119,6 +304,106 @@ def test_storage_migrate_remote_legacy(snapshot, bucket):
         assert (snapshot.output_dir / "title/title.txt").read_text() == snapshot.url
         assert (bucket / current / "title/title.txt").read_bytes() == remote.read_bytes()
         assert File.objects.filter(snapshot=snapshot, path=str(current / "title/title.txt")).count() == 1
+
+
+@pytest.mark.django_db(transaction=True)
+def test_storage_delete_requires_original_destination(snapshot, bucket, settings):
+    from archivebox.machine.models import Process
+    from archivebox.storage.cleanup import drain_deletions
+    from archivebox.storage.workers import upload
+
+    settings.ARCHIVE_STORAGE_UPLOAD = True
+    path = snapshot.output_dir / "title/title.txt"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(snapshot.url)
+    assert snapshot.seal()
+    upload("snapshot", snapshot.pk)
+    relative = path.relative_to(CONSTANTS.ARCHIVE_DIR)
+    snapshot.delete()
+    other = bucket.with_name("another-archive")
+    settings.STORAGES = {
+        **settings.STORAGES,
+        "archive_remote": {"BACKEND": "django.core.files.storage.FileSystemStorage", "OPTIONS": {"location": other}},
+    }
+    unrelated = other / relative
+    unrelated.parent.mkdir(parents=True)
+    unrelated.write_text(relative.name)
+    drain_deletions(storages["archive"])
+    assert unrelated.read_text() == relative.name and (bucket / relative).is_file()
+    assert Process.objects.filter(worker_type="storage-delete", status="queued").exists()
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("pending", [False, True])
+def test_local_cleanup_preserves_restored_archive(snapshot, bucket, settings, tmp_path, pending):
+    import shutil
+
+    from archivebox.core.rescan import rescan_snapshots
+    from archivebox.storage.cleanup import drain_deletions
+    from archivebox.storage.workers import reconcile
+
+    settings.ARCHIVE_STORAGE_UPLOAD = True
+    storage = storages["archive"]
+    root = snapshot.output_dir
+    title = root / "title/title.txt"
+    title.parent.mkdir(parents=True, exist_ok=True)
+    title.write_text(snapshot.url)
+    assert snapshot.seal()
+    snapshot.write_index_jsonl()
+    original_id = snapshot.pk
+    reconcile(storage, {})
+
+    # Unsealed rows are absent from the uploader's work list, but their
+    # local outputs must survive until the deletion actually commits.
+    type(snapshot).objects.filter(pk=original_id).request_delete()
+    reconcile(storage, {})
+    assert title.read_text() == snapshot.url
+
+    # An explicit import may also happen before remote cleanup runs.
+    backup = shutil.copytree(root, tmp_path / "backup")
+    remote = bucket / title.relative_to(CONSTANTS.ARCHIVE_DIR)
+    assert remote.is_file()
+    snapshot.delete()
+    if not pending:
+        drain_deletions(storage)
+        assert not remote.exists()
+    backup.rename(root)
+    reconcile(storage, {})
+    assert title.read_text() == snapshot.url
+    assert not type(snapshot).objects.filter(pk=original_id).exists()
+    rescan_snapshots()
+    assert type(snapshot).objects.get(pk=original_id).url == snapshot.url
+    drain_deletions(storage)
+    assert remote.exists() == pending
+    reconcile(storage, {})
+    assert title.read_text() == snapshot.url
+
+
+@pytest.mark.django_db(transaction=True)
+def test_active_upload_defers_deletion_on_default_database(snapshot, bucket, settings):
+    from archivebox.machine.models import Process
+    from archivebox.storage.cleanup import drain_deletions
+    from archivebox.storage.workers import active_upload, upload, upload_claim
+
+    settings.ARCHIVE_STORAGE_UPLOAD = True
+    local = snapshot.output_dir / "title/title.txt"
+    local.parent.mkdir(parents=True, exist_ok=True)
+    local.write_text(snapshot.url)
+    assert snapshot.seal()
+    upload("snapshot", snapshot.pk)
+    remote = bucket / local.relative_to(CONSTANTS.ARCHIVE_DIR)
+    key = f"core.snapshot:{snapshot.pk}"
+    with upload_claim(snapshot):
+        assert active_upload(key)
+        snapshot.delete()
+        drain_deletions(storages["archive"])
+        assert remote.read_text() == snapshot.url
+    assert not active_upload(key)
+    pending = Process.objects.filter(worker_type="storage-delete", status="queued")
+    assert pending.exists()
+    drain_deletions(storages["archive"])
+    assert not remote.exists()
+    assert not pending.exists()
 
 
 @pytest.mark.django_db(transaction=True)
@@ -204,6 +489,50 @@ def test_storage_setup(admin_client, settings):
     assert admin_client.post(f"{url}configure/?provider=local", {}, HTTP_HOST=ADMIN_TEST_HOST).status_code == 302
     machine.refresh_from_db()
     assert "remote" not in storage_settings([machine.config], settings.SECRET_KEY)
+
+
+@pytest.mark.django_db(transaction=True)
+def test_delete_before_backfill(snapshot, bucket, settings):
+    import sys
+
+    from django.db import connection
+    from archivebox.machine.models import Machine
+    from archivebox.core.models import ArchiveResult
+    from archivebox.storage.cleanup import drain_deletions
+
+    settings.ARCHIVE_STORAGE_UPLOAD = True
+    root = bucket / snapshot.output_dir.relative_to(CONSTANTS.ARCHIVE_DIR)
+    file = root / "title/title.txt"
+    file.parent.mkdir(parents=True)
+    file.write_text(snapshot.url)
+    unknown = file.with_name("uncatalogued")
+    unknown.write_text(snapshot.url)
+    ArchiveResult.objects.create(
+        snapshot=snapshot,
+        plugin="title",
+        status="succeeded",
+        output_files={"title.txt": {"size": file.stat().st_size}},
+    )
+    assert not File.objects.filter(snapshot=snapshot).exists()
+    # A fresh CLI can have no Machine row. Registration runs real host
+    # probes, and must never happen inside Django's deletion transaction.
+    probes = []
+
+    def observe_registration(frame, event, arg):
+        if event == "call" and frame.f_code is Machine.current.__func__.__code__:
+            probes.append(connection.in_atomic_block)
+
+    previous = sys.getprofile()
+    sys.setprofile(observe_registration)
+    try:
+        snapshot.delete()
+    finally:
+        sys.setprofile(previous)
+    assert not any(probes)
+    assert file.exists()
+    drain_deletions(storages["archive"])
+    assert not file.exists()
+    assert unknown.is_file()
 
 
 @pytest.mark.django_db

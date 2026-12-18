@@ -1448,7 +1448,8 @@ def build_server_worker_plan(*, config, host: str, port: str, debug: bool, reloa
     services = plugin_service_workers(config, context="server", supervisor=supervisor)
     from django.conf import settings
 
-    if settings.ARCHIVE_STORAGE_UPLOAD and "archive_remote" in settings.STORAGES:
+    # Manual uploads still need a worker to remove deleted remote files.
+    if "archive_remote" in settings.STORAGES:
         from archivebox.storage.workers import storage_worker
 
         services = [*services, storage_worker()]

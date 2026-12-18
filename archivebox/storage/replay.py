@@ -8,7 +8,7 @@ from pathlib import Path
 
 from abx_plugins.plugins.base.django import RangedFileReader
 
-from .backends import archive_storage, valid_name
+from .backends import archive_storage, read_remote, valid_name
 
 
 @dataclass(frozen=True)
@@ -33,7 +33,7 @@ def fallback_files(rows, prefix, relative, case_sensitive):
     return rows.filter(Q(path__iexact=name) | Q(path__istartswith=name + "/") | Q(octets__gt=F("chars")))
 
 
-def recorded_output(snapshot, root, relative, *, case_sensitive=False):
+def recorded_output(request, snapshot, root, relative, *, case_sensitive=False):
     from .models import File
 
     if relative and not valid_name(relative):
@@ -43,15 +43,22 @@ def recorded_output(snapshot, root, relative, *, case_sensitive=False):
     prefix = root.relative_to(archive_storage().location).as_posix() + "/"
     timestamp = snapshot.modified_at.timestamp()
     rows = File.objects.filter(snapshot=snapshot)
-    # Keep exact hits scalar. Narrow fallback candidates in SQL so a missing
-    # asset does not copy the entire wget inventory into each request.
-    name = prefix + relative
-    if relative:
-        size = rows.filter(path=name).values_list("size", flat=True).first()
-        if size is not None:
-            return relative, RecordedOutput(stat.S_IFREG, size, timestamp)
-    rows = fallback_files(rows, prefix, relative, case_sensitive)
-    files = rows.values_list("path", "size").iterator()
+    # Cache only small inventories for repeated fallback probes. Once we
+    # know the capture is large, always query exact keys before case folding.
+    cache = request.__dict__.setdefault("_archivebox_recorded_files", {})
+    files = cache.get(snapshot.pk)
+    if files is None:
+        name = prefix + relative
+        if relative:
+            size = rows.filter(path=name).values_list("size", flat=True).first()
+            if size is not None:
+                return relative, RecordedOutput(stat.S_IFREG, size, timestamp)
+        if snapshot.pk not in cache:
+            page = list(rows.values_list("path", "size")[:65])
+            files = cache[snapshot.pk] = page if len(page) <= 64 else None
+        if files is None:
+            rows = fallback_files(rows, prefix, relative, case_sensitive)
+            files = rows.values_list("path", "size").iterator()
     folded = relative.casefold()
     depth = relative.count("/") + 1 if relative else 0
     match = None
@@ -75,17 +82,25 @@ def recorded_output(snapshot, root, relative, *, case_sensitive=False):
     return match
 
 
-def directory_entries(snapshot, directory, local):
+def directory_entries(request, snapshot, directory, local):
     storage = archive_storage()
     prefix = directory.relative_to(storage.location).as_posix()
     names = {path.name for path, _ in local}
-    for relative, size in storage.children(prefix):
+    files = request.__dict__.get("_archivebox_recorded_files", {}).get(snapshot.pk)
+    if files is None:
+        from .models import File
+
+        files = File.objects.filter(snapshot=snapshot, path__startswith=prefix + "/").values_list("path", "size").iterator()
+    for key, size in files:
+        if not key.startswith(prefix + "/"):
+            continue
+        relative = key[len(prefix) + 1 :]
         child, separator, _ = relative.partition("/")
         if child in names or child.startswith(".") or not valid_name(relative):
             continue
         names.add(child)
         mode = stat.S_IFDIR if separator else stat.S_IFREG
-        yield directory / child, RecordedOutput(mode, size, snapshot.modified_at.timestamp())
+        yield directory / child, RecordedOutput(mode, 0 if separator else size, snapshot.modified_at.timestamp())
 
 
 # Keep blocking S3 socket reads out of the executor used by ASGI for local
@@ -108,7 +123,7 @@ class RemoteFileReader(RangedFileReader):
         remote = archive_storage().remote
         open_range = getattr(remote, "open_range", None)
         if open_range is not None and self.stop > self.start:
-            self.body = _downloads.submit(open_range, self.name, self.start, self.stop).result()
+            self.body = read_remote(self.name, lambda: _downloads.submit(open_range, self.name, self.start, self.stop).result())
 
     def __iter__(self):
         if self.stop <= self.start:

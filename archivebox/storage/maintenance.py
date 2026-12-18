@@ -40,7 +40,7 @@ def remote_files(remote, prefix):
 
 
 def rescan_snapshot(snapshot, storage):
-    from .workers import settled
+    from .workers import active_upload, settled
 
     prefix = snapshot.output_dir.relative_to(CONSTANTS.ARCHIVE_DIR).as_posix() + "/"
     if not valid_name(prefix[:-1]):
@@ -81,7 +81,9 @@ def rescan_snapshot(snapshot, storage):
             if pk is None
         }
         with sqlite_immediate_transaction_mode(using), transaction.atomic(using=using):
-            if not settled(type(snapshot)).select_for_update().filter(pk=snapshot.pk).exists():
+            if not settled(type(snapshot)).select_for_update().filter(pk=snapshot.pk).exists() or active_upload(
+                f"core.snapshot:{snapshot.pk}",
+            ):
                 raise OSError(f"Snapshot {snapshot.pk} is busy")
             if missing:
                 # A backfill may have registered these names during the listing.

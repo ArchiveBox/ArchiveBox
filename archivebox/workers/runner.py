@@ -1354,9 +1354,14 @@ class CrawlRunner:
                 # config defaults/overrides must never grant external disclosure.
                 snapshot.refresh_from_db(fields=["permissions"])
                 if snapshot.status == snapshot.StatusChoices.SEALED:
+                    from django.conf import settings
                     from archivebox.storage.backends import restore_snapshot
 
                     restore_snapshot(snapshot)
+                    if "archive_remote" in settings.STORAGES and (snapshot.config or {}).get("RETRY_PLUGINS"):
+                        from archivebox.storage.workers import prepare_rerun
+
+                        prepare_rerun(snapshot)
                 snapshot.crawl.migrate_legacy_output_dir()
             runtime_chrome_overrides = {}
             if create_outputs and str(base_config.get("CHROME_ISOLATION") or "crawl").lower() == "snapshot":

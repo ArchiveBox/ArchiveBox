@@ -50,9 +50,10 @@ def preserve_db_secret(machine, using) -> None:
     # The storage connection belongs to the collection. An ordinary
     # machine edit (including a cached save on another worker) cannot set it.
     machine.config = dict(machine.config or {})
-    machine.config.pop("_ARCHIVE_STORAGE_TOKEN", None)
-    if previous.get("_ARCHIVE_STORAGE_TOKEN"):
-        machine.config["_ARCHIVE_STORAGE_TOKEN"] = previous["_ARCHIVE_STORAGE_TOKEN"]
+    for key in ("_ARCHIVE_STORAGE_TOKEN", "_ARCHIVE_STORAGE_WORKER"):
+        machine.config.pop(key, None)
+        if previous.get(key):
+            machine.config[key] = previous[key]
     if previous.get("_SECRET_KEY_DB"):
         machine.config = {**(machine.config or {}), "SECRET_KEY": previous["SECRET_KEY"], "_SECRET_KEY_DB": True}
 
@@ -120,7 +121,9 @@ def _render_config_file_content(config: dict[str, str]) -> str:
     """Render a flat config dict to INI text, grouped by inferred section."""
     parser = CaseConfigParser()
     for key, val in sorted(config.items()):
-        if key in {"_ARCHIVE_STORAGE_TOKEN", "_SECRET_KEY_DB"} or (key == "SECRET_KEY" and config.get("_SECRET_KEY_DB")):
+        if key in {"_ARCHIVE_STORAGE_TOKEN", "_ARCHIVE_STORAGE_WORKER", "_SECRET_KEY_DB"} or (
+            key == "SECRET_KEY" and config.get("_SECRET_KEY_DB")
+        ):
             continue
         section = _resolve_section_for_key(key)
         if section not in parser:
@@ -289,7 +292,11 @@ def sync_machine_and_file(machine: Any = None) -> None:
         flat = _coerce_to_str_dict(machine.config)
         # DB-only signing fields must not make every read-only startup rewrite
         # an otherwise unchanged file (including its comments and sections).
-        public_config = {key: value for key, value in flat.items() if key not in {"SECRET_KEY", "_SECRET_KEY_DB", "_ARCHIVE_STORAGE_TOKEN"}}
+        public_config = {
+            key: value
+            for key, value in flat.items()
+            if key not in {"SECRET_KEY", "_SECRET_KEY_DB", "_ARCHIVE_STORAGE_TOKEN", "_ARCHIVE_STORAGE_WORKER"}
+        }
         if public_config != file_config:
             transaction.on_commit(lambda: _write_file_if_changed(_render_config_file_content(flat)), robust=True)
     finally:

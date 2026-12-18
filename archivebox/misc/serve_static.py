@@ -244,7 +244,7 @@ def _open_archive_path(
         if not fullpath.exists():
             from archivebox.storage.replay import recorded_output
 
-            match = recorded_output(snapshot, root, rel_path, case_sensitive=case_sensitive)
+            match = recorded_output(request, snapshot, root, rel_path, case_sensitive=case_sensitive)
             if match is not None:
                 rel_path, info = match
                 fullpath = Path(safe_join(root, rel_path))
@@ -683,7 +683,7 @@ def _render_directory_index(
     if remote:
         from archivebox.storage.replay import directory_entries
 
-        visible_entries.extend(directory_entries(snapshot, fullpath, visible_entries))
+        visible_entries.extend(directory_entries(request, snapshot, fullpath, visible_entries))
     visible_entries.sort(key=lambda item: (not stat.S_ISDIR(item[1].st_mode), item[0].name.lower()))
     directory_sizes: dict[str, int] = {}
     snapshot = request.__dict__.get("archivebox_snapshot") if request is not None and request.GET.get("files") else None
@@ -1427,6 +1427,10 @@ def serve_static_with_byterange_support(
     except (FileNotFoundError, NotADirectoryError, PermissionError) as error:
         raise Http404("Archive output is unavailable") from error
     except OSError as error:
+        from archivebox.storage.backends import UploadPending
+
+        if isinstance(error, UploadPending):
+            return HttpResponse(status=503, headers={"Retry-After": "2", "Cache-Control": "no-store"})
         if error.errno == errno.ELOOP:
             raise Http404("Archive output is unavailable") from error
         raise
@@ -1986,6 +1990,10 @@ def _serve_static_response(
     # HEAD must not open the payload: a FUSE open can start remote downloads,
     # and ASGI consumes a streaming iterator even when no wire body is needed.
     remote_stream = pinned is None and request.method != "HEAD" and statobj.st_size and not enrich_document and not fullpath.is_file()
+    # Cache small complete reads only when a worker is configured to reclaim
+    # them. Media seeks must never turn into full-object downloads.
+    if remote_stream and request.method == "GET" and "HTTP_RANGE" not in request.META:
+        remote_stream = statobj.st_size > min(settings.ARCHIVE_STORAGE_CACHE_MAX_BYTES, 8 * 1024 * 1024)
     remote_reader = None
     if remote_stream:
         from archivebox.storage.replay import RemoteFileReader

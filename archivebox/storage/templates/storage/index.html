@@ -35,7 +35,7 @@
   {% endif %}
     {{ form.non_field_errors }}
     {% for field in form %}
-      {% if field.name == "upload" %}
+      {% if field.name == "cache_max_bytes" %}
       <output id="storage-check" aria-live="polite" data-url="{% url 'storage:check' %}?provider={{ provider }}"></output>
       {% endif %}
       <div class="storage-field">{{ field.errors }}
@@ -55,7 +55,7 @@
     const status = document.getElementById("storage-check");
     const form = status.closest("form");
     const fields = [...form.querySelectorAll("input:not([type=hidden]), select")]
-        .filter(field => field.name !== "upload");
+        .filter(field => !["upload", "cache_max_bytes"].includes(field.name));
     let revision = 0, timer, running = false, ready = false;
 
     function show(state, text = "") {
@@ -75,8 +75,10 @@
         const submitted = revision;
         show("pending");
         try {
+            const data = new FormData(form);
+            data.delete("cache_max_bytes");
             const response = await fetch(status.dataset.url, {
-                method: "POST", body: new FormData(form), mode: "same-origin", redirect: "error"
+                method: "POST", body: data, mode: "same-origin", redirect: "error"
             });
             const result = await response.json();
             if (submitted !== revision) return;

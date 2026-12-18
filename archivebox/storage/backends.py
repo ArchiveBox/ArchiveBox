@@ -1,5 +1,6 @@
 import os
 import tempfile
+from datetime import timedelta
 from functools import cache, cached_property
 from pathlib import Path
 from threading import BoundedSemaphore, local
@@ -24,6 +25,42 @@ def valid_name(name):
         and "\x00" not in name
         and all(part.casefold() not in {"", ".", "..", ".persona", ".abx-dl"} for part in name.split("/"))
     )
+
+
+class UploadPending(OSError):
+    pass
+
+
+def read_remote(name, open_file):
+    try:
+        return open_file()
+    except FileNotFoundError:
+        from django.db import connection
+
+        if not connection.get_autocommit():
+            raise
+        from archivebox.misc.archive_ownership import snapshot_location
+        from archivebox.core.models import Snapshot
+        from archivebox.misc.db import wait_for_storage_upload
+        from archivebox.storage.workers import active_upload
+        from django.utils import timezone
+
+        try:
+            _, query = snapshot_location(CONSTANTS.ARCHIVE_DIR / name)
+        except ValueError as exc:
+            raise FileNotFoundError(name) from exc
+        snapshot = Snapshot.objects.filter(query, status="sealed").only("pk", "modified_at").first()
+        if snapshot is None:
+            raise
+        key = f"core.snapshot:{snapshot.pk}"
+        recent = settings.ARCHIVE_STORAGE_UPLOAD and snapshot.modified_at > timezone.now() - timedelta(seconds=5)
+        if not recent and not active_upload(key):
+            raise
+        # Only a cold miss can wait. Local opens never touch the database.
+        wait_for_storage_upload(snapshot.pk, lambda: active_upload(key), recent=recent)
+        if active_upload(key):
+            raise UploadPending(name) from None
+        return open_file()
 
 
 @cache
@@ -87,7 +124,7 @@ class ArchiveStorage(FileSystemStorage):
             remote = self.remote
             if remote is None:
                 raise
-            return remote.open(name, mode)
+            return read_remote(name, lambda: remote.open(name, mode))
 
     def recorded(self, name):
         """Bound every metadata lookup to one snapshot, even on a cold disk."""
@@ -182,7 +219,7 @@ class ArchiveStorage(FileSystemStorage):
             backend = self.remote
             if backend is None:
                 raise FileNotFoundError(name)
-            with backend.open(name, "rb") as remote:
+            with read_remote(name, lambda: backend.open(name, "rb")) as remote:
                 path.parent.mkdir(parents=True, exist_ok=True)
                 with tempfile.NamedTemporaryFile(dir=path.parent, prefix=".archivebox-", delete=False) as tmp:
                     try:

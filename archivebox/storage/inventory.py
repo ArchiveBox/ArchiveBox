@@ -18,13 +18,8 @@ from .backends import valid_name
 logger = logging.getLogger(__name__)
 
 
-def snapshot_files(snapshot, results):
-    """Yield archive-relative metadata without opening or statting each output."""
-    root = snapshot.output_dir
-    prefix = root.relative_to(CONSTANTS.ARCHIVE_DIR).as_posix()
-    if not valid_name(prefix) or not root.resolve().is_relative_to(CONSTANTS.ARCHIVE_DIR.resolve()):
-        raise ValueError(f"Invalid snapshot directory for {snapshot.pk}")
-
+def manifest_files(results):
+    """Resolve DB manifests even when there is no local directory or File catalog."""
     files = {}
     for result_id, plugin, raw in results:
         # Current manifests already have the mapping shape. Re-validating millions
@@ -37,6 +32,17 @@ def snapshot_files(snapshot, results):
             if name and valid_name(name) and not info.get("is_dir") and info.get("mimetype") != "inode/directory":
                 files.setdefault(name, (result_id, info))
 
+    return files
+
+
+def snapshot_files(snapshot, results):
+    """Yield archive-relative metadata without opening or statting each output."""
+    root = snapshot.output_dir
+    prefix = root.relative_to(CONSTANTS.ARCHIVE_DIR).as_posix()
+    if not valid_name(prefix) or not root.resolve().is_relative_to(CONSTANTS.ARCHIVE_DIR.resolve()):
+        raise ValueError(f"Invalid snapshot directory for {snapshot.pk}")
+
+    files = manifest_files(results)
     # This may be an rclone mount. Only read the inventory if its directory
     # exists, and never descend into plugin trees to fill historical gaps.
     try:

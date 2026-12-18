@@ -115,6 +115,27 @@ class ArchiveS3Storage(S3Storage):
                 objects.setdefault(name.removesuffix(".rclonelink"), None)
         return objects
 
+    def replace(self, name, content, etag):
+        # boto3 runs multipart completion on another thread. Bind the ETag
+        # to this transfer's thread-local client and exact key, never to
+        # global session state or a thread-local variable on the caller.
+        key = self._normalize_name(name)
+        events = self.bucket.meta.client.meta.events
+
+        def require_version(params, **kwargs):
+            if params["Key"] == key and params["Bucket"] == self.bucket_name:
+                params.pop("IfNoneMatch", None)
+                params["IfMatch"] = etag
+
+        hooks = ("before-parameter-build.s3.PutObject", "before-parameter-build.s3.CompleteMultipartUpload")
+        for hook in hooks:
+            events.register_last(hook, require_version)
+        try:
+            return self.save(name, content)
+        finally:
+            for hook in hooks:
+                events.unregister(hook, require_version)
+
     @property
     def bucket(self):
         # Django-storages caches one Bucket across threads, but boto3 resources

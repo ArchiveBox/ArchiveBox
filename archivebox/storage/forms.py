@@ -65,6 +65,12 @@ class ConnectionForm(forms.Form):
             fields["region"] = text(required=False)
         if provider not in ("ftp", "libcloud"):
             fields["root_path" if provider in ("sftp", "dropbox") else "location"] = text(label="Folder", required=False)
+        fields["cache_max_bytes"] = forms.IntegerField(
+            label="Local cache limit in bytes (0 for unlimited)",
+            min_value=0,
+            required=False,
+            initial=0,
+        )
         fields["upload"] = forms.BooleanField(label="Upload sealed snapshots and crawls", required=False, initial=True)
 
     def clean_endpoint_url(self):
@@ -157,6 +163,7 @@ class ConnectionForm(forms.Form):
         if "if_none_match" in options:
             options["if_none_match"] = options["if_none_match"] == "always"
         data = {"provider": self.provider, "upload": options.pop("upload", False)}
+        data["cache_max_bytes"] = options.pop("cache_max_bytes", 0) or 0
         if self.provider == "sftp":
             options["params"] = {key: options.pop(key) for key in ("port", "username", "password")}
             options["params"].update(look_for_keys=False, allow_agent=False)
