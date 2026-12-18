@@ -515,10 +515,6 @@
     .snapshot-files-cell .abx-output-icon--screenshot { color: #15803d; background: #f0fdf4; border-color: #bbf7d0; }
     .snapshot-files-cell .files-icon-plugin--screenshot { color: #15803d; }
 
-    @keyframes snapshot-spin {
-        to { transform: rotate(360deg); }
-    }
-
     .snapshot-size-cell {
         width: 102px;
         white-space: nowrap;
@@ -799,7 +795,6 @@
                     }
                 }).observe(rows, {childList: true})
             }
-            let activeSearch = null
 
             function setSearchLoading(controller) {
                 if (activeSearch !== controller) return
@@ -850,45 +845,15 @@
                 if (pagination) pagination.replaceChildren()
             }
 
-            function cancelActiveSearch(event) {
-                if (!event.target || (event.target.name !== 'q' && event.target.name !== 'search_mode')) return
-                if (activeSearch) {
-                    const controller = activeSearch
-                    activeSearch.abort()
-                    clearSearchLoading(controller)
-                }
-            }
-
-            function streamPublicSnapshotSearch(eventOrForm) {
-                const form = eventOrForm && eventOrForm.target ? eventOrForm.target : eventOrForm
-                if (!form || form.id !== 'changelist-search') return
-
-                const formData = new FormData(form)
-                const mode = String(formData.get('search_mode') || 'query')
-                const query = String(formData.get('q') || '').trim()
-                if (!query) return
-
-                if (eventOrForm && eventOrForm.preventDefault) eventOrForm.preventDefault()
-                if (activeSearch) activeSearch.abort()
-
-                const controller = new AbortController()
+            function streamPublicSnapshotSearch(eventOrForm, automatic = false) {
+                const search = startSearch(eventOrForm, automatic)
+                if (!search) return
+                const {controller, listUrl} = search
                 controller.progress = searchProgress({{ paginator.per_page }})
-                activeSearch = controller
                 setSearchLoading(controller)
                 let failed = false
                 let resultVersion = 0
                 let exportsUpdated = false
-
-                function buildListUrl() {
-                    const url = new URL(window.location.href)
-                    url.searchParams.set('q', query)
-                    url.searchParams.set('search_mode', mode)
-                    if (eventOrForm && eventOrForm.preventDefault) {
-                        url.searchParams.delete('page')
-                        url.searchParams.delete('p')
-                    }
-                    return url
-                }
 
                 function replaceRegionFromDocument(doc, selector) {
                     const next = doc.querySelector(selector)
@@ -916,14 +881,13 @@
                     setSearchLoading(controller)
                 }
 
-                const listUrl = buildListUrl()
                 history.replaceState(null, '', listUrl)
-                clearStaleSearchResults(mode)
+                clearStaleSearchResults(listUrl.searchParams.get('search_mode'))
                 window.archiveboxFetchSearch(listUrl, controller)
                     .then(async function(response) {
                         if (response.status === 204) {
                             const headers = {'X-Requested-With': 'XMLHttpRequest', 'X-ArchiveBox-Search-Fragment': 'rows'}
-                            return renderResults(await fetch(listUrl, {headers, signal: controller.signal}))
+                            return renderResults(await fetch(listUrl, {headers, signal: controller.signal, priority: automatic ? 'low' : 'auto'}))
                         }
                         if (!response.ok) throw new Error(response.status === 400 ? await response.text() : 'Search could not finish.')
                         const reader = response.body.getReader()
@@ -960,16 +924,11 @@
                             }
                         }
                     })
-                    .finally(function() {
-                        if (!failed) clearSearchLoading(controller)
-                        controller.progress.stop();
-                        if (activeSearch === controller) activeSearch = null
-                    })
+                    .finally(() => finishSearch(controller, failed))
             }
 
 
-            document.addEventListener('input', cancelActiveSearch)
-            document.addEventListener('change', cancelActiveSearch)
+            watchSearchInput(streamPublicSnapshotSearch)
             document.addEventListener('submit', streamPublicSnapshotSearch)
             {% if public_search_stream_pending %}
             const initialForm = document.getElementById('changelist-search')

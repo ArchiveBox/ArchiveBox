@@ -39,6 +39,8 @@ def test_provider_config_settings_in_browser(initialized_archive, browser_runtim
             page.get_by_label("Password:", exact=True).fill(env["DJANGO_SUPERUSER_PASSWORD"])
             page.get_by_role("button", name="Log in", exact=True).click()
             page.wait_for_url(base + "/add/")
+            page.locator("#more-options > summary").click()
+            page.locator(".crawl-options > summary").filter(has_text="Crawl Plugins").click()
             expect(page.locator(".navbar-username")).to_have_text(env["DJANGO_SUPERUSER_USERNAME"])
             expect(page.locator(".navbar-username")).to_be_visible()
             for form in ("add", "persona"):

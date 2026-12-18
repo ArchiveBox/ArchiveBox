@@ -1940,21 +1940,6 @@ tbody .output-link:hover {opacity: 1;}
     animation: fadeIn 14s;
 }
 
-/* Snapshot Progress Spinner */
-.snapshot-progress-spinner {
-    display: inline-block;
-    width: 12px;
-    height: 12px;
-    border: 2px solid #e2e8f0;
-    border-top-color: #3b82f6;
-    border-radius: 50%;
-    animation: snapshot-spin 0.8s linear infinite;
-}
-
-@keyframes snapshot-spin {
-    to { transform: rotate(360deg); }
-}
-
 /* Status Badges */
 .status-badge {
     display: inline-block;
@@ -1971,19 +1956,6 @@ tbody .output-link:hover {opacity: 1;}
 .status-badge.backoff { background: #fef3c7; color: #f59e0b; }
 .status-badge.skipped { background: #f3f4f6; color: #6b7280; }
 .status-badge.noresults { background: #f1f5f9; color: #64748b; }
-
-/* Progress Bar */
-.snapshot-progress-bar {
-    background: #e2e8f0;
-    border-radius: 4px;
-    height: 6px;
-    overflow: hidden;
-}
-.snapshot-progress-bar-fill {
-    height: 100%;
-    transition: width 0.3s ease;
-    border-radius: 4px;
-}
 
 /* Both side panes take space from the results. Switch rows at the native
    table's 900px minimum using the scrollport width, including on desktop.

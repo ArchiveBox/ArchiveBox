@@ -1,11 +1,11 @@
 <script>
 (() => {
-    function start(list, signal) {
+    function start(list, signal, automatic = false) {
         const url = new URL('{{ endpoint|escapejs }}', location.href);
         url.searchParams.set('q', list.searchParams.get('q'));
         url.searchParams.set('search_mode', list.searchParams.get('search_mode'));
         url.searchParams.set('search_url', list.pathname + list.search);
-        return fetch(url, {signal, headers: {
+        return fetch(url, {signal, priority: automatic ? 'low' : 'auto', headers: {
             'X-ArchiveBox-Search-Page': 'first',
             'X-ArchiveBox-Search-Progress': '2',
             'X-ArchiveBox-Search-Fragments': '1'
@@ -34,7 +34,7 @@
             }
             initial.controller.abort();
         }
-        return start(list, controller.signal);
+        return start(list, controller.signal, controller.automatic);
     };
 })();
 </script>
