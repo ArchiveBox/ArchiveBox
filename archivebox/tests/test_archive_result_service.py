@@ -176,7 +176,7 @@ def _run_shipped_snapshot_hook(
     return process, result
 
 
-def _run_real_title_crawl(url: str, browser_runtime):
+def _run_real_title_crawl(url: str, lib_dir: Path):
     import asyncio
 
     from archivebox.base_models.models import get_or_create_system_user_pk
@@ -187,11 +187,7 @@ def _run_real_title_crawl(url: str, browser_runtime):
     run_install(plugin_names=["title"])
     crawl = Crawl.objects.create(
         urls=url,
-        config={
-            "ABXPKG_LIB_DIR": str(browser_runtime["lib_dir"]),
-            "CHROME_BINARY": str(browser_runtime["chrome_binary"]),
-            "PLUGINS": "title",
-        },
+        config={"ABXPKG_LIB_DIR": str(lib_dir), "PLUGINS": "title"},
         created_by_id=get_or_create_system_user_pk(),
     )
     asyncio.run(CrawlRunner(crawl, selected_plugins=["title"], show_progress=False).run())
@@ -567,8 +563,8 @@ def test_retry_failed_archiveresults_requeues_snapshot_in_queued_state():
     _cleanup_machine_process_rows()
 
 
-def test_process_completed_projects_snapshot_title_from_output_str(recursive_test_site, browser_runtime):
-    snapshot = _run_real_title_crawl(recursive_test_site["root_url"], browser_runtime)
+def test_process_completed_projects_snapshot_title_from_output_str(recursive_test_site, cached_abxpkg_lib_dir):
+    snapshot = _run_real_title_crawl(recursive_test_site["root_url"], cached_abxpkg_lib_dir)
     result = snapshot.archiveresult_set.get(plugin="title")
 
     assert result.status == result.StatusChoices.SUCCEEDED
@@ -577,8 +573,8 @@ def test_process_completed_projects_snapshot_title_from_output_str(recursive_tes
     _cleanup_machine_process_rows()
 
 
-def test_process_completed_projects_snapshot_title_from_title_file(recursive_test_site, browser_runtime):
-    snapshot = _run_real_title_crawl(recursive_test_site["root_url"], browser_runtime)
+def test_process_completed_projects_snapshot_title_from_title_file(recursive_test_site, cached_abxpkg_lib_dir):
+    snapshot = _run_real_title_crawl(recursive_test_site["root_url"], cached_abxpkg_lib_dir)
     title_file = Path(snapshot.output_dir) / "title" / "title.txt"
     result = snapshot.archiveresult_set.get(plugin="title")
 

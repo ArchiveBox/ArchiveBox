@@ -233,9 +233,10 @@ def test_add_title_hook_env_gets_canonical_runtime_config_without_archivebox_sel
                     if hook is None:
                         continue
                     hook_env = child.environ()
-                    # An exiting hook can yield EOF between the procfs reads.
-                    # An empty environment on a still-running hook must still fail.
-                    if not hook_env and hook not in child.cmdline():
+                    # procfs can return a nonempty prefix of a multi-page
+                    # environment if the hook exits during the read. Verify
+                    # the same hook is still running even for nonempty reads.
+                    if hook not in child.cmdline():
                         continue
                     live_hook_envs[(child, hook, tuple(hook_env.items()))] = hook_env
                 except (psutil.NoSuchProcess, psutil.AccessDenied):
@@ -262,6 +263,9 @@ def test_add_title_hook_env_gets_canonical_runtime_config_without_archivebox_sel
     assert title_result.status == ArchiveResult.StatusChoices.SUCCEEDED
     assert title_result.output_str == "ArchiveBox Test Page"
     assert title_result.process.exit_code == 0
+    # Check the durable record as well as every live sample, even if the
+    # title hook itself finishes between two polls.
+    assert process_env["BASE_URL"] == env["BASE_URL"]
     assert process_env["TITLE_ENABLED"] == "True"
     assert process_env["CHROME_ENABLED"] == "True"
     assert process_env["WGET_ENABLED"] == "False"
@@ -277,7 +281,7 @@ def test_add_title_hook_env_gets_canonical_runtime_config_without_archivebox_sel
     assert "hook-env-secret-must-not-leak" not in json.dumps(process_env)
     assert "hook-env-admin-password-must-not-leak" not in json.dumps(process_env)
     assert live_hook_envs, "No real hook subprocess environment was observed"
-    for hook_env in live_hook_envs.values():
+    for (_, hook, _), hook_env in live_hook_envs.items():
         for key in (
             "BIND_ADDR",
             "CSRF_TRUSTED_ORIGINS",
@@ -291,6 +295,7 @@ def test_add_title_hook_env_gets_canonical_runtime_config_without_archivebox_sel
         ):
             assert key not in hook_env, key
         for key in ("BASE_URL", "SONIC_DIR", "OPENCODE_STATE_DIR", "TWOCAPTCHA_API_KEY", "ARCHIVEBOX_TEST_ARBITRARY_ENV", "LD_PRELOAD"):
+            assert key in hook_env, (Path(hook).name, key, len(hook_env))
             assert hook_env[key] == env[key], key
     assert env["BIND_ADDR"] == "127.0.0.1:9292"
 

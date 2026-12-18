@@ -323,6 +323,13 @@ jobs:
             test -f "$test_path"
             test_args+=("$GITHUB_WORKSPACE/$test_path")
           done
+          # Hosted Ubuntu faults in Chrome from a cold VM disk. Read the ELF
+          # sequentially before timed crawls so CLI and in-process hooks alike
+          # avoid blocking on random page faults (folio_wait_bit_common).
+          # /usr/bin/google-chrome is only the shell launcher.
+          if [[ "$CI_RUNNER_ENVIRONMENT" == github-hosted && "$RUNNER_OS" == Linux && -x /opt/google/chrome/chrome ]]; then
+            dd if=/opt/google/chrome/chrome of=/dev/null bs=4M
+          fi
           # Both panel browsers try to connect to the desktop bus before
           # opening their debug ports. The headless VM has no login session.
           session=()

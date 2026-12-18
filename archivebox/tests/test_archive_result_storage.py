@@ -23,8 +23,8 @@ from archivebox.tests.test_archive_result_service import (
 pytestmark = pytest.mark.django_db(transaction=True)
 
 
-def test_reported_title_does_not_wait_for_storage_or_block_other_results(recursive_test_site, browser_runtime):
-    title_snapshot = _run_real_title_crawl(recursive_test_site["root_url"], browser_runtime)
+def test_reported_title_does_not_wait_for_storage_or_block_other_results(recursive_test_site, cached_abxpkg_lib_dir):
+    title_snapshot = _run_real_title_crawl(recursive_test_site["root_url"], cached_abxpkg_lib_dir)
     title_dir = Path(title_snapshot.output_dir)
     title_file = title_dir / "title/title.txt"
     title = title_file.read_bytes()
@@ -60,7 +60,7 @@ def test_reported_title_does_not_wait_for_storage_or_block_other_results(recursi
                     snapshot,
                     plugin="hashes",
                     hook_name=_snapshot_hook_name("hashes"),
-                    lib_dir=browser_runtime["lib_dir"],
+                    lib_dir=cached_abxpkg_lib_dir,
                 ),
             )
             done, _pending = await asyncio.wait({independent}, timeout=5)
