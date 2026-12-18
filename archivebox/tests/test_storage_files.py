@@ -874,3 +874,24 @@ def test_cold_replay_checks_non_range_backend_before_sending_headers(snapshot, s
     whole.close()
     assert opened[2].closed
     assert not output.exists()
+
+
+@pytest.mark.django_db(transaction=True)
+def test_snapshot_previews_precede_bulk_uploads(snapshot):
+    from archivebox.storage.workers import local_outputs
+
+    # A single page can fill multiple batches with response bodies. Readers
+    # on other nodes need the two list-view assets as soon as it seals.
+    root = snapshot.output_dir
+    for plugin in ("responses", "wget", "archivewebpage", "singlefile", "screenshot", "favicon"):
+        directory = root / plugin
+        directory.mkdir(parents=True, exist_ok=True)
+        if plugin in ("screenshot", "favicon"):
+            image = Path(__file__).parent / "fixtures/redirected-image/image.png"
+            (directory / f"{plugin}.png").write_bytes(image.read_bytes())
+        else:
+            for i in range(65):
+                (directory / str(i)).write_text(snapshot.url)
+    paths = [name for name, _ in local_outputs(root, root) if "/" in name]
+    assert set(paths[:2]) == {"favicon/favicon.png", "screenshot/screenshot.png"}
+    assert {f"responses/{i}" for i in range(65)} <= set(paths)

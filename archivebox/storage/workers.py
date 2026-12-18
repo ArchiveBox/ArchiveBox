@@ -49,6 +49,11 @@ def local_outputs(root, base, *, since=0):
         raise ValueError(f"Invalid capture directory: {root}")
     for directory, dirs, files in root.walk(on_error=raise_walk_error):
         dirs[:] = [name for name in dirs if valid_name(name)]
+        if directory == root:
+            # The list view requests these immediately after sealing. Send
+            # them in the first batch, before large trees of response bodies
+            # can leave both public nodes waiting on a single upload claim.
+            dirs.sort(key=lambda name: name not in {"favicon", "screenshot"})
         for filename in files:
             path = directory / filename
             name = path.relative_to(base).as_posix()
