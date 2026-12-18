@@ -5,11 +5,13 @@ from itertools import batched
 
 import click
 from abx_dl.output_files import guess_mimetype
-from django.db import transaction
+from django.db import connections, transaction
 
 from archivebox.config.constants import CONSTANTS
+from archivebox.misc.db import sqlite_immediate_transaction_mode
 
 from .backends import archive_storage, valid_name
+from .inventory import insert_files
 from .models import File
 
 logger = logging.getLogger(__name__)
@@ -56,21 +58,47 @@ def rescan_snapshot(snapshot, storage):
                 if sizes:
                     prefix = candidate
                     break
-    with transaction.atomic():
-        if not settled(type(snapshot)).select_for_update().filter(pk=snapshot.pk).exists():
-            raise OSError(f"Snapshot {snapshot.pk} is busy")
-        rows = File.objects.filter(snapshot=snapshot)
-        changed = []
-        for entry in rows:
-            size = sizes.pop(entry.path.name, None)
-            if size is not None and size != entry.size:
-                entry.size = size
-                changed.append(entry)
-        File.objects.bulk_update(changed, ["size"], batch_size=500)
-        File.objects.bulk_create(
-            [File(snapshot=snapshot, path=name, size=size, mimetype=guess_mimetype(name)) for name, size in sizes.items()],
-            batch_size=500,
-        )
+    # Finish reading before writing. Django wraps even a batched bulk_update
+    # in a single transaction, so commit each group independently.
+    rows = File.objects.filter(snapshot=snapshot)
+    changed = {}
+    for pk, name, previous in rows.values_list("pk", "path", "size").iterator():
+        if name in sizes:
+            if sizes[name] == previous:
+                del sizes[name]
+            else:
+                changed[name] = pk
+
+    using = rows.db
+    connection = connections[using]
+    batches = batched(sizes.items(), 500)
+    # A restore still needs the busy check when the catalog already matches.
+    for batch in batches if sizes else [()]:
+        updates = [(size, changed[name]) for name, size in batch if name in changed]
+        missing = {
+            name: dict(snapshot_id=snapshot.pk, archiveresult_id=None, path=name, size=size, mimetype=guess_mimetype(name))
+            for name, size in batch
+            if name not in changed
+        }
+        with sqlite_immediate_transaction_mode(using), transaction.atomic(using=using):
+            if not settled(type(snapshot)).select_for_update().filter(pk=snapshot.pk).exists():
+                raise OSError(f"Snapshot {snapshot.pk} is busy")
+            if missing:
+                # A backfill may have registered these names during the listing.
+                for name in rows.filter(path__in=list(missing)).values_list("path", flat=True):
+                    missing.pop(name, None)
+                if missing:
+                    insert_files(rows, File, using, list(missing.values()))
+            if updates and connection.vendor == "sqlite":
+                # As in insert_files, bind scalar values directly. Building
+                # hundreds of CASE expressions can starve other SQLite writers.
+                with connection.cursor() as cursor:
+                    cursor.executemany(
+                        "UPDATE storage_file SET size = %s WHERE id = %s AND snapshot_id = %s",
+                        [(size, pk.hex, snapshot.pk.hex) for size, pk in updates],
+                    )
+            elif updates:
+                rows.bulk_update([File(pk=pk, size=size) for size, pk in updates], ["size"])
     return prefix.rstrip("/")
 
 

@@ -17,6 +17,30 @@ def bucket(settings, tmp_path):
     return root
 
 
+@pytest.mark.django_db(transaction=True)
+def test_rescan_commits_large_inventories_in_batches(snapshot, bucket):
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+    from archivebox.storage.maintenance import rescan_snapshot
+
+    assert snapshot.seal()
+    remote = bucket / snapshot.output_dir.relative_to(CONSTANTS.ARCHIVE_DIR) / "references"
+    remote.mkdir(parents=True)
+    source = bucket / "notes.txt"
+    source.write_text(snapshot.url)
+    for number in range(1001):
+        (remote / f"{number}.txt").hardlink_to(source)
+
+    # Count commits rather than relying on the speed of the CI filesystem.
+    for content in (snapshot.url, snapshot.url * 2):
+        source.write_text(content)
+        with CaptureQueriesContext(connection) as queries:
+            rescan_snapshot(snapshot, storages["archive"])
+        assert sum(query["sql"] == "COMMIT" for query in queries) >= 3
+        rows = File.objects.filter(snapshot=snapshot)
+        assert rows.count() == rows.filter(size=source.stat().st_size).count() == 1001
+
+
 @pytest.mark.django_db
 def test_storage_update(snapshot, bucket):
     from archivebox.storage.maintenance import update_storage
