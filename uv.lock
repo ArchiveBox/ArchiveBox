@@ -1,5 +1,5 @@
 version = 1
-revision = 3
+revision = 5
 requires-python = ">=3.13"
 resolution-markers = [
     "python_full_version >= '3.14' and platform_python_implementation != 'PyPy' and sys_platform == 'darwin'",
@@ -21,19 +21,19 @@ exclude-newer = "0001-01-01T00:00:00Z" # This has no effect and is included for 
 exclude-newer-span = "P5D"
 
 [options.exclude-newer-package]
-setuptools = "2026-10-23T00:00:00Z"
-twisted = "2026-10-23T00:00:00Z"
-abx-plugins = "2100-01-01T00:00:00Z"
 abx-dl = "2100-01-01T00:00:00Z"
+abx-plugins = "2100-01-01T00:00:00Z"
+abxbus = { timestamp = "0001-01-01T00:00:00Z", span = "PT1S" }
 abxpkg = "2100-01-01T00:00:00Z"
 certifi = "2026-10-23T00:00:00Z"
-abxbus = { timestamp = "0001-01-01T00:00:00Z", span = "PT1S" }
-uv = "2026-10-23T00:00:00Z"
 django-allauth = "2026-11-14T00:00:00Z"
+setuptools = "2026-10-23T00:00:00Z"
+twisted = "2026-10-23T00:00:00Z"
+uv = "2026-10-23T00:00:00Z"
 
 [[package]]
 name = "abx-dl"
-version = "1.14.55"
+version = "1.14.56"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "abx-plugins" },
@@ -47,9 +47,9 @@ dependencies = [
     { name = "rich" },
     { name = "rich-click" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/33/0f/9b81ef3ea1f58c824d9a73ecacd9d201e73904f786b1dc2f3be1814cef9d/abx_dl-1.14.55.tar.gz", hash = "sha256:ccb2ac63ef00b8d0dc7f1f820bc367dcc521ee952318e0277cc93443f2ebaf31", size = 127131, upload-time = "2026-12-18T00:04:18.579Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/b7/78/604bf17676983c544af603ee411178daac89593818fa368d672fc0af72e9/abx_dl-1.14.56.tar.gz", hash = "sha256:b375fb152b6277d6b98094c72df3b6714e70417ce2dbb863bcd0c488f9cfed32", size = 127120, upload-time = "2026-12-18T06:54:30.906Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/7f/80/fbb5624b379912605731a06736bcd37806add13ceb2d01bc424ef902eae0/abx_dl-1.14.55-py3-none-any.whl", hash = "sha256:0ecdd1f432001b17a5e83ddb76debfdb6beecb6cb1b613d6828b5a26c6494e32", size = 130890, upload-time = "2026-12-18T00:04:16.23Z" },
+    { url = "https://files.pythonhosted.org/packages/ec/e4/37662b3fbfe11129e534106f19adaeec414f60735218368e182f965315de/abx_dl-1.14.56-py3-none-any.whl", hash = "sha256:8a238883b2f6c8e353f3fcc87bf0049083077708cc43e49a6aa1bf25c2750088", size = 130875, upload-time = "2026-12-18T06:54:29.144Z" },
 ]
 
 [[package]]
@@ -302,7 +302,7 @@ test = [
 
 [package.metadata]
 requires-dist = [
-    { name = "abx-dl", specifier = "==1.14.55" },
+    { name = "abx-dl", specifier = "==1.14.56" },
     { name = "abx-plugins", extras = ["opencode"], specifier = "==1.14.122" },
     { name = "abxbus", specifier = "==2.5.109" },
     { name = "abxpkg", specifier = "==1.13.221" },
@@ -642,7 +642,7 @@ name = "browser-cookie3"
 version = "0.20.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "jeepney", marker = "'bsd' in sys_platform or sys_platform == 'linux'" },
+    { name = "jeepney", marker = "sys_platform == 'linux' or 'bsd' in sys_platform" },
     { name = "lz4" },
     { name = "pycryptodomex" },
 ]
