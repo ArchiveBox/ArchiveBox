@@ -25,7 +25,12 @@ def _encode(name, data):
 
 
 def _decode(name):
-    with archive_storage().remote.open(name, "rb") as stream:
+    from .s3 import ArchiveS3Storage
+
+    remote = archive_storage().remote
+    # Versioned encrypted exports have an exact key. Streaming the body
+    # avoids a HEAD, a temporary file and a transfer pool for each read.
+    with remote.open_body(name) if isinstance(remote, ArchiveS3Storage) and not remote.gzip else remote.open(name, "rb") as stream:
         return gzip.decompress(cipher(f"{settings.SECRET_KEY}:{name}").decrypt(stream.read()))
 
 

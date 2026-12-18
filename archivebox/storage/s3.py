@@ -16,6 +16,7 @@ from botocore.config import Config
 from botocore.exceptions import ClientError
 from django.core.exceptions import SuspiciousFileOperation
 from storages.backends.s3 import S3Storage
+from storages.utils import clean_name
 
 from archivebox.config.constants import CONSTANTS
 from .backends import valid_name
@@ -56,6 +57,7 @@ class ArchiveS3Storage(S3Storage):
     # paths. Recognize them both on read and before claiming an upload key.
     link_suffix = ".rclonelink"
     _roots_lock = Lock()
+    _client_lock = Lock()
 
     def __init__(self, *, if_none_match: bool | None = None, **options):
         options.setdefault("file_overwrite", True)
@@ -64,6 +66,7 @@ class ArchiveS3Storage(S3Storage):
             "client_config",
             Config(
                 s3={"addressing_style": options.get("addressing_style", "auto")},
+                max_pool_connections=24,
                 connect_timeout=3,
                 read_timeout=20,
                 retries={"total_max_attempts": 2},
@@ -111,8 +114,44 @@ class ArchiveS3Storage(S3Storage):
     def _create_only(params, **kwargs):
         params["IfNoneMatch"] = "*"
 
+    @property
+    def transfer_client(self):
+        # Only the low-level client can be shared. Creating an entire boto3
+        # session and resource per small-file worker retains hundreds of MB.
+        # Keep the replacement client's mutable signing hooks separate.
+        with self._client_lock:
+            if not hasattr(self, "_transfer_client"):
+                self._transfer_client = self._create_session().client(
+                    "s3",
+                    region_name=self.region_name,
+                    use_ssl=self.use_ssl,
+                    endpoint_url=self.endpoint_url,
+                    config=self.client_config,
+                    verify=self.verify,
+                )
+            return self._transfer_client
+
     def _save(self, name, content):
         try:
+            # The worker already parallelizes small writes. One PutObject
+            # avoids creating a second set of transfer threads per object.
+            if (
+                not getattr(self._connections, "replacing", False)
+                and not self.gzip
+                and "b" in getattr(content, "mode", "")
+                and content.seekable()
+                and content.size <= 256 * 1024
+            ):
+                cleaned = clean_name(name)
+                key = self._normalize_name(cleaned)
+                content.seek(0)
+                self.transfer_client.put_object(
+                    Bucket=self.bucket_name,
+                    Key=key,
+                    Body=content.read(),
+                    **self._get_write_parameters(key, content),
+                )
+                return cleaned
             return super()._save(name, content)
         except ClientError as exc:
             # Another writer may have won since the prefix listing. Let the
@@ -153,8 +192,10 @@ class ArchiveS3Storage(S3Storage):
         for hook in hooks:
             events.register_last(hook, require_version)
         try:
+            self._connections.replacing = True
             return self.save(name, content)
         finally:
+            self._connections.replacing = False
             for hook in hooks:
                 events.unregister(hook, require_version)
 
@@ -165,13 +206,16 @@ class ArchiveS3Storage(S3Storage):
         connection: Any = self.connection
         return connection.Bucket(self.bucket_name)
 
+    def open_body(self, name):
+        def fetch(key):
+            return self.transfer_client.get_object(Bucket=self.bucket_name, Key=self._normalize_name(key))["Body"]
+
+        return closing(self._read(name, fetch))
+
     def sha256(self, name):
         # Compare an existing key without spooling a whole video to disk.
-        def fetch(key):
-            return self.bucket.Object(self._normalize_name(key)).get()["Body"]
-
         digest = hashlib.sha256()
-        with closing(self._read(name, fetch)) as body:
+        with self.open_body(name) as body:
             for chunk in body.iter_chunks(chunk_size=1024 * 1024):
                 digest.update(chunk)
         return digest.digest()
@@ -186,7 +230,7 @@ class ArchiveS3Storage(S3Storage):
 
     def read_link(self, key):
         try:
-            response = self.bucket.Object(key + self.link_suffix).get(Range="bytes=0-4095")
+            response = self.transfer_client.get_object(Bucket=self.bucket_name, Key=key + self.link_suffix, Range="bytes=0-4095")
         except ClientError as exc:
             if exc.response["Error"]["Code"] in {"NoSuchKey", "404"}:
                 return None

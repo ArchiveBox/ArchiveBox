@@ -706,3 +706,33 @@ def test_b2_round_trips_control_characters_in_paper_titles(snapshot, component):
     literal = root + "papersdl/paper%0Asubtitle.pdf"
     assert storage._normalize_name(literal) == literal != key
     assert storage._listed_name(literal) == literal
+
+
+def test_concurrent_uploads_share_client_without_sharing_replacement_hooks():
+    from concurrent.futures import ThreadPoolExecutor
+    from secrets import token_hex
+    from threading import Barrier
+    from urllib.parse import parse_qs, urlsplit
+    from botocore.config import Config
+    from archivebox.storage.s3 import ArchiveS3Storage
+
+    storage = ArchiveS3Storage(
+        bucket_name="archivebox",
+        region_name="us-east-1",
+        access_key=token_hex(12),
+        secret_key=token_hex(24),
+        client_config=Config(signature_version="s3v4"),
+    )
+    barrier = Barrier(4)
+
+    def sign(index):
+        barrier.wait()
+        client = storage.transfer_client
+        url = client.generate_presigned_url("put_object", Params={"Bucket": storage.bucket_name, "Key": str(index)})
+        assert "if-none-match" in parse_qs(urlsplit(url).query)["X-Amz-SignedHeaders"][0].split(";")
+        return client
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        clients = list(pool.map(sign, range(4)))
+    assert all(client is storage.transfer_client for client in clients)
+    assert storage.bucket.meta.client is not storage.transfer_client
