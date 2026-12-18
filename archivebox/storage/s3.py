@@ -41,7 +41,12 @@ def linked_snapshot(root, target):
 
 
 class ArchiveS3Storage(S3Storage):
+    # django-storages sets these attributes dynamically from backend options.
     bucket_name: str
+    location: str
+    region_name: str | None
+    endpoint_url: str | None
+    secret_key: str | None
     _roots_lock = Lock()
 
     def __init__(self, **options):

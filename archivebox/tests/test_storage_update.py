@@ -4,6 +4,7 @@ import pytest
 from django.core.files.storage import storages
 
 from archivebox.config.constants import CONSTANTS
+from archivebox.storage.backends import archive_storage
 from archivebox.storage.models import File
 
 
@@ -40,7 +41,7 @@ def test_rescan_commits_large_inventories_in_batches(snapshot, bucket):
         rows = File.objects.filter(snapshot=snapshot)
         assert rows.count() == rows.filter(size=source.stat().st_size).count() == 1001
         prefix = remote.relative_to(bucket).as_posix()
-        assert dict(storages["archive"].children(prefix)) == {f"{n}.txt": source.stat().st_size for n in range(1001)}
+        assert dict(archive_storage().children(prefix)) == {f"{n}.txt": source.stat().st_size for n in range(1001)}
 
 
 @pytest.mark.django_db
@@ -159,6 +160,7 @@ def test_storage_requires_explicit_backend(initialized_archive):
     env = cli_env()
     result = run_archivebox_cmd(["update", "--storage", "backfill", "--batch-size", "1", "--limit", "1"], env=env, cwd=initialized_archive)
     assert result.returncode == 0, result.stderr
+    assert isinstance(result.stdout, str)
     assert "Storage backfill completed" in result.stdout
     result = run_archivebox_cmd(["update", "--storage", "rescan", "--limit", "1"], env=env, cwd=initialized_archive)
     assert result.returncode != 0
@@ -409,14 +411,14 @@ def test_storage_setup(admin_client, settings):
     from django.test import Client
     from archivebox.machine.models import Machine
     from archivebox.storage.connection import BACKENDS, TOKEN, storage_settings
+    from archivebox.storage.s3 import ArchiveS3Storage
     from archivebox.tests.conftest import ADMIN_TEST_HOST
 
-    host = {"HTTP_HOST": ADMIN_TEST_HOST}
     url = "/admin/storage/setup/"
-    assert Client().get(url, **host).status_code == 302
-    assert admin_client.get(url, **host).status_code == 200
+    assert Client().get(url, HTTP_HOST=ADMIN_TEST_HOST).status_code == 302
+    assert admin_client.get(url, HTTP_HOST=ADMIN_TEST_HOST).status_code == 200
     for provider in BACKENDS:
-        assert admin_client.get(f"{url}configure/?provider={provider}", **host).status_code == 200
+        assert admin_client.get(f"{url}configure/?provider={provider}", HTTP_HOST=ADMIN_TEST_HOST).status_code == 200
     configure = f"{url}configure/?provider=s3"
     data = dict(
         bucket_name="archive",
@@ -426,7 +428,7 @@ def test_storage_setup(admin_client, settings):
         secret_key="storage-secret",
         upload="on",
     )
-    response = admin_client.post(configure, data, **host)
+    response = admin_client.post(configure, data, HTTP_HOST=ADMIN_TEST_HOST)
     assert response.status_code == 302
     machine = Machine.current()
     machine.refresh_from_db()
@@ -436,11 +438,12 @@ def test_storage_setup(admin_client, settings):
     config = storage_settings([machine.config], settings.SECRET_KEY)
     assert config["upload"]
     remote = storages.create_storage(config["remote"])
+    assert isinstance(remote, ArchiveS3Storage)
     assert remote.location == "captures"
     assert remote.region_name == "us-west-004"
     assert remote.secret_key == data["secret_key"]
     cached = Machine.objects.get(pk=machine.pk)
-    response = admin_client.post(configure, {**data, "endpoint_url": "https://s3.minio-server.example.com"}, **host)
+    response = admin_client.post(configure, {**data, "endpoint_url": "https://s3.minio-server.example.com"}, HTTP_HOST=ADMIN_TEST_HOST)
     assert response.status_code == 302
     cached.save(update_fields=["config"])
     cached.refresh_from_db()
@@ -450,12 +453,12 @@ def test_storage_setup(admin_client, settings):
     response = admin_client.post(
         f"{url}configure/?provider=gcloud",
         {"bucket_name": "archive", "project_id": "archive", "credentials": "{}"},
-        **host,
+        HTTP_HOST=ADMIN_TEST_HOST,
     )
     assert response.status_code == 200
     assert b"valid service account key" in response.content or b"Install archivebox[storage]" in response.content
     for page in (url, configure):
-        assert data["secret_key"].encode() not in admin_client.get(page, **host).content
+        assert data["secret_key"].encode() not in admin_client.get(page, HTTP_HOST=ADMIN_TEST_HOST).content
     for endpoint, region in [
         ("http://minio:9000", "us-east-1"),
         ("http://192.168.1.10:9000", "us-east-1"),
@@ -464,15 +467,16 @@ def test_storage_setup(admin_client, settings):
         response = admin_client.post(
             configure,
             {**data, "endpoint_url": endpoint, "region_name": region, "addressing_style": "path"},
-            **host,
+            HTTP_HOST=ADMIN_TEST_HOST,
         )
         assert response.status_code == 302
         machine.refresh_from_db()
         config = storage_settings([machine.config], settings.SECRET_KEY)
         remote = storages.create_storage(config["remote"])
+        assert isinstance(remote, ArchiveS3Storage)
         assert remote.endpoint_url == endpoint and remote.region_name == region
-        assert remote.client_config.s3["addressing_style"] == "path"
-    assert admin_client.post(f"{url}configure/?provider=local", {}, **host).status_code == 302
+        assert vars(remote.client_config)["s3"]["addressing_style"] == "path"
+    assert admin_client.post(f"{url}configure/?provider=local", {}, HTTP_HOST=ADMIN_TEST_HOST).status_code == 302
     machine.refresh_from_db()
     assert "remote" not in storage_settings([machine.config], settings.SECRET_KEY)
 
@@ -529,17 +533,16 @@ def test_storage_check_validates_without_saving(admin_client, django_user_model)
     from archivebox.tests.conftest import ADMIN_TEST_HOST
 
     url = "/admin/storage/setup/check/?provider=s3"
-    host = {"HTTP_HOST": ADMIN_TEST_HOST}
-    assert Client().post(url, **host).status_code == 302
+    assert Client().post(url, HTTP_HOST=ADMIN_TEST_HOST).status_code == 302
     staff = Client()
     staff.force_login(django_user_model.objects.create_user(username="storage-staff", is_staff=True))
-    assert staff.post(url, **host).status_code == 403
-    assert admin_client.get(url, **host).status_code == 405
+    assert staff.post(url, HTTP_HOST=ADMIN_TEST_HOST).status_code == 403
+    assert admin_client.get(url, HTTP_HOST=ADMIN_TEST_HOST).status_code == 405
     secret = "private-storage-value"
     response = admin_client.post(
         url,
         {"endpoint_url": "broken", "bucket_name": "archive", "access_key": secret, "secret_key": secret},
-        **host,
+        HTTP_HOST=ADMIN_TEST_HOST,
     )
     assert response.status_code == 400
     assert response.json()["field"] == "endpoint_url"
@@ -548,7 +551,7 @@ def test_storage_check_validates_without_saving(admin_client, django_user_model)
     response = admin_client.post(
         url,
         {"endpoint_url": "http://127.0.0.1:9000", "bucket_name": "invalid bucket", "access_key": secret, "secret_key": secret},
-        **host,
+        HTTP_HOST=ADMIN_TEST_HOST,
     )
     assert response.status_code == 200
     assert response.json() == {"error": "Invalid bucket name.", "field": "bucket_name"}

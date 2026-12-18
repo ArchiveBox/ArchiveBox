@@ -10,7 +10,7 @@ from django.contrib.auth import get_user_model
 from django.contrib.auth.models import UserManager
 from django.utils import timezone
 
-from archivebox.core.models import ArchiveResult, Snapshot
+from archivebox.core.models import ArchiveResult, Snapshot, SnapshotQuerySet
 from archivebox.crawls.models import Crawl
 from archivebox.tests.test_orm_helpers import use_archivebox_db
 from archivebox.tests.test_archive_result_service import _run_shipped_snapshot_hook
@@ -567,7 +567,9 @@ def test_rest_crawl_delete_removes_crawl_and_snapshot_output_dirs(client, api_ad
     assert crawl_dir.exists()
     assert snapshot_dir.exists()
     pending = Snapshot.objects.create(crawl=crawl, url=url + "/pending")
-    Snapshot.objects.filter(pk=pending.pk).request_delete()
+    queued = Snapshot.objects.filter(pk=pending.pk)
+    assert isinstance(queued, SnapshotQuerySet)
+    assert queued.request_delete() == 1
 
     response = client.delete(f"/api/v1/crawls/crawl/{crawl.id}", **api_headers)
     assert response.status_code == 200, response.content.decode()

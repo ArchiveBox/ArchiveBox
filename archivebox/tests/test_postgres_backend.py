@@ -854,6 +854,7 @@ print(entry.path.name)
     )
     result = run_archivebox_cmd(["manage", "shell", "-c", restore], cwd=data, env=env)
     assert result.returncode == 0, result.stderr
+    assert isinstance(result.stdout, str)
     name = result.stdout.strip().splitlines()[-1]
     remove = (
         common
@@ -899,11 +900,14 @@ assert not Snapshot.objects.exists()
         local.touch()
         result = run_archivebox_cmd(["manage", "shell", "-c", restart], cwd=data, env=env)
         assert result.returncode == 0, result.stderr
+        assert isinstance(result.stdout, str)
         assert int(result.stdout.strip().splitlines()[-1]) == remaining
         assert not local.parent.parent.exists()
         assert not (bucket / name).exists()
 
-    # A restore after completion is new data, even at exactly the same path.
+    # Restore on the last peer after completion, even at exactly the same path.
+    data, env = nodes[2]
+    local = data / "archive" / name
     local.parent.mkdir(parents=True)
     local.write_text("https://www.postgresql.org/docs/current/")
     result = run_archivebox_cmd(["manage", "shell", "-c", restart], cwd=data, env=env)

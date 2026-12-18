@@ -1,3 +1,5 @@
+from uuid import UUID
+
 from abx_dl.output_files import guess_mimetype
 from django.db import models
 
@@ -12,6 +14,7 @@ class File(models.Model):
     mimetype = models.TextField(blank=True, default="")
     size = models.PositiveBigIntegerField(default=0)
     snapshot = models.ForeignKey("core.Snapshot", on_delete=models.CASCADE, null=True, blank=True)
+    archiveresult_id: UUID | None
     archiveresult = models.ForeignKey("core.ArchiveResult", on_delete=models.SET_NULL, null=True, blank=True)
 
     def save(self, *args, **kwargs):

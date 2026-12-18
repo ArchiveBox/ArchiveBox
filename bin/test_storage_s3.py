@@ -56,9 +56,9 @@ def main(root: Path):
         remote = ArchiveS3Storage(**options, client_config=Config(request_checksum_calculation="when_required"))
         result = measure({"provider": "s3", "options": options})
         assert "error" not in result, result
-        assert result["list_ms"] > 0
-        assert result["upload_bytes_per_second"] > 0
-        assert result["download_bytes_per_second"] > 0
+        for metric in ("list_ms", "upload_bytes_per_second", "download_bytes_per_second"):
+            value = result[metric]
+            assert isinstance(value, (int, float)) and value > 0, (metric, value)
         assert not list(bucket.rglob("transfer.bin"))
         digest = hashlib.sha256(data).digest()
         assert remote.sha256(f"{prefix}/capture.wacz") == digest
