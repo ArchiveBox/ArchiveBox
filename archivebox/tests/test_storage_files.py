@@ -926,3 +926,114 @@ def test_snapshot_previews_precede_bulk_uploads(snapshot):
     paths = [name for name, _ in local_outputs(root, root) if "/" in name]
     assert set(paths[:2]) == {"favicon/favicon.png", "screenshot/screenshot.png"}
     assert {f"responses/{i}" for i in range(65)} <= set(paths)
+
+
+@pytest.mark.parametrize("secondary_close_error", [False, True])
+@pytest.mark.django_db(transaction=True)
+def test_remote_directory_zip_aborts_response_without_completing_partial_archive(
+    snapshot,
+    settings,
+    tmp_path,
+    monkeypatch,
+    secondary_close_error,
+):
+    import asyncio
+    import io
+    import os
+    import time
+    import zipfile
+    from threading import Event
+
+    from django.core.files.storage import FileSystemStorage
+
+    from django.core.handlers.asgi import ASGIHandler
+    from archivebox.core.routes_util import get_snapshot_host
+    from archivebox.misc.serve_static import _StreamingQueueWriter
+    from archivebox.storage.backends import UploadPending
+
+    bucket = tmp_path / "bucket"
+    settings.STORAGES = {
+        **settings.STORAGES,
+        "archive_remote": {"BACKEND": "django.core.files.storage.FileSystemStorage", "OPTIONS": {"location": bucket}},
+    }
+    snapshot.config = {"PERMISSIONS": "public"}
+    snapshot.save(update_fields=["config"])
+    output_dir = snapshot.output_dir / "output"
+    prefix = output_dir.relative_to(CONSTANTS.ARCHIVE_DIR)
+    remote = bucket / prefix / "one.bin"
+    remote.parent.mkdir(parents=True)
+    first = os.urandom(256 * 1024)
+    remote.write_bytes(first)
+    File.objects.bulk_create(
+        [
+            File(snapshot=snapshot, path=(prefix / "one.bin").as_posix(), size=len(first)),
+            File(snapshot=snapshot, path=(prefix / "two.bin").as_posix(), size=1),
+        ],
+    )
+    assert snapshot.seal()
+
+    first_body_sent = Event()
+    open_file = FileSystemStorage._open
+
+    def open_remote(storage, name, mode="rb"):
+        if Path(storage.location) == bucket and name.endswith("/two.bin"):
+            assert first_body_sent.wait(timeout=5)
+            # Ensure the initial coalescing deadline is already past when a
+            # naive writer tries to emit the central directory on failure.
+            time.sleep(0.07)
+            raise UploadPending(name)
+        return open_file(storage, name, mode)
+
+    monkeypatch.setattr(FileSystemStorage, "_open", open_remote)
+    close_errors = []
+    if secondary_close_error:
+        close_zip = zipfile.ZipFile.close
+
+        def close_with_error(archive):
+            serving_zip = isinstance(archive.fp, _StreamingQueueWriter)
+            close_zip(archive)
+            if serving_zip:
+                close_errors.append(True)
+                raise OSError("ZIP cleanup also failed")
+
+        monkeypatch.setattr(zipfile.ZipFile, "close", close_with_error)
+    host = get_snapshot_host(str(snapshot.id))
+    messages = []
+
+    async def run():
+        received = False
+
+        async def receive():
+            nonlocal received
+            if not received:
+                received = True
+                return {"type": "http.request", "body": b"", "more_body": False}
+            await asyncio.Future()
+
+        async def send(message):
+            messages.append(message)
+            if message["type"] == "http.response.body" and message.get("body"):
+                first_body_sent.set()
+
+        scope = {
+            "type": "http",
+            "asgi": {"version": "3.0", "spec_version": "2.4"},
+            "http_version": "1.1",
+            "method": "GET",
+            "scheme": "http",
+            "path": "/output/",
+            "query_string": b"files=1&download=zip",
+            "headers": [(b"host", host.encode())],
+        }
+        with pytest.raises(UploadPending):
+            await asyncio.wait_for(ASGIHandler()(scope, receive, send), timeout=10)
+
+    asyncio.run(run())
+    assert len(close_errors) == int(secondary_close_error)
+    assert messages[0]["status"] == 200
+    chunks = messages[1:]
+    assert chunks and all(chunk.get("more_body") for chunk in chunks)
+    partial = b"".join(chunk["body"] for chunk in chunks)
+    assert partial.startswith(b"PK\x03\x04") and len(partial) >= len(first)
+    with pytest.raises(zipfile.BadZipFile):
+        zipfile.ZipFile(io.BytesIO(partial))

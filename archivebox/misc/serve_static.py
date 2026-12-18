@@ -381,10 +381,12 @@ class _StreamingQueueWriter:
     def __init__(self, emit: Callable[[bytes], None]) -> None:
         self.emit = emit
         self.position = 0
+        self.aborted = False
 
     def write(self, data: bytes) -> int:
         if data:
-            self.emit(data)
+            if not self.aborted:
+                self.emit(data)
             self.position += len(data)
         return len(data)
 
@@ -525,13 +527,23 @@ def _build_directory_zip_response(
         writer = _StreamingQueueWriter(enqueue)
         try:
             try:
-                with zipfile.ZipFile(writer, mode="w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as zip_file:
+                zip_file = zipfile.ZipFile(writer, mode="w", compression=zipfile.ZIP_DEFLATED, compresslevel=6)
+                try:
                     for entry in _iter_zip_files(fullpath, cancelled, remote):
                         if cancelled.is_set():
                             break
                         rel_parts = entry.relative_to(fullpath).parts
                         arcname = Path(root_name, *rel_parts).as_posix()
                         zip_file.write(entry, arcname)
+                except BaseException:
+                    # Normal ZipFile cleanup writes a valid central directory
+                    # even after a failed member. Omit it and preserve the failure.
+                    writer.aborted = True
+                    with suppress(Exception):
+                        zip_file.close()
+                    raise
+                else:
+                    zip_file.close()
             except queue.ShutDown:
                 raise
             except Exception as err:
