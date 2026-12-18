@@ -694,3 +694,273 @@ assert Process.objects.filter(process_type="hook", env__icontains="True").count(
 assert Process.objects.get(process_type="hook", env__icontains="False").pk == hooks[0].pk
 """
     run_archivebox_cmd(["manage", "shell", "-c", verify], cwd=tmp_path, env=env, check=True)
+
+
+@pytest.mark.parametrize("engine", ["sqlite", "postgres"])
+def test_storage_workers_share_upload_claims(request, tmp_path, engine):
+    dbname = unique_dbname()
+    nodes = []
+    for machine in ("cabbage", "lime", "lemon", "retired"):
+        data = tmp_path / machine
+        data.mkdir()
+        if engine == "postgres":
+            env = pg_cli_env(request.getfixturevalue("pg_server"), dbname, ARCHIVEBOX_MACHINE_ID=machine)
+        else:
+            # Three processes on one host share a local SQLite database but
+            # keep separate archive roots, like the PostgreSQL workers.
+            env = cli_env(ARCHIVEBOX_DATABASE_ENGINE="sqlite", ARCHIVEBOX_MACHINE_ID=machine)
+            if nodes:
+                (data / "index.sqlite3").symlink_to(nodes[0][0] / "index.sqlite3")
+        result = run_archivebox_cmd(["init", "--quick"], cwd=data, env=env, timeout=300)
+        assert result.returncode == 0, result.stderr
+        if machine == "retired":
+            # This machine initialized the collection but never ran storage.
+            run_archivebox_cmd(
+                ["manage", "shell", "-c", "from archivebox.machine.models import Machine; Machine.current()"],
+                cwd=data,
+                env=env,
+                check=True,
+            )
+        else:
+            nodes.append((data, env))
+
+    # Each node has its own writable local archive. Only the database and the
+    # remote destination are shared. Keep one uploader active while a peer
+    # tries the same snapshot, then publish from the third node.
+    common = f"""
+from archivebox.crawls.models import Crawl
+from archivebox.core.models import Snapshot
+from archivebox.storage.models import File
+from archivebox.storage.workers import UploadBusy, upload, upload_claim
+from django.conf import settings
+from django.test import override_settings
+from django.db import connection
+from pathlib import Path
+assert connection.vendor == {"postgresql" if engine == "postgres" else "sqlite"!r}
+bucket = Path({str(tmp_path / "bucket")!r})
+backend = dict(BACKEND="django.core.files.storage.FileSystemStorage", OPTIONS=dict(location=bucket))
+override_settings(ARCHIVE_STORAGE_UPLOAD=True, STORAGES=dict(settings.STORAGES, archive_remote=backend)).enable()
+from archivebox.storage.cleanup import register_storage_worker
+register_storage_worker()
+"""
+    # All three storage workers have started before the first deletion.
+    for data, env in nodes:
+        run_archivebox_cmd(["manage", "shell", "-c", common], cwd=data, env=env, check=True)
+    owner = (
+        common
+        + """
+import sys
+crawl = Crawl.objects.create(urls="https://www.postgresql.org/docs/current/")
+snapshot = Snapshot.objects.create(crawl=crawl, url=crawl.urls, status="started")
+assert snapshot.seal()
+with upload_claim(snapshot):
+    assert not connection.in_atomic_block
+    print("OWNED", flush=True)
+    sys.stdin.readline()
+"""
+    )
+    data, env = nodes[0]
+    running = run_archivebox_cmd(["manage", "shell", "-c", owner], cwd=data, env=env, wait=False, stdin=subprocess.PIPE)
+    write = (
+        common
+        + """
+snapshot = Snapshot.objects.get()
+path = snapshot.output_dir / "title/title.txt"
+path.parent.mkdir(parents=True, exist_ok=True)
+path.write_text(snapshot.url)
+"""
+    )
+    try:
+        assert running.stdout is not None and running.stderr is not None
+        assert any(line.strip() == "OWNED" for line in running.stdout), running.stderr.read()
+        data, env = nodes[1]
+        contender = (
+            write
+            + """
+try:
+    upload("snapshot", snapshot.pk)
+except UploadBusy:
+    assert not File.objects.filter(snapshot=snapshot).exists()
+    assert not bucket.exists()
+    from archivebox.storage.backends import UploadPending, archive_storage
+    storage = archive_storage()
+    key = path.relative_to(storage.location).as_posix()
+    # Even during a competing publication this node's own bytes are usable.
+    with storage.open(key) as local:
+        assert local.read().decode() == snapshot.url
+    # A crawl upload must keep going when a peer owns just one snapshot.
+    sibling = Snapshot.objects.create(crawl=snapshot.crawl, url="https://www.postgresql.org/about/", status="started")
+    other = sibling.output_dir / "title/title.txt"
+    other.parent.mkdir(parents=True, exist_ok=True)
+    other.write_text(sibling.url)
+    assert sibling.seal() and snapshot.crawl.seal()
+    upload("crawl", snapshot.crawl_id)
+    assert not (bucket / key).exists()
+    assert (bucket / other.relative_to(storage.location)).read_text() == sibling.url
+    sibling.delete()
+    path.unlink()
+    try:
+        storage.open(key)
+    except UploadPending:
+        assert not connection.in_atomic_block
+    else:
+        raise AssertionError("A pending upload was treated as a permanent miss")
+else:
+    raise AssertionError("A second worker acquired the active upload")
+"""
+        )
+        result = run_archivebox_cmd(["manage", "shell", "-c", contender], cwd=data, env=env)
+        assert result.returncode == 0, result.stderr
+    finally:
+        running.communicate(input="done\n", timeout=15)
+    assert running.returncode == 0, running.stderr
+    publish = (
+        write
+        + """
+upload("snapshot", snapshot.pk)
+entry = File.objects.get(snapshot=snapshot, path__endswith="/title/title.txt")
+assert (bucket / entry.path.name).read_text() == snapshot.url
+"""
+    )
+    for data, env in reversed(nodes[1:]):
+        result = run_archivebox_cmd(["manage", "shell", "-c", publish], cwd=data, env=env)
+        assert result.returncode == 0, result.stderr
+
+    cold = (
+        common
+        + """
+from archivebox.storage.backends import archive_storage
+entry = File.objects.get(path__endswith="/title/title.txt")
+assert not Path(entry.path.path).exists()
+with archive_storage().open(entry.path.name) as remote:
+    assert remote.read().decode() == Snapshot.objects.get().url
+"""
+    )
+    data, env = nodes[0]
+    result = run_archivebox_cmd(["manage", "shell", "-c", cold], cwd=data, env=env)
+    assert result.returncode == 0, result.stderr
+
+    # A cold replay and a previous upload both leave local copies. Stop both
+    # processes before Lime deletes the snapshot, then start fresh workers
+    # after even the remote cleanup job has been removed.
+    restore = (
+        common
+        + """
+from archivebox.storage.backends import archive_storage
+entry = File.objects.get(path__endswith="/title/title.txt")
+assert archive_storage().restore(entry.path.name).read_text() == Snapshot.objects.get().url
+print(entry.path.name)
+"""
+    )
+    result = run_archivebox_cmd(["manage", "shell", "-c", restore], cwd=data, env=env)
+    assert result.returncode == 0, result.stderr
+    assert isinstance(result.stdout, str)
+    name = result.stdout.strip().splitlines()[-1]
+    remove = (
+        common
+        + """
+from archivebox.machine.models import Process
+from archivebox.storage.backends import archive_storage
+from archivebox.storage.cleanup import drain_deletions
+Snapshot.objects.get().delete()
+drain_deletions(archive_storage())
+jobs = Process.objects.filter(worker_type="storage-delete")
+assert jobs.exists() and not jobs.exclude(status="exited").exists()
+jobs.delete()
+# The two deleted snapshots each have one job per offline peer, even
+# when a peer never downloaded the sibling.
+assert Process.objects.filter(worker_type="storage-delete-local", status="queued").count() == 4
+"""
+    )
+    data, env = nodes[1]
+    result = run_archivebox_cmd(["manage", "shell", "-c", remove], cwd=data, env=env)
+    assert result.returncode == 0, result.stderr
+    bucket = tmp_path / "bucket"
+    assert not (bucket / name).exists()
+    restart = (
+        common
+        + """
+from archivebox.storage.backends import archive_storage
+from archivebox.machine.models import Process
+from archivebox.storage.cleanup import drain_deletions
+from archivebox.storage.workers import reconcile
+drain_deletions(archive_storage())
+reconcile(archive_storage(), {})
+print(Process.objects.filter(worker_type="storage-delete-local", status="queued").count())
+assert not Snapshot.objects.exists()
+"""
+    )
+    for remaining, (data, env) in zip((2, 0), (nodes[0], nodes[2]), strict=True):
+        # Local caches are disposable. Only the shared queue knows what to delete.
+        cache = data / "cache" / "storage"
+        if cache.exists():
+            shutil.rmtree(cache)
+        local = data / "archive" / name
+        assert local.is_file()
+        local.touch()
+        result = run_archivebox_cmd(["manage", "shell", "-c", restart], cwd=data, env=env)
+        assert result.returncode == 0, result.stderr
+        assert isinstance(result.stdout, str)
+        assert int(result.stdout.strip().splitlines()[-1]) == remaining
+        assert not local.parent.parent.exists()
+        assert not (bucket / name).exists()
+
+    # Restore on the last peer after completion, even at exactly the same path.
+    data, env = nodes[2]
+    local = data / "archive" / name
+    local.parent.mkdir(parents=True)
+    local.write_text("https://www.postgresql.org/docs/current/")
+    result = run_archivebox_cmd(["manage", "shell", "-c", restart], cwd=data, env=env)
+    assert result.returncode == 0, result.stderr
+    assert local.read_text() == "https://www.postgresql.org/docs/current/"
+    assert not (bucket / name).exists()
+
+    # Rewrite a same-size file on Lime while the two other workers are offline.
+    # Old copies are usable until the next worker pass, with no remote stat
+    # or extra database work on local reads.
+    create = """
+snapshot = Snapshot.objects.create(crawl=Crawl.objects.get(), url="https://www.postgresql.org/about/", status="started")
+assert snapshot.seal()
+"""
+    run_archivebox_cmd(
+        ["manage", "shell", "-c", common + create + publish.removeprefix(common)],
+        cwd=nodes[1][0],
+        env=nodes[1][1],
+        check=True,
+    )
+    for data, env in (nodes[0], nodes[2]):
+        run_archivebox_cmd(["manage", "shell", "-c", restore], cwd=data, env=env, check=True)
+    rerun = (
+        common
+        + """
+from archivebox.core.models import ArchiveResult
+from archivebox.storage.workers import prepare_rerun
+from django.utils import timezone
+snapshot = Snapshot.objects.get()
+entry = File.objects.get(path__endswith="/title/title.txt")
+prepare_rerun(snapshot)
+started = timezone.now()
+path = Path(entry.path.path)
+path.write_text(snapshot.url.upper())
+ArchiveResult.objects.create(snapshot=snapshot, plugin="title", status="succeeded", start_ts=started,
+    end_ts=timezone.now(), output_files={"title.txt": {"size": path.stat().st_size}})
+upload("snapshot", snapshot.pk)
+assert (bucket / entry.path.name).read_text() == snapshot.url.upper()
+"""
+    )
+    run_archivebox_cmd(["manage", "shell", "-c", rerun], cwd=nodes[1][0], env=nodes[1][1], check=True)
+    refresh = (
+        common
+        + """
+from archivebox.storage.backends import archive_storage
+from archivebox.storage.cleanup import drain_deletions
+entry = File.objects.get(path__endswith="/title/title.txt")
+path = Path(entry.path.path)
+assert path.read_text() == Snapshot.objects.get().url
+drain_deletions(archive_storage())
+assert not path.exists()
+assert archive_storage().restore(entry.path.name).read_text() == Snapshot.objects.get().url.upper()
+"""
+    )
+    for data, env in (nodes[0], nodes[2]):
+        run_archivebox_cmd(["manage", "shell", "-c", refresh], cwd=data, env=env, check=True)

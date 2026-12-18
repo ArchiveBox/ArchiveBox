@@ -1394,6 +1394,8 @@ def format_runtime_components(components: list[str] | tuple[str, ...]) -> str:
 
 
 def worker_runtime_component(worker_name: str) -> str | None:
+    if worker_name == "worker_storage":
+        return "storage"
     if worker_name in {"worker_runner", "worker_runner_watch"} or worker_name.startswith("worker_runner_"):
         return "orchestrator"
     if worker_name in {"worker_uvicorn", "worker_daphne", "worker_runserver", "worker_runserver_compatibility"}:
@@ -1444,6 +1446,13 @@ def build_server_worker_plan(*, config, host: str, port: str, debug: bool, reloa
     from archivebox.plugins.services import plugin_service_workers
 
     services = plugin_service_workers(config, context="server", supervisor=supervisor)
+    from django.conf import settings
+
+    # Manual uploads still need a worker to remove deleted remote files.
+    if "archive_remote" in settings.STORAGES:
+        from archivebox.storage.workers import storage_worker
+
+        services = [*services, storage_worker()]
     workers = [(server_worker, False), *((worker, False) for worker in services), *bg_workers]
     log_files.extend(str(worker["stdout_logfile"]) for worker in services)
     components = runtime_components_for_worker_names([worker["name"] for worker, _lazy in workers])

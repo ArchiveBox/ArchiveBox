@@ -1,3 +1,5 @@
+# ci-workers: 1
+# Each network configuration starts a full Supervisor stack and measures live server readiness.
 """Real IPv6 administration, API ingestion, capture, and saved-file replay."""
 
 import re

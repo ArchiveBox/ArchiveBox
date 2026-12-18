@@ -18,12 +18,11 @@ from collections import Counter, defaultdict
 from pathlib import Path
 
 from django.db import close_old_connections
-from django.db.models import Q
 
 from archivebox.config.constants import CONSTANTS
 from archivebox.core.models import Snapshot
 from archivebox.core.permissions import permits_snapshot_link
-from archivebox.misc.archive_ownership import same_archive_owner
+from archivebox.misc.archive_ownership import same_archive_owner, snapshot_location
 from archivebox.plugins.discovery import get_snapshot_file_inventory
 
 
@@ -240,17 +239,6 @@ def deduplicate_sealed(pk):
         return {"errors": 1}
     finally:
         close_old_connections()
-
-
-def snapshot_location(path):
-    """Identify the snapshot boundary in a current or timestamp-based collection layout."""
-    archive = CONSTANTS.ARCHIVE_DIR
-    parts = path.relative_to(archive).parts
-    if len(parts) >= 6 and parts[0] == "users" and parts[2] == "snapshots":
-        return archive.joinpath(*parts[:6]), Q(pk=uuid.UUID(parts[5]))
-    if parts and re.fullmatch(r"[0-9]+(?:\.[0-9]+)?", parts[0]):
-        return archive / parts[0], Q(timestamp=parts[0])
-    raise ValueError("outside a snapshot")
 
 
 def permitted_shared_file(root, path, target):

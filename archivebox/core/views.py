@@ -539,6 +539,7 @@ class SnapshotView(View):
                         return add_memento_headers(request, snapshot, redirect(target_path))
 
                     if request.GET.get("files"):
+                        request.archivebox_snapshot = snapshot
                         target_path = _files_index_target(snapshot, archivefile)
                         response = serve_static_with_byterange_support(
                             request,
@@ -867,6 +868,7 @@ class SnapshotPathView(View):
 
         mark_replay_phase(request, "replay_entry")
         if request.GET.get("files"):
+            request.archivebox_snapshot = snapshot
             target_path = _files_index_target(snapshot, archivefile)
             response = serve_static_with_byterange_support(
                 request,

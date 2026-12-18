@@ -1,0 +1,256 @@
+import os
+import tempfile
+from datetime import timedelta
+from functools import cache, cached_property
+from pathlib import Path
+from threading import BoundedSemaphore, local
+from typing import cast
+
+from django.conf import settings
+from django.core.exceptions import SuspiciousFileOperation
+from django.core.files.storage import FileSystemStorage, storages
+
+from archivebox.config.constants import CONSTANTS
+
+
+def archive_storage():
+    # FileField migrations must not serialize a particular collection's local path.
+    return cast(ArchiveStorage, storages["archive"])
+
+
+def valid_name(name):
+    return (
+        bool(name)
+        and "\\" not in name
+        and "\x00" not in name
+        and all(part.casefold() not in {"", ".", "..", ".persona", ".abx-dl"} for part in name.split("/"))
+    )
+
+
+class UploadPending(OSError):
+    pass
+
+
+def read_remote(name, open_file):
+    try:
+        return open_file()
+    except FileNotFoundError:
+        from django.db import connection
+
+        if not connection.get_autocommit():
+            raise
+        from archivebox.misc.archive_ownership import snapshot_location
+        from archivebox.core.models import Snapshot
+        from archivebox.misc.db import wait_for_storage_upload
+        from archivebox.storage.workers import active_upload
+        from django.utils import timezone
+
+        try:
+            _, query = snapshot_location(CONSTANTS.ARCHIVE_DIR / name)
+        except ValueError as exc:
+            raise FileNotFoundError(name) from exc
+        snapshot = Snapshot.objects.filter(query, status="sealed").only("pk", "modified_at").first()
+        if snapshot is None:
+            raise
+        key = f"core.snapshot:{snapshot.pk}"
+        recent = settings.ARCHIVE_STORAGE_UPLOAD and snapshot.modified_at > timezone.now() - timedelta(seconds=5)
+        if not recent and not active_upload(key):
+            raise
+        # Only a cold miss can wait. Local opens never touch the database.
+        wait_for_storage_upload(snapshot.pk, lambda: active_upload(key), recent=recent)
+        if active_upload(key):
+            raise UploadPending(name) from None
+        return open_file()
+
+
+@cache
+def local_storage(**options):
+    # A FileField keeps the storage it received when Django loaded the model.
+    # Reconfiguring just the remote must preserve that same local backend.
+    return ArchiveStorage(**options)
+
+
+_clients = local()
+
+
+class ArchiveStorage(FileSystemStorage):
+    """Write locally. Only missing reads fall through to the same remote key."""
+
+    @cached_property
+    def location(self):
+        return str(CONSTANTS.ARCHIVE_DIR)
+
+    @property
+    def remote(self):
+        config = settings.STORAGES.get("archive_remote")
+        if not config:
+            return None
+        if config["BACKEND"] in ("archivebox.storage.connection.ArchiveFTPStorage", "storages.backends.sftpstorage.SFTPStorage"):
+            # FTP changes the working directory per operation. SFTP likewise
+            # holds one stateful channel. Never share these across transfers.
+            if getattr(_clients, "config", None) is not config:
+                _clients.remote = storages.create_storage(config)
+                _clients.config = config
+            return _clients.remote
+        return storages["archive_remote"]
+
+    def generate_filename(self, filename) -> str:
+        # Django's default strips punctuation and rewrites spaces, which would
+        # silently disconnect saved URLs from the existing objects in B2.
+        filename = str(filename)
+        if not valid_name(filename):
+            raise SuspiciousFileOperation(filename)
+        return filename
+
+    def get_available_name(self, name, max_length=None) -> str:
+        # Storage.save() also accepts names directly, bypassing FileField.
+        # Reject overlong keys instead of truncating them onto another object.
+        if max_length and len(name) > max_length:
+            raise SuspiciousFileOperation(name)
+        return self.generate_filename(str(name))
+
+    def path(self, name):
+        path = super().path(name)
+        if name and (not valid_name(str(name).rstrip("/")) or not Path(path).resolve().is_relative_to(Path(self.location).resolve())):
+            raise SuspiciousFileOperation(str(name))
+        return path
+
+    def open(self, name, mode="rb"):
+        try:
+            return super().open(name, mode)
+        except FileNotFoundError:
+            if mode not in ("r", "rb", "rt"):
+                raise
+            remote = self.remote
+            if remote is None:
+                raise
+            return read_remote(name, lambda: remote.open(name, mode))
+
+    def recorded(self, name):
+        """Bound every metadata lookup to one snapshot, even on a cold disk."""
+        from archivebox.misc.archive_ownership import snapshot_location
+        from archivebox.core.models import Snapshot
+        from .models import File
+
+        if "archive_remote" not in settings.STORAGES:
+            return File.objects.none()
+        try:
+            _, query = snapshot_location(Path(self.path(name)))
+        except ValueError:
+            return File.objects.none()
+        return File.objects.filter(snapshot_id__in=Snapshot.objects.filter(query).values("pk"))
+
+    def exists(self, name):
+        return super().exists(name) or self.recorded(name).filter(path=name).exists()
+
+    def size(self, name):
+        try:
+            return super().size(name)
+        except FileNotFoundError:
+            size = self.recorded(name).filter(path=name).values_list("size", flat=True).first()
+            if size is None:
+                raise
+            return size
+
+    def children(self, name):
+        prefix = str(name).rstrip("/") + "/"
+        # A paused generator must never pin a SQLite read cursor while the
+        # caller fetches remote bytes. Exhaust one keyset page at a time.
+        rows = self.recorded(name).filter(path__startswith=prefix).order_by("pk").values_list("pk", "path", "size")
+        remaining = rows
+        while page := list(remaining[:500]):
+            for _, key, size in page:
+                # SQLite LIKE folds case. Object keys do not.
+                if key.startswith(prefix):
+                    yield key[len(prefix) :], size
+            if len(page) < 500:
+                break
+            remaining = rows.filter(pk__gt=page[-1][0])
+
+    def listdir(self, path):
+        try:
+            dirs, files = super().listdir(path)
+        except FileNotFoundError:
+            if "archive_remote" not in settings.STORAGES:
+                raise
+            dirs, files = [], []
+        directories = {entry for entry in dirs if valid_name(entry)}
+        names = {entry for entry in files if valid_name(entry)}
+        if "archive_remote" in settings.STORAGES:
+            from django.db.models import Case, CharField, F, Value, When
+            from django.db.models.functions import StrIndex, Substr
+            from .models import File
+
+            # A directory with thousands of descendants only needs one row per
+            # immediate child. Keep the snapshot FK filter for scoped lookups.
+            prefix = str(path).rstrip("/") + "/" if path else ""
+            rows = self.recorded(path) if path else File.objects.all()
+            if prefix:
+                # SQLite LIKE folds case, but these are literal object keys.
+                rows = rows.alias(parent=Substr("path", 1, len(prefix))).filter(parent=prefix)
+            slash = StrIndex("relative", Value("/"))
+            rows = rows.annotate(relative=Substr("path", len(prefix) + 1), slash=slash)
+            child = Case(When(slash__gt=0, then=Substr("relative", 1, slash)), default=F("relative"), output_field=CharField())
+            for entry in rows.values_list(child, flat=True).distinct().iterator():
+                name = entry.rstrip("/")
+                if valid_name(name) and name not in names and name not in directories:
+                    (directories if entry.endswith("/") else names).add(name)
+        return sorted(directories), sorted(names)
+
+    def restore(self, name, *, recorded=True):
+        """Publish a complete file only if a local producer hasn't beaten us."""
+        path = Path(self.path(name))
+        if path.is_file():
+            return path
+        from archivebox.misc.archive_ownership import snapshot_location
+
+        # An intermediate symlink may point at another snapshot on the same
+        # volume. A cold read must never populate that other capture.
+        root, _ = snapshot_location(path)
+        if not path.resolve().is_relative_to(root.resolve()):
+            raise SuspiciousFileOperation(name)
+        if recorded and not self.recorded(name).filter(path=name).exists():
+            raise FileNotFoundError(name)
+        # Only explicit cold reads wait for a download. Local opens, writes
+        # and metadata lookups never acquire a permit.
+        with _downloads:
+            if path.is_file():
+                return path
+            backend = self.remote
+            if backend is None:
+                raise FileNotFoundError(name)
+            with read_remote(name, lambda: backend.open(name, "rb")) as remote:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                with tempfile.NamedTemporaryFile(dir=path.parent, prefix=".archivebox-", delete=False) as tmp:
+                    try:
+                        for chunk in remote.chunks():
+                            tmp.write(chunk)
+                        tmp.close()
+                        try:
+                            os.link(tmp.name, path)
+                        except FileExistsError:
+                            if not path.is_file():
+                                raise
+                    finally:
+                        os.unlink(tmp.name)
+        return path
+
+
+# Reserve capacity for local work even while the bucket is unreachable.
+_downloads = BoundedSemaphore(4)
+
+
+def restore_snapshot(snapshot, prefix=""):
+    if "archive_remote" not in settings.STORAGES:
+        return
+    storage = archive_storage()
+    root = snapshot.output_dir.relative_to(CONSTANTS.ARCHIVE_DIR).as_posix()
+    name = f"{root}/{prefix}" if prefix else root
+    for relative, _ in storage.children(name):
+        # The listing already selected recorded paths. Avoid a second SQL
+        # lookup per file, and match a local walk when old receipts mention
+        # vanished runtime files. Other remote errors must propagate.
+        try:
+            storage.restore(f"{name}/{relative}", recorded=False)
+        except FileNotFoundError:
+            continue

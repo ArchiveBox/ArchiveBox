@@ -1544,15 +1544,18 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
     def __str__(self):
         return f"[{self.id}] {self.url[:64]}"
 
-    def output_paths_for_delete(self) -> tuple[Path, ...]:
-        current = self.get_storage_path_for_version(self.fs_version)
-        paths = [Path(self.output_dir), current, CONSTANTS.ARCHIVE_DIR / self.timestamp]
-        if self.fs_version in ("0.9.0", "0.9.1", "0.9.2", "0.9.3", "0.9.4", "0.9.5", "1.0.0"):
-            paths.append(current.with_name(str(uuid.UUID(str(self.id)))))
+    @property
+    def output_dir_candidates(self) -> tuple[Path, ...]:
+        # Peer jobs are queued in the delete transaction. Only the target
+        # machine can resolve its own legacy layout and crawl links.
+        paths = [*self.storage_path_candidates(), CONSTANTS.ARCHIVE_DIR / self.timestamp]
         if self.crawl_id:
             domain_dir = self.crawl.output_dir / CONSTANTS.SNAPSHOTS_DIR_NAME / self.extract_domain_from_url(self.url)
             paths.extend((domain_dir / compact_uuid(self.id).hex, domain_dir / str(uuid.UUID(str(self.id)))))
         return tuple(dict.fromkeys(paths))
+
+    def output_paths_for_delete(self) -> tuple[Path, ...]:
+        return tuple(dict.fromkeys((Path(self.output_dir), *self.output_dir_candidates)))
 
     def delete(self, using=None, keep_parents=False):
         from django.db import connections
@@ -1576,20 +1579,18 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
         self.delete_output_paths(paths)
         # Cascaded ArchiveResults share this directory. Their normal post-commit
         # cleanup would repeat filesystem work and update an already-deleted row.
+        from archivebox.misc.db import sqlite_immediate_transaction_mode
+        from archivebox.storage.cleanup import delete_snapshot_files
+
+        removed = delete_snapshot_files(self, using)
         self._output_files_deleted = True
-        connection = connections[using]
-        if connection.vendor != "sqlite":
-            return super().delete(using=using, keep_parents=keep_parents)
-        # Files are gone before reserving the writer. The collector's pre-delete
-        # signals read before its first UPDATE; a deferred transaction cannot
-        # upgrade that read snapshot if the runner commits in between.
-        connection.ensure_connection()
-        previous_mode = connection.transaction_mode
-        connection.transaction_mode = "IMMEDIATE"
-        try:
-            return super().delete(using=using, keep_parents=keep_parents)
-        finally:
-            connection.transaction_mode = previous_mode
+        # Signals read before the first UPDATE. Reserve SQLite's writer
+        # only after filesystem work and the bounded File batches finish.
+        with sqlite_immediate_transaction_mode(using):
+            total, counts = super().delete(using=using, keep_parents=keep_parents)
+        if removed:
+            counts["storage.File"] = counts.get("storage.File", 0) + removed
+        return total + removed, counts
 
     @classmethod
     def delete_requested(cls, *, batch_size=100, drain: bool = False, requested_after: datetime | None = None):
@@ -3033,7 +3034,7 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
         with open(index_path, "w") as f:
             json.dump(data, f, indent=2, sort_keys=True)
 
-    def write_index_jsonl(self, output_dir: Path | None = None, *, snapshot_record: dict | None = None):
+    def write_index_jsonl(self, output_dir: Path | None = None, *, snapshot_record: dict | None = None, deleted_result_id=None):
         """
         Write index.jsonl in flat JSONL format.
 
@@ -3091,6 +3092,10 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
                         records[0] = {**existing_record, **records[0]}
                         continue
                     key = (existing_record.get("type"), str(existing_record.get("id")))
+                    # Keep unknown historical rows, but never re-import a
+                    # result explicitly removed from this snapshot.
+                    if deleted_result_id and key == ("ArchiveResult", deleted_result_id):
+                        continue
                     if existing_record.get("id") is None or key not in canonical_keys:
                         preserved_lines.append(line)
 
@@ -5760,20 +5765,56 @@ class ArchiveResult(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithNotes):
                 pass
         return updated == 1
 
+    def delete(self, using=None, keep_parents=False):
+        from django.db import connections
+
+        using = using or self._state.db or "default"
+        if not self.plugin or connections[using].in_atomic_block:
+            return super().delete(using=using, keep_parents=keep_parents)
+        # A historical snapshot can have multiple directory spellings. Pin
+        # the selected path before the collector starts its transaction.
+        self._prepared_delete_paths = self.validate_output_paths_for_delete((self.output_dir,))
+        try:
+            return super().delete(using=using, keep_parents=keep_parents)
+        finally:
+            del self._prepared_delete_paths
+
     def schedule_delete_cleanup(self, *, using: str | None = None) -> None:
         """Remove shared plugin output and refresh persisted Snapshot metadata after commit."""
+        from archivebox.storage.backends import valid_name
+
         snapshot_id = self.snapshot_id
+        result_id = str(self.pk)
         plugin = self.plugin
-        paths = self._delete_cleanup_paths()
+        # A result owns one directory under its snapshot. Check this even
+        # during cascades, without fetching the parent for every result.
+        if plugin and ("/" in plugin or not valid_name(plugin)):
+            raise ValueError(f"Invalid plugin directory: {plugin!r}")
+        # Legacy results without a plugin own no directory, but their bytes
+        # and index entries still belong to the snapshot until deletion.
+        prepared = getattr(self, "_prepared_delete_paths", None)
+        if prepared == ():
+            return  # The enclosing crawl already scheduled the snapshot directory.
 
         def cleanup() -> None:
-            results = type(self).objects.using(using) if using else type(self).objects
-            if not results.filter(snapshot_id=snapshot_id, plugin=plugin).exists():
-                type(self).delete_output_paths(paths)
+            # Legacy layout selection can stat remote mounts. Resolve the
+            # surviving snapshot only after the deletion has committed.
+            snapshot = Snapshot.objects.using(using).filter(pk=snapshot_id).first()
+            if snapshot is None:
+                return
+            results = type(self).objects.using(using)
+            if plugin and not results.filter(snapshot_id=snapshot_id, plugin=plugin).exists():
+                type(self).delete_output_paths(prepared or (snapshot.output_dir / plugin,))
             type(self).refresh_snapshot_output_sizes({snapshot_id})
-            snapshot = Snapshot.objects.filter(pk=snapshot_id).first()
-            if snapshot:
-                snapshot.write_index_jsonl()
+            try:
+                snapshot.refresh_from_db(fields=["output_size", "modified_at"])
+                if "archive_remote" in settings.STORAGES:
+                    from archivebox.storage.workers import prepare_rerun
+
+                    prepare_rerun(snapshot)
+                snapshot.write_index_jsonl(deleted_result_id=result_id)
+            except Snapshot.DoesNotExist:
+                return  # The snapshot deletion also owns the index.
 
         transaction.on_commit(cleanup, using=using)
 

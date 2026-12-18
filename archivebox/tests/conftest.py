@@ -127,6 +127,12 @@ def _sync_archivebox_test_data_dir(data_dir: Path) -> None:
 
     constants_mod.CONSTANTS.DATA_DIR = data_dir
     constants_mod.CONSTANTS.ARCHIVE_DIR = archive_dir
+    # Tests switch collections in one process. Django keeps the original
+    # FileField storage instance and caches its filesystem location.
+    if "archivebox.storage.models" in sys.modules:
+        from archivebox.storage.backends import archive_storage
+
+        archive_storage().__dict__.pop("location", None)
     constants_mod.CONSTANTS.USERS_DIR = users_dir
     constants_mod.CONSTANTS.COLLECTION_ID = paths_mod.get_collection_id(data_dir)
     constants_mod.CONSTANTS.SOURCES_DIR = data_dir / constants_mod.CONSTANTS.SOURCES_DIR_NAME

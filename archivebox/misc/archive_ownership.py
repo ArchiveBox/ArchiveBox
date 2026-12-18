@@ -17,3 +17,20 @@ def archive_path_owner(users_dir: Path, path: Path) -> str | None:
 def same_archive_owner(users_dir: Path, source: Path, target: Path) -> bool:
     owner = archive_path_owner(users_dir, source)
     return owner is not None and owner == archive_path_owner(users_dir, target)
+
+
+def snapshot_location(path):
+    """Identify the snapshot boundary in a current or timestamp-based collection layout."""
+    import re
+    import uuid
+
+    from django.db.models import Q
+    from archivebox.config.constants import CONSTANTS
+
+    archive = CONSTANTS.ARCHIVE_DIR
+    parts = path.relative_to(archive).parts
+    if len(parts) >= 6 and parts[0] == "users" and parts[2] == "snapshots":
+        return archive.joinpath(*parts[:6]), Q(pk=uuid.UUID(parts[5]))
+    if parts and re.fullmatch(r"[0-9]+(?:\.[0-9]+)?", parts[0]):
+        return archive / parts[0], Q(timestamp=parts[0])
+    raise ValueError("outside a snapshot")

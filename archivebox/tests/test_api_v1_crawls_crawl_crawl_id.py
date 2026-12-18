@@ -10,7 +10,7 @@ from django.contrib.auth import get_user_model
 from django.contrib.auth.models import UserManager
 from django.utils import timezone
 
-from archivebox.core.models import ArchiveResult, Snapshot
+from archivebox.core.models import ArchiveResult, Snapshot, SnapshotQuerySet
 from archivebox.crawls.models import Crawl
 from archivebox.tests.test_orm_helpers import use_archivebox_db
 from archivebox.tests.test_archive_result_service import _run_shipped_snapshot_hook
@@ -561,13 +561,23 @@ def test_rest_crawl_delete_removes_crawl_and_snapshot_output_dirs(client, api_ad
     snapshot_dir.mkdir(parents=True, exist_ok=True)
     (crawl_dir / "delete-path-crawl.txt").write_text("crawl output")
     (snapshot_dir / "delete-path-snapshot.txt").write_text("snapshot output")
+    result = ArchiveResult.objects.create(snapshot=snapshot, plugin="title", status="succeeded")
+    result.output_dir.mkdir(exist_ok=True)
+    (result.output_dir / "title.txt").write_text(url)
     assert crawl_dir.exists()
     assert snapshot_dir.exists()
+    pending = Snapshot.objects.create(crawl=crawl, url=url + "/pending")
+    queued = Snapshot.objects.filter(pk=pending.pk)
+    assert isinstance(queued, SnapshotQuerySet)
+    assert queued.request_delete() == 1
 
     response = client.delete(f"/api/v1/crawls/crawl/{crawl.id}", **api_headers)
     assert response.status_code == 200, response.content.decode()
+    assert response.json()["deleted_snapshots"] == 2
+    assert not Snapshot.objects.filter(pk=pending.pk).exists()
     assert not Crawl.objects.filter(pk=crawl.pk).exists()
     assert not Snapshot.objects.filter(pk=snapshot.pk).exists()
+    assert not ArchiveResult.objects.filter(pk=result.pk).exists()
     assert not crawl_dir.exists()
     assert not snapshot_dir.exists()
 

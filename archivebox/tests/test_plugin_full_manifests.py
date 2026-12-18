@@ -252,6 +252,7 @@ def test_ytdlp_viewer_pairs_trimmed_media_with_metadata(snapshot, live_server, b
 @pytest.mark.parametrize("suffix", [".mp4", ".mp4.part"])
 def test_files_streams_media_with_byte_ranges(snapshot, live_server, browser_runtime, suffix):
     from pathlib import Path
+    from shutil import which
     from urllib.parse import urlsplit
 
     from playwright.sync_api import expect, sync_playwright
@@ -286,10 +287,15 @@ def test_files_streams_media_with_byte_ranges(snapshot, live_server, browser_run
     url = f"{origin}/ytdlp/{video.name}?raw=1"
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(
-            executable_path=str(browser_runtime["chrome_binary"]),
+            # The bundled MP4 uses H.264 and AAC. Hosted Linux includes both
+            # Chrome and a Chromium build that can lack these codecs.
+            executable_path=which("google-chrome") or str(browser_runtime["chrome_binary"]),
             args=["--host-resolver-rules=MAP *.archivebox.localhost 127.0.0.1"],
         )
         page = browser.new_page()
+        assert page.evaluate("""document.createElement('video').canPlayType('video/mp4; codecs="avc1.64001E, mp4a.40.2"')"""), (
+            browser.version
+        )
         response = page.goto(f"{origin}/ytdlp/?files=1")
         assert response and response.status == 200
         row = page.locator("tr.directory-entry").filter(has_text=video.name)

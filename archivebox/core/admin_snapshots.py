@@ -1228,6 +1228,7 @@ class SnapshotAdmin(SearchResultsAdminMixin, ConfigEditorMixin, BaseModelAdmin):
             "url",
             "timestamp",
             "created_at",
+            "modified_at",
             "bookmarked_at",
             "fs_version",
             "permissions",
@@ -1258,6 +1259,7 @@ class SnapshotAdmin(SearchResultsAdminMixin, ConfigEditorMixin, BaseModelAdmin):
         if not output_path:
             raise Http404("Snapshot image does not exist")
         request.archivebox_cache_policy = "private"
+        request.archivebox_snapshot = snapshot
         root = snapshot.output_dir
         response = None
         if request.GET.get("thumbnail") == "1" and request.method == "GET" and not request.headers.get("Range"):

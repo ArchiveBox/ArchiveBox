@@ -41,6 +41,7 @@ dependencies = [
     ### Django libraries
     "setuptools>=84.1.0",   # for: django 5 on python >=3.12, distutils is no longer in stdlib but django 5.1 expects distutils (TODO: check if this can be removed eventually)
     "django>=6.1.4",
+    "django-storages[s3]>=1.14.6",
     # Psycopg's binary extra already excludes PyPy. Express that split with the
     # same marker as Autobahn/cbor2 so uv does not combine incompatible PyPy and
     # CPython branches when resolving the universal lock (uv 0.13.5/0.13.6).
@@ -98,6 +99,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+storage = ["django-storages[azure,dropbox,google,libcloud,sftp]>=1.14.6"]
 sonic = [
     # sonic client lib now included by default, sonic group is now a no-op:
     # "sonic-client>=1.0.0",
@@ -125,7 +127,7 @@ debug = [
     "django-autotyping>=0.5.1",
 ]
 all = [
-    "archivebox[sonic,ldap,debug,allauth,saml]"
+    "archivebox[sonic,ldap,debug,allauth,saml,storage]"
 ]
 
 [dependency-groups]

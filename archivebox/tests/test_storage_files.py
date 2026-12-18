@@ -1,0 +1,679 @@
+"""Archive names are relative to the existing archive mount on every backend."""
+
+import json
+from pathlib import Path
+
+import pytest
+from django.core.files.base import ContentFile
+from django.core.files.storage import storages
+
+from archivebox.config.constants import CONSTANTS
+from archivebox.core.models import ArchiveResult
+from archivebox.storage.models import File
+
+pytestmark = pytest.mark.django_db
+
+
+def test_file_field_uses_existing_archive(snapshot):
+    path = snapshot.output_dir / "wget" / "space & café%20.html"
+    name = path.relative_to(CONSTANTS.ARCHIVE_DIR).as_posix()
+    entry = File(snapshot=snapshot)
+    entry.path.save(name, ContentFile(b"one"))
+    entry.refresh_from_db()
+    assert entry.id.version == 7
+    assert entry.path.name == name
+    assert entry.path.storage is storages["archive"]
+    assert Path(entry.path.path) == path
+    assert path.read_bytes() == b"one"
+    path.write_bytes(b"two")
+    with entry.path.open("rb") as stream:
+        assert stream.read() == b"two"
+
+
+@pytest.mark.django_db(transaction=True)
+def test_backfill_keeps_live_files_when_snapshot_and_result_deleted_after_scan(snapshot):
+    from archivebox.storage.inventory import register_files, snapshot_files
+
+    removed = type(snapshot).objects.create(crawl=snapshot.crawl, url="https://www.postgresql.org/docs/current/")
+    results = [
+        ArchiveResult.objects.create(snapshot=snapshot, plugin=plugin, status="succeeded", output_files={name: {"size": 20}})
+        for plugin, name in (("title", "title.txt"), ("wget", "page.html"))
+    ]
+    removed.write_index_jsonl()
+    snapshot.write_index_jsonl()
+    batch = list(snapshot_files(removed, []))
+    batch.extend(snapshot_files(snapshot, [(result.pk, result.plugin, result.output_files) for result in results]))
+    assert {item["snapshot_id"] for item in batch} == {removed.pk, snapshot.pk}
+    assert {item["archiveresult_id"] for item in batch} == {None, results[0].pk, results[1].pk}
+    expected = {
+        (item["path"], item["archiveresult_id"])
+        for item in batch
+        if item["snapshot_id"] == snapshot.pk and item["archiveresult_id"] != results[0].pk
+    }
+    removed.delete()
+    results[0].delete()
+    register_files(batch, File, "default")
+    assert set(File.objects.values_list("path", "archiveresult_id")) == expected
+
+
+@pytest.mark.parametrize("version", ["0.7.0", "0.9.5"])
+@pytest.mark.django_db(transaction=True)
+def test_backfill_preserves_files_and_is_restartable(snapshot, version):
+    from django.db import connection
+    from django.db.migrations.executor import MigrationExecutor
+
+    snapshot.fs_version = version
+    snapshot.save(update_fields=["fs_version"])
+    root = snapshot.output_dir
+    (root / "hashes").mkdir(parents=True, exist_ok=True)
+    (root / "wget").mkdir(exist_ok=True)
+    (root / "wget/unlisted").write_bytes(b"no tree walk")
+    (root / "index.json").write_bytes(b"{}")
+    (root / "alias").symlink_to(root / "index.json")
+    (root / "hashes/hashes.json").write_text(
+        json.dumps(
+            {
+                "files": [
+                    {"path": "wget/page.html", "size": 13},
+                    {"path": "assets/", "is_dir": True},
+                    {"path": "assets/image.png", "size": 4},
+                    {"path": "../escape", "size": 7},
+                ],
+            },
+        ),
+    )
+    result = ArchiveResult.objects.create(
+        snapshot=snapshot,
+        plugin="wget",
+        status="succeeded",
+        output_files={
+            "page.html": {"mimetype": "text/html"},
+            "wget/body.css": {"size": 15},
+            "title.txt": {"root_relative": True, "size": 22},
+            "../escape": {},
+            "/other": {},
+            ".persona/cookies": {},
+        },
+    )
+    ArchiveResult.objects.create(snapshot=snapshot, plugin="title", status="succeeded", output_files=["legacy.txt"])
+
+    from archivebox.storage.maintenance import update_storage
+
+    selected = type(snapshot).objects.filter(pk=snapshot.pk)
+    selected.update(status="sealed", retry_at=None)
+
+    def backfill():
+        before = set(File.objects.values_list("id", flat=True))
+        MigrationExecutor(connection).migrate([("storage", "0001_initial")])
+        MigrationExecutor(connection).migrate([("storage", "0002_register_snapshot_files")])
+        assert set(File.objects.values_list("id", flat=True)) == before
+        update_storage(selected, "backfill", batch_size=1)
+        return {Path(row.path.path).relative_to(root).as_posix(): row for row in File.objects.filter(snapshot=snapshot)}
+
+    files = backfill()
+    assert files.keys() == {"index.json", "wget/page.html", "wget/body.css", "title.txt", "assets/image.png", "title/legacy.txt"}
+    assert files["wget/page.html"].archiveresult_id == result.id
+    assert files["wget/page.html"].size == 13
+    assert files["wget/body.css"].size == 15
+    assert files["assets/image.png"].mimetype == "image/png"
+    assert files["assets/image.png"].archiveresult_id is None
+    assert files["index.json"].size == 2
+    assert files == backfill()
+    assert (root / "alias").is_symlink()
+    assert (root / "wget/unlisted").read_bytes() == b"no tree walk"
+    assert not (root / "assets").exists()
+
+
+def test_upload_is_explicit_and_local_reads_take_precedence(snapshot, settings, tmp_path):
+    from archivebox.storage.workers import upload
+
+    # Exercise the Django storage API against two independent real filesystems.
+    settings.STORAGES = {
+        **settings.STORAGES,
+        "archive_remote": {
+            "BACKEND": "django.core.files.storage.FileSystemStorage",
+            "OPTIONS": {"location": tmp_path / "bucket"},
+        },
+    }
+    storage = storages["archive"]
+    path = snapshot.output_dir / "title" / "title.txt"
+    name = path.relative_to(CONSTANTS.ARCHIVE_DIR).as_posix()
+    assert storage.save(name, ContentFile(b"title")) == name
+    remote = tmp_path / "bucket" / name
+    with pytest.raises(type(snapshot).DoesNotExist):
+        upload("snapshot", snapshot.pk)
+    assert not remote.exists()
+    assert snapshot.seal()
+    ArchiveResult.objects.create(snapshot=snapshot, plugin="title", status="succeeded", output_files={"title.txt": {"size": 5}})
+    (path.parent / "alias").symlink_to(path)
+    upload("snapshot", snapshot.pk)
+    upload("snapshot", snapshot.pk)
+    assert remote.read_bytes() == path.read_bytes() == b"title"
+    assert not (remote.parent / "alias").exists()
+    entry = File.objects.get(snapshot=snapshot, path=name)
+    path.write_bytes(b"other")
+    with entry.path.open("rb") as stream:
+        assert stream.read() == b"other"
+    with pytest.raises(FileExistsError):
+        upload("snapshot", snapshot.pk)
+    assert remote.read_bytes() == b"title"
+    path.unlink()
+    assert storage.exists(name) and storage.size(name) == 5
+    assert "title.txt" in storage.listdir(str(Path(name).parent))[1]
+    with File.objects.get(pk=entry.pk).path.open("rb") as stream:
+        assert stream.read() == b"title"
+    assert not path.exists()
+    remote.unlink()
+    path.write_bytes(b"updated title")
+    entry.mimetype = ""
+    entry.save(update_fields=["mimetype"])
+    upload("snapshot", snapshot.pk)
+    entry.refresh_from_db()
+    assert entry.size == len(remote.read_bytes()) == len(b"updated title")
+    assert entry.mimetype == "text/plain"
+
+
+def test_storage_rejects_invalid_names_and_external_symlinks(tmp_path):
+    from django.core.exceptions import SuspiciousFileOperation
+
+    storage = storages["archive"]
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    CONSTANTS.ARCHIVE_DIR.mkdir(exist_ok=True)
+    (CONSTANTS.ARCHIVE_DIR / "escape").symlink_to(outside)
+    for name in ("../escape", "escape/file", ".persona/cookies", "wget//page", "wget\\page"):
+        with pytest.raises(SuspiciousFileOperation):
+            storage.save(name, ContentFile(b"private"))
+    assert not list(outside.iterdir())
+
+
+def test_worker_uses_seals_and_recovers_late_subprocess_writes(snapshot, settings, tmp_path):
+    from django.utils import timezone
+
+    from archivebox.storage.workers import reconcile
+
+    settings.STORAGES = {
+        **settings.STORAGES,
+        "archive_remote": {
+            "BACKEND": "django.core.files.storage.FileSystemStorage",
+            "OPTIONS": {"location": tmp_path / "bucket"},
+        },
+    }
+    storage = storages["archive"]
+    path = snapshot.output_dir / "title/title.txt"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"first")
+    dest = tmp_path / "bucket" / path.relative_to(CONSTANTS.ARCHIVE_DIR)
+    verified = {}
+    reconcile(storage, verified)
+    assert not dest.exists()
+    before = timezone.now()
+    assert snapshot.seal()
+    reconcile(storage, verified, since=before)
+    assert dest.read_bytes() == b"first"
+    # No Django model changes after publication. A periodic pass still finds
+    # late receipts and checks the same output paths after a worker restart.
+    (path.parent / "receipt.txt").write_bytes(b"late")
+    reconcile(storage, verified, since=timezone.now())
+    assert not (dest.parent / "receipt.txt").exists()
+    reconcile(storage, verified)
+    assert (dest.parent / "receipt.txt").read_bytes() == b"late"
+    assert File.objects.get(snapshot=snapshot, path__endswith="/receipt.txt").size == 4
+    reconcile(storage, {})
+    assert dest.read_bytes() == path.read_bytes()
+
+
+@pytest.mark.django_db(transaction=True)
+def test_remote_restore_releases_database_and_filesystem_locks(snapshot, settings, tmp_path):
+    import fcntl
+
+    from django.db import connection
+    from archivebox.crawls.locks import crawl_lifecycle_lock, crawl_lifecycle_lock_path
+    from archivebox.storage.backends import restore_snapshot
+    from archivebox.storage.workers import reconcile
+
+    settings.STORAGES = {
+        **settings.STORAGES,
+        "archive_remote": {"BACKEND": "django.core.files.storage.FileSystemStorage", "OPTIONS": {"location": tmp_path / "bucket"}},
+    }
+    output = snapshot.output_dir / "notes.txt"
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_text(snapshot.url)
+    assert snapshot.seal()
+    reconcile(storages["archive"], {})
+    output.unlink()
+    key = str(snapshot.crawl_id)
+    with crawl_lifecycle_lock(key) as claimed:
+        assert claimed and not connection.in_atomic_block
+        with crawl_lifecycle_lock(key, blocking=False) as nested:
+            assert nested
+            # A second descriptor must be able to acquire the file lock
+            # while the runner still owns its renewable database claim.
+            lock = crawl_lifecycle_lock_path(key)
+            lock.parent.mkdir(parents=True, exist_ok=True)
+            with lock.open("a") as handle:
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                restore_snapshot(snapshot)
+        from archivebox.crawls.models import Crawl
+        from archivebox.misc.db import uses_crawl_claims
+
+        if not uses_crawl_claims():
+            other = Crawl.objects.create(urls="https://www.djangoproject.com/")
+            with crawl_lifecycle_lock(str(other.pk), blocking=False) as independent:
+                assert independent
+    assert output.read_text() == snapshot.url
+
+
+def test_recorded_metadata_needs_no_remote_access(snapshot, settings, tmp_path):
+    # A real filesystem with a regular file where the bucket directory should
+    # be causes any attempted listing or open underneath it to fail.
+    blocked = tmp_path / "unavailable"
+    blocked.write_bytes(b"not a directory")
+    settings.STORAGES = {
+        **settings.STORAGES,
+        "archive_remote": {"BACKEND": "django.core.files.storage.FileSystemStorage", "OPTIONS": {"location": blocked}},
+    }
+    storage = storages["archive"]
+    root = snapshot.output_dir.relative_to(CONSTANTS.ARCHIVE_DIR).as_posix()
+    name = f"{root}/title/title.txt"
+    File.objects.bulk_create([File(snapshot=snapshot, path=name, size=12)])
+    assert storage.exists(name) and storage.size(name) == 12
+    assert root.partition("/")[0] in storage.listdir("")[0]
+    for hidden in (".persona", ".abx-dl"):
+        (snapshot.output_dir / hidden).mkdir(parents=True, exist_ok=True)
+        File.objects.bulk_create([File(snapshot=snapshot, path=f"{root}/{hidden}/private.txt", size=1)])
+        assert hidden not in storage.listdir(root)[0]
+    assert "title" in storage.listdir(root)[0]
+    assert storage.listdir(f"{root}/title")[1] == ["title.txt"]
+    assert not storage.exists(f"{root}/unknown.txt")
+    assert storage.save(name, ContentFile(b"local")) == name
+    assert storage.size(name) == 5
+    with storage.open(name) as local:
+        assert local.read() == b"local"
+    assert blocked.read_bytes() == b"not a directory"
+
+
+def test_rclone_alias_stays_within_snapshot(snapshot):
+    from django.core.exceptions import SuspiciousFileOperation
+    from archivebox.storage.s3 import linked_snapshot
+
+    root = snapshot.output_dir.relative_to(CONSTANTS.ARCHIVE_DIR).as_posix()
+    domain = snapshot.output_dir.parent.name
+    new_date = f"20261009/{domain}/{snapshot.pk}"
+    assert linked_snapshot(root, f"../../{new_date}") == f"{root.rsplit('/', 3)[0]}/{new_date}"
+    for target in (
+        f"../../../../another/snapshots/{new_date}",
+        f"../../20261009/other.host/{snapshot.pk}",
+        "../../20261009/host/invalid",
+        "/absolute",
+        "../private",
+    ):
+        with pytest.raises(SuspiciousFileOperation):
+            linked_snapshot(root, target)
+
+
+def test_cloud_replay_uses_catalog_for_range_head_and_directory(snapshot, client, settings, tmp_path):
+    from archivebox.core.routes_util import get_snapshot_host
+    from archivebox.storage.workers import reconcile
+
+    settings.STORAGES = {
+        **settings.STORAGES,
+        "archive_remote": {"BACKEND": "django.core.files.storage.FileSystemStorage", "OPTIONS": {"location": tmp_path / "bucket"}},
+    }
+    snapshot.config = {"PERMISSIONS": "public"}
+    snapshot.save(update_fields=["config"])
+    original = (Path(__file__).parents[2] / "publicsite/assets/social-card.png").read_bytes()
+    output = snapshot.output_dir / "screenshot/screenshot.png"
+    output.parent.mkdir(exist_ok=True, parents=True)
+    output.write_bytes(original)
+    ArchiveResult.objects.create(
+        snapshot=snapshot,
+        plugin="screenshot",
+        status="succeeded",
+        output_files={"screenshot.png": {"size": len(original)}},
+    )
+    assert snapshot.seal()
+    reconcile(storages["archive"], {})
+    remote = tmp_path / "bucket" / output.relative_to(CONSTANTS.ARCHIVE_DIR)
+    assert remote.read_bytes() == original
+    output.unlink()
+    output.parent.rmdir()
+    host = get_snapshot_host(str(snapshot.id))
+    url = "/screenshot/screenshot.png?raw=1"
+    response = client.head(url, HTTP_HOST=host)
+    assert response.status_code == 200 and int(response["Content-Length"]) == len(original)
+    folded = client.get("/Screenshot/SCREENSHOT.png?raw=1", HTTP_HOST=host, HTTP_RANGE="bytes=9-79")
+    assert folded.status_code == 206 and b"".join(folded.streaming_content) == original[9:80]
+    assert not output.parent.exists()
+    zip_head = client.head("/screenshot/?files=1&download=zip", HTTP_HOST=host)
+    assert zip_head.status_code == 200 and zip_head.has_header("Last-Modified") and not output.parent.exists()
+    listing = client.get("/screenshot/?files=1", HTTP_HOST=host)
+    assert listing.status_code == 200 and b"screenshot.png" in listing.content
+    response = client.get(url, HTTP_HOST=host, HTTP_RANGE="bytes=9-79")
+    assert response.status_code == 206
+    assert b"".join(response.streaming_content) == original[9:80]
+    assert not output.exists()
+    from archivebox.storage.backends import restore_snapshot
+
+    # Old manifests can retain entries for transient files. A stale entry
+    # must not prevent downloading the remaining directory.
+    missing = (output.parent / "old.txt").relative_to(CONSTANTS.ARCHIVE_DIR).as_posix()
+    File.objects.bulk_create([File(snapshot=snapshot, path=missing, size=3)])
+    import io
+    import zipfile
+
+    archive = client.get("/screenshot/?files=1&download=zip", HTTP_HOST=host)
+    assert archive.status_code == 200
+    with zipfile.ZipFile(io.BytesIO(b"".join(archive.streaming_content))) as saved:
+        assert saved.read("screenshot/screenshot.png") == original
+    output.unlink()
+    restore_snapshot(snapshot)
+    assert output.read_bytes() == original
+
+
+def test_restart_skips_completed_files_after_partial_failure(snapshot, settings, tmp_path, caplog):
+    from archivebox.storage.workers import reconcile
+
+    bucket = tmp_path / "bucket"
+    settings.STORAGES = {
+        **settings.STORAGES,
+        "archive_remote": {"BACKEND": "django.core.files.storage.FileSystemStorage", "OPTIONS": {"location": bucket}},
+    }
+    storage = storages["archive"]
+    root = snapshot.output_dir / "wget"
+    root.mkdir(parents=True, exist_ok=True)
+    remote = bucket / root.relative_to(CONSTANTS.ARCHIVE_DIR)
+    remote.mkdir(parents=True)
+    (root / "one").write_bytes(b"new")
+    (remote / "one").write_bytes(b"old")
+    (root / "two").write_bytes(b"two")
+    assert snapshot.seal()
+    reconcile(storage, {})
+    assert "FileExistsError" in caplog.text
+    assert (remote / "one").read_bytes() == b"old"
+    assert (remote / "two").read_bytes() == b"two"
+    (remote / "one").unlink()
+    # Previously completed objects can be offline during a restart.
+    (remote / "two").rename(remote / "saved")
+    (remote / "two").mkdir()
+    caplog.clear()
+    reconcile(storage, {})
+    assert "Upload failed" not in caplog.text
+    assert (remote / "one").read_bytes() == b"new"
+    (root / "two").write_bytes(b"new")
+    reconcile(storage, {})
+    assert "Upload failed" in caplog.text
+
+
+def test_cache_reclaims_uploaded_sealed_outputs_without_remote_io(snapshot, settings, tmp_path, client):
+    from archivebox.core.routes_util import get_snapshot_host
+    from archivebox.storage.workers import reconcile
+
+    bucket = tmp_path / "bucket"
+    settings.STORAGES = {
+        **settings.STORAGES,
+        "archive_remote": {"BACKEND": "django.core.files.storage.FileSystemStorage", "OPTIONS": {"location": bucket}},
+    }
+    storage = storages["archive"]
+    snapshot.config = {"PERMISSIONS": "public"}
+    snapshot.save(update_fields=["config"])
+    original = (Path(__file__).parents[2] / "publicsite/assets/social-card.png").read_bytes()
+    output = snapshot.output_dir / "screenshot/Preview.png"
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_bytes(original)
+    ArchiveResult.objects.create(
+        snapshot=snapshot,
+        plugin="screenshot",
+        status="succeeded",
+        output_files={"Preview.png": {"size": len(original)}},
+    )
+    assert snapshot.seal()
+    reconcile(storage, {})
+    remote = bucket / output.relative_to(CONSTANTS.ARCHIVE_DIR)
+    assert remote.read_bytes() == output.read_bytes() == original
+    reconcile(storage, {}, max_bytes=1)
+    assert output.exists()
+    # Make the bucket unreachable after the upload. Completed files need
+    # neither a HEAD nor a GET to repeat the command or reclaim local space.
+    from archivebox.storage.workers import checkpoint_path, read_checkpoint, upload
+
+    offline = bucket.rename(tmp_path / "offline")
+    bucket.touch()
+    upload("snapshot", snapshot.pk)
+    snapshot.config = {**snapshot.config, "RETRY_PLUGINS": ["screenshot"]}
+    snapshot.save(update_fields=["config"])
+    reconcile(storage, {}, max_bytes=1, min_age=0)
+    assert output.exists()
+    del snapshot.config["RETRY_PLUGINS"]
+    snapshot.save(update_fields=["config"])
+    reconcile(storage, {}, max_bytes=1, min_age=0)
+    assert not output.exists()
+    assert "screenshot/Preview.png" not in read_checkpoint(checkpoint_path(storage, snapshot))
+    bucket.unlink()
+    offline.rename(bucket)
+    assert remote.read_bytes() == original
+    settings.ARCHIVE_STORAGE_CACHE_MAX_BYTES = len(original) * 2
+    host = get_snapshot_host(str(snapshot.id))
+    url = "/SCREENSHOT/preview.png?raw=1"
+    response = client.head(url, HTTP_HOST=host)
+    assert response.status_code == 200 and int(response["Content-Length"]) == len(original)
+    response = client.get(url, HTTP_HOST=host, HTTP_RANGE="bytes=12-33")
+    assert response.status_code == 206 and b"".join(response.streaming_content) == original[12:34]
+    assert not output.exists()
+    response = client.get(url, HTTP_HOST=host)
+    assert response.status_code == 200 and b"".join(response.streaming_content) == original
+    assert output.read_bytes() == original
+
+
+def test_eviction_keeps_a_concurrent_replacement(tmp_path):
+    from archivebox.storage.workers import remove_uploaded
+
+    output = tmp_path / "title.txt"
+    output.write_bytes(b"old")
+    before = output.lstat()
+    replacement = tmp_path / "replacement"
+    replacement.write_bytes(b"new")
+    replacement.replace(output)
+    assert not remove_uploaded(output, before)
+    assert output.read_bytes() == b"new"
+    assert list(tmp_path.iterdir()) == [output]
+
+
+def test_replay_reuses_catalog_for_fallbacks_and_directory(snapshot, settings, tmp_path, django_assert_num_queries):
+    from django.test import RequestFactory
+    from archivebox.storage.replay import directory_entries, recorded_output
+
+    settings.STORAGES = {
+        **settings.STORAGES,
+        "archive_remote": {"BACKEND": "django.core.files.storage.FileSystemStorage", "OPTIONS": {"location": tmp_path / "bucket"}},
+    }
+    root = snapshot.output_dir
+    prefix = root.relative_to(CONSTANTS.ARCHIVE_DIR).as_posix()
+    File.objects.bulk_create(
+        [
+            File(snapshot=snapshot, path=f"{prefix}/wget/Café.html", size=11),
+            File(snapshot=snapshot, path=f"{prefix}/wget/CAFÉ.html", size=23),
+        ],
+    )
+    request = RequestFactory().head("/wget/")
+    with django_assert_num_queries(2):
+        assert recorded_output(request, snapshot, root, "wget/missing.html") is None
+    with django_assert_num_queries(0):
+        assert recorded_output(request, snapshot, root, "WGET/café.HTML", case_sensitive=True) is None
+        folded = recorded_output(request, snapshot, root, "WGET/café.HTML")
+        exact = recorded_output(request, snapshot, root, "wget/Café.html")
+        directory = recorded_output(request, snapshot, root, "WGET")
+        assert folded and folded[0] == "wget/CAFÉ.html"
+        assert exact and exact[1].st_size == 11
+        assert directory and directory[0] == "wget"
+        entries = {path.name: info.st_size for path, info in directory_entries(request, snapshot, root / "wget", [])}
+    assert entries == {"Café.html": 11, "CAFÉ.html": 23}
+    assert not (tmp_path / "bucket").exists()
+
+
+def test_cold_replay_folds_unicode_keys_for_ascii_requests(snapshot, settings, client, tmp_path):
+    from archivebox.core.routes_util import get_snapshot_host
+
+    settings.STORAGES = {
+        **settings.STORAGES,
+        "archive_remote": {"BACKEND": "django.core.files.storage.FileSystemStorage", "OPTIONS": {"location": tmp_path / "bucket"}},
+    }
+    snapshot.config = {"PERMISSIONS": "public"}
+    snapshot.save(update_fields=["config"])
+    prefix = snapshot.output_dir.relative_to(CONSTANTS.ARCHIVE_DIR).as_posix()
+    # Force the large-inventory lookup. The Kelvin sign folds to ASCII k.
+    names = ["K.txt", *[f"{i}.txt" for i in range(100)]]
+    File.objects.bulk_create([File(snapshot=snapshot, path=f"{prefix}/wget/{name}", size=27) for name in names])
+    response = client.head("/wget/k.txt?raw=1", HTTP_HOST=get_snapshot_host(str(snapshot.id)))
+    assert response.status_code == 200 and int(response["Content-Length"]) == 27
+    assert not (tmp_path / "bucket").exists()
+
+
+@pytest.mark.parametrize(
+    ("endpoint", "override", "conditional"),
+    [
+        (None, None, True),
+        ("https://s3.us-west-002.backblazeb2.com", None, False),
+        ("https://s3.eu-central-003.backblazeb2.com:443/", None, False),
+        ("https://s3.us-west-002.backblazeb2.com.example.org", None, True),
+        ("http://minio:9000", None, True),
+        ("https://storage.example.org", False, False),
+        ("https://s3.eu-central-003.backblazeb2.com", True, True),
+    ],
+)
+def test_s3_signs_create_only_on_object_publication(snapshot, endpoint, override, conditional):
+    from secrets import token_hex
+    from urllib.parse import parse_qs, urlsplit
+
+    from botocore.config import Config
+    from archivebox.storage.s3 import ArchiveS3Storage
+
+    # Exercise the real SDK signing pipeline offline. Only the final multipart
+    # request publishes an object, so individual parts must remain retryable.
+    storage = ArchiveS3Storage(
+        bucket_name="archivebox",
+        region_name="us-east-1",
+        access_key=token_hex(12),
+        secret_key=token_hex(24),
+        endpoint_url=endpoint,
+        if_none_match=override,
+        client_config=Config(signature_version="s3v4"),
+    )
+    client = storage.bucket.meta.client
+    key = (snapshot.output_dir / "wget/index.html").relative_to(CONSTANTS.ARCHIVE_DIR).as_posix()
+    # Preparing a new UUID prefix and resolving its first key must also work
+    # offline. In particular, neither operation needs an rclone link probe.
+    prefix = snapshot.output_dir.relative_to(CONSTANTS.ARCHIVE_DIR).as_posix() + "/"
+    assert storage.existing_outputs(prefix, new=True) == set()
+    assert storage._normalize_name(key) == key
+    # Repeated access keeps the hot root while older entries rotate out.
+    root = prefix.rstrip("/")
+    for i in range(4095):
+        storage._remember_root(str(i), str(i))
+    assert storage.snapshot_root(root) == root
+    storage._remember_root("4095", "4095")
+    assert root in storage._snapshot_roots and "0" not in storage._snapshot_roots
+    params = {"Bucket": storage.bucket_name, "Key": key}
+
+    def signed_headers(operation, **extra):
+        url = client.generate_presigned_url(operation, Params={**params, **extra})
+        return parse_qs(urlsplit(url).query)["X-Amz-SignedHeaders"][0].split(";")
+
+    assert ("if-none-match" in signed_headers("put_object")) is conditional
+    assert ("if-none-match" in signed_headers("complete_multipart_upload", UploadId=token_hex())) is conditional
+    assert "if-match" in signed_headers("put_object", IfMatch=token_hex())
+    assert "if-none-match" not in signed_headers("create_multipart_upload")
+    assert "if-none-match" not in signed_headers("upload_part", UploadId=token_hex(), PartNumber=1)
+
+
+def test_backfilled_file_keeps_manifest_size_without_bytes(snapshot):
+    path = snapshot.output_dir / "title/title.txt"
+    name = path.relative_to(CONSTANTS.ARCHIVE_DIR).as_posix()
+    File.objects.bulk_create([File(snapshot=snapshot, path=name, size=27)])
+    entry = File.objects.get(snapshot=snapshot, path=name)
+    entry.save()
+    entry.refresh_from_db()
+    assert entry.size == 27 and not path.exists()
+
+
+def test_local_open_preserves_missing_file_error(snapshot, settings):
+    settings.STORAGES = {**settings.STORAGES, "archive_remote": {"BACKEND": "django.core.files.storage.MissingStorage"}}
+    name = (snapshot.output_dir / "wget/missing.html").relative_to(CONSTANTS.ARCHIVE_DIR).as_posix()
+    with pytest.raises(FileNotFoundError):
+        storages["archive"].open(name, "r+b")
+
+
+def test_worker_retries_without_another_seal(snapshot, settings, tmp_path):
+    from archivebox.storage.workers import reconcile
+
+    bucket = tmp_path / "bucket"
+    settings.STORAGES = {
+        **settings.STORAGES,
+        "archive_remote": {"BACKEND": "django.core.files.storage.FileSystemStorage", "OPTIONS": {"location": bucket}},
+    }
+    local = snapshot.output_dir / "title/title.txt"
+    local.parent.mkdir(parents=True, exist_ok=True)
+    local.write_text(snapshot.url)
+    assert snapshot.seal()
+    remote = bucket / local.relative_to(CONSTANTS.ARCHIVE_DIR)
+    remote.parent.mkdir(parents=True)
+    remote.write_text(snapshot.url.upper())
+    storage = storages["archive"]
+    verified, retry = {}, set()
+    since = reconcile(storage, verified, retry=retry)
+    since = reconcile(storage, verified, since=since, retry=retry)
+    assert (type(snapshot), snapshot.pk) in retry and remote.read_text() == snapshot.url.upper()
+    remote.unlink()
+    reconcile(storage, verified, since=since, retry=retry)
+    assert not retry and remote.read_text() == snapshot.url
+
+
+def test_eviction_preserves_in_place_rewrite(tmp_path):
+    import os
+    from archivebox.storage.workers import remove_uploaded
+
+    path = tmp_path / "title.txt"
+    path.write_bytes(b"old")
+    uploaded = path.stat()
+    path.write_bytes(b"new")
+    os.utime(path, ns=(uploaded.st_atime_ns, uploaded.st_mtime_ns))
+    assert not remove_uploaded(path, uploaded)
+    assert path.read_bytes() == b"new"
+
+
+def test_full_walk_prunes_missing_outputs(snapshot, settings, tmp_path):
+    from archivebox.storage.workers import checkpoint_path, read_checkpoint, upload
+
+    settings.STORAGES = {
+        **settings.STORAGES,
+        "archive_remote": {"BACKEND": "django.core.files.storage.FileSystemStorage", "OPTIONS": {"location": tmp_path / "bucket"}},
+    }
+    path = snapshot.output_dir / "title/title.txt"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(snapshot.url)
+    assert snapshot.seal()
+    upload("snapshot", snapshot.pk)
+    checkpoint = checkpoint_path(storages["archive"], snapshot)
+    assert "title/title.txt" in read_checkpoint(checkpoint)
+    path.unlink()
+    upload("snapshot", snapshot.pk)
+    assert "title/title.txt" not in read_checkpoint(checkpoint)
+
+
+def test_large_replay_keeps_exact_lookup_after_miss(snapshot, settings, tmp_path, django_assert_num_queries):
+    from django.test import RequestFactory
+    from archivebox.storage.replay import recorded_output
+
+    settings.STORAGES = {
+        **settings.STORAGES,
+        "archive_remote": {"BACKEND": "django.core.files.storage.FileSystemStorage", "OPTIONS": {"location": tmp_path / "bucket"}},
+    }
+    root = snapshot.output_dir
+    prefix = root.relative_to(CONSTANTS.ARCHIVE_DIR).as_posix()
+    File.objects.bulk_create([File(snapshot=snapshot, path=f"{prefix}/wget/{i}.html", size=i) for i in range(4097)])
+    request = RequestFactory().head("/wget/")
+    assert recorded_output(request, snapshot, root, "wget/missing.html") is None
+    with django_assert_num_queries(1) as queries:
+        result = recorded_output(request, snapshot, root, "wget/4096.html")
+        assert result and result[1].st_size == 4096
+    assert "LIMIT 1" in queries[0]["sql"]

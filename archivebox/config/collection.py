@@ -18,8 +18,8 @@ CONFIG_FILE_HEADER = (
     "# You can add options here manually in INI format, or automatically by running:\n"
     "#    archivebox config --set KEY=VALUE\n"
     "#\n"
-    "# This file mirrors Machine.config, except for the DB-only signing secret.\n"
-    "# editing either side propagates to the other. ``archivebox init`` reads\n"
+    "# This file mirrors Machine.config, except for the DB-only signing secret and storage settings.\n"
+    "# Editing either side propagates to the other. ``archivebox init`` reads\n"
     "# this file on startup; the admin Machine.config editor writes both.\n"
     "#\n"
     "# Full reference:\n"
@@ -44,14 +44,18 @@ class ConfigMirrorError(RuntimeError):
     """The database config was saved, but its ArchiveBox.conf mirror failed."""
 
 
-def preserve_db_secret(machine) -> None:
+def preserve_db_secret(machine, using) -> None:
     """Ordinary Machine.config replacement must not erase or rotate an adopted key."""
-    try:
-        previous = type(machine).objects.filter(pk=machine.pk).values_list("config", flat=True).first() or {}
-        if previous.get("_SECRET_KEY_DB"):
-            machine.config = {**(machine.config or {}), "SECRET_KEY": previous["SECRET_KEY"], "_SECRET_KEY_DB": True}
-    except Exception as err:
-        logging.getLogger(__name__).warning("Unable to preserve DB secret (%s)", type(err).__name__)
+    previous = type(machine).objects.using(using).select_for_update().filter(pk=machine.pk).values_list("config", flat=True).first() or {}
+    # The storage connection belongs to the collection. An ordinary
+    # machine edit (including a cached save on another worker) cannot set it.
+    machine.config = dict(machine.config or {})
+    for key in ("_ARCHIVE_STORAGE_TOKEN", "_ARCHIVE_STORAGE_WORKER"):
+        machine.config.pop(key, None)
+        if previous.get(key):
+            machine.config[key] = previous[key]
+    if previous.get("_SECRET_KEY_DB"):
+        machine.config = {**(machine.config or {}), "SECRET_KEY": previous["SECRET_KEY"], "_SECRET_KEY_DB": True}
 
 
 def _coerce_to_str_dict(config: Any) -> dict[str, str]:
@@ -117,7 +121,9 @@ def _render_config_file_content(config: dict[str, str]) -> str:
     """Render a flat config dict to INI text, grouped by inferred section."""
     parser = CaseConfigParser()
     for key, val in sorted(config.items()):
-        if key == "_SECRET_KEY_DB" or (key == "SECRET_KEY" and config.get("_SECRET_KEY_DB")):
+        if key in {"_ARCHIVE_STORAGE_TOKEN", "_ARCHIVE_STORAGE_WORKER", "_SECRET_KEY_DB"} or (
+            key == "SECRET_KEY" and config.get("_SECRET_KEY_DB")
+        ):
             continue
         section = _resolve_section_for_key(key)
         if section not in parser:
@@ -156,7 +162,7 @@ def _write_file_if_changed(content: str, *, strict: bool = False) -> bool:
 
 
 def mirror_machine_config_to_file(config: Any, *, strict: bool = False) -> None:
-    """Rewrite ``ArchiveBox.conf`` so it mirrors ``Machine.config`` exactly.
+    """Rewrite ``ArchiveBox.conf`` from Machine.config except DB-only signing and storage settings.
 
     Write after the transaction commits. With ``strict=True``, failure raises
     ConfigMirrorError from save (autocommit) or from the enclosing commit.
@@ -286,7 +292,11 @@ def sync_machine_and_file(machine: Any = None) -> None:
         flat = _coerce_to_str_dict(machine.config)
         # DB-only signing fields must not make every read-only startup rewrite
         # an otherwise unchanged file (including its comments and sections).
-        public_config = {key: value for key, value in flat.items() if key not in {"SECRET_KEY", "_SECRET_KEY_DB"}}
+        public_config = {
+            key: value
+            for key, value in flat.items()
+            if key not in {"SECRET_KEY", "_SECRET_KEY_DB", "_ARCHIVE_STORAGE_TOKEN", "_ARCHIVE_STORAGE_WORKER"}
+        }
         if public_config != file_config:
             transaction.on_commit(lambda: _write_file_if_changed(_render_config_file_content(flat)), robust=True)
     finally:

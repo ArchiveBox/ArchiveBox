@@ -1,0 +1,126 @@
+{% extends "admin/base.html" %}
+{% block title %}{{ title }}{% endblock %}
+{% block extrastyle %}{{ block.super }}
+<style>
+.storage {max-width: 580px; margin: 14px auto; color: var(--body-fg)}
+.storage h1 {font-size: 22px; font-weight: 600; color: inherit}
+.storage form {border: 1px solid var(--hairline-color); border-radius: 10px; padding: 24px; background: var(--body-bg)}
+.storage form .storage-field {display: block; gap: 0 !important; margin: 0 0 12px}
+.storage label {display: block; min-height: 0; height: auto; line-height: 1.4; padding: 0; margin: 0 0 5px; font-weight: 500}
+.storage input:not([type=checkbox]), .storage select {box-sizing: border-box; width: 100%; height: 36px; padding: 6px 10px; margin: 0; border: 1px solid var(--border-color); border-radius: 5px}
+.storage .actions {padding: 0;display: flex; gap: 16px; align-items: center; margin-top: 20px}
+.storage button {margin: 0;background: var(--archivebox-accent, #a51c50); color: white; padding: 10px 18px; border-radius: 5px; border: 0; cursor: pointer}
+.storage .summary {margin: 0 0 20px; color: var(--body-quiet-color)}
+#storage-check {display: flex; align-items: center; gap: 6px; font-size: 13px; line-height: 20px; min-height: 20px; margin: 0 0 10px; font-variant-numeric: tabular-nums}
+#storage-check::before {font-size: 18px; font-weight: bold}
+#storage-check[data-state=success]::before {content: "✓"; color: #198754}
+#storage-check[data-state=error] {color: var(--error-fg,#ba2121)}
+#storage-check[data-state=error]::before {content: "×"; color: #cf3232}
+#storage-check[data-state=pending]::before {content: ""; width: 12px; height: 12px; border: 2px solid var(--hairline-color); border-top-color: var(--body-quiet-color); border-radius: 50%; animation: storage-spin .8s linear infinite}
+@keyframes storage-spin {to {transform: rotate(360deg)}}
+.storage form [aria-invalid=true] {outline: 1px solid var(--error-fg,#ba2121)}
+@media (max-width: 480px) {.storage form {padding: 16px} #storage-check {font-size: 12px}}
+</style>{% endblock %}
+{% block breadcrumbs %}<div class="breadcrumbs"><a href="{% url 'admin:index' %}">Home</a> &rsaquo; <a href="{% url 'storage:index' %}">Storage</a></div>{% endblock %}
+{% block content %}
+<main class="storage">
+  <h1>{{ title }}</h1>
+  {% if provider %}
+  <form method="post" autocomplete="off">{% csrf_token %}
+    <p class="summary">Provider · <strong>{{ provider_name }}</strong> &nbsp; <a href="{% url 'storage:index' %}">Change</a></p>
+    {% if provider == 'local' %}<p>Keep captures on the local filesystem and stop remote uploads.</p>{% endif %}
+  {% else %}
+  <form method="get" action="{% url 'storage:configure' %}">
+    <p class="summary">Saved location · <strong>{{ current }}</strong>{% if upload %} · Automatic uploads{% endif %}</p>
+  {% endif %}
+    {{ form.non_field_errors }}
+    {% for field in form %}
+      {% if field.name == "cache_max_bytes" %}
+      <output id="storage-check" aria-live="polite" data-url="{% url 'storage:check' %}?provider={{ provider }}"></output>
+      {% endif %}
+      <div class="storage-field">{{ field.errors }}
+      {% if field.field.widget.input_type == "checkbox" %}<label>{{ field }} {{ field.label }}</label>
+      {% else %}{{ field.label_tag }}{{ field }}{% endif %}
+      </div>
+    {% endfor %}
+    <div class="actions">
+      {% if provider %}<button type="submit">Save connection</button><a href="{% url 'storage:index' %}">Cancel</a>
+      {% else %}<button type="submit">Continue</button>{% endif %}
+    </div>
+  </form>
+</main>
+{% if provider and provider != "local" %}
+<script>
+(() => {
+    const status = document.getElementById("storage-check");
+    const form = status.closest("form");
+    const fields = [...form.querySelectorAll("input:not([type=hidden]), select")]
+        .filter(field => !["upload", "cache_max_bytes"].includes(field.name));
+    let revision = 0, timer, running = false, ready = false;
+
+    function show(state, text = "") {
+        status.dataset.state = state;
+        status.textContent = text;
+    }
+
+    function speed(bytes) {
+        const mb = bytes / 1e6;
+        return mb >= 1 ? Number(mb.toFixed(1)) + " MB/s" : Math.round(bytes / 1000) + " kB/s";
+    }
+
+    async function check() {
+        if (running || !ready) return;
+        ready = false;
+        running = true;
+        const submitted = revision;
+        show("pending");
+        try {
+            const data = new FormData(form);
+            data.delete("cache_max_bytes");
+            const response = await fetch(status.dataset.url, {
+                method: "POST", body: data, mode: "same-origin", redirect: "error"
+            });
+            const result = await response.json();
+            if (submitted !== revision) return;
+            if (result.error) {
+                show("error", result.error);
+                fields.find(field => field.name === result.field)?.setAttribute("aria-invalid", "true");
+            } else if (response.ok) {
+                show("success", "List " + result.list_ms + " ms · ↑ " + speed(result.upload_bytes_per_second) + " · ↓ " + speed(result.download_bytes_per_second));
+            } else {
+                show("error", "Connection failed.");
+            }
+        } catch {
+            if (submitted === revision) show("error", "Connection failed.");
+        } finally {
+            // Let the previous transfer finish cleanup before checking newer values.
+            running = false;
+            if (ready) check();
+        }
+    }
+
+    function changed() {
+        revision++;
+        ready = false;
+        clearTimeout(timer);
+        show("");
+        fields.forEach(field => field.removeAttribute("aria-invalid"));
+        if (fields.some(field => field.required && !field.value.trim())) return;
+        timer = setTimeout(() => {
+            const invalid = fields.find(field => !field.validity.valid);
+            if (invalid) {
+                invalid.setAttribute("aria-invalid", "true");
+                show("error", invalid.validationMessage);
+                return;
+            }
+            ready = true;
+            check();
+        }, 1000);
+    }
+
+    fields.forEach(field => field.addEventListener("input", changed));
+    changed();
+})();
+</script>
+{% endif %}
+{% endblock %}

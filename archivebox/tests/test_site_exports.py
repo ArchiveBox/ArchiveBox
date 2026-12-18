@@ -180,7 +180,8 @@ def test_archive_limit_discovery_across_snapshot_batches(saved_site, tmp_path, f
     assert not destination.exists()
 
 
-def test_wacz_limit_counts_selected_recordings_not_other_saved_files(saved_site, tmp_path):
+@pytest.mark.parametrize("cold", [False, True])
+def test_wacz_limit_counts_selected_recordings_not_other_saved_files(saved_site, tmp_path, settings, cold):
     from pathlib import Path
     import zipfile
 
@@ -201,6 +202,20 @@ def test_wacz_limit_counts_selected_recordings_not_other_saved_files(saved_site,
     Snapshot.objects.filter(pk=snapshot.pk).update(output_size=total_size)
     limit = selected.stat().st_size + 2048
     assert total_size > limit
+    if cold:
+        from archivebox.config.constants import CONSTANTS
+        from archivebox.storage.models import File
+
+        bucket = tmp_path / "bucket"
+        settings.STORAGES = {
+            **settings.STORAGES,
+            "archive_remote": {"BACKEND": "django.core.files.storage.FileSystemStorage", "OPTIONS": {"location": bucket}},
+        }
+        for path in (source, other):
+            name = path.relative_to(CONSTANTS.ARCHIVE_DIR).as_posix()
+            File.objects.create(snapshot=snapshot, path=name)
+            (bucket / name).parent.mkdir(parents=True)
+            path.rename(bucket / name)
     destination = tmp_path / "selected-recording"
     call_command(
         "site_export",
@@ -210,6 +225,8 @@ def test_wacz_limit_counts_selected_recordings_not_other_saved_files(saved_site,
         max_bytes=limit,
     )
     assert (destination / "site.wacz").stat().st_size <= limit
+    if cold:
+        assert source.is_file() and not other.exists()
     with zipfile.ZipFile(destination / "site.wacz") as archive:
         package = json.loads(archive.read("datapackage.json"))
         assert len(package["resources"]) == 1

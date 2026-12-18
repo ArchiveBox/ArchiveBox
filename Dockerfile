@@ -130,7 +130,7 @@ FROM archivebox-runtime-base AS archivebox-dependencies
 RUN --mount=type=bind,source=pyproject.toml,target=/app/pyproject.toml \
     --mount=type=bind,source=uv.lock,target=/app/uv.lock \
     /usr/bin/uv export --project /app --locked --no-cache --no-sources \
-        --no-dev --extra saml --no-emit-project --no-emit-workspace \
+        --no-dev --extra saml --extra storage --no-emit-project --no-emit-workspace \
         --no-emit-package abxbus --no-emit-package abxpkg \
         --no-emit-package abx-plugins --no-emit-package abx-dl \
         --format pylock.toml --no-header --no-annotate \

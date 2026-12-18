@@ -12,6 +12,7 @@ from pathlib import Path
 from urllib.parse import unquote, urljoin, urlsplit
 
 from archivebox.config.common import get_config
+from archivebox.storage.backends import archive_storage, restore_snapshot
 from archivebox.core.models import ArchiveResult, Snapshot
 from archivebox.misc.logging_util import printable_filesize
 from abx_plugins.plugins.base.html import Resources
@@ -275,10 +276,21 @@ def write_wacz_site(destination, snapshots, *, title, progress, max_bytes=0, pen
             if not relative or not relative.lower().endswith(".wacz"):
                 continue
             path = (root / relative).resolve()
-            if path.is_relative_to(root) and path.suffix.lower() == ".wacz" and path.is_file():
+            if not path.is_relative_to(root) or path.suffix.lower() != ".wacz":
+                continue
+            if pending is not None and str(path) not in pending:
+                continue
+            # Only recorder outputs selected for this part belong in a WACZ.
+            # Other plugin directories may hold many gigabytes of media.
+            if not path.is_file():
+                storage = archive_storage()
+                name = (snapshot.output_dir / relative).relative_to(storage.location).as_posix()
+                try:
+                    storage.restore(name)
+                except FileNotFoundError:
+                    continue
+            if path.is_file():
                 if path not in seen:
-                    if pending is not None and str(path) not in pending:
-                        continue
                     # Discover the full authorized selection: a later small
                     # recording can fit even when an earlier large one cannot.
                     # The writer budgets complete recordings plus ZIP metadata.
@@ -365,6 +377,8 @@ def export_snapshots_to_directory(
             # ID and folder selections need the same descriptive filename as
             # domain exports, without a separate query or filesystem scan.
             for snapshot in batch:
+                if format != "wacz":
+                    restore_snapshot(snapshot)
                 domain = urlsplit(snapshot.url).hostname or "snapshots"
                 state.setdefault("domain", domain)
                 if state["domain"] != domain:

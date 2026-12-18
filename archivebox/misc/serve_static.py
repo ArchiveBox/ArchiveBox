@@ -238,6 +238,40 @@ def _open_archive_path(
     fullpath = Path(safe_join(root, rel_path))
     if any(part.casefold() == ".persona" for part in Path(rel_path).parts):
         raise Http404("Browser runtime files are not archive outputs")
+    if "archive_remote" in settings.STORAGES and request is not None and (snapshot := request.__dict__.get("archivebox_snapshot")):
+        # A cold miss can use recorded metadata for HEAD, listings and ranges.
+        # Local hits continue through the pinned inode path below.
+        if not fullpath.exists():
+            from archivebox.storage.replay import recorded_output
+
+            match = recorded_output(request, snapshot, root, rel_path, case_sensitive=case_sensitive)
+            if match is not None:
+                rel_path, info = match
+                fullpath = Path(safe_join(root, rel_path))
+                if not fullpath.exists():
+                    yield fullpath, rel_path, root, None, info
+                    return
+            elif (
+                request.method == "GET"
+                and rel_path
+                and not request.GET.get("files")
+                and request.path.rstrip("/").endswith("/" + rel_path)
+                and root in snapshot.storage_path_candidates()
+                and not any(part.startswith(".") for part in rel_path.split("/"))
+            ):
+                # A DB-only import can lack receipts and plugin aliases. Try
+                # local case variants before fetching an explicit unlisted GET.
+                from archivebox.storage.backends import archive_storage
+
+                local_match = None
+                if not case_sensitive:
+                    with suppress(FileNotFoundError):
+                        local_match = casefold_archive_path(root, rel_path)
+                if local_match:
+                    fullpath, rel_path = local_match
+                else:
+                    storage = archive_storage()
+                    storage.restore(fullpath.relative_to(storage.location).as_posix(), recorded=False)
     with ExitStack() as handles:
         with measure_replay_phase(request if measure_output_lookup else None, "output_lookup"):
             if hasattr(os, "O_PATH"):
@@ -332,7 +366,7 @@ def _cache_policy(config=None, **config_kwargs) -> str:
 
 
 def _format_direntry_timestamp(stat_result: os.stat_result) -> str:
-    timestamp = stat_result.st_birthtime if sys.platform == "darwin" else stat_result.st_mtime
+    timestamp = getattr(stat_result, "st_birthtime", stat_result.st_mtime) if sys.platform == "darwin" else stat_result.st_mtime
     return datetime.fromtimestamp(timestamp, tz=UTC).strftime("%Y-%m-%d %H:%M")
 
 
@@ -415,6 +449,7 @@ def _build_directory_zip_response(
     is_archive_replay: bool,
     use_async_stream: bool,
     head_only: bool,
+    mtime: float,
     config=None,
 ) -> StreamingHttpResponse:
     root_name = _safe_zip_stem(fullpath.name or Path(path).name or "archivebox")
@@ -576,7 +611,7 @@ def _build_directory_zip_response(
     response._resource_closers.append(close_stream)
     response.headers["Content-Disposition"] = content_disposition_header(True, f"{root_name}.zip")
     response.headers["Cache-Control"] = f"{_cache_policy(config=config)}, max-age=60, stale-while-revalidate=300"
-    response.headers["Last-Modified"] = http_date(fullpath.stat().st_mtime)
+    response.headers["Last-Modified"] = http_date(mtime)
     response.headers["X-Accel-Buffering"] = "no"
     return _apply_archive_replay_headers(
         response,
@@ -621,27 +656,34 @@ def _render_directory_index(
     visible_entries = []
     # Walk the already validated inode when available. Reopening the archive
     # pathname here would repeat metadata lookups across remote ancestors.
-    with measure_replay_io(request, "directory_scan") as operation:
-        if pinned_directory is None and fullpath != document_root:
-            fullpath = _resolve_contained_path(document_root, fullpath, request=request, operation=operation)
-        if _use_replay_open_process(request, operation, fullpath):
-            directory_entries = request.scope[REPLAY_SCAN_DIRECTORY](fullpath, pinned_directory, operation)
-        else:
-            directory_entries = scan_directory_entries(pinned_directory or fullpath)
-        for name, stat_result in directory_entries:
-            entry_path = fullpath / name
-            try:
-                if stat.S_ISLNK(stat_result.st_mode):
-                    if isinstance(stat_result, DirectoryEntryStat):
-                        resolved, *metadata = stat_result.target
-                        _resolve_contained_path(document_root, entry_path, resolved=Path(resolved))
-                        stat_result = DirectoryEntryStat(*metadata)
-                    else:
-                        resolved = _resolve_contained_path(document_root, entry_path, request=request, operation=operation)
-                        stat_result = resolved.stat()
-            except (Http404, OSError):
-                continue
-            visible_entries.append((entry_path, stat_result))
+    snapshot = request.__dict__.get("archivebox_snapshot") if request is not None else None
+    remote = snapshot is not None and "archive_remote" in settings.STORAGES
+    if not remote or fullpath.is_dir():
+        with measure_replay_io(request, "directory_scan") as operation:
+            if pinned_directory is None and fullpath != document_root:
+                fullpath = _resolve_contained_path(document_root, fullpath, request=request, operation=operation)
+            if request is not None and _use_replay_open_process(request, operation, fullpath):
+                local_entries = request.scope[REPLAY_SCAN_DIRECTORY](fullpath, pinned_directory, operation)
+            else:
+                local_entries = scan_directory_entries(pinned_directory or fullpath)
+            for name, stat_result in local_entries:
+                entry_path = fullpath / name
+                try:
+                    if stat.S_ISLNK(stat_result.st_mode):
+                        if isinstance(stat_result, DirectoryEntryStat):
+                            resolved, *metadata = stat_result.target
+                            _resolve_contained_path(document_root, entry_path, resolved=Path(resolved))
+                            stat_result = DirectoryEntryStat(*metadata)
+                        else:
+                            resolved = _resolve_contained_path(document_root, entry_path, request=request, operation=operation)
+                            stat_result = resolved.stat()
+                except (Http404, OSError):
+                    continue
+                visible_entries.append((entry_path, stat_result))
+    if remote:
+        from archivebox.storage.replay import directory_entries
+
+        visible_entries.extend(directory_entries(request, snapshot, fullpath, visible_entries))
     visible_entries.sort(key=lambda item: (not stat.S_ISDIR(item[1].st_mode), item[0].name.lower()))
     directory_sizes: dict[str, int] = {}
     snapshot = request.__dict__.get("archivebox_snapshot") if request is not None and request.GET.get("files") else None
@@ -1274,6 +1316,9 @@ def screenshot_thumbnail(request, path, document_root):
         # Recheck the saved file even on a hit. Use the same pinned inode and
         # containment checks as replay, including for legacy archive layouts.
         with _open_archive_path(document_root, path, request=request) as (_, _, _, pinned, info):
+            # Only a local stat has the inode identity required by the cache.
+            if pinned is None or not isinstance(info, os.stat_result):
+                return None
             if not stat.S_ISREG(info.st_mode) or not 8192 < info.st_size <= 8 * 1024 * 1024:
                 return None
             key = f"{info.st_dev}:{info.st_ino}:{info.st_size}:{info.st_mtime_ns}:{info.st_ctime_ns}"
@@ -1335,7 +1380,19 @@ def serve_static_with_byterange_support(
             # Delay payload I/O until the representation actually needs bytes:
             # HEAD, 304, and viewer wrappers only need the pinned metadata.
             with measure_replay_io(request, "source_open"):
-                source = pinned.open("rb")
+                if pinned is None:
+                    from archivebox.storage.backends import archive_storage
+
+                    storage = archive_storage()
+                    storage.restore(fullpath.relative_to(storage.location).as_posix())
+                    # Pin the actual materialized inode under the same containment
+                    # checks as a local request, including aliases and symlinks.
+                    with _open_archive_path(document_root, path, case_sensitive=True) as (_, _, _, local, _):
+                        if local is None:
+                            raise FileNotFoundError(path)
+                        source = local.open("rb")
+                else:
+                    source = pinned.open("rb")
         source.seek(0)
         return source
 
@@ -1370,6 +1427,10 @@ def serve_static_with_byterange_support(
     except (FileNotFoundError, NotADirectoryError, PermissionError) as error:
         raise Http404("Archive output is unavailable") from error
     except OSError as error:
+        from archivebox.storage.backends import UploadPending
+
+        if isinstance(error, UploadPending):
+            return HttpResponse(status=503, headers={"Retry-After": "2", "Cache-Control": "no-store"})
         if error.errno == errno.ELOOP:
             raise Http404("Archive output is unavailable") from error
         raise
@@ -1417,12 +1478,17 @@ def _serve_static_response(
     cache_policy = getattr(request, "archivebox_cache_policy", None) or _cache_policy(config=config)
     if statobj is not None and stat.S_ISDIR(statobj.st_mode):
         if request.GET.get("download") == "zip" and show_indexes:
+            if request.method != "HEAD" and (snapshot := request.__dict__.get("archivebox_snapshot")):
+                from archivebox.storage.backends import restore_snapshot
+
+                restore_snapshot(snapshot, path)
             response = _build_directory_zip_response(
                 fullpath,
                 path,
                 is_archive_replay=is_archive_replay,
                 use_async_stream=_is_asgi_request(request),
                 head_only=request.method == "HEAD",
+                mtime=statobj.st_mtime,
                 config=config,
             )
             response.headers["Cache-Control"] = f"{cache_policy}, max-age=60, stale-while-revalidate=300"
@@ -1923,13 +1989,27 @@ def _serve_static_response(
 
     # HEAD must not open the payload: a FUSE open can start remote downloads,
     # and ASGI consumes a streaming iterator even when no wire body is needed.
-    source = open_source()
-    ranged_file = None if source is None else RangedFileReader(source)
+    remote_stream = pinned is None and request.method != "HEAD" and statobj.st_size and not enrich_document and not fullpath.is_file()
+    # Cache small complete reads only when a worker is configured to reclaim
+    # them. Media seeks must never turn into full-object downloads.
+    if remote_stream and request.method == "GET" and "HTTP_RANGE" not in request.META:
+        remote_stream = statobj.st_size > min(settings.ARCHIVE_STORAGE_CACHE_MAX_BYTES, 8 * 1024 * 1024)
+    remote_reader = None
+    if remote_stream:
+        from archivebox.storage.replay import RemoteFileReader
+
+        remote_reader = RemoteFileReader(fullpath)
+        ranged_file = remote_reader
+        stream = ranged_file.stream() if _is_asgi_request(request) else ranged_file
+    else:
+        source = open_source()
+        ranged_file = None if source is None else RangedFileReader(source)
+        stream = _stream_ranged_file_async(ranged_file) if ranged_file is not None and _is_asgi_request(request) else ranged_file
     response = (
         HttpResponse(content_type=content_type)
-        if ranged_file is None
+        if stream is None
         else StreamingHttpResponse(
-            _stream_ranged_file_async(ranged_file) if _is_asgi_request(request) else ranged_file,
+            stream,
             content_type=content_type,
         )
     )
@@ -1989,6 +2069,8 @@ def _serve_static_response(
                 response["Content-Range"] = f"bytes {start}-{stop - 1}/{size}"
                 response["Content-Length"] = stop - start
                 response.status_code = 206
+        if remote_reader is not None:
+            remote_reader.open()
         if is_archive_replay and ranged_file is not None and response.is_async and response.status_code == 200:
             # Only this reader owns a regular full-file body bounded by Content-Length.
             response._archivebox_fixed_length_file_stream = True

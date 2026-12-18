@@ -21,6 +21,7 @@ MAX_STATUS_FS_DIR_SCAN = 5000
 def status(out_dir: Path = CONSTANTS.DATA_DIR) -> None:
     """Print out some info and statistics about the archive collection"""
 
+    from django.conf import settings
     from django.contrib.auth import get_user_model
     from django.db.models import Sum
     from django.db.models.functions import Coalesce
@@ -58,7 +59,10 @@ def status(out_dir: Path = CONSTANTS.DATA_DIR) -> None:
     scan_roots = [archive_dir] if archive_dir.exists() else []
     scan_roots_display = ", ".join(str(root) for root in scan_roots) if scan_roots else str(archive_dir)
     print(f"[yellow]   {scan_roots_display}[/yellow]")
-    do_precise_fs_scan = num_sql_links <= MAX_STATUS_FS_DIR_SCAN
+    # An empty local archive can represent a complete remote collection.
+    # Reuse snapshot totals without a full scan of files or JSON manifests.
+    remote = "archive_remote" in settings.STORAGES
+    do_precise_fs_scan = not remote and num_sql_links <= MAX_STATUS_FS_DIR_SCAN
     if do_precise_fs_scan:
         num_bytes = num_dirs = num_files = 0
         for root in scan_roots:
@@ -69,10 +73,13 @@ def status(out_dir: Path = CONSTANTS.DATA_DIR) -> None:
     else:
         num_bytes = snapshots_qs.aggregate(total=Coalesce(Sum("output_size"), 0))["total"] or 0
         num_dirs = 0
-        num_files = ArchiveResult.objects.exclude(output_files__in=["", "{}"]).count()
+        if not remote:
+            num_files = ArchiveResult.objects.exclude(output_files__in=["", "{}"]).count()
     size = printable_filesize(num_bytes)
     if do_precise_fs_scan:
         print(f"    Size: {size} across {num_files} files in {num_dirs} directories")
+    elif remote:
+        print(f"    Size: {size} across {num_sql_links} snapshots")
     else:
         print(f"    Size: {size} across {num_files} DB-tracked output records")
 
@@ -103,11 +110,12 @@ def status(out_dir: Path = CONSTANTS.DATA_DIR) -> None:
         num_present = num_archived
         num_valid = num_archived
     print()
-    print(f"    > present: {num_present}".ljust(36), "(snapshot directories on disk)")
-    print(f"      > [green]valid:[/green] {num_valid}".ljust(36), "               (directories with matching DB entry)")
+    if not remote:
+        print(f"    > present: {num_present}".ljust(36), "(snapshot directories on disk)")
+        print(f"      > [green]valid:[/green] {num_valid}".ljust(36), "               (directories with matching DB entry)")
 
-    num_orphaned = len(orphaned_dirs)
-    print(f"      > [red]orphaned:[/red] {num_orphaned}".ljust(36), "         (directories without matching DB entry)")
+        num_orphaned = len(orphaned_dirs)
+        print(f"      > [red]orphaned:[/red] {num_orphaned}".ljust(36), "         (directories without matching DB entry)")
 
     if num_indexed:
         print("    [violet]Hint:[/violet] You can list snapshots by status like so:")

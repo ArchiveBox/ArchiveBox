@@ -15,6 +15,7 @@ from django.conf.locale.en import formats as en_formats  # type: ignore
 
 import archivebox
 from archivebox.config.django import CONFIG
+from archivebox.storage.connection import storage_settings
 from archivebox.config.constants import CONSTANTS
 from archivebox.core.routes_util import get_admin_base_url, get_api_base_url, get_base_url, normalize_base_url
 from archivebox.core.sqlite_backend import sqlite_page_cache_init_command
@@ -81,6 +82,7 @@ INSTALLED_APPS = [
     "archivebox.search",  # search backend query helpers, admin search UI, and daemon integrations
     "archivebox.machine",  # handles collecting and storing information about the host machine, network interfaces, binaries, etc.
     "archivebox.personas",  # handles Persona and session management
+    "archivebox.storage",
     "archivebox.core",  # core django model with Snapshot, ArchiveResult, etc. (crawls depends on this)
     "archivebox.crawls",  # handles Crawl and CrawlSchedule models and management (depends on core)
     "archivebox.importers",  # generic source management; provider behavior belongs to plugins
@@ -390,10 +392,10 @@ STORAGES = {
         "BACKEND": "archivebox.core.staticfiles.VersionedStaticFilesStorage",
     },
     "archive": {
-        "BACKEND": "django.core.files.storage.FileSystemStorage",
+        "BACKEND": "archivebox.storage.backends.local_storage",
         "OPTIONS": {
             "base_url": "/archive/",
-            "location": CONSTANTS.ARCHIVE_DIR,
+            "allow_overwrite": True,
         },
     },
     # "snapshots": {
@@ -426,13 +428,24 @@ CHANNEL_LAYERS = {"default": {"BACKEND": "channels.layers.InMemoryChannelLayer"}
 # a random default when neither store has a key.
 SECRET_KEY = CONFIG.SECRET_KEY
 _secret_in_db = None
+_machines = []
 try:
-    from archivebox.misc.db import load_db_secret
+    from archivebox.misc.db import load_db_machine_configs, load_db_secret
 
-    _secret_in_db = load_db_secret(CONFIG)
+    _machines = load_db_machine_configs(CONFIG)
+    _secret_in_db = load_db_secret(CONFIG, configs=_machines)
     SECRET_KEY = CONFIG.SECRET_KEY = _secret_in_db or SECRET_KEY
 except Exception as err:
     logger.warning("Unable to load DB secret; retaining file/env key (%s)", type(err).__name__)
+
+_storage = storage_settings(_machines, SECRET_KEY)
+del _machines
+ARCHIVE_STORAGE_UPLOAD = bool(_storage.get("upload"))
+ARCHIVE_STORAGE_CACHE_MAX_BYTES = _storage.get("cache_max_bytes", 0) if ARCHIVE_STORAGE_UPLOAD else 0
+LIBCLOUD_PROVIDERS = _storage.get("providers", {})
+if _storage.get("remote"):
+    STORAGES["archive_remote"] = _storage["remote"]
+
 try:
     from archivebox.config.configset import BaseConfigSet as _BaseConfigSet
 
