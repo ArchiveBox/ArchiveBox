@@ -818,7 +818,7 @@ class SnapshotAdmin(SearchResultsAdminMixin, ConfigEditorMixin, BaseModelAdmin):
             [
                 ("Overview", {"fields": ("status", "retry_at", "crawl")}),
                 ("Timestamps", {"fields": ("bookmarked_at", "created_at", "downloaded_at", "modified_at")}),
-            ]
+            ],
         )
         if obj:
             sections.append(("Archive Results", {"fields": ("archiveresults_list",), "classes": ("wide",)}))
