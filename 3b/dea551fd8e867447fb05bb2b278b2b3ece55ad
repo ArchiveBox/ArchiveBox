@@ -1,0 +1,16 @@
+archivebox/cli/archivebox_crawl.py
+  h_923c208e183a7b 342-344
+archivebox/cli/archivebox_snapshot.py
+  h_923c208e183a7b 549-551
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "3bdea551fd8e867447fb05bb2b278b2b3ece55ad",
+  "prompts": {},
+  "humans": {
+    "h_923c208e183a7b": {
+      "author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
