@@ -628,8 +628,14 @@ def test_persona_sync_stages_private_files_on_peer(snapshot, bucket, settings, c
         (persona.path / name).unlink()
     crawl = snapshot.crawl
     try:
-        persona.prepare_runtime_for_crawl(crawl)
+        from archivebox.config.common import get_config
+
+        persona.config["REMOVED_PLUGIN_COOKIES_FILE"] = str(persona.path / "cookies.txt")
+        persona.config["WGET_COOKIES_FILE"] = str(persona.path / "cookies.txt")
+        base = get_config(crawl=crawl, persona=persona)
+        base.update(persona.prepare_runtime_for_crawl(crawl))
         runtime = persona.runtime_root_for_crawl(crawl)
+        assert base["WGET_COOKIES_FILE"] == str(runtime / "cookies.txt")
         for name, original in originals.items():
             assert (runtime / name).read_bytes() == original
             assert not (persona.path / name).exists()
@@ -645,3 +651,26 @@ def test_persona_sync_stages_private_files_on_peer(snapshot, bucket, settings, c
         assert not (runtime / "cookies.txt").exists()
     finally:
         persona.cleanup_runtime_for_crawl(crawl)
+
+
+@pytest.mark.django_db(transaction=True)
+def test_sources_mirror_without_exposing_raw_urls(snapshot, bucket, settings):
+    from archivebox.storage.inputs import sync_sources
+
+    settings.ARCHIVE_STORAGE_UPLOAD = True
+    local = CONSTANTS.SOURCES_DIR / "imports" / f"{snapshot.pk}.txt"
+    local.parent.mkdir(parents=True, exist_ok=True)
+    local.write_text(snapshot.url)
+    link = local.with_suffix(".link")
+    link.symlink_to(local)
+    sync_sources()
+    (remote,) = (bucket / "sources").glob(f"*/imports/{local.name}")
+    assert remote.is_file() and snapshot.url.encode() not in remote.read_bytes()
+    assert not remote.with_suffix(".link").exists()
+    local.unlink()
+    sync_sources()
+    assert local.read_text() == snapshot.url
+    assert link.is_symlink()
+    original = remote.read_bytes()
+    sync_sources()
+    assert remote.read_bytes() == original

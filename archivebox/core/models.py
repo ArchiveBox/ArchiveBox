@@ -4409,9 +4409,10 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
                 from archivebox.config import CONSTANTS
 
                 timestamp_str = timezone.now().strftime("%Y-%m-%d__%H-%M-%S")
-                sources_file = CONSTANTS.SOURCES_DIR / f"{timestamp_str}__auto_crawl.txt"
+                sources_file = CONSTANTS.SOURCES_DIR / f"{timestamp_str}__{uuid.uuid4().hex}__auto_crawl.txt"
                 sources_file.parent.mkdir(parents=True, exist_ok=True)
-                sources_file.write_text(url)
+                # Concurrent imports on different hosts can share a timestamp.
+                atomic_write(str(sources_file), url)
 
                 crawl = Crawl.objects.create(
                     urls=url,

@@ -305,9 +305,12 @@ class Persona(ModelWithConfig):
         # Legacy exports can pin each downloader to the template's absolute
         # cookie path. Remap only that file, retaining explicit custom jars.
         if "COOKIES_FILE" in config:
+            from archivebox.config.schema import ArchiveBoxConfig
+
+            # Old exports include names from plugins no longer installed.
             template = str(self.path / "cookies.txt")
             for key, value in (self.config or {}).items():
-                if key.endswith("_COOKIES_FILE") and value == template:
+                if key.endswith("_COOKIES_FILE") and key in ArchiveBoxConfig.model_fields and value == template:
                     config[key] = config["COOKIES_FILE"]
         return config
 

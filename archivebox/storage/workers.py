@@ -632,6 +632,9 @@ def run():
     verified = {}
     retry = set()
     since = None
+    from archivebox.storage.inputs import sync_sources
+
+    sources = None
     next_scan = 0
     while True:
         full = time.monotonic() >= next_scan
@@ -646,6 +649,12 @@ def run():
                 max_bytes=settings.ARCHIVE_STORAGE_CACHE_MAX_BYTES,
             )
             if full:
+                # A first import may contain thousands of files. Let sealed
+                # captures and queued deletions continue while peers catch up.
+                if sources is None or sources.done():
+                    if sources is not None and (failure := sources.exception()):
+                        logger.error("Could not mirror sources", exc_info=failure)
+                    sources = _uploads.submit(sync_sources)
                 next_scan = time.monotonic() + 180
         time.sleep(2)
 
