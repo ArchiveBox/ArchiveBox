@@ -419,7 +419,13 @@ class TagEditorWidget(forms.Widget):
                 return input ? input.value : '';
             }}
 
-            syncTagEditorFromHidden_{widget_id}();
+            // The server already rendered the pills. Reconcile restored form
+            // values only after the deferred tag color script has loaded.
+            if (document.readyState === 'loading') {{
+                document.addEventListener('DOMContentLoaded', syncTagEditorFromHidden_{widget_id}, {{ once: true }});
+            }} else {{
+                syncTagEditorFromHidden_{widget_id}();
+            }}
         }})();
         </script>
         '''

@@ -124,6 +124,7 @@ class FolderForm(forms.ModelForm):
 
 
 class FolderAdmin(admin.ModelAdmin):
+    change_form_template = "admin/archivebox_change_form.html"
     change_list_template = "admin/core/folder/change_list.html"
     list_display = ("name", "parent", "position", "created_by")
     list_select_related = ("parent", "created_by")

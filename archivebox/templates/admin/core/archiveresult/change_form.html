@@ -5,40 +5,63 @@
 <link rel="stylesheet" href="{% static 'admin/core/archiveresult/change_form.css' %}">
 {% endblock %}
 
+{% block toolbar_extras %}
+  {% if result_detail.docs_url %}
+    <a class="ab-btn result-docs" href="{{ result_detail.docs_url }}" target="_blank" rel="noopener">{% include "admin/action_icon.html" with action="book" %}Plugin</a>
+  {% endif %}
+{% endblock %}
+
 {% block field_sets %}
 {% if result_detail %}
 {% with detail=result_detail %}
 <section class="result-overview" aria-labelledby="result-overview-heading">
-  <header class="result-heading">
-    <div>
-      <p class="result-eyebrow">Archive result</p>
-      <h2 id="result-overview-heading"><span aria-hidden="true">{% plugin_icon original.plugin %}</span> {{ original.plugin }}</h2>
+  <div class="result-identity">
+    <header class="result-heading">
+      <div class="result-title">
+        <span class="result-icon" aria-hidden="true">{% plugin_icon original.plugin %}</span>
+        <h2 id="result-overview-heading">{% if detail.docs_url %}<a href="{{ detail.docs_url }}" target="_blank" rel="noopener">{{ original.plugin }} {% include "admin/action_icon.html" with action="external" %}</a>{% else %}{{ original.plugin }}{% endif %}</h2>
+        {{ detail.status_badge }}
+      </div>
+      {% if detail.description %}<p>{{ detail.description }}</p>{% endif %}
       {% if original.hook_name %}<code class="result-hook">{{ original.hook_name }}</code>{% endif %}
-    </div>
-    {{ detail.status_badge }}
-  </header>
+    </header>
+    {% if crawl_diagram.binary %}
+      {% with binary=crawl_diagram.binary %}
+        <a class="result-binary" href="{% url 'admin:machine_binary_change' binary.pk %}">
+          <div class="result-title">
+            <span class="result-icon">{% include "admin/action_icon.html" with action="terminal" %}</span>
+            <strong>{{ binary.name }}</strong>
+            <code>{{ binary.version }}</code>
+            {% include "admin/action_icon.html" with action="external" %}
+          </div>
+          <div class="result-binary-info">Binary{% if binary.binprovider %} · {{ binary.binprovider }}{% endif %}</div>
+          <code>{{ binary.abspath }}</code>
+        </a>
+      {% endwith %}
+    {% endif %}
+  </div>
 
   <ol class="result-timeline" aria-label="Capture timeline">
     <li>
-      <span class="result-timeline-label">Crawl</span>
+      <span class="result-timeline-label">{% include "admin/action_icon.html" with action="rearchive" %}Crawl</span>
       <a href="{% url 'admin:crawls_crawl_change' detail.crawl.pk %}">{{ detail.crawl.label|default:"Open crawl" }}</a>
       <span class="status-badge {{ detail.crawl.status }}">{{ detail.crawl.get_status_display }}</span>
       <time datetime="{{ detail.crawl.created_at|date:'c' }}">{{ detail.crawl.created_at|date:"Y-m-d H:i:s" }}</time>
     </li>
     <li>
-      <span class="result-timeline-label">Snapshot</span>
+      <span class="result-timeline-label">{% include "admin/action_icon.html" with action="view" %}Snapshot</span>
       <a href="{{ detail.snapshot_url }}">{{ detail.snapshot.title|default:detail.snapshot.url }}</a>
       <span class="status-badge {{ detail.snapshot.status }}">{{ detail.snapshot.get_status_display }}</span>
       <time datetime="{{ detail.snapshot.created_at|date:'c' }}">{{ detail.snapshot.created_at|date:"Y-m-d H:i:s" }}</time>
     </li>
     <li>
-      <span class="result-timeline-label">Result</span>
+      <span class="result-timeline-label">{% include "admin/action_icon.html" with action="seal" %}Result</span>
       <span><code>{{ original.pk }}</code>{% if original.end_ts %} <span class="result-muted">· Finished {{ original.end_ts|date:"H:i:s" }}</span>{% endif %}</span>
       {{ detail.status_badge }}
       {% with when=original.start_ts|default:original.created_at %}<time datetime="{{ when|date:'c' }}">{{ when|date:"Y-m-d H:i:s" }}</time>{% endwith %}
     </li>
     <li class="result-command">
-      <span class="result-timeline-label">Command</span>
+      <span class="result-timeline-label">{% include "admin/action_icon.html" with action="terminal" %}Command</span>
       <div class="result-command-lines">
         <code>{% if detail.command %}{{ detail.command }}{% if detail.command_truncated %}…{% endif %}{% else %}No process command recorded{% endif %}</code>
         <code class="result-shorthand" title="abx-dl shorthand">{{ detail.shorthand }}</code>
@@ -53,7 +76,7 @@
 
   <div class="result-output-grid">
     <section class="result-panel" aria-labelledby="result-output-heading">
-      <header><h3 id="result-output-heading">Output summary</h3></header>
+      <header>{% include "admin/action_icon.html" with action="terminal" %}<h3 id="result-output-heading">Output summary</h3></header>
       {% if detail.primary %}
         <p class="result-main-file"><b>Main file</b> <a href="{{ detail.output_url }}"><code>{{ detail.primary }}</code></a>{% if detail.primary_size %} <span>{{ detail.primary_size }}</span>{% endif %}</p>
       {% endif %}
@@ -61,7 +84,7 @@
       {% if detail.output_truncated %}<p class="result-muted result-empty">Showing the first 20 KiB. The full output is in the fields below.</p>{% endif %}
     </section>
     <section class="result-panel" aria-labelledby="result-preview-heading">
-      <header><h3 id="result-preview-heading">Plugin preview</h3><a href="{{ detail.output_url }}" target="_blank" rel="noopener">Open output ↗</a></header>
+      <header>{% include "admin/action_icon.html" with action="view" %}<h3 id="result-preview-heading">Plugin preview</h3><a href="{{ detail.output_url }}" target="_blank" rel="noopener">Open output ↗</a></header>
       {% if detail.isolated_frames %}
         <div class="result-frame">{% plugin_card original %}</div>
       {% else %}
@@ -69,7 +92,7 @@
       {% endif %}
     </section>
     <section class="result-panel" aria-labelledby="result-files-heading">
-      <header><h3 id="result-files-heading">Output files</h3><a href="{{ detail.files_url }}" target="_blank" rel="noopener">Open files ↗</a></header>
+      <header>{% include "admin/action_icon.html" with action="folder" %}<h3 id="result-files-heading">Output files</h3><a href="{{ detail.files_url }}" target="_blank" rel="noopener">Open files ↗</a></header>
       {% if detail.file_count or detail.total_size or detail.mimes %}<div class="result-file-meta">
         {% if detail.file_count %}<span>{{ detail.file_count }} recorded file{{ detail.file_count|pluralize }}</span>{% endif %}
         {% if detail.total_size %}<b>{{ detail.total_size }}</b>{% endif %}
@@ -87,7 +110,7 @@
 {% endwith %}
 <details class="result-fields"{% if errors %} open{% endif %}>
   <summary>Result fields and raw data</summary>
-  <div class="result-edit-grid">{{ block.super }}</div>
+  {{ block.super }}
 </details>
 {% else %}{{ block.super }}{% endif %}
 {% endblock %}

@@ -4418,7 +4418,10 @@ html.archivebox-native-app:has(body > #progress-monitor) #progress-monitor #prog
 .snapshot-changelist-toolbar .library-export-toggle{font-size:12px}
 
 /* Size the bordered group and standalone buttons by their outer boxes. */
+#content :is(.archivebox-toolbar, .snapshot-links),
 #content #changelist #changelist-form .actions { --action-control-height: 34px; }
+#content .archivebox-toolbar:has(.ab-toolbar-title) .ab-btn,
+#content #content-main .snapshot-links a,
 #content #changelist #changelist-form .actions :is(.button, .library-export-toggle) {
     display: inline-flex;
     align-items: center;
@@ -4438,11 +4441,14 @@ html.archivebox-native-app:has(body > #progress-monitor) #progress-monitor #prog
     font: 500 13px/1.35 var(--font-family-primary) !important;
     gap: 7px;
 }
+#content .archivebox-toolbar:has(.ab-toolbar-title) .ab-btn:hover,
+#content #content-main .snapshot-links a:hover,
 #content #changelist #changelist-form .actions .button:hover {
     background: var(--darkened-bg, #f8f9fb);
     border-color: var(--body-quiet-color, #667085);
     color: var(--body-fg, #344054);
 }
+#content .archivebox-toolbar:has(.ab-toolbar-title) .ab-btn-danger,
 #content #changelist #changelist-form .actions .button[name*="delete"] {
     color: var(--error-fg, #b42318);
 }

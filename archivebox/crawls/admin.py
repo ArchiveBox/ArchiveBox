@@ -22,7 +22,7 @@ from django.utils.html import escape, format_html, format_html_join
 from django.utils.safestring import mark_safe
 from django_object_actions import action
 
-from archivebox.base_models.admin import BaseModelAdmin, ConfigEditorMixin, restore_masked_config_values
+from archivebox.base_models.admin import BaseModelAdmin, ConfigEditorMixin, related_preview, restore_masked_config_values
 from archivebox.core.models import ArchiveResult, Folder, Snapshot
 from archivebox.core.permissions import (
     PERMISSIONS_CHOICES,
@@ -39,6 +39,74 @@ from archivebox.misc.paginators import AcceleratedPaginator
 from archivebox.plugins.discovery import get_snapshot_role_names
 from archivebox.progressmonitor.views import progress_endpoint
 from archivebox.workers.models import RETRY_AT_MAX
+
+
+def crawl_diagram(site, request, obj):
+    """Parents are singular. Every downstream preview is scoped to the current record."""
+    from archivebox.machine.models import Binary, Process
+    from archivebox.personas.models import Persona
+
+    def visible(model):
+        return site.get_model_admin(model).has_view_or_change_permission(request)
+
+    diagram = {"current": obj._meta.model_name}
+    # Project only the columns used by the icons and links. In particular,
+    # avoid fetching URL lists, plugin output, environments or persona config.
+    crawls = Crawl.objects.only("persona_id", "schedule_id", "label", "status").order_by("-created_at")
+    snapshots = Snapshot.objects.only("url", "crawl_id", "bookmarked_at").order_by("-created_at")
+    results = ArchiveResult.objects.only("plugin", "status").order_by("-created_at")
+    crawl = snapshot = None
+    if isinstance(obj, Persona):
+        diagram["persona"] = obj
+        if visible(CrawlSchedule) and visible(Crawl):
+            schedules = CrawlSchedule.objects.only("schedule", "label").order_by("-created_at")
+            diagram["schedules"] = related_preview(schedules, {"template__persona_id": obj.pk})
+        if visible(Crawl):
+            diagram["crawls"] = related_preview(crawls, {"persona_id": obj.pk})
+    elif isinstance(obj, CrawlSchedule):
+        diagram["schedule"] = obj
+        if visible(Crawl):
+            diagram["crawls"] = related_preview(crawls, {"schedule_id": obj.pk})
+            # The template determines the persona, even before the first run.
+            if visible(Persona):
+                diagram["persona"] = Persona.objects.only("name").filter(crawls=obj.template_id).first()
+    elif isinstance(obj, Crawl):
+        crawl = obj
+    elif isinstance(obj, Snapshot):
+        snapshot = obj
+    elif isinstance(obj, ArchiveResult):
+        diagram["result"] = obj
+        if visible(Snapshot):
+            snapshot = obj.snapshot
+        if obj.process_id and visible(Process):
+            process = obj.process
+            diagram["process"] = process
+            if process.binary_id and visible(Binary):
+                diagram["binary"] = process.binary
+
+    if snapshot:
+        diagram["snapshot"] = snapshot
+        if visible(Crawl):
+            crawl = snapshot.crawl
+    if crawl:
+        diagram["crawl"] = crawl
+        if crawl.persona_id and visible(Persona):
+            diagram["persona"] = Persona.objects.only("name").get(pk=crawl.persona_id)
+        if crawl.schedule_id and visible(CrawlSchedule):
+            diagram["schedule"] = CrawlSchedule.objects.only("schedule", "label").get(pk=crawl.schedule_id)
+
+    if visible(Snapshot) and not isinstance(obj, ArchiveResult):
+        if snapshot:
+            result_filter = "snapshot_id"
+        elif visible(Crawl):
+            key = {Persona: "crawl__persona_id", CrawlSchedule: "crawl__schedule_id", Crawl: "crawl_id"}[type(obj)]
+            diagram["snapshots"] = related_preview(snapshots, {key: obj.pk})
+            result_filter = f"snapshot__{key}"
+        else:
+            return diagram
+        if visible(ArchiveResult):
+            diagram["results"] = related_preview(results, {result_filter: obj.pk})
+    return diagram
 
 
 class MaxDepthListFilter(admin.SimpleListFilter):
@@ -408,7 +476,7 @@ class CrawlAdminForm(forms.ModelForm):
         label="Tags",
         required=False,
         widget=TagEditorWidget(),
-        help_text="Defaults for new snapshots. Type tag names and press Enter or Space to add. Click × to remove.",
+        help_text="Defaults for new snapshots.",
     )
     url_filters = URLFiltersField(
         label="URL Filters",
@@ -423,7 +491,7 @@ class CrawlAdminForm(forms.ModelForm):
             "folder": FolderPicker(destination=True),
             "urls": forms.Textarea(
                 attrs={
-                    "rows": 8,
+                    "rows": 4,
                     "style": "width: 100%; font-family: monospace; font-size: 13px;",
                     "placeholder": "https://example.com\nhttps://example2.com\n# Comments start with #",
                 },
@@ -668,13 +736,13 @@ class CrawlAdmin(ConfigEditorMixin, BaseModelAdmin):
         "urls",
     )
 
-    readonly_fields = ("created_at", "modified_at", "stop_reason_display")
+    readonly_fields = ("created_at", "modified_at")
 
     fieldsets = (
         (
             "URLs",
             {
-                "fields": ("urls", "url_filters"),
+                "fields": ("urls",),
                 "classes": ("card", "wide"),
             },
         ),
@@ -682,27 +750,22 @@ class CrawlAdmin(ConfigEditorMixin, BaseModelAdmin):
             "Overview",
             {
                 "fields": (
-                    ("label", "status", "retry_at", "schedule", "created_by", "created_at", "modified_at"),
-                    ("max_depth", "folder"),
-                    ("stop_reason_display",),
+                    ("label", "status", "retry_at"),
+                    ("max_depth", "folder", "schedule"),
+                    ("created_by", "created_at", "modified_at"),
                     ("notes", "tags_editor"),
                 ),
                 "classes": ("card", "wide", "crawl-admin-overview"),
             },
         ),
-        (
-            "Config",
-            {
-                "fields": ("config",),
-                "classes": ("card", "wide", "crawl-admin-config"),
-            },
-        ),
+        ("URL Filters", {"fields": ("url_filters",), "classes": ("wide", "collapse")}),
+        ("Config", {"fields": ("config",), "classes": ("wide", "collapse", "crawl-admin-config")}),
     )
     add_fieldsets = (
         (
             "URLs",
             {
-                "fields": ("urls", "url_filters"),
+                "fields": ("urls",),
                 "classes": ("card", "wide"),
             },
         ),
@@ -710,20 +773,15 @@ class CrawlAdmin(ConfigEditorMixin, BaseModelAdmin):
             "Overview",
             {
                 "fields": (
-                    ("label", "status", "retry_at", "schedule", "created_by"),
-                    ("max_depth", "folder"),
+                    ("label", "status", "retry_at"),
+                    ("max_depth", "folder", "schedule", "created_by"),
                     ("notes", "tags_editor"),
                 ),
                 "classes": ("card", "wide", "crawl-admin-overview"),
             },
         ),
-        (
-            "Config",
-            {
-                "fields": ("config",),
-                "classes": ("card", "wide", "crawl-admin-config"),
-            },
-        ),
+        ("URL Filters", {"fields": ("url_filters",), "classes": ("wide", "collapse")}),
+        ("Config", {"fields": ("config",), "classes": ("wide", "collapse", "crawl-admin-config")}),
     )
 
     list_filter = (MaxDepthListFilter, "schedule", "created_by", "status", "retry_at")
@@ -1044,13 +1102,6 @@ class CrawlAdmin(ConfigEditorMixin, BaseModelAdmin):
 
         return redirect("admin:crawls_crawl_change", new_crawl.id)
 
-    @admin.display(description="Stop Reason")
-    def stop_reason_display(self, obj):
-        reason = self.stop_reason_for_crawl(obj) if obj else ""
-        if not reason:
-            return mark_safe('<span class="crawl-stop-reason crawl-stop-reason--empty">None</span>')
-        return format_html('<span class="crawl-stop-reason">{}</span>', reason)
-
     def stop_reason_for_crawl(self, obj):
         if obj.pk in self.stop_reason_cache:
             return self.stop_reason_cache[obj.pk]
@@ -1290,6 +1341,7 @@ class CrawlScheduleAdminForm(forms.ModelForm):
 
 
 class CrawlScheduleAdmin(BaseModelAdmin):
+    diagram_lookups = ("template__persona_id",)
     form = CrawlScheduleAdminForm
     list_display = ("id", "created_at", "created_by", "label", "notes", "template_str", "crawls", "num_crawls", "num_snapshots")
     sort_fields = ("id", "created_at", "created_by", "label", "notes", "template_str")

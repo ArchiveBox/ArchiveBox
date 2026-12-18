@@ -155,7 +155,7 @@ class PersonaAdmin(ConfigEditorMixin, BaseModelAdmin):
             actions.append(
                 {
                     "label": "Duplicate settings",
-                    "icon": "⧉",
+                    "svg_icon": "duplicate",
                     "title": "Create a new persona from these saved settings",
                     "formaction": reverse("admin:personas_persona_duplicate_settings", args=[obj.pk]),
                     "formmethod": "post",
@@ -166,7 +166,7 @@ class PersonaAdmin(ConfigEditorMixin, BaseModelAdmin):
             actions.append(
                 {
                     "label": "Test capture",
-                    "icon": "▶",
+                    "svg_icon": "resume",
                     "title": "Choose a URL to capture with this persona's saved settings",
                     "url": f"{reverse('add')}?{urlencode({'persona': obj.name, 'depth': 0, 'max_urls': 1})}",
                 },

@@ -58,6 +58,8 @@ def result_detail_url(result):
 
 
 def test_archive_result_detail_uses_persisted_metadata_and_native_form(client, admin_user, snapshot):
+    from django.utils.html import escape
+
     from archivebox.config import CONSTANTS
 
     result = make_detail_result(snapshot)
@@ -91,6 +93,8 @@ def test_archive_result_detail_uses_persisted_metadata_and_native_form(client, a
         "output_mimetypes",
     ):
         assert f'name="{field}"' in page
+    assert detail["description"] and escape(detail["description"]) in page
+    assert 'href="https://plugins.archivebox.io/#screenshot"' in page
     assert "Exit 0" in page
     assert reverse("admin:machine_process_change", args=[result.process_id]) in page
     assert "this process log belongs on the process page" not in page

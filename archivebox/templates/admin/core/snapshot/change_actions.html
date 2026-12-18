@@ -1,0 +1,10 @@
+<div class="snapshot-links">
+  <a href="{{ view_url }}">{% include "admin/action_icon.html" with action="view" %}View Snapshot</a>
+  <a href="{{ snapshot.url }}" target="_blank" rel="noopener">{% include "admin/action_icon.html" with action="external" %}Original URL</a>
+  <a href="{{ files_url }}">{% include "admin/action_icon.html" with action="folder" %}All files</a>
+  <a class="archivebox-zip-button" href="{{ zip_url }}" data-loading-label="Preparing..." onclick="return window.archiveboxHandleZipClick(this, event);">
+    {% include "admin/action_icon.html" with action="download" %}
+    <span class="archivebox-zip-spinner" aria-hidden="true"></span>
+    <span class="archivebox-zip-label">Download Zip</span>
+  </a>
+</div>

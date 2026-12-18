@@ -1,5 +1,5 @@
 {% extends "admin/change_form.html" %}
-{% load i18n admin_urls %}
+{% load i18n admin_urls static %}
 {% load add_preserved_filters from admin_urls %}
 
 {% comment %}
@@ -36,6 +36,28 @@ Each action dict may set:
   kind                         - primary | default | accent | success | warning | danger
   extra_attrs                  - list of (name, value) tuples
 {% endcomment %}
+
+{% block breadcrumbs %}
+{% endblock %}
+
+{% block field_sets %}
+    <div class="archivebox-fields">
+      {% for fieldset in adminform %}
+        <div class="ab-section">
+          {% if fieldset.name and not fieldset.is_collapsible %}{% include "admin/fieldset_icon.html" with name=fieldset.name %}{% endif %}
+          {% include "admin/includes/fieldset.html" with heading_level=2 prefix="fieldset" id_prefix=0 id_suffix=forloop.counter0 %}
+          {% if forloop.first %}{% block after_first_fieldset %}{% endblock %}{% endif %}
+        </div>
+        {% block after_fieldset %}{% endblock %}
+      {% endfor %}
+    </div>
+{% endblock %}
+
+{% block admin_form_assets %}
+  {{ block.super }}
+  <link rel="stylesheet" href="{% static 'admin/change_form.css' %}">
+  {% if opts.model_name == 'snapshot' %}<script src="{% static 'admin-snapshot-previews.js' %}" defer></script>{% endif %}
+{% endblock %}
 
 {% block extrastyle %}{{ block.super }}
 <style>
@@ -91,18 +113,9 @@ Each action dict may set:
   .archivebox-toolbar .ab-btn-warning:hover { background: #fef3c7; border-color: #fcd34d; color: #78350f; }
   .archivebox-toolbar .ab-btn-danger { background: #fef2f2; border-color: #fecaca; color: #b91c1c; }
   .archivebox-toolbar .ab-btn-danger:hover { background: #fee2e2; border-color: #fca5a5; color: #991b1b; }
-  /* Dropdown (native <details>, no JS) — groups related actions like the
-     changelist action <select> does. */
-  .archivebox-toolbar .ab-dropdown { position: relative; display: inline-flex; }
-  .archivebox-toolbar .ab-dropdown > summary { list-style: none; }
-  .archivebox-toolbar .ab-dropdown > summary::-webkit-details-marker { display: none; }
-  .archivebox-toolbar .ab-dropdown > summary .ab-caret { font-size: 10px; opacity: 0.75; }
-  .archivebox-toolbar .ab-dropdown[open] > summary .ab-caret { transform: rotate(180deg); }
-  .archivebox-toolbar .ab-dropdown-menu {
-    position: absolute;
-    top: calc(100% + 6px);
-    left: 0;
-    z-index: 40;
+  .archivebox-toolbar .ab-dropdown { display: inline-flex; }
+  .archivebox-toolbar .ab-caret { font-size: 10px; opacity: .75; }
+  .archivebox-toolbar .ab-dropdown-menu:popover-open {
     min-width: 220px;
     display: flex;
     flex-direction: column;
@@ -157,56 +170,65 @@ Each action dict may set:
       height: 40px;
       padding: 0 12px;
     }
-    /* Dropdown trigger fills its grid cell like the other buttons. */
-    .archivebox-toolbar .ab-dropdown { width: 100%; }
-    .archivebox-toolbar .ab-dropdown > summary { width: 100%; }
-    .archivebox-toolbar .ab-dropdown-menu { min-width: 100%; }
   }
 </style>
 {% endblock %}
 
-{# Render the toolbar before block.super (OUTSIDE the main <form>). It must not
-   be inside the form: the toolbar contains its own <form> elements (Re-Archive
-   dropdown, django-object-actions, crawl pause/resume) and nested forms are
-   invalid HTML — the browser closes the outer form early and ejects the
-   fieldsets, breaking the card layout and every field widget. The Save button
-   re-associates with the main form via the HTML form="…" attribute. #}
+{% comment %}
+Keep the toolbar outside the edit form. Capture and crawl actions submit
+independent POSTs, while Save uses the main form via its form attribute.
+{% endcomment %}
 {% block content %}
 {% if not is_popup %}
 <div class="archivebox-toolbar" role="toolbar" aria-label="Actions">
+    {% url opts|admin_urlname:'changelist' as list_url %}
+    <div class="ab-toolbar-title">
+      {% if result_detail %}
+        <a href="{% add_preserved_filters list_url %}">{{ opts.verbose_name_plural|capfirst }}</a>
+        <h1>{{ original.plugin }}</h1>
+        <a class="result-source" href="{{ result_detail.snapshot_url }}" title="{{ result_detail.snapshot.url }}">{{ result_detail.snapshot.url }}</a>
+      {% else %}
+      {% if has_view_permission %}<a href="{% add_preserved_filters list_url %}">{{ opts.verbose_name_plural|capfirst }}</a><span aria-hidden="true">/</span>{% endif %}
+      {{ snapshot_favicon }}
+      {% if opts.model_name == 'binary' %}<span class="ab-terminal">{% include 'admin/action_icon.html' with action='terminal' %}</span>{% endif %}
+      <h1>{% if original and opts.model_name == 'machine' %}{{ original.hostname }}{% elif original and opts.model_name == 'process' %}{{ original.get_process_type_display }}{% if original.pid %} · PID {{ original.pid }}{% endif %}{% elif original and opts.model_name == 'crawlschedule' %}{% firstof original.label original.schedule %}{% elif original and opts.model_name == 'snapshot' %}{{ original.domain|default:title }}{% elif original %}{{ original.name|default:original|truncatechars:85 }}{% else %}{{ title }}{% endif %}</h1>
+      {% endif %}
+    </div>
   {% if opts.model_name != 'machine' and opts.model_name != 'persona' %}
   {% if original and has_change_permission %}
-    <button type="submit" form="{{ opts.model_name }}_form" name="_continue" class="ab-btn ab-btn-primary" title="{% translate 'Save changes' %}"{% if adminform.form.plugin_groups %} data-settings-submit disabled{% endif %}>💾 {% translate 'Save' %}</button>
+    <button type="submit" form="{{ opts.model_name }}_form" name="_continue" class="ab-btn ab-btn-primary" title="{% translate 'Save changes' %}"{% if adminform.form.plugin_groups %} data-settings-submit disabled{% endif %}>{% include "admin/action_icon.html" with action="save" %}{% translate 'Save' %}</button>
   {% elif not original and has_add_permission %}
-    <button type="submit" form="{{ opts.model_name }}_form" name="_save" class="ab-btn ab-btn-primary" title="{% translate 'Save' %}"{% if adminform.form.plugin_groups %} data-settings-submit disabled{% endif %}>💾 {% translate 'Save' %}</button>
+    <button type="submit" form="{{ opts.model_name }}_form" name="_save" class="ab-btn ab-btn-primary" title="{% translate 'Save' %}"{% if adminform.form.plugin_groups %} data-settings-submit disabled{% endif %}>{% include "admin/action_icon.html" with action="save" %}{% translate 'Save' %}</button>
   {% endif %}
   {% endif %}
   {% if original %}
     {% url opts|admin_urlname:'history' original.pk|admin_urlquote as history_url %}
-    <a class="ab-btn" role="button" href="{{ history_url }}" title="{% translate 'View change history' %}">🕘 {% translate 'History' %}</a>
+    <a class="ab-btn" role="button" href="{{ history_url }}" title="{% translate 'View change history' %}">{% include "admin/action_icon.html" with action="history" %}<span class="ab-action-label">{% translate 'History' %}</span></a>
   {% endif %}
 
   {% for action in archivebox_admin_actions %}
     {% if action.dropdown %}
-      <details class="ab-dropdown">
-        <summary class="ab-btn ab-btn-{{ action.kind|default:'default' }}"{% if action.title %} title="{{ action.title }}"{% endif %}>
-          {% if action.icon %}{{ action.icon }} {% endif %}{{ action.label }} <span class="ab-caret" aria-hidden="true">▾</span>
-        </summary>
-        <div class="ab-dropdown-menu" role="menu">
+      <div class="ab-dropdown">
+        <button type="button" popovertarget="ab-menu-{{ forloop.counter }}" class="ab-btn ab-btn-{{ action.kind|default:'default' }}"{% if action.title %} title="{{ action.title }}"{% endif %}>
+          {% include "admin/action_icon.html" with action="rearchive" %}{{ action.label }} <span class="ab-caret" aria-hidden="true">▾</span>
+        </button>
+        <div popover id="ab-menu-{{ forloop.counter }}" class="ab-dropdown-menu">
           {% for item in action.items %}
-            <form method="post" action="{{ action.post_url }}" class="ab-dropdown-form">
+            <form method="post" action="{{ item.post_url|default:action.post_url }}" class="ab-dropdown-form"{% if item.confirm %} onsubmit="return confirm('{{ item.confirm|escapejs }}')"{% endif %}>
               {% csrf_token %}
+              {% if item.action %}
               <input type="hidden" name="action" value="{{ item.action }}">
               <input type="hidden" name="_selected_action" value="{{ original.pk }}">
               <input type="hidden" name="index" value="0">
               <input type="hidden" name="select_across" value="0">
+              {% endif %}
               <button type="submit" class="ab-dropdown-item"{% if item.title %} title="{{ item.title }}"{% endif %}>
                 {% if item.icon %}<span class="ab-dropdown-item-icon">{{ item.icon }}</span>{% endif %}{{ item.label }}
               </button>
             </form>
           {% endfor %}
         </div>
-      </details>
+      </div>
     {% elif action.submit_name or action.formaction or action.button %}
       <button type="{% if action.button %}button{% else %}submit{% endif %}"
               form="{{ opts.model_name }}_form"
@@ -218,7 +240,7 @@ Each action dict may set:
               {% if action.title %}title="{{ action.title }}"{% endif %}
               {% if action.onclick %}onclick="{{ action.onclick }}"{% endif %}
               {% for attr, value in action.extra_attrs %}{{ attr }}="{{ value }}" {% endfor %}>
-        {% if action.icon %}{{ action.icon }} {% endif %}{{ action.label }}
+        {% if action.svg_icon %}{% include "admin/action_icon.html" with action=action.svg_icon %}<span class="ab-action-label">{{ action.label }}</span>{% else %}{{ action.icon }} {{ action.label }}{% endif %}
       </button>
     {% else %}
       <a class="ab-btn ab-btn-{{ action.kind|default:'default' }}{% if action.css_classes %} {{ action.css_classes }}{% endif %}"
@@ -228,12 +250,18 @@ Each action dict may set:
          {% if action.title %}title="{{ action.title }}"{% endif %}
          {% if action.onclick %}onclick="{{ action.onclick }}"{% endif %}
          {% for attr, value in action.extra_attrs %}{{ attr }}="{{ value }}" {% endfor %}>
-        {% if action.icon %}{{ action.icon }} {% endif %}{{ action.label }}
+        {% if action.svg_icon %}{% include "admin/action_icon.html" with action=action.svg_icon %}<span class="ab-action-label">{{ action.label }}</span>{% else %}{{ action.icon }} {{ action.label }}{% endif %}
       </a>
     {% endif %}
   {% endfor %}
 
   {% block toolbar_extras %}{% endblock %}
+  {% if original and snapshot_export_urls and opts.model_name != "crawl" %}
+    <div class="ab-dropdown">
+      <button type="button" popovertarget="ab-export" class="ab-btn">{% include "admin/action_icon.html" with action="download" %}{% translate "Export" %} <span class="ab-caret" aria-hidden="true">▾</span></button>
+      <div popover id="ab-export" class="ab-dropdown-menu">{% include "core/snapshot_export_links.html" with export_urls=snapshot_export_urls %}</div>
+    </div>
+  {% endif %}
 
   {% for tool in objectactions %}
     {% url tools_view_name pk=object_id tool=tool.name as action_url %}
@@ -244,7 +272,7 @@ Each action dict may set:
                 class="ab-btn"
                 title="{{ tool.standard_attrs.title }}"
                 {% for k, v in tool.custom_attrs.items %}{{ k }}="{{ v }}" {% endfor %}>
-          {{ tool.label|capfirst }}
+          {% if tool.name == "recrawl" %}{% include "admin/action_icon.html" with action="rearchive" %}{% endif %}{{ tool.label|capfirst }}
         </button>
       </form>
     {% else %}
@@ -253,7 +281,7 @@ Each action dict may set:
          href="{% add_preserved_filters action_url %}"
          title="{{ tool.standard_attrs.title }}"
          {% for k, v in tool.custom_attrs.items %}{{ k }}="{{ v }}" {% endfor %}>
-        {{ tool.label|capfirst }}
+        {% if tool.name == "recrawl" %}{% include "admin/action_icon.html" with action="rearchive" %}{% endif %}{{ tool.label|capfirst }}
       </a>
     {% endif %}
   {% endfor %}
@@ -263,32 +291,34 @@ Each action dict may set:
   {% if original and has_delete_permission %}
     {% url opts|admin_urlname:'delete' original.pk|admin_urlquote as delete_url %}
     {% if delete_with_post %}
-    <button class="ab-btn ab-btn-danger" type="submit" form="{{ opts.model_name }}_form" formmethod="post" formaction="{% add_preserved_filters delete_url %}" formnovalidate title="{% translate 'Delete this object' %}">🗑 {% translate 'Delete' %}</button>
+    <button class="ab-btn ab-btn-danger" type="submit" form="{{ opts.model_name }}_form" formmethod="post" formaction="{% add_preserved_filters delete_url %}" formnovalidate title="{% translate 'Delete this object' %}">{% include "admin/action_icon.html" with action="delete" %}<span class="ab-action-label">{% translate 'Delete' %}</span></button>
     {% else %}
-    <a class="ab-btn ab-btn-danger" role="button" href="{{ delete_url }}" title="{% translate 'Delete this object' %}">🗑 {% translate 'Delete' %}</a>
+    <a class="ab-btn ab-btn-danger" role="button" href="{{ delete_url }}" title="{% translate 'Delete this object' %}">{% include "admin/action_icon.html" with action="delete" %}<span class="ab-action-label">{% translate 'Delete' %}</span></a>
     {% endif %}
   {% endif %}
 
   {% if opts.model_name == 'machine' or opts.model_name == 'persona' %}
   {% if original and has_change_permission %}
-    <button type="submit" form="{{ opts.model_name }}_form" name="_continue" class="ab-btn ab-btn-primary ab-settings-save-top" title="{% translate 'Save changes' %}"{% if adminform.form.plugin_groups %} data-settings-submit disabled{% endif %}>💾 {% translate 'Save' %}</button>
+    <button type="submit" form="{{ opts.model_name }}_form" name="_continue" class="ab-btn ab-btn-primary ab-settings-save-top" title="{% translate 'Save changes' %}"{% if adminform.form.plugin_groups %} data-settings-submit disabled{% endif %}>{% include "admin/action_icon.html" with action="save" %}{% translate 'Save' %}</button>
   {% elif not original and has_add_permission %}
-    <button type="submit" form="{{ opts.model_name }}_form" name="_save" class="ab-btn ab-btn-primary ab-settings-save-top" title="{% translate 'Save' %}"{% if adminform.form.plugin_groups %} data-settings-submit disabled{% endif %}>💾 {% translate 'Save' %}</button>
+    <button type="submit" form="{{ opts.model_name }}_form" name="_save" class="ab-btn ab-btn-primary ab-settings-save-top" title="{% translate 'Save' %}"{% if adminform.form.plugin_groups %} data-settings-submit disabled{% endif %}>{% include "admin/action_icon.html" with action="save" %}{% translate 'Save' %}</button>
   {% endif %}
   {% endif %}
 </div>
+{% if machine_diagram or crawl_diagram %}{% include "admin/change_diagram.html" %}{% endif %}
 {% endif %}
 {{ block.super }}
 {% endblock %}
 
 {% block submit_buttons_top %}{% endblock %}
 {% block submit_buttons_bottom %}
+{% if is_popup %}{{ block.super }}{% endif %}
 {% if not is_popup and adminform.form.plugin_groups %}
   {% if opts.model_name == 'machine' or opts.model_name == 'persona' %}
     {% if original and has_change_permission or not original and has_add_permission %}
       <div class="ab-settings-save-footer">
         <input type="submit" name="{% if original %}_continue{% else %}_save{% endif %}" class="ab-btn ab-btn-primary"
-               value="💾 {% translate 'Save' %}" data-settings-submit disabled>
+               value="{% translate 'Save' %}" data-settings-submit disabled>
       </div>
     {% endif %}
   {% endif %}

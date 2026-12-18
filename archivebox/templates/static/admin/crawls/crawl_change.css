@@ -1,73 +1,3 @@
-body.model-crawl.change-form #content-main form fieldset.crawl-admin-overview,
-body.model-crawl.change-form #content-main form fieldset.crawl-admin-config {
-    flex: 1 1 100% !important;
-    max-width: 100% !important;
-    min-width: 100% !important;
-}
-
-body.model-crawl.change-form #content {
-    max-width: none;
-}
-
-body.model-crawl.change-form #content-main form fieldset.crawl-admin-overview > div {
-    padding: 14px;
-}
-
-body.model-crawl.change-form #content-main form fieldset.crawl-admin-overview .form-row {
-    padding: 10px 0;
-}
-
-body.model-crawl.change-form #content-main form fieldset.crawl-admin-overview .form-multiline {
-    display: grid !important;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 14px;
-    align-items: start;
-    width: 100%;
-    max-width: 100% !important;
-}
-
-body.model-crawl.change-form #content-main form fieldset.crawl-admin-overview .form-multiline > div {
-    min-width: 0;
-    margin: 0 !important;
-}
-
-body.model-crawl.change-form #content-main form fieldset.crawl-admin-overview .form-multiline input,
-body.model-crawl.change-form #content-main form fieldset.crawl-admin-overview .form-multiline select,
-body.model-crawl.change-form #content-main form fieldset.crawl-admin-overview .form-multiline textarea,
-body.model-crawl.change-form #content-main form fieldset.crawl-admin-overview .form-multiline .readonly {
-    width: 100% !important;
-}
-
-body.model-crawl.change-form #content-main form fieldset.crawl-admin-overview .form-row.field-max_depth.field-max_urls.field-crawl_max_size .help,
-body.model-crawl.change-form #content-main form fieldset.crawl-admin-overview .timezonewarning {
-    display: none !important;
-}
-
-body.model-crawl.change-form #content-main form fieldset.crawl-admin-overview .form-row.field-stop_reason_display {
-    padding: 4px 0;
-}
-
-body.model-crawl.change-form #content-main form fieldset.crawl-admin-overview .form-row.field-stop_reason_display .readonly {
-    min-height: 0;
-    padding: 6px 8px !important;
-}
-
-body.model-crawl.change-form #content-main form fieldset.crawl-admin-overview .field-notes,
-body.model-crawl.change-form #content-main form fieldset.crawl-admin-overview .field-tags_editor {
-    min-width: 0;
-}
-
-body.model-crawl.change-form #content-main form fieldset.crawl-admin-overview .form-row.field-notes.field-tags_editor .form-multiline {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-}
-
-body.model-crawl.change-form #content-main form fieldset.crawl-admin-overview .field-url_filters > div,
-body.model-crawl.change-form #content-main form fieldset.crawl-admin-overview .field-url_filters #id_url_filters_container {
-    width: 100%;
-    max-width: none;
-    min-width: 0;
-}
-
 body.model-crawl.change-form #content-main form fieldset.crawl-admin-config > div,
 body.model-crawl.change-form #content-main form fieldset.crawl-admin-config .form-row,
 body.model-crawl.change-form #content-main form fieldset.crawl-admin-config .field-config,
@@ -79,7 +9,7 @@ body.model-crawl.change-form #content-main form fieldset.crawl-admin-config .key
 
 body.model-crawl.change-form #content-main form fieldset.crawl-admin-config .key-value-rows {
     display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 510px), 1fr));
     gap: 12px;
 }
 
@@ -269,16 +199,16 @@ body.model-crawl.change-form #content-main form fieldset.crawl-admin-snapshots .
         overflow-wrap: anywhere;
     }
 
-    body.model-crawl.change-form #content-main form fieldset.crawl-admin-overview .form-multiline,
-    body.model-crawl.change-form #content-main form fieldset.crawl-admin-overview .form-row.field-notes.field-tags_editor .form-multiline,
-    body.model-crawl.change-form #content-main form fieldset.crawl-admin-config .key-value-rows {
-        grid-template-columns: 1fr;
+    body.model-crawl.change-form #content-main form fieldset.crawl-admin-config .kv-inputs {
+        grid-template-columns: minmax(0, 1fr) 34px;
     }
 
-    body.model-crawl.change-form #content-main form fieldset.crawl-admin-config .kv-inputs {
-        grid-template-columns: 1fr;
-        align-items: stretch !important;
+    .crawl-admin-config .kv-inputs button[data-remove-config-row] {
+        grid-column: 2;
+        grid-row: 1;
     }
+
+    .crawl-admin-config .kv-value { grid-column: 1 / -1; }
 
     body.model-crawl.change-form #content-main form fieldset.crawl-admin-config *,
     body.model-crawl.change-form #content-main form fieldset.crawl-admin-overview * {

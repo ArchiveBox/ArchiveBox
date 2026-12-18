@@ -136,6 +136,22 @@ class TestMachineAdmin:
         assert binary.name.encode() in response.content
         assert binary.version.encode() in response.content
 
+        from lxml.html import fromstring
+
+        diagram = fromstring(response.content).find_class("machine-diagram")[0]
+        nodes = diagram.find_class("ab-node")
+        assert [node.find("div/span").text for node in nodes] == ["Machine", "Provider", "Binary", "Process"]
+        assert [node.get("aria-current") for node in nodes] == [None, None, "page", None]
+        assert machine.hostname in nodes[0].text_content()
+        assert binary.binprovider in nodes[1].text_content()
+        assert not diagram.find_class("ab-process-tree")
+        for index in (0, 1):
+            page = client.get(nodes[index].get("href"), HTTP_HOST=ADMIN_TEST_HOST)
+            assert page.status_code == 200
+            links = fromstring(page.content).find_class("ab-node")
+            assert links[index].get("aria-current") == "page"
+            assert binary.name in links[2].text_content()
+
     def test_process_change_view_renders_copyable_cmd_env_and_readonly_runtime_fields(
         self,
         client,
@@ -163,6 +179,8 @@ class TestMachineAdmin:
 
         assert response.status_code == 200
         assert b"Kill" in response.content
+        assert response.context["machine_diagram"]["current"] == "process"
+        assert response.context["machine_diagram"]["process"].pk == process.pk
         assert b"on_Snapshot__93_hashes.py" in response.content
         assert b"ENABLED=True" in response.content
         assert b"ArchiveResult" in response.content

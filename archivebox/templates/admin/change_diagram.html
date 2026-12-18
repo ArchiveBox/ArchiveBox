@@ -1,0 +1,251 @@
+{# Use the saved object, so the diagram describes the current installation or capture until Save. #}
+<figure class="ab-diagram{% if machine_diagram %} machine-diagram{% else %} crawl-diagram{% if crawl_diagram.current == "archiveresult" %} result-diagram{% endif %}{% endif %}">
+  <svg width="0" height="0" aria-hidden="true" style="position:absolute">
+    <defs>
+      <linearGradient id="steel" x2="0" y2="1">
+        <stop stop-color="#fff"/><stop offset=".12" stop-color="#e4edf8"/><stop offset=".88" stop-color="#92a4bc"/><stop offset="1" stop-color="#75889e"/>
+      </linearGradient>
+      <linearGradient id="glass" x2=".4" y2="1">
+        <stop stop-color="#45617e"/><stop offset=".4" stop-color="#23374e"/><stop offset="1" stop-color="#0b1624"/>
+      </linearGradient>
+      <linearGradient id="paper" x2=".4" y2="1">
+        <stop stop-color="#ffdf95"/><stop offset="1" stop-color="#c57b35"/>
+      </linearGradient>
+      <radialGradient id="ocean" cx=".31" cy=".22" r=".8">
+        <stop stop-color="#c4f5ff"/><stop offset=".42" stop-color="#5cc9fc"/><stop offset=".8" stop-color="#3277cd"/><stop offset="1" stop-color="#21458d"/>
+      </radialGradient>
+      <g id="drive">
+        <path d="M6 19 21 9h36l10 10v13l-11 7H8a3 3 0 0 1-3-3V21Z" fill="#546982" stroke="#101c2e"/>
+        <path d="M6 20 21 10h36l9 9-11 7Z" fill="#d8e2ee"/>
+        <rect x="5" y="20" width="52" height="18" rx="3" fill="url(#steel)"/>
+        <rect x="9" y="24" width="44" height="10" rx="2" fill="url(#glass)"/>
+        <path d="M13 26v6m3-6v6m3-6v6m3-6v6m3-6v6m3-6v6" stroke="#62748b" stroke-width="1.5"/>
+        <circle cx="41" cy="29" r="1.5" fill="#ffbc5a"/><circle cx="48" cy="29" r="2" fill="#62f2bd"/>
+      </g>
+    </defs>
+  </svg>
+  {% partialdef connector %}<span class="ab-connector" aria-hidden="true"></span>{% endpartialdef %}
+  {% partialdef drives %}
+    <svg viewBox="0 0 72 72" aria-hidden="true"><use href="#drive" y="27"/><use href="#drive" y="7"/><use href="#drive" y="-5" transform="scale(1 .78)"/></svg>
+  {% endpartialdef %}
+  {% partialdef display %}
+    <svg viewBox="0 0 72 72" aria-hidden="true">
+      <path d="m30 51-2 9-9 3v2h34v-2l-9-3-2-9Z" fill="url(#steel)"/>
+      <rect x="3" y="9" width="66" height="46" rx="5" fill="url(#steel)" stroke="#d5dfed"/>
+      <rect x="7" y="13" width="58" height="35" rx="2" fill="url(#glass)" stroke="#172338" stroke-width="2"/>
+      <circle cx="36" cy="52" r="1.3" fill="#495d77"/>
+      {% if terminal %}
+        <path d="m18 22 10 8-10 8m15 0h14" fill="none" stroke="#7ffbd1" stroke-linecap="round" stroke-linejoin="round" stroke-width="3.3"/>
+      {% else %}
+        <rect x="9" y="15" width="54" height="31" rx="1" fill="#f4f7fb"/>
+        <path d="M9 19h54" stroke="#943356" stroke-width="7"/>
+        <path d="M14 27h24v14H14Z" fill="#92c8eb"/>
+        <path d="m14 41 8-9 6 5 4-4 6 8Z" fill="#4683b8"/>
+        <path d="M42 28h16m-16 5h12m-12 5h14" stroke="#9aaec2" stroke-width="2.5"/>
+      {% endif %}
+    </svg>
+  {% endpartialdef %}
+  {% partialdef process_icon %}
+      <svg viewBox="0 0 72 72" aria-hidden="true">
+        <defs><path id="pins" d="M12 8v8m8-8v8m8-8v8m8-8v8m8-8v8m8-8v8m8-8v8" stroke="#e6c079" stroke-width="4"/></defs>
+        <use href="#pins"/><use href="#pins" transform="rotate(90 36 36)"/>
+        <use href="#pins" transform="rotate(180 36 36)"/><use href="#pins" transform="rotate(270 36 36)"/>
+        <rect x="12" y="12" width="48" height="48" rx="6" fill="url(#steel)" stroke="#b9d0e8"/>
+        <rect x="16" y="16" width="40" height="40" rx="4" fill="url(#glass)" stroke="#1a2a42"/>
+        <path d="M19 37h9l4-10 7 19 5-12 3 3h6" fill="none" stroke="#7ffbd1" stroke-linejoin="round" stroke-width="3"/>
+        <circle cx="21" cy="21" r="1.5" fill="#8ca5bc"/>
+      </svg>
+  {% endpartialdef %}
+  {% partialdef provider_icon %}
+      <svg viewBox="0 0 72 72" aria-hidden="true" stroke-linejoin="round">
+        <path d="m6 19 30-14 30 14v34L36 68 6 53Z" fill="url(#paper)" stroke="#8e5728"/>
+        <path d="m36 34 30-15v34L36 68Z" fill="#a05c2a"/>
+        <path d="M6 19 36 5l30 14-30 15Z" fill="#ffdd93" stroke="#fff0c1"/>
+        <path d="M18 13 48 28v13l8-4V24L26 10Z" fill="#78472a" opacity=".8"/>
+        <path d="M18 13 48 28l8-4L26 10Z" fill="#c38b51"/>
+        <path d="m10 35 17 8v13l-17-8Z" fill="#fff2d7"/>
+        <path d="m13 40 10 5m-10-2 7 3" stroke="#855736" stroke-width="1.5"/>
+        <path d="M36 35v31M7 20l28 14" stroke="#ffefb9" opacity=".75"/>
+      </svg>
+  {% endpartialdef %}
+  {% partialdef crawlschedule_icon %}
+      <svg viewBox="0 0 72 72" aria-hidden="true">
+        <rect x="6" y="11" width="60" height="55" rx="8" fill="url(#steel)" stroke="#9daab8"/>
+        <rect x="7" y="11" width="58" height="51" rx="7" fill="#fff"/>
+        <path d="M6 27V17q0-7 7-7h46q7 0 7 7v10Z" fill="#b74455"/>
+        <path d="M20 6v12M52 6v12" stroke="#617087" stroke-width="5" stroke-linecap="round"/>
+        <path d="M16 36h41M16 45h41M16 54h41" stroke="#90a3ba" stroke-width="5" stroke-dasharray="6 6"/>
+        <rect x="39" y="41" width="8" height="8" fill="#b74455" rx="2"/>
+      </svg>
+  {% endpartialdef %}
+  {% partialdef crawl_icon %}
+      <svg viewBox="0 0 72 72" aria-hidden="true">
+        <circle cx="36" cy="36" r="29" fill="url(#ocean)" stroke="#94ddff" stroke-width="1.4"/>
+        <g fill="none" stroke="#e2f9ff" stroke-width="1.7" opacity=".83" transform="rotate(18 36 36)">
+          <ellipse cx="36" cy="36" rx="14" ry="29"/>
+          <path d="M7 36h58M36 7v58M12 20q24 8 48 0M12 52q24-8 48 0"/>
+        </g>
+        <path d="M13 26Q24 3 46 11Q26 11 13 26" fill="white"/>
+      </svg>
+  {% endpartialdef %}
+  {% partialdef related %}
+    <div class="ab-node ab-related">
+      {% if kind == "provider" %}{% partial provider_icon %}
+      {% elif kind == "binary" %}{% with terminal=True %}{% partial display %}{% endwith %}
+      {% elif kind == "process" %}{% partial process_icon %}
+      {% elif kind == "crawlschedule" %}{% partial crawlschedule_icon %}
+      {% elif kind == "crawl" %}{% partial crawl_icon %}
+      {% elif kind == "snapshot" %}{% partial display %}
+      {% else %}{% partial drives %}{% endif %}
+      <div>
+        <span>{{ label }}<a class="ab-count" href="{{ related.url }}" aria-label="View all {{ label }} records">{{ related.items|length }}{% if related.more %}+{% endif %}</a></span>
+        {% for item in related.items %}
+          {% if kind == "provider" %}
+            <a class="ab-item" href="{{ related.url }}&amp;binprovider={{ item|urlencode }}">{{ item }}</a>
+          {% elif kind == "binary" %}
+            <a class="ab-item" href="{% url 'admin:machine_binary_change' item.pk %}" title="{{ item.name }} {{ item.version }}">{{ item.name }}</a>
+          {% elif kind == "process" %}
+            <a class="ab-item" href="{% url 'admin:machine_process_change' item.pk %}" title="{{ item.get_process_type_display }} · {{ item.get_status_display }}"><i class="{{ item.status }}"></i>{% if item.pid %}PID {{ item.pid }}{% else %}{{ item.pk|stringformat:"s"|slice:"-8:" }}{% endif %}</a>
+          {% elif kind == "crawlschedule" %}
+            <a class="ab-item" href="{% url 'admin:crawls_crawlschedule_change' item.pk %}">{% firstof item.label item.schedule %}</a>
+          {% elif kind == "crawl" %}
+            <a class="ab-item" href="{% url 'admin:crawls_crawl_change' item.pk %}" title="{{ item.label }} · {{ item.get_status_display }}"><i class="{{ item.status }}"></i>{% if item.label and item.label|length <= 32 %}{{ item.label }}{% else %}{{ item.pk|stringformat:"s"|slice:"-8:" }}{% endif %}</a>
+          {% elif kind == "snapshot" %}
+            <a class="ab-item" href="{% url 'admin:core_snapshot_change' item.pk %}" title="{{ item.url }}">{{ item.domain }}</a>
+          {% else %}
+            <a class="ab-item" href="{% url 'admin:core_archiveresult_change' item.pk %}" title="{{ item.get_status_display }}"><i class="{{ item.status }}"></i>{{ item.plugin }}</a>
+          {% endif %}
+        {% empty %}<strong>—</strong>{% endfor %}
+      </div>
+    </div>
+  {% endpartialdef %}
+  {% partialdef binary %}
+    {% if d.binaries %}
+      {% with related=d.binaries kind="binary" label="Binary" %}{% partial related %}{% endwith %}
+    {% else %}
+    <a class="ab-node" {% if d.current == "binary" %}aria-current="page"{% elif d.binary %}href="{% url 'admin:machine_binary_change' d.binary.pk %}"{% endif %}>
+      {% with terminal=True %}{% partial display %}{% endwith %}
+      <div><span>Binary</span><strong>{{ d.binary.name|default:"—" }}</strong><small>{{ d.binary.version }}</small></div>
+    </a>
+    {% endif %}
+  {% endpartialdef %}
+  {% partialdef process %}
+    {% if d.processes %}
+      {% with related=d.processes kind="process" label="Process" %}{% partial related %}{% endwith %}
+    {% else %}
+    <a class="ab-node" {% if d.current == "process" %}aria-current="page"{% elif d.process %}href="{% url 'admin:machine_process_change' d.process.pk %}"{% endif %}>
+      {% partial process_icon %}
+      <div><span>Process</span><strong>{% if d.process.pid %}PID {{ d.process.pid }}{% else %}{{ d.process.pk|stringformat:"s"|slice:"-8:"|default:"—" }}{% endif %}</strong><small>{{ d.process.get_status_display }}</small></div>
+    </a>
+    {% endif %}
+  {% endpartialdef %}
+  {% if machine_diagram %}
+    {% with d=machine_diagram %}
+    <a class="ab-node" {% if d.current == "machine" %}aria-current="page"{% elif d.machine %}href="{% url 'admin:machine_machine_change' d.machine.pk %}"{% endif %}>
+      {% partial drives %}
+      <div><span>Machine</span><strong>{{ d.machine.hostname|default:"—" }}</strong></div>
+    </a>
+    {% partial connector %}
+    {% if d.providers %}
+      {% with related=d.providers kind="provider" label="Provider" %}{% partial related %}{% endwith %}
+    {% else %}
+    <a class="ab-node" {% if d.current == "provider" %}aria-current="page"{% elif d.provider_url %}href="{{ d.provider_url }}"{% endif %}>
+      {% partial provider_icon %}
+      <div><span>Provider</span><strong>{{ d.provider|default:"—" }}</strong></div>
+    </a>
+    {% endif %}
+    {% partial connector %}
+    {% partial binary %}
+    {% partial connector %}
+    {% partial process %}
+    {% if d.subprocesses %}
+      <div class="ab-process-tree">
+        <strong>Subprocesses</strong>
+        {% partialdef process_link %}
+          <a href="{% url 'admin:machine_process_change' item.pk %}">
+            <i class="{{ item.status }}"></i>{{ item.get_process_type_display }}
+            <code>{% if item.pid %}PID {{ item.pid }}{% else %}{{ item.pk|stringformat:"s"|slice:"-8:" }}{% endif %}</code>
+            <small>{{ item.get_status_display }}</small>
+          </a>
+        {% endpartialdef %}
+        <ul>
+          {% for child, descendants in d.subprocesses %}
+            <li>
+              {% with item=child %}{% partial process_link %}{% endwith %}
+              {% if descendants %}
+                <ul>{% for item in descendants %}<li>{% partial process_link %}</li>{% endfor %}</ul>
+              {% endif %}
+            </li>
+          {% endfor %}
+          {% if d.more %}<li><a href="{% url 'admin:machine_process_changelist' %}?parent_id={{ d.process.pk }}">View all →</a></li>{% endif %}
+        </ul>
+      </div>
+    {% endif %}
+    {% endwith %}
+  {% else %}
+    {% with d=crawl_diagram %}
+    <a class="ab-node" {% if d.current == "persona" %}aria-current="page"{% elif d.persona %}href="{% url 'admin:personas_persona_change' d.persona.pk %}"{% endif %}>
+      <svg viewBox="0 0 72 72" aria-hidden="true">
+        <rect x="8" y="5" width="56" height="62" rx="12" fill="url(#steel)" stroke="#8395ae"/>
+        <rect x="12" y="9" width="48" height="52" rx="9" fill="white"/>
+        <path d="M16 53q0-15 20-15t20 15v4H16Z" fill="url(#ocean)"/>
+        <circle cx="36" cy="26" r="12" fill="url(#ocean)" stroke="#fff" stroke-width="2"/>
+      </svg>
+      <div><span>Persona</span><strong>{{ d.persona.name|default:"—" }}</strong></div>
+    </a>
+    {% partial connector %}
+    {% if d.schedules %}
+      {% with related=d.schedules kind="crawlschedule" label="Scheduled Crawl" %}{% partial related %}{% endwith %}
+    {% else %}
+    <a class="ab-node" {% if d.current == "crawlschedule" %}aria-current="page"{% elif d.schedule %}href="{% url 'admin:crawls_crawlschedule_change' d.schedule.pk %}"{% endif %}>
+      {% partial crawlschedule_icon %}
+      <div><span>Scheduled Crawl</span><strong>{% firstof d.schedule.label d.schedule.schedule "—" %}</strong>{% if d.schedule.label %}<small>{{ d.schedule.schedule }}</small>{% endif %}</div>
+    </a>
+    {% endif %}
+    {% partial connector %}
+    {% if d.crawls %}
+      {% with related=d.crawls kind="crawl" label="Crawl" %}{% partial related %}{% endwith %}
+    {% else %}
+    <a class="ab-node" {% if d.current == "crawl" %}aria-current="page"{% elif d.crawl %}href="{% url 'admin:crawls_crawl_change' d.crawl.pk %}"{% endif %}>
+      {% partial crawl_icon %}
+      <div><span>Crawl</span><strong>{% if d.crawl.label and d.crawl.label|length <= 32 %}{{ d.crawl.label }}{% else %}{{ d.crawl.pk|stringformat:"s"|slice:"-8:"|default:"—" }}{% endif %}</strong><small>{{ d.crawl.get_status_display }}</small></div>
+    </a>
+    {% endif %}
+    {% partial connector %}
+    {% if d.snapshots %}
+      {% with related=d.snapshots kind="snapshot" label="Snapshot" %}{% partial related %}{% endwith %}
+    {% else %}
+    <a class="ab-node" {% if d.current == "snapshot" %}aria-current="page"{% elif d.snapshot %}href="{% url 'admin:core_snapshot_change' d.snapshot.pk %}"{% endif %}>
+      {% partial display %}
+      <div><span>Snapshot</span><strong>{{ d.snapshot.domain|default:"—" }}</strong><small>{{ d.snapshot.bookmarked_at|date:"M j, Y" }}</small></div>
+    </a>
+    {% endif %}
+    {% partial connector %}
+    {% if d.results %}
+      {% with related=d.results kind="archiveresult" label="Archive Result" %}{% partial related %}{% endwith %}
+    {% else %}
+    <a class="ab-node" {% if d.current == "archiveresult" %}aria-current="page"{% elif d.result %}href="{% url 'admin:core_archiveresult_change' d.result.pk %}"{% endif %}>
+      {% partial drives %}
+      <div><span>Archive Result</span><strong>{{ d.result.plugin|default:"—" }}</strong><small>{{ d.result.get_status_display }}</small></div>
+    </a>
+    {% endif %}
+    {% if d.current == "archiveresult" %}
+      {% partial connector %}
+      {% partial process %}
+      {% partial connector %}
+      {% partial binary %}
+    {% endif %}
+    {% endwith %}
+  {% endif %}
+</figure>
+{% if crawl_diagram %}
+<script>
+  // Center the selected record on narrow screens without scrolling the form vertically.
+  {
+    const diagram = document.currentScript.previousElementSibling;
+    const currentNode = diagram.querySelector('[aria-current]');
+    diagram.scrollLeft = currentNode.getBoundingClientRect().left - diagram.getBoundingClientRect().left
+      + (currentNode.offsetWidth - diagram.clientWidth) / 2;
+  }
+</script>
+{% endif %}

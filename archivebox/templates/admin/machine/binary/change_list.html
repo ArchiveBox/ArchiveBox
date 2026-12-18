@@ -1,0 +1,10 @@
+{% extends "django_object_actions/change_list.html" %}
+{% load static %}
+{% block extrastyle %}
+  {{ block.super }}
+  {% if machine_diagram %}<link rel="stylesheet" href="{% static 'admin/change_form.css' %}">{% endif %}
+{% endblock %}
+{% block content %}
+  {% if machine_diagram %}{% include "admin/change_diagram.html" %}{% endif %}
+  {{ block.super }}
+{% endblock %}
