@@ -17,12 +17,16 @@ from .models import File
 logger = logging.getLogger(__name__)
 
 
-def remote_files(remote, prefix):
+def remote_files(remote, prefix, *, links=None):
     if hasattr(remote, "iter_objects"):
         for name, obj in remote.iter_objects(prefix):
             # A link's object size measures the target string, not the output.
             # Keep the manifest's size for links instead of exposing link bodies.
-            if valid_name(name) and not name.endswith(remote.link_suffix):
+            if name.endswith(remote.link_suffix):
+                target = name.removesuffix(remote.link_suffix)
+                if links is not None and valid_name(target):
+                    links.add(target)
+            elif valid_name(name):
                 yield name, obj["Size"]
         return
 
@@ -39,7 +43,7 @@ def remote_files(remote, prefix):
                 yield directory + child, remote.size(directory + child)
 
 
-def rescan_snapshot(snapshot, storage):
+def rescan_snapshot(snapshot, storage, *, restore=False):
     from .workers import active_upload, settled
 
     prefix = snapshot.output_dir.relative_to(CONSTANTS.ARCHIVE_DIR).as_posix() + "/"
@@ -47,15 +51,16 @@ def rescan_snapshot(snapshot, storage):
         raise ValueError(prefix)
     # Finish listing before taking any database locks. A partial listing must
     # never remove records belonging to a different machine's pending upload.
-    sizes = dict(remote_files(storage.remote, prefix))
-    if not sizes and snapshot.fs_migration_needed:
+    links = set()
+    sizes = dict(remote_files(storage.remote, prefix, links=links))
+    if not sizes and not links and snapshot.fs_migration_needed:
         # A cold node has no local directory to select a legacy spelling.
         # Preserve the current layout's precedence and never mix two roots.
         for root in snapshot.storage_path_candidates():
             candidate = root.relative_to(CONSTANTS.ARCHIVE_DIR).as_posix() + "/"
             if candidate != prefix:
-                sizes = dict(remote_files(storage.remote, candidate))
-                if sizes:
+                sizes = dict(remote_files(storage.remote, candidate, links=links))
+                if sizes or links:
                     prefix = candidate
                     break
     # Finish reading before writing. Django wraps even a batched bulk_update
@@ -101,6 +106,17 @@ def rescan_snapshot(snapshot, storage):
                     )
             elif updates:
                 rows.bulk_update([File(pk=pk, size=size) for size, pk in updates], ["size"])
+    if restore:
+        # Catalog rows may outlive temporary files removed before upload.
+        # Restore the listed objects and recorded links from this exact
+        # inventory. A failed read of any of them must still fail the command.
+        for name in sizes:
+            storage.restore(name, recorded=False)
+        if links:
+            for name, _ in storage.children(prefix):
+                key = prefix + name
+                if key in links and key not in sizes:
+                    storage.restore(key, recorded=False)
     return prefix.rstrip("/")
 
 
@@ -146,8 +162,8 @@ def update_storage(snapshots, action, *, batch_size):
             if action == "upload":
                 upload_capture(snapshot, storage)
             else:
-                prefix = rescan_snapshot(snapshot, storage)
-                if action in ("restore", "dedupe", "migrate"):
+                prefix = rescan_snapshot(snapshot, storage, restore=action == "restore")
+                if action in ("dedupe", "migrate"):
                     for name, _ in storage.children(prefix):
                         storage.restore(f"{prefix}/{name}", recorded=False)
                     if action == "migrate":
