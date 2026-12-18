@@ -1325,10 +1325,11 @@ def _serve_replay_path(request, snapshot_root: Path, replay_root: Path, rel_path
 
 def _build_snapshot_replay_response(request: HttpRequest, snapshot: Snapshot, path: str = ""):
     rel_path = path or ""
-    request_config = get_request_config(
-        request,
-        resolve_plugins=rel_path.startswith("replay/") or rel_path == "replay",
-    )
+    with measure_replay_io(request, "replay_request_config", storage=False):
+        request_config = get_request_config(
+            request,
+            resolve_plugins=rel_path.startswith("replay/") or rel_path == "replay",
+        )
     request.archivebox_config = request_config
     request.archivebox_snapshot_url = snapshot.url
     request.archivebox_snapshot = snapshot
@@ -1420,16 +1421,17 @@ def _build_snapshot_replay_response(request: HttpRequest, snapshot: Snapshot, pa
     plugin_preview_requested = (
         request.GET.get("preview") not in (None, "", "thumbnail") and not request.GET.get("raw") and not request.GET.get("files")
     )
-    rel_path, archive_result, fallback_relpaths = _resolve_archiveresult_relpath(
-        snapshot,
-        rel_path,
-        include_all_files=plugin_preview_requested,
-    )
-    # The completed hashes result is the seal marker. Its DB revision avoids
-    # stat/read of hashes.json on every replay asset and WACZ range request.
-    hashes_result = (
-        snapshot.archiveresult_set.filter(plugin="hashes", status="succeeded").values("id", "modified_at", "output_files").first()
-    )
+    with measure_replay_io(request, "replay_result_metadata", storage=False):
+        rel_path, archive_result, fallback_relpaths = _resolve_archiveresult_relpath(
+            snapshot,
+            rel_path,
+            include_all_files=plugin_preview_requested,
+        )
+        # The completed hashes result is the seal marker. Its DB revision avoids
+        # stat/read of hashes.json on every replay asset and WACZ range request.
+        hashes_result = (
+            snapshot.archiveresult_set.filter(plugin="hashes", status="succeeded").values("id", "modified_at", "output_files").first()
+        )
     hashes_files = hashes_result["output_files"] if hashes_result else None
     has_hashes = isinstance(hashes_files, dict) and any(
         isinstance(hashes_files.get(path), dict) for path in ("hashes.json", "hashes/hashes.json")

@@ -381,7 +381,7 @@ def _outside_timeout_boundary(records):
     return match[1], float(match[2]), float(match[3]), float(match[6])
 
 
-@pytest.mark.parametrize("hold", ["replay_preheaders", "built_no_headers", "late_classification"])
+@pytest.mark.parametrize("hold", ["replay_preheaders", "built_no_headers", "late_classification", "result_metadata"])
 def test_preheader_timeout_reports_reached_replay_boundary(snapshot, initialized_archive, monkeypatch, hold):
     from threading import Event
 
@@ -393,6 +393,7 @@ def test_preheader_timeout_reports_reached_replay_boundary(snapshot, initialized
     monkeypatch.setattr("archivebox.core.replay_admission._REPLAY_PREHEADER_TIMEOUT_SECONDS", 1.0)
     scope = replay_scope(snapshot)
     original_build = views._build_snapshot_replay_response
+    original_metadata = views._resolve_archiveresult_relpath
 
     async def run():
         loop = asyncio.get_running_loop()
@@ -409,6 +410,11 @@ def test_preheader_timeout_reports_reached_replay_boundary(snapshot, initialized
             assert release_build.wait(5)
             return original_build(*args, **kwargs)
 
+        def hold_result_metadata(*args, **kwargs):
+            loop.call_soon_threadsafe(build_waiting.set)
+            assert release_build.wait(5)
+            return original_metadata(*args, **kwargs)
+
         class Handler(ArchiveBoxASGIHandler):
             async def run_get_response(self, request):
                 response = await super().run_get_response(request)
@@ -417,7 +423,9 @@ def test_preheader_timeout_reports_reached_replay_boundary(snapshot, initialized
                     await release_built.wait()
                 return response
 
-        if hold != "built_no_headers":
+        if hold == "result_metadata":
+            monkeypatch.setattr(views, "_resolve_archiveresult_relpath", hold_result_metadata)
+        elif hold != "built_no_headers":
             monkeypatch.setattr(views, "_build_snapshot_replay_response", hold_during_build)
         if hold == "late_classification":
             request_started.connect(hold_before_classification, sender=Handler)
@@ -446,11 +454,17 @@ def test_preheader_timeout_reports_reached_replay_boundary(snapshot, initialized
                 release_built.set()
                 request_started.disconnect(hold_before_classification, sender=Handler)
                 await client.wait(timeout=5)
-        stage, classification_ms, callback_late_ms, armed_ms = _outside_timeout_boundary(logs.records)
-        assert stage == ("built_no_headers" if hold == "built_no_headers" else "replay_preheaders")
-        assert (classification_ms >= 1000) == (hold == "late_classification")
-        assert (armed_ms >= 1000) == (hold == "late_classification")
-        assert callback_late_ms >= 0
+        if hold == "result_metadata":
+            timeouts = [record.getMessage() for record in logs.records if record.getMessage().startswith("Replay preheader timeout")]
+            assert len(timeouts) == 1
+            assert timeouts[0].startswith("Replay preheader timeout during replay_result_metadata after ")
+            assert not any("private-marker" in record.getMessage() for record in logs.records)
+        else:
+            stage, classification_ms, callback_late_ms, armed_ms = _outside_timeout_boundary(logs.records)
+            assert stage == ("built_no_headers" if hold == "built_no_headers" else "replay_preheaders")
+            assert (classification_ms >= 1000) == (hold == "late_classification")
+            assert (armed_ms >= 1000) == (hold == "late_classification")
+            assert callback_late_ms >= 0
         assert app.active == 0 and client.output_queue.empty()
 
     asyncio.run(run())

@@ -1475,7 +1475,7 @@ def serve_static_with_byterange_support(
             pinned,
             statobj,
         ):
-            with measure_replay_phase(request, "prepare_output"):
+            with measure_replay_io(request if is_archive_replay else None, "prepare_output", storage=False):
                 response = _serve_static_response(
                     request,
                     path,

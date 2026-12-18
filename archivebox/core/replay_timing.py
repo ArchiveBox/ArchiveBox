@@ -305,6 +305,8 @@ def _attach_slow_phases(span, phases, durations, observed_at, timeout_at, final_
         {
             f"archivebox.replay.{phase}_duration_ms": _milliseconds(durations[phase])
             for phase in (
+                "replay_request_config",
+                "replay_result_metadata",
                 "output_lookup",
                 "output_root_lookup",
                 "output_path_open",
