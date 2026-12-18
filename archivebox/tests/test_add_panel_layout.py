@@ -23,6 +23,7 @@ def test_add_filter_panel_tracks_native_textarea_resize(live_server, browser_run
         page.locator("#id_password").fill("testpassword")
         page.locator('input[type="submit"]').click()
         page.goto(f"{origin}/add/")
+        expect(page.get_by_role("heading", name="Add URLs to Your Archive", exact=True)).to_be_visible()
         editor = page.locator('textarea[name="url"]')
         panel = page.locator(".detected-urls-panel")
         expect(panel).to_be_hidden()

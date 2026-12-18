@@ -196,7 +196,7 @@ def test_add_rule_composer_and_concurrency_save_existing_values(initialized_arch
             if artifact_dir := os.environ.get("ABX_SETTINGS_ARTIFACT_DIR"):
                 artifacts = Path(artifact_dir)
                 artifacts.mkdir(parents=True, exist_ok=True)
-                page.get_by_role("heading", name="Create a new Crawl", exact=True).click()
+                page.get_by_role("heading", name="Add URLs to Your Archive", exact=True).click()
                 page.screenshot(path=str(artifacts / "add.png"), full_page=True)
             # Opening Add and editing its rules never opens the folder picker.
             assert not folder_requests, folder_requests

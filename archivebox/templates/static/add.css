@@ -700,9 +700,12 @@
   .checkbox-field .help-text { grid-column: 2; }
 }
 
+@media (max-width: 389px) {
+  .crawl-heading { grid-template-columns: 1fr; }
+}
+
 @media (max-width: 370px) {
   .tags-persona-row, .tags-persona-row.has-folder { grid-template-columns: minmax(0, 1fr); }
-  .crawl-heading { grid-template-columns: 1fr; }
 }
 
 #stdout {
