@@ -1,0 +1,39 @@
+archivebox/core/templates/static/directory_index.html
+  s_0bec82fa9a1897::t_69de5739951764 278,637-638,705-714,849
+archivebox/core/templates/static/highlight.html
+  s_0bec82fa9a1897::t_4c3f4d263b2345 22-23,27-28
+archivebox/misc/serve_static.py
+  s_0bec82fa9a1897::t_e82205024ec623 664-666,672-673,786,806,1576,1588,1613-1638
+archivebox/templates/core/snapshot.html
+  s_0bec82fa9a1897::t_ce793f4c0f3ac3 1503-1509,1532,1829,1831-1840
+archivebox/templates/includes/preview_height.html
+  s_0bec82fa9a1897::t_a34b8dfa49dfe5 3-4
+archivebox/tests/test_model_preview.py
+  s_0bec82fa9a1897::t_ec3717cd92216c 72-73,86,96,109
+archivebox/tests/test_provider_plugin_replay.py
+  s_0bec82fa9a1897::t_3e24f0957242e8 227,237,240-246
+archivebox/tests/test_serve_static.py
+  s_0bec82fa9a1897::t_42e5c9e8812b94 373-374,695,754,758-781,1144,1186
+archivebox/tests/test_snapshot_natural_preview_height.py
+  s_0bec82fa9a1897::t_e4da44013ac229 9,81-135
+archivebox/tests/test_snapshot_output_stacks.py
+  s_0bec82fa9a1897::t_eb2f02910da84c 619-621,624,629-635
+archivebox/tests/test_zip_preview.py
+  s_0bec82fa9a1897::t_a6735d83cd8ff5 93,124-130,133-134
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "2b57954095ae913110f88e4f8db408925f1f8d79",
+  "prompts": {},
+  "sessions": {
+    "s_0bec82fa9a1897": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a272e8-7d04-7193-bf17-fe291ad7d68c",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}

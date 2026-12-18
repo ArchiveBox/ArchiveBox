@@ -1,0 +1,33 @@
+archivebox/core/sqlite_backend/base.py
+  s_8e36546bbe8b4a::t_adc5583cb37405 193-225,239,242-243,262,277-278,299,318-321,323-328,338-341,344,373-374
+  s_8e36546bbe8b4a::t_4c837a68864d54 336-337,342-343,354-357
+archivebox/core/list_results_util.py
+  s_8e36546bbe8b4a::t_62a1d6549e3f91 306-309,321-322,328-329,331-333,335-339
+  s_8e36546bbe8b4a::t_b132c9d7c26260 320
+  s_8e36546bbe8b4a::t_0cd958804c921f 298,300-301,314,319,323,340-344
+  s_8e36546bbe8b4a::t_cdb235f6dadd0e 295-296,369,373-375,378,385
+  s_8e36546bbe8b4a::t_7e620be36ec448 324-327,330,334
+archivebox/tests/test_sqlite_backend.py
+  s_8e36546bbe8b4a::t_b132c9d7c26260 112,119-120,123-134,136-137
+  s_8e36546bbe8b4a::t_50806a36a9461a 113-118,121-122,135,138-140,146
+archivebox/tests/test_ui_list_results.py
+  s_8e36546bbe8b4a::t_dd7d274675586e 673-676,678-693
+  s_8e36546bbe8b4a::t_c0597b4b9d9ff7 694-711
+  s_8e36546bbe8b4a::t_8b3a0a336e29fb 677
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "eadda845e41eac35a8ae95fac27dd8c855b28557",
+  "prompts": {},
+  "sessions": {
+    "s_8e36546bbe8b4a": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a272eb-850c-7f13-a6c4-6ee8531c7ac4",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}

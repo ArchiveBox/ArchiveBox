@@ -1,0 +1,35 @@
+archivebox/config/common.py
+  s_0bec82fa9a1897::t_26393346137ab9 797,831-834,843-845
+archivebox/core/asgi.py
+  s_aede334107d1c1::t_3632dd8c6cfab6 10,13-17,20,36-79,135-136
+archivebox/core/card_cache.py
+  s_aede334107d1c1::t_86008006a64ff6 52-53,68,142-147,150,159-160
+archivebox/core/views.py
+  s_aede334107d1c1::t_8b63495fd63ef3 9,1181-1192,1665-1669,1685-1693
+archivebox/tests/test_memento.py
+  s_aede334107d1c1::t_8c0a8ed7eb2c44 1,77-81,684-690,727-745
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "e1071089151d78acf855b8826c82583d6fb5beb4",
+  "prompts": {},
+  "sessions": {
+    "s_0bec82fa9a1897": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a272e8-7d04-7193-bf17-fe291ad7d68c",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    },
+    "s_aede334107d1c1": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27305-d3d7-7381-88da-f001ac97ba6c",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}

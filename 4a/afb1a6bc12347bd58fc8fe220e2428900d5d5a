@@ -1,0 +1,50 @@
+archivebox/misc/progress.py
+  s_53684f69a960d9::t_2eb02b6eba6e7b 100-102,104-105,109-110,113,115-116,128-143,145-147,154-176,219-220,287-288,291,336-341
+  s_53684f69a960d9::t_964b8a68e97d17 144
+  s_53684f69a960d9::t_ee15e7d9700481 92,108,119-127,149,188,191-192
+  s_53684f69a960d9::t_bf65ee1568295d 103,107,114,178-183,185
+  s_53684f69a960d9::t_141ccc896fffbe 70,106,111-112,117-118,177,184,221-222,342-344
+archivebox/tests/test_migrations_07_to_09.py
+  s_53684f69a960d9::t_227092db83327e 84-86
+archivebox/misc/db.py
+  s_53684f69a960d9::t_141ccc896fffbe 18
+  s_53684f69a960d9::t_2eb02b6eba6e7b 761,766-767,771-773
+archivebox/core/migrations/0042_snapshot_output_size.py
+  s_a385c0da60da94::t_cd84e5f696cd45 12
+archivebox/core/migrations/0045_archiveresult_unique_hook.py
+  s_a385c0da60da94::t_e948b5d1b9709a 17
+archivebox/core/migrations/0050_snapshot_permissions_not_null.py
+  s_a385c0da60da94::t_c8a830b5567260 29
+archivebox/crawls/migrations/0016_hydrate_crawl_permissions.py
+  s_a385c0da60da94::t_6d9a6a6aa8057a 115
+archivebox/crawls/migrations/0019_crawlschedule_config.py
+  s_a385c0da60da94::t_7c9f87a25ea8aa 8
+archivebox/machine/migrations/0020_repair_process_binary_iface_links.py
+  s_a385c0da60da94::t_705f3fa674a4a2 37
+archivebox/personas/migrations/0004_hydrate_persona_permissions.py
+  s_a385c0da60da94::t_6546e22a6305a3 110
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "4aafb1a6bc12347bd58fc8fe220e2428900d5d5a",
+  "prompts": {},
+  "sessions": {
+    "s_53684f69a960d9": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27dd2-43bc-7d20-8231-11ffe9ce2234",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    },
+    "s_a385c0da60da94": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27a3d-1db2-7300-8185-846d1644b58a",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}

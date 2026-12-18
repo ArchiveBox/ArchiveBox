@@ -1,0 +1,22 @@
+archivebox/tests/test_cli_manage.py
+  s_53684f69a960d9::t_a0ede405ca2a92 53
+  s_53684f69a960d9::t_4da90cda90c0a5 48-52,54-77
+archivebox/core/management/commands/vacuum.py
+  s_53684f69a960d9::t_b3e1eb9d8fea08 1-34
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "6928a367ffd792c00549140cbf4620ace2aff387",
+  "prompts": {},
+  "sessions": {
+    "s_53684f69a960d9": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27dd2-43bc-7d20-8231-11ffe9ce2234",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}

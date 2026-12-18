@@ -1,0 +1,45 @@
+archivebox/misc/progress.py
+  s_53684f69a960d9::t_35c8a2c715c4ba 1-275
+archivebox/misc/checks.py
+  s_53684f69a960d9::t_35c8a2c715c4ba 8,46-51
+archivebox/cli/archivebox_update.py
+  s_a385c0da60da94::t_fcbb442394e94b 11,21,126-128,154-166,192-193,660,710-711,747-748,807-843,897-898,956
+archivebox/core/migrations/0023_upgrade_to_0_9_0.py
+  s_53684f69a960d9::t_6bd16c773c28a5 10,156,189,196,228,235,265,495,505,518-521,531
+archivebox/core/migrations/0027_copy_archiveresult_to_process.py
+  s_53684f69a960d9::t_3b8c40fbeb4907 8,326,378,388-392
+archivebox/core/migrations/0029_migrate_archiveresult_to_uuid_pk.py
+  s_a385c0da60da94::t_a7b162442f3861 7,122,165
+archivebox/core/rescan.py
+  s_a385c0da60da94::t_c15a9febe816e4 19,257,290-292,303,308
+archivebox/misc/db.py
+  s_a385c0da60da94::t_50a2cf7923c260 744-746,761-779
+archivebox/tests/test_migrations_07_to_09.py
+  s_53684f69a960d9::t_bfaa7b6032cdb3 11-12,14,16-17,24,61-93,99-100
+archivebox/workers/runner.py
+  s_a385c0da60da94::t_9236cc5b00291e 58,1795-1798
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "09a494be321401fc4b521ac431930842d69ce826",
+  "prompts": {},
+  "sessions": {
+    "s_53684f69a960d9": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27dd2-43bc-7d20-8231-11ffe9ce2234",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    },
+    "s_a385c0da60da94": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27a3d-1db2-7300-8185-846d1644b58a",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}

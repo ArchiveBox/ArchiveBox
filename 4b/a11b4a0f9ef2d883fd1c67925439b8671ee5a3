@@ -1,0 +1,16 @@
+archivebox/tests/test_sidebar_object_modes.py
+  h_923c208e183a7b 98-101
+archivebox/tests/test_ui_admin_snapshot.py
+  h_923c208e183a7b 2330
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "4ba11b4a0f9ef2d883fd1c67925439b8671ee5a3",
+  "prompts": {},
+  "humans": {
+    "h_923c208e183a7b": {
+      "author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
