@@ -78,6 +78,127 @@
         const slot = toggle.querySelector('[name="url_filters_only_new"]') ? onlyNewSlot : sameDomainToggleSlot;
         slot.appendChild(toggle);
     }
+    // Move the existing inputs, keeping their listeners, draft text and the
+    // single named textarea that the preview and the server both read.
+    const filterGrid = form.querySelector('.url-filters-grid');
+    const editorTemplate = document.getElementById('url-filter-editor');
+    const ruleSummaries = {};
+    filterGrid.parentElement.querySelector('.help-text').textContent = 'Exclude rules take priority.';
+    for (const column of filterGrid.querySelectorAll('.url-filters-column')) {
+        const editor = editorTemplate.content.firstElementChild.cloneNode(true);
+        const title = column.querySelector('.url-filter-label').textContent.trim();
+        const widget = column.querySelector('.config-url-rules');
+        const raw = widget.querySelector('.config-rule-raw');
+        const builder = widget.querySelector('.config-rule-builder');
+        const regex = editor.querySelector('.regex-panel');
+        const tablist = editor.querySelector('[role="tablist"]');
+        const tabs = [...tablist.children];
+        editor.querySelector('.url-filter-label').textContent = title;
+        ruleSummaries[raw.name] = editor.querySelector('.rule-summary');
+        tablist.setAttribute('aria-label', title);
+        raw.setAttribute('aria-label', title + ' regex rules');
+        const caption = widget.querySelector('.config-rule-caption');
+        caption.textContent = 'One regex or domain per line.';
+        regex.append(raw, caption);
+        builder.after(regex);
+        widget.prepend(tablist);
+        // The shared control includes its stylesheet alongside the inputs.
+        column.querySelector('.url-filter-label-row').remove();
+        editor.append(...column.children);
+        column.replaceWith(editor);
+        if (raw.name === 'url_filters_denylist') filterGrid.prepend(editor);
+
+        const panels = [builder, regex];
+        function selectTab(index) {
+            tabs.forEach((tab, i) => {
+                tab.setAttribute('aria-selected', String(i === index));
+                tab.tabIndex = i === index ? 0 : -1;
+                panels[i].hidden = i !== index;
+            });
+        }
+        tabs.forEach((tab, i) => {
+            const panel = panels[i];
+            panel.id = raw.id + (i ? '_regex' : '_normal');
+            tab.id = panel.id + '_tab';
+            tab.setAttribute('aria-controls', panel.id);
+            panel.setAttribute('role', 'tabpanel');
+            panel.setAttribute('aria-labelledby', tab.id);
+            tab.addEventListener('click', () => selectTab(i));
+            tab.addEventListener('keydown', event => {
+                if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+                event.preventDefault();
+                const next = event.key === 'Home' ? 0 : event.key === 'End' ? 1 : 1 - i;
+                selectTab(next);
+                tabs[next].focus();
+            });
+        });
+        // A rejected pattern is editable in the Regex tab, including when the
+        // user had closed the editor before submitting.
+        const invalid = form.querySelector('.url-filters-field .error')?.textContent.includes(raw.dataset.configKey);
+        editor.open = Boolean(invalid);
+        // The rule composer endpoint requires a superuser. Public Add can
+        // still enter domains and patterns directly in the named field.
+        selectTab(invalid || !editorTemplate.hasAttribute('data-can-compose') ? 1 : 0);
+    }
+
+    const savePages = document.getElementById('save-pages');
+    const importURLs = document.getElementById('import-urls');
+    const importOptions = document.getElementById('import-options');
+    const crawlFields = document.getElementById('crawl-fields');
+    const depthChoices = document.getElementById('id_depth');
+    const moreDepths = document.getElementById('more-depths');
+    const depthHelp = document.getElementById('depth-help');
+    const moreOptions = document.getElementById('more-options');
+    const excludeEditor = form.elements.url_filters_denylist.closest('details');
+    const filterSection = excludeEditor.closest('.crawl-options');
+
+    // The Import chooser shares a draft with Save. Switching tabs never
+    // changes the submitted depth, even when a bulk action prefilled it.
+    function showImport(open) {
+        importOptions.hidden = !open;
+        crawlFields.hidden = open;
+        savePages.setAttribute('aria-pressed', String(!open));
+        importURLs.setAttribute('aria-pressed', String(open));
+    }
+    importURLs.addEventListener('click', () => showImport(true));
+    savePages.addEventListener('click', () => showImport(false));
+    document.getElementById('follow-links').addEventListener('click', () => {
+        showImport(false);
+        const current = Number(form.elements.depth.value) || 1;
+        depthChoices.querySelector('input[value="' + current + '"]').click();
+        depthChoices.querySelector('input:checked').focus();
+    });
+
+    function showMoreDepths(expanded) {
+        for (const choice of form.elements.depth) {
+            if (Number(choice.value) > 1) choice.closest('label').hidden = !expanded;
+        }
+        depthChoices.classList.toggle('expanded', expanded);
+        moreDepths.hidden = expanded;
+    }
+    moreDepths.addEventListener('click', () => {
+        showMoreDepths(true);
+        depthChoices.querySelector('input:checked').focus();
+    });
+
+    // Move the same filter inputs next to depth when following links. Keep
+    // rules and drafts intact when returning to a list of individual pages.
+    function showDepthFilters() {
+        const depth = Number(form.elements.depth.value);
+        depthHelp.querySelector('span').hidden = depth < 2;
+        if (depth > 1) showMoreDepths(true);
+        if (depth > 0) {
+            if (moreOptions.contains(filterSection)) depthChoices.closest('.crawl-depth').after(filterSection);
+            filterSection.open = excludeEditor.open = true;
+        } else {
+            if (!moreOptions.contains(filterSection)) moreOptions.querySelector('summary').after(filterSection);
+            if (!filterSection.querySelector('.errorlist')) filterSection.open = excludeEditor.open = false;
+            showMoreDepths(false);
+        }
+    }
+    depthChoices.addEventListener('change', showDepthFilters);
+    depthChoices.addEventListener('click', showDepthFilters);
+
     const personaConfigData = JSON.parse(document.getElementById('add-persona-config').textContent);
     const personaSelect = document.querySelector('select[name="persona"]');
     const personaStatus = document.getElementById('add-persona-status');
@@ -282,7 +403,51 @@
         document.querySelectorAll('.plugin-config-form').forEach(settings => settings.dispatchEvent(new Event('plugin-config-updated')));
     }
 
+    // Setup opens in a separate tab. Let users apply their changes without
+    // reloading a draft or switching to a new identity on their behalf.
+    const personaLinks = form.querySelector('.persona-links');
+    const refreshPersonas = document.getElementById('refresh-personas');
+    personaLinks?.addEventListener('click', event => {
+        const link = event.target.closest('a');
+        if (!link) return;
+        refreshPersonas.dataset.edited = link.dataset.profile || '';
+        refreshPersonas.hidden = false;
+    });
+    refreshPersonas?.addEventListener('click', async () => {
+        refreshPersonas.disabled = true;
+        try {
+            // Reuse Add's permission-filtered choices and edit links. The
+            // general personas API is paginated and includes config data.
+            const response = await fetch(location.pathname);
+            if (!response.ok) throw new Error();
+            const fresh = new DOMParser().parseFromString(await response.text(), 'text/html');
+            const profiles = fresh.querySelector('#id_persona');
+            const links = fresh.querySelector('.persona-links');
+            if (!profiles || !links) throw new Error();
+            const selected = personaSelect.value;
+            if (![...profiles.options].some(option => option.value === selected)) throw new Error();
+            personaSelect.replaceChildren(...profiles.options);
+            personaSelect.value = selected;
+            personaLinks.replaceChildren(...links.children);
+            if (personaSelect.length > 1) form.querySelector('.persona-help')?.remove();
+            // Reload edited settings through the usual persona loader. Just
+            // adding a profile should leave current crawl overrides intact.
+            personaConfigData.personas = {};
+            updatePersonaButtonHighlights(selected);
+            if (refreshPersonas.dataset.edited === selected) await selectPersona(selected, saveFormState, true);
+            refreshPersonas.hidden = true;
+            personaSelect.focus();
+        } catch {
+            personaStatus.textContent = 'Could not refresh personas. Reload to try again.';
+        } finally {
+            refreshPersonas.disabled = false;
+        }
+    });
+
     function updatePersonaButtonHighlights(personaName) {
+        for (const link of form.querySelectorAll('.persona-links [data-profile]')) {
+            link.hidden = link.dataset.profile !== personaName;
+        }
         document.querySelectorAll('.persona-preset-btn').forEach(btn => {
             const isActive = (btn.dataset.persona || '') === (personaName || '');
             btn.classList.toggle('persona-preset-btn-active', isActive);
@@ -524,7 +689,11 @@
     function getEffectiveFilterPatterns(key, fallbackSelector) {
         const fallbackField = document.querySelector(fallbackSelector);
         const fallbackPatterns = splitFilterPatterns(fallbackField ? fallbackField.value : '');
-        const configPatterns = splitFilterPatterns(getConfigOverrideValue(key));
+        // The single-line advanced config input mirrors the textarea without
+        // newlines. That concatenated copy is not an additional pattern.
+        const config = getConfigOverrideValue(key);
+        if (fallbackField && config === fallbackField.value.trim().replace(/[\r\n]/g, '')) return fallbackPatterns;
+        const configPatterns = splitFilterPatterns(config);
         return Array.from(new Set([...fallbackPatterns, ...configPatterns]));
     }
 
@@ -1238,7 +1407,11 @@
         preferredPersona = [personaCookie, state.persona].find(name => options.some(option => option.value === name));
         // A validation response already holds the submitted values, including
         // fields the user may have changed after choosing a persona.
-        if (form.hasAttribute('data-bound')) return;
+        if (form.hasAttribute('data-bound')) {
+            showDepthFilters();
+            if (moreOptions.querySelector('.errorlist')) moreOptions.open = true;
+            return;
+        }
         const params = new URLSearchParams(location.search);
         const linkedPersona = params.getAll('persona').at(-1);
         const selectedPersona = linkedPersona === undefined && preferredPersona ? preferredPersona : initialPersona;
@@ -1314,6 +1487,7 @@
     }
 
     function finishRestoringFormState() {
+        showDepthFilters();
         queueSummaries();
         queueURLPreview();
         applyRequiredSearchPlugin();
@@ -1369,10 +1543,22 @@
         const filters = [depth ? `${depth} hop${depth === 1 ? '' : 's'}` : 'Just these URLs'];
         if (fields.url_filters_same_domain_only.checked) filters.push('Same domain only');
         if (fields.url_filters_subpaths_only.checked) filters.push('Subpaths only');
-        const include = getEffectiveFilterPatterns('URL_ALLOWLIST', '[name="url_filters_allowlist"]').length;
-        const exclude = getEffectiveFilterPatterns('URL_DENYLIST', '[name="url_filters_denylist"]').length;
-        if (include) filters.push(`${include} include rule${include === 1 ? '' : 's'}`);
-        if (exclude) filters.push(`${exclude} exclude rule${exclude === 1 ? '' : 's'}`);
+        for (const [name, summary] of Object.entries(ruleSummaries)) {
+            const input = fields[name];
+            const patterns = getEffectiveFilterPatterns(input.dataset.configKey, '#' + input.id);
+            const include = name === 'url_filters_allowlist';
+            const count = patterns.length;
+            if (!count) {
+                summary.textContent = 'No rules';
+                continue;
+            }
+            const rules = count === 1 ? 'rule' : 'rules';
+            filters.push(`${count} ${include ? 'include' : 'exclude'} ${rules}`);
+            // A domain is useful at a glance. Long generated expressions belong
+            // in the Regex tab and must never be rewritten from their summary.
+            const domain = patterns.find(isSimpleFilterPattern);
+            summary.textContent = domain ? domain + (count > 1 ? ` +${count - 1}` : '') : `${count} ${rules}`;
+        }
         document.getElementById('filter-summary').textContent = filters.join(' · ');
 
         // Reuse the units chosen by the quantity widgets, including fractional values.
@@ -1387,13 +1573,21 @@
         }
         document.getElementById('limit-summary').textContent = limits.join(' · ');
         document.getElementById('notes-summary').textContent = fields.notes.value;
+        const options = [];
+        if (!depth) options.push(filters.length > 1 ? filters.slice(1).join(' · ') : 'URL filters');
+        if (advancedSummary) options.push('Plugins');
+        options.push(fields.notes.value || 'Notes');
+        if (advancedSummary) options.push(fields.schedule.value || 'Schedule', 'Config');
+        document.getElementById('more-summary').textContent = options.join(' · ');
+        const paused = fields.start_paused?.checked;
+        const action = paused ? 'Create Crawl (paused)' : 'Create Crawl and Start Archiving';
+        submitButton.title = action;
+        submitButton.querySelector('.submit-detail').textContent = depth || paused || fields.schedule?.value.trim() ? action : 'Save pages';
         if (!advancedSummary) return;
         const selected = Array.from(pluginToggles).filter(toggle => toggle.checked).length;
         document.getElementById('plugin-summary').textContent = selected ? `${selected} selected` : 'Default capture plugins';
-        const paused = fields.start_paused.checked;
         const schedule = fields.schedule.value.trim();
         advancedSummary.textContent = [schedule, paused && 'Start paused'].filter(Boolean).join(' · ') || advancedHint;
-        submitButton.querySelector('.submit-detail').textContent = paused ? ' (paused)' : ' and Start Archiving';
     }
     function queueSummaries() {
         // Plugin presets may change dozens of controls in the same frame.
@@ -1408,6 +1602,7 @@
     function revealOptions(target) {
         const options = target?.closest('.crawl-options');
         if (options) options.open = true;
+        if (moreOptions.contains(target)) moreOptions.open = true;
     }
     form.addEventListener('invalid', event => revealOptions(event.target), true);
     function revealLinkedOptions() {
@@ -1415,13 +1610,16 @@
     }
     // A rejected submission can put its first error well below the initial viewport.
     const firstError = form.querySelector('.errorlist');
-    if (firstError) firstError.scrollIntoView({block: 'center'});
+    if (firstError) {
+        revealOptions(firstError);
+        firstError.scrollIntoView({block: 'center'});
+    }
     else revealLinkedOptions();
     window.addEventListener('hashchange', revealLinkedOptions);
 
     // Form submission handler
     form.addEventListener('submit', function(event) {
-        if (personaRequest) {
+        if (personaRequest || !importOptions.hidden) {
             event.preventDefault();
             return;
         }

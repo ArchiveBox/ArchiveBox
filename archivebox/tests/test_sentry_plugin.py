@@ -120,6 +120,7 @@ print(json.dumps({'persona': str(persona.pk), 'machine': str(Machine.current().p
             page.locator("#id_password").fill("testpass123")
             page.locator('input[type="submit"]').click()
             page.wait_for_url(origin + "/add/")
+            page.locator("#more-options > summary").click()
             page.locator(".crawl-options > summary").filter(has_text="Crawl Plugins").click()
 
             def expect_no_sentry_settings():

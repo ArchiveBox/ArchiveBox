@@ -73,6 +73,63 @@
                     </details>
                 </div>
                 {{ form.non_field_errors }}
+                <div class="form-field persona-field">
+                    <div class="field-label-with-icon">
+                        <svg class="add-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg>
+                        <label for="{{ form.persona.id_for_label }}">Persona<small> (configuration profile)</small>:</label>
+                    </div>
+                    {{ form.persona }}
+                    {% if form.persona.errors %}
+                        <div class="error">{{ form.persona.errors }}</div>
+                    {% endif %}
+                    {% if can_override_crawl_config %}
+                    <button type="button" id="refresh-personas" hidden>Refresh personas</button>
+                    <div class="persona-links">
+                        {% for profile in form.persona.field.queryset %}
+                        <a href="{% url 'admin:personas_persona_change' profile.pk %}" data-profile="{{ profile.name }}" target="_blank" rel="noopener"{% if profile.name != form.persona.value %} hidden{% endif %}>Cookies &amp; plugins ↗</a>
+                        {% endfor %}
+                        <a href="{% url 'admin:personas_persona_add' %}?import_mode=discovered" class="persona-import-btn" target="_blank" rel="noopener"><span aria-hidden="true">{% plugin_icon "chrome" %}</span> Import from Chrome</a>
+                    </div>
+                    {% if recent_personas|length <= 1 %}
+                    <span class="persona-help">Import your Chrome profile or set up cookies and plugins once for future crawls.</span>
+                    {% endif %}
+                    {% endif %}
+                    <span id="add-persona-status" role="status"></span>
+                </div>
+
+                <div class="add-tasks" role="group" aria-label="Add URLs">
+                    <button type="button" id="save-pages" aria-pressed="true" aria-controls="crawl-fields">
+                        <svg class="add-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12v18l-6-4-6 4Z"/></svg>Save these pages
+                    </button>
+                    <button type="button" id="import-urls" aria-pressed="false" aria-controls="import-options">
+                        <svg class="add-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-4-4 4 4 4-4M4 14v6h16v-6"/></svg>Import
+                    </button>
+                </div>
+                <div id="import-options" hidden>
+                    {% if can_override_crawl_config %}
+                    <a href="{% url 'importers:index' %}" target="_blank" rel="noopener">
+                        <svg class="add-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 11a8 8 0 0 1 8 8M5 4a15 15 0 0 1 15 15"/><circle cx="5" cy="19" r="1"/></svg>
+                        <span>Search results, social media, RSS feeds and more</span><strong>Importers ↗</strong>
+                    </a>
+                    {% endif %}
+                    <a href="https://extension.archivebox.io/" target="_blank" rel="noopener">
+                        <svg class="add-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M6.5 6.5h.01m3 0h.01"/></svg>
+                        <span>Bookmarks, browsing history or links from your phone</span><strong>Browser extension ↗</strong>
+                    </a>
+                    {% url 'opencode-agent' as agent_url %}
+                    {% if can_override_crawl_config and agent_url %}
+                    {% url 'admin:machine_machine_change' current_machine.pk as settings_url %}
+                    <a href="{% if request.archivebox_config.OPENCODE_ENABLED %}{{ agent_url }}{% else %}{{ settings_url }}#id_plugin_config__opencode__OPENCODE_ENABLED{% endif %}" target="_blank" rel="noopener">
+                        <svg class="add-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 4c0 5-3 8-8 8 5 0 8 3 8 8 0-5 3-8 8-8-5 0-8-3-8-8ZM19 2v6m-3-3h6"/></svg>
+                        <span>Describe a custom crawl in your own words</span><strong>{% if request.archivebox_config.OPENCODE_ENABLED %}Ask{% else %}Set up{% endif %} the AI agent ↗</strong>
+                    </a>
+                    {% endif %}
+                    <button type="button" id="follow-links" aria-controls="crawl-fields">
+                        <svg class="add-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="12" r="2.5"/><circle cx="18" cy="5" r="2.5"/><circle cx="18" cy="19" r="2.5"/><path d="m8.2 10.7 7.6-4.4m-7.6 7 7.6 4.4"/></svg>
+                        <span>Follow links from a starting page</span><strong>Set up crawl →</strong>
+                    </button>
+                </div>
+                <div id="crawl-fields">
                 <div class="form-section">
                     <div class="form-field">
                         <div class="url-workbench">
@@ -108,6 +165,32 @@
                         {% endif %}
                     </div>
 
+                    <div class="form-field crawl-depth">
+                        <div class="field-label-with-icon">
+                            <svg class="add-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="5" rx="1"/><rect x="3" y="16" width="6" height="5" rx="1"/><rect x="15" y="16" width="6" height="5" rx="1"/><path d="M12 8v4M6 16v-4h12v4"/></svg>
+                            {{ form.depth.label }}
+                        </div>
+                        <div id="id_depth" role="radiogroup" aria-label="{{ form.depth.label }}" aria-describedby="depth-help">
+                            {% for choice in form.depth %}
+                            <label title="{{ choice.choice_label }}"{% if choice.data.value != '1' and choice.data.value != '0' %} hidden{% endif %}>
+                                {{ choice.tag }}
+                                <span>
+                                    {% if choice.data.value == '1' %}<span aria-hidden="true" class="depth-star">★</span>{% endif %}
+                                    {% if choice.data.value == '0' %}Just these URLs{% else %}{{ choice.data.value }} hop{{ choice.data.value|pluralize }}{% endif %}
+                                </span>
+                            </label>
+                            {% endfor %}
+                        </div>
+                        <button type="button" id="more-depths" aria-controls="id_depth">More depths</button>
+                        <div class="help-text" id="depth-help" aria-live="polite">
+                            <strong>1 hop is usually enough.</strong> Each hop follows another level of links.
+                            <span hidden>Use strict filters here. Each extra hop can multiply the URL count.</span>
+                        </div>
+                        {% if form.depth.errors %}
+                            <div class="error">{{ form.depth.errors }}</div>
+                        {% endif %}
+                    </div>
+
                     <div class="tags-persona-row{% if form.folder %} has-folder{% endif %}">
                         <div class="form-field">
                             <div class="field-label-with-icon">
@@ -139,18 +222,6 @@
                         </div>
                         {% endif %}
 
-                        <div class="form-field persona-field">
-                            <div class="field-label-with-icon">
-                                <svg class="add-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg>
-                                <label for="{{ form.persona.id_for_label }}">Persona<small> (configuration profile)</small>:</label>
-                            </div>
-                            {{ form.persona }}
-                            {% if form.persona.errors %}
-                                <div class="error">{{ form.persona.errors }}</div>
-                            {% endif %}
-                            <span id="add-persona-status" role="status"></span>
-                        </div>
-
                         <div class="form-field permissions-field">
                             <div class="field-label-with-icon">
                                 <span class="field-label-icon" aria-hidden="true">{{ "private"|permission_icon }}</span>
@@ -165,19 +236,21 @@
                 </div>
 
                 <details class="form-section crawl-options"{% if form.depth.errors or form.url_filters.errors %} open{% endif %}>
-                    <summary><svg class="add-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M6 12h12m-9 6h6"/></svg>Archive depth &amp; URL filters<span class="crawl-summary" id="filter-summary"></span></summary>
+                    <summary><svg class="add-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M6 12h12m-9 6h6"/></svg>URL filters<span class="crawl-summary" id="filter-summary"></span></summary>
                     <div class="settings-row">
-                        <div class="form-field">
-                            {{ form.depth.label_tag }}
-                            {{ form.depth }}
-                            {% if form.depth.errors %}
-                                <div class="error">{{ form.depth.errors }}</div>
-                            {% endif %}
-                            <div class="help-text">Controls how many links deep the crawl will follow from the starting URLs.</div>
-                            <div id="same-domain-toggle-slot"></div>
-                        </div>
-
+                        <div id="same-domain-toggle-slot"></div>
                         <div class="form-field url-filters-field">
+                            {# The shared widget also serves Domains. Only Add groups each editor under its own disclosure. #}
+                            <template id="url-filter-editor"{% if can_override_crawl_config %} data-can-compose{% endif %}>
+                                <details class="url-filters-column">
+                                    <summary><span class="url-filter-label"></span><span class="rule-summary"></span></summary>
+                                    <div role="tablist">
+                                        <button type="button" role="tab">Normal</button>
+                                        <button type="button" role="tab">Regex</button>
+                                    </div>
+                                    <div role="tabpanel" class="regex-panel"></div>
+                                </details>
+                            </template>
                             {{ form.url_filters }}
                             {% if form.url_filters.errors %}
                                 <div class="error">{{ form.url_filters.errors }}</div>
@@ -253,6 +326,8 @@
                     </div>
                 </details>
 
+                <details id="more-options" class="crawl-options">
+                    <summary><svg class="add-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></svg>More options<span class="crawl-summary" id="more-summary"></span></summary>
                 {% if can_override_crawl_config %}
                 <details class="form-section crawl-options"{% if form.main_plugins.errors or form.page_setup_plugins.errors or form.media_plugins.errors or form.text_plugins.errors or form.metadata_plugins.errors or form.postprocessing_plugins.errors or form.other_plugins.errors %} open{% endif %}>
                     <summary><svg class="add-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3v5m8-5v5M5 8h14v3a7 7 0 0 1-14 0ZM12 18v3"/></svg>Crawl Plugins<span class="crawl-summary" id="plugin-summary"></span></summary>
@@ -262,7 +337,6 @@
                     </p>
 
                     <div class="plugin-presets">
-                        <a href="/admin/personas/persona/add/" class="persona-import-btn" target="_blank" rel="noopener"><span aria-hidden="true">{% plugin_icon "chrome" %}</span> Import from Chrome</a>
                         <span class="preset-label">Presets:</span>
                         <a href="/admin/personas/persona/add/" class="preset-btn persona-create-btn" target="_blank" rel="noopener" title="Create new profile / import from Chrome" aria-label="Create new profile / import from Chrome">➕</a>
                         {% for persona in recent_personas %}
@@ -335,9 +409,11 @@
                 </details>
                 {% endif %}
 
+                </details>
+
                 <div class="crawl-actions">
                     <div id="only-new-toggle-slot"></div>
-                    <button type="submit" id="submit"{% if can_override_crawl_config %} data-settings-submit disabled{% endif %}><svg class="add-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span>Create Crawl<span class="submit-detail"> and Start Archiving</span></span></button>
+                    <button type="submit" id="submit" title="Create Crawl and Start Archiving"{% if can_override_crawl_config %} data-settings-submit disabled{% endif %}><svg class="add-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span class="submit-detail">Save pages</span></button>
                 </div>
                 <div class="crawl-explanation">
                     <button type="button" class="crawl-tip-dismiss" aria-label="Dismiss tip">×</button>
@@ -349,6 +425,7 @@
                         <strong>Tip:</strong> Instantly save a single URL by visiting
                         <code class="crawl-tip-url"><span class="crawl-tip-url-prefix">{{ web_base_url }}/web/</span><span class="crawl-tip-url-target">https://example.com/url_to_save</span></code>
                     </p>
+                </div>
                 </div>
             </form>
             {% if can_override_crawl_config %}{% include "core/folder_dialog.html" with search_field_assets_in_head=True %}{% endif %}

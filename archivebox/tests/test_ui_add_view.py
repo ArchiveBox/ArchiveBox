@@ -607,7 +607,7 @@ def test_add_view_persona_switch_restores_automatic_concurrency(public_add_enabl
         assert pending == {"personaBusy": "true", "settingLocked": True, "urlLocked": False, "submitted": False}
         expect(persona).to_have_value("Default")
         expect(concurrency).to_have_value("0")
-        submit = page.get_by_role("button", name="Create Crawl and Start Archiving", exact=False)
+        submit = page.get_by_role("button", name="Save pages", exact=True)
         expect(submit).to_be_enabled()
         url_field.fill("This text needs a URL.")
         page.locator(".crawl-options > summary").filter(has_text="Crawl limits").click()
@@ -677,6 +677,7 @@ def test_add_view_linked_persona_config_wins_over_saved_persona(public_add_enabl
         config = page.locator('input[name="config"]')
         assert json.loads(config.input_value())["TIMEOUT"] == 61
         assert "PLUGINS" not in json.loads(config.input_value())
+        page.locator("#more-options > summary").click()
         page.locator(".crawl-options > summary").filter(has_text="Crawl Plugins").click()
         wget = page.get_by_role("switch", name="Enable wget from sidebar", exact=True)
         expect(wget).to_be_checked()
@@ -858,6 +859,7 @@ def test_add_view_selection_wins_over_persona_enable_default(public_add_enabled,
         page.locator('[name="password"]').fill("testpassword")
         page.get_by_role("button", name="Log in", exact=True).click()
         page.goto(f"{host}/add/")
+        page.locator("#more-options > summary").click()
         page.locator(".crawl-options > summary").filter(has_text="Crawl Plugins").click()
         wget = page.get_by_role("switch", name="Enable wget from sidebar", exact=True)
         expect(wget).not_to_be_checked()
@@ -871,7 +873,7 @@ def test_add_view_selection_wins_over_persona_enable_default(public_add_enabled,
                 response.request.is_navigation_request() and response.request.method == "POST" and response.url == f"{host}/add/"
             ),
         ) as submission:
-            page.get_by_role("button", name="Create Crawl and Start Archiving", exact=False).click()
+            page.get_by_role("button", name="Save pages", exact=True).click()
         assert submission.value.status == 302
         browser.close()
 

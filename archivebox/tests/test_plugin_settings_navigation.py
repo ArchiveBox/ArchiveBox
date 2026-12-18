@@ -50,6 +50,7 @@ def test_settings_keyboard_validation_and_persona_state(initialized_archive, bro
             for route in ("/add/", machine_url, persona_url):
                 plain.goto(base + route)
                 if route == "/add/":
+                    plain.locator("#more-options > summary").click()
                     plain.locator(".crawl-options > summary").filter(has_text="Crawl Plugins").click()
                 panels = plain.get_by_role("tabpanel")
                 assert panels.count() > 10
@@ -63,6 +64,7 @@ def test_settings_keyboard_validation_and_persona_state(initialized_archive, bro
                 page.goto(base + route, wait_until="commit")
                 page.wait_for_function("document.readyState !== 'loading'")
                 if route == "/add/":
+                    page.locator("#more-options > summary").click()
                     page.locator(".crawl-options > summary").filter(has_text="Crawl Plugins").click()
                 first_tab = page.locator('#plugin-settings [role="tab"]').first
                 expect(first_tab).to_be_disabled()
