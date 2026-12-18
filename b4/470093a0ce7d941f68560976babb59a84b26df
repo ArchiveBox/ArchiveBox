@@ -1,0 +1,21 @@
+archivebox/storage/backends.py
+  s_3edee46b0f31d6::t_698f935e38eb0e 61-68
+archivebox/storage/replay.py
+  s_3edee46b0f31d6::t_dce548016e71e9 119-130,133-137,140,142-143,149-155,178-180
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "b4470093a0ce7d941f68560976babb59a84b26df",
+  "prompts": {},
+  "sessions": {
+    "s_3edee46b0f31d6": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a28380-f9c0-78b0-892c-7fe6b1158a07",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
