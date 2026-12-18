@@ -1,3 +1,6 @@
+# ci-workers: 1
+# These tests each launch Chrome and wait for readiness on a real server.
+# Running several at once can time out before the DevTools socket opens.
 """
 Tests for archivebox run CLI command.
 

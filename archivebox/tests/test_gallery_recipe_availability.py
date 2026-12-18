@@ -1,3 +1,5 @@
+# ci-workers: 1
+# Keep the timed Chrome login and replay separate from HTTP load tests.
 import importlib.util
 import json
 import os
