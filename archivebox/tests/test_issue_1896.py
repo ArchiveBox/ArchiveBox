@@ -1,4 +1,7 @@
 # ci-runner: hosted
+# ci-workers: 2
+# Each CLI starts its own supervisor and browser. Four concurrent starts
+# on a hosted runner can exhaust the Chrome debug port startup budget.
 # The CLI must finish the capture in both Chrome isolation modes. The shared
 # host can hit its memory reserve and kill snapshot Chrome during startup.
 """Regression coverage for collection cookie paths and config edits on upgrade."""

@@ -770,25 +770,13 @@ body.popup.change-form #content:has(.archivebox-fields) {
 }
 @keyframes ab-flow { to { background-position-x: 8px; } }
 
-/* The desktop sidebar becomes one scrollable strip, so even the first
-   setting stays within reach on a phone. Keep the plugin switches live. */
+/* Keep the shared vertical tab list and its scrollbar on narrow screens. */
 @media (max-width: 700px) {
     :is(#machine_form, #persona_form) #plugin-settings {
         .plugin-settings-sidebar { padding: 10px 0 4px; }
         .plugin-settings-sidebar-heading { display: none; }
         .plugin-settings-search { margin: 0 10px 6px; }
         .plugin-settings-search input { font-size: 16px; }
-        .plugin-settings-tabs {
-            display: flex;
-            flex: none;
-            overflow: auto hidden;
-            overscroll-behavior-x: contain;
-            scrollbar-width: thin;
-            scrollbar-gutter: auto;
-            padding-inline: 10px;
-        }
-        .plugin-settings-nav-group:not([hidden]) { display: contents; }
-        .plugin-settings-nav-row { flex: none; }
         [role="tab"][aria-selected="true"] { background: #fff; border-color: #b7c7d9; box-shadow: 0 1px 3px #34445a15; }
         .plugin-settings-content { padding: 14px 10px; }
         .plugin-card-main { margin-bottom: 12px; }

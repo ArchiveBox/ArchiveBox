@@ -51,8 +51,17 @@
                 crumbs = document.createElement('nav');
                 crumbs.className = 'breadcrumbs';
                 crumbs.setAttribute('aria-label', 'Breadcrumbs');
-                crumbs.textContent = document.querySelector('#content h1')?.textContent.trim()
-                    || document.title.split('|')[0].trim() || 'ArchiveBox';
+                // Move the model link into the native header. Leave the
+                // form heading in the toolbar without a duplicate breadcrumb.
+                const list = document.querySelector('#content .ab-toolbar-title > a:first-child');
+                if (list) {
+                    const separator = list.nextElementSibling;
+                    if (separator?.matches('span[aria-hidden="true"]')) separator.remove();
+                    crumbs.append(list);
+                } else {
+                    crumbs.textContent = document.querySelector('#content h1')?.textContent.trim()
+                        || document.title.split('|')[0].trim() || 'ArchiveBox';
+                }
             }
             header.append(crumbs);
             header.classList.add('archivebox-app-header');

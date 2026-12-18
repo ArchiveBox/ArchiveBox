@@ -1613,6 +1613,12 @@ def _proc_cmdline(proc: psutil.Process) -> list[str]:
         return proc.cmdline()
     except _PROC_ACCESS_EXCEPTIONS:
         return []
+    except OSError as error:
+        # macOS may return zero bytes and no errno for a disappearing
+        # process during sysctl(KERN_PROCARGS2). It has no usable command.
+        if sys.platform == "darwin" and error.errno == 0:
+            return []
+        raise
 
 
 def _is_supervisord_process(proc: psutil.Process | None) -> bool:
@@ -1658,7 +1664,7 @@ def _terminate_process_tree(root: psutil.Process, *, timeout: float = 2.0) -> No
 
 def _service_listeners(host: str, port: int, process_name: str) -> list[psutil.Process]:
     listeners = []
-    for proc in psutil.process_iter(["pid", "name", "cmdline"]):
+    for proc in psutil.process_iter():
         command = _proc_cmdline(proc)
         if not command or Path(command[0]).name != process_name:
             continue
@@ -1684,14 +1690,17 @@ def stop_stale_service_processes(worker, *, supervisor_pid: int | None) -> None:
         return
     host, port = service.get("bind") or (None, None)
     stale = []
-    for proc in psutil.process_iter(["pid", "ppid", "name", "cmdline"]):
+    # Fetch attributes inside the per-process guard. Eager process_iter
+    # can abort the entire scan if a process exits during KERN_PROCARGS2.
+    for proc in psutil.process_iter():
         try:
-            cmdline = proc.info.get("cmdline") or []
-            if proc.info["pid"] == os.getpid() or proc.info["ppid"] == supervisor_pid:
+            if not identity or proc.pid == os.getpid():
                 continue
-            if not identity or not cmdline or Path(cmdline[0]).name != process_name or not all(part in cmdline for part in identity):
+            cmdline = _proc_cmdline(proc)
+            if not cmdline or Path(cmdline[0]).name != process_name or not all(part in cmdline for part in identity):
                 continue
-            stale.append(proc)
+            if proc.ppid() != supervisor_pid:
+                stale.append(proc)
         except _PROC_INFO_EXCEPTIONS:
             continue
 

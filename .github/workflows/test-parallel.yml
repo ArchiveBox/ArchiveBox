@@ -96,6 +96,7 @@ jobs:
         env:
           TEST_FILE: ${{ inputs.test_file }}
           LOCAL_CI_ONLINE_RUNNERS: ${{ steps.runner.outputs.online-runners || '0' }}
+          UGNAS_CI_MAX_JOBS: ${{ vars.UGNAS_CI_MAX_JOBS }}
         run: |
           set -Eeuo pipefail
           mapfile -t output < <("$PYTHON_BINARY" .github/scripts/discover_test_matrix.py)

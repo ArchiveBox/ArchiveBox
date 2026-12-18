@@ -68,8 +68,7 @@ def main() -> None:
             measured_batches.append(([test_path], duration))
     batches.extend(sorted(paths) for paths, _ in measured_batches)
 
-    # Discovery supplies a pool only for trusted Linux CI. Busy listeners can
-    # take queued work; historical timings should not divert it to hosted runners.
+    # Busy listeners can take queued work on trusted branches.
     local_available = int(os.environ.get("LOCAL_CI_ONLINE_RUNNERS", "0")) > 0
     matrix: list[dict[str, object]] = []
     for paths in batches:
@@ -106,6 +105,13 @@ def main() -> None:
 
     # Keep longer jobs early in the queue so they need not wait behind short ones.
     matrix.sort(key=lambda item: sum(durations.get(path, 60) for path in item["paths"]), reverse=True)
+
+    # The matrix is longest first. Leave the long browser jobs on hosted
+    # runners and queue the shortest eligible batches within the pool budget.
+    if limit := os.environ.get("UGNAS_CI_MAX_JOBS"):
+        local_jobs = [job for job in matrix if job["local"]]
+        for job in local_jobs[: max(0, len(local_jobs) - int(limit))]:
+            job["local"] = False
 
     discovered_paths = [path for entry in matrix for path in entry["paths"]]
     if len(discovered_paths) != len(set(discovered_paths)):

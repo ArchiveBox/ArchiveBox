@@ -396,11 +396,11 @@ def test_ci_batches_preserve_inventory_runner_ownership_and_single_file_runs(tmp
 def test_ci_routes_eligible_work_locally_without_changing_test_coverage(tmp_path):
     script = REPO_ROOT / ".github/scripts/discover_test_matrix.py"
 
-    def discover(online):
+    def discover(online, limit=""):
         result = subprocess.run(
             ["uv", "run", "--no-cache", "--no-project", "python", str(script)],
             cwd=tmp_path,
-            env={**os.environ, "TEST_FILE": "", "LOCAL_CI_ONLINE_RUNNERS": str(online)},
+            env={**os.environ, "TEST_FILE": "", "LOCAL_CI_ONLINE_RUNNERS": str(online), "UGNAS_CI_MAX_JOBS": limit},
             capture_output=True,
             text=True,
             check=True,
@@ -423,6 +423,9 @@ def test_ci_routes_eligible_work_locally_without_changing_test_coverage(tmp_path
         assert job_shape(matrix) == job_shape(offline)
         for job in matrix:
             assert job["local"] == (not job["environment"] and hosted.isdisjoint(job["paths"]))
+        capped = discover(online, "16")
+        assert job_shape(capped) == job_shape(matrix)
+        assert [job["name"] for job in capped if job["local"]] == [job["name"] for job in matrix if job["local"]][-16:]
 
 
 def test_ci_discovery_handles_added_renamed_and_deleted_files_without_timing_edits(tmp_path):
