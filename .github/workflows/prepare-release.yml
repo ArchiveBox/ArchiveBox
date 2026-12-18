@@ -32,13 +32,18 @@ jobs:
         run: |
           set -Eeuo pipefail
           VERSION="$(sed -nE 's/^version = "([^"]+)".*/\1/p' pyproject.toml | head -n 1)"
+          # Only a stable version on dev can be a reconciliation. Keep the
+          # fresh main check for that case without making RCs depend on it.
+          if [[ "$GITHUB_REF_NAME" != dev || ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo 'stable=false' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           git fetch --no-tags origin main
           MAIN_SHA="$(git rev-parse origin/main)"
           # Stable reconciliation may preserve dev history with a merge commit.
           # Its tree still matches main; bumping it would undo synchronization
           # before the stable publisher can advance the Docker :dev tag.
-          if [[ "$GITHUB_REF_NAME" == dev && "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] &&
-             git merge-base --is-ancestor "$MAIN_SHA" "$GITHUB_SHA" &&
+          if git merge-base --is-ancestor "$MAIN_SHA" "$GITHUB_SHA" &&
              git diff --quiet "$MAIN_SHA" "$GITHUB_SHA"; then
             echo 'stable=true' >> "$GITHUB_OUTPUT"
           else
