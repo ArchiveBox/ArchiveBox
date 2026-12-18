@@ -1124,6 +1124,17 @@ def snapshot_preview_url(context, snapshot, path: str = "", result=None) -> str:
     snapshot_id = _snapshot_id(snapshot)
     if context.get("STATIC_EXPORT") and (preview := context.get("STATIC_PREVIEW_PATHS", {}).get(path)):
         return _snapshot_url_for_context(context, snapshot, preview)
+    if not context.get("STATIC_EXPORT") and path in context.get("output_files", {}):
+        from archivebox.plugins.cards import file_view_links
+
+        # This context already has the authorized manifests. Share selections
+        # across all cards, leaving standalone previews and exports untouched.
+        cache = context.render_context
+        if "file_links" not in cache:
+            cache["file_links"] = file_view_links(snapshot, context["output_files"], context)
+        if selection := cache["file_links"].get(path):
+            url = snapshot_files_url(context, snapshot) + "&" + urlencode(selection)
+            return _version_card_url(context, result or snapshot, url)
     plugin = getattr(result, "plugin", "") if result else ""
     url = _build_snapshot_preview_url(
         str(snapshot_id),

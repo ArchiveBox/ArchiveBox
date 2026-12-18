@@ -8,7 +8,7 @@
     const reportHeight = () => {
         // Lists and grids should scroll with the snapshot. A split preview
         // needs its own viewport so the selected file stays beside the list.
-        const split = directory && document.body.dataset.layout === 'split';
+        const split = directory && ['split', 'preview'].includes(document.body.dataset.layout);
         if (directory) document.documentElement.classList.toggle('embedded', !split);
         // The rendered document owns a viewport. Feeding its viewport height
         // back to the snapshot shell would grow the frame on each resize.

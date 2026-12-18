@@ -332,9 +332,11 @@ def test_git_repository_fits_listing_and_readme(snapshot, live_server, browser_r
         listing.locator(".entry").filter(has_text="common.sh").click()
         expect(listing.locator("#content pre")).to_have_text(script.read_text())
         expect(listing.get_by_role("heading", name="repository.zip")).to_have_count(0)
-        headers = [listing.locator(selector).bounding_box() for selector in ["thead", ".preview-head"]]
-        assert abs(headers[0]["height"] - headers[1]["height"]) <= 1
-        assert abs(headers[0]["y"] - headers[1]["y"]) <= 1
+        # Filename, layout and preview actions share one bar above both panes.
+        controls = [listing.locator(f".toolbar {selector}").bounding_box() for selector in ["#filename", "#layouts", "#close"]]
+        centers = [control["y"] + control["height"] / 2 for control in controls]
+        assert max(centers) - min(centers) <= 1
+        assert listing.locator("#preview .preview-head").count() == 0
         expect(listing.locator("#close")).to_be_visible()
         listing.locator("#close").click()
         with page.expect_download() as saved:
@@ -474,6 +476,16 @@ def test_document_modes_share_urls_and_keep_text_plain(snapshot, live_server, br
                         picture = rendered.get_by_role("img", name="Card")
                         expect(picture).to_have_attribute("src", re.compile("^data:image/png"))
                         assert picture.evaluate("async img => { await img.decode(); return img.naturalWidth; }") > 0
+                if kind != "file":
+                    # Expanding a preview must keep the existing frame and its scroll position.
+                    frame = rendered.locator("h1").element_handle()
+                    page.get_by_role("button", name="Full preview", exact=True).click()
+                    expect(page.locator(".listing")).to_be_hidden()
+                    assert "layout=preview" in page.url
+                    page.get_by_role("button", name="Split view").click()
+                    expect(page.locator(".listing")).to_be_visible()
+                    assert frame.evaluate("heading => heading.isConnected")
+                    page.get_by_role("button", name="Full preview", exact=True).click()
                 assert "view=preview" in page.url
                 page.reload()
                 expect(rendered.locator("h1")).to_have_text("ArchiveBox")

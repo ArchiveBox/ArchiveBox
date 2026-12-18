@@ -1,5 +1,6 @@
 """File references for plugin templates."""
 
+from fnmatch import fnmatchcase
 from mimetypes import guess_file_type
 from urllib.parse import quote
 
@@ -37,3 +38,62 @@ def file_references(snapshot, outputs, context):
             "raw_url": url if context.get("STATIC_EXPORT") else url + "?raw=1",
             "preview_url": url if context.get("STATIC_EXPORT") else url + "?preview=1",
         }
+
+
+def file_views(files):
+    """Project a snapshot inventory into overlapping lists, without reopening any outputs."""
+    from archivebox.plugins.discovery import get_snapshot_file_views
+
+    views = {}
+    for key, spec in get_snapshot_file_views().items():
+        matches = []
+        for file in files:
+            mime = file["mimetype"]
+            path = file["path"].lower()
+            for rank, pattern in enumerate(spec["filetypes"]):
+                if pattern in (mime, mime.partition("/")[0]) or fnmatchcase(path, pattern):
+                    matches.append((rank, file))
+                    break
+        if matches:
+            # Prefer the first matching format, then the most substantial file.
+            # An explicit URL selection always wins over this initial choice.
+            matches.sort(key=lambda pair: (pair[0], -pair[1]["size"], pair[1]["path"]))
+            views[key] = {**spec, "files": [file for _, file in matches]}
+    return views
+
+
+def file_view_links(snapshot, outputs, context):
+    """Keep specialized grids and direct links. Only replace the card's full preview."""
+    from archivebox.plugins.discovery import get_file_preview_providers, get_plugin_template
+    from archivebox.plugins.output_groups import output_group_for_plugin
+
+    views = file_views(list(file_references(snapshot, outputs, context)))
+    links = {}
+    providers = tuple(get_file_preview_providers())
+    # A capture can itself be a browser with custom filtering, source URLs
+    # or OCR comparisons. Its primary file is only a representative example.
+    own_grids = {
+        plugin
+        for plugin in {info.get("plugin") for info in outputs.values()}
+        if plugin and (output_group_for_plugin(plugin) == "html" or get_plugin_template(plugin, "directory_grid", fallback=False))
+    }
+    for key, view in views.items():
+        layout = view["layout"]
+        for file in view["files"]:
+            if file.get("plugin") in own_grids:
+                continue
+            path = file["path"]
+            # A specific preview wins over a broad gallery. Archive containers
+            # keep their own viewer (e.g. a repository ZIP and its README).
+            if layout == "preview" or (layout == "grid" and path not in links):
+                links[path] = {"card": key, "layout": layout, "file": path}
+            # A downloads manifest points at its sibling files, never at the
+            # JSON itself. Start at an actual model when its renderer exists.
+            if "/files/" in path:
+                manifest = path.partition("/files/")[0] + "/downloads.json"
+                if layout == "preview" and path.lower().endswith(providers):
+                    if links.get(manifest, {}).get("layout") != "preview":
+                        links[manifest] = links[path]
+                elif layout == "list":
+                    links.setdefault(manifest, {"card": key, "layout": layout})
+    return links

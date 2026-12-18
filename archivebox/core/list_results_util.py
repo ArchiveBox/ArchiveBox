@@ -196,15 +196,17 @@ class _HasSavedOutput(Func):
         return self._sql(compiler, "jsonb_each", "jsonb_typeof(files.value) = 'object'")
 
 
-def snapshot_output_files(snapshots, *, filetype=None):
+def snapshot_output_files(snapshots, *, filetype=None, succeeded_only=False):
     """Batch saved output metadata for the authorized page, in display order."""
     from archivebox.search.language import MatchingOutputFiles
 
     snapshots = list(snapshots)
     files = {snapshot.pk: {} for snapshot in snapshots}
     manifest = MatchingOutputFiles(filetype) if filetype else "output_files"
-    results = ArchiveResult.objects.filter(snapshot_id__in=files).order_by().values_list("snapshot_id", "plugin", manifest)
-    for snapshot_id, plugin, outputs in results:
+    results = ArchiveResult.objects.filter(snapshot_id__in=files).order_by()
+    if succeeded_only:
+        results = results.filter(status=ArchiveResult.StatusChoices.SUCCEEDED)
+    for snapshot_id, plugin, outputs in results.values_list("snapshot_id", "plugin", manifest):
         if not isinstance(outputs, dict):
             continue
         for path, metadata in outputs.items():

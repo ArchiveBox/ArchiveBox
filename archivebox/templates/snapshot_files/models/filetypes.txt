@@ -1,0 +1,12 @@
+model
+*.glb
+*.gltf
+*.obj
+*.stl
+*.ply
+*.3mf
+*.fbx
+*.step
+*.stp
+*.dae
+*.usdz
