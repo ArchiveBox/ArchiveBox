@@ -224,11 +224,17 @@ class ArchiveStorage(FileSystemStorage):
             backend = self.remote
             if backend is None:
                 raise FileNotFoundError(name)
-            with read_remote(name, lambda: backend.open(name, "rb")) as remote:
+            from .s3 import ArchiveS3Storage
+
+            # django-storages issues two HEADs, then spools the entire GET
+            # before we can copy it into our own temporary file. Restore the
+            # body directly, preserving configured decoding and request options.
+            stream = isinstance(backend, ArchiveS3Storage) and not backend.gzip and not backend.get_object_parameters(name)
+            with read_remote(name, lambda: backend.open_body(name) if stream else backend.open(name, "rb")) as remote:
                 path.parent.mkdir(parents=True, exist_ok=True)
                 with tempfile.NamedTemporaryFile(dir=path.parent, prefix=".archivebox-", delete=False) as tmp:
                     try:
-                        for chunk in remote.chunks():
+                        for chunk in remote.iter_chunks(chunk_size=1024 * 1024) if stream else remote.chunks():
                             tmp.write(chunk)
                         tmp.close()
                         try:

@@ -13,7 +13,10 @@ def main(root: Path, bucket: str):
     from archivebox.config.django import setup_django
 
     setup_django()
+    from django.conf import settings
     from django.core.files import File
+    from django.test import override_settings
+    from archivebox.storage.backends import archive_storage
     from archivebox.storage.check import measure
     from archivebox.storage.s3 import ArchiveS3Storage
 
@@ -55,6 +58,22 @@ def main(root: Path, bucket: str):
             assert remote.sha256(name) == hashlib.sha256(payload).digest()
             if Path("/proc/self/fd").is_dir():
                 assert len(completed) == 1
+        backend = {"BACKEND": "archivebox.storage.s3.ArchiveS3Storage", "OPTIONS": options}
+        with override_settings(STORAGES={**settings.STORAGES, "archive_remote": backend}):
+            storage = archive_storage()
+            calls = []
+
+            def record_call(model, **kwargs):
+                calls.append(model.name)
+
+            # Observe both real boto3 clients so a metadata request on the
+            # Django client cannot escape the single-GET assertion.
+            for client in (storage.remote.connection.meta.client, storage.remote.transfer_client):
+                client.meta.events.register("before-call.s3", record_call)
+            restored = storage.restore(name, recorded=False)
+            assert restored.read_bytes() == payload
+            assert calls == ["GetObject"], calls
+            assert storage.restore(f"{prefix}/alias.wacz", recorded=False).read_bytes() == data
         result = measure({"provider": "s3", "options": options})
         assert "error" not in result, result
         for metric in ("list_ms", "upload_bytes_per_second", "download_bytes_per_second"):
