@@ -610,6 +610,7 @@ def test_add_view_persona_switch_restores_automatic_concurrency(public_add_enabl
         submit = page.get_by_role("button", name="Create Crawl and Start Archiving", exact=False)
         expect(submit).to_be_enabled()
         url_field.fill("This text needs a URL.")
+        page.locator(".crawl-options > summary").filter(has_text="Crawl limits").click()
         page.locator("#id_crawl_max_concurrent_snapshots").fill("4")
 
         def is_add_submission(response):
@@ -676,12 +677,14 @@ def test_add_view_linked_persona_config_wins_over_saved_persona(public_add_enabl
         config = page.locator('input[name="config"]')
         assert json.loads(config.input_value())["TIMEOUT"] == 61
         assert "PLUGINS" not in json.loads(config.input_value())
+        page.locator(".crawl-options > summary").filter(has_text="Crawl Plugins").click()
         wget = page.get_by_role("switch", name="Enable wget from sidebar", exact=True)
         expect(wget).to_be_checked()
         wget.uncheck()
         expect(wget).not_to_be_checked()
         assert "PLUGINS" not in json.loads(config.input_value())
         expect(page.locator('input.kv-key[value="PLUGINS"]')).to_have_count(0)
+        page.locator(".crawl-options > summary").filter(has_text="Crawl limits").click()
         page.locator("#id_timeout").fill("17")
         page.get_by_role("button", name="👤 Linked", exact=True).click()
         expect(page.locator('input[name="timeout"]')).to_have_value("61")
@@ -855,6 +858,7 @@ def test_add_view_selection_wins_over_persona_enable_default(public_add_enabled,
         page.locator('[name="password"]').fill("testpassword")
         page.get_by_role("button", name="Log in", exact=True).click()
         page.goto(f"{host}/add/")
+        page.locator(".crawl-options > summary").filter(has_text="Crawl Plugins").click()
         wget = page.get_by_role("switch", name="Enable wget from sidebar", exact=True)
         expect(wget).not_to_be_checked()
         page.locator('[data-preset="clear-all"]').click()

@@ -47,8 +47,11 @@
 
     // URL preview / counter
     const urlTextarea = document.querySelector('textarea[name="url"]');
+    // Keep the full examples available in Help even after the user starts typing.
+    urlTextarea.placeholder = 'Paste URLs or text containing links…';
     const urlCounter = document.getElementById('url-counter');
     const urlHighlightLayer = document.getElementById('url-highlight-layer');
+    const detectedURLsPanel = form.querySelector('.detected-urls-panel');
     const detectedURLsSummary = document.getElementById('detected-urls-summary');
     const detectedURLsList = document.getElementById('detected-urls-list');
     const maxURLsInput = document.querySelector('input[name="max_urls"]');
@@ -69,9 +72,11 @@
     ];
     const requiredSearchPlugin = form.dataset.requiredSearchPlugin || '';
     const sameDomainToggleSlot = document.getElementById('same-domain-toggle-slot');
-    const shortcutToggles = document.querySelectorAll('.url-filters-toggle');
-    if (sameDomainToggleSlot && shortcutToggles.length) {
-        shortcutToggles.forEach((toggle) => sameDomainToggleSlot.appendChild(toggle));
+    const onlyNewSlot = document.getElementById('only-new-toggle-slot');
+    // Keep duplicate handling next to submission, including on public Add.
+    for (const toggle of form.querySelectorAll('.url-filters-toggle')) {
+        const slot = toggle.querySelector('[name="url_filters_only_new"]') ? onlyNewSlot : sameDomainToggleSlot;
+        slot.appendChild(toggle);
     }
     const personaConfigData = JSON.parse(document.getElementById('add-persona-config').textContent);
     const personaSelect = document.querySelector('select[name="persona"]');
@@ -719,7 +724,23 @@
         urlHighlightLayer.innerHTML = html.join('');
     }
 
+    const previewToggle = document.getElementById('url-preview-toggle');
+    let previewOpen;
+    function showPreview(open) {
+        detectedURLsPanel.hidden = !open;
+        previewToggle.setAttribute('aria-expanded', String(open));
+    }
+    previewToggle.addEventListener('click', () => {
+        previewOpen = detectedURLsPanel.hidden;
+        showPreview(previewOpen);
+    });
+
     function renderDetectedURLs(matches, hasMore = false) {
+        // Avoid resizing the editor halfway through typing a single URL. Open
+        // automatically for batches and filter decisions until the user chooses.
+        previewToggle.hidden = !matches.length;
+        if (!matches.length) previewOpen = undefined;
+        showPreview(previewOpen ?? (matches.length > 1 || matches.some(match => match.filter.status !== 'neutral')));
         if (!matches.length) {
             detectedURLsSummary.textContent = 'No URLs yet';
             detectedURLsList.innerHTML = '<div class="detected-urls-empty">Paste URLs, markdown, JSON, or prose to preview matches here.</div>';
@@ -736,6 +757,7 @@
         const summaryParts = [];
         if (summary.allowlisted) summaryParts.push(`${summary.allowlisted} allowed`);
         if (summary.denied) summaryParts.push(`${summary.denied} denied`);
+        if (summary.filtered) summaryParts.push(`${summary.filtered} filtered`);
         if (summary.limited) summaryParts.push(`${summary.limited} over limit`);
         summaryParts.push(`${hasMore && summary.total === 100 ? '>' : ''}${summary.total} total`);
         detectedURLsSummary.textContent = summaryParts.join(' • ');
@@ -772,7 +794,6 @@
                 },
             ].filter(control => control.pattern);
             const controlsHTML = controls.map(control => {
-                const prefix = control.active ? '🚫' : '⚪';
                 const title = control.active ? control.titleRemove : control.titleAdd;
                 return `
                     <button
@@ -780,15 +801,15 @@
                         class="detected-url-toggle-btn ${control.active ? 'detected-url-toggle-btn-active' : 'detected-url-toggle-btn-inactive'}"
                         data-pattern="${escapeHTML(control.pattern)}"
                         data-active="${control.active ? '1' : '0'}"
-                        title="${title}"
-                    >${prefix} ${escapeHTML(control.label)}</button>
+                        title="${title}" aria-pressed="${control.active}"
+                    >${escapeHTML(control.label)}</button>
                 `;
             }).join('');
             return `
                 <div class="detected-url-item detected-url-${match.filter.status}" style="--detected-url-bg:${color.bg}; --detected-url-border:${color.border};">
                     <div class="detected-url-topline">
                         <div class="detected-url-number">${match.number}</div>
-                        <div class="detected-url-controls">${controlsHTML}</div>
+                        <div class="detected-url-controls">Exclude ${controlsHTML}</div>
                     </div>
                     <div class="detected-url-body">
                         <code class="detected-url-value">${escapeHTML(match.url)}</code>
@@ -885,7 +906,13 @@
             }
             try { parsed = await previewResult; }
             catch (error) {
-                if (error.name !== 'AbortError' && urlTextarea.value === text) detectedURLsSummary.textContent = error.message;
+                if (error.name !== 'AbortError' && urlTextarea.value === text) {
+                    // Never leave a previous input's deny controls on a failed preview.
+                    renderDetectedURLs([]);
+                    urlCounter.textContent = error.message;
+                    urlCounter.className = 'url-counter';
+                    urlHighlightLayer.replaceChildren();
+                }
                 return;
             }
             if (urlTextarea.value !== text) return;
@@ -1287,6 +1314,7 @@
     }
 
     function finishRestoringFormState() {
+        queueSummaries();
         queueURLPreview();
         applyRequiredSearchPlugin();
         updateChromeToggleButton();
@@ -1327,6 +1355,69 @@
         loadFormState();
         setUploadStatus('Could not open the dropped input. Drop it here again or use Upload.', true);
     });
+
+    // The summaries describe the live form, including restored preferences, bulk
+    // actions and persona changes. They never own a second set of saved values.
+    const pluginToggles = form.querySelectorAll('.plugin-section-toggle');
+    const advancedSummary = document.getElementById('advanced-summary');
+    const advancedHint = advancedSummary?.textContent;
+    let summaryFrame;
+    function updateSummaries() {
+        summaryFrame = null;
+        const fields = form.elements;
+        const depth = Number(fields.depth.value);
+        const filters = [depth ? `${depth} hop${depth === 1 ? '' : 's'}` : 'Just these URLs'];
+        if (fields.url_filters_same_domain_only.checked) filters.push('Same domain only');
+        if (fields.url_filters_subpaths_only.checked) filters.push('Subpaths only');
+        const include = getEffectiveFilterPatterns('URL_ALLOWLIST', '[name="url_filters_allowlist"]').length;
+        const exclude = getEffectiveFilterPatterns('URL_DENYLIST', '[name="url_filters_denylist"]').length;
+        if (include) filters.push(`${include} include rule${include === 1 ? '' : 's'}`);
+        if (exclude) filters.push(`${exclude} exclude rule${exclude === 1 ? '' : 's'}`);
+        document.getElementById('filter-summary').textContent = filters.join(' · ');
+
+        // Reuse the units chosen by the quantity widgets, including fractional values.
+        const max = Number(maxURLsInput.value);
+        const limits = [max ? `${max.toLocaleString()} URL${max === 1 ? '' : 's'}` : 'Unlimited URLs'];
+        for (const field of [fields.crawl_max_size, fields.crawl_timeout, fields.delete_after]) {
+            const widget = field.closest('.config-quantity');
+            const amount = widget?.querySelector('.config-quantity-value').value;
+            if (!amount) continue;
+            const unit = widget.querySelector('select').value;
+            limits.push((field === fields.delete_after ? 'Delete after ' : '') + amount + unit);
+        }
+        document.getElementById('limit-summary').textContent = limits.join(' · ');
+        document.getElementById('notes-summary').textContent = fields.notes.value;
+        if (!advancedSummary) return;
+        const selected = Array.from(pluginToggles).filter(toggle => toggle.checked).length;
+        document.getElementById('plugin-summary').textContent = selected ? `${selected} selected` : 'Default capture plugins';
+        const paused = fields.start_paused.checked;
+        const schedule = fields.schedule.value.trim();
+        advancedSummary.textContent = [schedule, paused && 'Start paused'].filter(Boolean).join(' · ') || advancedHint;
+        submitButton.querySelector('.submit-detail').textContent = paused ? ' (paused)' : ' and Start Archiving';
+    }
+    function queueSummaries() {
+        // Plugin presets may change dozens of controls in the same frame.
+        summaryFrame ??= requestAnimationFrame(updateSummaries);
+    }
+    form.addEventListener('input', queueSummaries);
+    form.addEventListener('change', queueSummaries);
+    form.addEventListener('reset', queueSummaries);
+    queueSummaries();
+
+    // The browser needs a visible target for validation and links such as /add/#schedule.
+    function revealOptions(target) {
+        const options = target?.closest('.crawl-options');
+        if (options) options.open = true;
+    }
+    form.addEventListener('invalid', event => revealOptions(event.target), true);
+    function revealLinkedOptions() {
+        revealOptions(document.getElementById(location.hash.slice(1)));
+    }
+    // A rejected submission can put its first error well below the initial viewport.
+    const firstError = form.querySelector('.errorlist');
+    if (firstError) firstError.scrollIntoView({block: 'center'});
+    else revealLinkedOptions();
+    window.addEventListener('hashchange', revealLinkedOptions);
 
     // Form submission handler
     form.addEventListener('submit', function(event) {

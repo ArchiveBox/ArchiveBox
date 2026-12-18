@@ -155,6 +155,7 @@ def test_add_rule_composer_and_concurrency_save_existing_values(initialized_arch
             page.get_by_role("button", name="Log in", exact=True).click()
             page.goto(base + "/add/")
             page.locator('[name="url"]').fill("https://example.com/docs/article")
+            page.locator(".crawl-options > summary").filter(has_text="Archive depth").click()
             patterns = page.locator("details.url-filter-patterns")
             if patterns.count():
                 patterns.locator("summary").click()
@@ -178,6 +179,7 @@ def test_add_rule_composer_and_concurrency_save_existing_values(initialized_arch
             allow.get_by_role("button", name="Test URLs", exact=True).click()
             expect(allow.locator(".config-rule-results strong")).to_have_text(["Included", "Excluded", "Excluded"])
 
+            page.locator(".crawl-options > summary").filter(has_text="Crawl limits").click()
             concurrency = page.locator(".config-concurrency")
             limit = concurrency.locator(".config-concurrency-value")
             canonical_limit = page.locator('[name="crawl_max_concurrent_snapshots"]')

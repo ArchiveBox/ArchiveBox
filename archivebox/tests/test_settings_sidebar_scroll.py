@@ -35,6 +35,8 @@ def test_settings_sidebar_scrollbar_and_last_tab(live_server, admin_user, browse
             for width, height in ((1440, 500), (390, 680)):
                 page.set_viewport_size({"width": width, "height": height})
                 page.goto(base + path)
+                if path == "/add/":
+                    page.locator(".crawl-options > summary").filter(has_text="Crawl Plugins").click()
                 rail = page.locator(".plugin-settings-tabs")
                 expect(rail.get_by_role("tab").first).to_be_enabled()
                 rail.scroll_into_view_if_needed()

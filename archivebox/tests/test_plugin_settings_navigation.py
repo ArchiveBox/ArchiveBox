@@ -49,6 +49,8 @@ def test_settings_keyboard_validation_and_persona_state(initialized_archive, bro
             native_fields = {}
             for route in ("/add/", machine_url, persona_url):
                 plain.goto(base + route)
+                if route == "/add/":
+                    plain.locator(".crawl-options > summary").filter(has_text="Crawl Plugins").click()
                 panels = plain.get_by_role("tabpanel")
                 assert panels.count() > 10
                 expect(panels.last).to_be_visible()
@@ -60,6 +62,8 @@ def test_settings_keyboard_validation_and_persona_state(initialized_archive, bro
                 page.route("**/plugins/config.js", lambda request: delayed_scripts.append(request))
                 page.goto(base + route, wait_until="commit")
                 page.wait_for_function("document.readyState !== 'loading'")
+                if route == "/add/":
+                    page.locator(".crawl-options > summary").filter(has_text="Crawl Plugins").click()
                 first_tab = page.locator('#plugin-settings [role="tab"]').first
                 expect(first_tab).to_be_disabled()
                 expect(first_tab).to_have_attribute("aria-selected", "true")
@@ -235,6 +239,7 @@ def test_settings_keyboard_validation_and_persona_state(initialized_archive, bro
             persona.select_option(label="Default")
             expect(capture_toggle).to_be_checked()
             expect(sidebar_toggle).to_be_checked()
+            page.locator(".crawl-options > summary").filter(has_text="Crawl limits").click()
             for key, unit, amount, raw in (
                 ("crawl_max_size", "GiB", "1.5", "1610612736"),
                 ("crawl_timeout", "min", "1.5", "90"),
@@ -253,6 +258,8 @@ def test_settings_keyboard_validation_and_persona_state(initialized_archive, bro
             pdf_tab.click()
             pdf_size.fill("invalid PDF size")
             page.locator('[role="tab"][data-plugin="puppeteer"]').click()
+            page.locator(".crawl-options > summary").filter(has_text="Crawl Plugins").click()
+            expect(page.locator("#plugin-settings")).to_be_hidden()
             posts_before_invalid_save = len(posted_urls)
             save.click()
             expect(screenshot_size).to_be_visible()

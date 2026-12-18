@@ -148,6 +148,7 @@ print(json.dumps(records))
                     expect(page.locator(".success")).to_be_visible()
 
             page.goto(base + "/add/")
+            page.locator(".crawl-options > summary").filter(has_text="Crawl limits").click()
             url_limit = page.locator(".crawl-limit-field").filter(has=page.locator('[name="max_urls"]'))
             expect(url_limit.locator("input[type=range]")).to_be_visible()
             expect(url_limit.locator("input[type=range]")).to_have_attribute("max", "1000000")
