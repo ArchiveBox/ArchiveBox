@@ -48,6 +48,7 @@ def _run_shipped_snapshot_hook(
     env: dict | None = None,
     expected_exit_codes: tuple[int, ...] = (0,),
     cancel_when=None,
+    cancel_result_write=False,
 ):
     """Run one shipped hook through the production process/result bus services."""
     import asyncio
@@ -88,7 +89,8 @@ def _run_shipped_snapshot_hook(
     hook_process_service = HookProcessService(bus, emit_jsonl=False, interactive_tty=False)
     HookArchiveResultService(bus, emit_jsonl=False)
     PersistedProcessService(bus)
-    ArchiveResultService(bus)
+    if not cancel_result_write:
+        ArchiveResultService(bus)
 
     async def run() -> None:
         try:
@@ -133,6 +135,34 @@ def _run_shipped_snapshot_hook(
                 await completed_event.wait(timeout=90)
                 await completed_event.event_results_list()
             await bus.wait_until_idle()
+            if cancel_result_write:
+                from threading import Event
+
+                from abx_dl.events import ArchiveResultEvent
+                from asgiref.sync import sync_to_async
+
+                # Use the actual hook report, after ProcessStarted has committed.
+                report = await bus.find(ArchiveResultEvent, past=True, future=False)
+                assert report is not None
+                service = ArchiveResultService(bus)
+                release = Event()
+                # Occupy the single Django executor until the event deadline
+                # cancels the handler with its ORM call still queued.
+                blocker = asyncio.create_task(sync_to_async(release.wait, thread_sensitive=True)(10))
+                projection = asyncio.create_task(service.on_ArchiveResultEvent__save_to_db(report))
+                try:
+                    async with asyncio.timeout(5):
+                        while not service._save_locks:
+                            assert not projection.done()
+                            await asyncio.sleep(0)
+                    projection.cancel()
+                    await asyncio.sleep(0)
+                finally:
+                    # Let asyncio propagate cancellation to the executor future first.
+                    asyncio.get_running_loop().call_soon(release.set)
+                    assert await blocker
+                with pytest.raises(asyncio.CancelledError):
+                    await projection
         finally:
             await bus.destroy(clear=False)
 
@@ -182,6 +212,48 @@ def _create_snapshot():
     )
     snapshot.save()
     return snapshot
+
+
+@pytest.mark.parametrize(
+    ("text", "status", "summary"),
+    [
+        ("https://archivebox.io/", "succeeded", "1 URLs parsed"),
+        ("plain text without links", "noresults", "0 URLs parsed"),
+    ],
+)
+def test_cancelled_result_write_preserves_completed_hook_report(hermetic_lib_dir, text, status, summary):
+    from archivebox.services.snapshot_service import prepare_completed_snapshot
+
+    snapshot = _create_snapshot()
+    folder = Path(snapshot.output_dir) / "staticfile"
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "input.txt").write_text(text, encoding="utf-8")
+    hook = "on_Snapshot__71_parse_txt_urls"
+    process, result = _run_shipped_snapshot_hook(
+        snapshot,
+        plugin="parse_txt_urls",
+        hook_name=f"{hook}.py",
+        event_hook_name=hook,
+        lib_dir=hermetic_lib_dir,
+        env={"EXTRA_CONTEXT": json.dumps({"snapshot_id": str(snapshot.id), "plugin": "parse_txt_urls", "hook_name": hook})},
+        cancel_result_write=True,
+    )
+    assert result.status == status
+    assert result.process_id == process.pk
+    assert process.exit_code == 0
+    report = next(row for row in process.get_records() if row["type"] == "ArchiveResult")
+    assert report["status"] == status
+    assert report["output_str"] == summary
+    end_ts = result.end_ts
+    assert end_ts is not None
+    error = "ArchiveResult consumers did not complete"
+    assert prepare_completed_snapshot(str(snapshot.id), owned_retry_at=snapshot.retry_at, was_sealed=False, error=error)
+    result.refresh_from_db()
+    snapshot.refresh_from_db()
+    assert result.status == status
+    assert result.output_str == summary
+    assert result.end_ts == end_ts
+    assert error in snapshot.notes
 
 
 def test_process_completed_projects_inline_archiveresult(tmp_path, hermetic_lib_dir):

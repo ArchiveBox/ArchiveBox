@@ -320,7 +320,16 @@ class ArchiveResultService(BaseService):
         key = (str(event.snapshot_id), event.plugin, event.hook_name)
         lock = self._save_locks.setdefault(key, asyncio.Lock())
         async with lock:
-            snapshot = await sync_to_async(_save_archiveresult_event_to_db, thread_sensitive=True)(event, process_started)
+            # Cancelling sync_to_async can discard work still queued behind another
+            # Django write. Finish this hook's reported outcome under its lock
+            # before propagating cancellation, or snapshot cleanup will see
+            # STARTED and mark a completed capture as failed.
+            write = asyncio.create_task(sync_to_async(_save_archiveresult_event_to_db, thread_sensitive=True)(event, process_started))
+            try:
+                snapshot = await asyncio.shield(write)
+            except asyncio.CancelledError:
+                await write
+                raise
             if snapshot is None:
                 return
             # Archive storage may block on remote reads. Keep title/URL discovery
