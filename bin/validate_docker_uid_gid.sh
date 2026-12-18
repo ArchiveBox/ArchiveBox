@@ -625,6 +625,28 @@ assert db.execute("SELECT value FROM wal_remap ORDER BY rowid").fetchall() == [(
 
 log "Running UID/GID validation on ${HOSTNAME:-unknown-host} using image=$IMAGE entrypoint=$ENTRYPOINT_PATH root=$VALIDATION_ROOT platform=${DOCKER_PLATFORM:-native}"
 
+# An installed toolchain must work with just one disposable writable mount.
+total=$((total + 1))
+readonly_log="$VALIDATION_ROOT/read-only-root.log"
+if "${docker_base[@]}" --read-only --tmpfs /tmp:exec,mode=1777 --tmpfs /data:ro --tmpfs /out:ro \
+    -e DATA_DIR=/tmp/data -e TMP_DIR=/tmp/archivebox -e CONFIG_DIR=/tmp/config \
+    -e HOME=/tmp/home -e XDG_CONFIG_HOME=/tmp/home/.config -e XDG_CACHE_HOME=/tmp/cache \
+    -e PERSONAS_DIR=/tmp/data/personas -e ABXPKG_ENV_ROOT=/tmp/archivebox/env \
+    -v "$ENTRYPOINT_PATH:/app/bin/docker_entrypoint.sh:ro" \
+    --entrypoint /app/bin/docker_entrypoint.sh "$IMAGE" bash -ec '
+        test "$PWD" = /tmp/data
+        archivebox init
+        test -s index.sqlite3
+        archivebox status
+    ' >"$readonly_log" 2>&1; then
+    passed=$((passed + 1))
+    log "PASS read-only root with a temporary collection"
+else
+    failed=$((failed + 1))
+    log "FAIL read-only root with a temporary collection (log=$readonly_log)"
+    sed -n '1,160p' "$readonly_log"
+fi
+
 run_case "root-owned empty data auto-detect default" \
     "chown 0:0 /case/data && chmod 755 /case/data" \
     "-" "-" pass 911 911

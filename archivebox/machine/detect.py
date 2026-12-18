@@ -116,9 +116,9 @@ def _run_abxpkg_host_binary(name: str, *args: str) -> subprocess.CompletedProces
     if shutil.which(name) is None:
         raise FileNotFoundError(name)
     from abxpkg import EnvProvider
-    from archivebox.config.common import get_config
+    from archivebox.config.paths import get_abxpkg_env_root
 
-    env_root = get_config(include_machine=False).ABXPKG_LIB_DIR / "env"
+    env_root = get_abxpkg_env_root()
     provider = EnvProvider(install_root=env_root, PATH=os.environ["PATH"])
     if name == "system_profiler":
         provider = provider.get_provider_with_overrides(

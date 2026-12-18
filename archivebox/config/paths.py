@@ -320,6 +320,15 @@ def get_or_create_working_tmp_dir(autofix=True, quiet=True, config: "ArchiveBoxC
         raise OSError(f"ArchiveBox is unable to find a writable TMP_DIR, tried {candidates}!")
 
 
+def get_abxpkg_env_root() -> Path:
+    """Keep host binary detection and Supervisor projections in the same directory."""
+    from archivebox.config.common import get_config
+
+    if root := os.environ.get("ABXPKG_ENV_ROOT"):
+        return Path(root)
+    return Path(os.environ.get("ABXPKG_LIB_DIR") or get_config(include_machine=False).ABXPKG_LIB_DIR) / "env"
+
+
 def get_or_create_working_lib_dir(autofix=True, quiet=False, config: "ArchiveBoxConfig | None" = None, **config_kwargs):
     from archivebox.config.common import get_config
     from archivebox.misc.checks import check_lib_dir
@@ -340,7 +349,7 @@ def get_or_create_working_lib_dir(autofix=True, quiet=False, config: "ArchiveBox
             return candidate
 
     if not quiet:
-        raise OSError(f"ArchiveBox is unable to find a writable ABXPKG_LIB_DIR, tried {CANDIDATES}!")
+        raise OSError(f"ArchiveBox is unable to open ABXPKG_LIB_DIR, tried {CANDIDATES}!")
 
 
 def _sql_index_location(config: "ArchiveBoxConfig") -> dict:
@@ -473,7 +482,7 @@ def get_code_locations(config: "ArchiveBoxConfig | None" = None, **config_kwargs
             "ABXPKG_LIB_DIR": {
                 "path": lib_dir.resolve(),
                 "enabled": True,
-                "is_valid": os.path.isdir(lib_dir) and os.access(lib_dir, os.R_OK) and os.access(lib_dir, os.W_OK),  # read + write
+                "is_valid": os.path.isdir(lib_dir) and os.access(lib_dir, os.R_OK | os.X_OK),
             },
         },
     )

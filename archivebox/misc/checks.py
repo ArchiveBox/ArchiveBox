@@ -365,7 +365,7 @@ def check_tmp_dir(tmp_dir=None, throw=False, quiet=False, must_exist=True, confi
 def check_lib_dir(lib_dir: Path | None = None, throw=False, quiet=False, must_exist=True, config=None, **config_kwargs):
     from archivebox.config.permissions import ARCHIVEBOX_USER, ARCHIVEBOX_GROUP
     from archivebox.misc.logging import STDERR
-    from archivebox.config.paths import dir_is_writable, get_or_create_working_lib_dir
+    from archivebox.config.paths import get_or_create_working_lib_dir
     from archivebox.config.common import get_config
 
     config = config or get_config(**config_kwargs)
@@ -374,12 +374,13 @@ def check_lib_dir(lib_dir: Path | None = None, throw=False, quiet=False, must_ex
     if not must_exist and not os.path.isdir(lib_dir):
         return True
 
-    lib_is_valid = False
+    # A packaged toolchain can run directly from the image. Only a real
+    # install should require writes to its provider directory.
     try:
-        lib_is_valid = dir_is_writable(lib_dir)
-        assert lib_is_valid, f"ArchiveBox user {ARCHIVEBOX_USER}:{ARCHIVEBOX_GROUP} is unable to write to ABXPKG_LIB_DIR={lib_dir}"
-        return True
-    except Exception as e:
+        # Opening the dot entry also traverses the directory, as tool lookups do.
+        with os.scandir(os.path.join(lib_dir, ".")):
+            return True
+    except OSError as e:
         if not quiet:
             from archivebox.misc.logging_util import pretty_path
 
@@ -391,7 +392,7 @@ def check_lib_dir(lib_dir: Path | None = None, throw=False, quiet=False, must_ex
                     f"   [yellow]{e}[/yellow]",
                     "",
                     "[blue]Info:[/blue] [grey53]The ABXPKG_LIB_DIR is used to store ArchiveBox auto-installed plugin library and binary dependencies.",
-                    f"  - It [red]must[/red] be readable and writable by the ArchiveBox user ({ARCHIVEBOX_USER}:{ARCHIVEBOX_GROUP}).",
+                    f"  - It [red]must[/red] be readable by the ArchiveBox user ({ARCHIVEBOX_USER}:{ARCHIVEBOX_GROUP}).",
                     "  - It [yellow]should[/yellow] be on a local (ideally fast) drive like an SSD or HDD (not on a network drive or external HDD).",
                     "  - It [yellow]should[/yellow] be able to hold at least 1GB of data (some dependencies like Chrome can be large).[/grey53]",
                     "",

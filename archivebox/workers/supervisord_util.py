@@ -189,10 +189,9 @@ def archivebox_worker_environment(command: list[str], **extra: str) -> str:
 def resolve_env_binary(name: str) -> Path:
     from abxpkg import EnvProvider
 
-    from archivebox.config.common import get_config
+    from archivebox.config.paths import get_abxpkg_env_root
 
-    lib_dir = Path(os.environ.get("ABXPKG_LIB_DIR") or get_config().ABXPKG_LIB_DIR)
-    env_root = lib_dir / "env"
+    env_root = get_abxpkg_env_root()
     runtime_bin_dir = Path(sys.executable).parent
     provider_path = os.pathsep.join(
         str(path)
