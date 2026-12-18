@@ -529,7 +529,17 @@ def test_cold_replay_folds_unicode_keys_for_ascii_requests(snapshot, settings, c
     assert not (tmp_path / "bucket").exists()
 
 
-def test_s3_signs_create_only_on_object_publication(snapshot):
+@pytest.mark.parametrize(
+    ("endpoint", "conditional"),
+    [
+        (None, True),
+        ("https://s3.us-west-002.backblazeb2.com", False),
+        ("https://s3.eu-central-003.backblazeb2.com:443/", False),
+        ("https://s3.us-west-002.backblazeb2.com.example.org", True),
+        ("http://minio:9000", True),
+    ],
+)
+def test_s3_signs_create_only_on_object_publication(snapshot, endpoint, conditional):
     from secrets import token_hex
     from urllib.parse import parse_qs, urlsplit
 
@@ -543,6 +553,7 @@ def test_s3_signs_create_only_on_object_publication(snapshot):
         region_name="us-east-1",
         access_key=token_hex(12),
         secret_key=token_hex(24),
+        endpoint_url=endpoint,
         client_config=Config(signature_version="s3v4"),
     )
     client = storage.bucket.meta.client
@@ -565,8 +576,9 @@ def test_s3_signs_create_only_on_object_publication(snapshot):
         url = client.generate_presigned_url(operation, Params={**params, **extra})
         return parse_qs(urlsplit(url).query)["X-Amz-SignedHeaders"][0].split(";")
 
-    assert "if-none-match" in signed_headers("put_object")
-    assert "if-none-match" in signed_headers("complete_multipart_upload", UploadId=token_hex())
+    assert ("if-none-match" in signed_headers("put_object")) is conditional
+    assert ("if-none-match" in signed_headers("complete_multipart_upload", UploadId=token_hex())) is conditional
+    assert "if-match" in signed_headers("put_object", IfMatch=token_hex())
     assert "if-none-match" not in signed_headers("create_multipart_upload")
     assert "if-none-match" not in signed_headers("upload_part", UploadId=token_hex(), PartNumber=1)
 
