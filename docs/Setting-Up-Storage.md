@@ -1,18 +1,18 @@
 # Setting Up Storage
 
-ArchiveBox saves captures locally by default. Keep `./data` on a persistent local disk. To upload completed captures to a bucket or another server, open **Tools → Storage setup** in the Admin UI. Docker users can keep the standard `./data:/data` volume.
+ArchiveBox saves captures locally by default. Keep `./data` on a persistent local disk. To upload completed captures to a bucket or another server, open **Admin → Machine → Storage setup** in the Admin UI. Docker users can keep the standard `./data:/data` volume.
 
-1. Sign in as a superuser and open **Tools → Storage setup** (`/admin/storage/setup/`).
+1. During first-time setup, click **Save and set up storage** at the bottom of the Machine review screen. You can also sign in as a superuser, open **Admin** (`/admin/`) and click **Storage setup** beside **Machines** in the **Machine** section.
 
-   ![Tools menu with Storage setup below Scheduled Crawls](screenshots/storage/storage-tools.png)
+   ![Storage setup beside Machines on the Admin homepage](screenshots/storage/storage-machine.png)
 
-2. Select a **Provider** and click **Continue**. Choose **S3-compatible storage** for Amazon S3, Backblaze B2’s S3 API, or another S3 endpoint. Other choices include Azure Blob Storage, Google Cloud Storage, Dropbox, SFTP, FTP or FTPS, and Apache Libcloud. The Docker image includes the provider libraries. For a Python installation, use `uv tool install 'archivebox[storage]'` for the extra providers.
+2. Choose a destination and click **Continue**. Choose **S3-compatible storage** for Amazon S3, Backblaze B2’s S3 API, or another S3 endpoint. Other choices include Azure Blob Storage, Google Cloud Storage, Dropbox, SFTP, FTP or FTPS, and Apache Libcloud. The Docker image includes the provider libraries. For a Python installation, use `uv tool install 'archivebox[storage]'` for the extra providers.
 
    ![Choosing S3-compatible storage while the saved location is Local filesystem](screenshots/storage/storage-provider.png)
 
 3. Enter the connection details. For Amazon S3, enter the bucket name, region and keys. For another S3 service, use its **Endpoint URL** and region. Leave **Bucket addressing** and **If-None-Match on upload** on **Automatic** unless your provider requires a different setting. **Folder** is the prefix inside the bucket. For an existing collection, point it at the contents of `data/archive/`, where the `users/` directory begins.
 
-   The example below uses a local S3 server. Use an address reachable from the ArchiveBox server or container. Once the required fields are filled in, ArchiveBox uploads a 25 MB test file, checks the directory listing, reads the file back and removes it. Check the list time and transfer rates before saving.
+   The example below uses a local S3 server. For self-hosting, see [MinIO](https://www.min.io/) and [TrueNAS](https://www.truenas.com/download/). Use an address reachable from the ArchiveBox server or container. Once the required fields are filled in, ArchiveBox uploads a 25 MB test file, checks the directory listing, reads the file back and removes it. Check the list time and transfer rates before saving.
 
    ![S3 connection showing bucket, endpoint, masked keys, successful transfer check and upload options](screenshots/storage/storage-connection.png)
 

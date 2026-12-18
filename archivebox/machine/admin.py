@@ -191,6 +191,13 @@ class MachineAdmin(ConfigEditorMixin, MachineModelAdmin):
         "os_kernel",
     )
 
+    def response_change(self, request, obj):
+        # The wizard stages access settings in the Machine form. Only leave
+        # the review screen after Django validates and saves those changes.
+        if "_storage" in request.POST and request.user.is_superuser:
+            return redirect("storage:index")
+        return super().response_change(request, obj)
+
     readonly_fields = ("guid", "created_at", "modified_at", "ips")
 
     fieldsets = (

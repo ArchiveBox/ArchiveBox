@@ -206,6 +206,31 @@ def test_machine_review_saves_wayback_opt_out(admin_client):
     assert get_config(machine=machine).ARCHIVEDOTORG_ENABLED is False
 
 
+@pytest.mark.django_db
+def test_machine_setup_can_save_and_open_storage(admin_client):
+    import json
+
+    from django.urls import reverse
+
+    from archivebox.machine.forms import MachineAdminForm
+    from archivebox.machine.models import Machine
+    from archivebox.tests.conftest import ADMIN_TEST_HOST
+
+    machine = Machine.current()
+    url = reverse("admin:machine_machine_change", args=[machine.pk])
+    assert b'name="_storage"' not in admin_client.get(url, HTTP_HOST=ADMIN_TEST_HOST).content
+    access = {"BASE_URL": "http://archivebox.localhost:8000", "SERVER_SECURITY_MODE": "safe-subdomains-fullreplay"}
+    review = admin_client.get(url, access, HTTP_HOST=ADMIN_TEST_HOST)
+    assert b'name="_storage"' in review.content
+    data = MachineAdminForm(instance=machine).initial
+    data.update(config=json.dumps({**machine.config, **access}), stats=json.dumps(machine.stats), _storage="1")
+    response = admin_client.post(url, data, HTTP_HOST=ADMIN_TEST_HOST)
+    assert response.status_code == 302, response.context["adminform"].form.errors
+    assert response.url == reverse("storage:index")
+    machine.refresh_from_db()
+    assert machine.config["BASE_URL"] == access["BASE_URL"]
+
+
 def test_unconfigured_superuser_banner_uses_browser_assisted_setup_wizard():
     html = render_to_string(
         "core/system_warnings_banner.html",

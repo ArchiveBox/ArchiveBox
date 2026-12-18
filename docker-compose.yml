@@ -118,7 +118,7 @@ services:
     #         - ./data-changedetection:/datastore
 
 
-### Optional: In the Admin UI, choose Tools → Storage setup to upload completed captures.
+### Optional: Open Admin → Machine → Storage setup to upload completed captures.
 #   https://github.com/ArchiveBox/ArchiveBox/wiki/Setting-Up-Storage
 
 volumes:      # if you run multiple archivebox containers (or run multiple "docker run" commands)

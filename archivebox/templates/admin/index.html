@@ -612,6 +612,14 @@
                                     {% endif %}
                                 {% endfor %}
                             {% endfor %}
+                            {% if request.user.is_superuser %}
+                                <article class="abx-admin-card abx-admin-card--machine">
+                                    <a class="abx-admin-card__main abx-admin-card__main--link" href="{% url 'storage:index' %}">
+                                        <span class="abx-admin-card__icon" aria-hidden="true"><svg viewBox="0 0 24 24" role="presentation" focusable="false"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14a9 3 0 0 0 18 0V5M3 12a9 3 0 0 0 18 0"/></svg></span>
+                                        <span class="abx-admin-card__copy"><span class="abx-admin-card__title-row"><strong class="abx-admin-card__title">{% translate "Storage setup" %}</strong></span><span class="abx-admin-card__text">{% translate "Choose where to store captures and how much to keep locally." %}</span></span>
+                                    </a>
+                                </article>
+                            {% endif %}
                             {% for app in app_list %}
                                 {% for model in app.models %}
                                     {% if model.object_name == "NetworkInterface" %}

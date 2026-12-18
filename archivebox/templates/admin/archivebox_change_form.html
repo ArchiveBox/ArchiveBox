@@ -152,6 +152,8 @@ Each action dict may set:
     grid-column: 1 / -1;
     justify-content: flex-end;
     margin-top: 12px;
+    gap: 10px;
+    flex-wrap: wrap;
   }
   @media (max-width: 640px) {
     .archivebox-toolbar .ab-settings-save-top { grid-column: -2 / -1; }
@@ -319,6 +321,9 @@ independent POSTs, while Save uses the main form via its form attribute.
       <div class="ab-settings-save-footer">
         <input type="submit" name="{% if original %}_continue{% else %}_save{% endif %}" class="ab-btn ab-btn-primary"
                value="{% translate 'Save' %}" data-settings-submit disabled>
+        {% if opts.model_name == 'machine' and request.user.is_superuser and request.GET.BASE_URL and request.GET.SERVER_SECURITY_MODE %}
+          <button type="submit" name="_storage" class="ab-btn" data-settings-submit disabled>{% translate "Save and set up storage" %} →</button>
+        {% endif %}
       </div>
     {% endif %}
   {% endif %}
