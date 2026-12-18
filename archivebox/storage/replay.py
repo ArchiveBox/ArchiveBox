@@ -106,17 +106,22 @@ class RemoteFileReader(RangedFileReader):
         # Start the GET before committing response headers. Stale manifests
         # and broken links must produce a 404 instead of a truncated HTTP 200.
         remote = archive_storage().remote
-        if hasattr(remote, "open_range") and self.stop > self.start:
-            self.body = _downloads.submit(remote.open_range, self.name, self.start, self.stop).result()
+        open_range = getattr(remote, "open_range", None)
+        if open_range is not None and self.stop > self.start:
+            self.body = _downloads.submit(open_range, self.name, self.start, self.stop).result()
 
     def __iter__(self):
         if self.stop <= self.start:
             return
         remote = archive_storage().remote
+        if remote is None:
+            raise FileNotFoundError(self.name)
         if not hasattr(remote, "open_range"):
             with remote.open(self.name, "rb") as source:
                 yield from RangedFileReader(source, self.start, self.stop)
             return
+        if self.body is None:
+            raise ValueError("Remote file is not open")
         try:
             yield from self.body.iter_chunks(chunk_size=self.block_size)
         finally:

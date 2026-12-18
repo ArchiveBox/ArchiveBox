@@ -5775,8 +5775,16 @@ class ArchiveResult(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithNotes):
 
     def schedule_delete_cleanup(self, *, using: str | None = None) -> None:
         """Remove shared plugin output and refresh persisted Snapshot metadata after commit."""
+        from archivebox.storage.backends import valid_name
+
         snapshot_id = self.snapshot_id
         plugin = self.plugin
+        # A result owns one directory under its snapshot. Check this even
+        # during cascades, without fetching the parent for every result.
+        if not plugin:
+            return  # Legacy rows without a plugin own no directory.
+        if "/" in plugin or not valid_name(plugin):
+            raise ValueError(f"Invalid plugin directory: {plugin!r}")
         paths = self._delete_cleanup_paths()
         if not paths:
             return  # The enclosing crawl already scheduled the snapshot directory.

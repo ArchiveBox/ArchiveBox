@@ -8,13 +8,19 @@ import socket
 import sys
 from contextlib import suppress
 from time import perf_counter
+from typing import TYPE_CHECKING, cast
 from uuid import uuid4
 
 from django.conf import settings
 from django.core.files.base import ContentFile
 from django.core.files.storage import storages
 
-from .connection import remote_config
+from .connection import ArchiveFTPStorage, remote_config
+
+if TYPE_CHECKING:
+    from storages.backends.apache_libcloud import LibCloudStorage
+    from storages.backends.sftpstorage import SFTPStorage
+    from .s3 import ArchiveS3Storage
 
 SIZE = 25_000_000
 
@@ -56,14 +62,17 @@ def measure(data):
         expected = hashlib.sha256(payload).digest()
         content = ContentFile(payload, name=filename)
         version = None
-        if data["provider"] == "s3":
+        # remote_config maps each provider to a fixed backend. Keep the
+        # optional SDKs out of connections that don't use them.
+        s3 = cast("ArchiveS3Storage", storage) if data["provider"] == "s3" else None
+        if s3 is not None:
             # On versioned buckets a plain DELETE only hides the probe. Capture
             # the upload response on this disposable client without a HEAD.
             def remember_version(parsed, **kwargs):
                 nonlocal version
                 version = parsed.get("VersionId")
 
-            events = storage.bucket.meta.client.meta.events
+            events = s3.bucket.meta.client.meta.events
             for operation in ("PutObject", "CompleteMultipartUpload"):
                 events.register(f"after-call.s3.{operation}", remember_version)
         stage = "Upload"
@@ -82,12 +91,13 @@ def measure(data):
             if saved != name:
                 return {"error": "Storage changed the file name."}
             stage = "Directory listing"
-            if hasattr(storage, "iter_objects"):
-                found = any(key == name for key, _ in storage.iter_objects(directory + "/"))
+            if s3 is not None:
+                found = any(key == name for key, _ in s3.iter_objects(directory + "/"))
             elif data["provider"] == "libcloud":
                 # LibCloudStorage.listdir fetches the whole container first.
-                container = storage.driver.get_container(storage.bucket)
-                objects = storage.driver.iterate_container_objects(container, prefix=directory + "/")
+                libcloud = cast("LibCloudStorage", storage)
+                container = libcloud.driver.get_container(libcloud.bucket)
+                objects = libcloud.driver.iterate_container_objects(container, prefix=directory + "/")
                 found = any(obj.name == name for obj in objects)
             else:
                 _, files = storage.listdir(directory)
@@ -97,8 +107,8 @@ def measure(data):
             if not found:
                 return {"error": "File missing from directory listing."}
             stage = "Download"
-            if hasattr(storage, "sha256"):
-                actual = storage.sha256(name)
+            if s3 is not None:
+                actual = s3.sha256(name)
             else:
                 digest = hashlib.sha256()
                 with storage.open(name, "rb") as remote:
@@ -111,14 +121,17 @@ def measure(data):
         finally:
             # A failed read or listing still owns the just-created object.
             try:
-                if version:
-                    storage.bucket.Object(storage._normalize_name(saved)).delete(VersionId=version)
+                if version and s3 is not None:
+                    s3.bucket.Object(s3._normalize_name(saved)).delete(VersionId=version)
                 else:
                     storage.delete(saved)
-                if data["provider"] == "ftp":
+                if isinstance(storage, ArchiveFTPStorage) and storage._connection is not None:
                     storage._connection.rmd(directory)
                 elif data["provider"] == "sftp":
-                    storage.sftp.rmdir(storage._remote_path(directory))
+                    sftp = cast("SFTPStorage", storage)
+                    client = sftp.sftp
+                    if client is not None:
+                        client.rmdir(sftp._remote_path(directory))
                 elif data["provider"] == "dropbox":
                     storage.delete(directory)
             except Exception:
