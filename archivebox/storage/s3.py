@@ -1,6 +1,8 @@
 """S3 object keys and symbolic links in existing archives."""
 
 import hashlib
+import io
+import os
 import posixpath
 import re
 from collections import OrderedDict
@@ -12,9 +14,11 @@ from typing import Any
 from urllib.parse import quote, unquote, urlsplit
 from uuid import UUID
 
+from boto3.s3.transfer import create_transfer_manager
 from botocore.config import Config
 from botocore.exceptions import ClientError
 from django.core.exceptions import SuspiciousFileOperation
+from django.core.files import File
 from storages.backends.s3 import S3Storage
 from storages.utils import clean_name
 
@@ -133,25 +137,39 @@ class ArchiveS3Storage(S3Storage):
 
     def _save(self, name, content):
         try:
-            # The worker already parallelizes small writes. One PutObject
-            # avoids creating a second set of transfer threads per object.
             if (
                 not getattr(self._connections, "replacing", False)
                 and not self.gzip
                 and "b" in getattr(content, "mode", "")
                 and content.seekable()
-                and content.size <= 256 * 1024
             ):
                 cleaned = clean_name(name)
                 key = self._normalize_name(cleaned)
-                content.seek(0)
-                self.transfer_client.put_object(
-                    Bucket=self.bucket_name,
-                    Key=key,
-                    Body=content.read(),
-                    **self._get_write_parameters(key, content),
-                )
-                return cleaned
+                # Django File.size stats the pathname, which may already
+                # refer to a small replacement for a very large open file.
+                plain_file = type(content) is File and type(content.file) is io.BufferedReader and type(content.file.raw) is io.FileIO
+                size = os.fstat(content.fileno()).st_size if plain_file else content.size
+                if size <= 256 * 1024:
+                    # The worker already parallelizes small writes. One PutObject
+                    # avoids creating a second set of transfer threads per object.
+                    content.seek(0)
+                    self.transfer_client.put_object(
+                        Bucket=self.bucket_name,
+                        Key=key,
+                        Body=content.read(),
+                        **self._get_write_parameters(key, content),
+                    )
+                    return cleaned
+                if plain_file:
+                    # s3transfer buffers whole parts for file objects. Let each
+                    # part open its own range on the inode the worker hashed,
+                    # even if a replacement has since claimed the original path.
+                    source = f"/proc/self/fd/{content.fileno()}"
+                    if os.path.isfile(source):
+                        params = self._get_write_parameters(key, content)
+                        with create_transfer_manager(self.transfer_client, self.transfer_config) as manager:
+                            manager.upload(source, self.bucket_name, key, extra_args=params).result()
+                        return cleaned
             return super()._save(name, content)
         except ClientError as exc:
             # Another writer may have won since the prefix listing. Let the

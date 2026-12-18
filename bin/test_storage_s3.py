@@ -13,6 +13,7 @@ def main(root: Path, bucket: str):
     from archivebox.config.django import setup_django
 
     setup_django()
+    from django.core.files import File
     from archivebox.storage.check import measure
     from archivebox.storage.s3 import ArchiveS3Storage
 
@@ -32,6 +33,28 @@ def main(root: Path, bucket: str):
             obj = remote.bucket.Object(f"{remote.location}/{prefix}/{filename}")
             response = obj.put(Body=content)
             objects.append((obj, response.get("VersionId")))
+        # A concurrent replacement can change Django's path-based File.size
+        # after the upload worker has already opened and hashed the old inode.
+        source = root / "transfer.bin"
+        payload = os.urandom(remote.transfer_config.multipart_threshold + 1)
+        source.write_bytes(payload)
+        name = f"{prefix}/{source.name}"
+        obj = remote.bucket.Object(remote._normalize_name(name))
+        completed = []
+
+        def remember_upload(parsed, **kwargs):
+            completed.append(parsed.get("VersionId"))
+
+        remote.transfer_client.meta.events.register("after-call.s3.CompleteMultipartUpload", remember_upload)
+        with source.open("rb") as stream:
+            source.rename(root / "original.bin")
+            source.write_bytes(b"replacement")
+            saved = remote.save(name, File(stream, name=name))
+            objects.append((obj, completed[0] if completed else obj.version_id))
+            assert saved == name and not stream.closed
+            assert remote.sha256(name) == hashlib.sha256(payload).digest()
+            if Path("/proc/self/fd").is_dir():
+                assert len(completed) == 1
         result = measure({"provider": "s3", "options": options})
         assert "error" not in result, result
         for metric in ("list_ms", "upload_bytes_per_second", "download_bytes_per_second"):
