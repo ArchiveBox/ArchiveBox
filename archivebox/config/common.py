@@ -600,9 +600,11 @@ def get_live_config_url(key: str) -> str:
 def config_field_metadata(*, include_execution: bool = False) -> dict[str, dict[str, Any]]:
     """Return one centralized metadata map for core and plugin config fields."""
     from .configset import RUNTIME_REPORTING_CONFIG_KEYS
-    from .schema import PLUGIN_CONFIG_SCHEMAS, ArchiveBoxConfig
+    from .schema import PLUGIN_CONFIG_SCHEMAS, ArchiveBoxBaseConfig, ArchiveBoxConfig
 
     metadata: dict[str, dict[str, Any]] = {}
+    sections = _core_config_sections(ArchiveBoxBaseConfig)
+    plugin_properties = _plugin_config_properties(PLUGIN_CONFIG_SCHEMAS)
     properties = ArchiveBoxConfig.model_json_schema(by_alias=False).get("properties", {})
     for key, field in ArchiveBoxConfig.model_fields.items():
         if (
@@ -618,7 +620,7 @@ def config_field_metadata(*, include_execution: bool = False) -> dict[str, dict[
             default = str(default)
         metadata[key] = {
             "plugin": "archivebox",
-            "section": find_config_section(key),
+            "section": find_config_section(key, core_sections=sections, plugin_properties=plugin_properties),
             "type": config_field_type(key),
             "default": default,
             "description": field.description or "",
@@ -649,20 +651,36 @@ def config_field_metadata(*, include_execution: bool = False) -> dict[str, dict[
     return metadata
 
 
-def find_config_section(key: str) -> str:
+def _core_config_sections(config_class) -> dict[str, str]:
+    sections: dict[str, str] = {}
+    for section_class in config_class._core_config_classes():
+        section = str(section_class.model_fields["toml_section_header"].default)
+        for key in section_class.model_fields:
+            sections.setdefault(key, section)
+    return sections
+
+
+def find_config_section(
+    key: str,
+    *,
+    core_sections: Mapping[str, str] | None = None,
+    plugin_properties: Mapping[str, Any] | None = None,
+) -> str:
     from archivebox.config import CONSTANTS_CONFIG
 
     from .schema import PLUGIN_CONFIG_SCHEMAS, ArchiveBoxBaseConfig
 
     if key in CONSTANTS_CONFIG:
         return "CONSTANT"
-    # Sections describe the schema, not today's settings. Resolving source
-    # config per field made cold admin forms take seconds and hid their edit
-    # options when an unrelated live value was invalid.
-    for config_cls in ArchiveBoxBaseConfig._core_config_classes():
-        if key in config_cls.model_fields:
-            return str(config_cls.model_fields["toml_section_header"].default)
-    if key in _plugin_config_properties(PLUGIN_CONFIG_SCHEMAS):
+    # Metadata classifies hundreds of keys together; its schema maps can be
+    # reused for that one build without retaining request or live config.
+    if core_sections is None:
+        for config_cls in ArchiveBoxBaseConfig._core_config_classes():
+            if key in config_cls.model_fields:
+                return str(config_cls.model_fields["toml_section_header"].default)
+    elif key in core_sections:
+        return core_sections[key]
+    if key in (_plugin_config_properties(PLUGIN_CONFIG_SCHEMAS) if plugin_properties is None else plugin_properties):
         return "PLUGINS"
     return "DYNAMIC"
 

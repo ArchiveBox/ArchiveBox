@@ -92,6 +92,30 @@ def test_cold_config_widget_metadata_does_not_validate_live_values():
         config_field_metadata.cache_clear()
 
 
+def test_config_widget_metadata_flattens_plugin_schemas_once(monkeypatch):
+    from archivebox.config import common
+
+    flatten = common._plugin_config_properties
+    calls = []
+
+    def track(schemas):
+        calls.append(True)
+        return flatten(schemas)
+
+    monkeypatch.setattr(common, "_plugin_config_properties", track)
+    common.config_field_metadata.cache_clear()
+    KeyValueWidget._render_config_options.cache_clear()
+    try:
+        editor = str(KeyValueWidget().render("config", {"TIMEOUT": 47}))
+        assert '"CHROME_WAIT_FOR":' in editor and 'value="47"' in editor
+        assert calls == [True]
+        assert common.find_config_section("TIMEOUT") == "ARCHIVING_CONFIG"
+        assert common.find_config_section("CHROME_WAIT_FOR") == "PLUGINS"
+    finally:
+        common.config_field_metadata.cache_clear()
+        KeyValueWidget._render_config_options.cache_clear()
+
+
 def test_key_value_widget_renders_numeric_and_pattern_constraints():
     html = str(KeyValueWidget().render("config", {}, attrs={"id": "id_config"}))
 
