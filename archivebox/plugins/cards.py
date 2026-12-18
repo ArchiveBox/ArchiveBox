@@ -82,6 +82,16 @@ def file_view_links(snapshot, outputs, context):
         for file in view["files"]:
             if file.get("plugin") in own_grids:
                 continue
+            # A single output has no siblings to switch between. Keep its
+            # full viewer, including semantic markup, raw link and replay
+            # rewriting, instead of nesting it inside a file chooser.
+            if (
+                layout == "preview"
+                and len(view["files"]) == 1
+                and file.get("plugin")
+                and get_plugin_template(file["plugin"], "full", fallback=False)
+            ):
+                continue
             path = file["path"]
             # A specific preview wins over a broad gallery. Archive containers
             # keep their own viewer (e.g. a repository ZIP and its README).
@@ -94,6 +104,8 @@ def file_view_links(snapshot, outputs, context):
                 if layout == "preview" and path.lower().endswith(providers):
                     if links.get(manifest, {}).get("layout") != "preview":
                         links[manifest] = links[path]
-                elif layout == "list":
+                elif layout == "list" and not (file.get("plugin") and get_plugin_template(file["plugin"], "full", fallback=False)):
+                    # A generic download list must not replace the plugin's
+                    # own interactive viewer for its manifest.
                     links.setdefault(manifest, {"card": key, "layout": layout})
     return links

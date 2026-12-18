@@ -14,6 +14,7 @@ from django.db.models.functions import Coalesce, Now
 from django.shortcuts import redirect
 from django.urls import reverse
 from django.utils import timezone
+from django.utils.functional import SimpleLazyObject
 from django.utils.html import format_html
 from django_object_actions import action
 
@@ -135,7 +136,10 @@ class MachineModelAdmin(BaseModelAdmin):
 
     def render_change_form(self, request, context, add=False, change=False, form_url="", obj=None):
         if obj and not context.get("is_popup"):
-            context["machine_diagram"] = self.machine_diagram(request, obj)
+            # Django constructs the response inside the edit transaction.
+            # Resolve the diagram once at template render time, after SQLite
+            # releases the writer, including on form validation failures.
+            context["machine_diagram"] = SimpleLazyObject(lambda: self.machine_diagram(request, obj))
         return super().render_change_form(request, context, add=add, change=change, form_url=form_url, obj=obj)
 
 
