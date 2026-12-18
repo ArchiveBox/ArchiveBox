@@ -17,6 +17,7 @@ import shutil
 import ctypes
 from urllib.parse import urlsplit
 from datetime import timedelta
+from functools import cache
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from ipaddress import IPv6Address
 from pathlib import Path
@@ -2106,6 +2107,30 @@ def run_test_hook(
     return process
 
 
+@cache
+def _verify_chrome_install(chrome_binary: Path) -> None:
+    # Hosted Linux can block on page faults in the actual Chrome executable
+    # (folio_wait_bit_common) long after the provider checked its shell launcher.
+    # Render once per worker before timing hooks. Never reuse this profile.
+    with tempfile.TemporaryDirectory() as profile:
+        probe = subprocess.run(
+            [
+                str(chrome_binary),
+                "--headless",
+                "--no-sandbox",
+                "--disable-background-networking",
+                f"--user-data-dir={profile}",
+                "--dump-dom",
+                "about:blank",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=True,
+        )
+        assert "<html" in probe.stdout, probe.stderr
+
+
 def resolve_abxpkg_chrome_env(lib_dir: Path, env: dict[str, str] | None = None) -> dict[str, str]:
     from abx_plugins import get_plugins_dir
 
@@ -2119,6 +2144,8 @@ def resolve_abxpkg_chrome_env(lib_dir: Path, env: dict[str, str] | None = None) 
     node_binary = Path(payload["NODE_BINARY"])
     assert chrome_binary.is_file()
     assert node_binary.is_file()
+    if os.environ.get("RUNNER_OS") == "Linux":
+        _verify_chrome_install(chrome_binary)
     return payload
 
 

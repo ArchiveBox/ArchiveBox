@@ -176,7 +176,7 @@ def _run_shipped_snapshot_hook(
     return process, result
 
 
-def _run_real_title_crawl(url: str, lib_dir: Path):
+def _run_real_title_crawl(url: str, browser_runtime):
     import asyncio
 
     from archivebox.base_models.models import get_or_create_system_user_pk
@@ -187,7 +187,11 @@ def _run_real_title_crawl(url: str, lib_dir: Path):
     run_install(plugin_names=["title"])
     crawl = Crawl.objects.create(
         urls=url,
-        config={"ABXPKG_LIB_DIR": str(lib_dir), "PLUGINS": "title"},
+        config={
+            "ABXPKG_LIB_DIR": str(browser_runtime["lib_dir"]),
+            "CHROME_BINARY": str(browser_runtime["chrome_binary"]),
+            "PLUGINS": "title",
+        },
         created_by_id=get_or_create_system_user_pk(),
     )
     asyncio.run(CrawlRunner(crawl, selected_plugins=["title"], show_progress=False).run())
@@ -563,8 +567,8 @@ def test_retry_failed_archiveresults_requeues_snapshot_in_queued_state():
     _cleanup_machine_process_rows()
 
 
-def test_process_completed_projects_snapshot_title_from_output_str(recursive_test_site, cached_abxpkg_lib_dir):
-    snapshot = _run_real_title_crawl(recursive_test_site["root_url"], cached_abxpkg_lib_dir)
+def test_process_completed_projects_snapshot_title_from_output_str(recursive_test_site, browser_runtime):
+    snapshot = _run_real_title_crawl(recursive_test_site["root_url"], browser_runtime)
     result = snapshot.archiveresult_set.get(plugin="title")
 
     assert result.status == result.StatusChoices.SUCCEEDED
@@ -573,8 +577,8 @@ def test_process_completed_projects_snapshot_title_from_output_str(recursive_tes
     _cleanup_machine_process_rows()
 
 
-def test_process_completed_projects_snapshot_title_from_title_file(recursive_test_site, cached_abxpkg_lib_dir):
-    snapshot = _run_real_title_crawl(recursive_test_site["root_url"], cached_abxpkg_lib_dir)
+def test_process_completed_projects_snapshot_title_from_title_file(recursive_test_site, browser_runtime):
+    snapshot = _run_real_title_crawl(recursive_test_site["root_url"], browser_runtime)
     title_file = Path(snapshot.output_dir) / "title" / "title.txt"
     result = snapshot.archiveresult_set.get(plugin="title")
 
@@ -668,10 +672,13 @@ def test_process_started_hydrates_binary_and_iface_from_existing_binary_records(
         mercury_config,
         environ=os.environ,
     )
+    # This test checks the managed pnpm install and its env symlink.
+    # A system mercury-parser would otherwise satisfy env before installation.
+    assert "pnpm" in required_binary["binproviders"].split(",")
     binary = install_real_binary(
         "mercury-parser",
         machine=machine,
-        binproviders=required_binary["binproviders"],
+        binproviders="pnpm",
         overrides=required_binary["overrides"],
     )
     mercury_env = resolve_abxpkg_binary_env(
