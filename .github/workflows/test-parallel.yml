@@ -323,19 +323,24 @@ jobs:
             test -f "$test_path"
             test_args+=("$GITHUB_WORKSPACE/$test_path")
           done
-          # Hosted Ubuntu faults in Chrome from a cold VM disk. Read the ELF
-          # sequentially before timed crawls so CLI and in-process hooks alike
-          # avoid blocking on random page faults (folio_wait_bit_common).
-          # /usr/bin/google-chrome is only the shell launcher.
-          if [[ "$CI_RUNNER_ENVIRONMENT" == github-hosted && "$RUNNER_OS" == Linux && -x /opt/google/chrome/chrome ]]; then
-            dd if=/opt/google/chrome/chrome of=/dev/null bs=4M
-          fi
-          # Both panel browsers try to connect to the desktop bus before
-          # opening their debug ports. The headless VM has no login session.
           session=()
-          if [[ "$CI_RUNNER_ENVIRONMENT" == github-hosted && "$RUNNER_OS" == Linux && "$TEST_PATHS" == archivebox/tests/test_opencode_browser_panel.py ]]; then
+          # Hosted Ubuntu can spend the entire hook deadline faulting in
+          # browser resources from the cold runner disk (folio_wait_bit_common).
+          # Check a real renderer before timing CLI and in-process crawls.
+          # Never give a test the profile used for this installation check.
+          if [[ "$CI_RUNNER_ENVIRONMENT" == github-hosted && "$RUNNER_OS" == Linux ]]; then
+            # The VM has no desktop login. Chromium connects to the session
+            # bus before exposing its debugging endpoint.
             session=(dbus-run-session --)
-            export CHROME_LOG_SUBPROCESS_OUTPUT=true
+            browser=$(command -v chromium || command -v chromium-browser || command -v google-chrome)
+            profile=$(mktemp -d "$RUNNER_TEMP/chrome-install-XXXXXXXX")
+            "$browser" --version
+            timeout 60 "${session[@]}" "$browser" --headless --no-sandbox --disable-background-networking \
+              --user-data-dir="$profile" --dump-dom about:blank | grep '<html'
+            rm -rf -- "$profile"
+            if [[ "$TEST_PATHS" == archivebox/tests/test_opencode_browser_panel.py ]]; then
+              export CHROME_LOG_SUBPROCESS_OUTPUT=true
+            fi
           fi
           # Each test still gets isolated DB/filesystem state from conftest.
           # Keep one worker pool per batch instead of starting it for every file.
