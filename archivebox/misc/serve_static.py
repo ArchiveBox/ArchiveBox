@@ -662,7 +662,7 @@ def _render_directory_index(
         with measure_replay_io(request, "directory_scan") as operation:
             if pinned_directory is None and fullpath != document_root:
                 fullpath = _resolve_contained_path(document_root, fullpath, request=request, operation=operation)
-            if _use_replay_open_process(request, operation, fullpath):
+            if request is not None and _use_replay_open_process(request, operation, fullpath):
                 local_entries = request.scope[REPLAY_SCAN_DIRECTORY](fullpath, pinned_directory, operation)
             else:
                 local_entries = scan_directory_entries(pinned_directory or fullpath)
@@ -1385,6 +1385,8 @@ def serve_static_with_byterange_support(
                     # Pin the actual materialized inode under the same containment
                     # checks as a local request, including aliases and symlinks.
                     with _open_archive_path(document_root, path, case_sensitive=True) as (_, _, _, local, _):
+                        if local is None:
+                            raise FileNotFoundError(path)
                         source = local.open("rb")
                 else:
                     source = pinned.open("rb")

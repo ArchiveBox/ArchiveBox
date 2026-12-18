@@ -356,6 +356,7 @@ class ModelWithOutputDir(ModelWithUUID):
         abstract = True
 
     _delete_signal_registered = False
+    _prepared_delete_paths: tuple[Path, ...]
 
     # Saving metadata must not resolve or create output paths. The runner and
     # explicit artifact writers create their own directories when writing files;
