@@ -442,6 +442,51 @@ def _iter_visible_files(root: Path, cancelled: threading.Event | None = None):
                 yield entry
 
 
+def _iter_zip_files(root: Path, cancelled: threading.Event, remote: bool):
+    if not remote:
+        yield from _iter_visible_files(root, cancelled)
+        return
+
+    from django.db import connections
+    from archivebox.storage.backends import archive_storage, valid_name
+
+    # Start sending local entries immediately. Downloading an entire B2
+    # directory before returning headers can consume the replay deadline
+    # and keep fetching files even after the browser has disconnected.
+    seen = set()
+    for entry in _iter_visible_files(root, cancelled):
+        seen.add(entry.relative_to(root).as_posix())
+        yield entry
+    if cancelled.is_set():
+        return
+    storage = archive_storage()
+    prefix = root.relative_to(storage.location).as_posix()
+    try:
+        for relative, _ in storage.children(prefix):
+            if cancelled.is_set():
+                return
+            if relative in seen or not valid_name(relative) or any(part.startswith(".") for part in relative.split("/")):
+                continue
+            # Keep the same containment rules as the local walk. Do not
+            # restore through a directory link into a sibling export.
+            entry = root / relative
+            try:
+                if _resolve_contained_path(root, entry) != entry:
+                    continue
+                storage.restore(f"{prefix}/{relative}", recorded=False)
+                if _resolve_contained_path(root, entry) != entry:
+                    continue
+            except (FileNotFoundError, Http404):
+                # A manifest can retain files removed after capture.
+                continue
+            seen.add(relative)
+            yield entry
+    finally:
+        # The ZIP producer owns a separate thread and its DB connection
+        # outlives Django's request cleanup unless we close it here.
+        connections.close_all()
+
+
 def _build_directory_zip_response(
     fullpath: Path,
     path: str,
@@ -451,6 +496,7 @@ def _build_directory_zip_response(
     head_only: bool,
     mtime: float,
     config=None,
+    remote: bool = False,
 ) -> StreamingHttpResponse:
     root_name = _safe_zip_stem(fullpath.name or Path(path).name or "archivebox")
     sentinel = object()
@@ -480,13 +526,17 @@ def _build_directory_zip_response(
         try:
             try:
                 with zipfile.ZipFile(writer, mode="w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as zip_file:
-                    for entry in _iter_visible_files(fullpath, cancelled):
+                    for entry in _iter_zip_files(fullpath, cancelled, remote):
                         if cancelled.is_set():
                             break
                         rel_parts = entry.relative_to(fullpath).parts
                         arcname = Path(root_name, *rel_parts).as_posix()
                         zip_file.write(entry, arcname)
-            except (OSError, RuntimeError, TypeError, ValueError, zipfile.BadZipFile) as err:
+            except queue.ShutDown:
+                raise
+            except Exception as err:
+                # Catalog and remote backend errors must reach the reader.
+                # A sentinel alone would silently return a partial archive.
                 enqueue(err)
             finally:
                 enqueue(sentinel)
@@ -1544,13 +1594,10 @@ def _serve_static_response(
     cache_policy = getattr(request, "archivebox_cache_policy", None) or _cache_policy(config=config)
     if statobj is not None and stat.S_ISDIR(statobj.st_mode):
         if request.GET.get("download") == "zip" and show_indexes:
-            if request.method != "HEAD" and (snapshot := request.__dict__.get("archivebox_snapshot")):
-                from archivebox.storage.backends import restore_snapshot
-
-                restore_snapshot(snapshot, path)
             response = _build_directory_zip_response(
                 fullpath,
                 path,
+                remote="archive_remote" in settings.STORAGES and bool(request.__dict__.get("archivebox_snapshot")),
                 is_archive_replay=is_archive_replay,
                 use_async_stream=_is_asgi_request(request),
                 head_only=request.method == "HEAD",

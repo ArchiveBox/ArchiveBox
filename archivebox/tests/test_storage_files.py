@@ -313,6 +313,7 @@ def test_storage_alias_stays_within_snapshot(snapshot):
             linked_snapshot(root, target)
 
 
+@pytest.mark.django_db(transaction=True)
 def test_cloud_replay_uses_catalog_for_range_head_and_directory(snapshot, client, settings, tmp_path):
     from archivebox.core.routes_util import get_snapshot_host
     from archivebox.storage.workers import reconcile
@@ -363,10 +364,40 @@ def test_cloud_replay_uses_catalog_for_range_head_and_directory(snapshot, client
     import io
     import zipfile
 
+    # Neither building the response nor abandoning it before iteration
+    # should download the directory into the cache.
     archive = client.get("/screenshot/?files=1&download=zip", HTTP_HOST=host)
     assert archive.status_code == 200
+    archive.close()
+    assert not output.parent.exists()
+    archive = client.get("/screenshot/?files=1&download=zip", HTTP_HOST=host)
+    assert archive.status_code == 200 and not output.parent.exists()
+    with zipfile.ZipFile(io.BytesIO(b"".join(archive.streaming_content))) as saved:
+        assert saved.namelist() == ["screenshot/screenshot.png"]
+        assert saved.read("screenshot/screenshot.png") == original
+    assert output.read_bytes() == original
+    output.unlink()
+
+    local = output.parent / "local.txt"
+    local.write_bytes(b"local")
+    for relative in [".hidden/hidden.txt", "linked/sibling.txt"]:
+        name = (output.parent / relative).relative_to(CONSTANTS.ARCHIVE_DIR).as_posix()
+        File.objects.bulk_create([File(snapshot=snapshot, path=name, size=3)])
+        target = tmp_path / "bucket" / name
+        target.parent.mkdir(parents=True)
+        target.write_bytes(b"abc")
+    sibling = snapshot.output_dir / "sibling"
+    sibling.mkdir()
+    (output.parent / "linked").symlink_to(sibling, target_is_directory=True)
+    archive = client.get("/screenshot/?files=1&download=zip", HTTP_HOST=host)
+    assert archive.status_code == 200 and not output.exists()
     with zipfile.ZipFile(io.BytesIO(b"".join(archive.streaming_content))) as saved:
         assert saved.read("screenshot/screenshot.png") == original
+        assert saved.read("screenshot/local.txt") == b"local"
+        assert sorted(saved.namelist()) == ["screenshot/local.txt", "screenshot/screenshot.png"]
+    assert not (output.parent / ".hidden").exists()
+    assert not (sibling / "sibling.txt").exists()
+    (output.parent / "linked").unlink()
     output.unlink()
     restore_snapshot(snapshot)
     assert output.read_bytes() == original
