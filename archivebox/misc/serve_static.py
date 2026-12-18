@@ -1316,7 +1316,10 @@ def screenshot_thumbnail(request, path, document_root):
         # Recheck the saved file even on a hit. Use the same pinned inode and
         # containment checks as replay, including for legacy archive layouts.
         with _open_archive_path(document_root, path, request=request) as (_, _, _, pinned, info):
-            if pinned is None or not stat.S_ISREG(info.st_mode) or not 8192 < info.st_size <= 8 * 1024 * 1024:
+            # Only a local stat has the inode identity required by the cache.
+            if pinned is None or not isinstance(info, os.stat_result):
+                return None
+            if not stat.S_ISREG(info.st_mode) or not 8192 < info.st_size <= 8 * 1024 * 1024:
                 return None
             key = f"{info.st_dev}:{info.st_ino}:{info.st_size}:{info.st_mtime_ns}:{info.st_ctime_ns}"
             try:
