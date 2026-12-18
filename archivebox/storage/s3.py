@@ -8,6 +8,7 @@ from functools import cached_property
 from pathlib import PurePosixPath
 from threading import Lock
 from typing import Any
+from urllib.parse import urlsplit
 from uuid import UUID
 
 from botocore.config import Config
@@ -66,6 +67,15 @@ class ArchiveS3Storage(S3Storage):
 
     def _create_session(self):
         session = super()._create_session()
+        # B2 returns 501 for If-None-Match on writes. Its worker still claims
+        # the capture and reconciles existing prefixes before publishing.
+        # Decide before sending data. Never retry a failed conditional PUT
+        # as an unconditional overwrite on an unknown S3 endpoint.
+        host = (urlsplit(self.endpoint_url or "").hostname or "").rstrip(".")
+        match host.split("."):
+            case ["s3", region, "backblazeb2", "com"] if region:
+                return session
+
         # The managed transfer API rejects IfNoneMatch in ExtraArgs. Apply
         # the condition before signing, only to operations publishing a key.
         for operation in ("PutObject", "CompleteMultipartUpload"):
