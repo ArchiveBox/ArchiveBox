@@ -736,3 +736,141 @@ def test_concurrent_uploads_share_client_without_sharing_replacement_hooks():
         clients = list(pool.map(sign, range(4)))
     assert all(client is storage.transfer_client for client in clients)
     assert storage.bucket.meta.client is not storage.transfer_client
+
+
+@pytest.mark.django_db(transaction=True)
+def test_cold_read_uses_a_published_file_while_other_outputs_upload(snapshot, settings, tmp_path):
+    from threading import Event, Thread
+
+    from archivebox.storage.backends import UploadPending, read_remote
+    from archivebox.storage.workers import active_upload, upload_claim
+
+    settings.ARCHIVE_STORAGE_UPLOAD = False
+    assert snapshot.seal()
+    key = f"core.snapshot:{snapshot.pk}"
+    name = (snapshot.output_dir / "screenshot/screenshot.png").relative_to(CONSTANTS.ARCHIVE_DIR).as_posix()
+    committed = tmp_path / "screenshot.png"
+    staged = committed.with_suffix(".tmp")
+    original = (Path(__file__).parent / "fixtures/redirected-image/image.png").read_bytes()
+    staged.write_bytes(original)
+    first_miss = Event()
+    published = Event()
+
+    def publish():
+        if first_miss.wait(5):
+            staged.rename(committed)
+            published.set()
+
+    def open_output():
+        try:
+            return committed.open("rb")
+        except FileNotFoundError:
+            first_miss.set()
+            assert published.wait(5)
+            raise
+
+    with upload_claim(snapshot):
+        publish_thread = Thread(target=publish, daemon=True)
+        publish_thread.start()
+        try:
+            with read_remote(name, open_output) as stream:
+                assert stream.read() == original
+            assert active_upload(key)
+        finally:
+            publish_thread.join(5)
+        missing = committed.with_name("other.png")
+        missing_name = name.replace("screenshot.png", "other.png")
+        with pytest.raises(UploadPending):
+            read_remote(missing_name, lambda: missing.open("rb"))
+
+    with pytest.raises(FileNotFoundError):
+        read_remote(missing_name, lambda: missing.open("rb"))
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("asgi", [False, True], ids=["wsgi", "asgi"])
+def test_cold_replay_checks_non_range_backend_before_sending_headers(snapshot, settings, tmp_path, client, async_client, monkeypatch, asgi):
+    from asgiref.sync import async_to_sync
+    from django.core.files.storage import FileSystemStorage
+
+    from archivebox.core.routes_util import get_snapshot_host
+
+    bucket = tmp_path / "bucket"
+    settings.ARCHIVE_STORAGE_CACHE_MAX_BYTES = 0
+    settings.STORAGES = {
+        **settings.STORAGES,
+        "archive_remote": {"BACKEND": "django.core.files.storage.FileSystemStorage", "OPTIONS": {"location": bucket}},
+    }
+    snapshot.config = {"PERMISSIONS": "public"}
+    snapshot.save(update_fields=["config"])
+    original = (Path(__file__).parent / "fixtures/responsive-images/google-drive.wacz").read_bytes()
+    output = snapshot.output_dir / "archivewebpage/archivewebpage.wacz"
+    name = output.relative_to(CONSTANTS.ARCHIVE_DIR).as_posix()
+    File.objects.bulk_create([File(snapshot=snapshot, path=name, size=len(original))])
+    url = "/archivewebpage/archivewebpage.wacz?raw=1"
+    host = get_snapshot_host(str(snapshot.pk))
+
+    def request(method, ranged=False):
+        headers = {"Host": host}
+        if ranged:
+            headers["Range"] = "bytes=4096-4159"
+        if asgi:
+            path, _, query_string = url.partition("?")
+            return async_to_sync(async_client.request)(
+                method=method,
+                path=path,
+                query_string=query_string,
+                headers=[(key.lower().encode(), value.encode()) for key, value in headers.items()],
+            )
+        return client.generic(method, url, headers=headers)
+
+    opened = []
+    inner_open = FileSystemStorage._open
+
+    def record_open(storage, path, mode):
+        if Path(storage.location) != bucket:
+            return inner_open(storage, path, mode)
+        handle = inner_open(storage, path, mode)
+        opened.append(handle)
+        return handle
+
+    monkeypatch.setattr(FileSystemStorage, "_open", record_open)
+    head = request("HEAD")
+    assert head.status_code == 200
+    assert int(head["Content-Length"]) == len(original)
+    assert not opened
+    missing = request("GET", ranged=True)
+    assert missing.status_code == 404
+    assert not missing.streaming
+    assert not opened
+
+    stored = bucket / name
+    stored.parent.mkdir(parents=True)
+    stored.write_bytes(original)
+    response = request("GET", ranged=True)
+    assert response.status_code == 206
+    assert response["Content-Range"] == f"bytes 4096-4159/{len(original)}"
+    assert len(opened) == 1 and not opened[0].closed
+    assert response.is_async is asgi
+
+    async def collect():
+        return b"".join([chunk async for chunk in response.streaming_content])
+
+    body = async_to_sync(collect)() if asgi else b"".join(response.streaming_content)
+    assert body == original[4096:4160]
+    response.close()
+    assert opened[0].closed
+    unconsumed = request("GET", ranged=True)
+    assert unconsumed.status_code == 206
+    assert len(opened) == 2 and not opened[1].closed
+    unconsumed.close()
+    assert opened[1].closed
+
+    whole = request("GET")
+    assert whole.status_code == 200
+    assert int(whole["Content-Length"]) == len(original)
+    assert len(opened) == 3
+    assert opened[2].tell() == 64 * 1024 < len(original)
+    whole.close()
+    assert opened[2].closed
+    assert not output.exists()

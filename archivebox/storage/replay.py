@@ -116,29 +116,43 @@ class RemoteFileReader(RangedFileReader):
         self.name = path.relative_to(storage.location).as_posix()
         self.start = self.stop = 0
         self.body = None
+        self.first_chunk = None
+        self.iterator = None
+
+    def _prime(self):
+        remote = archive_storage().remote
+        if remote is None:
+            raise FileNotFoundError(self.name)
+        chunks = iter(RangedFileReader(remote.open(self.name, "rb"), self.start, self.stop))
+        first = next(chunks, None)
+        if first is None:
+            raise FileNotFoundError(self.name)
+        return first, chunks
 
     def open(self):
-        # Start the GET before committing response headers. Stale manifests
-        # and broken links must produce a 404 instead of a truncated HTTP 200.
+        # Some storage backends don't check for missing bytes until the first
+        # read. Start that read before committing headers, but keep at most one
+        # chunk and use the same iterator to deliver the rest.
+        if self.stop <= self.start:
+            return
         remote = archive_storage().remote
         open_range = getattr(remote, "open_range", None)
-        if open_range is not None and self.stop > self.start:
+        if open_range is not None:
             self.body = read_remote(self.name, lambda: _downloads.submit(open_range, self.name, self.start, self.stop).result())
+        else:
+            self.first_chunk, self.iterator = read_remote(self.name, lambda: _downloads.submit(self._prime).result())
 
     def __iter__(self):
         if self.stop <= self.start:
             return
-        remote = archive_storage().remote
-        if remote is None:
-            raise FileNotFoundError(self.name)
-        if not hasattr(remote, "open_range"):
-            with remote.open(self.name, "rb") as source:
-                yield from RangedFileReader(source, self.start, self.stop)
-            return
-        if self.body is None:
-            raise ValueError("Remote file is not open")
         try:
-            yield from self.body.iter_chunks(chunk_size=self.block_size)
+            if self.iterator is not None:
+                yield self.first_chunk
+                yield from self.iterator
+            elif self.body is not None:
+                yield from self.body.iter_chunks(chunk_size=self.block_size)
+            else:
+                raise ValueError("Remote file is not open")
         finally:
             self.close()
 
@@ -161,6 +175,9 @@ class RemoteFileReader(RangedFileReader):
             await loop.run_in_executor(_downloads, chunks.close)
 
     def close(self):
+        if self.iterator is not None:
+            self.iterator.close()
+            self.iterator = self.first_chunk = None
         if self.body is not None:
             self.body.close()
             self.body = None

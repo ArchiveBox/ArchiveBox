@@ -58,9 +58,14 @@ def read_remote(name, open_file):
             raise
         # Only a cold miss can wait. Local opens never touch the database.
         wait_for_storage_upload(snapshot.pk, lambda: active_upload(key), recent=recent)
-        if active_upload(key):
-            raise UploadPending(name) from None
-        return open_file()
+        try:
+            return open_file()
+        except FileNotFoundError:
+            # The claim covers the capture, not each file. Other uploads can
+            # still hold it after the requested object becomes readable.
+            if active_upload(key):
+                raise UploadPending(name) from None
+            raise
 
 
 @cache
