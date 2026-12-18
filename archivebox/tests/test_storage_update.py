@@ -1,3 +1,6 @@
+# ci-runner: hosted
+# The live title recapture must fit alongside the storage worker without
+# competing for the memory reserve shared by the NAS runners.
 from pathlib import Path
 
 import pytest

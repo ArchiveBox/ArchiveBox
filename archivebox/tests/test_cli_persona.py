@@ -62,7 +62,6 @@ def test_persona_open_background_returns_ready_and_reuses_browser(initialized_ar
         endpoint = (browser_dir / "cdp_url.txt").read_text().strip()
         browser_pid = (browser_dir / "chrome.pid").read_text().strip()
         assert browser.is_running()
-        assert f"--user-data-dir={persona_dir / 'chrome_profile'}" in browser.cmdline()
         assert "Browser ready for persona Background test" in Path(result["log"]).read_text()
         probe = subprocess.run(
             [
@@ -73,6 +72,13 @@ def test_persona_open_background_returns_ready_and_reuses_browser(initialized_ar
   const browser = await puppeteer.connect({browserWSEndpoint: process.argv[2]});
   try {
     const page = (await browser.pages())[0];
+    // Chrome can rewrite the OS process title, losing argument boundaries
+    // for names with spaces. Inspect its own command line and active profile.
+    await page.goto("chrome://version");
+    console.log(JSON.stringify(await page.evaluate(() => ({
+      command: document.querySelector("#command_line").textContent,
+      profile: document.querySelector("#profile_path").textContent,
+    }))));
     await page.goto(process.argv[3]);
     console.log(await page.title());
     console.log(JSON.stringify(await browser.cookies()));
@@ -87,6 +93,10 @@ def test_persona_open_background_returns_ready_and_reuses_browser(initialized_ar
             timeout=30,
         )
         assert probe.returncode == 0, probe.stderr
+        version = json.loads(probe.stdout.splitlines()[0])
+        profile = persona_dir / "chrome_profile"
+        assert f"--user-data-dir={profile}" in version["command"]
+        assert Path(version["profile"]).resolve() == (profile / "Default").resolve()
         assert "Background persona ready" in probe.stdout
         cookies = json.loads(probe.stdout.strip().splitlines()[-1])
         assert next(cookie for cookie in cookies if cookie["name"] == "selected_persona")["value"] == "selected"
