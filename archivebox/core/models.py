@@ -1544,15 +1544,18 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
     def __str__(self):
         return f"[{self.id}] {self.url[:64]}"
 
-    def output_paths_for_delete(self) -> tuple[Path, ...]:
-        current = self.get_storage_path_for_version(self.fs_version)
-        paths = [Path(self.output_dir), current, CONSTANTS.ARCHIVE_DIR / self.timestamp]
-        if self.fs_version in ("0.9.0", "0.9.1", "0.9.2", "0.9.3", "0.9.4", "0.9.5", "1.0.0"):
-            paths.append(current.with_name(str(uuid.UUID(str(self.id)))))
+    @property
+    def output_dir_candidates(self) -> tuple[Path, ...]:
+        # Peer jobs are queued in the delete transaction. Only the target
+        # machine can resolve its own legacy layout and crawl links.
+        paths = [*self.storage_path_candidates(), CONSTANTS.ARCHIVE_DIR / self.timestamp]
         if self.crawl_id:
             domain_dir = self.crawl.output_dir / CONSTANTS.SNAPSHOTS_DIR_NAME / self.extract_domain_from_url(self.url)
             paths.extend((domain_dir / compact_uuid(self.id).hex, domain_dir / str(uuid.UUID(str(self.id)))))
         return tuple(dict.fromkeys(paths))
+
+    def output_paths_for_delete(self) -> tuple[Path, ...]:
+        return tuple(dict.fromkeys((Path(self.output_dir), *self.output_dir_candidates)))
 
     def delete(self, using=None, keep_parents=False):
         from django.db import connections
@@ -5790,22 +5793,25 @@ class ArchiveResult(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithNotes):
             raise ValueError(f"Invalid plugin directory: {plugin!r}")
         # Legacy results without a plugin own no directory, but their bytes
         # and index entries still belong to the snapshot until deletion.
-        paths = self._delete_cleanup_paths() if plugin else ()
         if getattr(self, "_prepared_delete_paths", None) == ():
             return  # The enclosing crawl already scheduled the snapshot directory.
 
         def cleanup() -> None:
-            results = type(self).objects.using(using) if using else type(self).objects
-            if paths and not results.filter(snapshot_id=snapshot_id, plugin=plugin).exists():
-                type(self).delete_output_paths(paths)
+            # Legacy layout selection can stat remote mounts. Resolve the
+            # surviving snapshot only after the deletion has committed.
+            snapshot = Snapshot.objects.using(using).filter(pk=snapshot_id).first()
+            if snapshot is None:
+                return
+            results = type(self).objects.using(using)
+            if plugin and not results.filter(snapshot_id=snapshot_id, plugin=plugin).exists():
+                type(self).delete_output_paths((snapshot.output_dir / plugin,))
             type(self).refresh_snapshot_output_sizes({snapshot_id})
-            snapshot = Snapshot.objects.filter(pk=snapshot_id).first()
-            if snapshot:
-                if "archive_remote" in settings.STORAGES:
-                    from archivebox.storage.workers import prepare_rerun
+            snapshot.refresh_from_db(fields=["output_size", "modified_at"])
+            if "archive_remote" in settings.STORAGES:
+                from archivebox.storage.workers import prepare_rerun
 
-                    prepare_rerun(snapshot)
-                snapshot.write_index_jsonl(deleted_result_id=result_id)
+                prepare_rerun(snapshot)
+            snapshot.write_index_jsonl(deleted_result_id=result_id)
 
         transaction.on_commit(cleanup, using=using)
 

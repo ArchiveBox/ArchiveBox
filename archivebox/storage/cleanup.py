@@ -75,7 +75,7 @@ def queue_peer_cleanup(capture, *, plugin="", replaced=None, using="default"):
     if not peers:
         return
     if replaced is None:
-        paths = (root / plugin for root in capture.storage_path_candidates()) if plugin else capture.output_paths_for_delete()
+        paths = (root / plugin for root in capture.storage_path_candidates()) if plugin else capture.output_dir_candidates
         names = [path.relative_to(CONSTANTS.ARCHIVE_DIR).as_posix() for path in paths]
         kind = "storage-delete-local"
     else:

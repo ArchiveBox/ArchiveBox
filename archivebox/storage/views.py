@@ -5,13 +5,11 @@ import sys
 from django.conf import settings
 from django.contrib import messages
 from django.core.exceptions import PermissionDenied
-from django.core.files import locks
 from django.http import JsonResponse
 from django.shortcuts import redirect, render
 from django.views.decorators.debug import sensitive_post_parameters
 from django.views.decorators.http import require_http_methods, require_POST
 
-from archivebox.config.constants import CONSTANTS
 from archivebox.core.admin_site import archivebox_admin
 from archivebox.machine.models import Machine
 from .connection import BACKENDS, TOKEN, save_connection, storage_settings
@@ -82,25 +80,19 @@ def check(request):
         return JsonResponse({"field": field, "error": f"{label} · {errors[0]}" if label else errors[0]}, status=400)
 
     # Some storage drivers use process-wide settings, and some have no
-    # network timeout. Isolate draft credentials from live reads and bound
-    # the cost of concurrent checks. Pass secrets only through stdin.
+    # network timeout. Isolate draft credentials and send them only via stdin.
     try:
-        # Web workers share this machine's temp directory. Never wait for a
-        # probe or hold a database transaction during the transfer.
-        path = CONSTANTS.DEFAULT_TMP_DIR / "storage-check.lock"
-        path.parent.mkdir(parents=True, exist_ok=True)
-        with path.open("a") as lock:
-            if not locks.lock(lock, locks.LOCK_EX | locks.LOCK_NB):
-                return JsonResponse({"error": "Storage check in progress."}, status=429)
-            result = subprocess.run(
-                [sys.executable, "-m", "archivebox.storage.check"],
-                input=json.dumps(form.connection()),
-                text=True,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.DEVNULL,
-                timeout=120,
-                check=True,
-            )
+        # The form serializes checks and coalesces edits. A slow provider
+        # must never hold a filesystem lock across the transfer.
+        result = subprocess.run(
+            [sys.executable, "-m", "archivebox.storage.check"],
+            input=json.dumps(form.connection()),
+            text=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            timeout=120,
+            check=True,
+        )
         return JsonResponse(json.loads(result.stdout))
     except subprocess.TimeoutExpired:
         return JsonResponse({"error": "Storage timed out."}, status=504)

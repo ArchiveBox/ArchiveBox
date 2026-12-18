@@ -100,6 +100,34 @@ def test_delete_result_without_plugin_preserves_snapshot_files_and_refreshes_ind
     assert sentinel.read_bytes() == b"keep snapshot"
 
 
+def test_crawl_deletion_does_not_hold_locks_during_removal(snapshot, api_token, client):
+    import os
+    import sys
+
+    from django.db import connection
+    from archivebox.crawls.locks import lifecycle_locks_held
+    from archivebox.tests.conftest import api_client_request
+
+    path = snapshot.output_dir
+    path.mkdir(parents=True, exist_ok=True)
+    (path / "saved.txt").write_bytes(b"saved")
+    observations = []
+
+    def observe_removal(frame, event, arg):
+        if event == "c_call" and arg is os.rmdir:
+            observations.append((connection.in_atomic_block, lifecycle_locks_held()))
+
+    previous = sys.getprofile()
+    sys.setprofile(observe_removal)
+    try:
+        response = api_client_request(client, "delete", f"/api/v1/crawls/crawl/{snapshot.crawl_id}", api_token=api_token)
+    finally:
+        sys.setprofile(previous)
+    assert response.status_code == 200, response.content
+    assert not path.exists()
+    assert observations and set(observations) == {(False, False)}
+
+
 def test_crawl_delete_rejects_result_outside_snapshot(snapshot):
     from archivebox.core.models import ArchiveResult
 
