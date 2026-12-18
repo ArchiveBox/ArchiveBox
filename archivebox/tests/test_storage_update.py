@@ -50,6 +50,51 @@ def test_storage_update(snapshot, bucket):
 
 
 @pytest.mark.django_db(transaction=True)
+def test_snapshot_files_without_a_plugin(snapshot, bucket, client):
+    from archivebox.core.models import ArchiveResult
+    from archivebox.core.routes_util import get_snapshot_host
+    from archivebox.storage.cleanup import drain_deletions
+    from archivebox.storage.maintenance import update_storage
+    from archivebox.storage.workers import reconcile
+
+    snapshot.config = {"PERMISSIONS": "public"}
+    snapshot.save(update_fields=["config"])
+    result = ArchiveResult.objects.create(snapshot=snapshot, plugin="title", status="succeeded")
+    root = snapshot.output_dir
+    root.mkdir(parents=True, exist_ok=True)
+    notes = root / "research notes.txt"
+    notes.write_text(snapshot.url)
+    assert snapshot.seal()
+    selected = type(snapshot).objects.filter(pk=snapshot.pk)
+    update_storage(selected, "backfill", batch_size=1)
+    name = notes.relative_to(CONSTANTS.ARCHIVE_DIR).as_posix()
+    assert File.objects.filter(snapshot=snapshot, path=name, archiveresult__isnull=True).exists()
+
+    storage = storages["archive"]
+    verified = {}
+    reconcile(storage, verified)
+    # A user can add files without touching the snapshot row or a manifest.
+    addition = root / "references" / "reading.txt"
+    addition.parent.mkdir()
+    addition.write_text(snapshot.url)
+    reconcile(storage, verified)
+    result.delete()
+    drain_deletions(storage)
+    for path in (notes, addition):
+        key = path.relative_to(CONSTANTS.ARCHIVE_DIR).as_posix()
+        assert File.objects.filter(snapshot=snapshot, path=key, archiveresult__isnull=True).count() == 1
+        assert (bucket / key).read_bytes() == path.read_bytes()
+        path.unlink()
+        response = client.get(f"/{path.relative_to(root)}?raw=1", HTTP_HOST=get_snapshot_host(str(snapshot.pk)))
+        assert response.status_code == 200
+        assert b"".join(response.streaming_content) == snapshot.url.encode()
+
+    snapshot.delete()
+    drain_deletions(storage)
+    assert all(not (bucket / path.relative_to(CONSTANTS.ARCHIVE_DIR)).exists() for path in (notes, addition))
+
+
+@pytest.mark.django_db(transaction=True)
 def test_storage_requires_explicit_backend(initialized_archive):
     from archivebox.tests.conftest import cli_env, run_archivebox_cmd
 
