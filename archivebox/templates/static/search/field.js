@@ -409,11 +409,13 @@
       requestKey = key;
       op.values = [];
       const request = controller = new AbortController();
+      // Suggestions should yield to the result stream when typing pauses.
+      const timeout = setTimeout(() => request.abort(), 1000);
       try {
         const url=new URL(root.dataset.suggestions, location.href);
         if (view) url.searchParams.set('search_url',view);
         url.searchParams.set('operator',op.key); url.searchParams.set('prefix',needle);
-        const response=await fetch(url,{signal:request.signal});
+        const response=await fetch(url,{signal:request.signal, priority:'low'});
         if (!response.ok) return;
         const {values}=await response.json();
         if (controller === request && focused && menuOpen && root.isConnected) {
@@ -423,7 +425,11 @@
       } catch (error) {
         if (error.name !== 'AbortError') console.debug('Search suggestions unavailable');
       } finally {
-        if (controller === request) controller = null;
+        clearTimeout(timeout);
+        if (controller === request) {
+          if (request.signal.aborted) requestKey = '';
+          controller = null;
+        }
       }
     }
     function record(pos) {

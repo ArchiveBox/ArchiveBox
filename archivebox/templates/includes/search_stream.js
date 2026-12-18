@@ -1,3 +1,90 @@
+let activeSearch = null;
+let searchTimer;
+let interrupted = false;
+
+function watchSearchInput(streamSearch) {
+    // The operator editor emits input on q for committed edits, including
+    // paste, undo, and suggestions. Ignore its provisional composition text.
+    document.addEventListener('input', ({target}) => {
+        const form = target.form;
+        if (form?.id !== 'changelist-search' || target.name !== 'q') return;
+        clearTimeout(searchTimer);
+        const params = new URL(location.href).searchParams;
+        // Editing back to a completed query needs no work. An aborted stream
+        // can have the same URL but only a partial page of results.
+        if (!interrupted && target.value.trim() === (params.get('q') || '') &&
+            (form.elements.search_mode?.value || 'query') === (params.get('search_mode') || 'query')) return;
+        if (activeSearch) {
+            interrupted = true;
+            activeSearch.abort();
+            clearSearchLoading(activeSearch);
+        }
+        searchTimer = setTimeout(() => {
+            if (!form.isConnected) return;
+            if (target.value.trim()) streamSearch(form, true);
+            // Clearing a search uses the list's normal, filter-preserving GET.
+            else if (params.get('q')) form.requestSubmit();
+        }, 1500);
+    });
+    document.addEventListener('compositionstart', ({target}) => {
+        if (target.closest('#changelist-search')) clearTimeout(searchTimer);
+    });
+}
+
+function startSearch(eventOrForm, automatic) {
+    const submitted = eventOrForm instanceof Event;
+    const form = submitted ? eventOrForm.target : eventOrForm;
+    if (form?.id !== 'changelist-search') return;
+    clearTimeout(searchTimer);
+    const query = form.elements.q.value.trim();
+    if (!query) return;
+
+    if (submitted) eventOrForm.preventDefault();
+    const listUrl = new URL(location.href);
+    listUrl.searchParams.set('q', query);
+    listUrl.searchParams.set('search_mode', form.elements.search_mode?.value || 'query');
+    if (automatic || submitted) {
+        listUrl.searchParams.delete('p');
+        listUrl.searchParams.delete('page');
+    }
+
+    // Enter always supersedes an automatic stream, even for the same text.
+    // A duplicate submission during initial page load can reuse its stream.
+    if (activeSearch && !activeSearch.automatic && !activeSearch.signal.aborted && activeSearch.listUrl === listUrl.href) return;
+    activeSearch?.abort();
+    const controller = new AbortController();
+    controller.automatic = automatic;
+    controller.listUrl = listUrl.href;
+    // Disconnect speculative work promptly. Explicit submissions keep the
+    // normal provider deadlines, including long-running content searches.
+    if (automatic) {
+        controller.timeout = setTimeout(() => {
+            controller.timedOut = true;
+            controller.abort();
+        }, 8000);
+    }
+    interrupted = false;
+    activeSearch = controller;
+    return {controller, listUrl};
+}
+
+function finishSearch(controller, failed) {
+    clearTimeout(controller.timeout);
+    controller.progress.stop();
+    if (activeSearch !== controller) return;
+    if (!failed) clearSearchLoading(controller);
+    if (controller.timedOut) {
+        interrupted = true;
+        const status = document.querySelector('.search-empty-state p, .public-search-empty')
+            || document.querySelector('.archivebox-search-stream-status');
+        if (status) {
+            status.textContent = 'Search timed out. Press Enter to retry.';
+            status.hidden = false;
+        }
+    }
+    activeSearch = null;
+}
+
 // Parse into a template so discarded result previews never start loading.
 function searchFragment(html) {
     const template = document.createElement('template');
