@@ -1,0 +1,14 @@
+.github/workflows/prepare-release.yml
+  h_923c208e183a7b 35-40,46
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "6dfb413e999c40632a5fb6fcd32f2b158785545d",
+  "prompts": {},
+  "humans": {
+    "h_923c208e183a7b": {
+      "author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
