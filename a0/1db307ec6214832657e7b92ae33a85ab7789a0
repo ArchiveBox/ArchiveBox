@@ -1,0 +1,27 @@
+Configuration.md
+  s_88eb1ab366813f::t_4c6fa13485d7ea 590-591
+Docker.md
+  s_88eb1ab366813f::t_87bb014df4164b 187
+OSINT-Preservation.md
+  s_88eb1ab366813f::t_e759e195b58743 84
+Production-Setup.md
+  s_88eb1ab366813f::t_207e8c8dcbd5a2 35,133,148-151,212,214,216,218
+Setting-Up-Storage.md
+  s_88eb1ab366813f::t_bfa9033b253364 3,5,7-26,138,186,188
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "a01db307ec6214832657e7b92ae33a85ab7789a0",
+  "prompts": {},
+  "sessions": {
+    "s_88eb1ab366813f": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a283df-194a-7342-8450-526a411dc361",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
