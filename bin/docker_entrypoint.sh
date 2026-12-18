@@ -78,11 +78,12 @@ if (( EUID == 0 )); then
     # Root is only used for startup permission repair. ArchiveBox/Chrome run as
     # the existing collection owner, or as the image default user for root-owned
     # /data, so application code never needs to know about Docker uid mapping.
-    groupmod -o -g "$TARGET_GID" "$ARCHIVEBOX_USER" > /dev/null 2>&1 || {
+    # Account tools can fail to update /etc even when the image already has the requested identity.
+    groupmod -o -g "$TARGET_GID" "$ARCHIVEBOX_USER" > /dev/null 2>&1 || [[ "$(id -g "$ARCHIVEBOX_USER")" == "$TARGET_GID" ]] || {
         echo -e "\n[X] Error: Failed to set $ARCHIVEBOX_USER group to gid=$TARGET_GID." > /dev/stderr
         exit 3
     }
-    usermod -o -u "$TARGET_UID" -g "$TARGET_GID" "$ARCHIVEBOX_USER" > /dev/null 2>&1 || {
+    usermod -o -u "$TARGET_UID" -g "$TARGET_GID" "$ARCHIVEBOX_USER" > /dev/null 2>&1 || [[ "$(id -u "$ARCHIVEBOX_USER")" == "$TARGET_UID" ]] || {
         echo -e "\n[X] Error: Failed to set $ARCHIVEBOX_USER user to uid=$TARGET_UID gid=$TARGET_GID." > /dev/stderr
         exit 3
     }
@@ -167,7 +168,7 @@ ensure_dir() {
     mkdir -p "$path" 2>/dev/null || true
     chown_if_needed "$path"
     chmod_if_possible "$path"
-    path_is_writable "$path" || permission_error "$path"
+    [[ "${2:-}" == optional ]] || path_is_writable "$path" || permission_error "$path"
 }
 
 ensure_file_owner() {
@@ -178,9 +179,9 @@ ensure_file_owner() {
         && return 0
     chown_if_needed "$path"
     chmod_if_possible "$path"
-    run_as_archivebox test -r "$path" 2>/dev/null \
-        && run_as_archivebox test -w "$path" 2>/dev/null \
-        || permission_error "$path"
+    [[ "${2:-}" == optional ]] || {
+        run_as_archivebox test -r "$path" 2>/dev/null && run_as_archivebox test -w "$path" 2>/dev/null
+    } || permission_error "$path"
 }
 
 ensure_runtime_tmp_tree() {
@@ -207,7 +208,7 @@ ensure_small_runtime_tree() {
         chown -R "$TARGET_UID:$TARGET_GID" "$path" 2>/dev/null || true
     fi
     chmod -R u+rwX,g+rwX "$path" 2>/dev/null || true
-    path_is_writable "$path" || permission_error "$path"
+    [[ "${2:-}" == optional ]] || path_is_writable "$path" || permission_error "$path"
 }
 
 permission_error() {
@@ -290,27 +291,29 @@ done
 find /tmp "$TMP_DIR" -maxdepth 1 -type d -name "archivebox-chrome-profile.*" -mmin +30 -exec rm -rf {} + >/dev/null 2>&1 || true
     
 
-ensure_dir "/home/$ARCHIVEBOX_USER"
+ensure_dir "${HOME:-/home/$ARCHIVEBOX_USER}"
 # A nested read-only browser-profile mount can create this parent as root.
 # Plugin installers need to create sibling config directories as archivebox.
 ensure_dir "${XDG_CONFIG_HOME:-/home/$ARCHIVEBOX_USER/.config}"
 ensure_small_runtime_tree "$ABXBUS_CACHE_DIR"
 ensure_small_runtime_tree "$ABXBUS_CACHE_DIR/semaphores"
 ensure_small_runtime_tree "$UV_CACHE_DIR"
-ensure_dir "$PLAYWRIGHT_BROWSERS_PATH"
+# Installed tools need only be readable. Still repair writable package
+# directories on UID changes, and let actual installs report write errors.
+ensure_dir "$PLAYWRIGHT_BROWSERS_PATH" optional
 ensure_runtime_tmp_tree
-ensure_dir "$ABXPKG_LIB_DIR"
-ensure_dir "$ABXPKG_LIB_DIR/env"
-ensure_dir "$ABXPKG_LIB_DIR/env/bin"
+ensure_dir "$ABXPKG_LIB_DIR" optional
+ensure_dir "$ABXPKG_LIB_DIR/env" optional
+ensure_dir "$ABXPKG_LIB_DIR/env/bin" optional
 # abxpkg writes small derived.env projections per provider and package. Repair
 # only those directories and files; package/cache contents can be large.
 for provider_dir in "$ABXPKG_LIB_DIR"/*; do
     [[ -d "$provider_dir" ]] || continue
-    ensure_dir "$provider_dir"
-    ensure_file_owner "$provider_dir/derived.env"
+    ensure_dir "$provider_dir" optional
+    ensure_file_owner "$provider_dir/derived.env" optional
     # New package installs need to create siblings, not just update existing
     # package directories. This parent retains the image UID after PUID remaps.
-    [[ ! -d "$provider_dir/packages" ]] || ensure_dir "$provider_dir/packages"
+    [[ ! -d "$provider_dir/packages" ]] || ensure_dir "$provider_dir/packages" optional
     package_dirs=()
     package_files=()
     for package_dir in "$provider_dir"/packages/*; do
@@ -322,8 +325,8 @@ for provider_dir in "$ABXPKG_LIB_DIR"/*; do
     done
     if ! paths_are_accessible dir "${package_dirs[@]}" || ! paths_are_accessible file "${package_files[@]}"; then
         for package_dir in "${package_dirs[@]}"; do
-            ensure_dir "$package_dir"
-            ensure_file_owner "$package_dir/derived.env"
+            ensure_dir "$package_dir" optional
+            ensure_file_owner "$package_dir/derived.env" optional
         done
     fi
 done
@@ -333,7 +336,7 @@ done
 chromewebstore_extensions_dir="$ABXPKG_LIB_DIR/chromewebstore/extensions"
 if [[ -d "$chromewebstore_extensions_dir" \
     && "$(stat -c '%u:%g' "$chromewebstore_extensions_dir" 2>/dev/null || true)" != "$TARGET_UID:$TARGET_GID" ]]; then
-    ensure_small_runtime_tree "$chromewebstore_extensions_dir"
+    ensure_small_runtime_tree "$chromewebstore_extensions_dir" optional
 fi
 run_as_archivebox touch "$ABXBUS_CACHE_DIR/semaphores/.permissions_test_safe_to_delete" 2>/dev/null || permission_error "$ABXBUS_CACHE_DIR/semaphores"
 rm -f "$ABXBUS_CACHE_DIR/semaphores/.permissions_test_safe_to_delete"
@@ -400,6 +403,8 @@ else
     fi
 fi
 
+# ArchiveBox uses its working directory as the collection root.
+cd "$DATA_DIR"
 export ARCHIVEBOX_BIN_PATH="$(command -v archivebox)"
 
 # Drop permissions to run commands as the archivebox user

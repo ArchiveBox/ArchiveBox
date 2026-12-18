@@ -189,10 +189,6 @@ def archivebox_worker_environment(command: list[str], **extra: str) -> str:
 def resolve_env_binary(name: str) -> Path:
     from abxpkg import EnvProvider
 
-    from archivebox.config.common import get_config
-
-    lib_dir = Path(os.environ.get("ABXPKG_LIB_DIR") or get_config().ABXPKG_LIB_DIR)
-    env_root = lib_dir / "env"
     runtime_bin_dir = Path(sys.executable).parent
     provider_path = os.pathsep.join(
         str(path)
@@ -202,7 +198,9 @@ def resolve_env_binary(name: str) -> Path:
         )
         if path
     )
-    provider = EnvProvider(install_root=env_root, PATH=provider_path)
+    # Server commands already live on PATH. Resolving one must not require
+    # creating a managed symlink inside the installed toolchain.
+    provider = EnvProvider(install_root=None, PATH=provider_path)
     distribution = {"archivebox": "archivebox", "supervisord": "supervisor", "daphne": "daphne"}.get(name)
     if distribution and (runtime_bin_dir / name).is_file():
         from importlib.metadata import version
