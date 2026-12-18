@@ -5777,6 +5777,20 @@ class ArchiveResult(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithNotes):
                 pass
         return updated == 1
 
+    def delete(self, using=None, keep_parents=False):
+        from django.db import connections
+
+        using = using or self._state.db or "default"
+        if not self.plugin or connections[using].in_atomic_block:
+            return super().delete(using=using, keep_parents=keep_parents)
+        # A historical snapshot can have multiple directory spellings. Pin
+        # the selected path before the collector starts its transaction.
+        self._prepared_delete_paths = self.validate_output_paths_for_delete((self.output_dir,))
+        try:
+            return super().delete(using=using, keep_parents=keep_parents)
+        finally:
+            del self._prepared_delete_paths
+
     def schedule_delete_cleanup(self, *, using: str | None = None) -> None:
         """Remove shared plugin output and refresh persisted Snapshot metadata after commit."""
         from archivebox.storage.backends import valid_name
@@ -5790,7 +5804,8 @@ class ArchiveResult(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithNotes):
             raise ValueError(f"Invalid plugin directory: {plugin!r}")
         # Legacy results without a plugin own no directory, but their bytes
         # and index entries still belong to the snapshot until deletion.
-        if getattr(self, "_prepared_delete_paths", None) == ():
+        prepared = getattr(self, "_prepared_delete_paths", None)
+        if prepared == ():
             return  # The enclosing crawl already scheduled the snapshot directory.
 
         def cleanup() -> None:
@@ -5801,10 +5816,13 @@ class ArchiveResult(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithNotes):
                 return
             results = type(self).objects.using(using)
             if plugin and not results.filter(snapshot_id=snapshot_id, plugin=plugin).exists():
-                type(self).delete_output_paths((snapshot.output_dir / plugin,))
+                type(self).delete_output_paths(prepared or (snapshot.output_dir / plugin,))
             type(self).refresh_snapshot_output_sizes({snapshot_id})
-            snapshot.refresh_from_db(fields=["output_size", "modified_at"])
-            snapshot.write_index_jsonl(deleted_result_id=result_id)
+            try:
+                snapshot.refresh_from_db(fields=["output_size", "modified_at"])
+                snapshot.write_index_jsonl(deleted_result_id=result_id)
+            except Snapshot.DoesNotExist:
+                return  # The snapshot deletion also owns the index.
 
         transaction.on_commit(cleanup, using=using)
 

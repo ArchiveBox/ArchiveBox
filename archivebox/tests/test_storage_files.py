@@ -253,7 +253,14 @@ def test_remote_restore_releases_database_and_filesystem_locks(snapshot, setting
             lock.parent.mkdir(parents=True, exist_ok=True)
             with lock.open("a") as handle:
                 fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            restore_snapshot(snapshot)
+                restore_snapshot(snapshot)
+        from archivebox.crawls.models import Crawl
+        from archivebox.misc.db import uses_crawl_claims
+
+        if not uses_crawl_claims():
+            other = Crawl.objects.create(urls="https://www.djangoproject.com/")
+            with crawl_lifecycle_lock(str(other.pk), blocking=False) as independent:
+                assert independent
     assert output.read_text() == snapshot.url
 
 

@@ -566,10 +566,13 @@ def test_rest_crawl_delete_removes_crawl_and_snapshot_output_dirs(client, api_ad
     (result.output_dir / "title.txt").write_text(url)
     assert crawl_dir.exists()
     assert snapshot_dir.exists()
+    pending = Snapshot.objects.create(crawl=crawl, url=url + "/pending")
+    Snapshot.objects.filter(pk=pending.pk).request_delete()
 
     response = client.delete(f"/api/v1/crawls/crawl/{crawl.id}", **api_headers)
     assert response.status_code == 200, response.content.decode()
-    assert response.json()["deleted_snapshots"] == 1
+    assert response.json()["deleted_snapshots"] == 2
+    assert not Snapshot.objects.filter(pk=pending.pk).exists()
     assert not Crawl.objects.filter(pk=crawl.pk).exists()
     assert not Snapshot.objects.filter(pk=snapshot.pk).exists()
     assert not ArchiveResult.objects.filter(pk=result.pk).exists()
