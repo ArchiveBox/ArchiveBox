@@ -10,13 +10,13 @@ ArchiveBox saves captures locally by default. Keep `./data` on a persistent loca
 
    ![Choosing S3-compatible storage while the saved location is Local filesystem](screenshots/storage/storage-provider.png)
 
-3. Enter the connection details. For Amazon S3, enter the bucket name, region and keys. For another S3 service, use its **Endpoint URL** and region. Leave **Bucket addressing** and **If-None-Match on upload** on **Automatic** unless your provider requires a different setting. **Folder** is the prefix inside the bucket. For an existing collection, point it at the contents of `data/archive/`, where the `users/` directory begins.
+3. Enter the connection details. For Amazon S3, enter the bucket name, region and keys. For another S3 service, use its **Endpoint URL** and region. Under **Advanced S3 settings**, leave **Bucket addressing** and **If-None-Match on upload** on **Automatic** unless your provider requires a different setting. **Folder** is the prefix inside the bucket. For an existing collection, point it at the contents of `data/archive/`, where the `users/` directory begins.
 
-   The example below uses a local S3 server. For self-hosting, see [MinIO](https://www.min.io/) and [TrueNAS](https://www.truenas.com/download/). Use an address reachable from the ArchiveBox server or container. Once the required fields are filled in, ArchiveBox uploads a 25 MB test file, checks the directory listing, reads the file back and removes it. Check the list time and transfer rates before saving.
+   The example below uses a local S3 server. For self-hosting, see [MinIO](https://www.min.io/) and [TrueNAS](https://www.truenas.com/download/). Use an address reachable from the ArchiveBox server or container. Once the required fields are filled in, ArchiveBox uploads a 25 MB test file, checks the directory listing, reads the file back and removes it. Look for **Connected** and check the list time and transfer rates before saving.
 
    ![S3 connection showing bucket, endpoint, masked keys, successful transfer check and upload options](screenshots/storage/storage-connection.png)
 
-4. Leave **Upload sealed snapshots and crawls** checked to upload completed captures in the background. Keep **Local cache limit in bytes** at `0` to retain local copies. A positive limit lets ArchiveBox remove older uploaded snapshot files to reclaim space. Allow extra room for active captures, the database and other files.
+4. Leave **Automatic uploads** on to upload completed captures in the background. Keep **Local cache limit** at `0` to retain local copies. To reclaim space, choose a unit such as GB and enter a positive limit. ArchiveBox can then remove older uploaded snapshot files. Allow extra room for active captures, the database and other files.
 5. Click **Save connection**. Confirm the saved location and **Automatic uploads**, then restart every ArchiveBox server for this collection. With Docker Compose, run `docker compose restart archivebox`.
 
    ![Storage saved with S3-compatible storage and Automatic uploads enabled](screenshots/storage/storage-saved.png)

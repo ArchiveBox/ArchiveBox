@@ -66,12 +66,19 @@ class ConnectionForm(forms.Form):
         if provider not in ("ftp", "libcloud"):
             fields["root_path" if provider in ("sftp", "dropbox") else "location"] = text(label="Folder", required=False)
         fields["cache_max_bytes"] = forms.IntegerField(
-            label="Local cache limit in bytes (0 for unlimited)",
+            label="Local cache limit",
+            widget=forms.NumberInput(attrs={"data-quantity-kind": "bytes", "data-quantity-preferred-unit": "GB"}),
             min_value=0,
             required=False,
             initial=0,
         )
         fields["upload"] = forms.BooleanField(label="Upload sealed snapshots and crawls", required=False, initial=True)
+        if provider == "s3":
+            # Keep the destination and its credentials together. Most buckets
+            # do not need overrides for addressing or conditional uploads.
+            self.order_fields(["bucket_name", "location", "endpoint_url", "region_name", "access_key", "secret_key"])
+            self.fields["endpoint_url"].widget.attrs["placeholder"] = "https://…"
+            self.fields["region_name"].widget.attrs["placeholder"] = "us-east-1"
 
     def clean_endpoint_url(self):
         value = self.cleaned_data["endpoint_url"]
