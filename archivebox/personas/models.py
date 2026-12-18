@@ -300,6 +300,17 @@ class Persona(ModelWithConfig):
     def runtime_downloads_dir_for_snapshot(self, snapshot) -> Path:
         return self.runtime_root_for_snapshot(snapshot) / "chrome_downloads"
 
+    def runtime_config(self, runtime_root: Path) -> dict[str, str]:
+        config = derive_persona_config(name=self.name, config={}, persona_dir=runtime_root)
+        # Legacy exports can pin each downloader to the template's absolute
+        # cookie path. Remap only that file, retaining explicit custom jars.
+        if "COOKIES_FILE" in config:
+            template = str(self.path / "cookies.txt")
+            for key, value in (self.config or {}).items():
+                if key.endswith("_COOKIES_FILE") and value == template:
+                    config[key] = config["COOKIES_FILE"]
+        return config
+
     def prepare_runtime_for_crawl(self, crawl, chrome_binary: str = "", *, use_template: bool = True) -> dict[str, str]:
         if use_template:
             self.ensure_dirs()
@@ -331,13 +342,12 @@ class Persona(ModelWithConfig):
             )
 
             if use_template:
-                for filename in ("cookies.txt", "auth.json"):
-                    source = self.path / filename
-                    if source.is_file():
-                        shutil.copy2(source, runtime_root / filename)
+                from archivebox.storage.inputs import stage_persona
+
+                stage_persona(self, runtime_root)
         # Hooks derive Chrome profile paths from the runtime persona root.
         # Use the same optional auth discovery as the template persona.
-        return derive_persona_config(name=self.name, config={}, persona_dir=runtime_root)
+        return self.runtime_config(runtime_root)
 
     def prepare_runtime_for_snapshot(
         self,
@@ -387,7 +397,7 @@ class Persona(ModelWithConfig):
                     source = self.path / filename
                 if source.is_file():
                     shutil.copy2(source, runtime_root / filename)
-        return derive_persona_config(name=self.name, config={}, persona_dir=runtime_root)
+        return self.runtime_config(runtime_root)
 
     def cleanup_runtime_for_crawl(self, crawl) -> None:
         local_root = self.local_runtime_root_for_crawl(crawl).parent.parent

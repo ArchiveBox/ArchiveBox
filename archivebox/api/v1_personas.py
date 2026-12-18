@@ -193,12 +193,14 @@ def sync_persona(request: HttpRequest, payload: PersonaSyncSchema):
         if request.user.is_authenticated:
             persona.created_by = request.user
 
+    from archivebox.storage.inputs import persona_file, publish_persona
+
     auth = None
     if "auth_json" in payload.model_fields_set:
         existing = {}
         if payload.auth_json:
             try:
-                existing = json.loads((persona.path / "auth.json").read_text())
+                existing = json.loads(persona_file(persona, "auth.json") or b"{}")
             except FileNotFoundError:
                 pass
             except (json.JSONDecodeError, UnicodeDecodeError) as err:
@@ -226,6 +228,8 @@ def sync_persona(request: HttpRequest, payload: PersonaSyncSchema):
             json.dump(auth, stream, indent=2, sort_keys=True)
             stream.write("\n")
 
+    # Omitted exports belong to the shared persona, even on a cold peer.
+    publish_persona(persona, [name for name, written in (("cookies.txt", cookies_written), ("auth.json", auth_written)) if written])
     return {
         "success": True,
         "created": created,

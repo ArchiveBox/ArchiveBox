@@ -1380,12 +1380,9 @@ class CrawlRunner:
                 crawl_downloads_dir = crawl_local_root / "chrome_downloads"
                 if create_outputs:
                     crawl_downloads_dir.mkdir(parents=True, exist_ok=True)
-                runtime_chrome_overrides.update(
-                    {
-                        "PERSONAS_DIR": str(crawl_local_root.parent),
-                        "ACTIVE_PERSONA": runtime_persona.name,
-                    },
-                )
+                # A peer may only have the staged exports, with no persistent
+                # template files. Use the same copy throughout the crawl.
+                runtime_chrome_overrides.update(runtime_persona.runtime_config(crawl_local_root))
             snapshot_output_dir = str(snapshot.output_dir)
             if create_outputs:
                 Path(snapshot_output_dir).mkdir(parents=True, exist_ok=True)

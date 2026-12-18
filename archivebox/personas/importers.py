@@ -646,11 +646,16 @@ def import_persona_from_source(
             if target.exists():
                 shutil.rmtree(target)
             staged_profile.rename(target)
+        from archivebox.storage.inputs import publish_persona
+
+        written = []
         for filename in ("cookies.txt", "auth.json"):
             exported = stage / filename
             if exported.exists():
                 exported.chmod(0o600)
                 exported.replace(persona.path / filename)
+                written.append(filename)
+    publish_persona(persona, written)
     return result
 
 

@@ -607,3 +607,41 @@ def test_html_thumbnail_during_upload(snapshot, bucket, client):
     assert response.status_code == 200
     assert snapshot.url.encode() in response.content
     assert local.read_bytes() == remote.read_bytes()
+
+
+@pytest.mark.django_db(transaction=True)
+def test_persona_sync_stages_private_files_on_peer(snapshot, bucket, settings, client, api_headers):
+    from archivebox.personas.models import Persona
+    from archivebox.tests.conftest import api_client_request
+
+    settings.ARCHIVE_STORAGE_UPLOAD = True
+    payload = {"extension_persona_id": "remote-profile", "name": "remote-profile", "settings": {}}
+
+    def sync(**files):
+        response = api_client_request(client, "post", "/api/v1/personas/sync", payload={**payload, **files}, headers=api_headers)
+        assert response.status_code == 200, response.content
+        return Persona.objects.get(pk=response.json()["persona"]["id"])
+
+    persona = sync(cookies_txt="# Netscape HTTP Cookie File\n", auth_json={"cookies": [], "origins": []})
+    originals = {name: (persona.path / name).read_bytes() for name in ("cookies.txt", "auth.json")}
+    for name in originals:
+        (persona.path / name).unlink()
+    crawl = snapshot.crawl
+    try:
+        persona.prepare_runtime_for_crawl(crawl)
+        runtime = persona.runtime_root_for_crawl(crawl)
+        for name, original in originals.items():
+            assert (runtime / name).read_bytes() == original
+            assert not (persona.path / name).exists()
+        remote = [path.read_bytes() for path in bucket.rglob("*") if path.is_file()]
+        assert len(remote) == 2
+        assert all(original not in obj for original in originals.values() for obj in remote)
+        persona = sync(auth_json={})
+        persona.prepare_runtime_for_crawl(crawl)
+        assert (runtime / "auth.json").read_text().strip() == "{}"
+        assert (runtime / "cookies.txt").read_bytes() == originals["cookies.txt"]
+        persona.prepare_runtime_for_crawl(crawl, use_template=False)
+        assert not (runtime / "auth.json").exists()
+        assert not (runtime / "cookies.txt").exists()
+    finally:
+        persona.cleanup_runtime_for_crawl(crawl)
