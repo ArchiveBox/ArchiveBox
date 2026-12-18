@@ -1,6 +1,7 @@
 import importlib.util
 import json
 import os
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -8,6 +9,62 @@ import pytest
 from django.urls import reverse
 
 from archivebox.core.models import ArchiveResult, Snapshot
+
+
+def test_gallery_model_preview_failure_retains_only_a_classification():
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("Node is required to test the gallery helper")
+    helper = Path(__file__).resolve().parents[2] / "bin/screenshot_gallery_helpers.js"
+    probe = r"""
+const assert = require('node:assert/strict');
+const vm = require('node:vm');
+const { modelPreviewState } = require(process.argv[1]);
+const prefix = 'Unable to render model: ';
+let alertReads = 0;
+function state(canvas, status = '', retainFailure = true) {
+  const document = {
+    querySelector(selector) {
+      if (selector === '#model') return canvas;
+      assert.equal(selector, '#status[role="alert"]');
+      alertReads++;
+      return { textContent: status };
+    }
+  };
+  return vm.runInNewContext(`(${modelPreviewState})(${retainFailure})`, {document});
+}
+const ready = { dataset: { state: 'ready', renderedTriangles: '3' }, clientWidth: 1, clientHeight: 1 };
+assert.equal(state(ready), true);
+assert.equal(state({...ready, clientHeight: 0}), false);
+assert.equal(state(undefined), false);
+assert.equal(alertReads, 0);
+const failed = { dataset: { state: 'error' } };
+const markers = [
+  ['THREE.WebGLRenderer: Error creating WebGL context.', 'webgl_context'],
+  ['THREE.WebGLRenderer: Error creating WebGL context with your selected attributes.', 'webgl_context'],
+  ['fetch for "https://private.example/model?token=private-token" responded with 404: private-details', 'fetch_http_error'],
+  ['Failed to fetch', 'fetch_network_error'],
+  ['Offset is outside the bounds of the DataView', 'invalid_model_data'],
+  ['Model contains no bounded geometry', 'empty_geometry'],
+  ['arbitrary private-message', 'unknown'],
+  ['x'.repeat(520) + 'Failed to fetch', 'unknown'],
+];
+for (const [message, expected] of markers) {
+  assert.equal(JSON.stringify(state(failed, prefix + message)), JSON.stringify({failure: expected}));
+}
+assert.equal(JSON.stringify(state(failed, 'Failed to fetch')), '{"failure":"unknown"}');
+const previousReads = alertReads;
+assert.equal(JSON.stringify(state(failed, prefix + 'Failed to fetch', false)), '{"failure":"unknown"}');
+assert.equal(alertReads, previousReads);
+"""
+    result = subprocess.run(
+        [node, "-e", probe, str(helper)],
+        capture_output=True,
+        text=True,
+        timeout=15,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
 
 
 def test_gallery_recipe_settings_reach_the_running_supervisor():
