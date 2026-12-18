@@ -58,16 +58,7 @@ def crawl_lifecycle_lock_path(crawl_id: str) -> Path:
 
 @contextmanager
 def _lifecycle_lock(key: str, lock_path: Path) -> Iterator[None]:
-    global _registry_pid
-
     with _registry_lock:
-        if _registry_pid != os.getpid():
-            for inherited_state in _registry.values():
-                if inherited_state.file is not None:
-                    inherited_state.file.close()
-            _registry.clear()
-            _registry_pid = os.getpid()
-            _held_locks.set(())
         state = _registry.setdefault(key, _LifecycleLockState())
         state.users += 1
 
@@ -254,28 +245,33 @@ def _claim_crawl(key, process):
         # Wait for a concurrent renewal to finish before testing its deadline.
         owners = _crawl_owners().filter(env__CRAWL_ID=key)
         if owners.select_for_update().exists() and owners.filter(retry_at__gt=Now()).exists():
-            return False
+            return None
         queued = _queued_crawls().filter(env__CRAWL_ID=key)
+        if not uses_crawl_claims():
+            # A single SQLite server can service several crawls in one PID.
+            # Use one existing run request per crawl instead of overwriting
+            # the server Process.env. Expired requests get a fresh identity
+            # so their former owner cannot renew or release a later claim.
+            if queued.filter(retry_at__gt=Now()).exists():
+                return None
+            queued.delete()
+            queue_crawl_on_machine(key, process.machine_id)
+            return queued.filter(pk=queued.values_list("pk", flat=True).get())
         # Lock before checking the deadline so a concurrent heartbeat is
         # observed. Cancellation seals the crawl before API cleanup runs.
         if queued.select_for_update().exists() and crawl.status != Crawl.StatusChoices.SEALED:
             if queued.filter(retry_at__gt=Now()).exclude(machine_id=process.machine_id).exists():
-                return False
+                return None
         claimed = bool(
             Process.objects.filter(pk=process.pk, status=Process.StatusChoices.RUNNING)
             .exclude(env__has_key="CRAWL_ID")
             .update(env={**process.env, "CRAWL_ID": key}, retry_at=Now() + timedelta(seconds=ACTIVE_STATE_LEASE_SECONDS)),
         )
-        if (
-            claimed
-            and uses_crawl_claims()
-            and crawl.status != Crawl.StatusChoices.SEALED
-            and process.process_type == Process.TypeChoices.ORCHESTRATOR
-        ):
+        if claimed and crawl.status != Crawl.StatusChoices.SEALED and process.process_type == Process.TypeChoices.ORCHESTRATOR:
             # Publish both claims together. Even a hard local process kill
             # leaves the machine time to resume via the replacement runner.
             queue_crawl_on_machine(key, process.machine_id)
-        return claimed
+        return owners.filter(pk=process.pk) if claimed else None
 
 
 def _renew_claim(owner, stop, lost):
@@ -321,6 +317,24 @@ def renew_process_claim(owner, *, name):
 _claim_lost: ContextVar[threading.Event | None] = ContextVar("archivebox.crawl_claim_lost", default=None)
 
 
+def _reset_after_fork() -> None:
+    global _registry_pid, _registry_lock
+
+    # A child inherits the context but neither the owner's heartbeat nor
+    # the thread holding a registry mutex. It must acquire its own claim.
+    _registry_lock = threading.Lock()
+    for state in _registry.values():
+        if state.file is not None:
+            state.file.close()
+    _registry.clear()
+    _held_locks.set(())
+    _claim_lost.set(None)
+    _registry_pid = os.getpid()
+
+
+os.register_at_fork(after_in_child=_reset_after_fork)
+
+
 def crawl_claim_lost() -> bool:
     lost = _claim_lost.get()
     return lost is not None and lost.is_set()
@@ -356,7 +370,8 @@ def crawl_lifecycle_lock(crawl_id: str, *, blocking: bool = True) -> Iterator[bo
         previous_env, previous_retry = process.env, process.retry_at
         while True:
             try:
-                if _claim_crawl(key, process):
+                owner = _claim_crawl(key, process)
+                if owner is not None:
                     break
             except Crawl.DoesNotExist:
                 if blocking:
@@ -369,7 +384,6 @@ def crawl_lifecycle_lock(crawl_id: str, *, blocking: bool = True) -> Iterator[bo
             raise_if_shutdown_requested()
             time.sleep(0.2)
 
-        owner = _crawl_owners().filter(pk=process.pk, env__CRAWL_ID=key)
         try:
             with renew_process_claim(owner, name="crawl-heartbeat") as lost:
                 token = _claim_lost.set(lost)
@@ -382,13 +396,17 @@ def crawl_lifecycle_lock(crawl_id: str, *, blocking: bool = True) -> Iterator[bo
         finally:
             from django.db import transaction
 
-            with sqlite_immediate_transaction_mode("default"), transaction.atomic():
-                # Release only the live process between attempts. The queued
-                # run belongs to this machine until completion or abandonment.
-                status = Crawl.objects.select_for_update(no_key=True).filter(pk=key).values_list("status", flat=True).first()
-                if status is None or status == Crawl.StatusChoices.SEALED:
-                    _queued_crawls().filter(env__CRAWL_ID=key).delete()
-                Process.objects.filter(pk=process.pk, env__CRAWL_ID=key).update(env=previous_env, retry_at=previous_retry)
+            if not uses_crawl_claims():
+                with sqlite_immediate_transaction_mode("default"):
+                    owner.delete()
+            else:
+                with sqlite_immediate_transaction_mode("default"), transaction.atomic():
+                    # Release only the live process between attempts. The queued
+                    # run belongs to this machine until completion or abandonment.
+                    status = Crawl.objects.select_for_update(no_key=True).filter(pk=key).values_list("status", flat=True).first()
+                    if status is None or status == Crawl.StatusChoices.SEALED:
+                        _queued_crawls().filter(env__CRAWL_ID=key).delete()
+                    Process.objects.filter(pk=process.pk, env__CRAWL_ID=key).update(env=previous_env, retry_at=previous_retry)
     finally:
         with _registry_lock:
             state.depth = 0

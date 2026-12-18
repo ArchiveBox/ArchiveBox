@@ -154,10 +154,18 @@ class ArchiveStorage(FileSystemStorage):
 
     def children(self, name):
         prefix = str(name).rstrip("/") + "/"
-        for key, size in self.recorded(name).filter(path__startswith=prefix).values_list("path", "size").iterator():
-            # SQLite LIKE folds case. Object keys do not.
-            if key.startswith(prefix):
-                yield key[len(prefix) :], size
+        # A paused generator must never pin a SQLite read cursor while the
+        # caller fetches remote bytes. Exhaust one keyset page at a time.
+        rows = self.recorded(name).filter(path__startswith=prefix).order_by("pk").values_list("pk", "path", "size")
+        remaining = rows
+        while page := list(remaining[:500]):
+            for _, key, size in page:
+                # SQLite LIKE folds case. Object keys do not.
+                if key.startswith(prefix):
+                    yield key[len(prefix) :], size
+            if len(page) < 500:
+                break
+            remaining = rows.filter(pk__gt=page[-1][0])
 
     def listdir(self, path):
         try:
@@ -238,9 +246,7 @@ def restore_snapshot(snapshot, prefix=""):
     storage = archive_storage()
     root = snapshot.output_dir.relative_to(CONSTANTS.ARCHIVE_DIR).as_posix()
     name = f"{root}/{prefix}" if prefix else root
-    # Exhaust the catalog query before downloading. An open SQLite cursor
-    # can hold a read transaction for the duration of every cold transfer.
-    for relative, _ in list(storage.children(name)):
+    for relative, _ in storage.children(name):
         # The listing already selected recorded paths. Avoid a second SQL
         # lookup per file, and match a local walk when old receipts mention
         # vanished runtime files. Other remote errors must propagate.

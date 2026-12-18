@@ -1,3 +1,6 @@
+# ci-workers: 1
+# Concurrent Chrome launches on hosted runners can exhaust the hook
+# startup window before navigation begins. Keep each real capture isolated.
 """Tests for archivebox extract input handling and pipelines."""
 
 import json

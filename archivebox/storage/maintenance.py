@@ -61,24 +61,24 @@ def rescan_snapshot(snapshot, storage):
     # Finish reading before writing. Django wraps even a batched bulk_update
     # in a single transaction, so commit each group independently.
     rows = File.objects.filter(snapshot=snapshot)
-    changed = {}
+    seen = set()
+    changes = []
     for pk, name, previous in rows.values_list("pk", "path", "size").iterator():
         if name in sizes:
-            if sizes[name] == previous:
-                del sizes[name]
-            else:
-                changed[name] = pk
+            seen.add(name)
+            if sizes[name] != previous:
+                changes.append((pk, name, sizes[name]))
+    changes.extend((None, name, size) for name, size in sizes.items() if name not in seen)
 
     using = rows.db
     connection = connections[using]
-    batches = batched(sizes.items(), 500)
     # A restore still needs the busy check when the catalog already matches.
-    for batch in batches if sizes else [()]:
-        updates = [(size, changed[name]) for name, size in batch if name in changed]
+    for batch in batched(changes, 500) if changes else [()]:
+        updates = [(size, pk) for pk, name, size in batch if pk is not None]
         missing = {
             name: dict(snapshot_id=snapshot.pk, archiveresult_id=None, path=name, size=size, mimetype=guess_mimetype(name))
-            for name, size in batch
-            if name not in changed
+            for pk, name, size in batch
+            if pk is None
         }
         with sqlite_immediate_transaction_mode(using), transaction.atomic(using=using):
             if not settled(type(snapshot)).select_for_update().filter(pk=snapshot.pk).exists() or active_upload(
@@ -148,7 +148,7 @@ def update_storage(snapshots, action, *, batch_size):
             else:
                 prefix = rescan_snapshot(snapshot, storage)
                 if action in ("restore", "dedupe", "migrate"):
-                    for name, _ in list(storage.children(prefix)):
+                    for name, _ in storage.children(prefix):
                         storage.restore(f"{prefix}/{name}", recorded=False)
                     if action == "migrate":
                         if snapshot.fs_migration_needed:

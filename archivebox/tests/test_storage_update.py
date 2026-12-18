@@ -39,6 +39,8 @@ def test_rescan_commits_large_inventories_in_batches(snapshot, bucket):
         assert sum(query["sql"] == "COMMIT" for query in queries) >= 3
         rows = File.objects.filter(snapshot=snapshot)
         assert rows.count() == rows.filter(size=source.stat().st_size).count() == 1001
+        prefix = remote.relative_to(bucket).as_posix()
+        assert dict(storages["archive"].children(prefix)) == {f"{n}.txt": source.stat().st_size for n in range(1001)}
 
 
 @pytest.mark.django_db
@@ -61,6 +63,11 @@ def test_storage_update(snapshot, bucket):
     rows = type(snapshot).objects.filter(pk=snapshot.pk)
     for _ in range(2):
         update_storage(rows, "rescan", batch_size=1)
+    # Historical catalogs can contain two rows for a single object.
+    key = str(prefix / "wget/index.html")
+    File.objects.bulk_create([File(snapshot=snapshot, path=key, size=0)])
+    update_storage(rows, "rescan", batch_size=1)
+    assert File.objects.filter(snapshot=snapshot, path=key, size=(remote / "index.html").stat().st_size).count() == 2
     assert not (local.parent / asset.name).exists()
     entry = File.objects.get(snapshot=snapshot, path=str(prefix / "wget" / asset.name))
     assert entry.size == asset.stat().st_size and entry.mimetype == "image/png"

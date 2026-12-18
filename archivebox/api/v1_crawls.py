@@ -292,7 +292,9 @@ def delete_crawl(request: HttpRequest, crawl_id: str):
     with transaction.atomic():
         # The runner must stop these output writers before normal cancellation
         # cleanup, or DELETE waits for their graceful shutdown under the crawl lock.
-        requested = crawl.snapshot_set.filter(status=Snapshot.StatusChoices.STARTED).request_delete()
+        crawl.snapshot_set.filter(status=Snapshot.StatusChoices.STARTED).request_delete()
+        # Include requests already pending when the worker starts draining.
+        requested = crawl.snapshot_set.filter(status=Snapshot.DELETING_STATE).count()
         crawl.cancel()
 
     from archivebox.crawls.locks import crawl_lifecycle_lock
