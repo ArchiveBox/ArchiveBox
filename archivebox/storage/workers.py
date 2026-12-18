@@ -618,7 +618,25 @@ def reconcile(storage, verified, *, since=None, retry=None, max_bytes=0, min_age
     return started
 
 
+def follow_personas():
+    from django.db import close_old_connections
+    from archivebox.storage.inputs import sync_personas
+
+    # Snapshot reconciliation can spend minutes on a single capture. Peer
+    # updates must be visible even while the transfer pools are saturated.
+    previous = {}
+    while True:
+        try:
+            close_old_connections()
+            previous = sync_personas(previous)
+        except Exception:
+            logger.exception("Could not check persona updates")
+        time.sleep(5)
+
+
 def run():
+    from threading import Thread
+    from archivebox.storage.inputs import sync_sources
     from django.db import close_old_connections
     from django.conf import settings
     from archivebox.storage.backends import archive_storage
@@ -632,7 +650,8 @@ def run():
     verified = {}
     retry = set()
     since = None
-    from archivebox.storage.inputs import sync_sources
+    if settings.ARCHIVE_STORAGE_UPLOAD:
+        Thread(target=follow_personas, name="persona-sync", daemon=True).start()
 
     sources = None
     next_scan = 0
@@ -641,6 +660,13 @@ def run():
         close_old_connections()
         drain_deletions(storage)
         if settings.ARCHIVE_STORAGE_UPLOAD:
+            if full:
+                # A first import may contain thousands of files. Let sealed
+                # captures and queued deletions continue while peers catch up.
+                if sources is None or sources.done():
+                    if sources is not None and (failure := sources.exception()):
+                        logger.error("Could not mirror sources", exc_info=failure)
+                    sources = _uploads.submit(sync_sources)
             since = reconcile(
                 storage,
                 verified,
@@ -649,12 +675,6 @@ def run():
                 max_bytes=settings.ARCHIVE_STORAGE_CACHE_MAX_BYTES,
             )
             if full:
-                # A first import may contain thousands of files. Let sealed
-                # captures and queued deletions continue while peers catch up.
-                if sources is None or sources.done():
-                    if sources is not None and (failure := sources.exception()):
-                        logger.error("Could not mirror sources", exc_info=failure)
-                    sources = _uploads.submit(sync_sources)
                 next_scan = time.monotonic() + 180
         time.sleep(2)
 

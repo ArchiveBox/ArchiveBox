@@ -29,16 +29,25 @@ def _decode(name):
         return gzip.decompress(cipher(f"{settings.SECRET_KEY}:{name}").decrypt(stream.read()))
 
 
-def publish_persona(persona, filenames=PERSONA_FILES):
-    if not settings.ARCHIVE_STORAGE_UPLOAD or "archive_remote" not in settings.STORAGES or persona._state.adding:
+def publish_persona(persona, filenames=PERSONA_FILES, *, exports=None, changes=None):
+    """Publish an import from disk or an extension update from request bytes."""
+    enabled = settings.ARCHIVE_STORAGE_UPLOAD and "archive_remote" in settings.STORAGES
+    if not enabled and exports is None:
         return
     config = persona.config or {}
+    updated = {**config, **(changes or {})}
     versions = dict(config.get(PERSONA_KEY, {}))
-    for filename in PERSONA_FILES:
-        path = persona.path / filename
-        if filename not in filenames or not path.is_file() or path.is_symlink():
+    if exports is None:
+        exports = {}
+        for filename in PERSONA_FILES:
+            path = persona.path / filename
+            if filename in filenames and path.is_file() and not path.is_symlink():
+                exports[filename] = path.read_bytes()
+    for filename, data in exports.items():
+        if filename not in PERSONA_FILES:
+            raise ValueError(filename)
+        if not enabled:
             continue
-        data = path.read_bytes()
         version = salted_hmac(f"{persona.pk.hex}/{filename}", data, algorithm="sha256").hexdigest()
         if versions.get(filename) == version:
             continue
@@ -50,14 +59,94 @@ def publish_persona(persona, filenames=PERSONA_FILES):
             if remote.save(name, ContentFile(_encode(name, data))) != name:
                 raise OSError("Storage changed the persona object name")
         versions[filename] = version
-    if not versions or versions == config.get(PERSONA_KEY):
-        return
-    # Publish both references together after the uploads, without holding a
-    # lock during network I/O or overwriting a concurrent settings edit.
-    updated = {**config, PERSONA_KEY: versions}
-    if not type(persona).objects.filter(pk=persona.pk, config=persona.config).update(config=updated):
-        raise RuntimeError("Persona changed during upload")
-    persona.config = updated
+    if versions:
+        updated[PERSONA_KEY] = versions
+    if persona._state.adding:
+        persona.config = updated
+        persona.save()
+    elif updated != config:
+        # The previous settings and both versions are one optimistic check.
+        # An overlapping sync must never resurrect a field its peer cleared.
+        from django.db.models import Q
+
+        previous = Q(config=persona.config) if persona.config is not None else Q(config__isnull=True)
+        if not type(persona).objects.filter(previous, pk=persona.pk).update(config=updated):
+            raise PersonaChanged("Persona changed during upload")
+        persona.config = updated
+    if changes is not None:
+        persona.ensure_dirs()
+        with persona.lock_runtime_for_crawl():
+            if enabled:
+                refresh_persona(persona, exports)
+            else:
+                for filename, data in exports.items():
+                    with atomic_write(persona.path / filename, mode="wb", overwrite=True) as stream:
+                        stream.write(data)
+
+
+class PersonaChanged(RuntimeError):
+    pass
+
+
+def refresh_persona(persona, exports=None):
+    """Caller holds the local profile lock. Never write a stale copy back to B2."""
+    persona.refresh_from_db(fields=["config"])
+    versions = (persona.config or {}).get(PERSONA_KEY, {})
+    pending = {}
+    for filename in PERSONA_FILES:
+        version = versions.get(filename)
+        if not version:
+            continue
+        path = persona.path / filename
+        key = f"{persona.pk.hex}/{filename}"
+        if not path.is_symlink() and path.is_file() and salted_hmac(key, path.read_bytes(), algorithm="sha256").hexdigest() == version:
+            continue
+        data = (exports or {}).get(filename)
+        if data is None or salted_hmac(key, data, algorithm="sha256").hexdigest() != version:
+            data = persona_file(persona, filename)
+        pending[filename] = data
+    # Fetch the complete pair before replacing either local template.
+    for filename, data in pending.items():
+        with atomic_write(persona.path / filename, mode="wb", overwrite=True) as stream:
+            stream.write(data)
+
+
+def sync_personas(previous=None):
+    from archivebox.personas.models import Persona
+
+    current = {}
+    for persona in Persona.objects.only("name", "config"):
+        try:
+            if not (persona.config or {}).get(PERSONA_KEY):
+                # Bootstrap only an unpublished template. Old replicas are
+                # never a source of truth after the first extension update.
+                if persona.path.is_dir():
+                    publish_persona(persona)
+                continue
+
+            # An unchanged pointer and unchanged local files need no B2
+            # requests, locks, or repeated reads of large IndexedDB exports.
+            def signature(persona=persona):
+                stats = []
+                for name in PERSONA_FILES:
+                    try:
+                        info = (persona.path / name).lstat()
+                        stats.append((info.st_ino, info.st_ctime_ns, info.st_size))
+                    except FileNotFoundError:
+                        stats.append(None)
+                return persona.name, persona.config[PERSONA_KEY], stats
+
+            state = signature()
+            if previous is not None and previous.get(persona.pk) == state:
+                current[persona.pk] = state
+                continue
+            persona.ensure_dirs()
+            with persona.lock_runtime_for_crawl():
+                refresh_persona(persona)
+                current[persona.pk] = signature()
+        except Exception:
+            logger.exception("Could not sync persona %s", persona.pk)
+    return current
 
 
 def persona_file(persona, filename):
@@ -77,6 +166,10 @@ def persona_file(persona, filename):
 
 
 def stage_persona(persona, runtime_root):
+    if not persona._state.adding and "archive_remote" in settings.STORAGES:
+        # A queued crawl may have loaded its Persona before an extension
+        # update. Pin the current pair once, before starting any snapshots.
+        persona = type(persona).objects.only("name", "config").get(pk=persona.pk)
     for filename in PERSONA_FILES:
         data = persona_file(persona, filename)
         if data is not None:

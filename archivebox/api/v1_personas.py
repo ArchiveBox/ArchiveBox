@@ -12,7 +12,6 @@ from ninja import Router, Schema
 from ninja.errors import HttpError
 from ninja.pagination import paginate
 from pydantic import Field, field_validator
-from atomicwrites import atomic_write
 
 from archivebox.api.v1_core import CustomPagination
 from archivebox.personas.importers import validate_persona_name
@@ -193,7 +192,7 @@ def sync_persona(request: HttpRequest, payload: PersonaSyncSchema):
         if request.user.is_authenticated:
             persona.created_by = request.user
 
-    from archivebox.storage.inputs import persona_file, publish_persona
+    from archivebox.storage.inputs import PersonaChanged, persona_file, publish_persona
 
     auth = None
     if "auth_json" in payload.model_fields_set:
@@ -201,35 +200,25 @@ def sync_persona(request: HttpRequest, payload: PersonaSyncSchema):
         if payload.auth_json:
             try:
                 existing = json.loads(persona_file(persona, "auth.json") or b"{}")
-            except FileNotFoundError:
-                pass
             except (json.JSONDecodeError, UnicodeDecodeError) as err:
                 raise HttpError(409, "Existing persona auth.json is invalid; repair it or explicitly clear it before syncing") from err
             if not isinstance(existing, dict):
                 raise HttpError(409, "Existing persona auth.json must contain an object")
         auth = _merge_synced_auth(existing, payload.auth_json)
 
-    persona.config = {
-        **(persona.config or {}),
-        **browser_settings_to_config(payload.extension_persona_id, payload.settings),
-    }
-    persona.save()
-    persona.ensure_dirs()
-
-    cookies_written = False
-    if "cookies_txt" in payload.model_fields_set:
-        with atomic_write(persona.path / "cookies.txt", overwrite=True, encoding="utf-8") as stream:
-            stream.write(payload.cookies_txt)
-        cookies_written = True
-
+    exports = {}
+    cookies_written = "cookies_txt" in payload.model_fields_set
+    if cookies_written:
+        exports["cookies.txt"] = payload.cookies_txt.encode()
     auth_written = auth is not None
     if auth_written:
-        with atomic_write(persona.path / "auth.json", overwrite=True, encoding="utf-8") as stream:
-            json.dump(auth, stream, indent=2, sort_keys=True)
-            stream.write("\n")
+        exports["auth.json"] = (json.dumps(auth, indent=2, sort_keys=True) + "\n").encode()
 
-    # Omitted exports belong to the shared persona, even on a cold peer.
-    publish_persona(persona, [name for name, written in (("cookies.txt", cookies_written), ("auth.json", auth_written)) if written])
+    # Never reread request bytes from a path another worker can overwrite.
+    try:
+        publish_persona(persona, exports=exports, changes=browser_settings_to_config(payload.extension_persona_id, payload.settings))
+    except PersonaChanged as err:
+        raise HttpError(409, str(err)) from err
     return {
         "success": True,
         "created": created,

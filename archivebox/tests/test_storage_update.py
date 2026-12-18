@@ -674,3 +674,44 @@ def test_sources_mirror_without_exposing_raw_urls(snapshot, bucket, settings):
     original = remote.read_bytes()
     sync_sources()
     assert remote.read_bytes() == original
+
+
+@pytest.mark.django_db(transaction=True)
+def test_extension_refreshes_stale_persona_copies(snapshot, bucket, settings, client, api_headers):
+    from archivebox.personas.models import Persona
+    from archivebox.storage.inputs import sync_personas
+    from archivebox.tests.conftest import api_client_request
+
+    settings.ARCHIVE_STORAGE_UPLOAD = True
+    payload = {"extension_persona_id": "rolling-profile", "name": "rolling-profile"}
+
+    def sync(**files):
+        response = api_client_request(client, "post", "/api/v1/personas/sync", payload={**payload, **files}, headers=api_headers)
+        assert response.status_code == 200, response.content
+        return Persona.objects.get(pk=response.json()["persona"]["id"])
+
+    p = sync(cookies_txt="# Netscape HTTP Cookie File\n", auth_json={"cookies": [], "origins": []})
+    cookies = p.path / "cookies.txt"
+    auth = p.path / "auth.json"
+    first = cookies.read_bytes(), auth.read_bytes()
+    crawl = snapshot.crawl
+    try:
+        p.prepare_runtime_for_crawl(crawl)
+        runtime = p.runtime_root_for_crawl(crawl)
+        sync(cookies_txt="", auth_json={})
+        # Another server still has both files from the previous sync.
+        cookies.write_bytes(first[0])
+        auth.write_bytes(first[1])
+        sync_personas()
+        assert cookies.read_bytes() == b""
+        assert auth.read_text().strip() == "{}"
+        assert (runtime / "cookies.txt").read_bytes() == first[0]
+        assert (runtime / "auth.json").read_bytes() == first[1]
+        # A previously loaded persona may outlive the extension request.
+        cookies.write_bytes(first[0])
+        auth.write_bytes(first[1])
+        p.prepare_runtime_for_crawl(crawl)
+        assert (runtime / "cookies.txt").read_bytes() == b""
+        assert (runtime / "auth.json").read_text().strip() == "{}"
+    finally:
+        p.cleanup_runtime_for_crawl(crawl)
