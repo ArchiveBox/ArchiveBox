@@ -3033,7 +3033,7 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
         with open(index_path, "w") as f:
             json.dump(data, f, indent=2, sort_keys=True)
 
-    def write_index_jsonl(self, output_dir: Path | None = None, *, snapshot_record: dict | None = None):
+    def write_index_jsonl(self, output_dir: Path | None = None, *, snapshot_record: dict | None = None, deleted_result_id=None):
         """
         Write index.jsonl in flat JSONL format.
 
@@ -3091,6 +3091,10 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
                         records[0] = {**existing_record, **records[0]}
                         continue
                     key = (existing_record.get("type"), str(existing_record.get("id")))
+                    # Keep unknown historical rows, but never re-import a
+                    # result explicitly removed from this snapshot.
+                    if deleted_result_id and key == ("ArchiveResult", deleted_result_id):
+                        continue
                     if existing_record.get("id") is None or key not in canonical_keys:
                         preserved_lines.append(line)
 
@@ -5778,25 +5782,26 @@ class ArchiveResult(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithNotes):
         from archivebox.storage.backends import valid_name
 
         snapshot_id = self.snapshot_id
+        result_id = str(self.pk)
         plugin = self.plugin
         # A result owns one directory under its snapshot. Check this even
         # during cascades, without fetching the parent for every result.
-        if not plugin:
-            return  # Legacy rows without a plugin own no directory.
-        if "/" in plugin or not valid_name(plugin):
+        if plugin and ("/" in plugin or not valid_name(plugin)):
             raise ValueError(f"Invalid plugin directory: {plugin!r}")
-        paths = self._delete_cleanup_paths()
-        if not paths:
+        # Legacy results without a plugin own no directory, but their bytes
+        # and index entries still belong to the snapshot until deletion.
+        paths = self._delete_cleanup_paths() if plugin else ()
+        if getattr(self, "_prepared_delete_paths", None) == ():
             return  # The enclosing crawl already scheduled the snapshot directory.
 
         def cleanup() -> None:
             results = type(self).objects.using(using) if using else type(self).objects
-            if not results.filter(snapshot_id=snapshot_id, plugin=plugin).exists():
+            if paths and not results.filter(snapshot_id=snapshot_id, plugin=plugin).exists():
                 type(self).delete_output_paths(paths)
             type(self).refresh_snapshot_output_sizes({snapshot_id})
             snapshot = Snapshot.objects.filter(pk=snapshot_id).first()
             if snapshot:
-                snapshot.write_index_jsonl()
+                snapshot.write_index_jsonl(deleted_result_id=result_id)
 
         transaction.on_commit(cleanup, using=using)
 
