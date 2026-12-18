@@ -29,11 +29,11 @@ _HEADERS = frozenset(
 def _key(scope):
     if scope["type"] != "http" or scope["method"] != "GET" or not _CARD.fullmatch(scope["path"]):
         return None
-    from archivebox.core.settings_stream import _SENTRY_REQUEST_MIDDLEWARE
-
-    # As in settings streaming, only the bundled observer is transparent.
-    # The outer ASGI tracing middleware still runs on every hit.
+    # A cache hit bypasses Django entirely. Middleware that permits streaming
+    # can still change headers or access, so allow only the bundled observer
+    # under its original and current module paths.
     middleware = tuple(settings.MIDDLEWARE)
+    builtin = settings.BUILTIN_MIDDLEWARE
     query = scope.get("query_string", b"")
     if (
         scope.get("root_path")
@@ -42,7 +42,11 @@ def _key(scope):
         or not _QUERY.fullmatch(query)
         or settings.DEBUG
         or settings.CUSTOM_TEMPLATES_ENABLED
-        or middleware not in (settings.BUILTIN_MIDDLEWARE, (*settings.BUILTIN_MIDDLEWARE, _SENTRY_REQUEST_MIDDLEWARE))
+        or middleware not in (
+            builtin,
+            (*builtin, "abx_plugins.plugins.sentry.app.RequestAttributesMiddleware"),
+            (*builtin, "abx_plugins.plugins.sentry.middleware.RequestAttributesMiddleware"),
+        )
         or settings.DATABASES["default"]["ENGINE"] != "archivebox.core.sqlite_backend"
     ):
         return None
