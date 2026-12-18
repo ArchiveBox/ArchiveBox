@@ -1,0 +1,16 @@
+archivebox/templates/static/progress-monitor.js
+  h_923c208e183a7b 1375-1378
+archivebox/tests/test_ui_progress_polling.py
+  h_923c208e183a7b 309-321,323,367-377,404
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "1a36746d38196fe8a662533b033c99e8975934c1",
+  "prompts": {},
+  "humans": {
+    "h_923c208e183a7b": {
+      "author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
