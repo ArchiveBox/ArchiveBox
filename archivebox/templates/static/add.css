@@ -471,9 +471,9 @@
   border-radius: 6px;
 }
 .persona-field .field-label-with-icon { margin: 0; }
-.persona-links { display: flex; align-items: center; gap: 14px; margin-left: auto; font-size: 13px; }
-#add-form .persona-field .persona-links a { color: var(--abx-accent); text-decoration: none; }
-#add-form .persona-field .persona-links a:hover { text-decoration: underline; }
+.persona-import-btn { margin-left: auto; font-size: 13px; }
+#add-form .persona-field a.persona-import-btn { color: var(--abx-accent); text-decoration: none; }
+#add-form .persona-field a.persona-import-btn:hover { text-decoration: underline; }
 .persona-help, #add-persona-status:not(:empty) { width: 100%; font-size: 13px; color: var(--abx-muted); }
 #add-persona-status:empty { display: none; }
 .add-tasks { display: flex; gap: 14px; margin: 12px 0 16px; border-bottom: 1px solid var(--abx-line); }
@@ -745,7 +745,6 @@
   font-size: 13px;
 }
 .preset-label { margin-left: 10px; }
-.persona-import-btn > span { display: inline-flex; }
 .persona-preset-wrap { display: inline-flex; max-width: 100%; overflow-wrap: anywhere; }
 .persona-preset-wrap .persona-preset-btn { border-radius: 4px 0 0 4px; }
 .persona-edit-btn { margin-left: -1px; border-radius: 0 4px 4px 0; }
@@ -806,7 +805,6 @@
 @media (max-width: 920px) {
   .tags-persona-row, .tags-persona-row.has-folder { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .tags-persona-row.has-folder > :first-child { grid-column: 1 / -1; }
-  .persona-links { margin-left: 0; }
   .persona-field select { flex: 1; min-width: 130px; }
   .url-filters-grid { grid-template-columns: minmax(0, 1fr); gap: 6px; }
   .crawl-depth #depth-help { order: 1; }
@@ -833,13 +831,12 @@
   .url-filters-grid .config-rule-toolbar button { flex: 1; }
   .persona-field label small { display: none; }
   .persona-field { padding: 8px; gap: 6px; }
-  .persona-links { width: 100%; justify-content: space-between; gap: 4px; font-size: 12px; }
   .persona-help { font-size: 12px; }
   .add-tasks { margin: 6px 0 10px; gap: 0; }
   .add-tasks button { flex: 1; padding: 10px 0; font-size: 13px; gap: 4px; }
   #add-form #import-options > :is(a, button) { grid-template-columns: auto 1fr; padding: 14px 6px; }
   #import-options strong { grid-column: 2; }
-  .persona-links .persona-import-btn { min-height: 34px; padding: 2px 6px; }
+  .persona-field .persona-import-btn { width: 100%; min-height: 36px; font-size: 13px; }
   .crawl-options .checkbox-field { gap: 5px 8px; }
   .url-editor-shell textarea[name="url"] { height: 96px; font-size: 16px; }
   .url-editor-shell #url-highlight-layer { font-size: 16px; }

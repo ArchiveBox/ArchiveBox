@@ -84,14 +84,12 @@
                     {% endif %}
                     {% if can_override_crawl_config %}
                     <button type="button" id="refresh-personas" hidden>Refresh personas</button>
-                    <div class="persona-links">
-                        {% for profile in form.persona.field.queryset %}
-                        <a href="{% url 'admin:personas_persona_change' profile.pk %}" data-profile="{{ profile.name }}" target="_blank" rel="noopener"{% if profile.name != form.persona.value %} hidden{% endif %}>Cookies &amp; plugins ↗</a>
-                        {% endfor %}
-                        <a href="{% url 'admin:personas_persona_add' %}?import_mode=discovered" class="persona-import-btn" target="_blank" rel="noopener"><span aria-hidden="true">{% plugin_icon "chrome" %}</span> Import from Chrome</a>
-                    </div>
+                    <a href="{% url 'admin:personas_persona_add' %}?import_mode=discovered" class="persona-import-btn" target="_blank" rel="noopener">
+                        <svg class="add-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M6.5 6.5h.01m3 0h.01"/></svg>
+                        Import from browser
+                    </a>
                     {% if recent_personas|length <= 1 %}
-                    <span class="persona-help">Import your Chrome profile or set up cookies and plugins once for future crawls.</span>
+                    <span class="persona-help">Import your browser profile or set up cookies and plugins once for future crawls.</span>
                     {% endif %}
                     {% endif %}
                     <span id="add-persona-status" role="status"></span>
@@ -338,7 +336,7 @@
 
                     <div class="plugin-presets">
                         <span class="preset-label">Presets:</span>
-                        <a href="/admin/personas/persona/add/" class="preset-btn persona-create-btn" target="_blank" rel="noopener" title="Create new profile / import from Chrome" aria-label="Create new profile / import from Chrome">➕</a>
+                        <a href="/admin/personas/persona/add/" class="preset-btn persona-create-btn" target="_blank" rel="noopener" title="Create new profile / import from browser" aria-label="Create new profile / import from browser">➕</a>
                         {% for persona in recent_personas %}
                         <span class="persona-preset-wrap">
                             <button type="button" class="preset-btn persona-preset-btn{% if persona.name == form.persona.value %} persona-preset-btn-active{% endif %}" data-persona="{{ persona.name }}" aria-pressed="{% if persona.name == form.persona.value %}true{% else %}false{% endif %}" title="Use {{ persona.name }} persona">👤 {{ persona.name }}</button>

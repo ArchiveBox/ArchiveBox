@@ -403,38 +403,27 @@
         document.querySelectorAll('.plugin-config-form').forEach(settings => settings.dispatchEvent(new Event('plugin-config-updated')));
     }
 
-    // Setup opens in a separate tab. Let users apply their changes without
-    // reloading a draft or switching to a new identity on their behalf.
-    const personaLinks = form.querySelector('.persona-links');
+    // Browser import opens in a separate tab. Refresh the choices without
+    // reloading the draft or switching to the newly imported persona.
     const refreshPersonas = document.getElementById('refresh-personas');
-    personaLinks?.addEventListener('click', event => {
-        const link = event.target.closest('a');
-        if (!link) return;
-        refreshPersonas.dataset.edited = link.dataset.profile || '';
+    form.querySelector('.persona-import-btn')?.addEventListener('click', () => {
         refreshPersonas.hidden = false;
     });
     refreshPersonas?.addEventListener('click', async () => {
         refreshPersonas.disabled = true;
         try {
-            // Reuse Add's permission-filtered choices and edit links. The
+            // Reuse Add's permission-filtered choices. The
             // general personas API is paginated and includes config data.
             const response = await fetch(location.pathname);
             if (!response.ok) throw new Error();
             const fresh = new DOMParser().parseFromString(await response.text(), 'text/html');
             const profiles = fresh.querySelector('#id_persona');
-            const links = fresh.querySelector('.persona-links');
-            if (!profiles || !links) throw new Error();
+            if (!profiles) throw new Error();
             const selected = personaSelect.value;
             if (![...profiles.options].some(option => option.value === selected)) throw new Error();
             personaSelect.replaceChildren(...profiles.options);
             personaSelect.value = selected;
-            personaLinks.replaceChildren(...links.children);
             if (personaSelect.length > 1) form.querySelector('.persona-help')?.remove();
-            // Reload edited settings through the usual persona loader. Just
-            // adding a profile should leave current crawl overrides intact.
-            personaConfigData.personas = {};
-            updatePersonaButtonHighlights(selected);
-            if (refreshPersonas.dataset.edited === selected) await selectPersona(selected, saveFormState, true);
             refreshPersonas.hidden = true;
             personaSelect.focus();
         } catch {
@@ -445,9 +434,6 @@
     });
 
     function updatePersonaButtonHighlights(personaName) {
-        for (const link of form.querySelectorAll('.persona-links [data-profile]')) {
-            link.hidden = link.dataset.profile !== personaName;
-        }
         document.querySelectorAll('.persona-preset-btn').forEach(btn => {
             const isActive = (btn.dataset.persona || '') === (personaName || '');
             btn.classList.toggle('persona-preset-btn-active', isActive);

@@ -159,11 +159,10 @@ def test_add_rule_composer_and_concurrency_save_existing_values(initialized_arch
             import_urls = page.get_by_role("button", name="Import", exact=True)
             expect(save).to_have_attribute("aria-pressed", "true")
             expect(page.locator("#submit")).to_have_text("Save pages")
-            expect(page.locator(".persona-field a").filter(has_text="Import from Chrome")).to_be_visible()
-            expect(page.locator(".persona-field a:visible").filter(has_text="Cookies & plugins")).to_have_attribute(
-                "href",
-                re.compile("/change/"),
-            )
+            browser_import = page.get_by_role("link", name="Import from browser", exact=True)
+            expect(browser_import).to_be_visible()
+            expect(browser_import).to_have_attribute("href", "/admin/personas/persona/add/?import_mode=discovered")
+            expect(page.locator(".persona-field a").filter(has_text="Cookies & plugins")).to_have_count(0)
             expect(page.get_by_role("radiogroup", name="Archive depth")).to_be_visible()
             expect(page.get_by_role("radio", name="Just these URLs")).to_be_checked()
             expect(page.get_by_role("radio", name="1 hop", exact=True)).to_be_visible()
