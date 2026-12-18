@@ -7,7 +7,14 @@ import time
 
 import pytest
 
-from archivebox.misc.util import download_url, find_all_urls, fix_url_from_markdown, parse_date, sanitize_extracted_url
+from archivebox.misc.util import (
+    download_url,
+    find_all_urls,
+    fix_url_from_markdown,
+    parse_date,
+    parse_filesize_to_bytes,
+    sanitize_extracted_url,
+)
 from archivebox.tests.conftest import get_free_port, run_python_cwd
 
 
@@ -267,3 +274,14 @@ def test_sanitize_extracted_url_preserves_apostrophes(url):
 def test_quoted_sentence_with_markdown_link():
     text = "'what about a case like this [https://example.com](https://example.com)'?"
     assert set(find_all_urls(text)) == {"https://example.com"}
+
+
+@pytest.mark.parametrize("value,expected", [("2.0", 2), (" 1024.0 ", 1024), ("1.5kb", 1536), ("0", 0), (2.0, 2)])
+def test_parse_filesize_to_bytes_accepts_whole_decimal_bytes(value, expected):
+    assert parse_filesize_to_bytes(value) == expected
+
+
+@pytest.mark.parametrize("value", ["0.5", "1.5", 0.5, 1.5])
+def test_parse_filesize_to_bytes_rejects_fractional_bare_bytes(value):
+    with pytest.raises(ValueError, match="whole number of bytes"):
+        parse_filesize_to_bytes(value)

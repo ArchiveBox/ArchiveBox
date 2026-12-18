@@ -39,3 +39,25 @@ print(json.dumps({'stored':crawl.config,'effective':{key:config[key] for key in 
             assert observed["stored"][key] == 0
         else:
             assert observed["stored"][key] == defaults[key]
+
+
+def test_cli_add_rejects_fractional_crawl_size_before_creation(initialized_archive):
+    url = "https://example.com/fractional-size"
+    result = run_archivebox_cmd(
+        ["add", "--index-only", "--bg", "--crawl-max-size=0.5", url],
+        cwd=initialized_archive,
+        env=cli_env(),
+    )
+    assert result.returncode == 2
+    assert "whole number of bytes" in result.stderr
+    out, err, code = run_python_cwd(
+        f"""
+import django
+django.setup()
+from archivebox.crawls.models import Crawl
+print(Crawl.objects.filter(urls={url!r}).count())
+""",
+        cwd=initialized_archive,
+    )
+    assert code == 0, err
+    assert out.strip().splitlines()[-1] == "0"

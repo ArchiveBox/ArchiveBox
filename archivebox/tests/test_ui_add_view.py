@@ -440,6 +440,18 @@ def test_add_view_hides_search_backend_plugins(client, public_add_enabled):
     assert form.plugin_groups == []
 
 
+def test_add_view_rejects_fractional_crawl_size_before_creation(client, admin_user):
+    client.force_login(admin_user)
+    count = Crawl.objects.count()
+    response = client.post(
+        reverse("add"),
+        data={**ADD_FORM_DEFAULTS, "url": "https://example.com/fractional-size", "crawl_max_size": "0.5"},
+        HTTP_HOST=ADMIN_HOST,
+    )
+    assert "whole number of bytes" in str(response.context["form"].errors["crawl_max_size"])
+    assert Crawl.objects.count() == count
+
+
 def test_add_view_creates_crawl_with_tag_and_url_filter_overrides(client, admin_user):
     client.force_login(admin_user)
 

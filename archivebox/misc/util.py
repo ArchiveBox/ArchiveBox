@@ -325,20 +325,25 @@ def parse_filesize_to_bytes(value: str | int | float | None) -> int:
     if raw_value.isdigit():
         return int(raw_value)
 
-    match = re.fullmatch(r"(?i)(\d+(?:\.\d+)?)\s*([a-z]+)", raw_value)
+    match = re.fullmatch(r"(?i)(\d+(?:\.\d+)?)(?:\s*([a-z]+))?", raw_value)
     if not match:
         raise ValueError(f"Invalid size value: {value}")
 
     amount_str, unit_str = match.groups()
-    multiplier = FILESIZE_UNITS.get(unit_str.lower())
-    if multiplier is None:
-        raise ValueError(f"Unknown size unit: {unit_str}")
-
     try:
         amount = Decimal(amount_str)
     except InvalidOperation as err:
         raise ValueError(f"Invalid size value: {value}") from err
 
+    if unit_str is None:
+        # Rounding a sub-byte limit down to zero would disable the limit.
+        if amount != amount.to_integral_value():
+            raise ValueError("Size value must resolve to a whole number of bytes.")
+        return int(amount)
+
+    multiplier = FILESIZE_UNITS.get(unit_str.lower())
+    if multiplier is None:
+        raise ValueError(f"Unknown size unit: {unit_str}")
     return int(amount * multiplier)
 
 
