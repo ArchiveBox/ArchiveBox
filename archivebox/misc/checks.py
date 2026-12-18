@@ -377,7 +377,8 @@ def check_lib_dir(lib_dir: Path | None = None, throw=False, quiet=False, must_ex
     # A packaged toolchain can run directly from the image. Only a real
     # install should require writes to its provider directory.
     try:
-        with os.scandir(lib_dir):
+        # Opening the dot entry also traverses the directory, as tool lookups do.
+        with os.scandir(os.path.join(lib_dir, ".")):
             return True
     except OSError as e:
         if not quiet:

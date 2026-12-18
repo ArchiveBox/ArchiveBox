@@ -118,7 +118,7 @@ def _run_abxpkg_host_binary(name: str, *args: str) -> subprocess.CompletedProces
     from abxpkg import EnvProvider
     from archivebox.config.common import get_config
 
-    env_root = get_config(include_machine=False).ABXPKG_LIB_DIR / "env"
+    env_root = Path(os.environ.get("ABXPKG_ENV_ROOT") or get_config(include_machine=False).ABXPKG_LIB_DIR / "env")
     provider = EnvProvider(install_root=env_root, PATH=os.environ["PATH"])
     if name == "system_profiler":
         provider = provider.get_provider_with_overrides(

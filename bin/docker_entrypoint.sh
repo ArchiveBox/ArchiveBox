@@ -32,6 +32,11 @@ export ARCHIVEBOX_USER="${ARCHIVEBOX_USER:-archivebox}"
 export PERSONAS_DIR="${PERSONAS_DIR:-$DATA_DIR/personas}"
 export PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-$ABXPKG_LIB_DIR/playwright/cache}"
 export ABXPKG_ENV_ROOT="${ABXPKG_ENV_ROOT:-$TMP_DIR/env}"
+# Docker expands ENV at build time. Relocate its defaults with TMP_DIR,
+# while keeping explicit home and XDG mounts intact.
+if [[ "${HOME:-}" == /tmp/archivebox/home ]]; then HOME="$TMP_DIR/home"; fi
+if [[ "${XDG_CONFIG_HOME:-}" == /tmp/archivebox/home/.config ]]; then XDG_CONFIG_HOME="$HOME/.config"; fi
+if [[ "${XDG_CACHE_HOME:-}" == /tmp/archivebox/cache ]]; then XDG_CACHE_HOME="$TMP_DIR/cache"; fi
 export XDG_CACHE_HOME="${XDG_CACHE_HOME:-$TMP_DIR/cache}"
 export ABXBUS_CACHE_DIR="${ABXBUS_CACHE_DIR:-$XDG_CACHE_HOME/abxbus}"
 export UV_CACHE_DIR="${UV_CACHE_DIR:-$XDG_CACHE_HOME/uv}"
