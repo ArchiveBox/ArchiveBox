@@ -264,113 +264,6 @@ legend {
     -moz-osx-font-smoothing: grayscale;
 }
 
-/* Snapshot admin actions: hide label/colon and remove card border */
-#content-main form .field-admin_actions > label,
-#content form .field-admin_actions > label,
-#content-main form .field-admin_actions label,
-#content form .field-admin_actions label,
-#content-main form .field-snapshot_summary > label,
-#content form .field-snapshot_summary > label,
-#content-main form .field-snapshot_summary label,
-#content form .field-snapshot_summary label,
-#content-main form .field-url_favicon > label,
-#content form .field-url_favicon > label,
-#content-main form .field-url_favicon label,
-#content form .field-url_favicon label,
-#content-main form .field-archiveresults_list > label,
-#content form .field-archiveresults_list > label,
-#content-main form .field-archiveresults_list label,
-#content form .field-archiveresults_list label {
-    display: none !important;
-}
-
-#content-main form .field-url_favicon .readonly,
-#content form .field-url_favicon .readonly {
-    background: transparent;
-    border: none;
-    padding: 0;
-    border-radius: 0;
-    font-family: inherit;
-    font-size: inherit;
-    line-height: 1;
-}
-
-#content-main form .form-row.field-url_favicon.field-url .form-multiline,
-#content form .form-row.field-url_favicon.field-url .form-multiline {
-    display: flex !important;
-    align-items: flex-end;
-    gap: 12px;
-    flex-wrap: nowrap;
-    width: 100%;
-}
-
-#content-main form .form-row.field-url_favicon.field-url .form-multiline > div:first-child,
-#content form .form-row.field-url_favicon.field-url .form-multiline > div:first-child {
-    flex: 0 0 32px;
-    width: 32px;
-    margin: 0 !important;
-}
-
-#content-main form .form-row.field-url_favicon.field-url .form-multiline > div:last-child,
-#content form .form-row.field-url_favicon.field-url .form-multiline > div:last-child {
-    flex: 1 1 auto;
-    min-width: 0;
-    margin: 0 !important;
-}
-
-#content-main form .form-row.field-url_favicon.field-url .field-url_favicon,
-#content form .form-row.field-url_favicon.field-url .field-url_favicon {
-    width: 32px !important;
-    max-width: 32px !important;
-}
-
-#content-main form .form-row.field-url_favicon.field-url .field-url,
-#content form .form-row.field-url_favicon.field-url .field-url {
-    width: 100% !important;
-    max-width: none !important;
-}
-
-#content-main form fieldset.actions-card,
-#content form fieldset.actions-card {
-    border: none !important;
-    box-shadow: none !important;
-    background: transparent !important;
-}
-
-#content-main form fieldset.actions-card,
-#content form fieldset.actions-card,
-#content-main form fieldset:has(.field-snapshot_summary),
-#content form fieldset:has(.field-snapshot_summary) {
-    flex: 1 1 calc(50% - 10px) !important;
-    max-width: calc(50% - 10px) !important;
-    min-width: min(520px, 100%);
-}
-
-.archivebox-snapshot-summary {
-    display: flex;
-    gap: 16px;
-    align-items: flex-start;
-    min-width: 0;
-}
-
-.archivebox-snapshot-summary-preview {
-    display: block;
-    flex: 0 1 220px;
-    width: 220px;
-    min-width: 140px;
-}
-
-.archivebox-snapshot-summary-meta {
-    flex: 1 1 180px;
-    min-width: 160px;
-}
-
-.archivebox-snapshot-summary-path {
-    display: inline;
-    overflow-wrap: anywhere;
-    word-break: normal;
-}
-
 /* Readonly fields styling */
 #content-main form fieldset .readonly,
 #content form fieldset .readonly {
@@ -586,13 +479,6 @@ input[name="delete"]:hover, .button.delete:hover {
         flex: 1 1 320px;
     }
 
-    #content-main form fieldset.actions-card,
-    #content form fieldset.actions-card,
-    #content-main form fieldset:has(.field-snapshot_summary),
-    #content form fieldset:has(.field-snapshot_summary) {
-        flex-basis: 520px;
-        min-width: min(520px, 100%);
-    }
 }
 
 /* Responsive: stack on smaller screens */
@@ -625,32 +511,11 @@ input[name="delete"]:hover, .button.delete:hover {
         max-width: 100% !important;
     }
 
-    #content-main form fieldset.actions-card,
-    #content form fieldset.actions-card,
-    #content-main form fieldset:has(.field-snapshot_summary),
-    #content form fieldset:has(.field-snapshot_summary) {
-        flex-basis: 100% !important;
-        max-width: 100% !important;
-        min-width: 0;
-    }
 
     #content {
         padding: 16px;
     }
 
-    .archivebox-snapshot-summary {
-        flex-wrap: wrap;
-    }
-
-    .archivebox-snapshot-summary-preview {
-        flex-basis: 100%;
-        width: 100%;
-        max-width: 320px;
-    }
-
-    .archivebox-snapshot-summary-meta {
-        flex-basis: 100%;
-    }
 }
 
 /* Module content padding */

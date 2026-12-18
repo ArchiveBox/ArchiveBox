@@ -4,6 +4,7 @@ import json
 import shlex
 from pathlib import Path
 
+from django import forms
 from django.contrib import admin, messages
 from django.contrib.admin.options import IncorrectLookupParameters
 from django.contrib.admin.views.main import ChangeList
@@ -11,11 +12,12 @@ from django.db import DatabaseError
 from django.db.models import DurationField, ExpressionWrapper, F, Prefetch
 from django.db.models.functions import Coalesce, Now
 from django.shortcuts import redirect
+from django.urls import reverse
 from django.utils import timezone
 from django.utils.html import format_html
 from django_object_actions import action
 
-from archivebox.base_models.admin import BaseModelAdmin, ConfigEditorMixin
+from archivebox.base_models.admin import BaseModelAdmin, ConfigEditorMixin, related_preview
 from archivebox.machine.env_util import env_to_dotenv_text
 from archivebox.machine.forms import MachineAdminForm
 from archivebox.machine.models import Binary, Machine, NetworkInterface, Process
@@ -74,7 +76,70 @@ def _format_process_duration_seconds(started_at, ended_at) -> str:
     return f"{int(seconds)}s"
 
 
-class MachineAdmin(ConfigEditorMixin, BaseModelAdmin):
+class MachineModelAdmin(BaseModelAdmin):
+    def get_form(self, request, obj=None, change=False, **kwargs):
+        form = super().get_form(request, obj, change=change, **kwargs)
+        # Preserve Django's date/time parsing and calendar controls while
+        # giving empty timestamps the same visual treatment as other values.
+        if retry := form.base_fields.get("retry_at"):
+            for widget in retry.widget.widgets:
+                widget.attrs["placeholder"] = "—"
+        return form
+
+    def machine_diagram(self, request, obj, *, provider=False):
+        """Follow recorded relations only. A process can have no known binary."""
+        machine = obj if isinstance(obj, Machine) else obj.machine
+        binary = obj if isinstance(obj, Binary) else None
+        process = obj if isinstance(obj, Process) else None
+        current = "provider" if provider else obj._meta.model_name
+        show_machine = self.admin_site.get_model_admin(Machine).has_view_or_change_permission(request, machine)
+        show_binaries = self.admin_site.get_model_admin(Binary).has_view_or_change_permission(request)
+        show_processes = self.admin_site.get_model_admin(Process).has_view_or_change_permission(request)
+        if process and show_binaries:
+            binary = process.binary
+        processes = Process.objects.only("parent_id", "pid", "status", "process_type").order_by("-created_at")
+        provider_name = binary.binprovider if binary else ""
+        scope = {"machine_id": machine.pk}
+        diagram = {
+            "current": current,
+            "machine": machine if show_machine else None,
+            "provider": provider_name,
+            "binary": None if provider else binary,
+            "process": process,
+        }
+        if current == "machine" and show_binaries:
+            providers = Binary.objects.exclude(binprovider="").values_list("binprovider", flat=True).distinct().order_by("binprovider")
+            diagram["providers"] = related_preview(providers, scope)
+        if provider_name:
+            diagram["provider_url"] = reverse("admin:machine_binary_changelist", query={**scope, "binprovider": provider_name})
+        if current in ("machine", "provider") and show_binaries:
+            binaries = Binary.objects.only("name", "version", "status").order_by("-created_at")
+            diagram["binaries"] = related_preview(binaries, {**scope, "binprovider": provider_name} if provider else scope)
+        if current != "process" and show_processes:
+            if provider:
+                scope = {**scope, "binary__binprovider": provider_name}
+            elif binary:
+                scope = {"binary_id": binary.pk}
+            diagram["processes"] = related_preview(processes, scope)
+        if current == "process":
+            # Limit both depth and breadth. Each linked child opens its own
+            # subtree, so even long-lived supervisors have bounded previews.
+            children = list(processes.filter(parent_id=obj.pk)[:13])
+            branches = {child.pk: [] for child in children[:12]}
+            if branches:
+                for descendant in processes.filter(parent_id__in=branches.keys())[:24]:
+                    branches[descendant.parent_id].append(descendant)
+            diagram["subprocesses"] = [(child, branches[child.pk]) for child in children[:12]]
+            diagram["more"] = len(children) > 12
+        return diagram
+
+    def render_change_form(self, request, context, add=False, change=False, form_url="", obj=None):
+        if obj and not context.get("is_popup"):
+            context["machine_diagram"] = self.machine_diagram(request, obj)
+        return super().render_change_form(request, context, add=add, change=change, form_url=form_url, obj=obj)
+
+
+class MachineAdmin(ConfigEditorMixin, MachineModelAdmin):
     config_includes_machine_settings = True
     reserve_sqlite_config_writer = True
     form = MachineAdminForm
@@ -125,6 +190,13 @@ class MachineAdmin(ConfigEditorMixin, BaseModelAdmin):
         "os_release",
         "os_kernel",
     )
+
+    def response_change(self, request, obj):
+        # The wizard stages access settings in the Machine form. Only leave
+        # the review screen after Django validates and saves those changes.
+        if "_storage" in request.POST and request.user.is_superuser:
+            return redirect("storage:index")
+        return super().response_change(request, obj)
 
     readonly_fields = ("guid", "created_at", "modified_at", "ips")
 
@@ -329,7 +401,8 @@ class NetworkInterfaceAdmin(BaseModelAdmin):
         return format_html('<span style="color: {};">{}</span>', color, h)
 
 
-class BinaryAdmin(BaseModelAdmin):
+class BinaryAdmin(MachineModelAdmin):
+    change_list_template = "admin/machine/binary/change_list.html"
     list_display = ("id", "created_at", "machine_info", "name", "binprovider", "version", "abspath", "sha256", "status", "health_display")
     sort_fields = ("id", "created_at", "machine_info", "name", "binprovider", "version", "abspath", "sha256", "status")
     search_fields = ("id", "machine__id", "name", "binprovider", "version", "abspath", "sha256")
@@ -337,49 +410,46 @@ class BinaryAdmin(BaseModelAdmin):
     readonly_fields = ("created_at", "modified_at", "output_dir")
 
     fieldsets = (
-        (
-            "Binary Info",
-            {
-                "fields": ("name", "binproviders", "binprovider", "overrides"),
-                "classes": ("card",),
-            },
-        ),
-        (
-            "Location",
-            {
-                "fields": ("machine", "abspath"),
-                "classes": ("card",),
-            },
-        ),
-        (
-            "Version",
-            {
-                "fields": ("version", "sha256"),
-                "classes": ("card",),
-            },
-        ),
-        (
-            "State",
-            {
-                "fields": ("status", "retry_at", "output_dir"),
-                "classes": ("card",),
-            },
-        ),
-        (
-            "Usage",
-            {
-                "fields": ("num_uses_succeeded", "num_uses_failed"),
-                "classes": ("card",),
-            },
-        ),
-        (
-            "Timestamps",
-            {
-                "fields": ("created_at", "modified_at"),
-                "classes": ("card",),
-            },
-        ),
+        ("Binary Info", {"fields": ("name", "version", "binprovider", "binproviders", "sha256")}),
+        ("State", {"fields": ("status", "retry_at", "created_at", "modified_at")}),
+        ("Location", {"fields": ("machine", "abspath", "output_dir")}),
+        ("Usage", {"fields": ("num_uses_succeeded", "num_uses_failed")}),
+        ("Overrides", {"fields": ("overrides",), "classes": ("wide", "collapse")}),
     )
+
+    def changelist_view(self, request, extra_context=None):
+        response = super().changelist_view(request, extra_context)
+        # Providers are names on binaries, not independent database rows.
+        # Use the validated, paginated list as the provider's detail view.
+        context = getattr(response, "context_data", None)
+        if (
+            context
+            and context.get("cl")
+            and request.GET.get("machine_id")
+            and (request.GET.get("binprovider") or request.GET.get("binprovider__exact"))
+        ):
+            binary = next(iter(context["cl"].result_list), None)
+            if binary:
+                context["machine_diagram"] = self.machine_diagram(request, binary, provider=True)
+        return response
+
+    def get_form(self, request, obj=None, change=False, **kwargs):
+        # Textareas let long paths and hashes wrap without truncating the
+        # recorded value. ModelForm still validates both as CharFields.
+        kwargs["widgets"] = {key: forms.Textarea(attrs={"rows": 1}) for key in ("abspath", "sha256")}
+        kwargs["labels"] = {
+            "binprovider": "Installed with",
+            "binproviders": "Allowed providers",
+            "abspath": "Absolute path",
+            "sha256": "SHA-256",
+            "num_uses_succeeded": "Succeeded",
+            "num_uses_failed": "Failed",
+        }
+        form = super().get_form(request, obj, change=change, **kwargs)
+        if "machine" in form.base_fields:
+            # Different machines can have the same hostname.
+            form.base_fields["machine"].label_from_instance = lambda machine: f"{machine.hostname} [{str(machine.pk)[:8]}]"
+        return form
 
     list_filter = ("name", "binprovider", "status", "machine_id")
     ordering = ("-created_at",)
@@ -450,7 +520,8 @@ class ProcessChangeList(ChangeList):
         self.previous_page_url = self.get_query_string({"p": self.page_num - 1}) if self.page_num > 1 else None
 
 
-class ProcessAdmin(BaseModelAdmin):
+class ProcessAdmin(MachineModelAdmin):
+    diagram_lookups = ("binary__binprovider",)
     list_display = (
         "id",
         "created_at",
@@ -487,6 +558,7 @@ class ProcessAdmin(BaseModelAdmin):
         "created_at",
         "modified_at",
         "machine",
+        "machine_info",
         "binary_link",
         "iface_link",
         "archiveresult_link",
@@ -510,7 +582,14 @@ class ProcessAdmin(BaseModelAdmin):
         (
             "Process Info",
             {
-                "fields": ("machine", "archiveresult_link", "snapshot_link", "crawl_link", "status", "retry_at"),
+                "fields": ("machine_info", "archiveresult_link", "snapshot_link", "crawl_link", "status", "retry_at"),
+                "classes": ("card",),
+            },
+        ),
+        (
+            "Execution",
+            {
+                "fields": ("binary_link", "iface_link", "pid", "exit_code", "url"),
                 "classes": ("card",),
             },
         ),
@@ -522,16 +601,16 @@ class ProcessAdmin(BaseModelAdmin):
             },
         ),
         (
-            "Execution",
+            "Timing",
             {
-                "fields": ("binary_link", "iface_link", "pid", "exit_code", "url"),
+                "fields": ("started_at", "ended_at", "duration_display"),
                 "classes": ("card",),
             },
         ),
         (
-            "Timing",
+            "Timestamps",
             {
-                "fields": ("started_at", "ended_at", "duration_display"),
+                "fields": ("created_at", "modified_at"),
                 "classes": ("card",),
             },
         ),
@@ -540,13 +619,6 @@ class ProcessAdmin(BaseModelAdmin):
             {
                 "fields": ("stdout_display", "stderr_display", "archiveresult_output_display"),
                 "classes": ("card", "wide", "collapse"),
-            },
-        ),
-        (
-            "Timestamps",
-            {
-                "fields": ("created_at", "modified_at"),
-                "classes": ("card",),
             },
         ),
     )

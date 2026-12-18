@@ -85,6 +85,15 @@ document.addEventListener('DOMContentLoaded', () => {
         const panelFor = tab => document.getElementById(tab.getAttribute('aria-controls'));
         let selected = null;
 
+        const tablist = settings.querySelector('[role="tablist"]');
+        const mobile = matchMedia('(max-width: 700px)');
+        const setOrientation = () => {
+            const horizontal = mobile.matches && settings.closest('#machine_form, #persona_form');
+            tablist.setAttribute('aria-orientation', horizontal ? 'horizontal' : 'vertical');
+        };
+        setOrientation();
+        mobile.addEventListener('change', setOrientation);
+
         function select(tab, focus = false) {
             if (tab && tab !== selected) showFieldDetails(panelFor(tab));
             const changed = selected && selected !== tab;
@@ -99,6 +108,11 @@ document.addEventListener('DOMContentLoaded', () => {
             });
             if (changed) settings.querySelector('.plugin-settings-content').scrollTop = 0;
             if (changed && settings.getBoundingClientRect().top < 0) settings.scrollIntoView({block: 'start'});
+            // Keep a search match in view without moving the search field off screen.
+            if (tab && tablist.getAttribute('aria-orientation') === 'horizontal') {
+                tablist.scrollLeft += tab.getBoundingClientRect().left - tablist.getBoundingClientRect().left
+                    + (tab.offsetWidth - tablist.clientWidth) / 2;
+            }
             if (tab && focus) tab.focus();
         }
         function filter() {
@@ -132,8 +146,8 @@ document.addEventListener('DOMContentLoaded', () => {
                 const visible = tabs.filter(item => !item.hidden);
                 const index = visible.indexOf(tab);
                 let next;
-                if (event.key === 'ArrowDown') next = visible[(index + 1) % visible.length];
-                if (event.key === 'ArrowUp') next = visible[(index - 1 + visible.length) % visible.length];
+                if (event.key === 'ArrowDown' || event.key === 'ArrowRight') next = visible[(index + 1) % visible.length];
+                if (event.key === 'ArrowUp' || event.key === 'ArrowLeft') next = visible[(index - 1 + visible.length) % visible.length];
                 if (event.key === 'Home') next = visible[0];
                 if (event.key === 'End') next = visible[visible.length - 1];
                 if (next) { event.preventDefault(); select(next, true); }

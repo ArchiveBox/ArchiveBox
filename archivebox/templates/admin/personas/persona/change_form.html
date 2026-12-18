@@ -189,42 +189,6 @@
         color: #991b1b;
     }
 
-    #content-main #persona_form .persona-card-primary { display: block; }
-    #content-main #persona_form .persona-card-primary h2 {
-        padding: 14px 18px 0 !important;
-        background: white !important;
-        font-size: 15px !important;
-        text-transform: none;
-        letter-spacing: 0;
-    }
-    #content-main #persona_form .persona-card-primary .form-multiline {
-        display: grid !important;
-        grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) minmax(0, 1fr);
-        gap: 20px;
-        max-width: 100% !important;
-        padding: 14px 18px 18px !important;
-        overflow: visible;
-        box-sizing: border-box;
-    }
-    #content-main #persona_form .persona-card-primary .fieldBox {
-        display: flex !important;
-        flex-direction: column;
-        align-items: stretch;
-        gap: 6px;
-        max-width: 100% !important;
-        width: auto !important;
-    }
-    #content-main #persona_form .persona-card-primary label { margin: 0; font-size: 12px; }
-    #content-main #persona_form .persona-card-primary .help { order: 3; margin: 0; font-size: 11px; line-height: 1.4; }
-    #content-main #persona_form .persona-card-primary input,
-    #content-main #persona_form .persona-card-primary select {
-        width: 100%; height: 36px; min-height: 36px; margin: 0; padding: 6px 10px; border-radius: 7px;
-    }
-    #content-main #persona_form .persona-card-primary .related-widget-wrapper { display: flex; align-items: center; flex-wrap: nowrap; width: 100%; gap: 5px; }
-    #content-main #persona_form .persona-card-primary .related-widget-wrapper select { width: 0; flex: 1; }
-    #content-main #persona_form .persona-card-primary .related-widget-wrapper-link { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 24px; padding: 4px; margin: 0; }
-    #content-main #persona_form .persona-card-primary .related-widget-wrapper-link img { width: 16px; height: 16px; }
-    #content-main #persona_form .persona-card-browser .form-row { padding: 14px 18px; }
     #content-main #persona_form .persona-card-browser .flex-container { max-width: 100% !important; }
     #content-main #persona_form .persona-card-browser label { display: none; }
     #content-main #persona_form .persona-card-browser .readonly { padding: 0; background: transparent; border: 0; }
@@ -241,7 +205,6 @@
     #content-main #persona_form .persona-card-timestamps label { font-size:11px;color:#778293; }
     #content-main #persona_form .persona-card-timestamps .readonly { border:0;background:#f6f8fa;border-radius:7px;padding:9px 12px;font-size:12px; }
     @media (max-width: 800px) {
-        #content-main #persona_form .persona-card-primary .form-multiline { grid-template-columns: 1fr; gap: 14px; }
         .abx-persona-artifacts, .abx-persona-path-list { grid-template-columns: 1fr; }
     }
 
@@ -314,13 +277,10 @@ document.addEventListener('DOMContentLoaded', function () {
 {{ block.super }}
 {% endblock %}
 
-{% block field_sets %}
-{% for fieldset in adminform %}
-    {% include "admin/includes/fieldset.html" with heading_level=2 prefix="fieldset" id_prefix=0 id_suffix=forloop.counter0 %}
+{% block after_fieldset %}
     {% if not add and 'persona-card-primary' in fieldset.classes or add and 'persona-card-import' in fieldset.classes %}
         <div id="plugin-config" class="persona-plugin-config">
             {% plugin_settings_grid adminform.form %}
         </div>
     {% endif %}
-{% endfor %}
 {% endblock %}

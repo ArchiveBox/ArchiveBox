@@ -25,6 +25,7 @@ from django.utils.text import smart_split
 
 from archivebox.base_models.admin import BaseModelAdmin
 from archivebox.core.models import ArchiveResult, Snapshot
+from archivebox.core.permissions import PERMISSIONS_PRIVATE, get_snapshot_permissions
 from archivebox.core.routes_util import (
     build_snapshot_detail_url,
     build_snapshot_files_url,
@@ -38,7 +39,8 @@ from archivebox.machine.env_util import env_to_shell_exports
 from archivebox.machine.models import Process
 from archivebox.misc.logging_util import printable_filesize
 from archivebox.misc.paginators import AcceleratedPaginator, snapshot_page
-from archivebox.plugins.discovery import get_plugin_icon
+from archivebox.plugins.discovery import get_plugin_catalog, get_plugin_icon, get_plugin_name
+from archivebox.plugins.documentation import get_plugin_documentation
 from archivebox.plugins.views import LIVE_PLUGIN_BASE_URL
 
 
@@ -473,6 +475,7 @@ class ArchiveResultChangeList(ChangeList):
 
 
 class ArchiveResultAdmin(BaseModelAdmin):
+    diagram_lookups = ("snapshot__crawl_id", "snapshot__crawl__persona_id", "snapshot__crawl__schedule_id")
     change_form_template = "admin/core/archiveresult/change_form.html"
     list_select_related = ()
     list_display = (
@@ -648,7 +651,11 @@ class ArchiveResultAdmin(BaseModelAdmin):
         output_prefix = output[:limit].encode("utf-8")
         output_preview = output_prefix[:limit].decode("utf-8", errors="ignore")
         full_command = shlex.join([str(arg) for arg in result.cmd])
+        plugin_name = get_plugin_name(result.plugin)
+        plugin = get_plugin_catalog().get(plugin_name)
         return {
+            "description": plugin.manifest.get("description", "") if plugin else "",
+            "docs_url": get_plugin_documentation(plugin_name)["docs_url"],
             "crawl": crawl,
             "snapshot": snapshot,
             "snapshot_url": self.get_snapshot_view_url(result, request=request),
@@ -668,6 +675,9 @@ class ArchiveResultAdmin(BaseModelAdmin):
             "files_url": self.get_output_files_url(result, request=request),
             "output_url": self.get_output_view_url(result, request=request),
             "isolated_frames": request.archivebox_config.USES_SUBDOMAIN_ROUTING,
+            # Anonymous single-host frames cannot complete a private replay
+            # handoff. Leave the authenticated top-level links available.
+            "public_replay": get_snapshot_permissions(snapshot) != PERMISSIONS_PRIVATE,
         }
 
     def get_admin_toolbar_actions(self, request, obj):
@@ -676,20 +686,20 @@ class ArchiveResultAdmin(BaseModelAdmin):
         self.request = request
         return [
             {
-                "label": "View Output",
-                "icon": "📄",
+                "label": "Output",
+                "svg_icon": "view",
                 "url": self.get_output_view_url(obj, request=request),
                 "title": "Open the archived output for this result",
             },
             {
-                "label": "Output files",
-                "icon": "📁",
+                "label": "Files",
+                "svg_icon": "folder",
                 "url": self.get_output_files_url(obj, request=request),
                 "title": "Browse the output files for this result",
             },
             {
-                "label": "Download Zip",
-                "icon": "⬇",
+                "label": "ZIP",
+                "svg_icon": "download",
                 "url": self.get_output_zip_url(obj, request=request),
                 "kind": "accent",
                 "css_classes": "archivebox-zip-button",
@@ -699,7 +709,7 @@ class ArchiveResultAdmin(BaseModelAdmin):
             },
             {
                 "label": "Snapshot",
-                "icon": "🗂",
+                "svg_icon": "external",
                 "url": self.get_snapshot_view_url(obj, request=request),
                 "title": "Open the parent snapshot view",
             },

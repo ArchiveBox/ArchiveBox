@@ -1,83 +1,20 @@
 {% extends "admin/archivebox_change_form.html" %}
 
-{% block toolbar_extras %}
-{% if original %}<div class="ab-toolbar-group">{% include "core/snapshot_export_links.html" with export_urls=snapshot_export_urls %}</div>{% endif %}
-{% endblock %}
-
 {% block bodyclass %}{{ block.super }} app-core model-tag tag-form-page{% endblock %}
 
 {% block extrastyle %}
 {{ block.super }}
 <style>
-    .tag-form-hero {
-        margin: 0 0 20px;
-        padding: 22px 24px;
-        border-radius: 20px;
-        border: 1px solid #dbe4ee;
-        background:
-            radial-gradient(circle at top right, rgba(245, 158, 11, 0.12), transparent 30%),
-            linear-gradient(135deg, #fff7ed 0%, #ffffff 48%, #eff6ff 100%);
-        box-shadow: 0 12px 30px rgba(15, 23, 42, 0.06);
-        display: grid;
-        gap: 16px;
-        grid-template-columns: minmax(0, 1.7fr) minmax(260px, 1fr);
-    }
-
-    .tag-form-hero h2 {
-        margin: 0 0 8px;
-        font-size: 28px;
-        line-height: 1.05;
-        color: #111827;
-    }
-
-    .tag-form-hero p {
-        margin: 0;
-        color: #475569;
-        font-size: 14px;
-        max-width: 70ch;
-    }
-
-    .tag-form-hero__meta {
-        display: grid;
-        gap: 10px;
-    }
-
-    .tag-form-hero__meta div {
-        padding: 14px 16px;
-        border-radius: 14px;
-        border: 1px solid rgba(203, 213, 225, 0.85);
-        background: rgba(255, 255, 255, 0.88);
-    }
-
-    .tag-form-hero__meta span {
-        display: block;
-        margin-bottom: 8px;
-        font-size: 11px;
-        font-weight: 700;
-        text-transform: uppercase;
-        letter-spacing: 0.08em;
-        color: #64748b;
-    }
-
     .tag-similar-panel {
         margin-top: 18px;
-        padding: 18px;
-        border-radius: 18px;
-        border: 1px solid #dbe4ee;
-        background: #fff;
-        box-shadow: 0 10px 24px rgba(15, 23, 42, 0.05);
+        padding-top: 16px;
+        border-top: 1px solid #e2e8f0;
     }
 
     .tag-similar-panel h3 {
         margin: 0 0 6px;
         font-size: 16px;
         color: #111827;
-    }
-
-    .tag-similar-panel p {
-        margin: 0 0 14px;
-        font-size: 13px;
-        color: #64748b;
     }
 
     .tag-similar-list {
@@ -143,35 +80,10 @@
         font-size: 13px;
     }
 
-    @media (max-width: 920px) {
-        .tag-form-hero {
-            grid-template-columns: 1fr;
-        }
-    }
 </style>
 {% endblock %}
 
-{% block form_top %}
-<section class="tag-form-hero">
-    <div>
-        <h2>{% if add %}New Tag{% else %}Edit Tag{% endif %}</h2>
-        <p>Similar tags are shown below while typing.</p>
-    </div>
-    <div class="tag-form-hero__meta">
-        <div>
-            <span>Matches</span>
-            <strong>Current tags</strong>
-        </div>
-        <div>
-            <span>Links</span>
-            <strong>Open filtered snapshots</strong>
-        </div>
-    </div>
-</section>
-{{ block.super }}
-{% endblock %}
-
-{% block after_field_sets %}
+{% block after_first_fieldset %}
 {{ block.super }}
 <section
     id="tag-similar-panel"
@@ -179,7 +91,6 @@
     data-search-url="{{ tag_search_api_url }}"
 >
     <h3>Similar Tags</h3>
-    <p>Updates while typing.</p>
     <div id="tag-similar-list" class="tag-similar-list"></div>
 </section>
 

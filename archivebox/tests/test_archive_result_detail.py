@@ -2,7 +2,7 @@
 
 import base64
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from django.db import connection
@@ -23,9 +23,11 @@ def make_detail_result(snapshot, *, permissions="public"):
     from archivebox.core.models import ArchiveResult
     from archivebox.machine.models import Machine, Process
 
-    snapshot.permissions = permissions
+    snapshot.config = {**snapshot.config, "PERMISSIONS": permissions}
     snapshot.title = "Result detail fixture"
     snapshot.save()
+    snapshot.refresh_from_db()
+    assert snapshot.permissions == permissions
     plugin_dir = Path(snapshot.output_dir) / "screenshot"
     plugin_dir.mkdir(parents=True, exist_ok=True)
     (plugin_dir / "main.png").write_bytes(_ONE_PIXEL)
@@ -58,6 +60,8 @@ def result_detail_url(result):
 
 
 def test_archive_result_detail_uses_persisted_metadata_and_native_form(client, admin_user, snapshot):
+    from django.utils.html import escape
+
     from archivebox.config import CONSTANTS
 
     result = make_detail_result(snapshot)
@@ -91,6 +95,8 @@ def test_archive_result_detail_uses_persisted_metadata_and_native_form(client, a
         "output_mimetypes",
     ):
         assert f'name="{field}"' in page
+    assert detail["description"] and escape(detail["description"]) in page
+    assert 'href="https://plugins.archivebox.io/#screenshot"' in page
     assert "Exit 0" in page
     assert reverse("admin:machine_process_change", args=[result.process_id]) in page
     assert "this process log belongs on the process page" not in page
@@ -134,6 +140,24 @@ def test_archive_result_detail_caps_utf8_and_keeps_legacy_raw_data(client, admin
     assert legacy["primary"] == "legacy.txt"
     assert legacy["total_size"] and legacy["primary_size"]
     assert urlsplit(legacy["files_url"]).path == "/"
+
+
+def test_archive_result_detail_never_embeds_private_single_host_output(admin_client, snapshot):
+    from lxml.html import fromstring
+
+    from archivebox.machine.models import Machine
+
+    machine = Machine.current()
+    machine.config = {**machine.config, "SERVER_SECURITY_MODE": "safe-onedomain-nojsreplay", "BASE_URL": "http://localhost:8000"}
+    machine.save(update_fields=["config"])
+    result = make_detail_result(snapshot, permissions="private")
+    response = admin_client.get(result_detail_url(result), HTTP_HOST="localhost:8000")
+    assert response.status_code == 200
+    assert not response.context["result_detail"]["isolated_frames"]
+    assert not response.context["result_detail"]["public_replay"]
+    grid = fromstring(response.content).find_class("result-output-grid")[0]
+    assert not grid.xpath(".//iframe")
+    assert len(grid.xpath(".//header/a")) == 2
 
 
 def test_archive_result_detail_does_not_present_a_sample_as_total(client, admin_user, snapshot):
@@ -181,22 +205,57 @@ def check_native_result_detail(browser, origin, admin_user, result, mode):
     page.locator("#id_username").fill(admin_user.username)
     page.locator("#id_password").fill("testpassword")
     page.get_by_role("button", name="Log in", exact=True).click()
+    from django.conf import settings
+
+    # Verify the actual replay requests, including the image loaded by the
+    # full template. Sandbox tokens alone don't control HTTP cookies.
+    assert any(cookie["name"] == settings.SESSION_COOKIE_NAME for cookie in page.context.cookies(origin))
+    replay_requests = []
+
+    def record_replay(request):
+        url = urlsplit(request.url)
+        if url.path.endswith(("/screenshot/", "/screenshot/main.png")):
+            replay_requests.append(request)
+
+    page.on("request", record_replay)
     page.goto(origin + result_detail_url(result))
     expect(page.locator(".result-heading .status-badge")).to_have_text("Succeeded")
-    expect(page.locator(".result-timeline li")).to_have_count(4)
-    expect(page.locator(".result-output-grid > section")).to_have_count(3)
+    expect(page.locator(".result-timeline .result-timeline-label")).to_have_text(["Crawl", "Snapshot", "Result", "Command", "Output"])
+    expect(page.locator(".result-command + .result-output code")).to_have_text(result.output_str)
+    expect(page.locator(".result-output-grid > section")).to_have_count(2)
+    expect(page.locator(".result-output-grid h3")).to_have_text(["Output files", "Plugin preview"])
     frames = page.locator(".result-output-grid iframe")
     expect(frames).to_have_count(2)
     for frame in frames.all():
         permissions = frame.get_attribute("sandbox").split()
         assert ("allow-same-origin" in permissions) is (mode != "single")
+        assert frame.get_attribute("referrerpolicy") == "no-referrer"
+        assert "allow-top-navigation" not in permissions
+        assert "allow-popups" not in permissions
+        if mode == "single":
+            assert frame.evaluate("frame => frame.credentialless")
     expect(page.frame_locator(".result-files-frame").get_by_role("heading", name="screenshot/", level=1, exact=True)).to_be_visible()
     expect(page.frame_locator(".result-files-frame").get_by_text("main.png", exact=True)).to_be_visible()
-    plugin_image = page.frame_locator(".result-frame iframe").locator("img").first
+    preview = urlsplit(page.locator(".result-preview-frame").get_attribute("src"))
+    assert preview.path.endswith("/screenshot/main.png")
+    assert parse_qs(preview.query)["preview"] == ["1"]
+    plugin_image = page.frame_locator(".result-preview-frame").locator("img.screenshot-fullscreen")
     expect(plugin_image).to_be_visible()
     plugin_image.evaluate("image => image.decode()")
+    assert len(replay_requests) >= 3
+    if mode == "private":
+        from archivebox.core.views import REPLAY_COOKIE_PREFIX
+
+        assert any(REPLAY_COOKIE_PREFIX in (request.header_value("cookie") or "") for request in replay_requests)
+    for request in replay_requests:
+        if mode != "single":
+            assert urlsplit(request.url).hostname.startswith("snap-")
+        cookies = request.header_value("cookie") or ""
+        assert settings.SESSION_COOKIE_NAME not in cookies
+        assert settings.CSRF_COOKIE_NAME not in cookies
     boxes = [panel.bounding_box() for panel in page.locator(".result-output-grid > section").all()]
     assert len({box["y"] for box in boxes}) == 1 and all(box["width"] >= 300 for box in boxes)
+    assert boxes[0]["x"] < boxes[1]["x"] and boxes[0]["width"] < boxes[1]["width"]
     page.set_viewport_size({"width": 390, "height": 844})
     boxes = [panel.bounding_box() for panel in page.locator(".result-output-grid > section").all()]
     assert [box["y"] for box in boxes] == sorted({box["y"] for box in boxes})

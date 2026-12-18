@@ -691,28 +691,30 @@ class SnapshotChangeList(SearchResultsChangeList):
 class SnapshotAdminForm(forms.ModelForm):
     """Custom form for Snapshot admin with tag editor widget."""
 
-    url = forms.CharField(widget=forms.TextInput)
+    url = forms.CharField(label="URL", widget=forms.TextInput)
     tags_editor = forms.CharField(
         label="Tags",
         required=False,
         widget=TagEditorWidget(),
-        help_text="Type tag names and press Enter or Space to add. Click × to remove.",
     )
     permissions_config = forms.ChoiceField(
         label="Permissions",
         choices=PERMISSIONS_CHOICES,
         required=True,
-        help_text="Per-snapshot visibility. Matching the crawl/persona default clears the per-snapshot override.",
     )
 
     class Meta:
         model = Snapshot
         fields = "__all__"
+        widgets = {"title": forms.Textarea(attrs={"rows": 2})}
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        # Initialize tags_editor with current tags
-        if self.instance and self.instance.pk:
+        if "folder" in self.fields:
+            self.fields["folder"].empty_label = "No folder"
+        # A UUID is assigned before insert. Django also builds an unsaved
+        # source form when returning a new folder from its related popup.
+        if not self.instance._state.adding:
             self.initial["tags_editor"] = ",".join(
                 sorted(tag.name for tag in self.instance.tags.all()),
             )
@@ -747,9 +749,11 @@ class SnapshotAdminForm(forms.ModelForm):
 
 
 class SnapshotAdmin(SearchResultsAdminMixin, ConfigEditorMixin, BaseModelAdmin):
+    diagram_lookups = ("crawl__persona_id", "crawl__schedule_id")
     change_list_template = "admin/core/snapshot/change_list.html"
     form = SnapshotAdminForm
-    raw_id_fields = ("crawl", "parent_snapshot")
+    raw_id_fields = ("parent_snapshot",)
+    autocomplete_fields = ("crawl",)
     list_select_related = ()
 
     def save_related(self, request, form, formsets, change):
@@ -776,7 +780,6 @@ class SnapshotAdmin(SearchResultsAdminMixin, ConfigEditorMixin, BaseModelAdmin):
     readonly_fields = (
         "admin_actions",
         "snapshot_summary",
-        "url_favicon",
         "tags_badges",
         "imported_timestamp",
         "created_at",
@@ -800,79 +803,54 @@ class SnapshotAdmin(SearchResultsAdminMixin, ConfigEditorMixin, BaseModelAdmin):
         TagNameListFilter,
     )
 
-    fieldsets = (
-        (
-            "Actions",
+    def get_fieldsets(self, request, obj=None):
+        # The editor already renders the tag pills. Only view-only users need
+        # the separate linked badges and the stored visibility field.
+        editable = obj is None or self.has_change_permission(request, obj)
+        tags = "tags_editor" if editable else "tags_badges"
+        permissions = "permissions_config" if editable else "permissions"
+        sections = [
+            ("Snapshot", {"fields": ("title", "url", tags, ("folder", permissions))}),
+        ]
+        if obj:
+            sections.append(("Files", {"fields": ("snapshot_summary", "admin_actions")}))
+        sections.extend(
+            [
+                ("Overview", {"fields": ("status", "retry_at", "crawl")}),
+                ("Timestamps", {"fields": ("bookmarked_at", "created_at", "downloaded_at", "modified_at")}),
+            ]
+        )
+        if obj:
+            sections.append(("Archive Results", {"fields": ("archiveresults_list",), "classes": ("wide",)}))
+        sections.append(("Config", {"fields": ("config",), "classes": ("wide", "collapse")}))
+        if obj:
+            sections.append(("Output directory", {"fields": ("output_dir",), "classes": ("wide", "collapse")}))
+        return sections
+
+    def get_admin_toolbar_actions(self, request, obj):
+        if not obj or not self.has_change_permission(request, obj):
+            return []
+        # Submit the selected snapshot directly, without saving unrelated form
+        # edits or sending the user to a filtered list to repeat their choice.
+        return [
             {
-                "fields": ("admin_actions",),
-                "classes": ("card", "actions-card"),
+                "label": "Re-Archive",
+                "dropdown": True,
+                "post_url": reverse("admin:core_snapshot_changelist"),
+                "items": [
+                    {"label": "Snapshot Again", "action": "resnapshot_snapshot"},
+                    {
+                        "label": "Retry Failed Extractors",
+                        "post_url": reverse("admin:core_snapshot_redo_failed", args=[obj.pk]),
+                    },
+                    {
+                        "label": "Reset & Retry All Extractors",
+                        "action": "overwrite_snapshots",
+                        "confirm": "Overwrite existing outputs and retry all extractors?",
+                    },
+                ],
             },
-        ),
-        (
-            "Snapshot",
-            {
-                "fields": ("snapshot_summary",),
-                "classes": ("card",),
-            },
-        ),
-        (
-            "URL",
-            {
-                "fields": (("url_favicon", "url"), ("title", "tags_badges")),
-                "classes": ("card", "wide"),
-            },
-        ),
-        (
-            "Tags",
-            {
-                "fields": ("tags_editor", "permissions_config"),
-                "classes": ("card",),
-            },
-        ),
-        (
-            "Status",
-            {
-                "fields": ("status", "retry_at"),
-                "classes": ("card",),
-            },
-        ),
-        (
-            "Timestamps",
-            {
-                "fields": ("bookmarked_at", "created_at", "modified_at", "downloaded_at"),
-                "classes": ("card",),
-            },
-        ),
-        (
-            "Relations",
-            {
-                "fields": ("crawl", "folder"),
-                "classes": ("card",),
-            },
-        ),
-        (
-            "Config",
-            {
-                "fields": ("config",),
-                "description": '<span style="display:block; margin:-4px 0 6px; font-size:11px; line-height:1.35; color:#94a3b8;">Uses <code>Crawl.config</code> by default. Only set per-snapshot overrides here when needed.</span>',
-                "classes": ("card",),
-            },
-        ),
-        (
-            "Files",
-            {
-                "fields": ("output_dir",),
-                "classes": ("card",),
-            },
-        ),
-        (
-            "Archive Results",
-            {
-                "fields": ("archiveresults_list",),
-                "classes": ("card", "wide"),
-            },
-        ),
-    )
+        ]
 
     ordering = ["-created_at"]
     actions = [
@@ -970,6 +948,8 @@ class SnapshotAdmin(SearchResultsAdminMixin, ConfigEditorMixin, BaseModelAdmin):
     def render_change_form(self, request, context, add=False, change=False, form_url="", obj=None):
         self.request = request
         context["CONFIG"] = request.archivebox_config
+        if obj:
+            context["snapshot_favicon"] = self.url_favicon(obj)
         if obj and obj.status in {
             Snapshot.StatusChoices.QUEUED,
             Snapshot.StatusChoices.STARTED,
@@ -1329,6 +1309,8 @@ class SnapshotAdmin(SearchResultsAdminMixin, ConfigEditorMixin, BaseModelAdmin):
     def redo_failed_view(self, request, object_id):
         snapshot = get_object_or_404(Snapshot, pk=object_id)
 
+        if not self.has_change_permission(request, snapshot):
+            raise PermissionDenied
         if request.method == "POST":
             retried = snapshot.retry_failed_archiveresults()
             if retried:
@@ -1475,86 +1457,16 @@ class SnapshotAdmin(SearchResultsAdminMixin, ConfigEditorMixin, BaseModelAdmin):
 
     @admin.display(description="")
     def admin_actions(self, obj):
-        summary_url = self.get_snapshot_view_url(obj)
-        files_url = self.get_snapshot_files_url(obj)
-        zip_url = self.get_snapshot_zip_url(obj)
-        redo_failed_url = f"/admin/core/snapshot/{obj.pk}/redo-failed/"
-        return format_html(
-            """
-            <div style="display: flex; flex-wrap: wrap; gap: 12px; align-items: center;">
-                <a class="btn" style="display: inline-flex; align-items: center; gap: 6px; padding: 10px 16px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; color: #334155; text-decoration: none; font-size: 14px; font-weight: 500; transition: all 0.15s;"
-                   href="{}"
-                   onmouseover="this.style.background='#f1f5f9'; this.style.borderColor='#cbd5e1';"
-                   onmouseout="this.style.background='#f8fafc'; this.style.borderColor='#e2e8f0';">
-                    📄 View Snapshot
-                </a>
-                <a class="btn" style="display: inline-flex; align-items: center; gap: 6px; padding: 10px 16px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; color: #334155; text-decoration: none; font-size: 14px; font-weight: 500; transition: all 0.15s;"
-                   href="{}"
-                   onmouseover="this.style.background='#f1f5f9'; this.style.borderColor='#cbd5e1';"
-                   onmouseout="this.style.background='#f8fafc'; this.style.borderColor='#e2e8f0';">
-                    📁 All files
-                </a>
-                <a class="btn archivebox-zip-button" style="display: inline-flex; align-items: center; gap: 6px; padding: 10px 16px; background: #eff6ff; border: 1px solid #bfdbfe; border-radius: 8px; color: #1d4ed8; text-decoration: none; font-size: 14px; font-weight: 500; transition: all 0.15s;"
-                   href="{}"
-                   data-loading-label="Preparing..."
-                   onclick="return window.archiveboxHandleZipClick(this, event);"
-                   onmouseover="this.style.background='#dbeafe'; this.style.borderColor='#93c5fd';"
-                   onmouseout="this.style.background='#eff6ff'; this.style.borderColor='#bfdbfe';">
-                    <span class="archivebox-zip-spinner" aria-hidden="true"></span>
-                    <span class="archivebox-zip-label">⬇ Download Zip</span>
-                </a>
-                <a class="btn" style="display: inline-flex; align-items: center; gap: 6px; padding: 10px 16px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; color: #334155; text-decoration: none; font-size: 14px; font-weight: 500; transition: all 0.15s;"
-                   href="{}"
-                   target="_blank"
-                   onmouseover="this.style.background='#f1f5f9'; this.style.borderColor='#cbd5e1';"
-                   onmouseout="this.style.background='#f8fafc'; this.style.borderColor='#e2e8f0';">
-                    🔗 Original URL
-                </a>
-
-                <span style="border-left: 1px solid #e2e8f0; height: 24px; margin: 0 4px;"></span>
-
-                <a class="btn" style="display: inline-flex; align-items: center; gap: 6px; padding: 10px 16px; background: #eff6ff; border: 1px solid #bfdbfe; border-radius: 8px; color: #1e40af; text-decoration: none; font-size: 14px; font-weight: 500; transition: all 0.15s;"
-                   href="/admin/core/snapshot/?id__exact={}"
-                   title="Create a fresh new snapshot of this URL"
-                   onmouseover="this.style.background='#dbeafe';"
-                   onmouseout="this.style.background='#eff6ff';">
-                    🆕 Snapshot Again
-                </a>
-                <button type="submit"
-                        formaction="{}"
-                        formmethod="post"
-                        formnovalidate
-                        class="btn"
-                        style="display: inline-flex; align-items: center; gap: 6px; padding: 10px 16px; background: #ecfdf5; border: 1px solid #a7f3d0; border-radius: 8px; color: #065f46; text-decoration: none; font-size: 14px; font-weight: 500; transition: all 0.15s; cursor: pointer;"
-                        title="Redo failed extractors (missing outputs)"
-                        onmouseover="this.style.background='#d1fae5';"
-                        onmouseout="this.style.background='#ecfdf5';">
-                    🔁 Retry Failed Extractors
-                </button>
-                <a class="btn" style="display: inline-flex; align-items: center; gap: 6px; padding: 10px 16px; background: #fffbeb; border: 1px solid #fde68a; border-radius: 8px; color: #92400e; text-decoration: none; font-size: 14px; font-weight: 500; transition: all 0.15s;"
-                   href="/admin/core/snapshot/?id__exact={}"
-                   title="Re-run all extractors (overwrite existing)"
-                   onmouseover="this.style.background='#fef3c7';"
-                   onmouseout="this.style.background='#fffbeb';">
-                    🔄 Reset &amp; Retry All Extractors
-                </a>
-                <a class="btn" style="display: inline-flex; align-items: center; gap: 6px; padding: 10px 16px; background: #fef2f2; border: 1px solid #fecaca; border-radius: 8px; color: #991b1b; text-decoration: none; font-size: 14px; font-weight: 500; transition: all 0.15s;"
-                   href="/admin/core/snapshot/?id__exact={}"
-                   title="Permanently delete this snapshot"
-                   onmouseover="this.style.background='#fee2e2';"
-                   onmouseout="this.style.background='#fef2f2';">
-                    ☠️ Delete
-                </a>
-            </div>
-            """,
-            summary_url,
-            files_url,
-            zip_url,
-            obj.url,
-            obj.pk,
-            redo_failed_url,
-            obj.pk,
-            obj.pk,
+        return mark_safe(
+            render_to_string(
+                "admin/core/snapshot/change_actions.html",
+                {
+                    "snapshot": obj,
+                    "view_url": self.get_snapshot_view_url(obj),
+                    "files_url": self.get_snapshot_files_url(obj),
+                    "zip_url": self.get_snapshot_zip_url(obj),
+                },
+            ),
         )
 
     def status_info(self, obj):
@@ -1752,29 +1664,15 @@ class SnapshotAdmin(SearchResultsAdminMixin, ConfigEditorMixin, BaseModelAdmin):
             failed = sum(result.status == ArchiveResult.StatusChoices.FAILED for result in results or ())
             _, message = self._sealed_output_status(obj, has_results=bool(results), failed=failed)
             status_html = format_html('<div class="snapshot-capture-status">{}</div>', message)
-        screenshot_html = format_html(
-            '<a href="{}" title="Open snapshot live view" style="display:block;flex:0 0 min(220px, 46%);min-width:0;">{}</a>',
-            self.get_snapshot_view_url(obj),
-            self._render_thumbnail(obj, width="100%", height="138px"),
-        )
-
         return format_html(
-            '<div style="display:flex; gap:16px; align-items:flex-start;">'
-            "{}"
-            '<div style="min-width:0; flex:1;">'
-            '<div style="font: 600 12px/1.4 var(--font-family-primary); color:#64748b; text-transform:uppercase; letter-spacing:0.04em; margin-bottom:4px;">snap_dir size</div>'
-            '<div style="font: 700 28px/1.1 var(--font-family-primary); color:#0f172a; margin-bottom:8px;">{}</div>'
-            '<div style="font-size:13px; line-height:1.5; color:#64748b;">'
-            "{}"
-            'Open <a href="{}"><code>{}</code></a> to inspect files.'
-            "</div>"
-            "</div>"
-            "</div>",
-            screenshot_html,
+            '<a class="archivebox-snapshot-summary-preview" href="{}" title="View Snapshot">{}</a>'
+            '<div class="archivebox-snapshot-summary-meta"><span class="status-badge {}">{}</span><strong>{}</strong></div>{}',
+            self.get_snapshot_view_url(obj),
+            self._render_thumbnail(obj, width="100%", height="190px"),
+            obj.status,
+            obj.get_status_display(),
             size_txt,
             status_html,
-            self.get_snapshot_files_url(obj),
-            obj.archive_path_from_db,
         )
 
     @admin.display(

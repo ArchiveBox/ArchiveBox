@@ -1804,7 +1804,10 @@ class TestAdminSnapshotListView:
 
         assert [snap.url for snap in matches] == [canonical.url, old_variant.url]
 
-    def test_change_view_renders_readonly_tag_pills_near_title(self, client, admin_user, snapshot):
+    def test_change_view_renders_readonly_tag_pills_near_title(self, client, admin_user, snapshot, django_user_model):
+        from django.contrib.auth.models import Permission
+        from lxml.html import fromstring
+
         from archivebox.core.models import Tag
 
         tag = Tag.objects.create(name="Alpha Research")
@@ -1816,6 +1819,23 @@ class TestAdminSnapshotListView:
 
         assert response.status_code == 200
         assert b"Alpha Research" in response.content
+        document = fromstring(response.content)
+        (tags,) = document.xpath('//input[@name="tags_editor"]/@value')
+        assert set(tags.split(",")) == {"Alpha Research", "alpha", "beta"}
+        assert not document.find_class("tag-editor-inline")
+        assert len(document.xpath('//a[contains(@href, "/delete/") and @role="button"]')) == 1
+        for action in ("resnapshot_snapshot", "overwrite_snapshots"):
+            assert document.xpath(f'//form[@method="post"]/input[@name="action" and @value="{action}"]')
+
+        # View-only staff still need the linked tags without an editable input.
+        viewer = django_user_model.objects.create_user(username="snapshot-viewer", is_staff=True)
+        viewer.user_permissions.add(Permission.objects.get(codename="view_snapshot", content_type__app_label="core"))
+        client.force_login(viewer)
+        response = client.get(url, HTTP_HOST=ADMIN_TEST_HOST)
+        assert response.status_code == 200
+        assert b"Alpha Research" in response.content
+        assert b'name="tags_editor"' not in response.content
+        assert b"/redo-failed/" not in response.content
         assert b"tag-editor-inline readonly" in response.content
         assert b'data-readonly="1"' in response.content
 
@@ -2139,6 +2159,53 @@ def configured_snapshot_admin(live_server):
     machine.config.update(BASE_URL=live_server.url, SERVER_SECURITY_MODE="safe-onedomain-nojsreplay")
     machine.save(update_fields=["config"])
     return live_server
+
+
+def test_snapshot_change_form_saves_new_folder_on_mobile(configured_snapshot_admin, browser_runtime, admin_user, snapshot):
+    from playwright.sync_api import expect, sync_playwright
+
+    origin = configured_snapshot_admin.url
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(executable_path=str(browser_runtime["chrome_binary"]), args=browser_runtime["chrome_args"])
+        page = browser.new_page()
+        page.goto(f"{origin}/admin/login/")
+        page.locator("#id_username").fill(admin_user.username)
+        page.locator("#id_password").fill("testpassword")
+        page.locator('input[type="submit"]').click()
+        page.goto(origin + reverse("admin:core_snapshot_change", args=[snapshot.pk]))
+        pills = page.locator("#id_tags_editor_pills .tag-pill")
+        expect(pills).to_have_count(2)
+        for index, name in enumerate(("alpha", "beta")):
+            expect(pills.nth(index)).to_have_attribute("data-tag", name)
+            expect(pills.nth(index)).to_have_text(f"{name}×")
+        expect(page.locator(".ab-diagram")).to_contain_text(snapshot.domain)
+        with page.expect_popup() as popup:
+            page.locator("#add_id_folder").click()
+        folder = popup.value
+        folder.locator("#id_name").fill("Development")
+        with folder.expect_response(lambda response: response.request.method == "POST") as saved:
+            folder.locator('[name="_save"]').click()
+        assert saved.value.status == 200
+        expect(page.locator("#id_folder option:checked")).to_have_text("Development")
+
+        page.set_viewport_size({"width": 390, "height": 844})
+        page.get_by_role("button", name="Re-Archive").click()
+        menu = page.locator(".ab-dropdown-menu")
+        expect(menu).to_be_visible()
+        box = menu.bounding_box()
+        assert box and 0 <= box["x"] < box["x"] + box["width"] <= 390
+        page.keyboard.press("Escape")
+        expect(menu).to_be_hidden()
+        page.locator("#id_title").fill("Development notes")
+        page.locator("#id_permissions_config").select_option("private")
+        page.locator('button[name="_continue"]').click()
+        expect(page.locator(".messagelist")).to_contain_text("changed successfully")
+        browser.close()
+    snapshot.refresh_from_db()
+    assert snapshot.folder.name == "Development"
+    assert set(snapshot.tags.values_list("name", flat=True)) == {"alpha", "beta"}
+    assert snapshot.title == "Development notes"
+    assert snapshot.permissions == "private"
 
 
 def test_snapshot_rows_on_mobile_tablet_and_desktop(configured_snapshot_admin, browser_runtime, admin_user, crawl, client):

@@ -13,6 +13,42 @@ from archivebox.tests.conftest import ADMIN_TEST_HOST
 pytestmark = pytest.mark.django_db
 
 
+def test_crawl_admin_change_diagram(admin_client, admin_user, crawl, snapshot):
+    from lxml.html import fromstring
+
+    from archivebox.core.models import ArchiveResult
+    from archivebox.crawls.models import CrawlSchedule
+    from archivebox.personas.models import Persona
+
+    crawl.persona = Persona.objects.create(name="Reading", created_by=admin_user)
+    crawl.save()
+    schedule = CrawlSchedule.objects.create(template=crawl, schedule="@daily", created_by=admin_user)
+    result = ArchiveResult.objects.create(snapshot=snapshot, plugin="title")
+    records = [crawl.persona, schedule, crawl, snapshot, result]
+    paths = [reverse(f"admin:{obj._meta.app_label}_{obj._meta.model_name}_change", args=[obj.pk]) for obj in records]
+    for index, path in enumerate(paths):
+        response = admin_client.get(path, HTTP_HOST=ADMIN_TEST_HOST)
+        assert response.status_code == 200
+        nodes = fromstring(response.content).find_class("ab-node")
+        assert [node.find("div/span").text for node in nodes[:5]] == ["Persona", "Scheduled Crawl", "Crawl", "Snapshot", "Archive Result"]
+        assert [node for node in nodes if node.get("aria-current")] == [nodes[index]]
+        for i, node in enumerate(nodes[:5]):
+            if i <= index:
+                assert node.get("href") == (None if i == index else paths[i])
+            else:
+                assert [link.get("href") for link in node.find_class("ab-item")] == [paths[i]]
+                related_url = node.find_class("ab-count")[0].get("href")
+                listing = admin_client.get(related_url, HTTP_HOST=ADMIN_TEST_HOST)
+                assert listing.status_code == 200
+                assert list(listing.context["cl"].queryset.values_list("pk", flat=True)) == [records[i].pk]
+        assert [node.find("div/span").text for node in nodes[5:]] == (["Process", "Binary"] if index == 4 else [])
+
+    other = ArchiveResult.objects.create(snapshot=snapshot, plugin="wget")
+    page = admin_client.get(paths[3], HTTP_HOST=ADMIN_TEST_HOST)
+    previews = fromstring(page.content).find_class("ab-item")
+    assert {a.get("href") for a in previews} == {paths[4], reverse("admin:core_archiveresult_change", args=[other.pk])}
+
+
 class TestCrawlScheduleAdmin:
     @pytest.mark.django_db(transaction=True)
     def test_crawlschedule_change_view_renders_and_saves(self, client, admin_user, crawl):

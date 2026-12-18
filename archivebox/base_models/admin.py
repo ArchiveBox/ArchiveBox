@@ -13,7 +13,7 @@ from django.contrib import admin
 from django.db import connections, DatabaseError, models, router
 from django.forms.renderers import BaseRenderer
 from django.http import HttpRequest, QueryDict
-from django.urls import path, register_converter
+from django.urls import path, register_converter, reverse
 from django.utils.html import json_script
 from django.utils.safestring import SafeString, mark_safe
 from django_object_actions import DjangoObjectActions
@@ -322,7 +322,25 @@ class ConfigEditorMixin(admin.ModelAdmin):
         super().save_model(request, obj, form, change)
 
 
+def related_preview(queryset, filters):
+    """Link to the same filtered set as the preview, without counting large histories."""
+    opts = queryset.model._meta
+    rows = list(queryset.filter(**filters)[:4])
+    return {
+        "items": rows[:3],
+        "more": len(rows) > 3,
+        "url": reverse(f"admin:{opts.app_label}_{opts.model_name}_changelist", query=filters),
+    }
+
+
 class BaseModelAdmin(DjangoObjectActions, admin.ModelAdmin):
+    diagram_lookups: tuple[str, ...] = ()
+
+    def lookup_allowed(self, lookup, value, request=None):
+        # Only allow the exact relation paths linked by the diagram. Django
+        # already handles the direct FK filters on the immediate children.
+        return lookup in self.diagram_lookups or super().lookup_allowed(lookup, value, request=request)
+
     list_display = ("id", "created_at", "created_by")
     readonly_fields = ("id", "created_at", "modified_at")
     show_search_mode_selector = False
@@ -338,6 +356,14 @@ class BaseModelAdmin(DjangoObjectActions, admin.ModelAdmin):
         return []
 
     def render_change_form(self, request, context, add=False, change=False, form_url="", obj=None):
+        if (
+            obj
+            and not context.get("is_popup")
+            and obj._meta.model_name in {"persona", "crawlschedule", "crawl", "snapshot", "archiveresult"}
+        ):
+            from archivebox.crawls.admin import crawl_diagram
+
+            context["crawl_diagram"] = crawl_diagram(self.admin_site, request, obj)
         context.setdefault("archivebox_admin_actions", self.get_admin_toolbar_actions(request, obj))
         return super().render_change_form(request, context, add=add, change=change, form_url=form_url, obj=obj)
 

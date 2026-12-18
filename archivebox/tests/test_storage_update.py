@@ -415,9 +415,17 @@ def test_storage_setup(admin_client, settings):
     from archivebox.tests.conftest import ADMIN_TEST_HOST
 
     url = "/admin/storage/setup/"
+    home = admin_client.get("/admin/", HTTP_HOST=ADMIN_TEST_HOST)
+    assert home.status_code == 200
+    assert home.content.count(b'href="/admin/storage/setup/"') == 1
+    machine_cards = home.content.split(b'id="abx-admin-machine-title"', 1)[1].split(b"</section>", 1)[0]
+    assert b'href="/admin/storage/setup/"' in machine_cards
     assert Client().get(url, HTTP_HOST=ADMIN_TEST_HOST).status_code == 302
-    assert admin_client.get(url, HTTP_HOST=ADMIN_TEST_HOST).status_code == 200
+    picker = admin_client.get(url, HTTP_HOST=ADMIN_TEST_HOST)
+    assert picker.status_code == 200
+    assert picker.content.count(b'name="provider"') == len(BACKENDS)
     for provider in BACKENDS:
+        assert f'value="{provider}"'.encode() in picker.content
         assert admin_client.get(f"{url}configure/?provider={provider}", HTTP_HOST=ADMIN_TEST_HOST).status_code == 200
     configure = f"{url}configure/?provider=s3"
     data = dict(

@@ -4,6 +4,16 @@
 {% elif action == 'tags' %}<path d="M3 3h8l10 10-8 8L3 11Z"/><circle cx="7.5" cy="7.5" r="1"/>
 {% elif action == 'delete_tag' %}<path d="M11 3H3v8l10 10 8-8M16 3l5 5m0-5-5 5"/><circle cx="7.5" cy="7.5" r="1"/>
 {% elif action == 'merge_tags' %}<path d="M5 21v-3c0-5 7-4 7-10V3m7 18v-3c0-5-7-4-7-10M7 8l5-5 5 5"/>
+{% elif action == 'save' %}<path d="M5 3h11l5 5v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2ZM8 3v6h8V3M7 21v-7h10v7"/>
+{% elif action == 'personas' %}<circle cx="9" cy="8" r="4"/><path d="M2 20a7 7 0 0 1 14 0m0-16a4 4 0 0 1 0 8m2 2q4 1 4 6"/>
+{% elif action == 'duplicate' %}<rect x="9" y="9" width="12" height="12" rx="2"/><path d="M15 6V3H3v12h3"/>
+{% elif action == 'book' %}<path d="M12 6Q8 3 2 5v14q6-2 10 1 4-3 10-1V5Q16 3 12 6v14"/>
+{% elif action == 'history' %}<path d="M3 4v5h5M3 9a9 9 0 1 1 .5 7M12 7v5l3 2"/>
+{% elif action == 'download' %}<path d="M12 3v13m-5-5 5 5 5-5M4 15v5a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-5"/>
+{% elif action == 'external' %}<path d="M10 5H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-5M14 3h7v7m0-7L10 14"/>
+{% elif action == 'folder' %}<path d="M3 5a1 1 0 0 1 1-1h6l2 3h8a1 1 0 0 1 1 1v11H3ZM3 10h18"/>
+{% elif action == 'view' %}<path d="M2 12q10-16 20 0-10 16-20 0Z"/><circle cx="12" cy="12" r="3"/>
+{% elif action == 'terminal' %}<path d="m5 6 6 6-6 6m8 0h6"/>
 {% elif 'delete' in action %}<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5m4-5v5"/>
 {% elif 'permissions' in action %}<rect x="5" y="10" width="14" height="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3M12 14v2"/>
 {% elif 'pause' in action %}<path d="M8 5v14M16 5v14"/>

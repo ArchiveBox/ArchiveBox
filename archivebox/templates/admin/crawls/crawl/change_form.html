@@ -39,7 +39,7 @@
         <input type="hidden" name="action" value="pause_selected_crawls">
         <input type="hidden" name="_selected_action" value="{{ original.pk }}">
         <input type="hidden" name="index" value="0">
-        <button type="submit" class="ab-btn ab-btn-warning" title="Pause this crawl">⏸ Pause</button>
+        <button type="submit" class="ab-btn ab-btn-warning" title="Pause this crawl">{% include "admin/action_icon.html" with action="pause" %}Pause</button>
       </form>
     {% endif %}
     {% if request.user.is_superuser and original.status == "sealed" and not original.retry_at %}
@@ -51,7 +51,7 @@
         <input type="hidden" name="action" value="resume_selected_crawls">
         <input type="hidden" name="_selected_action" value="{{ original.pk }}">
         <input type="hidden" name="index" value="0">
-        <button type="submit" class="ab-btn ab-btn-success" title="Resume this crawl">▶ Resume</button>
+        <button type="submit" class="ab-btn ab-btn-success" title="Resume this crawl">{% include "admin/action_icon.html" with action="resume" %}Resume</button>
       </form>
     {% endif %}
   </div>
