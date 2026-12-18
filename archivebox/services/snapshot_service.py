@@ -191,11 +191,15 @@ def finalize_completed_snapshot(
     elif was_sealed and snapshot.status == Snapshot.StatusChoices.SEALED:
         # Explicit maintenance of a sealed snapshot still owns a lease until
         # completion; releasing it earlier would discard a late storage error.
-        Snapshot.objects.filter(
+        updated = Snapshot.objects.filter(
             pk=snapshot.pk,
             retry_at=owned_retry_at,
             config__RETRY_PLUGINS__0__isnull=True,
         ).update(retry_at=None, modified_at=completion_date)
+        if updated:
+            from archivebox.misc.db import notify_snapshot_sealed
+
+            notify_snapshot_sealed(snapshot.pk)
 
 
 def _crawl_limit_stop_reason(crawl) -> str:

@@ -38,7 +38,8 @@ def main(root: Path, bucket: str):
             objects.append((obj, response.get("VersionId")))
         # A concurrent replacement can change Django's path-based File.size
         # after the upload worker has already opened and hashed the old inode.
-        source = root / "transfer.bin"
+        # Keep this multipart fixture distinct from the storage check's transfer.bin.
+        source = root / "multipart.bin"
         payload = os.urandom(remote.transfer_config.multipart_threshold + 1)
         source.write_bytes(payload)
         name = f"{prefix}/{source.name}"
@@ -74,6 +75,26 @@ def main(root: Path, bucket: str):
             assert restored.read_bytes() == payload
             assert calls == ["GetObject"], calls
             assert storage.restore(f"{prefix}/alias.wacz", recorded=False).read_bytes() == data
+
+            # Reconcile a conflicting local edit twice. The second inventory
+            # must still reject it, without another GET. Restoring the local
+            # bytes must immediately verify them against the remote object.
+            from archivebox.storage.workers import fingerprint, upload_file
+
+            restored.write_bytes(b"replacement")
+            calls.clear()
+            for _ in range(2):
+                listing = storage.remote.existing_outputs(prefix)
+                try:
+                    upload_file(storage, name, fingerprint(restored.stat()), listing)
+                except FileExistsError:
+                    pass
+                else:
+                    raise AssertionError("Accepted conflicting bytes")
+            assert calls.count("GetObject") == 1, calls
+            restored.write_bytes(payload)
+            assert upload_file(storage, name, fingerprint(restored.stat()), listing) == hashlib.sha256(payload).hexdigest()
+            assert calls.count("GetObject") == 2, calls
         result = measure({"provider": "s3", "options": options})
         assert "error" not in result, result
         for metric in ("list_ms", "upload_bytes_per_second", "download_bytes_per_second"):

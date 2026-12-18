@@ -780,6 +780,76 @@ assert Process.objects.get(process_type="hook", env__icontains="False").pk == ho
     run_archivebox_cmd(["manage", "shell", "-c", verify], cwd=tmp_path, env=env, check=True)
 
 
+def test_storage_worker_sees_seal_older_than_its_scan(pg_server, tmp_path):
+    env = pg_cli_env(pg_server, unique_dbname())
+    run_archivebox_cmd(["init", "--quick"], cwd=tmp_path, env=env, check=True, timeout=300)
+    common = f"""
+from archivebox.crawls.models import Crawl
+from archivebox.core.models import Snapshot
+from django.conf import settings
+from django.test import override_settings
+from pathlib import Path
+bucket = Path({str(tmp_path / "bucket")!r})
+backend = dict(BACKEND="django.core.files.storage.FileSystemStorage", OPTIONS=dict(location=bucket))
+override_settings(ARCHIVE_STORAGE_UPLOAD=True, STORAGES=dict(settings.STORAGES, archive_remote=backend)).enable()
+"""
+    # Start storage after both previews exist. Only one has sealed. Its
+    # remote publication proves the scan has passed the other's index time.
+    prepare = (
+        common
+        + """
+from archivebox import tests
+image = (Path(tests.__file__).parent / "fixtures/redirected-image/image.png").read_bytes()
+crawl = Crawl.objects.create(urls="https://www.postgresql.org/docs/current/")
+for url in (crawl.urls, "https://www.postgresql.org/about/"):
+    snapshot = Snapshot.objects.create(crawl=crawl, url=url, status="started")
+    path = snapshot.output_dir / "screenshot/screenshot.png"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(image)
+assert snapshot.seal()
+"""
+    )
+    run_archivebox_cmd(["manage", "shell", "-c", prepare], cwd=tmp_path, env=env, check=True)
+    worker = run_archivebox_cmd(
+        ["manage", "shell", "-c", common + "\nfrom archivebox.storage.workers import run; run()"],
+        cwd=tmp_path,
+        env=env,
+        wait=False,
+    )
+    try:
+        publication = (
+            common
+            + """
+import time
+from django.db import transaction
+from archivebox.storage.backends import archive_storage
+from archivebox.storage.workers import active_upload
+storage = archive_storage()
+def published(snapshot):
+    path = snapshot.output_dir / "screenshot/screenshot.png"
+    target = bucket / path.relative_to(storage.location)
+    deadline = time.monotonic() + 12
+    while not target.is_file() or active_upload(f"core.snapshot:{snapshot.pk}"):
+        assert time.monotonic() < deadline, "Storage missed the seal after its scan watermark"
+        time.sleep(0.05)
+    assert target.read_bytes() == path.read_bytes()
+published(Snapshot.objects.get(status="sealed"))
+second = Snapshot.objects.get(status="started")
+published_at = second.modified_at
+with transaction.atomic():
+    assert second.seal(modified_at=published_at)
+    assert second.modified_at == published_at
+    assert not (bucket / second.output_dir.relative_to(storage.location) / "screenshot/screenshot.png").exists()
+published(second)
+"""
+        )
+        result = run_archivebox_cmd(["manage", "shell", "-c", publication], cwd=tmp_path, env=env)
+        assert result.returncode == 0, result.stderr
+    finally:
+        worker.terminate()
+        worker.communicate(timeout=15)
+
+
 @pytest.mark.parametrize("engine", ["sqlite", "postgres"])
 def test_storage_workers_share_upload_claims(request, tmp_path, engine):
     dbname = unique_dbname()

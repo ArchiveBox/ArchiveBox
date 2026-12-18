@@ -1855,6 +1855,9 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
         )
         self.refresh_from_db()
         if updated == 1:
+            from archivebox.misc.db import notify_snapshot_sealed
+
+            notify_snapshot_sealed(self.pk)
             # The atomic state projection bypasses Model.save()/post_save.
             from signal_webhooks.handlers import webhook_handler
 

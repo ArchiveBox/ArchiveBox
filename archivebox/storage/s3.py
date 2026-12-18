@@ -61,6 +61,7 @@ class ArchiveS3Storage(S3Storage):
     # paths. Recognize them both on read and before claiming an upload key.
     link_suffix = ".rclonelink"
     _roots_lock = Lock()
+    _conflicts_lock = Lock()
     _client_lock = Lock()
 
     def __init__(self, *, if_none_match: bool | None = None, **options):
@@ -78,6 +79,7 @@ class ArchiveS3Storage(S3Storage):
             ),
         )
         super().__init__(**options)
+        self._conflicts = OrderedDict()
 
         # B2 rejects conditional creates with 501. Branded endpoints have
         # no provider suffix, so an explicit setting wins over detection.
@@ -232,11 +234,45 @@ class ArchiveS3Storage(S3Storage):
 
     def sha256(self, name):
         # Compare an existing key without spooling a whole video to disk.
-        digest = hashlib.sha256()
         with self.open_body(name) as body:
-            for chunk in body.iter_chunks(chunk_size=1024 * 1024):
-                digest.update(chunk)
+            return self._body_digest(body)
+
+    @staticmethod
+    def _body_digest(body):
+        digest = hashlib.sha256()
+        for chunk in body.iter_chunks(chunk_size=1024 * 1024):
+            digest.update(chunk)
         return digest.digest()
+
+    def verify_existing(self, name, expected, listed):
+        # A stored link has no listing for its target. Resolve every hop and
+        # compare the actual bytes each time, just as for an unlisted race.
+        if not listed or not listed.get("ETag") or listed["Key"] != self._normalize_name(name):
+            if self.sha256(name) != expected:
+                raise FileExistsError(name)
+            return
+
+        # Conflicts stay pending until one copy changes. Re-check the fresh
+        # LIST and local digest on each pass, without downloading the same
+        # rejected bytes forever. No cache hit can authorize success or eviction.
+        key = listed["Key"]
+        version = (key, listed["ETag"], listed.get("LastModified"), listed.get("Size"), expected)
+        with self._conflicts_lock:
+            if version in self._conflicts:
+                self._conflicts.move_to_end(version)
+                raise FileExistsError(name)
+        response = self.transfer_client.get_object(Bucket=self.bucket_name, Key=key)
+        with closing(response["Body"]) as body:
+            if self._body_digest(body) == expected:
+                return
+        # A concurrent PUT may have won between LIST and GET. Remember only
+        # rejections for the version actually observed by both requests.
+        if response.get("ETag") == listed["ETag"]:
+            with self._conflicts_lock:
+                self._conflicts[version] = None
+                if len(self._conflicts) > 4096:
+                    self._conflicts.popitem(last=False)
+        raise FileExistsError(name)
 
     def iter_objects(self, prefix):
         # Keep the logical name even when a legacy snapshot has a directory link.

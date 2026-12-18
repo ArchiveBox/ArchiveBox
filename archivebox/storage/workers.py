@@ -162,6 +162,8 @@ def upload_file(storage, name, expected, existing, replacement=None):
         exists = name in existing if existing is not None else remote.exists(name)
         if exists and replacement:
             replace_output(remote, name, source, existing, replacement[2])
+        elif exists and existing is not None and hasattr(remote, "verify_existing"):
+            remote.verify_existing(name, bytes.fromhex(digest), existing.get(name))
         elif exists:
             compare_remote(remote, name, source)
         else:
@@ -572,7 +574,7 @@ def trim_snapshot(storage, pk, checkpoint, excess, cutoff):
     return freed
 
 
-def reconcile(storage, verified, *, since=None, retry=None, max_bytes=0, min_age=300):
+def reconcile(storage, verified, *, since=None, retry=None, max_bytes=0, min_age=300, wait=None):
     from django.utils import timezone
 
     if retry is None:
@@ -580,6 +582,16 @@ def reconcile(storage, verified, *, since=None, retry=None, max_bytes=0, min_age
     elif since is None:
         # Full scans rebuild the set and drop deleted or unsealed captures.
         retry.clear()
+
+    def incremental(since):
+        # A full scan can last minutes. Drain seals that arrived after their
+        # page passed, even if their index timestamp precedes this scan.
+        if wait is not None:
+            from archivebox.core.models import Snapshot
+
+            retry.update((Snapshot, pk) for pk in wait(0))
+        return reconcile(storage, verified, since=since, retry=retry)
+
     started = timezone.now()
     candidates = [] if max_bytes > 0 and since is None else None
     next_poll = time.monotonic() + 2
@@ -587,7 +599,7 @@ def reconcile(storage, verified, *, since=None, retry=None, max_bytes=0, min_age
         # A restart can mean hours of old work. Give new seals priority
         # between captures without letting two uploads race for a key.
         if since is None and time.monotonic() >= next_poll:
-            started = reconcile(storage, verified, since=started, retry=retry)
+            started = incremental(started)
             next_poll = time.monotonic() + 2
         key = (storage.remote, type(capture), capture.pk)
         identity = (type(capture), capture.pk)
@@ -614,7 +626,7 @@ def reconcile(storage, verified, *, since=None, retry=None, max_bytes=0, min_age
             if excess <= 0 or last_used > cutoff:
                 break
             if time.monotonic() >= next_poll:
-                started = reconcile(storage, verified, since=started, retry=retry)
+                started = incremental(started)
                 next_poll = time.monotonic() + 2
             try:
                 excess -= trim_snapshot(storage, pk, checkpoint, excess, cutoff)
@@ -641,6 +653,8 @@ def follow_personas():
 
 def run():
     from threading import Thread
+    from archivebox.core.models import Snapshot
+    from archivebox.misc.db import listen_for_snapshot_seals
     from archivebox.storage.inputs import sync_sources
     from django.db import close_old_connections
     from django.conf import settings
@@ -660,28 +674,33 @@ def run():
 
     sources = None
     next_scan = 0
-    while True:
-        full = time.monotonic() >= next_scan
-        close_old_connections()
-        drain_deletions(storage)
-        if settings.ARCHIVE_STORAGE_UPLOAD:
-            if full:
-                # A first import may contain thousands of files. Let sealed
-                # captures and queued deletions continue while peers catch up.
-                if sources is None or sources.done():
-                    if sources is not None and (failure := sources.exception()):
-                        logger.error("Could not mirror sources", exc_info=failure)
-                    sources = _uploads.submit(sync_sources)
-            since = reconcile(
-                storage,
-                verified,
-                since=None if full else since,
-                retry=retry,
-                max_bytes=settings.ARCHIVE_STORAGE_CACHE_MAX_BYTES,
-            )
-            if full:
-                next_scan = time.monotonic() + 180
-        time.sleep(2)
+    # Subscribe before scanning so a commit during a slow PUT is not lost.
+    with listen_for_snapshot_seals() as wait:
+        while True:
+            full = time.monotonic() >= next_scan
+            close_old_connections()
+            drain_deletions(storage)
+            if settings.ARCHIVE_STORAGE_UPLOAD:
+                if full:
+                    # A first import may contain thousands of files. Let sealed
+                    # captures and queued deletions continue while peers catch up.
+                    if sources is None or sources.done():
+                        if sources is not None and (failure := sources.exception()):
+                            logger.error("Could not mirror sources", exc_info=failure)
+                        sources = _uploads.submit(sync_sources)
+                since = reconcile(
+                    storage,
+                    verified,
+                    since=None if full else since,
+                    retry=retry,
+                    max_bytes=settings.ARCHIVE_STORAGE_CACHE_MAX_BYTES,
+                    wait=wait,
+                )
+                if full:
+                    next_scan = time.monotonic() + 180
+            # The index timestamp can predate this scan even though the seal
+            # just committed. Include those exact IDs alongside ordinary changes.
+            retry.update((Snapshot, pk) for pk in wait(2))
 
 
 if __name__ == "__main__":

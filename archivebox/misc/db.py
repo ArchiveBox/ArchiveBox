@@ -74,6 +74,53 @@ def uses_crawl_claims() -> bool:
     return is_postgres() or bool(os.environ.get("ARCHIVEBOX_MACHINE_ID", "").strip())
 
 
+def notify_snapshot_sealed(pk) -> None:
+    from django.conf import settings
+    from django.db import connection, transaction
+
+    if not settings.ARCHIVE_STORAGE_UPLOAD or connection.vendor != "postgresql":
+        return
+
+    def notify():
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT pg_notify('archivebox_snapshot_sealed', %s)", [pk.hex])
+
+    # A notification is a wakeup, not the durable record of completion.
+    # A listener outage must not undo or misreport an already committed seal.
+    transaction.on_commit(notify, robust=True)
+
+
+@contextmanager
+def listen_for_snapshot_seals():
+    from django.conf import settings
+    from django.db import connection
+    from uuid import UUID
+
+    if not settings.ARCHIVE_STORAGE_UPLOAD or connection.vendor != "postgresql":
+
+        def poll(timeout):
+            time.sleep(timeout)
+            return set()
+
+        yield poll
+        return
+
+    # LISTEN needs a stable session across the worker's close_old_connections
+    # calls. Never keep a transaction open while uploading to the bucket.
+    with _psycopg_connect() as listener:
+        listener.autocommit = True
+        listener.execute("LISTEN archivebox_snapshot_sealed")
+
+        def wait(timeout):
+            ids = set()
+            for event in listener.notifies(timeout=timeout, stop_after=1):
+                with suppress(ValueError):
+                    ids.add(UUID(hex=event.payload))
+            return ids
+
+        yield wait
+
+
 def notify_storage_upload(pk) -> None:
     """Wake readers after the upload claim has been released."""
     from django.db import connection
