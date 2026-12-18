@@ -5786,17 +5786,17 @@ class ArchiveResult(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithNotes):
         plugin = self.plugin
         # A result owns one directory under its snapshot. Check this even
         # during cascades, without fetching the parent for every result.
-        if not plugin:
-            return  # Legacy rows without a plugin own no directory.
-        if "/" in plugin or not valid_name(plugin):
+        if plugin and ("/" in plugin or not valid_name(plugin)):
             raise ValueError(f"Invalid plugin directory: {plugin!r}")
-        paths = self._delete_cleanup_paths()
-        if not paths:
+        # Legacy results without a plugin own no directory, but their bytes
+        # and index entries still belong to the snapshot until deletion.
+        paths = self._delete_cleanup_paths() if plugin else ()
+        if getattr(self, "_prepared_delete_paths", None) == ():
             return  # The enclosing crawl already scheduled the snapshot directory.
 
         def cleanup() -> None:
             results = type(self).objects.using(using) if using else type(self).objects
-            if not results.filter(snapshot_id=snapshot_id, plugin=plugin).exists():
+            if paths and not results.filter(snapshot_id=snapshot_id, plugin=plugin).exists():
                 type(self).delete_output_paths(paths)
             type(self).refresh_snapshot_output_sizes({snapshot_id})
             snapshot = Snapshot.objects.filter(pk=snapshot_id).first()

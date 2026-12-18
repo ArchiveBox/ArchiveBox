@@ -78,6 +78,28 @@ def test_delete_rejects_collection_root_and_parent_traversal(tmp_path, tmp_path_
     assert external.read_bytes() == b"keep external"
 
 
+def test_delete_result_without_plugin_preserves_snapshot_files_and_refreshes_index(snapshot):
+    from archivebox.core.models import ArchiveResult
+
+    result = ArchiveResult.objects.create(snapshot=snapshot, plugin="", status="succeeded", output_size=42)
+    result_id = str(result.pk)
+    ArchiveResult.refresh_snapshot_output_sizes({snapshot.pk})
+    snapshot.refresh_from_db()
+    assert snapshot.output_size == 42
+    snapshot.write_index_jsonl()
+    index = snapshot.output_dir / "index.jsonl"
+    assert result_id in index.read_text()
+    sentinel = snapshot.output_dir / "saved.txt"
+    sentinel.write_bytes(b"keep snapshot")
+
+    result.delete()
+
+    snapshot.refresh_from_db()
+    assert snapshot.output_size == 0
+    assert result_id not in index.read_text()
+    assert sentinel.read_bytes() == b"keep snapshot"
+
+
 def test_crawl_delete_rejects_result_outside_snapshot(snapshot):
     from archivebox.core.models import ArchiveResult
 
