@@ -31,7 +31,8 @@ export ABXPKG_LIB_DIR="${ABXPKG_LIB_DIR:-/opt/archivebox/lib}"
 export ARCHIVEBOX_USER="${ARCHIVEBOX_USER:-archivebox}"
 export PERSONAS_DIR="${PERSONAS_DIR:-$DATA_DIR/personas}"
 export PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-$ABXPKG_LIB_DIR/playwright/cache}"
-export XDG_CACHE_HOME="${XDG_CACHE_HOME:-$ABXPKG_LIB_DIR/cache}"
+export ABXPKG_ENV_ROOT="${ABXPKG_ENV_ROOT:-$TMP_DIR/env}"
+export XDG_CACHE_HOME="${XDG_CACHE_HOME:-$TMP_DIR/cache}"
 export ABXBUS_CACHE_DIR="${ABXBUS_CACHE_DIR:-$XDG_CACHE_HOME/abxbus}"
 export UV_CACHE_DIR="${UV_CACHE_DIR:-$XDG_CACHE_HOME/uv}"
 
@@ -225,7 +226,7 @@ permission_error() {
 # receive repeated chown attempts. Never recursively walk /data/archive here.
 # Collection temp paths are separate from the configured runtime TMP_DIR.
 collection_dirs=(
-    "$DATA_DIR" "$CONFIG_DIR" "$DATA_DIR/logs" "$DATA_DIR/tmp"
+    "$DATA_DIR" "$DATA_DIR/logs" "$DATA_DIR/tmp"
     "$DATA_DIR/sources" "$DATA_DIR/archive" "$DATA_DIR/archive/users"
     "$PERSONAS_DIR" "$PERSONAS_DIR/Default" "$PERSONAS_DIR/Default/chrome_profile"
 )
@@ -255,8 +256,9 @@ for journal_file in "$DATA_DIR/index.sqlite3"{-wal,-shm,-journal}; do
 done
 ensure_file_owner "$DATA_DIR/ArchiveBox.conf"
 ensure_file_owner "$DATA_DIR/logs/errors.log"
-ensure_file_owner "$CONFIG_DIR/config.env"
-ensure_file_owner "$CONFIG_DIR/derived.env"
+ensure_dir "$CONFIG_DIR" optional
+ensure_file_owner "$CONFIG_DIR/config.env" optional
+ensure_file_owner "$CONFIG_DIR/derived.env" optional
 
 assert_writable_dir() {
     local path="$1"

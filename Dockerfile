@@ -361,12 +361,16 @@ RUN test ! -s /etc/machine-id && test ! -s /var/lib/dbus/machine-id \
 
 WORKDIR "$DATA_DIR"
 VOLUME "$DATA_DIR"
+# Keep disposable runtime files off both the installed toolchain and /data.
+ENV HOME=/tmp/archivebox/home \
+    XDG_CONFIG_HOME=/tmp/archivebox/home/.config \
+    XDG_CACHE_HOME=/tmp/archivebox/cache
 EXPOSE 5797
 
 # Check promptly while starting so Compose and deployment observers can see a
 # ready server immediately, then return to the normal low-overhead interval.
 HEALTHCHECK --interval=30s --start-period=30s --start-interval=1s --timeout=20s --retries=15 \
-    CMD ["uv", "run", "--no-project", "python", "/app/bin/docker_healthcheck.py"]
+    CMD ["uv", "run", "--no-project", "--no-cache", "python", "/app/bin/docker_healthcheck.py"]
 
 ENTRYPOINT ["dumb-init", "--", "/app/bin/docker_entrypoint.sh"]
 CMD ["archivebox", "server", "--init"]

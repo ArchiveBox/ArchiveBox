@@ -1,5 +1,6 @@
 """Recovery commands stop abandoned capture processes without taking live ownership."""
 
+import hashlib
 import json
 import os
 import signal
@@ -108,6 +109,7 @@ def test_recovery_preserves_live_and_out_of_scope_browsers(initialized_archive, 
         CHROME_SANDBOX="false",
         CHROME_ISOLATION="crawl",
     )
+    markers = []
     roots = [initialized_archive / "archive" / "users" / "recovery-test" / "crawls" / "capture", initialized_archive / "outside-recovery"]
     try:
         for index, root in enumerate(roots):
@@ -138,7 +140,13 @@ def test_recovery_preserves_live_and_out_of_scope_browsers(initialized_archive, 
             )
             assert ready.returncode == 0, ready.stdout + ready.stderr
             assert process.poll() is None
-            browsers.append(psutil.Process(int((directory / "chrome.pid").read_text())))
+            # The locked plugin publishes in the session folder. New launches
+            # use a per-session path on the local runtime filesystem.
+            key = hashlib.sha256(str(directory.resolve()).encode()).hexdigest()
+            local = runtime / f"abx-chrome-{os.getuid()}" / key / "chrome.pid"
+            (marker,) = (path for path in (local, directory / "chrome.pid") if path.is_file())
+            markers.append(marker)
+            browsers.append(psutil.Process(int(marker.read_text())))
             assert f"--user-data-dir={profile}" in browsers[-1].cmdline(), browsers[-1].cmdline()
 
         def recover(expected):
@@ -167,7 +175,7 @@ def test_recovery_preserves_live_and_out_of_scope_browsers(initialized_archive, 
         assert all(browser.is_running() for browser in browsers)
         # Collection recovery uses the native local profile lock, even when an
         # interrupted capture has no archived browser marker left to inspect.
-        (roots[0] / "chrome" / "chrome.pid").unlink()
+        markers[0].unlink()
         recover(1)
         wait_for_pid_to_disappear(browsers[0].pid)
         assert browsers[1].is_running()
