@@ -170,7 +170,7 @@ def database_exists() -> bool:
         return False
 
 
-def load_db_machine_configs(config) -> list[dict]:
+def load_db_machine_configs(config, *, required=False) -> list[dict]:
     """Read collection settings before Django's app registry exists."""
     import json
     import logging
@@ -191,6 +191,14 @@ def load_db_machine_configs(config) -> list[dict]:
             ]
         return [value for value in configs if isinstance(value, dict)]
     except Exception as err:
+        if required and is_postgres(config):
+            from psycopg.errors import UndefinedTable
+
+            # Before the first init migration there is no Machine table.
+            # A connection failure, however, must never turn a shared node
+            # into a local collection with a new signing key and no bucket.
+            if not isinstance(err, UndefinedTable):
+                raise RuntimeError("Cannot load collection settings from PostgreSQL") from err
         logging.getLogger(__name__).warning("Unable to read collection settings from DB (%s)", type(err).__name__)
         return []
 

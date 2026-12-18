@@ -432,10 +432,12 @@ _machines = []
 try:
     from archivebox.misc.db import load_db_machine_configs, load_db_secret
 
-    _machines = load_db_machine_configs(CONFIG)
+    _machines = load_db_machine_configs(CONFIG, required=True)
     _secret_in_db = load_db_secret(CONFIG, configs=_machines)
     SECRET_KEY = CONFIG.SECRET_KEY = _secret_in_db or SECRET_KEY
 except Exception as err:
+    if is_postgres(CONFIG):
+        raise
     logger.warning("Unable to load DB secret; retaining file/env key (%s)", type(err).__name__)
 
 _storage = storage_settings(_machines, SECRET_KEY)

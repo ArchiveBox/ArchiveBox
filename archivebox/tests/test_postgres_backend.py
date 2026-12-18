@@ -964,3 +964,23 @@ assert archive_storage().restore(entry.path.name).read_text() == Snapshot.object
     )
     for data, env in (nodes[0], nodes[2]):
         run_archivebox_cmd(["manage", "shell", "-c", refresh], cwd=data, env=env, check=True)
+
+
+def test_unreachable_postgres_cannot_boot_with_local_storage(tmp_path):
+    import sys
+
+    # A missing Unix socket gives a real connection error without depending
+    # on an unused TCP port or affecting the other PostgreSQL tests.
+    env = pg_cli_env({"host": str(tmp_path), "port": 5432, "user": PG_TEST_USER}, unique_dbname())
+    result = subprocess.run(
+        [sys.executable, "-c", "from archivebox.core.settings import STORAGES"],
+        cwd=tmp_path,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert result.returncode != 0
+    assert "Cannot load collection settings from PostgreSQL" in result.stderr
+    config = tmp_path / "ArchiveBox.conf"
+    assert not config.exists() or "SECRET_KEY" not in config.read_text()
