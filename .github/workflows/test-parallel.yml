@@ -42,6 +42,7 @@ jobs:
         if: vars.UGNAS_CI_ENABLED == 'true' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main')
         uses: ArchiveBox/monorepo/.github/actions/select-ci-runner@main
         with:
+          max-jobs: ${{ vars.UGNAS_CI_MAX_JOBS }}
           github-token: ${{ secrets.RUNNER_STATUS_TOKEN }}
 
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -96,7 +97,7 @@ jobs:
         env:
           TEST_FILE: ${{ inputs.test_file }}
           LOCAL_CI_ONLINE_RUNNERS: ${{ steps.runner.outputs.online-runners || '0' }}
-          UGNAS_CI_MAX_JOBS: ${{ vars.UGNAS_CI_MAX_JOBS }}
+          UGNAS_CI_MAX_JOBS: ${{ steps.runner.outputs.local-jobs || '0' }}
         run: |
           set -Eeuo pipefail
           mapfile -t output < <("$PYTHON_BINARY" .github/scripts/discover_test_matrix.py)
