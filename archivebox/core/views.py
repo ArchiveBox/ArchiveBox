@@ -2575,6 +2575,10 @@ class AddView(UserPassesTestMixin, FormView):
 
         config = {}
         effective_config = get_config(persona=persona) if persona else get_config()
+        # The form posts its displayed default even when untouched. Carry
+        # only changes across nodes, including an explicit automatic (zero).
+        if crawl_max_concurrent_snapshots == int(effective_config.CRAWL_MAX_CONCURRENT_SNAPSHOTS):
+            crawl_max_concurrent_snapshots = None
         if delete_after != str(effective_config.DELETE_AFTER):
             config["DELETE_AFTER"] = delete_after
         if timeout is not None and int(timeout) != int(effective_config.TIMEOUT):
@@ -2631,12 +2635,13 @@ class AddView(UserPassesTestMixin, FormView):
                     "CRAWL_MAX_SIZE": crawl_max_size,
                     "CRAWL_TIMEOUT": crawl_timeout,
                     "SNAPSHOT_MAX_SIZE": snapshot_max_size,
-                    "CRAWL_MAX_CONCURRENT_SNAPSHOTS": crawl_max_concurrent_snapshots,
                     "URL_ALLOWLIST": url_filters.get("allowlist"),
                     "URL_DENYLIST": url_filters.get("denylist"),
                 }.items()
                 if value
             }
+            if crawl_max_concurrent_snapshots is not None:
+                schedule_config["CRAWL_MAX_CONCURRENT_SNAPSHOTS"] = crawl_max_concurrent_snapshots
             crawl_schedule = CrawlSchedule.objects.create(
                 template=crawl,
                 schedule=schedule,

@@ -287,6 +287,7 @@ def build_crawl_config_snapshot(
     base_config: archivebox.config.common.ArchiveBoxBaseConfig | Mapping[str, object] | None = None,
 ) -> dict[str, Any]:
     """Build the frozen crawl config stored on Crawl.config at creation time."""
+    from archivebox.misc.db import uses_crawl_claims
     from .schema import PLUGIN_CONFIG_SCHEMAS, SYSTEM_PLUGIN_NAMES, ArchiveBoxBaseConfig, _BOOL_ADAPTER
 
     crawl_overrides = normalize_runtime_config(overrides, exclude_keys=host_config_keys())
@@ -324,11 +325,16 @@ def build_crawl_config_snapshot(
             raise AllCapturePluginsDisabledError("Plugin overrides disabled every selected capture plugin.")
         frozen["PLUGINS"] = format_plugin_selection(roots)
     # Persona-owned plugin values stay live unless the crawl explicitly overrides them.
-    if persona is not None:
-        persona_config = persona.get_derived_config()
-        for key in plugin_owned_keys - explicit_overrides:
-            if key in persona_config:
-                frozen.pop(key, None)
+    persona_config = persona.get_derived_config() if persona is not None else {}
+    for key in plugin_owned_keys - explicit_overrides:
+        if key in persona_config:
+            frozen.pop(key, None)
+
+    # The web or CLI node accepting a URL may never run the crawl. Freeze an
+    # explicit ceiling, but leave capacity decisions to the claiming machine.
+    concurrency = "CRAWL_MAX_CONCURRENT_SNAPSHOTS"
+    if concurrency not in explicit_overrides and concurrency not in persona_config and uses_crawl_claims():
+        frozen.pop(concurrency, None)
     return frozen
 
 
@@ -993,6 +999,11 @@ def get_config(
             ),
         )
         if crawl_config_base:
+            # Shared crawls omit the submitting machine's default. Honor the
+            # owner's DB setting even before its local config file catches up.
+            concurrency = "CRAWL_MAX_CONCURRENT_SNAPSHOTS"
+            if concurrency not in frozen_config and machine_config.get(concurrency) is not None:
+                scope_overrides[concurrency] = machine_config[concurrency]
             # These stay live like execution settings but are solely Machine-owned.
             scope_overrides.update({key: machine_config[key] for key in machine_only_config_keys() if machine_config.get(key) is not None})
 

@@ -492,6 +492,90 @@ assert remote.is_running
     assert "TIMEOUT = 137" in (data / "ArchiveBox.conf").read_text()
 
 
+@pytest.mark.parametrize("engine", ["sqlite", "postgres"])
+def test_shared_crawl_uses_capturing_machine_concurrency(request, tmp_path, engine):
+    dbname = unique_dbname()
+    nodes = []
+    for machine, slots in (("lime", 4), ("cabbage", 2)):
+        data = tmp_path / machine
+        data.mkdir()
+        if engine == "postgres":
+            env = pg_cli_env(request.getfixturevalue("pg_server"), dbname, ARCHIVEBOX_MACHINE_ID=machine)
+        else:
+            env = cli_env(ARCHIVEBOX_DATABASE_ENGINE="sqlite", ARCHIVEBOX_MACHINE_ID=machine)
+            if nodes:
+                (data / "index.sqlite3").symlink_to(nodes[0][0] / "index.sqlite3")
+        run_archivebox_cmd(["init", "--quick"], cwd=data, env=env, check=True, timeout=300)
+        run_archivebox_cmd(["config", "--set", f"CRAWL_MAX_CONCURRENT_SNAPSHOTS={slots}"], cwd=data, env=env, check=True)
+        nodes.append((data, env))
+
+    data, env = nodes[0]
+    # An explicit override equal to the submitting node's default still
+    # differs from the capturing node's default.
+    run_archivebox_cmd(["add", "--bg", "https://www.postgresql.org/docs/current/"], cwd=data, env=env, check=True)
+    run_archivebox_cmd(
+        ["add", "--bg", "--crawl-max-concurrent-snapshots=4", "https://docs.djangoproject.com/"],
+        cwd=data,
+        env=env,
+        check=True,
+    )
+    check = """
+from archivebox.config.common import get_config
+from archivebox.crawls.models import Crawl
+default, explicit = Crawl.objects.order_by("created_at")
+assert "CRAWL_MAX_CONCURRENT_SNAPSHOTS" not in default.config
+assert explicit.config["CRAWL_MAX_CONCURRENT_SNAPSHOTS"] == 4
+assert get_config(crawl=default).CRAWL_MAX_CONCURRENT_SNAPSHOTS == get_config().CRAWL_MAX_CONCURRENT_SNAPSHOTS
+assert get_config(crawl=explicit).CRAWL_MAX_CONCURRENT_SNAPSHOTS == 4
+"""
+    for (data, env), slots in zip(nodes, (4, 2), strict=True):
+        script = check + f"assert get_config().CRAWL_MAX_CONCURRENT_SNAPSHOTS == {slots}"
+        result = run_archivebox_cmd(["manage", "shell", "-c", script], cwd=data, env=env)
+        assert result.returncode == 0, result.stderr
+
+    # A remote settings edit reaches the DB before this node can mirror it
+    # into ArchiveBox.conf. Existing jobs must see the new machine value too.
+    data, env = nodes[1]
+    change = """
+from archivebox.machine.models import Machine
+machine = Machine.objects.exclude(pk=Machine.current().pk).get()
+machine.config["CRAWL_MAX_CONCURRENT_SNAPSHOTS"] = 0
+machine.save(update_fields=["config", "modified_at"], strict_config_mirror=True)
+"""
+    run_archivebox_cmd(["manage", "shell", "-c", change], cwd=nodes[0][0], env=nodes[0][1], check=True)
+    result = run_archivebox_cmd(
+        ["manage", "shell", "-c", check + "assert get_config().CRAWL_MAX_CONCURRENT_SNAPSHOTS == 0"],
+        cwd=data,
+        env=env,
+    )
+    assert result.returncode == 0, result.stderr
+
+    # The add page submits its displayed default even when left untouched.
+    data, env = nodes[0]
+    submit = """
+from django.contrib.auth import get_user_model
+from django.test import Client
+from django.urls import reverse
+from archivebox.crawls.models import CrawlSchedule
+client = Client()
+client.force_login(get_user_model().objects.create_superuser("submitter"))
+for slots in ("4", "0"):
+    response = client.post(reverse("add"), {
+        "url": f"https://news.ycombinator.com/newest?p={slots}",
+        "depth": "0", "max_urls": "0", "crawl_max_size": "0", "snapshot_max_size": "0",
+        "schedule": "daily", "persona": "Default", "permissions": "public",
+        "crawl_max_concurrent_snapshots": slots,
+    }, HTTP_HOST="admin.archivebox.localhost:5797")
+    assert response.status_code == 302, response.status_code
+    schedule = CrawlSchedule.objects.latest("created_at")
+    expected = None if slots == "4" else 0
+    assert schedule.template.config.get("CRAWL_MAX_CONCURRENT_SNAPSHOTS") == expected
+    assert schedule.config.get("CRAWL_MAX_CONCURRENT_SNAPSHOTS") == expected
+"""
+    result = run_archivebox_cmd(["manage", "shell", "-c", submit], cwd=data, env=env)
+    assert result.returncode == 0, result.stderr
+
+
 @pytest.mark.parametrize("engine", ["postgres", "sqlite"])
 def test_runner_skips_owned_crawl_and_recovers_after_exit(pg_server, tmp_path, engine):
     dbname = unique_dbname()

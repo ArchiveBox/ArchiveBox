@@ -163,12 +163,8 @@ def add(
         "PERMISSIONS": str(effective_persona_config.PERMISSIONS),
         **({"INDEX_ONLY": True} if index_only else {}),
         **({"PLUGINS": plugins} if plugins else {}),
-        **(
-            {"CRAWL_MAX_CONCURRENT_SNAPSHOTS": crawl_max_concurrent_snapshots}
-            if crawl_max_concurrent_snapshots_override
-            and crawl_max_concurrent_snapshots != int(effective_persona_config.CRAWL_MAX_CONCURRENT_SNAPSHOTS)
-            else {}
-        ),
+        # An explicit value can match this node and differ on the owner.
+        **({"CRAWL_MAX_CONCURRENT_SNAPSHOTS": crawl_max_concurrent_snapshots} if crawl_max_concurrent_snapshots_override else {}),
         **({"CRAWL_MAX_URLS": max_urls} if supplied_limits["CRAWL_MAX_URLS"] is not None else {}),
         **({"CRAWL_MAX_SIZE": crawl_max_size} if supplied_limits["CRAWL_MAX_SIZE"] is not None else {}),
         **({"CRAWL_TIMEOUT": crawl_timeout} if supplied_limits["CRAWL_TIMEOUT"] is not None else {}),
