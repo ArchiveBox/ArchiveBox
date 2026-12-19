@@ -9,7 +9,9 @@ pytestmark = pytest.mark.django_db
 
 
 def configure_hosts(
-    mode="safe-subdomains-fullreplay", allowed="demo.archivebox.localhost,archive.example.test", base_url="http://archivebox.localhost:5797"
+    mode="safe-subdomains-fullreplay",
+    allowed="demo.archivebox.localhost,archive.example.test",
+    base_url="http://archivebox.localhost:5797",
 ):
     machine = Machine.current()
     machine.config = {
@@ -122,7 +124,8 @@ def test_public_alias_cannot_serve_single_domain_login(client, mode):
 
 
 @pytest.mark.parametrize(
-    "base_url", ["http://archivebox.example.test:5797", "http://archive.example.test:5798", "https://archive.example.test:5797"]
+    "base_url",
+    ["http://archivebox.example.test:5797", "http://archive.example.test:5798", "https://archive.example.test:5797"],
 )
 def test_pinning_base_url_makes_previous_origin_read_only(client, admin_user, base_url):
     from django.conf import settings
