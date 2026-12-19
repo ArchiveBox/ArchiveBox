@@ -73,6 +73,25 @@ def test_runner_relearns_capture_cost_while_slots_refill(crawl, replacement_mb, 
             await finish(remaining)
             assert runner._observed_snapshot_cost == learned
             assert resource_admission.observed_snapshot_cost == learned
+
+            # A later refill can sample the tail of a capture whose earlier
+            # peak was already counted. Do not lower the cost again while
+            # its replacement is only starting. A full lighter capture
+            # must still bring the estimate down, even with continuous work.
+            await start("large", 128 * 1024 * 1024)
+            await start("overlap", 8 * 1024 * 1024)
+            await finish("large")
+            learned = runner._observed_snapshot_cost
+            assert learned and learned > 96 * 1024 * 1024
+            assert await runner._observe_snapshot_memory()
+            await start("next", 8 * 1024 * 1024)
+            await finish("overlap")
+            assert runner._observed_snapshot_cost == learned
+            assert resource_admission.observed_snapshot_cost == learned
+            await start("last", 8 * 1024 * 1024)
+            await finish("next")
+            assert 0 < runner._observed_snapshot_cost < learned
+            await finish("last")
         finally:
             for child in children.values():
                 if child.returncode is None:

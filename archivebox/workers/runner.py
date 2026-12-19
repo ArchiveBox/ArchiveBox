@@ -371,6 +371,7 @@ class CrawlRunner:
         self._memory_baseline: int | None = None
         self._memory_peak_cost = 0
         self._memory_batch_remaining = 0
+        self._memory_overlap: set[str] = set()
         self._memory_peak_sample: tuple[ProcessTreeMemorySample, int, int, int | None] | None = None
         self._observed_snapshot_cost: int | None = None
         self._resource_deferred = False
@@ -784,6 +785,7 @@ class CrawlRunner:
             self._memory_peak_cost = 0
             self._memory_peak_sample = None
             self._memory_batch_remaining = 0
+            self._memory_overlap.clear()
             if self._observed_snapshot_cost is None:
                 self._warmup_snapshot_id = snapshot_id
         else:
@@ -905,7 +907,7 @@ class CrawlRunner:
             tracked = len(snapshot_ids)
             peak = growth // max(1, tracked)
             if peak > self._memory_peak_cost:
-                if not self._memory_batch_remaining:
+                if not self._memory_peak_cost:
                     self._memory_batch_remaining = tracked
                 self._memory_peak_cost = peak
                 self._memory_peak_sample = sample, tracked, growth, self._observed_snapshot_cost
@@ -914,17 +916,29 @@ class CrawlRunner:
             return growth
         return None
 
-    def _finish_warmup_snapshot(self, _snapshot_id: str) -> None:
+    def _finish_warmup_snapshot(self, snapshot_id: str) -> None:
         # Count a batch worth of completions, regardless of order. A single
         # slow download can outlive many whole captures in the other slots.
         # Waiting for its ID would keep an old peak for all those captures.
         # Overlapping work still contributes to every measured peak.
         if self._memory_batch_remaining:
             self._memory_batch_remaining -= 1
-        if self.snapshot_tasks and (self._memory_batch_remaining or not self._memory_peak_cost):
+        # Several captures can drain together after a blocked DB write. Their
+        # peaks already contributed to the previous estimate. Do not mistake
+        # their shrinking tails for a second, cheaper batch while replacement
+        # tabs are starting. Any one fresh completion is enough for learning.
+        partial = snapshot_id in self._memory_overlap
+        if partial:
+            self._memory_overlap.remove(snapshot_id)
+        else:
+            self._memory_overlap.clear()
+        if self.snapshot_tasks and (partial or self._memory_batch_remaining or not self._memory_peak_cost):
             return
         if self._memory_baseline is not None and self._memory_baseline > 0:
             prior_cost = resource_admission.observed_snapshot_cost
+            if partial and self._memory_peak_cost < (prior_cost or 0):
+                self._memory_peak_cost = 0
+                self._memory_peak_sample = None
             # A trailing sibling can finish after the batch peak was consumed,
             # or Chrome can shrink between samples. Neither measures a new
             # per-snapshot cost. Only use the resident tree for a cold start.
@@ -968,6 +982,7 @@ class CrawlRunner:
         self._memory_peak_cost = 0
         self._memory_peak_sample = None
         self._memory_batch_remaining = 0
+        self._memory_overlap = set(self.snapshot_tasks)
         self._warmup_snapshot_id = None
 
     async def heartbeat_active_leases(self) -> None:
