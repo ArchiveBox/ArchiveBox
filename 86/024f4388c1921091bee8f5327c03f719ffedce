@@ -1,0 +1,21 @@
+Production-Setup.md
+  s_48e77269b2c11f::t_cd800b249027e9 176-203
+Setting-Up-Storage.md
+  s_48e77269b2c11f::t_26816d5c0e0687 60-62,69,71,189-191
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "86024f4388c1921091bee8f5327c03f719ffedce",
+  "prompts": {},
+  "sessions": {
+    "s_48e77269b2c11f": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a28e0b-f2da-78b2-b1cd-f64d5407dd7c",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
