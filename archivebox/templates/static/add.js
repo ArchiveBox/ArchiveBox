@@ -161,6 +161,11 @@
     savePages.addEventListener('click', () => showImport(false));
     document.getElementById('follow-links').addEventListener('click', () => {
         showImport(false);
+        if (wholeDomain.ariaPressed === 'true') {
+            crawlLimits.open = true;
+            wholeDomain.focus();
+            return;
+        }
         const current = Number(form.elements.depth.value) || 1;
         depthChoices.querySelector('input[value="' + current + '"]').click();
         depthChoices.querySelector('input:checked').focus();
@@ -202,21 +207,26 @@
             fields.url_filters_same_domain_only.checked = true;
         }
         dispatchChange(urlTextarea);
+        // The radio submits depth=4. Mark the preset after the radio events
+        // so choosing +4 directly can still move the highlight back to it.
         depthChoices.querySelector('input[value="4"]').click();
+        wholeDomain.ariaPressed = 'true';
     });
 
-    // Keep the same controls in Crawl limits for every depth. Returning to
-    // individual URLs must preserve any filter drafts and validation errors.
-    function showDepthFilters() {
+    function showDepthFilters(event) {
         const depth = Number(form.elements.depth.value);
+        wholeDomain.ariaPressed = 'false';
         depthHelp.hidden = depth < 2;
         depthHelp.querySelector('span').textContent = depth;
         // Whole domain and restored drafts can select a deeper hop directly.
         if (depth > 2) showMoreDepths();
-        if (depth > 0) crawlLimits.open = true;
+        // Collapse only on a depth selection. On load, a validation error
+        // or a link to a specific limit may have opened the section.
+        if (event || depth > 0) crawlLimits.open = depth > 0;
     }
     depthChoices.addEventListener('change', showDepthFilters);
     depthChoices.addEventListener('click', showDepthFilters);
+    form.addEventListener('reset', () => queueMicrotask(showDepthFilters));
 
     const personaConfigData = JSON.parse(document.getElementById('add-persona-config').textContent);
     const personaSelect = document.querySelector('select[name="persona"]');
@@ -1111,7 +1121,7 @@
     const editURLList = document.getElementById('edit-url-list');
     const urlEditorShell = urlTextarea.closest('.url-editor-shell');
     const bulkUploadSize = 8 * 1024 * 1024;
-    const dropZone = document.querySelector('.url-editor-column');
+    const importUpload = document.getElementById('import-upload');
     let pendingFileReads = 0;
     let fileReadQueue = Promise.resolve();
 
@@ -1138,6 +1148,8 @@
 
     function importURLFiles(files) {
         if (!files.length) return;
+        // Keep Bulk Import open if the picker was cancelled. Show the draft and any read errors together.
+        showImport(false);
         pendingFileReads++;
         setUploadStatus('Reading files…');
         const errors = [];
@@ -1196,6 +1208,7 @@
         });
     }
 
+    importUpload.addEventListener('click', () => fileInput.click());
     uploadButton.addEventListener('click', () => fileInput.click());
     fileInput.addEventListener('change', function() {
         const files = Array.from(fileInput.files);
@@ -1207,13 +1220,13 @@
         if (!Array.from(event.dataTransfer.types).includes('Files')) return;
         event.preventDefault();
         event.dataTransfer.dropEffect = 'copy';
-        dropZone.classList.add('url-file-dragover');
+        form.classList.add('url-file-dragover');
     });
     document.addEventListener('dragleave', function(event) {
-        if (!event.relatedTarget) dropZone.classList.remove('url-file-dragover');
+        if (!event.relatedTarget) form.classList.remove('url-file-dragover');
     });
     document.addEventListener('drop', function(event) {
-        dropZone.classList.remove('url-file-dragover');
+        form.classList.remove('url-file-dragover');
         if (!Array.from(event.dataTransfer.types).includes('Files')) return;
         event.preventDefault();
         importURLFiles(Array.from(event.dataTransfer.files));
@@ -1357,6 +1370,9 @@
 
     // LocalStorage: Save/Load form state excluding URLs
     const STORAGE_KEY = 'archivebox_add_form_state';
+    // The quantity widgets change hidden inputs in place, including defaultValue.
+    // Keep the original server values so unchanged limits follow future defaults.
+    const initialLimits = new Map([...crawlLimits.querySelectorAll('.crawl-limit-field input[name]')].map(el => [el, el.value]));
     const PERSONA_COOKIE = 'archivebox_add_persona';
     let restoringFormState = false;
     let preferredPersona;
@@ -1388,9 +1404,10 @@
 
     function saveFormState() {
         if (applyingPluginPreset || restoringFormState || personaRequest) return;
-        const state = {persona: preferredPersona};
+        const state = {version: 2, persona: preferredPersona};
         document.querySelectorAll('#add-form input, #add-form textarea, #add-form select').forEach(el => {
             if (el.name === 'csrfmiddlewaretoken' || el.name === 'url' || el === personaSelect) return;
+            if (initialLimits.get(el) === el.value) return;
             if (Object.hasOwn(ruleSummaries, el.name) && el.value === el.defaultValue) return;
             if (el.name === 'config' || el.name.startsWith('plugin_config__') || el.closest('#id_config_container')) return;
             if (el.type === 'checkbox' || el.type === 'radio') {
@@ -1408,6 +1425,14 @@
 
     function loadFormState(fields = {}) {
         const state = getSavedFormState();
+        // Older forms saved even untouched limits. Drop only those former
+        // defaults on upgrade, keeping custom limits and explicit zeroes.
+        if (!state.version) {
+            const previous = {max_urls: '10000', crawl_max_size: '100000000000', crawl_timeout: '86400', snapshot_max_size: '3000000000', timeout: '60'};
+            for (const [name, value] of Object.entries(previous)) {
+                if (state[name] === value) delete state[name];
+            }
+        }
         personaCookie = getPersonaCookie();
         const options = personaSelect ? [...personaSelect.options] : [];
         preferredPersona = [personaCookie, state.persona].find(name => options.some(option => option.value === name));
@@ -1539,8 +1564,7 @@
     // The summaries describe the live form, including restored preferences, bulk
     // actions and persona changes. They never own a second set of saved values.
     const pluginToggles = form.querySelectorAll('.plugin-section-toggle');
-    const advancedSummary = document.getElementById('advanced-summary');
-    const advancedHint = advancedSummary?.textContent;
+    const scheduleSummary = document.getElementById('schedule-summary');
     let summaryFrame;
     function updateSummaries() {
         summaryFrame = null;
@@ -1582,20 +1606,16 @@
         }
         document.getElementById('limit-summary').textContent = limits.join(' · ');
         document.getElementById('notes-summary').textContent = fields.notes.value;
-        const options = [];
-        if (advancedSummary) options.push('Plugins');
-        options.push(fields.notes.value || 'Notes');
-        if (advancedSummary) options.push(fields.schedule.value || 'Schedule', 'Config');
-        document.getElementById('more-summary').textContent = options.join(' · ');
         const paused = fields.start_paused?.checked;
+        const options = [paused && 'Start Paused', fields.notes.value.trim() || 'Notes', scheduleSummary && 'Custom config overrides'];
+        document.getElementById('more-summary').textContent = options.filter(Boolean).join(' · ');
         const action = paused ? 'Create Crawl (paused)' : 'Create Crawl and Start Archiving';
         submitButton.title = action;
         submitButton.querySelector('.submit-detail').textContent = depth || paused || fields.schedule?.value.trim() ? action : 'Save pages';
-        if (!advancedSummary) return;
+        if (!scheduleSummary) return;
         const selected = Array.from(pluginToggles).filter(toggle => toggle.checked).length;
         document.getElementById('plugin-summary').textContent = selected ? `${selected} selected` : 'Default capture plugins';
-        const schedule = fields.schedule.value.trim();
-        advancedSummary.textContent = [schedule, paused && 'Start paused'].filter(Boolean).join(' · ') || advancedHint;
+        scheduleSummary.textContent = fields.schedule.value.trim() || 'Run once';
     }
     function queueSummaries() {
         // Plugin presets may change dozens of controls in the same frame.

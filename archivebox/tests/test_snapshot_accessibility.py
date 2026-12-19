@@ -264,8 +264,7 @@ def test_browser_accessibility_tree_and_keyboard(snapshot, admin_user, live_serv
                 assert not unnamed, (path, unnamed)
                 assert any(node.get("role", {}).get("value") == "main" and not node.get("ignored") for node in tree), path
                 if path == "/add/":
-                    page.locator("#more-options > summary").click()
-                    page.locator(".crawl-options > summary").filter(has_text="Crawl Plugins").click()
+                    page.locator(".crawl-options > summary").filter(has_text="Crawl plugins").click()
                 if path in ("/add/", "/admin/personas/persona/add/"):
                     config = page.locator('#plugin-settings [role="tab"][aria-selected="true"]')
                     original = config.get_attribute("aria-controls")

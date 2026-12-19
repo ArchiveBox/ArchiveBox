@@ -495,7 +495,9 @@ def test_system_warning_modes_share_one_banner(context, expected_text):
 
 
 def test_configured_base_url_mismatch_banner_links_to_configured_origin():
-    config = get_config(include_machine=False).model_copy(update={"BASE_URL": "https://archivebox.example.test"})
+    config = get_config(include_machine=False).model_copy(
+        update={"BASE_URL": "https://archivebox.example.test", "SERVER_SECURITY_MODE": "safe-onedomain-nojsreplay"},
+    )
     request = RequestFactory().get("/admin/", HTTP_HOST="archivebox.internal:5797")
     request.user = AnonymousUser()
 
@@ -509,10 +511,11 @@ def test_configured_base_url_mismatch_banner_links_to_configured_origin():
 
     html = render_to_string("core/system_warnings_banner.html", context)
     assert "base_url mismatch" in html
-    assert "Editing disabled from unrecognized URL. Visit" in html
+    assert "This address differs from the configured BASE_URL." in html
+    assert "Canonical address:" in html
+    assert "Editing disabled" not in html
     assert 'href="https://archivebox.example.test"' in html
     assert ">https://archivebox.example.test</a>" in html
-    assert "to make changes." in html
 
 
 def test_configured_base_url_accepts_its_isolated_admin_subdomain():

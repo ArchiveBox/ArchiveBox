@@ -20,6 +20,7 @@ from archivebox.api.webhook_events import (
     executing_webhook,
     action_in_progress,
     event_payload,
+    unsubscribed_instance,
 )
 
 
@@ -76,6 +77,8 @@ def warning_error_handler(hook: Any, error: Exception | None) -> None:
 
 def transaction_on_commit_task_handler(hook: Callable[..., None], **kwargs: Any) -> None:
     if action_in_progress():
+        return
+    if hook is default_hook_handler and kwargs["method"] in ("CREATE", "UPDATE") and unsubscribed_instance.get() is kwargs["instance"]:
         return
     if hook is default_hook_handler and kwargs["method"] in RELATIONSHIP_EVENTS and (relationship := active_relationship.get()):
         kwargs["metadata"] = {**kwargs.get("metadata", {}), "relationship": relationship}

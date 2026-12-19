@@ -19,7 +19,7 @@
             <span class="metric-badge" id="metric-indexing" tabindex="0" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 6h13M8 12h13M8 18h13M3 6h1m-1 6h1m-1 6h1"/></svg><span class="metric-text">Indexing —</span></span>
         </div>
         <div class="header-right">
-            <button class="toggle-btn" id="progress-collapse" title="Toggle details" aria-expanded="{% if progress_auto_expand %}true{% else %}false{% endif %}">
+            <button class="toggle-btn" id="progress-collapse" title="Toggle details" disabled aria-expanded="{% if progress_auto_expand %}true{% else %}false{% endif %}">
                 {% if progress_auto_expand %}Hide{% else %}Details{% endif %}
             </button>
         </div>

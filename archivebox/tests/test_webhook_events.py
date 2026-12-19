@@ -265,6 +265,69 @@ def test_registered_process_status_events_follow_real_subprocess(tmp_path):
         assert payload["event"] == event and payload["status"] == status
 
 
+def test_hook_writes_check_unrelated_rules_once_and_see_new_subscriptions(tmp_path):
+    import sys
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+    from archivebox.core.models import ArchiveResult
+    from archivebox.machine.models import Machine, NetworkInterface
+
+    actions = [{"type": "python", "code": "import sys; print(sys.stdin.read())"}]
+    subscription("snapshot only", "CAPTURE_COMPLETED", actions)
+    crawl = Crawl.objects.create(urls="https://news.ycombinator.com/")
+    snapshot = Snapshot.objects.create(crawl=crawl, url="https://news.ycombinator.com/")
+    result = ArchiveResult(snapshot=snapshot, plugin="wget", hook_name="on_Snapshot__wget", status="started")
+    Process.current()
+    process = Process(
+        machine=Machine.current(),
+        iface=NetworkInterface.current(),
+        cmd=[sys.executable, "-c", "print('child completed')"],
+        pwd=str(tmp_path),
+        status=Process.StatusChoices.RUNNING,
+    )
+    for row in (result, process):
+        with CaptureQueriesContext(connection) as queries:
+            row.save()
+        lookups = [q for q in queries if Rule._meta.db_table in q["sql"]]
+        assert len(lookups) == 1
+
+    result.status = "succeeded"
+    with CaptureQueriesContext(connection) as queries:
+        result.save(update_fields=["status"])
+    assert len([q for q in queries if Rule._meta.db_table in q["sql"]]) == 1
+
+    # Another node can register a rule between writes to the same instance.
+    hook = Rule(name="result completion", ref="archivebox.core.models.ArchiveResult", signal="CAPTURE_COMPLETED", actions=actions)
+    hook.full_clean()
+    hook.save()
+    result.status = "failed"
+    result.save(update_fields=["status"])
+    payload = json.loads(records(hook).get().stdout)
+    assert payload["id"] == str(result.pk) and payload["status"] == "failed"
+
+
+def test_result_update_can_subscribe_before_commit():
+    from archivebox.core.models import ArchiveResult
+
+    crawl = Crawl.objects.create(urls="https://news.ycombinator.com/")
+    snapshot = Snapshot.objects.create(crawl=crawl, url="https://news.ycombinator.com/")
+    result = ArchiveResult.objects.create(snapshot=snapshot, plugin="wget", hook_name="on_Snapshot__wget", status="started")
+    with transaction.atomic():
+        result.status = "succeeded"
+        result.save(update_fields=["status"])
+        hook = Rule(
+            name="result update",
+            ref="archivebox.core.models.ArchiveResult",
+            signal="UPDATE",
+            actions=[{"type": "python", "code": "import sys; print(sys.stdin.read())"}],
+        )
+        hook.full_clean()
+        hook.save()
+        assert not records(hook).exists()
+    payload = json.loads(records(hook).get().stdout)
+    assert payload["id"] == str(result.pk) and payload["status"] == "succeeded"
+
+
 def test_process_heartbeat_does_not_read_or_emit_unsaved_status(tmp_path):
     import sys
     from django.db import connection

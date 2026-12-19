@@ -33,7 +33,7 @@ uv = "2026-10-23T00:00:00Z"
 
 [[package]]
 name = "abx-dl"
-version = "1.14.75"
+version = "1.14.92"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "abx-plugins" },
@@ -47,14 +47,14 @@ dependencies = [
     { name = "rich" },
     { name = "rich-click" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/fd/90/41c375e2db8ba48dcd10b40909edb6116bcc5faf134e1dbfd9cd5713fc4b/abx_dl-1.14.75.tar.gz", hash = "sha256:1c118c420dba8a6da2ce30940c0bd6d8d3754e94f1f984bd1a356b851d5576c8", size = 127573, upload-time = "2026-12-19T07:53:03.109Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/71/0e/b17f6d96678c4bd97f5abf453e95f5ab5b8480e1a7f03b5ab87d3670e3cc/abx_dl-1.14.92.tar.gz", hash = "sha256:05da2a9feabc2ae85372eec8a0ef279506de5a5d3d1ee5965f3bde01a5d040b4", size = 128167, upload-time = "2026-12-19T17:45:52.107Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/89/c1/4ccd98aa99b8a3e66af8b6b3b14c9c3dfb517dd1cf9c77fb31bddb066e66/abx_dl-1.14.75-py3-none-any.whl", hash = "sha256:c16242fc3f41c1b64dd8764cc899c3fb6563d6b85658290eedd28aa324b7d028", size = 131320, upload-time = "2026-12-19T07:53:01.833Z" },
+    { url = "https://files.pythonhosted.org/packages/3d/15/fe961a6d459f41233433ab5264b36cc01ae0900c24db299e6b39900dc765/abx_dl-1.14.92-py3-none-any.whl", hash = "sha256:a28f9de899dafb9c3741658ed29970e01a66cb2d30ba757e37324ebf16ba1f83", size = 131936, upload-time = "2026-12-19T17:45:50.405Z" },
 ]
 
 [[package]]
 name = "abx-plugins"
-version = "1.14.199"
+version = "1.14.224"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "abxbus" },
@@ -66,9 +66,9 @@ dependencies = [
     { name = "uv" },
     { name = "warcio" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/d6/11/4a82c3f2f7cec0537c3b539d4a5968a00981b0686b0b4c04eb957d57fa57/abx_plugins-1.14.199.tar.gz", hash = "sha256:2515e773455afecef9ea0b772a8ad0ca9ed5d627c38c2f09487c150a18f8d52a", size = 24860898, upload-time = "2026-12-19T07:40:54.99Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/30/6a/ad1e125c0933207ecd1ea86207969266cf669d97c37e9577dd18e9792a90/abx_plugins-1.14.224.tar.gz", hash = "sha256:d611ee87cbbf0863eff140fb7848fa9680e3cfc0b70bfb061135bb2460f148e8", size = 24885981, upload-time = "2026-12-19T17:38:12.083Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/1c/02/7e0138e7404ee1e62b5bdd8a39ebc07fc3cf1b1447e646926ac5484cf4b3/abx_plugins-1.14.199-py3-none-any.whl", hash = "sha256:1db21a012f67c34070453d30db2df86260bf8939f50b4c83c2ec23580cf6ef7d", size = 25299979, upload-time = "2026-12-19T07:40:51.225Z" },
+    { url = "https://files.pythonhosted.org/packages/b8/b5/0128871e05ca3df0f3bd5cfc73afe71d63d3e16a1a97b7d699d0ace4124b/abx_plugins-1.14.224-py3-none-any.whl", hash = "sha256:90e03d3276695ab2199d18a25548d3e773f8c81e90edcf6b52c073d050a16a88", size = 25334824, upload-time = "2026-12-19T17:38:08.852Z" },
 ]
 
 [package.optional-dependencies]
@@ -141,20 +141,8 @@ wheels = [
 ]
 
 [[package]]
-name = "apache-libcloud"
-version = "3.9.1"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "requests" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/f0/ed/555a1869de19413efc270078632a8f9a049828ab65f2cc09fd61e6ba3f15/apache_libcloud-3.9.1.tar.gz", hash = "sha256:b65eaa5ac32b28a0f9555e6a223dba39e73b99b682cd849624587ce7bc251661", size = 2582796, upload-time = "2026-04-21T07:09:45.939Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/ed/fd/6dbe8405dfbd6980513af65901548e3ee894a2879f3be1627830f023e38e/apache_libcloud-3.9.1-py3-none-any.whl", hash = "sha256:362806efe3602a781afa0b0c8ad2e8963a708c8d5957fb999735c1cc1e0762d2", size = 3817284, upload-time = "2026-04-21T07:09:43.515Z" },
-]
-
-[[package]]
 name = "archivebox"
-version = "0.9.80rc391"
+version = "0.9.80rc442"
 source = { editable = "." }
 dependencies = [
     { name = "abx-dl" },
@@ -210,7 +198,7 @@ all = [
     { name = "django-auth-ldap" },
     { name = "django-autotyping" },
     { name = "django-debug-toolbar" },
-    { name = "django-storages", extra = ["azure", "dropbox", "google", "libcloud", "sftp"] },
+    { name = "django-storages", extra = ["azure", "dropbox", "google", "sftp"] },
     { name = "djdt-flamegraph" },
     { name = "ipdb" },
     { name = "pyasn1" },
@@ -236,7 +224,7 @@ saml = [
     { name = "django-allauth", extra = ["saml", "socialaccount"] },
 ]
 storage = [
-    { name = "django-storages", extra = ["azure", "dropbox", "google", "libcloud", "sftp"] },
+    { name = "django-storages", extra = ["azure", "dropbox", "google", "sftp"] },
 ]
 
 [package.dev-dependencies]
@@ -302,8 +290,8 @@ test = [
 
 [package.metadata]
 requires-dist = [
-    { name = "abx-dl", specifier = "==1.14.75" },
-    { name = "abx-plugins", extras = ["opencode"], specifier = "==1.14.199" },
+    { name = "abx-dl", specifier = "==1.14.92" },
+    { name = "abx-plugins", extras = ["opencode"], specifier = "==1.14.224" },
     { name = "abxbus", specifier = "==2.5.109" },
     { name = "abxpkg", specifier = "==1.13.234" },
     { name = "archivebox", extras = ["allauth"], marker = "extra == 'saml'" },
@@ -328,7 +316,7 @@ requires-dist = [
     { name = "django-ninja", specifier = ">=1.7.3" },
     { name = "django-object-actions", specifier = ">=4.3.0" },
     { name = "django-signal-webhooks", specifier = ">=0.3.0" },
-    { name = "django-storages", extras = ["azure", "dropbox", "google", "libcloud", "sftp"], marker = "extra == 'storage'", specifier = ">=1.14.6" },
+    { name = "django-storages", extras = ["azure", "dropbox", "google", "sftp"], marker = "extra == 'storage'", specifier = ">=1.14.6" },
     { name = "django-storages", extras = ["s3"], specifier = ">=1.14.6" },
     { name = "django-stubs", specifier = ">=5.0.4" },
     { name = "djdt-flamegraph", marker = "extra == 'debug'", specifier = ">=0.2.13" },
@@ -1276,9 +1264,6 @@ dropbox = [
 ]
 google = [
     { name = "google-cloud-storage" },
-]
-libcloud = [
-    { name = "apache-libcloud" },
 ]
 s3 = [
     { name = "boto3" },

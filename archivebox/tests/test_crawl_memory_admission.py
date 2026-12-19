@@ -264,15 +264,14 @@ def test_sealed_plugin_request_survives_resource_deferral(cached_abxpkg_lib_dir)
 
 @pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize("explicit_snapshots", [False, True], ids=["projected", "explicit"])
-def test_runner_can_capture_with_a_previous_peak_larger_than_available_memory(monkeypatch, explicit_snapshots, fresh_memory_history):
+def test_runner_can_capture_with_a_previous_peak_larger_than_available_memory(explicit_snapshots, fresh_memory_history):
+    import psutil
+
     from archivebox.workers.resource_admission import resource_admission
 
-    # Keep both caller paths and the real parser; control only the resource
-    # sample so the previous capture peaks higher than this one can need.
-    monkeypatch.setattr(resource_admission, "memory_headroom", lambda **kwargs: 3 * 1024**3)
-    monkeypatch.setattr(resource_admission, "_checked_at", float("inf"))
-    monkeypatch.setattr(resource_admission, "_reason", None)
-    resource_admission.observed_snapshot_cost = 4_576_567_296
+    previous_peak = psutil.virtual_memory().total + psutil.swap_memory().total + 1
+    assert previous_peak > resource_admission.memory_headroom()
+    resource_admission.observed_snapshot_cost = previous_peak
 
     crawl = Crawl.objects.create(
         urls="https://archivebox.io/",
@@ -291,9 +290,20 @@ def test_runner_can_capture_with_a_previous_peak_larger_than_available_memory(mo
         wait_for_resources=False,
     )
 
+    # A short parser can exit between samples. Keep resident pages through
+    # the runner's completion sample so this exercises a measured smaller
+    # peak. Zero measured growth deliberately preserves the old estimate.
+    buffers = []
+
+    def hold_capture_memory(event: SnapshotCompletedEvent):
+        if event.snapshot_id == str(snapshot.pk):
+            buffers.append(bytearray(b"x") * (32 * 1024 * 1024))
+
+    runner.bus.on(SnapshotCompletedEvent, hold_capture_memory)
     asyncio.run(runner.run())
     snapshot.refresh_from_db()
     assert not runner._resource_deferred
     assert snapshot.status == "sealed"
     assert ArchiveResult.objects.filter(snapshot=snapshot, plugin="parse_txt_urls", status="succeeded").exists()
-    assert resource_admission.observed_snapshot_cost < 4_576_567_296
+    assert len(buffers) == 1
+    assert previous_peak // 2 < resource_admission.observed_snapshot_cost < previous_peak

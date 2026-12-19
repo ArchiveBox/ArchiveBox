@@ -1312,6 +1312,8 @@
         setCollapsedState(!isCollapsed);
     }
     collapseBtn.addEventListener('click', toggleDetails);
+    // A click before the deferred script ran used to leave the panel collapsed.
+    collapseBtn.disabled = false;
     monitor.addEventListener('click', function(event) {
         // Only blank surfaces toggle. Badges retain their tooltips and the
         // crawl tree, preview and action buttons handle their own interactions.

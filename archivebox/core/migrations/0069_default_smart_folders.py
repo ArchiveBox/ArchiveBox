@@ -1,0 +1,89 @@
+"""Seed the sidebar once, while a new collection still has only Inbox."""
+
+from django.db import migrations
+from django.utils import timezone
+
+# Keep the initial searches editable like any other saved search. A wildcard
+# includes the apex and its subdomains, without matching lookalike hostnames.
+NEWS = """
+apnews.com reuters.com afp.com bbc.com bbc.co.uk cnn.com npr.org pbs.org cbsnews.com nbcnews.com
+abcnews.go.com foxnews.com cnbc.com washingtonpost.com nytimes.com wsj.com bloomberg.com ft.com economist.com theguardian.com
+theatlantic.com theintercept.com time.com politico.com axios.com vox.com slate.com propublica.org forbes.com fortune.com
+usatoday.com latimes.com bostonglobe.com sfchronicle.com chicagotribune.com seattletimes.com miamiherald.com denverpost.com nypost.com thehill.com
+aljazeera.com dw.com france24.com euronews.com independent.co.uk telegraph.co.uk sky.com irishtimes.com spiegel.de lemonde.fr
+lefigaro.fr elpais.com corriere.it repubblica.it faz.net sueddeutsche.de nzz.ch svt.se nrk.no yle.fi
+cbc.ca ctvnews.ca theglobeandmail.com thestar.com abc.net.au smh.com.au theage.com.au rnz.co.nz nzherald.co.nz scmp.com
+japantimes.co.jp nhk.or.jp nikkei.com straitstimes.com channelnewsasia.com thehindu.com indianexpress.com ndtv.com hindustantimes.com dawn.com
+news24.com dailymaverick.co.za nation.africa globo.com folha.uol.com.br clarin.com lanacion.com.ar eluniversal.com.mx buenosairesherald.com riotimesonline.com
+arstechnica.com theverge.com wired.com techcrunch.com theregister.com engadget.com scientificamerican.com nature.com science.org newscientist.com
+"""
+SOCIAL = """
+x.com twitter.com facebook.com fb.com instagram.com threads.net threads.com whatsapp.com wa.me t.me
+telegram.org reddit.com redd.it news.ycombinator.com youtube.com youtu.be tiktok.com linkedin.com bsky.app mastodon.social
+tumblr.com pinterest.com snapchat.com discord.com discord.gg twitch.tv quora.com stackoverflow.com stackexchange.com lemmy.world
+lobste.rs slashdot.org metafilter.com digg.com meetup.com nextdoor.com medium.com substack.com flickr.com imgur.com
+weibo.com wechat.com qq.com vk.com douyin.com bilibili.com zhihu.com line.me kakaotalk.com dev.to
+"""
+
+
+def domains(hosts):
+    return "domain:" + ",".join(f"*.{host}" for host in hosts.split())
+
+
+def create_default_folders(apps, schema_editor):
+    alias = schema_editor.connection.alias
+    Folder = apps.get_model("core", "Folder")
+    folders = Folder.objects.using(alias)
+    # Folders are collection-wide. Do not add anything on login or disturb
+    # an existing archive, including one whose owner removed or renamed Inbox.
+    if apps.get_model("core", "Snapshot").objects.using(alias).exists():
+        return
+    if list(folders.values_list("name", flat=True)[:2]) != ["📥 Inbox"]:
+        return
+
+    folders.create(name="⭐️ Favorites", position=1, rules={"field": "tags__name", "lookup": "icontains", "value": "⭐"})
+
+    def group(name, position, children):
+        parent = folders.create(name=name, position=position, rules={"field": "folder", "lookup": "in_children", "value": "self"})
+        folders.bulk_create([Folder(parent=parent, position=i, name=label, rules=rules) for i, (label, rules) in enumerate(children)])
+
+    group(
+        "🗂️ Media Types",
+        2,
+        [
+            ("📰 News", {"query": f"domain:news,journal,times OR plugins:readability OR {domains(NEWS)}"}),
+            ("🎥 Videos", {"query": "(domain:*.youtube.com,*.youtu.be,*.vimeo.com OR plugins:ytdlp) AND output_size__gte:50MB"}),
+            ("💬 Social Media", {"query": domains(SOCIAL)}),
+            ("✉️ Email & Calendar", {"query": "domain:mail OR plugins:email OR plugins:calendar OR url:calendar"}),
+            (
+                "👾 Developer",
+                {
+                    "query": "plugins:git OR plugins:packageregistry OR domain:*.github.com,*.gitlab.com,*.bitbucket.org,*.pypi.org,*.npmjs.com",
+                },
+            ),
+        ],
+    )
+
+    def size(lookup, amount, unit="MB"):
+        return {"field": "output_size", "lookup": lookup, "value": {"amount": amount, "unit": unit}}
+
+    # These are overlapping thresholds. Only the 250 MB view stops at 1 GB.
+    group(
+        "Sizes",
+        3,
+        [
+            (">1GB", size("gte", "1", "GB")),
+            (">250mb", {"op": "AND", "sort": "output_size", "rules": [size("gte", "250"), size("lt", "1", "GB")]}),
+            (">50mb", size("gte", "50")),
+            (">20mb", size("gte", "20")),
+            ("<1mb", size("lt", "1")),
+        ],
+    )
+    year = timezone.now().year
+    group("Years", 4, [(str(y), {"query": f"bookmarked:{y}"}) for y in range(year, year - 5, -1)])
+
+
+class Migration(migrations.Migration):
+    dependencies = [("core", "0068_repair_snapshot_tag_id")]
+    # Removing the defaults on reversal could destroy a user's edited folders.
+    operations = [migrations.RunPython(create_default_folders, migrations.RunPython.noop)]

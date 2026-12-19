@@ -53,8 +53,7 @@ def test_config_widget_overrides_in_browser(initialized_archive, browser_runtime
             for surface in ("add", "persona"):
                 if surface == "add":
                     expect(page).to_have_url(base + "/add/")
-                    page.locator("#more-options > summary").click()
-                    page.locator(".crawl-options > summary").filter(has_text="Crawl Plugins").click()
+                    page.locator(".crawl-options > summary").filter(has_text="Crawl plugins").click()
                 else:
                     page.goto(base + "/admin/personas/persona/")
                     page.get_by_role("link", name="Widget Review", exact=True).click()

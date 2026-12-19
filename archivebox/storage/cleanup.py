@@ -36,8 +36,6 @@ def destination():
     }
     if "params" in target:
         target["params"] = {k: v for k, v in target["params"].items() if k != "password"}
-    if "provider_name" in options or config["BACKEND"].endswith(".LibCloudStorage"):
-        target["provider"] = {k: v for k, v in settings.LIBCLOUD_PROVIDERS[options.get("provider_name", "default")].items() if k != "key"}
     return hashlib.sha256(json.dumps([config["BACKEND"], target], sort_keys=True, default=str).encode()).hexdigest()
 
 

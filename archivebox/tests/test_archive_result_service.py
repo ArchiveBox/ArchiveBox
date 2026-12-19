@@ -356,6 +356,9 @@ def test_archiveresult_event_create_uses_one_result_lookup():
     from django.db import connection
     from django.test.utils import CaptureQueriesContext
 
+    from archivebox.api.models import Rule
+    from archivebox.core.models import ArchiveResult
+    from archivebox.machine.models import Process
     from archivebox.services.archive_result_service import _save_archiveresult_event_to_db
 
     snapshot = _create_snapshot()
@@ -366,15 +369,38 @@ def test_archiveresult_event_create_uses_one_result_lookup():
         status="failed",
     )
 
-    with CaptureQueriesContext(connection) as queries:
-        _save_archiveresult_event_to_db(event, None)
+    # A URL excluded by the plugin can report its result without spawning a
+    # process. Both the first report and a correction should need just one read.
+    first_id = None
+    for status in ("failed", "noresults"):
+        event.status = status
+        with CaptureQueriesContext(connection) as queries:
+            _save_archiveresult_event_to_db(event, None)
+        reads = [q["sql"] for q in queries if q["sql"].lstrip().upper().startswith("SELECT")]
+        assert len(reads) == 1
+        assert 'FROM "core_snapshot"' in reads[0]
+        assert 'LEFT OUTER JOIN "core_archiveresult"' in reads[0]
+        assert Rule._meta.db_table in reads[0]
+        result = ArchiveResult.objects.get(snapshot=snapshot)
+        assert result.status == status and result.process_id is None
+        if status == "failed":
+            first_id = result.pk
+        else:
+            assert result.pk == first_id
 
-    result_lookups = [
-        query["sql"]
-        for query in queries
-        if query["sql"].lstrip().upper().startswith("SELECT") and 'FROM "core_archiveresult"' in query["sql"]
-    ]
-    assert len(result_lookups) == 1
+    # Another node can add a rule between reports, even for a prior hook.
+    rule = Rule(
+        name="result correction",
+        ref="archivebox.core.models.ArchiveResult",
+        signal="UPDATE",
+        actions=[{"type": "python", "code": "import sys; print(sys.stdin.read())"}],
+    )
+    rule.full_clean()
+    rule.save()
+    event.status = "failed"
+    _save_archiveresult_event_to_db(event, None)
+    payload = json.loads(Process.objects.get(worker_type="rule", env__ARCHIVEBOX_RULE_ID=str(rule.pk)).stdout)
+    assert payload["id"] == str(result.pk) and payload["status"] == "failed"
 
 
 def test_failed_shipped_title_hook_projects_failure_without_overwriting_title(tmp_path, cached_abxpkg_lib_dir):

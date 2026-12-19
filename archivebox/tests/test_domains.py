@@ -47,6 +47,18 @@ def test_domain_persona_choices_load_only_names(admin_client, admin_user):
     assert '"personas_persona"."config"' not in choice_queries[0]
 
 
+def test_domain_crawl_uses_crawl_timeout_default(admin_client):
+    from archivebox.crawls.models import Crawl
+
+    page = admin_client.get("/admin/domains/", HTTP_HOST=ADMIN_TEST_HOST)
+    assert page.status_code == 200
+    minutes = page.context["form"]["timeout_minutes"].value()
+    assert minutes == 30 * 24 * 60
+    response = admin_client.post("/admin/domains/", clone_data(timeout_minutes=str(minutes)), HTTP_HOST=ADMIN_TEST_HOST)
+    assert response.status_code == 302
+    assert Crawl.objects.get().config["CRAWL_TIMEOUT"] == 2_592_000
+
+
 def test_siteclone_form_creates_bounded_crawl(admin_client):
     from archivebox.crawls.models import Crawl
 

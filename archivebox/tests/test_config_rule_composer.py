@@ -132,7 +132,7 @@ def test_url_rule_composer_uses_crawl_filter_semantics(initialized_archive):
         stop_archivebox_process(server)
 
 
-def test_add_rule_composer_and_concurrency_save_existing_values(initialized_archive, browser_runtime):
+def test_add_rule_composer_and_concurrency_save_existing_values(initialized_archive, browser_runtime, tmp_path):
     root = initialized_archive
     create_admin_and_token(root)
     port = get_free_port()
@@ -178,11 +178,39 @@ def test_add_rule_composer_and_concurrency_save_existing_values(initialized_arch
             expect(whole_domain).to_be_visible()
             import_urls.click()
             expect(page.locator("#submit")).to_be_hidden()
-            expect(page.get_by_role("link", name=re.compile("Importers"))).to_have_attribute("href", "/admin/importers/")
-            expect(page.get_by_role("link", name=re.compile("Browser extension"))).to_have_attribute(
-                "href",
-                "https://extension.archivebox.io/",
-            )
+            imports = page.locator("#import-options")
+            assert imports.evaluate("panel => panel.offsetWidth === document.querySelector('.add-tasks').offsetWidth")
+            assert imports.evaluate("panel => panel.scrollWidth <= panel.clientWidth")
+            custom = imports.get_by_role("link", name="Custom Importer", exact=True)
+            expect(imports.locator("hr + a").filter(has_text="Custom Importer")).to_be_visible()
+            expect(custom.locator("xpath=following-sibling::a[1]")).to_have_text("RSS Feed")
+            with page.expect_popup() as popup:
+                custom.click()
+            setup = popup.value
+            expect(setup).to_have_url(base + "/admin/importers/#custom-importer")
+            expect(setup.locator('#custom-importer form[action="/admin/importers/custom/"] button')).to_be_in_viewport()
+            setup.close()
+            for label, href in {
+                "Social Media": "/admin/importers/",
+                "Via browser extension": "https://extension.archivebox.io/",
+                "ArchiveBox for iOS": "https://app.archivebox.io/",
+                "ArchiveBox for Android": "https://android.archivebox.io/",
+                "REST API": "/api/v1/docs#/ArchiveBox%20CLI%20Sub-Commands/archivebox_api_v1_cli_cli_add",
+                "CLI": "https://github.com/ArchiveBox/ArchiveBox/wiki/Usage#import-a-list-of-urls-from-a-text-file",
+            }.items():
+                link = imports.get_by_role("link", name=label, exact=True)
+                expect(link).to_be_visible()
+                expect(link).to_have_attribute("href", href)
+                expect(link).to_have_attribute("target", "_blank")
+            source = tmp_path / "links.txt"
+            source.write_text("https://www.w3.org/DesignIssues/Architecture.html")
+            with page.expect_file_chooser() as picker:
+                imports.get_by_role("button", name="Upload file (or drag)").click()
+            picker.value.set_files(source)
+            expect(save).to_have_attribute("aria-pressed", "true")
+            expect(page.locator('[name="url"]')).to_have_value("https://example.com/docs/article\n" + source.read_text())
+            page.locator('[name="url"]').fill("https://example.com/docs/article")
+            import_urls.click()
             follow = page.get_by_role("button", name=re.compile("Follow links"))
             follow.click()
             expect(page.locator('[name="url"]')).to_have_value("https://example.com/docs/article")
@@ -194,11 +222,16 @@ def test_add_rule_composer_and_concurrency_save_existing_values(initialized_arch
             import_urls.click()
             save.click()
             expect(one_hop).to_be_checked()
-            page.get_by_role("radio", name="Just these URLs").check()
-            expect(page.locator('[name="depth"][value="0"]')).to_be_checked()
-            expect(page.locator("#filter-summary")).to_have_text("Just these URLs")
-            page.locator("#more-options > summary").click()
             limits = page.locator("#crawl-limits")
+            just_urls = page.get_by_role("radio", name="Just these URLs")
+            just_urls.check()
+            expect(page.locator('[name="depth"][value="0"]')).to_be_checked()
+            expect(limits).to_have_js_property("open", False)
+            limits.locator(":scope > summary").click()
+            expect(limits.locator(".url-filters-grid")).to_be_visible()
+            expect(page.locator("#filter-summary")).to_have_text("Just these URLs")
+            just_urls.click()
+            expect(limits).to_have_js_property("open", False)
             expect(limits.locator(".crawl-limit-field[open]")).to_have_count(0)
             editors = page.locator(".url-filters-grid > details")
             expect(editors).to_have_count(2)
@@ -210,6 +243,7 @@ def test_add_rule_composer_and_concurrency_save_existing_values(initialized_arch
             expect(deny.locator(".config-rule-builder")).to_be_hidden()
             expect(allow.locator(".config-rule-builder")).to_be_hidden()
             one_hop.check()
+            expect(limits).to_have_js_property("open", True)
             deny.locator(":scope > summary").click()
             expect(deny.locator(".config-rule-builder")).to_be_visible()
             page.set_viewport_size({"width": 375, "height": 812})
@@ -228,7 +262,10 @@ def test_add_rule_composer_and_concurrency_save_existing_values(initialized_arch
             })""")
             page.set_viewport_size({"width": 1440, "height": 1100})
             for hops in (2, 3, 4, 1):
+                limits.locator(":scope > summary").click()
+                expect(limits).to_have_js_property("open", False)
                 page.get_by_role("radio", name=f"+{hops}" if hops > 1 else "+1 hop out", exact=True).check()
+                expect(limits).to_have_js_property("open", True)
                 if hops != 2:
                     deny.locator(":scope > summary").click()
                 expect(deny.locator(".config-rule-builder")).to_be_visible()
@@ -241,9 +278,24 @@ def test_add_rule_composer_and_concurrency_save_existing_values(initialized_arch
             expect(page.locator("#filter-summary")).to_have_text("1 hop")
             expect(page.locator("#more-depths")).to_be_hidden()
             expect(page.get_by_role("radio", name="+3", exact=True)).to_be_visible()
+            four = page.get_by_role("radio", name="+4", exact=True)
+            four_label = page.locator('#id_depth input[value="4"] + span')
+            selected = page.locator("#id_depth input:checked + span").evaluate("el => getComputedStyle(el).backgroundColor")
+            whole_domain.click()
+            expect(whole_domain).to_have_attribute("aria-pressed", "true")
+            expect(whole_domain).to_have_css("background-color", selected)
+            expect(four_label).not_to_have_css("background-color", selected)
+            expect(four).to_be_checked()
+            assert page.locator("#add-form").evaluate("form => new FormData(form).getAll('depth')") == ["4"]
+            # A click on the already checked +4 radio doesn't fire change.
+            four.click()
+            expect(whole_domain).to_have_attribute("aria-pressed", "false")
+            expect(four_label).to_have_css("background-color", selected)
+            expect(whole_domain).not_to_have_css("background-color", selected)
             whole_domain.click()
             whole_domain.click()
-            expect(page.get_by_role("radio", name="+4", exact=True)).to_be_checked()
+            expect(whole_domain).to_have_attribute("aria-pressed", "true")
+            expect(four).to_be_checked()
             expect(page.locator('[name="url"]')).to_have_value("https://example.com/docs/article\nhttps://example.com/sitemap.xml")
             same_domain = page.locator('[name="url_filters_same_domain_only"]')
             expect(same_domain).to_be_checked()
@@ -260,6 +312,7 @@ def test_add_rule_composer_and_concurrency_save_existing_values(initialized_arch
             expect(deny.locator(".config-rule-raw")).to_have_value("")
             same_domain.uncheck()
             one_hop.check()
+            expect(whole_domain).to_have_attribute("aria-pressed", "false")
             allow.locator(":scope > summary").click()
             expect(allow.locator(".config-rule-builder")).to_be_visible()
             expect(allow.locator(".config-rule-raw")).to_be_hidden()
@@ -322,7 +375,7 @@ def test_add_rule_composer_and_concurrency_save_existing_values(initialized_arch
                 page.screenshot(path=str(artifacts / "add.png"), full_page=True)
             # Opening Add and editing its rules never opens the folder picker.
             assert not folder_requests, folder_requests
-            page.locator(".advanced-section > summary").click()
+            page.locator("#more-options > summary").click()
             page.locator('[name="start_paused"]').check()
             page.locator('#add-form button[type="submit"]').click()
             page.wait_for_url(re.compile(r"/admin/crawls/crawl/"))

@@ -183,6 +183,7 @@ def test_sidebar_modes_in_browser(live_server, admin_user, browser_runtime, tmp_
     }
     machine.save(update_fields=["config"])
     Folder.objects.get_or_create(name="📥 Inbox")
+    initial_roots = Folder.objects.filter(parent=None).count()
     research = Folder.objects.create(name="Research")
     folders = {
         "Web archiving": Folder.objects.create(name="Web archiving", parent=research),
@@ -348,7 +349,7 @@ def test_sidebar_modes_in_browser(live_server, admin_user, browser_runtime, tmp_
         page.goto(f"{origin}/admin/core/snapshot/?sidebar=domains&domain=*.djangoproject.com")
         expect(page.locator("#result_list tbody tr")).to_have_count(2)
         choose("Folders")
-        expect(sidebar.locator('.folder-row[data-parent-id=""]')).to_have_count(4)
+        expect(sidebar.locator('.folder-row[data-parent-id=""]')).to_have_count(initial_roots + 3)
         expect(sidebar.get_by_role("link", name="Web archiving", exact=True)).to_be_visible()
         expect(sidebar.get_by_role("link", name="Python & Django", exact=True)).to_be_visible()
         public = browser.new_page(viewport={"width": 1440, "height": 1000})

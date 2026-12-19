@@ -319,7 +319,7 @@ class AddLinkForm(PluginConfigFormMixin, forms.Form):
         required=True,
     )
     start_paused = forms.BooleanField(
-        label="Start paused",
+        label="Start Paused",
         initial=False,
         required=False,
     )

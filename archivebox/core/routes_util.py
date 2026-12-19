@@ -25,6 +25,7 @@ def build_snapshot_export_urls(filters, *, api=False, request=None) -> dict[str,
     from django.urls import reverse
     from archivebox.core.exports import normalize_export_query, snapshot_admin_sort
     from archivebox.search.config import get_search_mode
+    from archivebox.search.query import SNAPSHOT_PROVENANCE_SCOPES
 
     query = normalize_export_query(filters)
     if query.get("q") and request is not None:
@@ -55,7 +56,9 @@ def build_snapshot_export_urls(filters, *, api=False, request=None) -> dict[str,
     urls = {format: paths[format] + suffix for format in formats}
     if api:
         urls = {"rss_public": urls.pop("rss"), **urls}
-    else:
+    # Public feeds reject admin-only provenance filters. Never offer a link
+    # that would have to drop the selected scope to return a usable feed.
+    elif not any(query.get(scope) for scope in SNAPSHOT_PROVENANCE_SCOPES):
         public_query = query.copy()
         public_query["public_only"] = "1"
         urls = {

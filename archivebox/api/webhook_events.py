@@ -19,6 +19,49 @@ RELATIONSHIP_EVENTS = {"M2M_ADD", "M2M_REMOVE", "M2M_CLEAR"}
 TAG_EVENTS = {"TAGGED", "UNTAGGED"}
 
 
+# A Process or ArchiveResult write can trigger CRUD, lifecycle and folder
+# checks. Share a negative lookup only across signals for that exact save.
+unsubscribed_instance: ContextVar[object | None] = ContextVar("unsubscribed_instance", default=None)
+
+
+def hook_subscriptions(model):
+    from django.db.models import Q
+
+    scope = Q(ref=reference_for_model(model))
+    if model._meta.label_lower == "core.archiveresult":
+        # Related result changes can move the parent Snapshot between folders.
+        scope |= Q(ref="archivebox.core.models.Snapshot", signal__in=["FOLDER_ENTERED", "FOLDER_LEFT"])
+    return get_webhook_model().objects.filter(scope, enabled=True)
+
+
+@contextmanager
+def check_hook_subscriptions(instance, update_fields, using, *, subscribed=None):
+    # In a transaction a subscription can be created after save but before
+    # on_commit. Preserve the deferred lookup there. Process heartbeats have
+    # no status transition and already need only one lookup.
+    result = instance._meta.label_lower == "core.archiveresult"
+    if (
+        (not result and update_fields is not None and "status" not in update_fields)
+        or action_in_progress()
+        or not transaction.get_autocommit(using)
+    ):
+        yield
+        return
+    # The hook projection can load this check with its identity lookup.
+    # Never cache the answer on the model: a later save needs a fresh read.
+    if subscribed is None:
+        subscribed = hook_subscriptions(type(instance)).exists()
+    if subscribed:
+        yield
+        return
+
+    token = unsubscribed_instance.set(instance)
+    try:
+        yield
+    finally:
+        unsubscribed_instance.reset(token)
+
+
 def relationship_fields(model):
     # A forward field identifies the actual relation of the object initiating
     # the operation. Existing generic subscriptions also receive reverse events.
@@ -302,7 +345,7 @@ def register_lifecycle_signals():
     webhook_event.connect(explicit_event, weak=False, dispatch_uid="archivebox.webhook.explicit")
 
     def before_save(sender, instance, raw=False, update_fields=None, **kwargs):
-        if raw or action_in_progress() or not getattr(sender, "webhook_status_events", {}):
+        if raw or unsubscribed_instance.get() is instance or action_in_progress() or not getattr(sender, "webhook_status_events", {}):
             return
         # Heartbeats and metadata saves cannot persist a status transition.
         # Apart from wasting a SELECT, comparing their in-memory status can
@@ -314,7 +357,7 @@ def register_lifecycle_signals():
         )
 
     def after_save(sender, instance, raw=False, **kwargs):
-        if raw or action_in_progress() or not hasattr(instance, "_webhook_previous_status"):
+        if raw or unsubscribed_instance.get() is instance or action_in_progress() or not hasattr(instance, "_webhook_previous_status"):
             return
         previous = instance._webhook_previous_status
         del instance._webhook_previous_status

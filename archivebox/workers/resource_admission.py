@@ -47,6 +47,22 @@ def snapshot_memory_requirement(observed_cost: int, *, active: bool) -> int:
     return observed_cost if active else min(observed_cost, IDLE_SNAPSHOT_HEADROOM_BYTES)
 
 
+def zfs_arc_reclaimable_bytes(meminfo: dict[str, int], arc: dict[str, int], pc_percent: int) -> int:
+    """Estimate clean ZFS data outside Linux MemAvailable, in bytes."""
+    # A container can see a virtualized meminfo alongside host-wide ARC stats.
+    if meminfo["MemTotal"] != arc["memory_all_bytes"]:
+        return 0
+    # Follow OpenZFS arc_evictable_memory() in module/os/linux/zfs/arc_os.c.
+    # The shrinker protects a fraction of file cache in addition to enforcing
+    # c_min. Count only evictable data, excluding metadata and any non-slab
+    # reclaimable memory Linux could already have included in MemAvailable.
+    file_cache = meminfo["Active(file)"] + meminfo["Inactive(file)"]
+    floor = max(arc["c_min"], min(arc["c_max"], file_cache // 100 * pc_percent))
+    clean = arc["mru_evictable_data"] + arc["mfu_evictable_data"]
+    counted = max(0, meminfo["KReclaimable"] - meminfo["SReclaimable"])
+    return max(0, min(clean, arc["size"] - floor) - counted)
+
+
 def zram_swap_identifiers(sys_block: Path = Path("/sys/block")) -> set[str]:
     """Return zram block names and major:minor IDs known to sysfs."""
     identifiers = set()
@@ -294,7 +310,7 @@ class ResourceAdmission:
         elif pressure:
             self._concurrency = max(1, self._concurrency // 2)
             self._last_growth = now
-        elif now - self._last_growth >= 10:
+        elif self._concurrency < ceiling and now - self._last_growth >= 10:
             # With a memory estimate, independent plugin limits can fill
             # several slots at once. Never jump back up after pressure.
             target = initial if self._last_growth == float("-inf") else 1
@@ -340,7 +356,10 @@ class ResourceAdmission:
         measured = self.resource_pressure()
         io_full_percent = self._pressure_percent.get("io", 100)
         pressure = snapshot_pressure(measured, active=active, io_full_percent=io_full_percent)
-        headroom = self.memory_headroom(minimum_free=minimum_free)
+        headroom = self.memory_headroom(
+            minimum_free=minimum_free,
+            idle_requirement=snapshot_memory_requirement(observed_cost or 0, active=False) if not active else 0,
+        )
         if pressure or headroom <= 0:
             reason = pressure or f"memory headroom {headroom} bytes"
             partial_io = headroom > 0 and measured == "io stalls" and io_full_percent < IO_SATURATION_PERCENT
@@ -358,18 +377,31 @@ class ResourceAdmission:
             # hook trees. Even this warmup must wait for resource pressure to clear.
             return self.slots_for_headroom(configured, active, observed_cost, headroom), None
         previous_limit = self._concurrency
-        # Only partial I/O pressure can reach here with a measured stall.
-        stalled = self._io_stalled
-        ceiling = self.concurrency_limit(configured, pressure=stalled, now=time.monotonic(), partial_io=stalled, initial=initial)
-        slots = self.slots_for_headroom(ceiling, active, observed_cost, headroom, active_memory=active_memory)
+        slots = self.slots_for_headroom(configured, active, observed_cost, headroom, active_memory=active_memory)
         first_slot = int(active == 0)
         parallel_headroom = None
-        if slots > first_slot:
+        # Partial I/O pressure already rules out parallel work. Only sample
+        # the HTTP reserve when it can affect the admission decision.
+        if slots > first_slot and not self._io_stalled:
             # Cache reclaim and swap can let a capture run, but parallel
             # captures must leave the RAM that HTTP already reserves.
             parallel_headroom = self.http_memory_headroom(minimum_free=minimum_free)
-            parallel_slots = self.slots_for_headroom(ceiling, active, observed_cost, parallel_headroom, active_memory=active_memory)
+            parallel_slots = self.slots_for_headroom(configured, active, observed_cost, parallel_headroom, active_memory=active_memory)
             slots = min(slots, max(first_slot, parallel_slots))
+        # Only grow into slots that fit. While captures are running, their
+        # measured growth can also invalidate a previously learned limit.
+        # Otherwise one release of RAM can start several hook trees at once.
+        capacity = min(configured, active + slots)
+        if active:
+            self._concurrency = min(self._concurrency, capacity)
+        ceiling = self.concurrency_limit(
+            capacity,
+            pressure=self._io_stalled,
+            now=time.monotonic(),
+            partial_io=self._io_stalled,
+            initial=initial,
+        )
+        slots = max(0, ceiling - active)
         if ceiling != previous_limit or slots < max(0, configured - active):
             logging.getLogger(__name__).info(
                 "Snapshot admission decision: configured=%s adaptive=%s active=%s slots=%s observed_cost=%s available=%s active_memory=%s parallel_available=%s pressure=%s",
@@ -428,6 +460,7 @@ class ResourceAdmission:
         self,
         *,
         minimum_free: int = 0,
+        idle_requirement: int = 0,
         include_swap: bool = True,
         respect_high: bool = False,
         reserve_fraction: float = 0,
@@ -443,6 +476,7 @@ class ResourceAdmission:
             host_ram_available = meminfo["MemAvailable"]
             host_ram_total = meminfo["MemTotal"]
         except (OSError, ValueError, KeyError):
+            idle_requirement = 0
             host_swap_free = 0 if sys.platform.startswith("linux") or not include_swap else psutil.swap_memory().free
             memory = psutil.virtual_memory()
             host_ram_available, host_ram_total = memory.available, memory.total
@@ -460,6 +494,18 @@ class ResourceAdmission:
             return 0
 
         available = host_gap + host_swap_free
+        # An idle ZFS host can keep clean data in ARC indefinitely. Only use
+        # it to fill a shortfall for the first capture, after checking the
+        # real hook reserve and before applying every cgroup limit below.
+        if available < idle_requirement and sys.platform.startswith("linux"):
+            try:
+                pc_percent = int(Path("/sys/module/zfs/parameters/zfs_arc_pc_percent").read_text())
+                lines = Path("/proc/spl/kstat/zfs/arcstats").read_text().splitlines()[2:]
+                arc = {name: int(value) for name, _, value in (line.split() for line in lines)}
+                available += min(idle_requirement - available, zfs_arc_reclaimable_bytes(meminfo, arc, pc_percent))
+            except (OSError, KeyError, ValueError):
+                # ZFS is optional and some versions omit the eviction counters.
+                pass
         for path in cgroup_paths():
             try:
                 configured_max = (path / "memory.max").read_text().strip()
@@ -519,11 +565,27 @@ class ResourceAdmission:
         for child in processes:
             try:
                 if sys.platform.startswith("linux"):
+                    # Chrome forks renderers from a common zygote. psutil's
+                    # PSS shares resident pages, but its Swap charges every
+                    # child for every shared page that Linux paged out.
+                    # Read both proportional counts in one page-table walk.
+                    try:
+                        with open(f"/proc/{child.pid}/smaps_rollup", "rb") as rollup:
+                            pss = swap_pss = None
+                            for line in rollup:
+                                if line.startswith(b"Pss:"):
+                                    pss = int(line.split()[1]) * 1024
+                                elif line.startswith(b"SwapPss:"):
+                                    swap_pss = int(line.split()[1]) * 1024
+                        if pss is not None and swap_pss is not None:
+                            pss_bytes += pss
+                            swap_bytes += swap_pss
+                            continue
+                    except (FileNotFoundError, ProcessLookupError, PermissionError):
+                        # Some processes expose smaps without smaps_rollup.
+                        pass
                     try:
                         memory = child.memory_full_info()
-                        # Chrome's processes share substantial resident
-                        # memory. RSS charges those pages once per process
-                        # and can falsely serialize captures on an idle host.
                         pss_bytes += memory.pss
                         swap_bytes += memory.swap
                         continue
@@ -581,7 +643,10 @@ class ResourceAdmission:
         # idle runner still needs room for its last measured capture; allowing
         # one unconditionally can restart work into an already exhausted host.
         if required_memory is not None:
-            available = self.memory_headroom(minimum_free=minimum_free)
+            available = self.memory_headroom(
+                minimum_free=minimum_free,
+                idle_requirement=required_memory if active_snapshots == 0 else 0,
+            )
             if available <= 0 or available < required_memory:
                 return f"memory headroom {available} bytes below capture requirement {required_memory} bytes"
         now = time.monotonic()

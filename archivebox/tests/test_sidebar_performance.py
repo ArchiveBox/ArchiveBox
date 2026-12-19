@@ -360,6 +360,8 @@ def test_mobile_folder_search_keeps_tree_and_reveals_nested_results(live_server,
     year = Folder.objects.create(name="2025", parent=root)
     Folder.objects.create(name="March", parent=year)
     Folder.objects.create(name="2026", parent=root)
+    other_root = Folder.objects.create(name="Other bookmarks")
+    Folder.objects.create(name="2025", parent=other_root)
 
     origin = live_server.url.replace("localhost", "admin.archivebox.localhost")
     with sync_playwright() as pw:
@@ -391,8 +393,10 @@ def test_mobile_folder_search_keeps_tree_and_reveals_nested_results(live_server,
         box.tap()
         box.fill("202")
         expect(tree.get_by_role("button", name="Collapse OneTab").locator("svg")).to_be_visible()
-        expect(tree.get_by_role("link", name="2025")).to_be_in_viewport(ratio=0.5)
-        expect(tree.get_by_role("link", name="2026")).to_be_in_viewport(ratio=0.5)
+        year_link = tree.locator('a[title="OneTab / 2025"]')
+        expect(year_link).to_be_in_viewport(ratio=0.5)
+        expect(tree.locator('a[title="OneTab / 2026"]')).to_be_in_viewport(ratio=0.5)
+        expect(tree.locator('a[title="Other bookmarks / 2025"]')).to_have_count(1)
         box.fill("March")
         expect(tree.get_by_role("button", name="Collapse 2025")).to_be_visible()
         leaf = tree.get_by_role("link", name="March")
@@ -401,7 +405,7 @@ def test_mobile_folder_search_keeps_tree_and_reveals_nested_results(live_server,
         expect(leaf).to_be_hidden()
         box.fill("")
         expect(tree.get_by_role("button", name="Expand OneTab")).to_be_visible()
-        expect(tree.get_by_role("link", name="2025")).to_have_count(0)
+        expect(year_link).to_have_count(0)
         browser.close()
 
 

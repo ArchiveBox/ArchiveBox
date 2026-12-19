@@ -374,6 +374,7 @@ class CrawlRunner:
         self._memory_baseline: int | None = None
         self._memory_peak_cost = 0
         self._memory_batch_remaining = 0
+        self._memory_overlap: set[str] = set()
         self._memory_peak_sample: tuple[ProcessTreeMemorySample, int, int, int | None] | None = None
         self._observed_snapshot_cost: int | None = None
         self._resource_deferred = False
@@ -526,13 +527,18 @@ class CrawlRunner:
         if self._run_task is not None and not self._run_task.done():
             self._run_task.cancel()
 
-    async def crawl_is_cancelled(self) -> bool:
-        from archivebox.crawls.models import Crawl
-
+    async def _execution_stop_requested(self) -> bool:
         if self._signal_abort_requested or crawl_claim_lost():
             return True
         if self.keep_running is not None and not await sync_to_async(self.keep_running, thread_sensitive=True)():
             self._execution_interrupted = True
+            return True
+        return False
+
+    async def crawl_is_cancelled(self) -> bool:
+        from archivebox.crawls.models import Crawl
+
+        if await self._execution_stop_requested():
             return True
         if self.allow_maintenance_on_inactive_crawl:
             # SEALED is the normal terminal state of a finished crawl, not a
@@ -553,11 +559,21 @@ class CrawlRunner:
             return await self.crawl_is_cancelled()
         return self._signal_abort_requested
 
-    async def crawl_is_paused(self) -> bool:
+    async def admission_stopped(self, *, refresh_config: bool = False) -> bool:
         from archivebox.crawls.models import Crawl
 
-        crawl = await Crawl.objects.only("status").aget(id=self.crawl.id)
-        return crawl.is_paused
+        if await self._execution_stop_requested():
+            return True
+        # Pause only stops admission. Read it and cancellation from the same
+        # row so a pause turning into a cancellation cannot slip between polls.
+        maintenance = self.allow_maintenance_on_inactive_crawl
+        if refresh_config:
+            # Refill needs current config and persona, never the URL intake.
+            await self.crawl.arefresh_from_db(fields=["status", "config", "persona"])
+            crawl = self.crawl
+        else:
+            crawl = await Crawl.objects.only("status").aget(id=self.crawl.id)
+        return not maintenance and (crawl.is_paused or crawl.status == Crawl.StatusChoices.SEALED)
 
     async def stop_requested_snapshots(self) -> None:
         from archivebox.core.models import Snapshot
@@ -737,7 +753,7 @@ class CrawlRunner:
         # Foreground callers and shared-collection runners retain the bus
         # while waiting. A single-node scheduler can reconsider other work.
         while True:
-            if await self.crawl_is_cancelled() or (await self.crawl_is_paused() and not self.allow_maintenance_on_inactive_crawl):
+            if await self.admission_stopped():
                 return False
             self._resource_deferred = await sync_to_async(defer_crawl_for_resources, thread_sensitive=True)(
                 self.crawl,
@@ -769,9 +785,7 @@ class CrawlRunner:
         ):
             self._resource_deferred = True
             return
-        if await self.crawl_is_cancelled():
-            return
-        if await self.crawl_is_paused() and not self.allow_maintenance_on_inactive_crawl:
+        if await self.admission_stopped():
             return
         task = self.snapshot_tasks.get(snapshot_id)
         if task is not None and not task.done():
@@ -784,7 +798,8 @@ class CrawlRunner:
             self._memory_peak_cost = 0
             self._memory_peak_sample = None
             self._memory_batch_remaining = 0
-            if self._observed_snapshot_cost is None or self._observed_snapshot_cost > resource_admission.memory_headroom():
+            self._memory_overlap.clear()
+            if self._observed_snapshot_cost is None:
                 self._warmup_snapshot_id = snapshot_id
         else:
             await self._observe_snapshot_memory()
@@ -891,9 +906,7 @@ class CrawlRunner:
                 except Exception as err:
                     task_errors.append(err)
                     stop_scheduling = True
-            if self.snapshot_tasks and (
-                await self.crawl_is_cancelled() or (await self.crawl_is_paused() and not self.allow_maintenance_on_inactive_crawl)
-            ):
+            if self.snapshot_tasks and await self.admission_stopped():
                 stop_scheduling = True
             if not stop_scheduling:
                 await refill()
@@ -921,7 +934,7 @@ class CrawlRunner:
                 tracked = max(1, tracked - self.plugin_queues.parked())
             peak = growth // max(1, tracked)
             if peak > self._memory_peak_cost:
-                if not self._memory_batch_remaining:
+                if not self._memory_peak_cost:
                     self._memory_batch_remaining = tracked
                 self._memory_peak_cost = peak
                 self._memory_peak_sample = sample, tracked, growth, self._observed_snapshot_cost
@@ -930,23 +943,33 @@ class CrawlRunner:
             return growth
         return None
 
-    def _finish_warmup_snapshot(self, _snapshot_id: str) -> None:
+    def _finish_warmup_snapshot(self, snapshot_id: str) -> None:
         # Count a batch worth of completions, regardless of order. A single
         # slow download can outlive many whole captures in the other slots.
         # Waiting for its ID would keep an old peak for all those captures.
         # Overlapping work still contributes to every measured peak.
         if self._memory_batch_remaining:
             self._memory_batch_remaining -= 1
-        if self.snapshot_tasks and (self._memory_batch_remaining or not self._memory_peak_cost):
+        # Several captures can drain together after a blocked DB write. Their
+        # peaks already contributed to the previous estimate. Do not mistake
+        # their shrinking tails for a second, cheaper batch while replacement
+        # tabs are starting. Any one fresh completion is enough for learning.
+        partial = snapshot_id in self._memory_overlap
+        if partial:
+            self._memory_overlap.remove(snapshot_id)
+        else:
+            self._memory_overlap.clear()
+        if self.snapshot_tasks and (partial or self._memory_batch_remaining or not self._memory_peak_cost):
             return
         if self._memory_baseline is not None and self._memory_baseline > 0:
             prior_cost = resource_admission.observed_snapshot_cost
+            if partial and self._memory_peak_cost < (prior_cost or 0):
+                self._memory_peak_cost = 0
+                self._memory_peak_sample = None
             # A trailing sibling can finish after the batch peak was consumed,
             # or Chrome can shrink between samples. Neither measures a new
-            # per-snapshot cost. A solo remeasurement of an unaffordable
-            # prior also needs a fallback or it can never admit a sibling.
-            fallback = self._memory_baseline if self._warmup_snapshot_id == _snapshot_id else prior_cost
-            observed_cost = self._memory_peak_cost or fallback or self._memory_baseline
+            # per-snapshot cost. Only use the resident tree for a cold start.
+            observed_cost = self._memory_peak_cost or prior_cost or self._memory_baseline
             # Reserve a larger peak immediately. After a smaller batch, halve
             # the gap to its measured cost: a single heavy page otherwise
             # prices ordinary pages like it for many more complete captures.
@@ -986,6 +1009,7 @@ class CrawlRunner:
         self._memory_peak_cost = 0
         self._memory_peak_sample = None
         self._memory_batch_remaining = 0
+        self._memory_overlap = set(self.snapshot_tasks)
         self._warmup_snapshot_id = None
 
     async def heartbeat_active_leases(self) -> None:
@@ -1077,12 +1101,9 @@ class CrawlRunner:
             return
         if not isinstance(get_current_event(), CrawlStartEvent):
             return
-        if await self.crawl_is_cancelled():
-            return
-        if await self.crawl_is_paused() and not self.allow_maintenance_on_inactive_crawl:
+        if await self.admission_stopped(refresh_config=True):
             return
 
-        await sync_to_async(self.crawl.refresh_from_db, thread_sensitive=True)()
         config = await sync_to_async(lambda: get_config(crawl=self.crawl, overrides=self.config_overrides), thread_sensitive=True)()
         configured = int(config["CRAWL_MAX_CONCURRENT_SNAPSHOTS"])
         self.max_concurrent_snapshots = resource_admission.snapshot_limit(configured)
@@ -1405,7 +1426,9 @@ class CrawlRunner:
             # Once per admission, before native config and Persona preparation.
             # Existing results mean this is a resume/maintenance pass, not a new
             # capture. The existing lifecycle owns admission; no event rows are stored.
-            if snapshot_id not in self._prepared_webhook_snapshots and not snapshot.archiveresult_set.exists():
+            first = snapshot_id not in self._prepared_webhook_snapshots
+            has_results = first and snapshot.archiveresult_set.exists()
+            if first and not has_results:
                 if snapshot.status in Snapshot.RUNNABLE_STATES:
                     emit_event(snapshot, "BEFORE_QUEUE")
                     emit_event(snapshot, "BEFORE_CAPTURE")
@@ -1420,9 +1443,9 @@ class CrawlRunner:
             local_root = None
             if str(base_config.get("CHROME_ISOLATION") or "crawl").lower() == "snapshot":
                 local_root = crawl_local_root.parent.parent / "snapshots" / str(snapshot.id) / ".persona" / runtime_persona.name
-            return snapshot, persona, runtime_persona, base_config, snapshot.tags_str(), local_root, crawl_local_root
+            return snapshot, persona, runtime_persona, base_config, snapshot.tags_str(), local_root, crawl_local_root, has_results
 
-        snapshot, persona, runtime_persona, base_config, tags, local_root, crawl_local_root = await sync_to_async(
+        snapshot, persona, runtime_persona, base_config, tags, local_root, crawl_local_root, has_results = await sync_to_async(
             load_context,
             thread_sensitive=True,
         )()
@@ -1439,14 +1462,12 @@ class CrawlRunner:
                 # Full overwrites are queued, while targeted extraction stays
                 # sealed. Both must include offloaded files in hashes.json and
                 # authorize the uploader to replace newly written paths.
-                if "archive_remote" in settings.STORAGES and (
-                    snapshot.status == snapshot.StatusChoices.SEALED or snapshot.archiveresult_set.exists()
-                ):
+                if "archive_remote" in settings.STORAGES and (snapshot.status == snapshot.StatusChoices.SEALED or has_results):
                     from archivebox.storage.backends import restore_snapshot
                     from archivebox.storage.workers import prepare_rerun
 
                     restore_snapshot(snapshot)
-                    prepare_rerun(snapshot)
+                    prepare_rerun(snapshot, overwrite=snapshot.status != snapshot.StatusChoices.SEALED)
                 snapshot.crawl.migrate_legacy_output_dir()
             runtime_chrome_overrides = {}
             if create_outputs and str(base_config.get("CHROME_ISOLATION") or "crawl").lower() == "snapshot":
@@ -1618,9 +1639,7 @@ class CrawlRunner:
                     async def enqueue_explicit_batch(slots: int) -> bool:
                         nonlocal next_snapshot
                         for snapshot_id in snapshot_ids[next_snapshot : next_snapshot + slots]:
-                            if await self.crawl_is_cancelled():
-                                return False
-                            if await self.crawl_is_paused() and not self.allow_maintenance_on_inactive_crawl:
+                            if await self.admission_stopped():
                                 return False
                             await self.enqueue_snapshot(snapshot_id)
                             if self._resource_deferred:
@@ -1679,9 +1698,7 @@ class CrawlRunner:
                     if self._initial_snapshot_admitted:
                         slots = max(1, slots)
                     for snapshot_id in snapshot_ids[:slots]:
-                        if await self.crawl_is_cancelled():
-                            break
-                        if await self.crawl_is_paused():
+                        if await self.admission_stopped():
                             break
                         await self.enqueue_snapshot(snapshot_id)
                     await self.wait_for_snapshot_tasks()

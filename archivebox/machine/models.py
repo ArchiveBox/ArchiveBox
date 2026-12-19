@@ -1331,7 +1331,10 @@ class Process(ModelWithDeleteAfter, models.Model):
                 self.config_set = None
                 if fields is not None:
                     kwargs["update_fields"] = {*fields, "config_set"}
-        super().save(*args, **kwargs)
+        from archivebox.api.webhook_events import check_hook_subscriptions
+
+        with check_hook_subscriptions(self, fields, kwargs.get("using") or self._state.db):
+            super().save(*args, **kwargs)
 
     @classmethod
     def expired_candidates(cls):

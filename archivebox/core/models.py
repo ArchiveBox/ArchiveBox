@@ -354,9 +354,27 @@ class Folder(models.Model):
             groups = {}
             for folder in smart:
                 groups.setdefault(compiler.folder(folder.pk), []).append(folder)
-            # Do not build one CASE with thousands of subqueries and bind
-            # parameters. Each predicate already binds up to 129 candidate IDs.
-            for group in batched(groups.items(), 6):
+            budget = connections[cls.objects.db].features.max_query_params
+
+            def visibility_for(ids, checks):
+                query = (
+                    cls.objects.filter(pk__in=ids)
+                    .annotate(matches=Case(*checks, default=False, output_field=models.BooleanField()))
+                    .values_list("pk", "matches")
+                )
+                # Count the actual parameters, including nested IN rules,
+                # candidate IDs and the CASE itself. Split only if necessary.
+                if budget is not None and len(query.query.get_compiler(using=query.db).as_sql()[1]) > budget:
+                    mid = len(ids) // 2
+                    if not mid:
+                        # Never expose a folder whose public membership cannot
+                        # be verified within the current database limit.
+                        return {ids[0]: False}
+                    return visibility_for(ids[:mid], checks[:mid]) | visibility_for(ids[mid:], checks[mid:])
+                return dict(query)
+
+            # Bound SQL complexity even on backends with no parameter cap.
+            for group in batched(groups.items(), 24):
                 checks = []
                 for predicate, members in group:
                     matches = public_snapshots_queryset(Snapshot.objects.filter(predicate))
@@ -366,11 +384,7 @@ class Folder(models.Model):
                     # Recheck current permissions even for cached witnesses.
                     visible = Snapshot.objects.filter(pk__in=candidates).filter(models.Exists(matches.filter(pk=models.OuterRef("pk"))))
                     checks.append(When(pk=members[0].pk, then=models.Exists(visible)))
-                visibility = dict(
-                    cls.objects.filter(pk__in=[members[0].pk for _, members in group])
-                    .annotate(matches=Case(*checks, default=False, output_field=models.BooleanField()))
-                    .values_list("pk", "matches"),
-                )
+                visibility = visibility_for([members[0].pk for _, members in group], checks)
                 for _, members in group:
                     for folder in members:
                         folder.has_public_snapshots = visibility[members[0].pk]
@@ -3486,11 +3500,6 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
 
         from archivebox.core.routes_util import build_snapshot_detail_path, build_snapshot_index_path, get_snapshot_output_anchor
 
-        # Public rows and live updates share the admin's file piles. Keep
-        # the separate path-based renderer for exports and standalone icons.
-        if "_public_icon_renderer" in self.__dict__:
-            return self._public_icon_renderer(self)
-
         def calc_icons():
             from archivebox.plugins.output_groups import (
                 OUTPUT_GROUPS,
@@ -5244,8 +5253,25 @@ class ArchiveResult(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithNotes):
         result = cls.objects.filter(**lookup).first()
         if result:
             return result, False
+        return cls.create_by_hook(snapshot, plugin, hook_name, defaults=defaults)
+
+    @classmethod
+    def create_by_hook(
+        cls,
+        snapshot: Snapshot,
+        plugin: str,
+        hook_name: str,
+        *,
+        defaults: Mapping[str, Any] | None = None,
+        hook_subscribed: bool | None = None,
+    ) -> tuple["ArchiveResult", bool]:
+        # Callers already checked for this hook. Only a concurrent insert
+        # requires another lookup, and the winner keeps its durable identity.
+        lookup = {"snapshot": snapshot, "plugin": plugin, "hook_name": hook_name}
         try:
-            return cls.objects.create(**lookup, **(defaults or {})), True
+            result = cls(**lookup, **(defaults or {}))
+            result.save(force_insert=True, hook_subscribed=hook_subscribed)
+            return result, True
         except IntegrityError:
             result = cls.objects.filter(**lookup).first()
             if result is None:
@@ -5520,7 +5546,7 @@ class ArchiveResult(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithNotes):
         except Snapshot.DoesNotExist:
             return None
 
-    def save(self, *args, **kwargs):
+    def save(self, *args, hook_subscribed: bool | None = None, **kwargs):
         is_new = self._state.adding
         update_fields = kwargs.get("update_fields")
         refresh_snapshot_size = (
@@ -5547,7 +5573,10 @@ class ArchiveResult(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithNotes):
         # queue is idle, outside the hook-result write hot path.
         # Skip ModelWithOutputDir.save() to avoid creating index.json in plugin directories
         # Call the Django Model.save() directly instead
-        models.Model.save(self, *args, **kwargs)
+        from archivebox.api.webhook_events import check_hook_subscriptions
+
+        with check_hook_subscriptions(self, update_fields, kwargs.get("using") or self._state.db, subscribed=hook_subscribed):
+            models.Model.save(self, *args, **kwargs)
         if refresh_snapshot_size:
             current_snapshot_id = self.snapshot_id
             snapshot_ids = {snapshot_id for snapshot_id in (old_snapshot_id, current_snapshot_id) if snapshot_id}

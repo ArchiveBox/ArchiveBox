@@ -9,6 +9,7 @@ import re
 import zlib
 from collections import OrderedDict
 from contextlib import closing
+from datetime import datetime
 from functools import cached_property
 from pathlib import PurePosixPath
 from threading import Lock
@@ -19,6 +20,7 @@ from uuid import UUID
 from boto3.s3.transfer import create_transfer_manager
 from botocore.config import Config
 from botocore.exceptions import ClientError
+from botocore.utils import parse_timestamp
 from django.core.exceptions import SuspiciousFileOperation
 from django.core.files import File
 from storages.backends.s3 import S3Storage
@@ -26,6 +28,15 @@ from storages.utils import clean_name
 
 from archivebox.config.constants import CONSTANTS
 from .backends import valid_name
+
+
+def parse_s3_timestamp(value):
+    # Every LIST object has a LastModified. Avoid dateutil's general date
+    # tokenizer for UTC ISO timestamps, keeping subsecond version precision.
+    # HTTP header dates, epochs and other formats still use the SDK parser.
+    if isinstance(value, str) and value.endswith("Z") and value[10:11] == "T":
+        return datetime.fromisoformat(value)
+    return parse_timestamp(value)
 
 
 def linked_snapshot(root, target):
@@ -112,6 +123,9 @@ class ArchiveS3Storage(S3Storage):
 
     def _create_session(self):
         session = super()._create_session()
+        # Limit this parser to the storage session, including B2 clients
+        # which return before conditional-write handlers are registered.
+        session._session.get_component("response_parser_factory").set_parser_defaults(timestamp_parser=parse_s3_timestamp)
         if not self.if_none_match:
             return session
 
@@ -204,6 +218,15 @@ class ArchiveS3Storage(S3Storage):
             raise
         finally:
             del self._connections.upload_name
+
+    def listing_prefix(self, prefix, name):
+        # B2 can encode a long name and its .rclonelink as unrelated keys.
+        # Narrow LIST only if both retain their ordinary relative paths under
+        # the resolved root. Otherwise the full walk must decode both names.
+        key = self._normalize_name(prefix) + name.removeprefix(prefix)
+        if self._normalize_name(name) != key or self._normalize_name(name + self.link_suffix) != key + self.link_suffix:
+            return prefix
+        return name
 
     def existing_outputs(self, prefix, *, new=False):
         if new:
@@ -302,11 +325,16 @@ class ArchiveS3Storage(S3Storage):
     def iter_objects(self, prefix):
         # Keep the logical name even when a legacy snapshot has a directory link.
         remote_prefix = self._normalize_name(prefix)
-        pages = self.bucket.meta.client.get_paginator("list_objects_v2").paginate(Bucket=self.bucket_name, Prefix=remote_prefix)
+        # Source sync and snapshot reconciliation list on different threads.
+        # Share the upload client's pool instead of retaining a boto3 resource
+        # and its entire session on every thread that picked up a scan.
+        pages = self.transfer_client.get_paginator("list_objects_v2").paginate(Bucket=self.bucket_name, Prefix=remote_prefix)
         for page in pages:
             for obj in page.get("Contents", ()):
                 suffix = obj["Key"].removeprefix(remote_prefix)
-                if self._b2 and re.fullmatch(r"\.abx-dl/[a-f0-9]{64}", suffix):
+                # A filename prefix can end partway through an ordinary
+                # sibling's name. Only directory walks start at a component.
+                if self._b2 and prefix.endswith("/") and re.fullmatch(r"\.abx-dl/[a-f0-9]{64}", suffix):
                     # Only the oversized keys need a HEAD. Never let malformed
                     # metadata silently remove a file from a rescan or redirect
                     # a read into a sibling snapshot.

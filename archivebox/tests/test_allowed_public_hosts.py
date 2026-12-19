@@ -8,11 +8,13 @@ from archivebox.tests.test_snapshot_output_stacks import save_output
 pytestmark = pytest.mark.django_db
 
 
-def configure_hosts(mode="safe-subdomains-fullreplay", allowed="demo.archivebox.localhost,archive.example.test"):
+def configure_hosts(
+    mode="safe-subdomains-fullreplay", allowed="demo.archivebox.localhost,archive.example.test", base_url="http://archivebox.localhost:5797"
+):
     machine = Machine.current()
     machine.config = {
         **machine.config,
-        "BASE_URL": "http://archivebox.localhost:5797",
+        "BASE_URL": base_url,
         "SERVER_SECURITY_MODE": mode,
         "ALLOWED_HOSTS": allowed,
         "PUBLIC_INDEX": True,
@@ -87,6 +89,66 @@ def test_single_domain_mode_serves_configured_public_hosts(client, mode, host):
     configure_hosts(mode=mode)
     response = client.get("/public/", HTTP_HOST=f"{host}:5797")
     assert response.status_code == 200
+
+
+@pytest.mark.parametrize("allowed", ["*", "archive.example.test"])
+@pytest.mark.parametrize("mode", ["safe-onedomain-nojsreplay", "safe-subdomains-fullreplay", "auto"])
+def test_public_alias_cannot_log_in_or_write(client, admin_user, mode, allowed):
+    from django.contrib.sessions.models import Session
+
+    configure_hosts(mode=mode, allowed=allowed, base_url="http://archivebox.example.test:5797")
+    host = "archive.example.test:5797"
+    # Public admission must never grant permission to establish an admin
+    # session. Use valid credentials so a rejected password cannot pass this test.
+    sessions = Session.objects.count()
+    response = client.post("/admin/login/", {"username": admin_user.username, "password": "testpassword"}, HTTP_HOST=host)
+    assert response.status_code == 403
+    assert "control plane disabled" in response.content.decode().lower()
+    assert not response.cookies
+    assert Session.objects.count() == sessions
+    response = client.post("/admin/core/tag/add/", {"name": "public-alias", "created_by": admin_user.pk}, HTTP_HOST=host)
+    assert response.status_code == 403
+    assert "control plane disabled" in response.content.decode().lower()
+    assert not response.cookies
+
+
+@pytest.mark.parametrize("mode", ["safe-onedomain-nojsreplay", "auto"])
+def test_public_alias_cannot_serve_single_domain_login(client, mode):
+    configure_hosts(mode=mode, allowed="*", base_url="http://archivebox.example.test:5797")
+    response = client.get("/admin/login/", HTTP_HOST="archive.example.test:5797")
+    assert response.status_code == 403
+    assert not response.cookies
+    assert b'name="password"' not in response.content
+
+
+@pytest.mark.parametrize(
+    "base_url", ["http://archivebox.example.test:5797", "http://archive.example.test:5798", "https://archive.example.test:5797"]
+)
+def test_pinning_base_url_makes_previous_origin_read_only(client, admin_user, base_url):
+    from django.conf import settings
+    from django.urls import reverse
+    from archivebox.core.models import Tag
+
+    host = "archive.example.test:5797"
+    configure_hosts(mode="safe-onedomain-nojsreplay", allowed="*", base_url="")
+    response = client.post("/admin/login/", {"username": admin_user.username, "password": "testpassword"}, HTTP_HOST=host)
+    assert response.status_code == 302
+    assert response.cookies[settings.SESSION_COOKIE_NAME]["httponly"]
+    assert not response.cookies[settings.SESSION_COOKIE_NAME]["domain"]
+    path = reverse("admin:core_tag_add")
+    assert client.post(path, {"name": "before-pin", "created_by": admin_user.pk}, HTTP_HOST=host).status_code == 302
+    assert Tag.objects.filter(name="before-pin").exists()
+
+    # The browser can still have a valid session on the original host.
+    # Changing BASE_URL must take effect without a restart or a logout.
+    configure_hosts(mode="safe-onedomain-nojsreplay", allowed="*", base_url=base_url)
+    response = client.get("/", HTTP_HOST=host)
+    assert response["Location"] == "/public/"
+    assert not response.cookies
+    response = client.post(path, {"name": "after-pin", "created_by": admin_user.pk}, HTTP_HOST=host)
+    assert response.status_code == 403
+    assert not response.cookies
+    assert not Tag.objects.filter(name="after-pin").exists()
 
 
 @pytest.mark.parametrize("mode", ["safe-subdomains-fullreplay", "auto"])
@@ -167,13 +229,11 @@ def test_wildcard_admission_does_not_allow_arbitrary_frame_ancestors(snapshot, c
 @pytest.mark.parametrize("mode", ["safe-subdomains-fullreplay", "safe-onedomain-nojsreplay"])
 def test_public_alias_previews_render_in_real_browser(snapshot, admin_user, live_server, browser_runtime, tmp_path, mode):
     from urllib.parse import urlsplit
+    from django.conf import settings
     from playwright.sync_api import sync_playwright
 
     port = urlsplit(live_server.url).port
-    configure_hosts(mode=mode, allowed="demo.archivebox.localhost,publisher.localhost")
-    machine = Machine.current()
-    machine.config = {**machine.config, "BASE_URL": f"http://archivebox.localhost:{port}"}
-    machine.save(update_fields=["config"])
+    configure_hosts(mode=mode, allowed="demo.archivebox.localhost,publisher.localhost", base_url=f"http://archivebox.localhost:{port}")
     snapshot.permissions = "public"
     snapshot.save(update_fields=["permissions"])
     save_output(snapshot, "singlefile")
@@ -200,6 +260,7 @@ def test_public_alias_previews_render_in_real_browser(snapshot, admin_user, live
         browser = playwright.chromium.launch(executable_path=str(browser_runtime["chrome_binary"]), args=browser_runtime["chrome_args"])
         page = browser.new_page()
         page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
+        auth_names = {settings.SESSION_COOKIE_NAME, settings.CSRF_COOKIE_NAME}
         for alias in ("demo.archivebox.localhost", "publisher.localhost"):
             response = page.goto(f"http://{alias}:{port}/public/")
             assert response.status == 200
@@ -216,16 +277,28 @@ def test_public_alias_previews_render_in_real_browser(snapshot, admin_user, live
                 main = main.frame_locator("#document")
             main.get_by_text("ArchiveBox consolelog preview fixture", exact=False).wait_for()
             assert main.get_by_text("ArchiveBox consolelog preview fixture", exact=False).is_visible()
+            assert auth_names.isdisjoint(cookie["name"] for cookie in page.context.cookies(f"http://{alias}:{port}/"))
             page.screenshot(path=str(tmp_path / f"{mode}-{alias}.png"))
         assert not any("frame-ancestors" in message for message in errors), errors
+        admin_host = "admin.archivebox.localhost" if mode == "safe-subdomains-fullreplay" else "archivebox.localhost"
+        origin = f"http://{admin_host}:{port}"
+        page.goto(f"{origin}/admin/login/?next=/admin/")
+        page.locator('input[name="username"]').fill(admin_user.username)
+        page.locator('input[name="password"]').fill("testpassword")
+        page.locator('button[type="submit"], input[type="submit"]').click()
+        page.wait_for_url(f"{origin}/admin/")
+        cookies = {cookie["name"]: cookie for cookie in page.context.cookies(origin)}
+        assert auth_names <= cookies.keys()
+        assert cookies[settings.SESSION_COOKIE_NAME]["httpOnly"]
+        assert all(cookies[name]["domain"] == admin_host for name in auth_names)
+        # The subdomain login hint intentionally redirects /public/ to
+        # admin after sign-in. Revisit the snapshot itself in this session.
+        for alias in ("demo.archivebox.localhost", "publisher.localhost"):
+            response = page.goto(f"http://{alias}:{port}{snapshot.get_absolute_url()}/index.html")
+            assert response.status == 200
+            assert urlsplit(page.url).hostname == alias
+            assert auth_names.isdisjoint(cookie["name"] for cookie in page.context.cookies(f"http://{alias}:{port}/"))
         if mode == "safe-subdomains-fullreplay":
-            page.goto(f"http://admin.archivebox.localhost:{port}/admin/login/?next=/admin/")
-            page.locator('input[name="username"]').fill(admin_user.username)
-            page.locator('input[name="password"]').fill("testpassword")
-            page.locator('button[type="submit"], input[type="submit"]').click()
-            page.wait_for_url(f"http://admin.archivebox.localhost:{port}/admin/")
-            cookies = page.context.cookies([f"http://admin.archivebox.localhost:{port}/"])
-            assert any(cookie["name"].startswith("archivebox_sessionid_") for cookie in cookies)
             suffix = str(snapshot.id).replace("-", "")[-12:]
             for host in ("web.archivebox.localhost", "demo.archivebox.localhost", f"snap-{suffix}.archivebox.localhost"):
                 cookies = page.context.cookies([f"http://{host}:{port}/"])
@@ -234,6 +307,36 @@ def test_public_alias_previews_render_in_real_browser(snapshot, admin_user, live
                     "archivebox_admin_logged_in": "1",
                 }
             assert {cookie["name"] for cookie in page.context.cookies([f"http://publisher.localhost:{port}/"])} <= {"GMT_OFFSET"}
+        browser.close()
+
+
+@pytest.mark.django_db(transaction=True)
+def test_single_domain_article_uses_reader_with_multiple_outputs(snapshot, live_server, browser_runtime):
+    from urllib.parse import urlsplit
+    from playwright.sync_api import expect, sync_playwright
+
+    port = urlsplit(live_server.url).port
+    origin = f"http://archivebox.localhost:{port}"
+    configure_hosts(mode="safe-onedomain-nojsreplay", base_url=origin)
+    snapshot.permissions = "public"
+    snapshot.status = "sealed"
+    snapshot.save(update_fields=["permissions", "status"])
+    for plugin in ("readability", "defuddle"):
+        save_output(snapshot, plugin)
+    # Multiple article outputs must not replace the reader with a file
+    # chooser whose controls cannot run under the saved document's CSP.
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(executable_path=str(browser_runtime["chrome_binary"]), args=browser_runtime["chrome_args"])
+        page = browser.new_page()
+        messages = []
+        page.on("console", lambda message: messages.append(message.text))
+        page.goto(f"{origin}{snapshot.get_absolute_url()}/index.html#readability")
+        viewer = page.frame_locator("#main-frame")
+        expect(viewer.locator("#reader")).to_be_visible()
+        assert "allow-scripts" not in viewer.locator("#reader").get_attribute("sandbox").split()
+        reader = viewer.frame_locator("#reader")
+        expect(reader.get_by_text("ArchiveBox consolelog preview fixture", exact=True)).to_be_visible()
+        assert "archivebox-consolelog-preview-fixture" not in messages
         browser.close()
 
 

@@ -261,6 +261,8 @@ def test_django_select_across_moves_all_matches_and_preserves_exclusions(admin_c
 
 def test_seeded_smart_folder_uses_normal_rules_ordering_and_destinations(admin_user):
     folder = Folder.objects.get(name="📥 Inbox")
+    assert folder.rules == group("NOT", leaf("folder", "in_folder", "*"))
+    others = [item.pk for item in Folder.tree() if item != folder]
     folder.name = "Unassigned"
     folder.position = 10
     folder.save()
@@ -272,7 +274,7 @@ def test_seeded_smart_folder_uses_normal_rules_ordering_and_destinations(admin_u
         Folder.destination(folder.pk)
     assert Folder.move_snapshots(Snapshot.objects.filter(pk=snapshot.pk), None) == 1
     assert list(Folder.select_snapshots(Snapshot.objects.all(), folder.pk)) == [snapshot]
-    assert [item.pk for item in Folder.tree()] == [regular.pk, folder.pk]
+    assert [item.pk for item in Folder.tree()] == [regular.pk, *others, folder.pk]
 
 
 @pytest.mark.django_db(transaction=True)

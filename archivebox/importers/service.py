@@ -393,7 +393,7 @@ _stop = threading.Event()
 
 
 def _background_run():
-    from django.db import connections
+    from django.db import connection, connections
     from archivebox.config.common import get_config, normalize_runtime_config
     from archivebox.plugins.discovery import current_process_attributes, plugin_operation
 
@@ -404,10 +404,18 @@ def _background_run():
             # This independent thread outlives any scheduler pass that started
             # it. Give each active iteration its own completed worker operation.
             with plugin_operation("archivebox.importers.service._background_run", config, attributes=attributes):
+                # Opening a remote PostgreSQL session takes more round trips
+                # than the idle queue checks. Validate the thread's session
+                # before the next poll so we never have to replay a run.
+                if connection.vendor == "postgresql" and connection.connection is not None and not connection.is_usable():
+                    connection.close()
                 recover_interrupted()
                 enqueue_due()
                 worked = run_next_importer(_stop)
-                connections.close_all()
+                # Keep the existing connection boundary after real work and
+                # return SQLite connections to the local pool between polls.
+                if worked or connection.vendor != "postgresql":
+                    connections.close_all()
             if not worked:
                 _stop.wait(2)
     finally:

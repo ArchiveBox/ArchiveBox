@@ -94,6 +94,49 @@ def test_importer_cli_reports_outcomes_and_preserves_source_scope(initialized_ar
         assert Crawl.objects.count() == 0
 
 
+def test_idle_importer_connection_lifetime():
+    from threading import Event, current_thread
+
+    from django.db import connection
+    from django.db.backends.signals import connection_created
+
+    from archivebox.importers import service
+    from archivebox.importers.models import ImporterSource
+
+    connections_opened = 0
+    polls = []
+    observed = Event()
+
+    def record_query(execute, sql, params, many, context):
+        result = execute(sql, params, many, context)
+        if f'FROM "{ImporterSource._meta.db_table}"' in sql:
+            polls.append(connections_opened)
+            if len(polls) >= 2:
+                observed.set()
+        return result
+
+    def observe_worker(sender, connection, **kwargs):
+        nonlocal connections_opened
+        if current_thread().name == "archivebox-importers":
+            connections_opened += 1
+            if record_query not in connection.execute_wrappers:
+                connection.execute_wrappers.append(record_query)
+
+    connection_created.connect(observe_worker)
+    try:
+        service.tick(daemon=True)
+        assert observed.wait(10)
+    finally:
+        service.shutdown()
+        connection_created.disconnect(observe_worker)
+    # File-backed SQLite returns its handle to the pool. The same handle
+    # can be checked out again, so count Django opens instead of object IDs.
+    if connection.vendor == "sqlite" and not connection.is_in_memory_db():
+        assert polls[1] == polls[0] + 1
+    else:
+        assert polls[1] == polls[0]
+
+
 def test_daemon_discovers_work_after_capture_dispatch_stops_ticking(admin_client, import_site):
     import time
 

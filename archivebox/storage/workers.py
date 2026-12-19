@@ -104,25 +104,26 @@ def compare_remote(remote, name, source):
         raise FileExistsError(name)
 
 
-def prepare_rerun(snapshot):
+def prepare_rerun(snapshot, *, overwrite=False):
     from archivebox.storage.backends import archive_storage
 
     # Only the machine preparing this rerun has this local marker. A stale
     # cache on another node cannot claim the new ArchiveResult as its own.
     marker = checkpoint_path(archive_storage(), snapshot).with_suffix(".rerun")
-    save_checkpoint(marker, {"started": time.time()})
+    save_checkpoint(marker, {"started": time.time(), "overwrite": overwrite})
 
 
-def rerun_outputs(snapshot, started, prefix):
+def rerun_outputs(snapshot, started, prefix, *, overwrite=False):
     from archivebox.config.constants import CONSTANTS
 
-    # The runner reuses ArchiveResult rows across attempts. A matching PK
-    # alone is insufficient proof that this file came from a successful run.
-    results = snapshot.archiveresult_set.filter(status="succeeded", start_ts__isnull=False, end_ts__isnull=False).order_by("end_ts")
-    # Multiple hooks publish the same plugin directory. Chrome opens files
-    # before navigation and keeps writing after it. Only accept paths declared
-    # by a successful hook, within this run through its last successful output.
-    ended = max((result.end_ts.timestamp() for result in results), default=started)
+    # A full overwrite clears downloaded_at and sets it again after all
+    # writers finish. Match the sealed files even when navigation failed
+    # and wrote an empty index, or Chrome changed a file after its tab hook.
+    # A targeted extraction may replace only its successful hook outputs.
+    finished = snapshot.downloaded_at.timestamp() if snapshot.downloaded_at else 0
+    overwrite = overwrite and finished >= started
+    results = snapshot.archiveresult_set.filter(start_ts__isnull=False, end_ts__isnull=False).order_by("end_ts")
+    results = results.filter(status__in=["succeeded", "failed", "noresults"] if overwrite else ["succeeded"])
     outputs = {}
     for result in results:
         if result.start_ts.timestamp() < started:
@@ -131,7 +132,10 @@ def rerun_outputs(snapshot, started, prefix):
         for key, metadata in manifest.items():
             name = result.output_file_path(key, manifest)
             if name and not metadata.get("is_dir"):
-                outputs[prefix + name] = (result.pk, metadata.get("size"), started, ended)
+                if overwrite:
+                    outputs[prefix + name] = (result.pk, None, started, finished)
+                else:
+                    outputs[prefix + name] = (result.pk, metadata.get("size", -1), result.start_ts.timestamp(), result.end_ts.timestamp())
     # Deleting the last result also rewrites the index. There need not
     # be any successful plugin outputs left to publish alongside it.
     outputs[prefix + CONSTANTS.JSONL_INDEX_FILENAME] = (None, None, started, time.time())
@@ -181,6 +185,7 @@ def replace_output(remote, name, source, existing, started):
 
 def upload_file(storage, name, expected, existing, replacement=None, source_name=None):
     from django.core.files import File
+    from archivebox.storage.s3 import ArchiveS3Storage
 
     remote = storage.remote
     path = Path(storage.path(source_name or name))
@@ -188,6 +193,19 @@ def upload_file(storage, name, expected, existing, replacement=None, source_name
     with path.open("rb") as source:
         if fingerprint(os.fstat(source.fileno())) != expected:
             raise OSError(f"Changed before upload: {name}")
+        # A takeover can leave large, different versions on two nodes.
+        # Reject unequal lengths from the fresh LIST before reading either
+        # file. Equal sizes still require digest verification. Aliases have
+        # no direct listing and explicit reruns can replace a different size.
+        if not replacement and existing and isinstance(remote, ArchiveS3Storage) and not remote.gzip:
+            listed = existing.get(name)
+            if (
+                listed
+                and listed.get("Size") is not None
+                and listed["Size"] != expected[2]
+                and listed["Key"] == remote._normalize_name(name)
+            ):
+                raise FileExistsError(name)
         # Save the digest for eviction. A same-size rewrite can
         # restore mtime inside a single filesystem ctime tick. Hash the
         # opened upload source, never a later replacement at this path.
@@ -301,14 +319,52 @@ def upload_claim(capture):
         notify_storage_upload(capture.pk)
 
 
-def upload_capture(capture, storage, since=0, *, candidates=None, previews=False):
+def crawl_taken_over(crawl):
+    from django.contrib.contenttypes.models import ContentType
+    from archivebox.machine.models import ConfigSet, Process
+    from archivebox.storage.cleanup import destination
+
+    # Each runner records Crawl.config before starting its setup hooks. The
+    # live Process claim is gone by upload time, but these rows still identify
+    # the attempts that wrote separate crawl logs under the same archive key.
+    attempts = ConfigSet.objects.filter(
+        created_from_type=ContentType.objects.get_for_model(crawl),
+        created_from_id=str(crawl.pk),
+        created_from_label="Crawl.config",
+    ).order_by("-created_at", "-pk")
+    latest = attempts.values_list("process__machine_id", "process__machine__config___ARCHIVE_STORAGE_WORKER").first()
+    machine_id = Process.current().machine_id
+    if not latest or latest[0] == machine_id or latest[1] != destination():
+        return False
+    # Imported or moved files may be the only copy. Require evidence that
+    # this machine ran an earlier attempt before leaving its log local.
+    return attempts.filter(process__machine_id=machine_id).exists()
+
+
+def captured_on_peer(snapshot):
+    from archivebox.machine.models import Process
+    from archivebox.storage.cleanup import destination
+
+    # The upload claim serializes writes, but a peer can still have files
+    # from an abandoned attempt. Allow any worker that produced a result,
+    # including a late one. Stop at its first hook on the common path.
+    hooks = snapshot.process_set.filter(parent__isnull=False)
+    if hooks.filter(machine_id=Process.current().machine_id).exists():
+        return False
+    # Imported processes can lack a runner or belong to another collection.
+    return hooks.filter(machine__config___ARCHIVE_STORAGE_WORKER=destination()).exists()
+
+
+def upload_capture(capture, storage, since=0, *, candidates=None, previews=False, automatic=False) -> bool:
+    """Return whether the worker can advance this directory's incremental scan."""
     with ExitStack() as stack:
-        _upload_capture(capture, storage, since, candidates, stack, previews)
+        return _upload_capture(capture, storage, since, candidates, stack, previews, automatic or previews)
 
 
-def _upload_capture(capture, storage, since, candidates, stack, previews):
+def _upload_capture(capture, storage, since, candidates, stack, previews, automatic):
     from abx_dl.output_files import guess_mimetype
     from archivebox.core.models import ArchiveResult, Snapshot
+    from archivebox.crawls.models import Crawl
     from archivebox.storage.cleanup import queue_peer_cleanup
     from archivebox.storage.inventory import register_files, register_snapshots, storage_name
     from archivebox.storage.models import File
@@ -316,18 +372,27 @@ def _upload_capture(capture, storage, since, candidates, stack, previews):
 
     root = capture.output_dir
     if not root.is_dir():
-        return
+        return False
     paths = local_outputs(root, Path(storage.location), since=since, previews=previews)
     first = next(paths, None)
     if first is None:
         if not since and not previews:
             checkpoint_path(storage, capture).unlink(missing_ok=True)
-        return
+        # An incremental walk with no changes still has a valid prior scan.
+        return bool(since)
     checkpoint = checkpoint_path(storage, capture)
     # A snapshot can contain thousands of keys with the same long prefix.
     # Only the suffix is needed because each checkpoint covers one root.
     prefix = root.relative_to(storage.location).as_posix() + "/"
     marker = checkpoint.with_suffix(".rerun")
+    # Replay can leave a local screenshot or favicon with no upload history.
+    # Claiming it on every scan competes with the producer and wakes readers
+    # for an upload that never happened. A local rerun can publish on a peer.
+    # This check can only decline work. Recheck under the claim before any PUT.
+    completed = {} if previews else read_checkpoint(checkpoint)
+    if automatic and not completed and isinstance(capture, Snapshot) and not marker.exists() and captured_on_peer(capture):
+        return False
+    request = {}
     started = None
     claim = None
     if previews:
@@ -336,8 +401,7 @@ def _upload_capture(capture, storage, since, candidates, stack, previews):
         # can start here, never resume, prune or replace an earlier upload.
         claim = stack.enter_context(upload_claim(capture))
         if checkpoint.exists() or marker.exists():
-            return
-    completed = read_checkpoint(checkpoint)
+            return False
     # Only an unfiltered walk can establish that a previously uploaded file
     # disappeared. Do not prune on incremental, interrupted or failed walks.
     missing = set(completed) if not since else set()
@@ -348,10 +412,13 @@ def _upload_capture(capture, storage, since, candidates, stack, previews):
     new = False
     failure = None
     total = last_used = 0
+    native_paths = {}
     jobs = {}
+    checkpoint_size = len(completed)
+    checkpoint_changed = False
 
     def finish_uploads(keep=0):
-        nonlocal failure
+        nonlocal failure, checkpoint_size, checkpoint_changed
         if not jobs:
             return
         replaced = []
@@ -360,7 +427,9 @@ def _upload_capture(capture, storage, since, candidates, stack, previews):
             try:
                 digest = job.result()
             except Exception as exc:
-                completed.pop(relative, None)
+                if relative in completed:
+                    del completed[relative]
+                    checkpoint_changed = True
                 failure = failure or exc
             else:
                 if known is not None and name in known:
@@ -373,19 +442,28 @@ def _upload_capture(capture, storage, since, candidates, stack, previews):
                             fields["archiveresult_id"] = replacement[0]
                         catalog.filter(snapshot=capture, path=name).update(**fields)
                 completed[relative] = [*signature, digest]
+                checkpoint_changed = True
             if len(jobs) <= keep:
                 break
         if replaced:
             # One queue entry per peer and batch, only after successful
             # publication. Local reads never need to ask another machine.
             queue_peer_cleanup(capture, replaced=replaced)
-        save_checkpoint(checkpoint, completed)
+        # Every checkpoint rewrites the whole inventory. Doubling the number
+        # of saved entries between writes keeps total disk traffic linear.
+        # A restart compares uncheckpointed objects against the bucket. Flush
+        # replacements immediately and always persist the final partial batch.
+        # An unchanged remote conflict has to be rechecked, but rewriting
+        # and fsyncing every successful sibling cannot resolve it. Carry
+        # changes across batches even when the last batch entirely fails.
+        if checkpoint_changed and (not keep or replaced or len(completed) >= 2 * checkpoint_size):
+            save_checkpoint(checkpoint, completed)
+            checkpoint_size = len(completed)
+            checkpoint_changed = False
 
-    batch_size = 64
-    for batch in batched(chain((first,), paths), batch_size):
-        pending = {}
-        sources = {}
-        for source_name, info in batch:
+    def pending_files():
+        nonlocal total, last_used
+        for source_name, info in chain((first,), paths):
             signature = fingerprint(info)
             # Checkpoints describe the actual local directory entry, even
             # when the catalog needs a UTF-8 representation for that path.
@@ -393,6 +471,11 @@ def _upload_capture(capture, storage, since, candidates, stack, previews):
             missing.discard(relative)
             if candidates is not None and isinstance(capture, Snapshot) and info.st_nlink == 1:
                 if "/" in relative and not relative.startswith("hashes/"):
+                    # Keep only exceptional names from this trusted directory walk.
+                    # Never reconstruct a local deletion path from checkpoint JSON.
+                    catalog_name = storage_name(source_name)
+                    if catalog_name != source_name:
+                        native_paths[catalog_name] = source_name
                     total += info.st_size
                     last_used = max(last_used, info.st_atime, info.st_mtime, info.st_ctime)
             # Existing metadata-only checkpoints are still valid for
@@ -416,27 +499,37 @@ def _upload_capture(capture, storage, since, candidates, stack, previews):
                             if hashlib.file_digest(saved, "sha256").digest() != hashlib.file_digest(source, "sha256").digest():
                                 raise FileExistsError(name)
                         continue
-                    sources[name] = source_name
-                pending[name] = signature
-        if not pending:
-            continue
+                yield name, signature, source_name
+
+    # Batch after checkpoint filtering so a few late files scattered among
+    # thousands of unchanged siblings share one lease check before transfer.
+    batch_size = 64
+    for batch in batched(pending_files(), batch_size):
         # A page can take time to drain. A plugin rerun may now hold the lease.
         if not settled(type(capture)).filter(pk=capture.pk).exists():
             finish_uploads()
-            return
+            return False
         if claim is None:
             claim = stack.enter_context(upload_claim(capture))
-            started = read_checkpoint(marker).get("started")
+            if automatic and isinstance(capture, Crawl) and crawl_taken_over(capture):
+                return False
+            request = read_checkpoint(marker)
+            started = request.get("started")
         if claim.is_set():
             raise RuntimeError(f"Lost upload claim for {capture.pk}")
         if isinstance(capture, Snapshot):
             if known is None:
+                # Check once under the claim, before catalog changes or PUTs.
+                # Explicit migrations, reruns and deletions can run on a peer.
+                if started:
+                    reruns = rerun_outputs(capture, started, prefix, overwrite=request.get("overwrite", False))
+                elif automatic and captured_on_peer(capture):
+                    return False
                 # Publish the catalog before any PUT. A crash, a late file or
                 # another host with no local checkpoint must reconcile that
                 # prefix. Legacy paths may already contain stored aliases.
-                if started:
-                    reruns = rerun_outputs(capture, started, prefix)
-                registered = register_snapshots([capture], ArchiveResult, File, capture._state.db)
+                known = {}
+                registered = register_snapshots([capture], ArchiveResult, File, capture._state.db, known=known)
                 new = (
                     not completed
                     and capture.pk not in registered
@@ -444,13 +537,10 @@ def _upload_capture(capture, storage, since, candidates, stack, previews):
                     and capture.pk.version == 7
                     and not root.is_symlink()
                 )
-                known = {
-                    name: (size, mime) for name, size, mime in catalog.filter(snapshot=capture).values_list("path", "size", "mimetype")
-                }
             prior = register_files(
                 [
                     dict(snapshot_id=capture.pk, archiveresult_id=None, path=name, size=signature[2], mimetype=guess_mimetype(name))
-                    for name, signature in pending.items()
+                    for name, signature, _ in batch
                     if name not in known
                 ],
                 File,
@@ -461,22 +551,26 @@ def _upload_capture(capture, storage, since, candidates, stack, previews):
         # Reuse the prefix inventory across batches, including the empty
         # inventory for a first upload.
         if existing is None and hasattr(storage.remote, "existing_outputs"):
-            existing = storage.remote.existing_outputs(prefix, new=new)
+            # A short first batch exhausted the walk. With one late file
+            # we only need its key and any stored link, even on a retry.
+            listing = prefix
+            if not new and len(batch) == 1 and isinstance(storage.remote, ArchiveS3Storage):
+                listing = storage.remote.listing_prefix(prefix, batch[0][0])
+            existing = storage.remote.existing_outputs(listing, new=new)
         if not jobs:
             # An exception while scanning the next page must still drain the
             # outstanding transfers before the Process releases its claim.
             stack.callback(wait, jobs)
-        for name, signature in pending.items():
+        for name, signature, source_name in batch:
             replacement = None
             result = reruns.get(name)
             # Crawl logs have no ArchiveResult. Limit replacements to paths
             # this worker previously uploaded and the current run rewrote.
             if started and not isinstance(capture, Snapshot) and name.removeprefix(prefix) in completed:
                 result = (None, None, started, capture.modified_at.timestamp())
-            if result and (result[0] is None or result[1] == signature[2]) and result[2] <= signature[4] / 1e9 <= result[3]:
+            if result and (result[1] is None or result[1] == signature[2]) and result[2] <= signature[4] / 1e9 <= result[3]:
                 replacement = result
             pool = _small_s3_uploads if signature[2] <= 256 * 1024 and isinstance(storage.remote, ArchiveS3Storage) else _uploads
-            source_name = sources.get(name, name)
             job = pool.submit(upload_file, storage, name, signature, existing, replacement, source_name)
             jobs[job] = (name, signature, replacement, source_name.removeprefix(prefix))
         # Refill while the last requests are still in flight. Keep a page
@@ -494,7 +588,8 @@ def _upload_capture(capture, storage, since, candidates, stack, previews):
     if started:
         marker.unlink(missing_ok=True)
     if total and candidates is not None:
-        candidates.append((last_used, capture.pk, total, checkpoint))
+        candidates.append((last_used, capture.pk, total, checkpoint, native_paths))
+    return True
 
 
 def sealed_without_lease(model):
@@ -616,7 +711,7 @@ def remove_uploaded(path, info, digest):
                     staged.unlink()
 
 
-def trim_snapshot(storage, pk, checkpoint, excess, cutoff):
+def trim_snapshot(storage, pk, checkpoint, excess, cutoff, *, native_paths=None):
     from django.db.models import Exists
 
     from archivebox.core.models import Snapshot
@@ -633,16 +728,35 @@ def trim_snapshot(storage, pk, checkpoint, excess, cutoff):
     completed = read_checkpoint(checkpoint)
     # Walk trusted catalog rows, never paths supplied by a cache file. Keep
     # manifests, crawl metadata, hardlinks and uncatalogued outputs local.
-    outputs = File.objects.filter(snapshot=snapshot, archiveresult__snapshot=snapshot).values_list("path", "size")
+    # Carry the primary key into the final check. Looking up each path by
+    # snapshot alone repeatedly scans thousands of sibling response files.
     prefix = root.relative_to(storage.location).as_posix() + "/"
+    catalog = File.objects.filter(snapshot=snapshot)
+    # Joining all results here can repeat a full snapshot index scan per hook.
+    # Check ownership only on the individual row immediately before removal.
+    outputs = catalog.filter(archiveresult__isnull=False).values_list("pk", "path", "size")
+    # Old checkpoints often retain only sidecars. Avoid transferring thousands
+    # of already evicted paths. For larger inventories use the snapshot index
+    # alone so the IN list stays within SQLite's parameter budget.
+    if len(completed) <= 256:
+        from archivebox.storage.inventory import storage_name
+
+        # Checkpoints use native filenames. A truncated wget character would
+        # otherwise prevent the database driver from encoding the entire query.
+        outputs = outputs.filter(path__in=[storage_name(prefix + name) for name in completed])
     freed = 0
     # Within the oldest capture, reclaim the largest files first. A single
     # PDF can satisfy the excess without touching thousands of small assets.
-    for name, size in outputs.order_by("-size"):
-        key = name.removeprefix(prefix)
+    for file_id, name, size in outputs.order_by("-size"):
+        source_name = native_paths.get(name, name) if native_paths else name
+        key = source_name.removeprefix(prefix)
         if not size or key not in completed:
             continue
-        path = Path(storage.path(name))
+        if source_name != name and os.path.lexists(storage.path(name)):
+            # A peer restore can leave a literal escaped name beside the
+            # native file. Preserve both when the catalog key is ambiguous.
+            continue
+        path = Path(storage.path(source_name))
         if not path.is_relative_to(root) or path.resolve() != resolved_root / path.relative_to(root):
             continue
         relative = path.relative_to(root)
@@ -664,7 +778,7 @@ def trim_snapshot(storage, pk, checkpoint, excess, cutoff):
         # Check both conditions in the same database snapshot. A separate
         # query per condition doubles network round trips to a remote index
         # and leaves a window for a rerun between the two checks.
-        if not outputs.filter(Exists(rows), path=name, size=size).exists():
+        if not catalog.filter(Exists(rows), archiveresult__snapshot=snapshot, pk=file_id, path=name, size=size).exists():
             if not rows.exists():
                 break
             continue
@@ -689,9 +803,11 @@ def reconcile(storage, verified, *, since=None, retry=None, max_bytes=0, min_age
 
     if retry is None:
         retry = set()
-    elif since is None:
-        # Full scans rebuild the set and drop deleted or unsealed captures.
+    if since is None:
+        # Full scans revisit every local file anyway. Rebuild both sets so
+        # deleted and requeued captures cannot accumulate for the worker's life.
         retry.clear()
+        verified.clear()
 
     def incremental(since):
         # A full scan can last minutes. Drain seals that arrived after their
@@ -717,8 +833,13 @@ def reconcile(storage, verified, *, since=None, retry=None, max_bytes=0, min_age
             before = time.time_ns()
             # Only a complete pass can establish the cache size. On such a
             # pass the same stat supplies both upload and eviction decisions.
-            upload_capture(capture, storage, 0 if since is None else verified.get(key, 0), candidates=candidates)
-            verified[key] = before
+            # Every peer sees the same rows, but most directories exist on
+            # just one node. A missing or skipped directory proves nothing
+            # about the ctime of files that may later move here.
+            if upload_capture(capture, storage, 0 if since is None else verified.get(key, 0), candidates=candidates, automatic=True):
+                verified[key] = before
+            else:
+                verified.pop(key, None)
             retry.discard(identity)
         except UploadBusy:
             retry.add(identity)
@@ -735,16 +856,16 @@ def reconcile(storage, verified, *, since=None, retry=None, max_bytes=0, min_age
                 retry.add(identity)
             logger.exception("Upload failed for %s %s", type(capture).__name__, capture.pk)
     if candidates:
-        excess = sum(size for _, _, size, _ in candidates) - max_bytes
+        excess = sum(size for _, _, size, _, _ in candidates) - max_bytes
         cutoff = started.timestamp() - min_age
-        for last_used, pk, _, checkpoint in sorted(candidates):
+        for last_used, pk, _, checkpoint, native_paths in sorted(candidates):
             if excess <= 0 or last_used > cutoff:
                 break
             if time.monotonic() >= next_poll:
                 started = incremental(started)
                 next_poll = time.monotonic() + 2
             try:
-                excess -= trim_snapshot(storage, pk, checkpoint, excess, cutoff)
+                excess -= trim_snapshot(storage, pk, checkpoint, excess, cutoff, native_paths=native_paths)
             except Exception:
                 logger.exception("Unable to reclaim local outputs for %s", pk)
     return started

@@ -1,12 +1,19 @@
 {% load static core_tags %}
-{% url "domains:index" as domains_url %}
-{% static 'library/import-icons.svg' as import_icons %}
 {% with menu_id=export_class|yesno:"library-import-menu-list,library-import-menu-sidebar" %}
 <button type="button" class="library-import-toggle" aria-haspopup="menu" aria-expanded="false" popovertarget="{{ menu_id }}">
   <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V3m-5 5 5-5 5 5M4 14v6a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-6"/></svg>
   Import<span aria-hidden="true">▾</span>
 </button>
 <div id="{{ menu_id }}" class="folder-menu library-import-menu" popover role="menu" aria-label="Import">
+  {% partial import_rows %}
+</div>
+{% endwith %}
+
+{# Keep the draft open when leaving Add URLs. Only the popover uses menu keyboard navigation. #}
+{% partialdef import_link %}{% if bulk_import %}target="_blank" rel="noopener"{% else %}role="menuitem"{% endif %}{% endpartialdef %}
+{% partialdef import_rows %}
+{% if not bulk_import or can_override_crawl_config %}{% url "domains:index" as domains_url %}{% endif %}
+{% static 'library/import-icons.svg' as import_icons %}
   <div class="library-import-row" role="group" aria-labelledby="{{ menu_id }}-ai">
     <span class="folder-menu-label" id="{{ menu_id }}-ai">
       <svg class="folder-menu-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2c0 6-4 10-10 10 6 0 10 4 10 10 0-6 4-10 10-10-6 0-10-4-10-10Z"/></svg>
@@ -15,14 +22,17 @@
     <span class="library-import-links">
       {% if request.user.is_superuser and request.archivebox_config.OPENCODE_ENABLED %}
       {% url 'opencode-agent' as agent_url %}
-      {% if agent_url %}<a role="menuitem" href="{{ agent_url }}">Agent</a>{% endif %}
+      {% if agent_url %}<a {% partial import_link %} href="{{ agent_url }}">Agent</a>{% endif %}
+      {% elif bulk_import and can_override_crawl_config %}
+      {% url 'admin:machine_machine_change' current_machine.pk as settings_url %}
+      <a {% partial import_link %} href="{{ settings_url }}#id_plugin_config__opencode__OPENCODE_ENABLED">Set up Agent</a>
       {% endif %}
-      <a role="menuitem" href="https://github.com/ArchiveBox/ArchiveBox/tree/dev/archivebox/mcp">MCP</a>
-      <a role="menuitem" href="https://www.skills.sh/archivebox/archivebox/archivebox">Skill</a>
+      <a {% partial import_link %} href="https://github.com/ArchiveBox/ArchiveBox/tree/dev/archivebox/mcp">MCP</a>
+      <a {% partial import_link %} href="https://www.skills.sh/archivebox/archivebox/archivebox">Skill</a>
     </span>
   </div>
-  {% if request.user.is_active and request.user.is_staff and perms.crawls.add_crawl %}
-  <button type="button" role="menuitem" data-crawl-upload>
+  {% if bulk_import or request.user.is_active and request.user.is_staff and perms.crawls.add_crawl %}
+  <button type="button" {% if bulk_import %}id="import-upload"{% else %}role="menuitem" data-crawl-upload{% endif %}>
     <svg class="folder-menu-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V3m-5 5 5-5 5 5M4 14v6a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-6"/></svg>
     <span class="folder-menu-label">Upload file</span>
     <small>(or drag)</small>
@@ -36,7 +46,7 @@
     </span>
   </button>
   {% endif %}
-  <a role="menuitem" href="https://github.com/ArchiveBox/ArchiveBox/wiki/Archiving-URLs-from-Google-Sheets">
+  <a {% partial import_link %} href="https://github.com/ArchiveBox/ArchiveBox/wiki/Archiving-URLs-from-Google-Sheets">
     <svg class="folder-menu-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h8l4 4v14H6Zm8 0v5h4M9 12h6v5H9Zm3 0v5m-3-2.5h6"/></svg>
     <span class="folder-menu-label">Google Sheets, Docs, Slides</span>
     <span class="library-import-icons" aria-hidden="true">
@@ -46,7 +56,7 @@
     </span>
   </a>
   <hr>
-  <a role="menuitem" href="https://extension.archivebox.io/">
+  <a {% partial import_link %} href="https://extension.archivebox.io/">
     <svg class="folder-menu-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M6.5 6.5h.01m3 0h.01"/></svg>
     <span class="folder-menu-label">Via browser extension</span>
     <span class="library-import-icons" aria-hidden="true">
@@ -58,16 +68,16 @@
     </span>
   </a>
   <div class="library-import-row" role="group" aria-label="Mobile app">
-    <a role="menuitem" href="https://app.archivebox.io/">
+    <a {% partial import_link %} href="https://app.archivebox.io/">
       <img class="folder-menu-icon" src="{% static 'favicon.ico' %}" alt="">
       <span class="folder-menu-label">Via mobile app</span>
     </a>
     <span class="library-import-icons">
-      <a role="menuitem" href="https://app.archivebox.io/" aria-label="ArchiveBox for iOS" title="iOS"><svg aria-hidden="true"><use href="{{ import_icons }}#apple"/></svg></a>
-      <a role="menuitem" href="https://android.archivebox.io/" aria-label="ArchiveBox for Android" title="Android"><svg aria-hidden="true"><use href="{{ import_icons }}#android"/></svg></a>
+      <a {% partial import_link %} href="https://app.archivebox.io/" aria-label="ArchiveBox for iOS" title="iOS"><svg aria-hidden="true"><use href="{{ import_icons }}#apple"/></svg></a>
+      <a {% partial import_link %} href="https://android.archivebox.io/" aria-label="ArchiveBox for Android" title="Android"><svg aria-hidden="true"><use href="{{ import_icons }}#android"/></svg></a>
     </span>
   </div>
-  <a role="menuitem" href="https://github.com/ArchiveBox/archivebox-chat-bot">
+  <a {% partial import_link %} href="https://github.com/ArchiveBox/archivebox-chat-bot">
     <svg class="folder-menu-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 0 1-8 8H4l1.8-3.6A8 8 0 1 1 20 11ZM8 11h.01m4 0h.01m4 0h.01"/></svg>
     <span class="folder-menu-label">Via chat bot</span>
     <span class="library-import-icons" aria-hidden="true">
@@ -81,23 +91,42 @@
       <span title="Slack"><svg><use href="{{ import_icons }}#slack"/></svg></span>
     </span>
   </a>
-  <a role="menuitem" href="https://github.com/ArchiveBox/archivebox-proxy">
+  <a {% partial import_link %} href="https://github.com/ArchiveBox/archivebox-proxy">
     <svg class="folder-menu-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 7 3-3m-2 8 6-6m-2 13 5-5m2 0 2 2-5 5-2-2M3 10l4-4 4 4-4 4Zm8 5 4-4 4 4-4 4Z"/></svg>
     <span class="folder-menu-label">Via MITM proxy</span>
   </a>
+  <a {% partial import_link %} href="/api/v1/docs#/ArchiveBox%20CLI%20Sub-Commands/archivebox_api_v1_cli_cli_add">
+    <svg class="folder-menu-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m8 7-5 5 5 5m8-10 5 5-5 5m-3-12-2 14"/></svg>
+    <span class="folder-menu-label">REST API</span>
+    <small aria-hidden="true">POST /api/v1/cli/add</small>
+  </a>
+  <a {% partial import_link %} href="https://github.com/ArchiveBox/ArchiveBox/wiki/Usage#import-a-list-of-urls-from-a-text-file">
+    <svg class="folder-menu-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="m6 9 3 3-3 3m6 0h5"/></svg>
+    <span class="folder-menu-label">CLI</span>
+    <small aria-hidden="true">archivebox add &lt; urls.txt</small>
+  </a>
   <hr>
+  {% if not bulk_import or can_override_crawl_config %}
   {% if request.user.is_superuser %}
+  {% url 'opencode-create-importer' as custom_importer %}
+  {% if custom_importer %}
+  {# The creation endpoint starts an Agent session by POST. Link to its form for confirmation. #}
+  <a {% partial import_link %} href="{% url 'importers:index' %}#custom-importer">
+    <svg class="folder-menu-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="4"/><path d="M7 12h10M12 7v10"/></svg>
+    <span class="folder-menu-label">Custom Importer</span>
+  </a>
+  {% endif %}
   {% importer_providers as providers %}
   {% for provider in providers %}
   {% if provider.definition.plugin == 'importer_rss' %}
-  <a role="menuitem" href="{% url 'importers:new' provider.definition.plugin provider.definition.feed %}">
+  <a {% partial import_link %} href="{% url 'importers:new' provider.definition.plugin provider.definition.feed %}">
     <svg class="folder-menu-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 11a8 8 0 0 1 8 8M5 4a15 15 0 0 1 15 15"/><circle cx="5" cy="19" r="1"/></svg>
     <span class="folder-menu-label">RSS Feed</span>
   </a>
   {% endif %}
   {% endfor %}
   {% endif %}
-  <a role="menuitem" href="{% url 'importers:index' %}">
+  <a {% partial import_link %} href="{% url 'importers:index' %}">
     <svg class="folder-menu-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="12" r="2.5"/><circle cx="18" cy="5" r="2.5"/><circle cx="18" cy="19" r="2.5"/><path d="m8.2 10.7 7.6-4.4m-7.6 7 7.6 4.4"/></svg>
     <span class="folder-menu-label">Social Media</span>
     {% if providers %}
@@ -112,7 +141,8 @@
     </span>
     {% endif %}
   </a>
-  <a role="menuitem" href="https://github.com/ArchiveBox/ArchiveBox/wiki/Quickstart#2-get-your-list-of-urls-to-archive">
+  {% endif %}
+  <a {% partial import_link %} href="https://github.com/ArchiveBox/ArchiveBox/wiki/Quickstart#2-get-your-list-of-urls-to-archive">
     <svg class="folder-menu-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4h12v16l-6-4-6 4Z"/></svg>
     <span class="folder-menu-label">Bookmark Services</span>
     <span class="library-import-icons" aria-hidden="true">
@@ -125,15 +155,20 @@
     </span>
   </a>
   <hr>
+  {% if bulk_import %}
+  <button type="button" id="follow-links" aria-controls="crawl-fields">
+    <svg class="folder-menu-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 8v4m-7 4v-4h14v4"/><rect x="9" y="3" width="6" height="5" rx="1"/><rect x="2" y="16" width="6" height="5" rx="1"/><rect x="16" y="16" width="6" height="5" rx="1"/></svg>
+    <span class="folder-menu-label">Follow links from a starting page</span>
+  </button>
+  {% endif %}
   {% if domains_url %}
-  <a role="menuitem" href="{{ domains_url }}">
+  <a {% partial import_link %} href="{{ domains_url }}">
     <svg class="folder-menu-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/></svg>
     <span class="folder-menu-label">Clone an entire site</span>
   </a>
   {% endif %}
-  <a role="menuitem" href="https://github.com/ArchiveBox/ArchiveBox/wiki/Change-Detection">
+  <a {% partial import_link %} href="https://github.com/ArchiveBox/ArchiveBox/wiki/Change-Detection">
     <svg class="folder-menu-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12s3.5-6 9-6 9 6 9 6-3.5 6-9 6-9-6-9-6Z"/><circle cx="12" cy="12" r="2.5"/></svg>
     <span class="folder-menu-label">Watch a site for changes</span>
   </a>
-</div>
-{% endwith %}
+{% endpartialdef %}

@@ -128,7 +128,9 @@ def related_snapshot_ids(instance):
 
 
 def before_related_change(sender, instance, raw=False, **kwargs):
-    if raw or _active.get() or sender._meta.apps is not apps:
+    from archivebox.api.webhook_events import unsubscribed_instance
+
+    if raw or _active.get() or sender._meta.apps is not apps or unsubscribed_instance.get() is instance:
         return
     if instance._meta.label_lower not in {
         "core.archiveresult",

@@ -17,6 +17,16 @@ from archivebox.uuid_compat import compact_uuid
 FREQUENCIES = {SCHEDULE_ALIASES[alias]: alias.capitalize() for alias in ("minutely", "hourly", "daily", "weekly", "monthly", "yearly")}
 
 
+def crawl_actions(user, pk, *, model_name="crawl"):
+    action = "Edit" if user.has_perm(f"crawls.change_{model_name}") else "View"
+    can_delete = user.has_perm(f"crawls.delete_{model_name}")
+    return {
+        "delete_url": reverse(f"admin:crawls_{model_name}_delete", args=[pk]) if can_delete else "",
+        "delete_label": "Delete Crawl" if model_name == "crawl" else "Delete Scheduled Crawl",
+        "actions": [{"label": action, "url": reverse(f"admin:crawls_{model_name}_change", args=[pk])}],
+    }
+
+
 def schedule_sidebar_allowed(request):
     user = request.user
     return (
@@ -103,8 +113,6 @@ def schedule_entries_page(request, *, term, parent, cursor, limit):
             rows = rows.exclude(pk=selected)
 
     model_name = "crawl" if parent else "crawlschedule"
-    action = "Edit" if user.has_perm(f"crawls.change_{model_name}") else "View"
-    can_delete = user.has_perm(f"crawls.delete_{model_name}")
     if sort == "name" and not parent:
         # Schedule names come from Crawl's seed parser, including JSONL and
         # comments. Reuse it instead of sorting a different SQL approximation.
@@ -135,9 +143,7 @@ def schedule_entries_page(request, *, term, parent, cursor, limit):
                 "parent_id": parent,
                 "has_children": row.get("has_children", False),
                 "expand": not parent and row["pk"] == selected,
-                "delete_url": reverse(f"admin:crawls_{model_name}_delete", args=[pk]) if can_delete else "",
-                "delete_label": "Delete Crawl" if parent else "Delete Scheduled Crawl",
-                "actions": [{"label": action, "url": reverse(f"admin:crawls_{model_name}_change", args=[pk])}],
+                **crawl_actions(user, pk, model_name=model_name),
             },
         )
     return entries, next_key

@@ -62,6 +62,7 @@ SIDEBAR_LABEL_PARAMS = {
     "importer_label",
     "crawl_schedule_label",
     "crawl_label",
+    "crawl_date_label",
 }
 CREDENTIAL_PARAMETERS = {
     "api_key",
@@ -603,6 +604,17 @@ def snapshot_export_view(request, format, *, api=False):
             response["X-ArchiveBox-Search-Partial"] = "1"
         return response
     from archivebox.domains.export_service import export_jobs, launch_export
+
+    if date := query.get("crawl_date"):
+        from archivebox.search.query import crawl_date_filters
+
+        # Workers have no browser timezone cookie. Freeze both boundaries
+        # before queueing so a late-night crawl stays in the same export.
+        try:
+            bounds = crawl_date_filters(date)
+        except ValueError:
+            return HttpResponseBadRequest("Invalid crawl date.")
+        query["crawl_date"] = f"{bounds['created_at__gte'].isoformat()}/{bounds['created_at__lt'].isoformat()}"
 
     if request.method == "POST":
         from archivebox.api.auth import token_from_request

@@ -1217,6 +1217,179 @@ assert archive_storage().restore(entry.path.name).read_text() == Snapshot.object
     for data, env in (nodes[0], nodes[2]):
         run_archivebox_cmd(["manage", "shell", "-c", refresh], cwd=data, env=env, check=True)
 
+    # An interrupted worker kept the first attempt's manifest and preview.
+    # Let it see the peer's seal before the peer gets its first upload claim.
+    capture = (
+        common
+        + """
+from archivebox.core.models import ArchiveResult
+from archivebox.machine.models import Machine, Process
+from archivebox.storage.backends import archive_storage
+from archivebox.storage.workers import checkpoint_path, reconcile, upload_capture
+storage = archive_storage()
+snapshot, _ = Snapshot.objects.get_or_create(crawl=Crawl.objects.get(), url="https://www.postgresql.org/support/", defaults={"status": "started"})
+preview = snapshot.output_dir / "screenshot/screenshot.png"
+index = snapshot.output_dir / "index.jsonl"
+remote = bucket / snapshot.output_dir.relative_to(storage.location)
+"""
+    )
+    abandoned = (
+        capture
+        + """
+preview.parent.mkdir(parents=True)
+preview.write_bytes(b"first attempt")
+snapshot.write_index_jsonl()
+"""
+    )
+    run_archivebox_cmd(["manage", "shell", "-c", abandoned], cwd=nodes[0][0], env=nodes[0][1], check=True)
+    finish = (
+        capture
+        + """
+from django.utils import timezone
+preview.parent.mkdir(parents=True)
+preview.write_bytes(b"second attempt")
+hook = Process.objects.create(machine=Machine.current(), parent=Process.current(), process_type="hook", status="exited")
+ArchiveResult.objects.create(snapshot=snapshot, plugin="screenshot", process=hook, status="succeeded",
+    start_ts=timezone.now(), end_ts=timezone.now(), output_files={"screenshot.png": {"size": preview.stat().st_size}})
+assert snapshot.seal()
+snapshot.write_index_jsonl()
+"""
+    )
+    run_archivebox_cmd(["manage", "shell", "-c", finish], cwd=nodes[2][0], env=nodes[2][1], check=True)
+    stale = (
+        capture
+        + """
+from django.test.utils import CaptureQueriesContext
+before = index.read_bytes()
+Process.current()
+# A cached preview on the wrong node must not block the producer's
+# first publication or notify waiting readers of a nonexistent upload.
+with CaptureQueriesContext(connection) as queries:
+    upload_capture(snapshot, storage, previews=True)
+    assert not remote.exists(), "abandoned preview was published"
+    upload_capture(snapshot, storage, automatic=True)
+assert not remote.exists(), "abandoned index was published"
+updates = sum(q["sql"].startswith('UPDATE "machine_process"') and "STORAGE_UPLOAD" in q["sql"] for q in queries)
+assert updates == 0, f"peer wrote upload state {updates} times"
+assert not any("pg_notify" in q["sql"] for q in queries), "peer announced an upload"
+retry = set()
+reconcile(storage, {}, retry=retry)
+assert not remote.exists(), "abandoned index was published"
+assert not File.objects.filter(snapshot=snapshot).exists()
+assert not checkpoint_path(storage, snapshot).exists()
+assert (Snapshot, snapshot.pk) not in retry
+assert preview.read_bytes() == b"first attempt" and index.read_bytes() == before
+"""
+    )
+    result = run_archivebox_cmd(["manage", "shell", "-c", stale], cwd=nodes[0][0], env=nodes[0][1])
+    assert result.returncode == 0, result.stderr
+    winner = (
+        capture
+        + """
+upload_capture(snapshot, storage, previews=True)
+assert (remote / "screenshot/screenshot.png").read_bytes() == b"second attempt"
+reconcile(storage, {})
+assert (remote / "index.jsonl").read_bytes() == index.read_bytes()
+"""
+    )
+    run_archivebox_cmd(["manage", "shell", "-c", winner], cwd=nodes[2][0], env=nodes[2][1], check=True)
+
+    # A late result from another worker needs neither a second seal nor
+    # a local copy of the original machine's manifest.
+    late_result = (
+        capture
+        + """
+assert not index.exists()
+late = snapshot.output_dir / "title/title.txt"
+late.parent.mkdir(parents=True)
+late.write_text(snapshot.url)
+hook = Process.objects.create(machine=Machine.current(), parent=Process.current(), process_type="hook", status="exited")
+ArchiveResult.objects.create(snapshot=snapshot, plugin="title", process=hook, status="succeeded",
+    output_files={"title.txt": {"size": late.stat().st_size}})
+reconcile(storage, {})
+assert (remote / "title/title.txt").read_text() == snapshot.url
+assert (remote / "screenshot/screenshot.png").read_bytes() == b"second attempt"
+"""
+    )
+    run_archivebox_cmd(["manage", "shell", "-c", late_result], cwd=nodes[1][0], env=nodes[1][1], check=True)
+
+    # The late writer does not make the interrupted node a producer.
+    recheck = (
+        capture
+        + """
+retry = set()
+reconcile(storage, {}, retry=retry)
+assert (Snapshot, snapshot.pk) not in retry, "abandoned copy was retried"
+assert not checkpoint_path(storage, snapshot).exists()
+assert preview.read_bytes() == b"first attempt"
+assert (remote / "screenshot/screenshot.png").read_bytes() == b"second attempt"
+"""
+    )
+    result = run_archivebox_cmd(["manage", "shell", "-c", recheck], cwd=nodes[0][0], env=nodes[0][1])
+    assert result.returncode == 0, result.stderr
+
+    # The first worker still has its crawl setup log after the second
+    # worker takes over. Let the abandoned attempt see completion first.
+    metadata = (
+        common
+        + """
+import json
+from archivebox.machine.models import Machine, Process
+from archivebox.services.process_service import ProcessService
+from archivebox.storage.backends import archive_storage
+from archivebox.storage.workers import checkpoint_path, reconcile
+from archivebox.workers.runner import create_bus
+
+storage = archive_storage()
+crawl = Crawl.objects.get()
+index = crawl.output_dir / "index.jsonl"
+published = bucket / index.relative_to(storage.location)
+"""
+    )
+    setup = (
+        metadata
+        + """
+ProcessService(create_bus(name="crawl_config")).record_crawl_config(Machine.current(), None, crawl)
+index.parent.mkdir(parents=True, exist_ok=True)
+index.write_text(json.dumps(Process.current().to_json(), default=str))
+"""
+    )
+    run_archivebox_cmd(["manage", "shell", "-c", setup], cwd=nodes[0][0], env=nodes[0][1], check=True)
+    run_archivebox_cmd(["manage", "shell", "-c", setup + "assert crawl.seal()"], cwd=nodes[2][0], env=nodes[2][1], check=True)
+    interrupted = (
+        metadata
+        + """
+before = index.read_bytes()
+reconcile(storage, {})
+assert not published.exists(), "abandoned crawl index was published"
+assert index.read_bytes() == before
+assert not checkpoint_path(storage, crawl).exists()
+"""
+    )
+    result = run_archivebox_cmd(["manage", "shell", "-c", interrupted], cwd=nodes[0][0], env=nodes[0][1])
+    assert result.returncode == 0, result.stderr
+    publish_index = (
+        metadata
+        + """
+reconcile(storage, {})
+assert published.read_bytes() == index.read_bytes()
+assert checkpoint_path(storage, crawl).exists()
+"""
+    )
+    run_archivebox_cmd(["manage", "shell", "-c", publish_index], cwd=nodes[2][0], env=nodes[2][1], check=True)
+    check_index = (
+        metadata
+        + """
+before = index.read_bytes()
+saved = published.read_bytes()
+assert saved != before
+reconcile(storage, {})
+assert published.read_bytes() == saved and index.read_bytes() == before
+assert not checkpoint_path(storage, crawl).exists()
+"""
+    )
+    run_archivebox_cmd(["manage", "shell", "-c", check_index], cwd=nodes[0][0], env=nodes[0][1], check=True)
+
 
 def test_unreachable_postgres_cannot_boot_with_local_storage(tmp_path):
     import sys

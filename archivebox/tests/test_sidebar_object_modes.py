@@ -59,7 +59,7 @@ def test_snapshot_object_sidebar_modes_in_browser(live_server, admin_user, brows
     ImporterRun.objects.create(source=importer, crawl=imported_crawl, status=ImporterRun.Status.SUCCEEDED)
     family_id = f"importer-family:{definition.plugin}:{definition.feed}"
 
-    first_run = new_crawl(created_at=timezone.now() - timedelta(days=5))
+    first_run = new_crawl(label="Crawl: Collection monitoring", created_at=timezone.now() - timedelta(days=5))
     schedule = CrawlSchedule.objects.create(created_by=admin_user, label="Collection monitoring", template=first_run, schedule="@daily")
     first_run_snapshot = new_snapshot(first_run, "first-run", "Collection Needle")
     now = timezone.now()
@@ -262,4 +262,37 @@ def test_snapshot_object_sidebar_modes_in_browser(live_server, admin_user, brows
         menu.get_by_role("menuitem", name="Delete Scheduled Crawl", exact=True).click()
         assert urlsplit(page.url).path == reverse("admin:crawls_crawlschedule_delete", args=[schedule.pk])
         expect(page.locator('form[method="post"] input[name="post"]')).to_have_count(1)
+        page.goto(origin + view)
+        choose("Crawls", "crawls")
+        today = timezone.localdate().isoformat()
+        for key in (today[:4], today[:7], today):
+            expect(row(key).locator(".folder-toggle")).to_have_attribute("aria-expanded", "true")
+        expect(sidebar.get_by_role("link", name="New Crawl", exact=True)).to_have_attribute("href", reverse("admin:crawls_crawl_add"))
+        expect(row(imported_crawl.pk)).to_be_visible()
+        row(today).locator(".folder-toggle").click()
+        expect(row(imported_crawl.pk)).to_be_hidden()
+        row(today).locator(".folder-toggle").click()
+        expect(row(imported_crawl.pk)).to_be_visible()
+        sidebar.get_by_role("button", name="Find a crawl").click()
+        find_crawl = sidebar.get_by_role("searchbox", name="Find a crawl")
+        find_crawl.fill("monitoring")
+        expect(sidebar.locator(".library-object-row")).to_have_count(4)
+        expect(row(first_run.pk).locator("a.library-link")).to_have_text("Collection monitoring")
+        day = timezone.localdate(first_run.created_at).isoformat()
+        find_crawl.clear()
+        expect(row(imported_crawl.pk)).to_be_visible()
+        expect(row(first_run.pk)).to_have_count(0)
+        find_crawl.fill("monitoring")
+        select(row(day), "crawl_date", day, [first_run_snapshot])
+        check_snapshot_deletion(day, "crawl_date", [first_run_snapshot])
+        select(row(first_run.pk), "crawl", first_run.pk, [first_run_snapshot])
+        menu = action_menu(row(first_run.pk))
+        for label, suffix in [("Edit", "change"), ("Delete Crawl", "delete")]:
+            expect(menu.get_by_role("menuitem", name=label, exact=True)).to_have_attribute(
+                "href",
+                reverse(f"admin:crawls_crawl_{suffix}", args=[first_run.pk]),
+            )
+        page.keyboard.press("Escape")
+        choose("Scheduled Crawls", "scheduled-crawls")
+        assert "crawl" not in parse_qs(urlsplit(page.url).query)
         browser.close()

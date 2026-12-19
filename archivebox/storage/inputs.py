@@ -1,6 +1,7 @@
 """Portable crawl inputs outside the replayable archive."""
 
 import gzip
+import hashlib
 import logging
 import re
 
@@ -214,8 +215,18 @@ def sync_sources():
             return
         known = versions.get(relative, {})
         if path.is_file():
+            key = f"sources/{relative}"
+            # Unchanged imports are checked on every scan. Reading a large export
+            # into bytes can leave an entire copy allocated on each pool thread.
+            if known and local.get(relative, 0) > 256 * 1024:
+                with path.open("rb") as source:
+                    version = hashlib.file_digest(source, lambda: salted_hmac(key, b"", algorithm="sha256")).hexdigest()
+                if version in known:
+                    return
+            # The path can change during the check. Always derive a new object's
+            # version from the exact bytes that will be encrypted below.
             data = path.read_bytes()
-            version = salted_hmac(f"sources/{relative}", data, algorithm="sha256").hexdigest()
+            version = salted_hmac(key, data, algorithm="sha256").hexdigest()
             if version not in known:
                 name = f"sources/{version}/{relative}"
                 if storage.remote.save(name, ContentFile(_encode(name, data))) != name:

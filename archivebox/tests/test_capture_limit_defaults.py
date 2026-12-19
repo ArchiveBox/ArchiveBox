@@ -25,13 +25,15 @@ crawl=Crawl.objects.get(urls='https://example.com/default-limits')
 keys=['CRAWL_MAX_URLS','CRAWL_MAX_SIZE','CRAWL_TIMEOUT','SNAPSHOT_MAX_SIZE']
 config=get_config(crawl=crawl)
 form=AddLinkForm()
+assert form.fields['timeout'].initial == 600
+assert form.fields['crawl_max_concurrent_snapshots'].initial == 2
 print(json.dumps({'stored':crawl.config,'effective':{key:config[key] for key in keys},'initial':{name:form.fields[name].initial for name in ['max_urls','crawl_max_size','crawl_timeout','snapshot_max_size']}}))
 """,
         cwd=initialized_archive,
     )
     assert code == 0, stderr
     observed = json.loads(stdout.splitlines()[-1])
-    defaults = {"CRAWL_MAX_URLS": 10_000, "CRAWL_MAX_SIZE": 100_000_000_000, "CRAWL_TIMEOUT": 86_400, "SNAPSHOT_MAX_SIZE": 3_000_000_000}
+    defaults = {"CRAWL_MAX_URLS": 1_000, "CRAWL_MAX_SIZE": 10_000_000_000, "CRAWL_TIMEOUT": 2_592_000, "SNAPSHOT_MAX_SIZE": 786_432_000}
     assert observed["effective"] == ({key: 0 for key in defaults} if unlimited else defaults)
     assert observed["initial"] == dict(zip(["max_urls", "crawl_max_size", "crawl_timeout", "snapshot_max_size"], defaults.values()))
     for key in defaults:

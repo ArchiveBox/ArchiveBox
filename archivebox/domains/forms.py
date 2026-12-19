@@ -1,5 +1,6 @@
 import ipaddress
 import re
+from math import ceil
 from urllib.parse import urlsplit, urlunsplit
 
 from django import forms
@@ -37,7 +38,12 @@ class DomainCrawlForm(forms.Form):
         help_text="Stop adding new pages at this budget. Adjust the limit from Crawl settings.",
     )
     concurrency = forms.IntegerField(label="Pages at a time", min_value=1, max_value=64, initial=2)
-    timeout_minutes = forms.IntegerField(label="Time budget (minutes)", min_value=1, max_value=10080, initial=60)
+    # Round up so a sub-minute limit never becomes unlimited in the minutes field.
+    timeout_minutes = forms.IntegerField(
+        label="Time budget (minutes)",
+        min_value=0,
+        initial=lambda: ceil(get_config(resolve_plugins=False).CRAWL_TIMEOUT / 60),
+    )
     schedule = forms.CharField(
         required=False,
         max_length=64,

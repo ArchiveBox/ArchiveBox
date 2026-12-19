@@ -31,6 +31,39 @@ def test_file_field_uses_existing_archive(snapshot):
         assert stream.read() == b"two"
 
 
+def test_upload_reads_one_snapshot_catalog_without_server_cursors(snapshot):
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+    from archivebox.storage.inventory import register_snapshots
+
+    result = ArchiveResult.objects.create(
+        snapshot=snapshot,
+        plugin="title",
+        status="succeeded",
+        output_files={"title.txt": {"size": 20}},
+    )
+    assert register_snapshots([snapshot], ArchiveResult, File, "default") == set()
+    with CaptureQueriesContext(connection) as queries:
+        assert register_snapshots([snapshot], ArchiveResult, File, "default") == {snapshot.pk}
+    # Both sets are consumed in full. PostgreSQL DECLARE/FETCH/CLOSE
+    # adds round trips to the remote database for each one.
+    assert all("DECLARE " not in query["sql"].upper() for query in queries)
+    entry = File.objects.get(snapshot=snapshot, archiveresult=result)
+    assert entry.path.name == (snapshot.output_dir / "title/title.txt").relative_to(CONSTANTS.ARCHIVE_DIR).as_posix()
+    assert entry.size == 20
+
+    # A result arriving after publication must still join the same catalog.
+    late = ArchiveResult.objects.create(
+        snapshot=snapshot,
+        plugin="wget",
+        status="succeeded",
+        output_files={"page.html": {"size": 37}},
+    )
+    assert register_snapshots([snapshot], ArchiveResult, File, "default") == {snapshot.pk}
+    assert File.objects.get(snapshot=snapshot, archiveresult=late).size == 37
+    assert File.objects.get(snapshot=snapshot, archiveresult=result).pk == entry.pk
+
+
 @pytest.mark.django_db(transaction=True)
 def test_backfill_keeps_live_files_when_snapshot_and_result_deleted_after_scan(snapshot):
     from archivebox.storage.inventory import register_files, snapshot_files
@@ -275,6 +308,66 @@ def test_upload_continues_past_slow_object_in_first_batch(snapshot, settings, tm
         assert saved[path.relative_to(remote).as_posix()][-1] == hashlib.sha256(image).hexdigest()
 
 
+def test_large_upload_checkpoint_writes_scale_with_outputs(snapshot, settings, tmp_path):
+    import sys
+
+    from archivebox.storage.workers import checkpoint_path, read_checkpoint, save_checkpoint, upload
+
+    bucket = tmp_path / "bucket"
+    settings.STORAGES = {
+        **settings.STORAGES,
+        "archive_remote": {"BACKEND": "django.core.files.storage.FileSystemStorage", "OPTIONS": {"location": bucket}},
+    }
+    root = snapshot.output_dir
+    assets = root / "responses"
+    assets.mkdir(parents=True)
+    body = (Path(__file__).parent / "fixtures/redirected-image/image.png").read_bytes()
+    for i in range(1025):
+        (assets / f"{i}.png").write_bytes(body)
+    assert snapshot.seal()
+    checkpoint = checkpoint_path(storages["archive"], snapshot)
+    sizes = []
+    first = None
+
+    def observe(frame, event, arg):
+        nonlocal first
+        if event == "return" and frame.f_code is save_checkpoint.__code__ and frame.f_locals["path"] == checkpoint:
+            sizes.append(checkpoint.stat().st_size)
+            if first is None:
+                first = checkpoint.read_bytes()
+
+    previous = sys.getprofile()
+    sys.setprofile(observe)
+    try:
+        upload("snapshot", snapshot.pk)
+    finally:
+        sys.setprofile(previous)
+
+    # Count actual bytes replaced on disk. Each intermediate file should
+    # cover at least twice the progress of the previous one, plus a final flush.
+    assert 0 < sizes[0] < sizes[-1]
+    assert sum(sizes) <= 3 * sizes[-1]
+    saved = read_checkpoint(checkpoint)
+    remote = bucket / assets.relative_to(CONSTANTS.ARCHIVE_DIR)
+    assert len(list(remote.iterdir())) == 1025
+    digest = hashlib.sha256(body).hexdigest()
+    for path in remote.iterdir():
+        assert saved[f"responses/{path.name}"][-1] == digest == hashlib.sha256(path.read_bytes()).hexdigest()
+
+    # A killed worker can leave more objects in the bucket than in the
+    # checkpoint. Resume by comparing those objects, never overwriting them.
+    assert first is not None
+    checkpoint.write_bytes(first)
+    pending = next(name for name in saved if name.startswith("responses/") and name not in json.loads(first))
+    conflict = remote / Path(pending).name
+    conflict.write_bytes(b"changed")
+    with pytest.raises(FileExistsError):
+        upload("snapshot", snapshot.pk)
+    assert conflict.read_bytes() == b"changed"
+    del saved[pending]
+    assert read_checkpoint(checkpoint) == saved
+
+
 def test_storage_rejects_invalid_names_and_external_symlinks(tmp_path):
     from django.core.exceptions import SuspiciousFileOperation
 
@@ -292,6 +385,7 @@ def test_storage_rejects_invalid_names_and_external_symlinks(tmp_path):
 def test_worker_uses_seals_and_recovers_late_subprocess_writes(snapshot, settings, tmp_path):
     from django.utils import timezone
 
+    from archivebox.storage.backends import archive_storage
     from archivebox.storage.workers import reconcile
 
     settings.STORAGES = {
@@ -301,7 +395,7 @@ def test_worker_uses_seals_and_recovers_late_subprocess_writes(snapshot, setting
             "OPTIONS": {"location": tmp_path / "bucket"},
         },
     }
-    storage = storages["archive"]
+    storage = archive_storage()
     path = snapshot.output_dir / "title/title.txt"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(b"first")
@@ -323,6 +417,27 @@ def test_worker_uses_seals_and_recovers_late_subprocess_writes(snapshot, setting
     assert File.objects.get(snapshot=snapshot, path__endswith="/receipt.txt").size == 4
     reconcile(storage, {})
     assert dest.read_bytes() == path.read_bytes()
+
+    key = (storage.remote, type(snapshot), snapshot.pk)
+    assert key in verified
+    # All nodes see this row, even after its local directory has moved away.
+    # The remaining remote copy must survive, and returning files need a
+    # complete first walk without a stale cutoff from this machine.
+    root = snapshot.output_dir
+    moved = root.rename(tmp_path / "moved")
+    (moved / "title" / "another.txt").write_bytes(b"another")
+    since = reconcile(storage, verified)
+    assert key not in verified
+    assert dest.read_bytes() == b"first"
+    moved.rename(root)
+    snapshot.save(update_fields=["modified_at"])
+    reconcile(storage, verified, since=since)
+    assert (dest.parent / "another.txt").read_bytes() == b"another"
+    assert key in verified
+    snapshot.status = snapshot.StatusChoices.QUEUED
+    snapshot.save(update_fields=["status"])
+    reconcile(storage, verified)
+    assert key not in verified
 
 
 @pytest.mark.django_db(transaction=True)
@@ -364,6 +479,37 @@ def test_remote_restore_releases_database_and_filesystem_locks(snapshot, setting
             with crawl_lifecycle_lock(str(other.pk), blocking=False) as independent:
                 assert independent
     assert output.read_text() == snapshot.url
+
+
+@pytest.mark.parametrize("directory_exists", [True, False], ids=["existing-directory", "missing-directory"])
+def test_restore_creates_only_missing_directories(snapshot, settings, tmp_path, monkeypatch, directory_exists):
+    from django.core.files.base import ContentFile
+
+    settings.STORAGES = {
+        **settings.STORAGES,
+        "archive_remote": {"BACKEND": "django.core.files.storage.FileSystemStorage", "OPTIONS": {"location": tmp_path / "bucket"}},
+    }
+    output = snapshot.output_dir / "readability" / "content.txt"
+    output.parent.parent.mkdir(parents=True, exist_ok=True)
+    if directory_exists:
+        output.parent.mkdir(parents=True, exist_ok=True)
+    name = output.relative_to(CONSTANTS.ARCHIVE_DIR).as_posix()
+    payload = b"archived content"
+    assert storages["archive_remote"].save(name, ContentFile(payload)) == name
+
+    mkdir = Path.mkdir
+    output_mkdirs = []
+
+    def count_output_mkdir(path, *args, **kwargs):
+        if path == output.parent:
+            output_mkdirs.append(path)
+        return mkdir(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "mkdir", count_output_mkdir)
+    restored = storages["archive"].restore(name, recorded=False)
+    assert restored == output
+    assert restored.read_bytes() == payload
+    assert len(output_mkdirs) == (0 if directory_exists else 1)
 
 
 def test_recorded_metadata_needs_no_remote_access(snapshot, settings, tmp_path):
@@ -604,7 +750,7 @@ def test_cache_reclaims_uploaded_sealed_outputs_without_remote_io(snapshot, sett
 def test_eviction_rechecks_snapshot_and_catalog_together(snapshot, settings, tmp_path, django_assert_num_queries):
     import time
 
-    from archivebox.storage.workers import checkpoint_path, read_checkpoint, reconcile, trim_snapshot
+    from archivebox.storage.workers import checkpoint_path, read_checkpoint, reconcile, save_checkpoint, trim_snapshot
 
     bucket = tmp_path / "bucket"
     settings.STORAGES = {
@@ -634,13 +780,38 @@ def test_eviction_rechecks_snapshot_and_catalog_together(snapshot, settings, tmp
     assert all((root / name).read_bytes() == data for name, data in files.items())
     snapshot.config = {}
     snapshot.save(update_fields=["config"])
+    # Checkpoints keep the original POSIX bytes even when the current
+    # filesystem cannot represent the truncated wget name (e.g. APFS).
+    import os
+
+    completed = read_checkpoint(checkpoint)
+    native = os.fsdecode(b"wget/" + b"x" * 233 + b"\xf2\x9f\x80.html")
+    completed[native] = completed["screenshot/screenshot.png"]
+    save_checkpoint(checkpoint, completed)
     # Load the snapshot, its files and one final eligibility check for the
     # largest output. Reclaiming it alone satisfies this pass's excess.
-    with django_assert_num_queries(3):
+    with django_assert_num_queries(3) as queries:
         assert trim_snapshot(storage, snapshot.pk, checkpoint, len(image), time.time()) == len(image)
+    # Enumerate only local candidates. The ownership join belongs on the
+    # final recheck so a snapshot with many hooks needs only one index scan.
+    assert '"storage_file"."path" IN' in queries[1]["sql"]
+    assert '"core_archiveresult"' not in queries[1]["sql"]
+    assert '"core_archiveresult"."snapshot_id" =' in queries[-1]["sql"]
+    # Without the primary key, each output can scan every sibling again.
+    assert '"storage_file"."id" =' in queries[-1]["sql"].partition(" WHERE ")[2]
     assert not (root / "screenshot.png").exists()
     assert (root / "screenshot.json").read_bytes() == files["screenshot.json"]
     assert "screenshot/screenshot.png" not in read_checkpoint(checkpoint)
+    assert native in read_checkpoint(checkpoint)
+    # A path still in the checkpoint cannot authorize eviction if its result
+    # now belongs to another snapshot, even when the contents match exactly.
+    other = type(snapshot).objects.create(crawl=snapshot.crawl, url="https://www.postgresql.org/docs/current/")
+    result = ArchiveResult.objects.create(snapshot=other, plugin="screenshot", status="succeeded")
+    name = (root / "screenshot.json").relative_to(CONSTANTS.ARCHIVE_DIR).as_posix()
+    assert File.objects.filter(snapshot=snapshot, path=name).update(archiveresult=result) == 1
+    assert trim_snapshot(storage, snapshot.pk, checkpoint, 1, time.time()) == 0
+    assert (root / "screenshot.json").read_bytes() == files["screenshot.json"]
+    assert "screenshot/screenshot.json" in read_checkpoint(checkpoint)
     for name, data in files.items():
         assert (bucket / (root / name).relative_to(CONSTANTS.ARCHIVE_DIR)).read_bytes() == data
 
@@ -707,6 +878,29 @@ def test_cold_replay_folds_unicode_keys_for_ascii_requests(snapshot, settings, c
     response = client.head("/wget/k.txt?raw=1", HTTP_HOST=get_snapshot_host(str(snapshot.id)))
     assert response.status_code == 200 and int(response["Content-Length"]) == 27
     assert not (tmp_path / "bucket").exists()
+
+
+def test_s3_listing_timestamp_decoder_preserves_object_versions():
+    from datetime import UTC, datetime
+    from botocore.utils import parse_timestamp
+    from archivebox.storage.s3 import ArchiveS3Storage
+
+    # B2 disables conditional creates. Its listings and AWS listings must
+    # still feed the same precise replacement and conflict checks.
+    for endpoint in (None, "https://s3.us-west-002.backblazeb2.com"):
+        storage = ArchiveS3Storage(bucket_name="archivebox", endpoint_url=endpoint)
+        session = storage._create_session()
+        parser = session._session.get_component("response_parser_factory").create_parser("rest-xml")
+        for stamp in ("2026-12-19T11:05:46.465Z", "2026-12-19T11:05:46.465123Z", "2026-12-19T11:05:46Z"):
+            modified = parser._timestamp_parser(stamp)
+            assert modified == parse_timestamp(stamp)
+            assert modified.tzinfo is UTC
+        assert parser._timestamp_parser("2026-12-19T11:05:46.465Z") == datetime(2026, 12, 19, 11, 5, 46, 465000, tzinfo=UTC)
+        # HEAD/GET responses use HTTP dates. Other SDK protocols accept epochs.
+        for stamp in ("Sat, 19 Dec 2026 11:05:46 GMT", "2026-12-19T12:05:46.465+01:00", 1797678346):
+            assert parser._timestamp_parser(stamp) == parse_timestamp(stamp)
+        with pytest.raises(ValueError):
+            parser._timestamp_parser("2026-12-32T11:05:46.465Z")
 
 
 @pytest.mark.parametrize(
@@ -783,8 +977,52 @@ def test_local_open_preserves_missing_file_error(snapshot, settings):
         storages["archive"].open(name, "r+b")
 
 
+def test_late_outputs_share_one_upload_batch_across_checkpointed_files(snapshot, settings, tmp_path):
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
+    from archivebox.storage.workers import local_outputs, upload_capture
+
+    bucket = tmp_path / "bucket"
+    settings.STORAGES = {
+        **settings.STORAGES,
+        "archive_remote": {"BACKEND": "django.core.files.storage.FileSystemStorage", "OPTIONS": {"location": bucket}},
+    }
+    storage = storages["archive"]
+    root = snapshot.output_dir
+    responses = root / "responses"
+    responses.mkdir(parents=True, exist_ok=True)
+    for i in range(160):
+        (responses / f"{i}.txt").write_text(f"{snapshot.url} {i}")
+    assert snapshot.seal()
+    assert upload_capture(snapshot, storage)
+    # Use the real filesystem's traversal order. Three changed files span
+    # three pages of entries, but only one page of outstanding transfers.
+    names = [name for name, _ in local_outputs(root, Path(storage.location)) if "/responses/" in name]
+
+    def publish(changed):
+        for name in changed:
+            (bucket / name).unlink()
+            with Path(storage.path(name)).open("a") as output:
+                output.write(snapshot.url)
+        with CaptureQueriesContext(connection) as queries:
+            assert upload_capture(snapshot, storage)
+        for name in changed:
+            assert (bucket / name).read_bytes() == Path(storage.path(name)).read_bytes()
+        return [q["sql"] for q in queries if 'FROM "core_snapshot"' in q["sql"] and "retry_at" in q["sql"]]
+
+    single = publish(names[:1])
+    assert single
+    assert len(publish([names[0], names[75], names[150]])) == len(single)
+
+
 def test_worker_retries_without_another_seal(snapshot, settings, tmp_path):
-    from archivebox.storage.workers import reconcile
+    import os
+
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
+    from archivebox.storage.workers import checkpoint_path, read_checkpoint, reconcile
 
     bucket = tmp_path / "bucket"
     settings.STORAGES = {
@@ -794,6 +1032,8 @@ def test_worker_retries_without_another_seal(snapshot, settings, tmp_path):
     local = snapshot.output_dir / "title/title.txt"
     local.parent.mkdir(parents=True, exist_ok=True)
     local.write_text(snapshot.url)
+    other = local.with_name("description.txt")
+    other.write_text("First version")
     assert snapshot.seal()
     remote = bucket / local.relative_to(CONSTANTS.ARCHIVE_DIR)
     remote.parent.mkdir(parents=True)
@@ -801,11 +1041,40 @@ def test_worker_retries_without_another_seal(snapshot, settings, tmp_path):
     storage = storages["archive"]
     verified, retry = {}, set()
     since = reconcile(storage, verified, retry=retry)
-    since = reconcile(storage, verified, since=since, retry=retry)
+    checkpoint = checkpoint_path(storage, snapshot)
+    published = remote.with_name(other.name)
+    assert published.read_bytes() == other.read_bytes()
+    assert "title/title.txt" not in read_checkpoint(checkpoint)
+
+    # A rejected object must still be checked, but it has no new progress
+    # to persist. Keep the original open so an inode cannot be reused.
+    with checkpoint.open("rb") as previous, CaptureQueriesContext(connection) as queries:
+        since = reconcile(storage, verified, since=since, retry=retry)
+        assert checkpoint.stat().st_ino == os.fstat(previous.fileno()).st_ino
+    # A conflict with one object should not transfer every sibling's path
+    # twice from a remote PostgreSQL server on each reconciliation.
+    catalog_reads = [q["sql"] for q in queries if 'FROM "storage_file"' in q["sql"] and '"storage_file"."path"' in q["sql"]]
+    assert len(catalog_reads) == 1
+    assert '"storage_file"."size"' in catalog_reads[0] and '"storage_file"."mimetype"' in catalog_reads[0]
     assert (type(snapshot), snapshot.pk) in retry and remote.read_text() == snapshot.url.upper()
+    # A late file must make progress even while the conflict remains.
+    late = local.with_name("late.txt")
+    late.write_text("Another result")
+    since = reconcile(storage, verified, since=since, retry=retry)
+    assert remote.with_name(late.name).read_bytes() == late.read_bytes()
+    assert "title/late.txt" in read_checkpoint(checkpoint)
+
+    # Losing verification for a changed file must be persisted even if
+    # there are no successful uploads in this pass.
+    other.write_text("Updated version")
+    since = reconcile(storage, verified, since=since, retry=retry)
+    assert "title/description.txt" not in read_checkpoint(checkpoint)
+    assert published.read_text() == "First version"
+    published.unlink()
     remote.unlink()
     reconcile(storage, verified, since=since, retry=retry)
     assert not retry and remote.read_text() == snapshot.url
+    assert published.read_bytes() == other.read_bytes()
 
 
 def test_eviction_preserves_in_place_rewrite(tmp_path):
@@ -901,6 +1170,12 @@ def test_b2_long_snapshot_keys_round_trip_without_changing_the_archive_path(snap
     assert key.startswith(prefix + ".abx-dl/")
     assert key != storage._normalize_name(root + long_path + "2")
     assert key != storage._normalize_name(root + long_path + storage.link_suffix)
+    # A single late output can use a narrow LIST only if the alias is
+    # visible under the same prefix. The 1024-byte key fits, its link does not.
+    assert storage.listing_prefix(root, root + "index.jsonl") == root + "index.jsonl"
+    assert storage.listing_prefix(root, root + path) == root
+    assert storage.listing_prefix(root, root + long_path) == root
+    assert storage.listing_prefix(root, root + "papersdl/title\nline.pdf") == root
 
 
 def test_concurrent_uploads_share_client_without_sharing_replacement_hooks():
@@ -931,6 +1206,26 @@ def test_concurrent_uploads_share_client_without_sharing_replacement_hooks():
         clients = list(pool.map(sign, range(4)))
     assert all(client is storage.transfer_client for client in clients)
     assert storage.bucket.meta.client is not storage.transfer_client
+
+
+def test_storage_listing_reuses_transfer_client():
+    from secrets import token_hex
+
+    from botocore.exceptions import ParamValidationError
+    from archivebox.storage.s3 import ArchiveS3Storage
+
+    storage = ArchiveS3Storage(
+        bucket_name="invalid bucket",
+        region_name="us-east-1",
+        access_key=token_hex(12),
+        secret_key=token_hex(24),
+    )
+    # Exercise the real paginator through parameter validation. A LIST
+    # must not allocate a second SDK session on each source sync thread.
+    with pytest.raises(ParamValidationError, match="Invalid bucket name"):
+        list(storage.iter_objects("sources/"))
+    assert not hasattr(storage._connections, "connection")
+    assert hasattr(storage, "_transfer_client")
 
 
 @pytest.mark.django_db(transaction=True)

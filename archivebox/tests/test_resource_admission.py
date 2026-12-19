@@ -4,6 +4,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 from archivebox.machine.detect import cgroup_paths
 from archivebox.workers import resource_admission as resources
 from archivebox.workers.resource_admission import ResourceAdmission, disk_backed_swap_free_bytes
@@ -332,7 +334,8 @@ def test_active_memory_credit_preserves_remaining_peak_reservation():
     assert admission.slots_for_headroom(3, 2, 500, 1000, active_memory=None) == 0
 
 
-def test_memory_observation_counts_shared_pages_once_on_linux():
+@pytest.mark.parametrize("page_out", [False, True] if sys.platform.startswith("linux") else [False])
+def test_memory_observation_counts_shared_pages_once_on_linux(page_out):
     admission = ResourceAdmission()
     before = admission.process_tree_memory()
     assert before is not None
@@ -344,9 +347,19 @@ def test_memory_observation_counts_shared_pages_once_on_linux():
             "python",
             "-c",
             """
+import mmap
 import os
 import sys
-allocation = bytearray(128 * 1024 * 1024)
+size = 128 * 1024 * 1024
+if sys.argv[1] == "True":
+    # Ask Linux to page out this private allocation before fork. With
+    # swap disabled the same pages remain resident and still count once.
+    allocation = mmap.mmap(-1, size, flags=mmap.MAP_PRIVATE | mmap.MAP_ANONYMOUS)
+    for offset in range(0, size, mmap.PAGESIZE):
+        allocation[offset] = 1
+    allocation.madvise(21)  # Linux MADV_PAGEOUT
+else:
+    allocation = bytearray(size)
 children = []
 for _ in range(2):
     pid = os.fork()
@@ -359,6 +372,7 @@ sys.stdin.read()
 for pid in children:
     os.waitpid(pid, 0)
 """,
+            str(page_out),
         ],
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
@@ -398,6 +412,59 @@ def test_disk_backed_swap_headroom_excludes_zram_device_alias():
 """
 
     assert disk_backed_swap_free_bytes(swaps, {"zram0", "254:0"}) == 400 * 1024
+
+
+def test_idle_snapshot_counts_only_reclaimable_zfs_data():
+    # Simultaneous Linux meminfo and OpenZFS samples on two capture hosts.
+    # On the first, MemAvailable alone kept an idle worker waiting for minutes.
+    memory = {
+        "MemTotal": 15_616_960 * 1024,
+        "Active(file)": 186_588 * 1024,
+        "Inactive(file)": 557_992 * 1024,
+        "KReclaimable": 1_401_436 * 1024,
+        "SReclaimable": 1_401_436 * 1024,
+    }
+    arc = {
+        "memory_all_bytes": 15_991_767_040,
+        "size": 4_440_311_440,
+        "c_min": 499_742_720,
+        "c_max": 14_918_025_216,
+        "mru_evictable_data": 884_140_544,
+        "mfu_evictable_data": 1_324_226_048,
+    }
+    extra = resources.zfs_arc_reclaimable_bytes(memory, arc, 300)
+    assert extra == 2_152_961_740
+    headroom = (2_041_692 - 524_288) * 1024
+    cost = 1_959_986_176
+    assert ResourceAdmission.slots_for_headroom(4, 0, cost, headroom) == 0
+    assert ResourceAdmission.slots_for_headroom(4, 0, cost, headroom + extra) == 1
+
+    # The page cache on the second host protects its entire ARC from reclaim.
+    assert (
+        resources.zfs_arc_reclaimable_bytes(
+            {
+                "MemTotal": 15_729_664 * 1024,
+                "Active(file)": 279_512 * 1024,
+                "Inactive(file)": 314_008 * 1024,
+                "KReclaimable": 711_084 * 1024,
+                "SReclaimable": 711_084 * 1024,
+            },
+            {
+                "memory_all_bytes": 16_107_175_936,
+                "size": 1_723_620_320,
+                "c_min": 503_349_248,
+                "c_max": 15_033_434_112,
+                "mru_evictable_data": 286_316_544,
+                "mfu_evictable_data": 756_054_528,
+            },
+            300,
+        )
+        == 0
+    )
+    assert resources.zfs_arc_reclaimable_bytes(memory, arc, 0) == 884_140_544 + 1_324_226_048
+    assert resources.zfs_arc_reclaimable_bytes(memory, arc | {"c_min": arc["size"]}, 0) == 0
+    assert resources.zfs_arc_reclaimable_bytes(memory | {"MemTotal": 1024**3}, arc, 300) == 0
+    assert resources.zfs_arc_reclaimable_bytes(memory | {"KReclaimable": memory["SReclaimable"] + extra}, arc, 300) == 0
 
 
 def test_memory_stall_counter_recovers_without_resetting_monitor():
@@ -447,6 +514,35 @@ def test_auto_admission_grows_gradually_and_backs_off_without_canceling_work():
     assert admission.concurrency_limit(4, pressure=False, now=15) == 1
     assert admission.concurrency_limit(4, pressure=False, now=21) == 2
     assert admission.concurrency_limit(1, pressure=False, now=40) == 1
+
+
+def test_memory_limited_refills_do_not_accumulate_parallel_starts():
+    import psutil
+
+    admission = ResourceAdmission()
+    # Reserve the entire host for the running capture. A refill must not
+    # learn that parallel work fits when no second capture can start.
+    cost = psutil.virtual_memory().total + psutil.swap_memory().total
+    assert admission.additional_snapshot_slots(3, active=1, observed_cost=cost) == 0
+    assert admission._concurrency == 1
+
+    # A limit learned before the capture grew must also come back down.
+    admission = ResourceAdmission()
+    assert admission.concurrency_limit(3, pressure=False, now=0) == 2
+    assert admission.concurrency_limit(3, pressure=False, now=10) == 3
+    assert admission.additional_snapshot_slots(3, active=1, observed_cost=cost) == 0
+    assert admission._concurrency == 1
+
+
+def test_growth_clock_advances_only_when_the_limit_grows():
+    admission = ResourceAdmission()
+    # A busy capture can leave room for only itself across many refills.
+    # As soon as memory returns, try one more before growing again.
+    for now in range(0, 60, 2):
+        assert admission.concurrency_limit(1, pressure=False, now=now) == 1
+    assert admission.concurrency_limit(3, pressure=False, now=59) == 2
+    assert admission.concurrency_limit(3, pressure=False, now=60) == 2
+    assert admission.concurrency_limit(3, pressure=False, now=69) == 3
 
 
 def test_plugin_concurrency_respects_snapshot_ceiling_and_pressure():
@@ -619,6 +715,7 @@ def test_snapshot_admission_preserves_the_real_hook_memory_reserve():
     # The same configured reserve must reject warmup and measured parallel
     # work. No allocation or synthetic memory readings are needed to prove it.
     assert admission.memory_headroom(minimum_free=reserve) == 0
+    assert admission.memory_headroom(minimum_free=reserve, idle_requirement=1024**3) == 0
     assert admission.additional_snapshot_slots(2, active=0, observed_cost=None, minimum_free=reserve) == 0
     assert admission.additional_snapshot_slots(2, active=1, observed_cost=1, minimum_free=reserve) == 0
     assert "memory headroom" in admission.resource_pressure(required_memory=0, minimum_free=reserve)

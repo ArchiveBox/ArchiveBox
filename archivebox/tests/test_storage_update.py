@@ -439,6 +439,12 @@ def test_storage_setup(admin_client, settings):
     assert Client().get(url, HTTP_HOST=ADMIN_TEST_HOST).status_code == 302
     picker = admin_client.get(url, HTTP_HOST=ADMIN_TEST_HOST)
     assert picker.status_code == 200
+    assert set(BACKENDS) == {"local", "s3", "azure", "gcloud", "dropbox", "sftp", "ftp"}
+    assert (
+        b'href="https://github.com/ArchiveBox/ArchiveBox/wiki/Setting-Up-Storage#rclone:~:text=Existing%20rclone%20mounts"'
+        in picker.content
+    )
+    assert b"Google Drive" in picker.content
     assert picker.content.count(b'name="provider"') == len(BACKENDS)
     for provider in BACKENDS:
         assert f'value="{provider}"'.encode() in picker.content
@@ -667,6 +673,41 @@ def test_persona_sync_stages_private_files_on_peer(snapshot, bucket, settings, c
         assert not (runtime / "cookies.txt").exists()
     finally:
         persona.cleanup_runtime_for_crawl(crawl)
+
+
+@pytest.mark.django_db(transaction=True)
+def test_large_source_rescan_streams_and_detects_same_size_changes(snapshot, bucket, settings):
+    import tracemalloc
+    from archivebox.storage.inputs import sync_sources
+
+    settings.ARCHIVE_STORAGE_UPLOAD = True
+    local = CONSTANTS.SOURCES_DIR / f"{snapshot.pk}.txt"
+    local.parent.mkdir(parents=True, exist_ok=True)
+    data = (snapshot.url.encode() + b"\n") * 200000
+    local.write_bytes(data)
+    try:
+        sync_sources()
+        (original,) = (bucket / "sources").glob(f"*/{local.name}")
+        encrypted = original.read_bytes()
+        # The source already exists on both sides. Rechecking its version
+        # must not allocate another entire import on every worker thread.
+        tracemalloc.start()
+        try:
+            sync_sources()
+            _, peak = tracemalloc.get_traced_memory()
+        finally:
+            tracemalloc.stop()
+        assert peak < local.stat().st_size
+        assert list((bucket / "sources").glob(f"*/{local.name}")) == [original]
+        assert original.read_bytes() == encrypted
+
+        with local.open("r+b") as source:
+            source.write(b"#")
+        sync_sources()
+        assert len(list((bucket / "sources").glob(f"*/{local.name}"))) == 2
+        assert original.read_bytes() == encrypted
+    finally:
+        local.unlink(missing_ok=True)
 
 
 @pytest.mark.django_db(transaction=True)
