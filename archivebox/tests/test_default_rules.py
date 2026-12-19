@@ -37,7 +37,7 @@ def test_snapshot_rules(admin_user):
     from archivebox.api.snapshot_rules import tick
 
     # Transaction tests flush migration data between tests.
-    import_module("archivebox.api.migrations.0009_default_snapshot_rules").create_rules(apps, connection.schema_editor())
+    import_module("archivebox.api.migrations.0008_default_snapshot_rules").create_rules(apps, connection.schema_editor())
 
     assert set(Rule.objects.values_list("signal", "inactive_days")) == {("UPDATE", 2), ("CAPTURE_COMPLETED", 4), ("TAGGED", 0)}
     now = timezone.now()
@@ -149,3 +149,31 @@ def test_search_and_delay_in_editor(admin_client, admin_user):
         {"actions": [{"type": "new_crawl", "max_depth": 5}]},
     ):
         assert post(admin_client, "save/", {**payload, "id": str(hook.pk), **invalid}).status_code == 400
+
+
+def test_rollback_preserves_edited_rules(initialized_archive):
+    import sqlite3
+    from contextlib import closing
+
+    # Exercise the real historical migration graph including the older
+    # webhook-only endpoint constraint. Undoing a search must never turn
+    # an edited rule into an unconditional action.
+    run_archivebox_cmd(
+        [
+            "manage",
+            "shell",
+            "-c",
+            "from archivebox.api.models import Rule; Rule.objects.filter(signal='UPDATE').update(query='status:started tags:research')",
+        ],
+        cwd=initialized_archive,
+        check=True,
+    )
+    result = run_archivebox_cmd(["manage", "migrate", "api", "0007", "--noinput"], cwd=initialized_archive)
+    assert result.returncode != 0
+    assert "Cannot remove rule conditions" in result.stderr
+    with closing(sqlite3.connect(initialized_archive / "index.sqlite3")) as db:
+        # A rejected downgrade must leave even the untouched defaults intact.
+        rows = dict(db.execute("SELECT name,query FROM api_outboundwebhook"))
+        assert rows["🛑 Stalled-snapshot-cleanup"] == "status:started tags:research"
+        assert set(rows) == {"🛑 Stalled-snapshot-cleanup", "↻ Auto-retry-failed-snapshots", "🏷️ Set-depth-via-tags"}
+        assert db.execute("PRAGMA foreign_key_check").fetchall() == []
