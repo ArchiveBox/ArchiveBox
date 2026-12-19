@@ -971,9 +971,12 @@ def run(*, previews=False):
                     # A first import may contain thousands of files. Let sealed
                     # captures and queued deletions continue while peers catch up.
                     if sources is None or sources.done():
+                        previous = None
                         if sources is not None and (failure := sources.exception()):
                             logger.error("Could not mirror sources", exc_info=failure)
-                        sources = _uploads.submit(sync_sources)
+                        elif sources is not None:
+                            previous = sources.result()
+                        sources = _uploads.submit(sync_sources, previous)
                 since = reconcile(
                     storage,
                     verified,

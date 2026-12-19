@@ -711,6 +711,60 @@ def test_large_source_rescan_streams_and_detects_same_size_changes(snapshot, buc
 
 
 @pytest.mark.django_db(transaction=True)
+def test_source_scan_rechecks_edits_and_missing_remote_versions(snapshot, bucket, settings):
+    import os
+    import sys
+    from archivebox.storage.inputs import sync_sources
+
+    settings.ARCHIVE_STORAGE_UPLOAD = True
+    local = CONSTANTS.SOURCES_DIR / f"{snapshot.pk}.txt"
+    local.parent.mkdir(parents=True, exist_ok=True)
+    local.write_text(snapshot.url)
+    try:
+        first = sync_sources()
+        (original,) = (bucket / "sources").glob(f"*/{local.name}")
+        # Observe real file opens so a full rehash cannot pass just
+        # because it produced the same remote object name.
+        opened = []
+        observing = True
+
+        def observe(event, args):
+            if observing and event == "open" and args[0] == str(local):
+                opened.append(args[0])
+
+        sys.addaudithook(observe)
+        try:
+            previous = sync_sources(first)
+            assert not opened
+            # A fresh listing must win over a prior successful upload.
+            original.unlink()
+            previous = sync_sources(previous)
+            assert opened
+        finally:
+            observing = False
+        assert original.is_file()
+        restored = original.read_bytes()
+        assert restored and snapshot.url.encode() not in restored
+        local.unlink()
+        previous = sync_sources(previous)
+        assert local.read_text() == snapshot.url
+        previous = sync_sources(previous)
+
+        # A writer can keep the same size and restore the mtime.
+        info = local.stat()
+        with local.open("r+b") as source:
+            source.write(b"#")
+        os.utime(local, ns=(info.st_atime_ns, info.st_mtime_ns))
+        current = sync_sources(previous)
+        assert current[local.name] != previous[local.name]
+        assert len(list((bucket / "sources").glob(f"*/{local.name}"))) == 2
+        assert original.read_bytes() == restored
+        assert sync_sources(current) == current
+    finally:
+        local.unlink(missing_ok=True)
+
+
+@pytest.mark.django_db(transaction=True)
 def test_sources_mirror_without_exposing_raw_urls(snapshot, bucket, settings):
     from archivebox.storage.inputs import sync_sources
 
