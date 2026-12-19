@@ -725,6 +725,8 @@ def _render_directory_index(
         )
     except TemplateDoesNotExist:
         return static.directory_index(path, fullpath)
+    if request is not None and static_previews is None:
+        authorize_viewer_scripts(request, template.template.source)
 
     # Only the snapshot root can aggregate files. Ordinary directories, ZIP
     # members and raw responses must keep their existing paths and semantics.
@@ -766,6 +768,7 @@ def _render_directory_index(
             return HttpResponse(
                 template.render(
                     {
+                        "request": request,
                         "directory": "/",
                         "snapshot_page_url": request.path,
                         "file_views": views,
@@ -902,6 +905,7 @@ def _render_directory_index(
         if path_suffix and snapshot_page_url.endswith(path_suffix):
             snapshot_page_url = snapshot_page_url[: -len(path_suffix)]
     context = {
+        "request": request,
         "directory": f"{path}/",
         "file_views": views,
         # Only the owning plugin may enrich a grid with saved metadata.
@@ -942,17 +946,6 @@ MARKDOWN_INLINE_LINK_RE = re.compile(r"\[([^\]]+)\]\(([^)\s]+(?:\([^)]*\)[^)\s]*
 HTML_TAG_RE = re.compile(r"<[A-Za-z][^>]*>")
 HTML_BODY_RE = re.compile(r"<body[^>]*>(.*)</body>", flags=re.IGNORECASE | re.DOTALL)
 HTML_DOCUMENT_RE = re.compile(r"^\s*(?:<!doctype\s+html\b|<html(?:\s|>))", flags=re.IGNORECASE)
-RISKY_REPLAY_MIMETYPES = {
-    "text/html",
-    "application/xhtml+xml",
-    "image/svg+xml",
-}
-RISKY_REPLAY_EXTENSIONS = {".html", ".htm", ".xhtml", ".svg", ".svgz"}
-RISKY_REPLAY_MARKERS = (
-    "<!doctype html",
-    "<html",
-    "<svg",
-)
 
 
 def _extract_markdown_candidate(text: str) -> str:
@@ -1371,22 +1364,21 @@ def _content_type_base(content_type: str) -> str:
     return (content_type or "").split(";", 1)[0].strip().lower()
 
 
-def _is_risky_replay_document(fullpath: Path, content_type: str) -> bool:
-    if fullpath.suffix.lower() in RISKY_REPLAY_EXTENSIONS:
-        return True
+def authorize_viewer_scripts(request, source):
+    """Authorize only handlers from the installed, unrendered template source."""
+    from base64 import b64encode
+    from secrets import token_urlsafe
 
-    if _content_type_base(content_type) in RISKY_REPLAY_MIMETYPES:
-        return True
-
-    # Unknown archived response paths often have no extension. Sniff a small prefix
-    # so one-domain no-JS mode still catches HTML/SVG documents.
-    try:
-        with fullpath.open("rb") as source:
-            head = source.read(4096).decode("utf-8", errors="ignore").lower()
-    except (OSError, UnicodeDecodeError):
-        return False
-
-    return any(marker in head for marker in RISKY_REPLAY_MARKERS)
+    if not getattr(request, "archivebox_viewer_nonce", None):
+        request.archivebox_viewer_nonce = token_urlsafe(24)
+        request.archivebox_viewer_handlers = set()
+    # Image fallbacks and ZIP downloads use literal handlers. CSP can permit
+    # that exact handler without permitting arbitrary inline event handlers.
+    request.archivebox_viewer_handlers.update(
+        b64encode(hashlib.sha256(html.unescape(handler).encode()).digest()).decode()
+        for handler in re.findall(r'\s(?:onerror|onclick)="([^"]+)"', source)
+        if "{{" not in handler and "{%" not in handler
+    )
 
 
 def _apply_archive_replay_headers(
@@ -1395,10 +1387,10 @@ def _apply_archive_replay_headers(
     fullpath: Path,
     content_type: str,
     is_archive_replay: bool,
-    original_url: str = "",
+    request=None,
     config=None,
     display_path: Path | None = None,
-    viewer_request=None,
+    trusted_viewer=False,
     **config_kwargs,
 ) -> HttpResponse:
     if (display_path or fullpath).suffix.lower() in get_file_preview_providers():
@@ -1407,6 +1399,7 @@ def _apply_archive_replay_headers(
     if not is_archive_replay:
         return response
 
+    original_url = getattr(request, "archivebox_snapshot_url", "")
     if original_url and not response.streaming and response.get("Content-Type", "").startswith("text/html") and response.content:
         response.content = add_replay_document_metadata(response.content.decode(response.charset), original_url)
         if "Content-Length" in response:
@@ -1415,43 +1408,52 @@ def _apply_archive_replay_headers(
     response.headers.setdefault("X-Content-Type-Options", "nosniff")
     config = config or get_config(resolve_plugins=False, **config_kwargs)
     response.headers.setdefault("X-ArchiveBox-Security-Mode", config.SERVER_SECURITY_MODE)
-    if config.SHOULD_NEUTER_RISKY_REPLAY:
-        if viewer_request is not None:
-            # Only the installed file browser and viewer templates below
-            # opt in. Their saved inputs always make separate requests and
-            # must never inherit the viewer's script policy.
-            from archivebox.core.views import _trusted_snapshot_frame_csp
+    if not config.SHOULD_NEUTER_RISKY_REPLAY:
+        return response
 
-            response.headers["Content-Security-Policy"] = _trusted_snapshot_frame_csp(viewer_request)
-            response.headers["Referrer-Policy"] = "no-referrer"
-        # A tab, embedded preview and byte range can share a URL, but
-        # must never reuse each other's cached representation.
-        if (display_path or fullpath).suffix.lower() in {".html", ".htm", ".xhtml"}:
-            patch_vary_headers(response, ("Range", "Sec-Fetch-Dest"))
-        mime = _content_type_base(content_type)
-        if mime.endswith(("javascript", "ecmascript")):
-            # A script subresource runs under its caller's policy. Keep saved
-            # source readable but never supply an executable MIME type to a
-            # plugin viewer or worker. Installed replay assets use a separate route.
-            response.headers["Content-Type"] = "text/plain; charset=utf-8"
-        if mime == "application/pdf":
-            # Chrome requires its native viewer to load outside the HTML
-            # sandbox. Keep the strict PDF MIME type and deny web scripts.
-            response.headers["Content-Security-Policy"] = "script-src 'none'; base-uri 'none'; form-action 'none'; connect-src 'none'"
+    if trusted_viewer:
+        # Only the installed file browser and viewer templates below
+        # opt in. Their saved inputs always make separate requests and
+        # must never inherit the viewer's script policy.
+        from archivebox.core.views import _trusted_snapshot_frame_csp
 
-    # Sniffing opens the file (a remote round trip on FUSE archive storage), so
-    # only do it when the answer can change the response.
-    if (
-        config.SHOULD_NEUTER_RISKY_REPLAY
-        and "Content-Security-Policy" not in response.headers
-        and _is_risky_replay_document(fullpath, content_type)
-    ):
-        from archivebox.core.routes_util import get_public_viewer_origins
+        response.headers["Content-Security-Policy"] = _trusted_snapshot_frame_csp(request)
+        response.headers["Referrer-Policy"] = "no-referrer"
+    # A tab, embedded preview and byte range can share a URL, but
+    # must never reuse each other's cached representation.
+    if (display_path or fullpath).suffix.lower() in {".html", ".htm", ".xhtml"}:
+        patch_vary_headers(response, ("Range", "Sec-Fetch-Dest"))
+    mime = _content_type_base(content_type)
+    if mime.endswith(("javascript", "ecmascript")):
+        # A script subresource runs under its caller's policy. Keep saved
+        # source readable but never supply an executable MIME type to a
+        # plugin viewer or worker. Installed replay assets use a separate route.
+        response.headers["Content-Type"] = "text/plain; charset=utf-8"
+    if mime == "application/pdf":
+        # Chrome requires its native viewer to load outside the HTML
+        # sandbox. Keep the strict PDF MIME type and deny web scripts.
+        response.headers["Content-Security-Policy"] = "script-src 'none'; base-uri 'none'; form-action 'none'; connect-src 'none'"
 
+    # The browser can receive partial or mislabeled outputs. Use the same
+    # policy even when no bytes are available to inspect (HEAD, 304, Range).
+    # Preserve native playback of nosniff media and strict JSON. Never
+    # exempt arbitrary image/*, which includes SVG documents.
+    passive = mime in {"application/json", "image/png", "image/jpeg", "image/gif", "image/webp", "image/avif"} or mime.startswith(
+        ("video/", "audio/")
+    )
+    if "Content-Security-Policy" not in response.headers and not passive:
+        from archivebox.core.routes_util import get_public_viewer_origins, get_snapshot_base_url
+
+        # On a shared origin 'self' includes admin and every other snapshot.
+        # A trailing slash makes the source match descendants of this one.
+        snapshot = getattr(request, "archivebox_snapshot", None)
+        root = get_snapshot_base_url(str(snapshot.id), request=request, config=config).rstrip("/") + "/" if snapshot else ""
+        frames = root or "'none'"
         viewer_origins = " ".join(get_public_viewer_origins(config=config))
         response.headers["Content-Security-Policy"] = (
             "sandbox; "
-            "default-src 'self' data: blob:; "
+            "default-src 'none'; "
+            f"frame-src {frames}; "
             "script-src 'none'; "
             "object-src 'none'; "
             "base-uri 'none'; "
@@ -1459,10 +1461,10 @@ def _apply_archive_replay_headers(
             "connect-src 'none'; "
             "worker-src 'none'; "
             f"frame-ancestors 'self' {viewer_origins}; "
-            "style-src 'self' 'unsafe-inline' data: blob:; "
-            "img-src 'self' data: blob:; "
-            "media-src 'self' data: blob:; "
-            "font-src 'self' data: blob:;"
+            f"style-src {root} 'unsafe-inline' data: blob:; "
+            f"img-src {root} data: blob:; "
+            f"media-src {root} data: blob:; "
+            f"font-src {root} data: blob:;"
         )
         response.headers.setdefault("Referrer-Policy", "no-referrer")
 
@@ -1670,11 +1672,11 @@ def _serve_static_response(
             response.headers["Last-Modified"] = http_date(statobj.st_mtime)
             return _apply_archive_replay_headers(
                 response,
-                viewer_request=request,
+                trusted_viewer=True,
                 fullpath=fullpath,
                 content_type="text/html",
                 is_archive_replay=is_archive_replay,
-                original_url=getattr(request, "archivebox_snapshot_url", ""),
+                request=request,
                 config=config,
             )
         raise Http404(_("Directory indexes are not allowed here."))
@@ -1738,9 +1740,9 @@ def _serve_static_response(
                     not_modified,
                     fullpath=fullpath,
                     display_path=display_path,
-                    content_type="",
+                    content_type=content_type or "",
                     is_archive_replay=is_archive_replay,
-                    original_url=getattr(request, "archivebox_snapshot_url", ""),
+                    request=request,
                     config=config,
                 )
 
@@ -1811,7 +1813,7 @@ def _serve_static_response(
             display_path=display_path,
             content_type=content_type,
             is_archive_replay=is_archive_replay,
-            original_url=getattr(request, "archivebox_snapshot_url", ""),
+            request=request,
             config=config,
         )
 
@@ -1829,12 +1831,12 @@ def _serve_static_response(
         _set_transformed_response_headers(response, display_path, statobj, None, cache_policy)
         return _apply_archive_replay_headers(
             response,
-            viewer_request=request,
+            trusted_viewer=True,
             fullpath=fullpath,
             display_path=display_path,
             content_type="text/html",
             is_archive_replay=is_archive_replay,
-            original_url=getattr(request, "archivebox_snapshot_url", ""),
+            request=request,
             config=config,
         )
 
@@ -1844,8 +1846,12 @@ def _serve_static_response(
         raw_query = request.GET.copy()
         raw_query.pop("preview", None)
         raw_query["raw"] = "1"
-        wrapped = loader.get_template("static/directory_index.html").render(
+        viewer = loader.get_template("static/directory_index.html")
+        if is_archive_replay and config.SHOULD_NEUTER_RISKY_REPLAY:
+            authorize_viewer_scripts(request, viewer.template.source)
+        wrapped = viewer.render(
             {
+                "request": request,
                 "title": display_path.name,
                 "output_path": f"{request.path}?{raw_query.urlencode()}",
                 "archive_size": statobj.st_size,
@@ -1855,12 +1861,12 @@ def _serve_static_response(
         _set_transformed_response_headers(response, fullpath, statobj, None, cache_policy)
         return _apply_archive_replay_headers(
             response,
-            viewer_request=request,
+            trusted_viewer=True,
             fullpath=fullpath,
             display_path=display_path,
             content_type="text/html; charset=utf-8",
             is_archive_replay=is_archive_replay,
-            original_url=getattr(request, "archivebox_snapshot_url", ""),
+            request=request,
             config=config,
         )
 
@@ -1880,7 +1886,7 @@ def _serve_static_response(
                 display_path=display_path,
                 content_type="text/html; charset=utf-8",
                 is_archive_replay=is_archive_replay,
-                original_url=getattr(request, "archivebox_snapshot_url", ""),
+                request=request,
                 config=config,
             )
         except (OSError, ValueError):
@@ -1917,7 +1923,7 @@ def _serve_static_response(
                     display_path=display_path,
                     content_type=replay_content_type,
                     is_archive_replay=is_archive_replay,
-                    original_url=getattr(request, "archivebox_snapshot_url", ""),
+                    request=request,
                     config=config,
                 )
         except (OSError, RuntimeError, ValueError):
@@ -1971,7 +1977,7 @@ def _serve_static_response(
             display_path=display_path,
             content_type="text/html; charset=utf-8",
             is_archive_replay=is_archive_replay,
-            original_url=getattr(request, "archivebox_snapshot_url", ""),
+            request=request,
             config=config,
         )
 
@@ -1998,7 +2004,7 @@ def _serve_static_response(
             display_path=display_path,
             content_type="text/html; charset=utf-8",
             is_archive_replay=is_archive_replay,
-            original_url=getattr(request, "archivebox_snapshot_url", ""),
+            request=request,
             config=config,
         )
 
@@ -2023,7 +2029,7 @@ def _serve_static_response(
                     display_path=display_path,
                     content_type=content_type,
                     is_archive_replay=is_archive_replay,
-                    original_url=getattr(request, "archivebox_snapshot_url", ""),
+                    request=request,
                     config=config,
                 )
         except (OSError, ValueError, TypeError):
@@ -2055,7 +2061,7 @@ def _serve_static_response(
                         display_path=display_path,
                         content_type=content_type,
                         is_archive_replay=is_archive_replay,
-                        original_url=getattr(request, "archivebox_snapshot_url", ""),
+                        request=request,
                         config=config,
                     )
                 decoded = raw.decode("utf-8", errors="replace")
@@ -2094,7 +2100,7 @@ def _serve_static_response(
                         display_path=display_path,
                         content_type="text/html; charset=utf-8",
                         is_archive_replay=is_archive_replay,
-                        original_url=getattr(request, "archivebox_snapshot_url", ""),
+                        request=request,
                         config=config,
                     )
                 if (
@@ -2112,7 +2118,7 @@ def _serve_static_response(
                         display_path=display_path,
                         content_type=content_type,
                         is_archive_replay=is_archive_replay,
-                        original_url=getattr(request, "archivebox_snapshot_url", ""),
+                        request=request,
                         config=config,
                     )
                 if escaped_count and escaped_count > tag_count * 2:
@@ -2125,7 +2131,7 @@ def _serve_static_response(
                         display_path=display_path,
                         content_type=content_type,
                         is_archive_replay=is_archive_replay,
-                        original_url=getattr(request, "archivebox_snapshot_url", ""),
+                        request=request,
                         config=config,
                     )
             elif thumbnail:
@@ -2174,7 +2180,7 @@ def _serve_static_response(
                     display_path=display_path,
                     content_type="text/html",
                     is_archive_replay=is_archive_replay,
-                    original_url=getattr(request, "archivebox_snapshot_url", ""),
+                    request=request,
                     config=config,
                 )
         except (OSError, UnicodeDecodeError, ValueError):
@@ -2192,7 +2198,7 @@ def _serve_static_response(
                 display_path=display_path,
                 content_type="text/plain",
                 is_archive_replay=is_archive_replay,
-                original_url=getattr(request, "archivebox_snapshot_url", ""),
+                request=request,
                 config=config,
             )
 
@@ -2298,7 +2304,7 @@ def _serve_static_response(
         display_path=display_path,
         content_type=content_type,
         is_archive_replay=is_archive_replay,
-        original_url=getattr(request, "archivebox_snapshot_url", ""),
+        request=request,
         config=config,
     )
 

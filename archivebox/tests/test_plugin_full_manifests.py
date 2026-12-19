@@ -68,24 +68,27 @@ def test_full_viewer_selects_only_needed_manifests(snapshot, plugin, source):
 
 
 @pytest.mark.django_db(transaction=True)
-def test_full_viewers_render_saved_sibling_files(snapshot, live_server, browser_runtime):
+@pytest.mark.parametrize("mode", ["safe-onedomain-nojsreplay", "safe-subdomains-fullreplay"])
+def test_full_viewers_render_saved_sibling_files(snapshot, live_server, browser_runtime, mode):
     import json
     from pathlib import Path
     from urllib.parse import urlsplit
 
     from playwright.sync_api import expect, sync_playwright
 
-    from archivebox.core.routes_util import get_snapshot_host
+    from archivebox.core.routes_util import build_snapshot_url
     from archivebox.machine.models import Machine
 
     port = urlsplit(live_server.url).port
     machine = Machine.current()
-    machine.config = {**machine.config, "BASE_URL": f"http://archivebox.localhost:{port}"}
+    machine.config = {**machine.config, "BASE_URL": f"http://archivebox.localhost:{port}", "SERVER_SECURITY_MODE": mode}
     machine.save(update_fields=["config"])
     snapshot.permissions = "public"
     snapshot.save(update_fields=["permissions"])
     image = (Path(__file__).parents[2] / "publicsite/assets/social-card.png").read_bytes()
     source_name = "capture-source-" * 8 + ".png"
+    # These literal title characters must survive JSON, HTML and DOM rendering.
+    caption = ' & "quoted" <metadata-marker>'
     outputs = {
         "gallerydl": {"example.png": image},
         "responses": {
@@ -97,7 +100,7 @@ def test_full_viewers_render_saved_sibling_files(snapshot, live_server, browser_
         "liteparse": {f"{source_name[:96]}.txt": f"<!-- source: {source_name} -->\nArchived image transcription".encode()},
         "seo": {
             "seo.json": json.dumps(
-                {"url": "https://example.com/", "og:title": "Saved social title", "og:description": "Saved social description"},
+                {"url": "https://example.com/", "og:title": "Saved social title" + caption, "og:description": "Saved social description"},
             ).encode(),
         },
         "favicon": {"favicon.png": image},
@@ -105,7 +108,7 @@ def test_full_viewers_render_saved_sibling_files(snapshot, live_server, browser_
         "wget": {
             "index.html": b'<html><head><meta name="description" content="Saved repository description"></head><body>Repository</body></html>',
         },
-        "ytdlp": {"clip.info.json": json.dumps({"title": "Saved media title", "uploader": "Saved creator"}).encode()},
+        "ytdlp": {"clip.info.json": json.dumps({"title": "Saved media title" + caption, "uploader": "Saved creator"}).encode()},
     }
     for plugin, files in outputs.items():
         metadata = {}
@@ -121,7 +124,7 @@ def test_full_viewers_render_saved_sibling_files(snapshot, live_server, browser_
             output_str=next(iter(files)),
             output_files=metadata,
         )
-    origin = f"http://{get_snapshot_host(snapshot.archive_path_from_db)}"
+    origin = build_snapshot_url(str(snapshot.pk), "").rstrip("/")
     errors = []
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(
@@ -165,7 +168,8 @@ def test_full_viewers_render_saved_sibling_files(snapshot, live_server, browser_
                     page.get_by_role("button", name="All 1", exact=True).click()
                     expect(page.locator("#gallery .tile:visible")).to_have_count(1)
             elif plugin == "seo":
-                expect(page.locator(".link-copy")).to_contain_text("Saved social title")
+                expect(page.locator(".link-copy")).to_contain_text("Saved social title" + caption)
+                expect(page.locator("metadata-marker")).to_have_count(0)
                 page.wait_for_function("document.querySelector('.site-icon')?.naturalWidth > 0")
             elif plugin == "git":
                 listing = page.frame_locator("#repository-archive iframe")
@@ -177,7 +181,8 @@ def test_full_viewers_render_saved_sibling_files(snapshot, live_server, browser_
                 expect(page.locator("#description")).to_have_text("Saved repository description")
                 expect(page.locator("#readme iframe").content_frame.locator("body")).to_contain_text("Saved repository")
             else:
-                expect(page.locator("#title")).to_have_text("Saved media title")
+                expect(page.locator("#title")).to_have_text("Saved media title" + caption)
+                expect(page.locator("metadata-marker")).to_have_count(0)
                 expect(page.locator("#byline")).to_contain_text("Saved creator")
                 expect(page.locator("#count")).to_contain_text("1 item")
             assert errors == [], (plugin, errors)

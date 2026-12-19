@@ -1055,6 +1055,159 @@ def test_server_security_modes_in_chrome(
             assert "swagger" in probe_results["api"]["sample"].lower()
 
 
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.timeout(900)
+def test_all_plugin_capture_replay_in_chrome(initialized_archive, browser_runtime, httpserver):
+    """Run the Add page's capture selection once and replay the same bytes in every mode."""
+    import re
+    from urllib.parse import quote
+
+    from playwright.sync_api import expect, sync_playwright
+
+    from archivebox.core.forms import AddLinkForm
+    from archivebox.core.models import Snapshot
+    from archivebox.core.routes_util import get_snapshot_subdomain
+    from archivebox.tests.test_orm_helpers import use_archivebox_db
+
+    # Reuse the existing console marker. The source only logs during capture
+    # and full replay. No archived code needs credentials or network access.
+    fixture = (Path(__file__).parent / "fixtures/consolelog_preview.html").read_text()
+    article = "<article>" + "<p>Saved article with a local illustration and quoted metadata.</p>" * 16 + "</article>"
+    fixture = fixture.replace("</head>", '<meta name="description" content="Notes &amp; &quot;draft&quot; &lt;metadata-marker&gt;"></head>')
+    fixture = fixture.replace("</body>", article + '<img src="figure.svg"><a href="notes.html">Notes</a></body>')
+    httpserver.expect_request("/").respond_with_data(fixture, content_type="text/html")
+    httpserver.expect_request("/notes.html").respond_with_data("<p>Notes", content_type="text/html")
+    httpserver.expect_request("/figure.svg").respond_with_data(
+        '<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20"><circle r="10"/></svg>',
+        content_type="image/svg+xml",
+    )
+    httpserver.expect_request("/favicon.ico").respond_with_data(status=204)
+    httpserver.expect_request("/robots.txt").respond_with_data("User-agent: *\nAllow: /", content_type="text/plain")
+    # Discovery hooks also ask for optional site icons and platform-specific paths.
+    httpserver.expect_request(re.compile(r"/.*")).respond_with_data(status=404)
+    url = httpserver.url_for("/")
+    plugins = sorted({p.name for _, _, group in AddLinkForm.get_plugin_groups() for p in group if not p.config.hidden})
+    assert {"dom", "singlefile", "readability", "pdf", "screenshot", "archivewebpage", "responses", "wget"} <= set(plugins)
+    env = cli_env(
+        ABXPKG_LIB_DIR=str(browser_runtime["lib_dir"]),
+        CHROME_BINARY=str(browser_runtime["chrome_binary"]),
+        CHROME_HEADLESS="True",
+        CHROME_ISOLATION="snapshot",
+        NODE_PATH=str(browser_runtime["node_path"]),
+        NODE_MODULES_DIR=str(browser_runtime["node_modules_dir"]),
+        CHROMEWEBSTORE_EXTENSIONS_DIR=str(browser_runtime["lib_dir"] / "chromewebstore" / "extensions"),
+        PUBLIC_INDEX="True",
+        PERMISSIONS="public",
+        URL_ALLOWLIST="",
+        TIMEOUT="90",
+    )
+    capture = run_archivebox_cmd(
+        ["add", "--depth=0", "--max-urls=1", f"--plugins={','.join(plugins)}", url],
+        cwd=initialized_archive,
+        env=env,
+        timeout=600,
+    )
+    assert capture.returncode == 0, capture.stderr + capture.stdout
+    with use_archivebox_db(initialized_archive):
+        snapshot = Snapshot.objects.get(url=url)
+        assert snapshot.status == Snapshot.StatusChoices.SEALED
+        outputs = set(snapshot.archiveresult_set.filter(status="succeeded").values_list("plugin", flat=True))
+        assert {"dom", "singlefile", "readability", "pdf", "screenshot", "archivewebpage", "responses", "wget"} <= outputs, capture.stdout
+        detail = snapshot.get_absolute_url() + "/index.html"
+        subdomain = get_snapshot_subdomain(str(snapshot.id))
+        # An allowed link must work, so a 404 on every request cannot pass.
+        directory = Path(snapshot.output_dir)
+        documents = sorted(path.relative_to(directory) for path in directory.rglob("*.html") if path.is_file())
+        assert {"dom", "readability", "singlefile", "responses", "wget"} <= {path.parts[0] for path in documents}
+        private = Snapshot.objects.create(
+            crawl=snapshot.crawl, url=httpserver.url_for("/notes.html"), permissions="private", status="sealed"
+        )
+        private.output_dir.mkdir(parents=True, exist_ok=True)
+        other = private.output_dir / "notes.txt"
+        other.write_text("Private notes")
+        (directory / "local.html").symlink_to("dom/output.html")
+        (directory / "outside.txt").symlink_to(os.path.relpath(other, directory))
+
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(executable_path=str(browser_runtime["chrome_binary"]), args=browser_runtime["chrome_args"])
+        for mode in (
+            "safe-onedomain-nojsreplay",
+            "safe-subdomains-fullreplay",
+            "auto",
+            "unsafe-onedomain-noadmin",
+            "danger-onedomain-fullreplay",
+        ):
+            port = get_free_port()
+            base = f"http://archivebox.localhost:{port}"
+            server = start_daemon_server(
+                initialized_archive,
+                port=port,
+                daemonize=False,
+                log_name=f"{mode}.log",
+                env={**env, "BASE_URL": base, "BIND_ADDR": f"127.0.0.1:{port}", "SERVER_SECURITY_MODE": mode},
+            )
+            try:
+                # A new context per mode keeps service workers and cookies independent.
+                page = browser.new_page()
+                messages = []
+                page.on("console", lambda message: messages.append(message.text))
+                index = page.goto(base + "/public/")
+                assert index.status == 200
+                assert page.locator("metadata-marker").count() == 0
+                web = urlsplit(page.url)
+                response = page.goto(f"{web.scheme}://{web.netloc}{detail}#dom")
+                isolated = mode in ("auto", "safe-subdomains-fullreplay")
+                scriptless = mode == "safe-onedomain-nojsreplay"
+                if mode == "unsafe-onedomain-noadmin":
+                    # /web/ belongs to the disabled control plane. This mode
+                    # only exposes the public index and direct snapshot replay.
+                    assert response.status == 403
+                    for path in ("/admin/login/", "/api/v1/docs", "/add/"):
+                        assert page.request.get(base + path).status == 403
+                    live = page.main_frame
+                    response = page.goto(f"{base}/snapshot/{snapshot.pk.hex}/dom/output.html")
+                    assert response.status == 200
+                else:
+                    assert response.status == 200
+                    main = page.frame_locator("#main-frame")
+                    if not scriptless:
+                        main = main.frame_locator("#document")
+                    live = main.locator("body").element_handle().owner_frame()
+                expect(live.locator("h1")).to_have_text("ArchiveBox consolelog preview fixture")
+                assert (urlsplit(live.url).hostname == f"{subdomain}.archivebox.localhost") == isolated
+                assert ("archivebox-consolelog-preview-fixture" in messages) == (not scriptless)
+                root = live.url.split("/dom/")[0] + "/"
+                # Exercise each actual HTML result in the viewer frame, including
+                # nested mirror paths. A blanket download or empty preview fails.
+                for document in documents:
+                    rendered = live.goto(root + quote(document.as_posix()))
+                    assert rendered.status == 200, (mode, document)
+                    expect(live.locator("body")).to_contain_text("Saved article")
+                    assert live.locator("metadata-marker").count() == 0
+                    if scriptless:
+                        assert "script-src 'none'" in rendered.headers["content-security-policy"]
+                        assert "archivebox-consolelog-preview-fixture" not in messages
+                    else:
+                        assert "script-src 'none'" not in rendered.headers.get("content-security-policy", "")
+                listing = page.goto(root + "?files=1")
+                assert listing.status == 200
+                expect(page.locator("body")).to_contain_text("dom")
+                expect(page.locator("body")).not_to_contain_text("outside.txt")
+                assert page.request.get(root + "outside.txt").status == 404
+                local = page.request.get(root + "local.html?raw=1")
+                assert local.status == 200
+                assert "ArchiveBox consolelog preview fixture" in local.text()
+                if scriptless:
+                    policy = local.headers["content-security-policy"]
+                    assert "sandbox;" in policy
+                    for directive in ("script-src", "object-src", "form-action", "worker-src", "connect-src"):
+                        assert f"{directive} 'none'" in policy
+                page.close()
+            finally:
+                stop_archivebox_process(server)
+        browser.close()
+
+
 @pytest.fixture
 def wacz_source_site(tmp_path):
     root = tmp_path / "wacz-source"

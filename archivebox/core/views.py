@@ -1125,9 +1125,21 @@ def _trusted_snapshot_frame_csp(request: HttpRequest) -> str:
     from archivebox.core.routes_util import get_public_viewer_origins
 
     viewer_origins = " ".join(get_public_viewer_origins(request=request))
+    scripts = "script-src 'self' 'unsafe-inline' 'unsafe-eval' data: blob:; "
+    if nonce := getattr(request, "archivebox_viewer_nonce", None):
+        # Only scripts from the installed card/full template may execute.
+        # The more specific element policy also blocks unrelated same-host
+        # script URLs. An image fallback gets only its declared handler hash.
+        hashes = " ".join(f"'sha256-{digest}'" for digest in sorted(request.archivebox_viewer_handlers))
+        handlers = f"'unsafe-hashes' {hashes}" if hashes else "'none'"
+        scripts = f"script-src 'self' 'nonce-{nonce}'; script-src-elem 'nonce-{nonce}'; script-src-attr {handlers}; "
+    elif get_request_config(request).SHOULD_NEUTER_RISKY_REPLAY:
+        # Extension viewers load installed JS modules. They receive no
+        # permission to run inline code from interpolated file metadata.
+        scripts = "script-src 'self'; script-src-attr 'none'; "
     return (
         "default-src 'self' data: blob:; "
-        "script-src 'self' 'unsafe-inline' 'unsafe-eval' data: blob:; "
+        f"{scripts}"
         "style-src 'unsafe-inline' data: blob: 'self'; "
         "connect-src 'self' data: blob:; "
         "img-src 'self' data: blob:; "

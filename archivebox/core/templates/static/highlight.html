@@ -13,7 +13,7 @@
   :is(.archivebox-text-preview, .thumbnail-text-pre) .syntax-keyword { color: #ff91a2; }
   :is(.archivebox-text-preview, .thumbnail-text-pre) .syntax-symbol { color: #acbfd6; }
 </style>
-<script id="archivebox-highlight">
+<script{% if request.archivebox_viewer_nonce %} nonce="{{ request.archivebox_viewer_nonce }}"{% endif %} id="archivebox-highlight">
   function highlightCode(pre) {
     // Bound both scanning and DOM growth for minified files and long logs.
     // Leave the rest as a single selectable text node, including any whitespace.
