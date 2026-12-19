@@ -1,0 +1,16 @@
+archivebox/misc/serve_static.py
+  h_923c208e183a7b 1442
+archivebox/tests/test_server_security_browser.py
+  h_923c208e183a7b 1123-1126
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "ac3c846cc71b08880a63df71ba8af43581a94927",
+  "prompts": {},
+  "humans": {
+    "h_923c208e183a7b": {
+      "author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
