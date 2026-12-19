@@ -1,0 +1,21 @@
+ArchiveBox-Architecture-Diagrams.md
+  s_48e77269b2c11f::t_8496b8aefec32c 3,7-8,10-29,32,37-44,47-51,55,59-68,71-73,77,81-89,92-94,98,102-105,108
+codeblocks.toml
+  s_48e77269b2c11f::t_98c37888af8e81 75-79
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "5f896ca628b8ebbe91c386a040ec5080ba73f3c8",
+  "prompts": {},
+  "sessions": {
+    "s_48e77269b2c11f": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a28e0b-f2da-78b2-b1cd-f64d5407dd7c",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}

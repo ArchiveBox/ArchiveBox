@@ -1,0 +1,23 @@
+Usage.md
+  s_53684f69a960d9::t_e950cd62adb826 311-312
+Upgrading.md
+  s_53684f69a960d9::t_e950cd62adb826 66-67
+Troubleshooting.md
+  s_53684f69a960d9::t_e950cd62adb826 159-160
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "fefd9044f73ab49b4757766ce871b1975aa262d6",
+  "prompts": {},
+  "sessions": {
+    "s_53684f69a960d9": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27dd2-43bc-7d20-8231-11ffe9ce2234",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
