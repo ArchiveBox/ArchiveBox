@@ -1,0 +1,14 @@
+archivebox/tests/test_sentry_plugin.py
+  h_923c208e183a7b 908-909,911-914
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "7a03c5ce4d82c24996987d9ce907ea3ede1b35c3",
+  "prompts": {},
+  "humans": {
+    "h_923c208e183a7b": {
+      "author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
