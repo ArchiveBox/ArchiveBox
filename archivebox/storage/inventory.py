@@ -1,3 +1,4 @@
+import hashlib
 import logging
 import os
 from collections import defaultdict
@@ -6,6 +7,7 @@ from itertools import batched
 from abx_dl.output_files import guess_mimetype
 from django.db import connections, transaction
 from django.db.models import F
+from django.utils.encoding import repercent_broken_unicode
 
 from archivebox.config.constants import CONSTANTS
 from archivebox.core.models import ArchiveResult, Snapshot
@@ -16,6 +18,30 @@ from archivebox.uuid_compat import uuid7
 from .backends import valid_name
 
 logger = logging.getLogger(__name__)
+
+
+def storage_name(name):
+    """Keep native bytes local and expose a UTF-8 name to the catalog and bucket."""
+    if name.isascii():
+        return name
+    try:
+        name.encode()
+        return name
+    except UnicodeEncodeError:
+        # Older wget versions/configurations shorten filenames by bytes.
+        # Escape only affected components. Preserve real percent signs there
+        # so two different byte sequences never collapse onto the same key.
+        parts = name.split("/")
+        for index, part in enumerate(parts):
+            try:
+                part.encode()
+            except UnicodeEncodeError:
+                raw = os.fsencode(part)
+                escaped = repercent_broken_unicode(raw.replace(b"%", b"%25"))
+                # A peer must be able to restore the file even if escaping
+                # pushed one component past the filesystem's byte limit.
+                parts[index] = escaped.decode() if len(escaped) <= 255 else hashlib.sha256(raw).hexdigest()
+        return "/".join(parts)
 
 
 def manifest_files(results):
@@ -74,7 +100,7 @@ def snapshot_files(snapshot, results):
 
     for name, (owner, info) in files.items():
         yield {
-            "path": f"{prefix}/{name}",
+            "path": f"{prefix}/{storage_name(name)}",
             "snapshot_id": snapshot.pk,
             "archiveresult_id": owner,
             "size": ArchiveResult._coerce_output_file_size(info.get("size")),

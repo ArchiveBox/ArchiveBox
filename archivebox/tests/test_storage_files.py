@@ -125,6 +125,33 @@ def test_backfill_preserves_files_and_is_restartable(snapshot, version):
     assert not (root / "assets").exists()
 
 
+def test_upload_catalog_escapes_incomplete_utf8_in_inventory(snapshot, settings, tmp_path):
+    import os
+
+    from archivebox.storage.workers import upload
+
+    settings.STORAGES = {
+        **settings.STORAGES,
+        "archive_remote": {
+            "BACKEND": "django.core.files.storage.FileSystemStorage",
+            "OPTIONS": {"location": tmp_path / "bucket"},
+        },
+    }
+    root = snapshot.output_dir
+    (root / "hashes").mkdir(parents=True, exist_ok=True)
+    # POSIX names can contain incomplete UTF-8. An inventory can travel to
+    # a node whose filesystem refuses to create those names (e.g. APFS).
+    raw = b"wget/" + b"x" * 233 + b"\xf2\x9f\x80.html"
+    escaped = "wget/" + "x" * 233 + "%F2%9F%80.html"
+    (root / "hashes/hashes.json").write_text(
+        json.dumps({"files": [{"path": os.fsdecode(raw), "size": 5}]}),
+    )
+    assert snapshot.seal()
+    upload("snapshot", snapshot.pk)
+    name = (root / escaped).relative_to(CONSTANTS.ARCHIVE_DIR).as_posix()
+    assert File.objects.get(snapshot=snapshot, path=name).size == 5
+
+
 def test_upload_is_explicit_and_local_reads_take_precedence(snapshot, settings, tmp_path):
     from archivebox.storage.workers import upload
 

@@ -172,11 +172,11 @@ def replace_output(remote, name, source, existing, started):
         raise OSError(f"Storage changed the archive key: {name}")
 
 
-def upload_file(storage, name, expected, existing, replacement=None):
+def upload_file(storage, name, expected, existing, replacement=None, source_name=None):
     from django.core.files import File
 
     remote = storage.remote
-    path = Path(storage.path(name))
+    path = Path(storage.path(source_name or name))
     # A local miss here must never re-upload the remote fallback.
     with path.open("rb") as source:
         if fingerprint(os.fstat(source.fileno())) != expected:
@@ -303,7 +303,7 @@ def _upload_capture(capture, storage, since, candidates, stack, previews):
     from abx_dl.output_files import guess_mimetype
     from archivebox.core.models import ArchiveResult, Snapshot
     from archivebox.storage.cleanup import queue_peer_cleanup
-    from archivebox.storage.inventory import register_files, register_snapshots
+    from archivebox.storage.inventory import register_files, register_snapshots, storage_name
     from archivebox.storage.models import File
     from archivebox.storage.s3 import ArchiveS3Storage
 
@@ -348,11 +348,11 @@ def _upload_capture(capture, storage, since, candidates, stack, previews):
             return
         replaced = []
         for job in as_completed(jobs):
-            name, signature, replacement = jobs.pop(job)
+            name, signature, replacement, relative = jobs.pop(job)
             try:
                 digest = job.result()
             except Exception as exc:
-                completed.pop(name.removeprefix(prefix), None)
+                completed.pop(relative, None)
                 failure = failure or exc
             else:
                 if known is not None and name in known:
@@ -364,7 +364,7 @@ def _upload_capture(capture, storage, since, candidates, stack, previews):
                             replaced.append(name)
                             fields["archiveresult_id"] = replacement[0]
                         catalog.filter(snapshot=capture, path=name).update(**fields)
-                completed[name.removeprefix(prefix)] = [*signature, digest]
+                completed[relative] = [*signature, digest]
             if len(jobs) <= keep:
                 break
         if replaced:
@@ -376,9 +376,12 @@ def _upload_capture(capture, storage, since, candidates, stack, previews):
     batch_size = 64
     for batch in batched(chain((first,), paths), batch_size):
         pending = {}
-        for name, info in batch:
+        sources = {}
+        for source_name, info in batch:
             signature = fingerprint(info)
-            relative = name.removeprefix(prefix)
+            # Checkpoints describe the actual local directory entry, even
+            # when the catalog needs a UTF-8 representation for that path.
+            relative = source_name.removeprefix(prefix)
             missing.discard(relative)
             if candidates is not None and isinstance(capture, Snapshot) and info.st_nlink == 1:
                 if "/" in relative and not relative.startswith("hashes/"):
@@ -393,6 +396,19 @@ def _upload_capture(capture, storage, since, candidates, stack, previews):
                 or prior_signature[:5] != signature
                 or (candidates is not None and len(prior_signature) != 6)
             ):
+                name = storage_name(source_name)
+                if name != source_name:
+                    # A literal percent-escaped name may also exist (including
+                    # a peer restore). Never schedule two PUTs for one key.
+                    alias = Path(storage.path(name))
+                    if os.path.lexists(alias):
+                        if not stat.S_ISREG(alias.lstat().st_mode) or alias.resolve() != alias:
+                            raise FileExistsError(name)
+                        with alias.open("rb") as saved, open(storage.path(source_name), "rb") as source:
+                            if hashlib.file_digest(saved, "sha256").digest() != hashlib.file_digest(source, "sha256").digest():
+                                raise FileExistsError(name)
+                        continue
+                    sources[name] = source_name
                 pending[name] = signature
         if not pending:
             continue
@@ -447,7 +463,9 @@ def _upload_capture(capture, storage, since, candidates, stack, previews):
             if result and (result[0] is None or result[1] == signature[2]) and result[2] <= signature[4] / 1e9 <= result[3]:
                 replacement = result
             pool = _small_s3_uploads if signature[2] <= 256 * 1024 and isinstance(storage.remote, ArchiveS3Storage) else _uploads
-            jobs[pool.submit(upload_file, storage, name, signature, existing, replacement)] = (name, signature, replacement)
+            source_name = sources.get(name, name)
+            job = pool.submit(upload_file, storage, name, signature, existing, replacement, source_name)
+            jobs[job] = (name, signature, replacement, source_name.removeprefix(prefix))
         # Refill while the last requests are still in flight. Keep a page
         # of work for the small-object pool across database round trips,
         # queuing only paths and fingerprints, never payloads.
