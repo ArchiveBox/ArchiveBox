@@ -4,20 +4,14 @@ from __future__ import annotations
 
 import asyncio
 import json
+import mimetypes
 import re
 from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import urlsplit
 from weakref import WeakValueDictionary
 
-from abx_dl.events import (
-    ArchiveResultEvent,
-    CrawlAbortEvent,
-    ProcessCompletedEvent,
-    ProcessStdoutEvent,
-    SnapshotCleanupEvent,
-    SnapshotEvent,
-)
+from abx_dl import events
 from abx_dl.models import Hook, Plugin
 from abx_dl.services.snapshot_service import SnapshotService
 
@@ -44,7 +38,7 @@ class PageText(HTMLParser):
             self.length += len(" ".join(data.split()))
 
 
-def useful_wget(directory: Path, event: ArchiveResultEvent) -> bool:
+def useful_wget(directory: Path, event: events.ArchiveResultEvent) -> bool:
     # Sample only a nonempty primary file inventoried by abx-dl. This is a
     # scheduling hint, never a reason to discard an output or skip a hook.
     root = directory / "wget"
@@ -91,54 +85,55 @@ class PluginQueues:
         self.hosts: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()
 
     def bind(self, bus) -> None:
-        # Register once per crawl. Otherwise each waiting page adds eight
-        # listeners to every other page. Keep preparation, execution and
-        # publication as separate ordered handlers on the original events.
-        bus.on(SnapshotEvent, self.prepare)
-        bus.on(SnapshotEvent, self.run)
-        bus.on(SnapshotCleanupEvent, self.cleanup)
-        bus.on(SnapshotCleanupEvent, self.publish)
-        bus.on(CrawlAbortEvent, self.abort)
-        bus.on(ProcessCompletedEvent, self.completed)
-        bus.on(ProcessStdoutEvent, self.stdout)
-        bus.on(ArchiveResultEvent, self.result)
+        # Register once per crawl so waiting pages don't add eight listeners
+        # to every other page. Preserve serial preparation and publication.
+        bus.on(events.SnapshotEvent, self.prepare)
+        bus.on(events.SnapshotEvent, self.run)
+        bus.on(events.SnapshotCleanupEvent, self.cleanup)
+        bus.on(events.SnapshotCleanupEvent, self.publish)
+        bus.on(events.CrawlAbortEvent, self.abort)
+        bus.on(events.ProcessCompletedEvent, self.completed)
+        bus.on(events.ProcessStdoutEvent, self.stdout)
+        bus.on(events.ArchiveResultEvent, self.result)
 
-    async def prepare(self, event: SnapshotEvent) -> None:
+    async def prepare(self, event: events.SnapshotEvent) -> None:
         if owner := self.by_id.get(event.snapshot_id):
             await owner.prepare(event)
 
-    async def run(self, event: SnapshotEvent) -> None:
+    async def run(self, event: events.SnapshotEvent) -> None:
         if owner := self.by_id.get(event.snapshot_id):
             await owner.on_SnapshotEvent(event)
 
-    async def cleanup(self, event: SnapshotCleanupEvent) -> None:
+    async def cleanup(self, event: events.SnapshotCleanupEvent) -> None:
         if owner := self.by_id.get(event.snapshot_id):
             await owner.on_SnapshotCleanupEvent(event)
 
-    async def publish(self, event: SnapshotCleanupEvent) -> None:
+    async def publish(self, event: events.SnapshotCleanupEvent) -> None:
         if owner := self.by_id.get(event.snapshot_id):
             await owner.publish(event)
 
-    async def abort(self, event: CrawlAbortEvent) -> None:
+    async def abort(self, event: events.CrawlAbortEvent) -> None:
         for owner in tuple(self.by_id.values()):
             await owner.on_CrawlAbortEvent(event)
 
-    async def completed(self, event: ProcessCompletedEvent) -> None:
+    async def completed(self, event: events.ProcessCompletedEvent) -> None:
         if owner := self.by_dir.get(Path(event.output_dir).parent):
             await owner.on_ProcessCompletedEvent(event)
 
-    async def stdout(self, event: ProcessStdoutEvent) -> None:
+    async def stdout(self, event: events.ProcessStdoutEvent) -> None:
         if owner := self.by_dir.get(Path(event.output_dir).parent):
             await owner.on_ProcessStdoutEvent(event)
 
-    async def result(self, event: ArchiveResultEvent) -> None:
+    async def result(self, event: events.ArchiveResultEvent) -> None:
         if owner := self.by_id.get(event.snapshot_id):
             await owner.on_ArchiveResultEvent(event)
 
     def parked(self) -> int:
-        # Only discount idle attempts, never a live or pending subprocess.
+        # A PDF waiting for staticfile has no early process to wait for.
+        # Keep charging the slot while a launch or download is outstanding.
         return sum(
-            service.wget_done and not service.held and service.hooks[0][0].name == "chrome" for service in self.waiting.get("chrome", {})
+            not service.wget_pending and not service.held and service.hooks[0][0].name == "chrome"
+            for service in self.waiting.get("chrome", {})
         )
 
     def wake(self, name: str) -> None:
@@ -149,7 +144,14 @@ class PluginQueues:
             # Restore FIFO priority halfway through the attempt budget so
             # a continuing stream of new URLs cannot starve saved pages.
             now = asyncio.get_running_loop().time()
-            waiting[min(waiting, key=lambda service: bool(service.useful) and now < service.promote_at)].set()
+
+            def priority(service):
+                # A JS shell is a better candidate for rendering than a connection failure.
+                if now >= service.promote_at:
+                    return 0
+                return 3 if service.useful else 1 if service.thin_html else 2
+
+            waiting[min(waiting, key=priority)].set()
 
     async def acquire(self, name: str, service: BreadthFirstSnapshotService) -> None:
         waiting = self.waiting[name]
@@ -171,7 +173,8 @@ class BreadthFirstSnapshotService(SnapshotService):
         super().__init__(*args, **kwargs)
         self.queues = queues
         self.promote_at = asyncio.get_running_loop().time() + self.snapshot_phase_timeout / 2
-        self.wget_done = False
+        self.wget_pending = False
+        self.thin_html = False
         # Replace abx-dl's per-instance subscriptions with the shared
         # handlers above before dispatching any snapshot work.
         super().close()
@@ -190,9 +193,7 @@ class BreadthFirstSnapshotService(SnapshotService):
         self.queues.by_id.pop(self.snapshot.id, None)
         super().close()
 
-    async def on_SnapshotEvent(self, event: SnapshotEvent) -> None:
-        if event.snapshot_id != self.snapshot.id or event.output_dir != str(self.output_dir):
-            return
+    async def on_SnapshotEvent(self, event: events.SnapshotEvent) -> None:
         host = (urlsplit(event.url).hostname or "").rstrip(".")
         async with self.queues.hosts.setdefault(host, asyncio.Lock()):
             try:
@@ -209,24 +210,23 @@ class BreadthFirstSnapshotService(SnapshotService):
             self.queues.slots[name].release()
             self.queues.wake(name)
 
-    async def on_ArchiveResultEvent(self, event: ArchiveResultEvent) -> None:
+    async def on_ArchiveResultEvent(self, event: events.ArchiveResultEvent) -> None:
         await super().on_ArchiveResultEvent(event)
-        if event.snapshot_id != self.snapshot.id or event.plugin not in {"wget", "git", "ytdlp"}:
+        if event.plugin not in {"wget", "git", "ytdlp"}:
             return
         # A failed exit can correct an earlier success on the same hook.
         useful = event.status == "succeeded" and any(output.size for output in event.output_files)
         if useful and event.plugin == "wget":
             useful = await asyncio.to_thread(useful_wget, self.output_dir, event)
+            self.thin_html = not useful
         if useful:
             self.useful.add(event.plugin)
         else:
             self.useful.discard(event.plugin)
 
-    async def on_ProcessCompletedEvent(self, event: ProcessCompletedEvent) -> None:
-        # Background readiness can precede exit by minutes. Release on exit,
-        # scoped to this snapshot, even if the browser is still queued.
-        # A retry starts a replacement process from the cancelled command
-        # directly. Keep its slot reserved until exit or snapshot cleanup.
+    async def on_ProcessCompletedEvent(self, event: events.ProcessCompletedEvent) -> None:
+        # Release on exit, not background readiness. A cancelled command
+        # can start a replacement directly, so retain its slot for retries.
         if not event.cancelled and event.plugin_name in self.held and Path(event.output_dir) == self.output_dir / event.plugin_name:
             if event.plugin_name == "chrome":
                 self.chrome_background.discard(event.hook_name)
@@ -237,12 +237,12 @@ class BreadthFirstSnapshotService(SnapshotService):
             else:
                 self.release(event.plugin_name)
                 if event.plugin_name == "wget":
-                    self.wget_done = True
+                    self.wget_pending = False
                     if self in self.queues.waiting.get("chrome", {}):
                         self.queues.refill.set()
         await super().on_ProcessCompletedEvent(event)
 
-    async def on_SnapshotCleanupEvent(self, event: SnapshotCleanupEvent) -> None:
+    async def on_SnapshotCleanupEvent(self, event: events.SnapshotCleanupEvent) -> None:
         if event.snapshot_id != self.snapshot.id or event.output_dir != str(self.output_dir):
             return
         # An abort, failed earlier hook or size limit can skip a launch's
@@ -261,14 +261,17 @@ class BreadthFirstSnapshotService(SnapshotService):
                 raise outcome
 
     def can_start_early(self, plugin: Plugin, hook: Hook) -> bool:
-        # These hooks also have optional inputs outside required_plugins.
-        # Preserve their existing opportunities to reuse captured responses.
+        # Keep the staticfile shortcut for obvious document downloads.
+        # For web pages, wget can run before the optional trailer hint from
+        # headers. Chrome still captures the real response and its headers.
         if plugin.name not in {"git", "wget", "ytdlp"} or plugin.name not in self.queues.slots:
             return False
-        if plugin.name in {"wget", "ytdlp"} and "staticfile" in self.catalog:
-            return False
-        if plugin.name == "wget" and "headers" in self.catalog:
-            return False
+        if "staticfile" in self.catalog:
+            if plugin.name == "ytdlp":
+                return False
+            mime = mimetypes.guess_type(urlsplit(self.url).path)[0]
+            if plugin.name == "wget" and mime not in (None, "text/html", "application/xhtml+xml"):
+                return False
         config = plugin.config
         return (
             hook.is_background
@@ -282,12 +285,14 @@ class BreadthFirstSnapshotService(SnapshotService):
     def on_SnapshotEvent__for_hook(self, plugin, hook, patterns, stop):
         handler = super().on_SnapshotEvent__for_hook
 
-        def start_downloads(event: SnapshotEvent, *, wget_only: bool) -> None:
+        def start_downloads(event: events.SnapshotEvent, *, wget_only: bool) -> None:
             for owner, command in self.hooks:
                 if (owner.name == "wget") == wget_only and self.can_start_early(owner, command):
+                    if wget_only:
+                        self.wget_pending = True
                     self.launches[command.full_name] = asyncio.create_task(launch(event, owner, command))
 
-        async def launch(event: SnapshotEvent, owner: Plugin, command: Hook) -> None:
+        async def launch(event: events.SnapshotEvent, owner: Plugin, command: Hook) -> None:
             name = owner.name
             if name in self.queues.slots and name not in self.held:
                 # A disabled hook emits no completion to wake the next URL.
@@ -301,7 +306,7 @@ class BreadthFirstSnapshotService(SnapshotService):
                 self.chrome_background.add(command.name)
             await handler(owner, command, patterns, stop)(event)
 
-        async def run(event: SnapshotEvent) -> None:
+        async def run(event: events.SnapshotEvent) -> None:
             if hook is self.hooks[0][1]:
                 # Start independent producers under the same SnapshotEvent.
                 # A full yt-dlp queue must not hold up wget or Chrome.

@@ -56,7 +56,7 @@ def test_breadth_first_downloads_before_navigation_and_hashes_after_cleanup(init
     # hostname, so even the early downloads must wait for the previous seal.
     urls = [recursive_test_site["root_url"], *recursive_test_site["child_urls"][:2]]
     captured = run_archivebox_cmd(
-        ["add", "--bg", "--plugins=title,wget,git,hashes", "--crawl-max-concurrent-snapshots=2", *urls],
+        ["add", "--bg", "--plugins=title,wget,git,headers,staticfile,hashes", "--crawl-max-concurrent-snapshots=2", *urls],
         cwd=initialized_archive,
         env=env,
     )
@@ -70,13 +70,14 @@ def test_breadth_first_downloads_before_navigation_and_hashes_after_cleanup(init
             assert status == "sealed"
             rows = db.execute(
                 "SELECT plugin, status, start_ts, end_ts FROM core_archiveresult "
-                "WHERE snapshot_id=? AND (plugin IN ('wget','git','hashes') OR hook_name LIKE '%chrome_navigate')",
+                "WHERE snapshot_id=? AND (plugin IN ('wget','git','headers','staticfile','hashes') OR hook_name LIKE '%chrome_navigate')",
                 (snapshot_id,),
             ).fetchall()
-            assert len(rows) == 4
+            assert len(rows) == 6
             results = {plugin: (status, start, end) for plugin, status, start, end in rows}
             assert results["wget"][0] == results["chrome"][0] == results["hashes"][0] == "succeeded"
-            assert results["git"][0] == "noresults"
+            assert results["headers"][0] == "succeeded"
+            assert results["git"][0] == results["staticfile"][0] == "noresults"
             intervals.append((min(start for _, _, start, _ in rows), results["hashes"][2]))
             for plugin in ("wget", "git"):
                 assert results[plugin][1] < results["chrome"][1]

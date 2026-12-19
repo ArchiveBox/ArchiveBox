@@ -782,7 +782,7 @@ class CrawlRunner:
             self._memory_peak_cost = 0
             self._memory_peak_sample = None
             self._memory_batch_remaining = 0
-            if self._observed_snapshot_cost is None:
+            if self._observed_snapshot_cost is None or self._observed_snapshot_cost > resource_admission.memory_headroom():
                 self._warmup_snapshot_id = snapshot_id
         else:
             await self._observe_snapshot_memory()
@@ -945,8 +945,10 @@ class CrawlRunner:
             prior_cost = resource_admission.observed_snapshot_cost
             # A trailing sibling can finish after the batch peak was consumed,
             # or Chrome can shrink between samples. Neither measures a new
-            # per-snapshot cost. Only use the resident tree for a cold start.
-            observed_cost = self._memory_peak_cost or prior_cost or self._memory_baseline
+            # per-snapshot cost. A solo remeasurement of an unaffordable
+            # prior also needs a fallback or it can never admit a sibling.
+            fallback = self._memory_baseline if self._warmup_snapshot_id == _snapshot_id else prior_cost
+            observed_cost = self._memory_peak_cost or fallback or self._memory_baseline
             # Reserve a larger peak immediately. After a smaller batch, halve
             # the gap to its measured cost: a single heavy page otherwise
             # prices ordinary pages like it for many more complete captures.
@@ -1524,10 +1526,13 @@ class CrawlRunner:
         if self.plugin_queues is not None:
             limits = self.plugin_queues.limits
             self.initial_concurrency = max((limits.get(name, 1) for name in plugins), default=1)
-            if all(name in limits and name in plugins for name in ("chrome", "wget")) and not {"headers", "staticfile"}.intersection(
-                plugins,
-            ):
+            if all(name in limits and name in plugins for name in ("chrome", "wget")):
                 self.initial_concurrency = max(self.initial_concurrency, limits["wget"] + limits["chrome"])
+                # Estimate cold workers before starting the shared browser.
+                # Its resident tree is already charged once against available
+                # RAM. Actual growth from tabs and downloads replaces this.
+                if self._observed_snapshot_cost is None and config.get("CHROME_ISOLATION", "crawl") == "crawl":
+                    self._observed_snapshot_cost = await asyncio.to_thread(resource_admission.process_tree_memory)
         config["ABX_RUNTIME"] = "archivebox"
         if self.requested_plugins is not None:
             _enable_requested_plugins(config, plugins)
@@ -1593,10 +1598,6 @@ class CrawlRunner:
             self.root_crawl_start_event_id = event.event_id
             scheduling_error: BaseException | None = None
             try:
-                if self.plugin_queues is not None and self.initial_concurrency > 1 and self._observed_snapshot_cost is None:
-                    # Use the post-setup resident tree as a conservative first
-                    # estimate until we have real per-capture measurements.
-                    self._observed_snapshot_cost = await asyncio.to_thread(resource_admission.process_tree_memory)
                 if self.initial_snapshot_ids is not None:
                     next_snapshot = 0
                     minimum_free = int(self.base_config["MEMORY_MIN_FREE"])
@@ -1838,10 +1839,6 @@ class CrawlRunner:
                 if event.snapshot_id == snapshot_id and snapshot_id not in self._deleting_snapshot_ids:
                     await self.snapshot_service.on_SnapshotCleanupEvent(event)
 
-            # This serial phase listener must follow the generic cleanup owner:
-            # first stop/flush producers, then publish their final metadata. An
-            # IO error remains inside abx-dl's handled-failure boundary, before
-            # the one terminal fact and its short DB projection.
             service = HookSnapshotService
             if self.plugin_queues is not None:
                 from archivebox.workers.breadth_first import BreadthFirstSnapshotService
@@ -1861,6 +1858,10 @@ class CrawlRunner:
                 abort_requested=snapshot_abort_requested,
             )
 
+            # This serial phase listener must follow the generic cleanup owner:
+            # first stop/flush producers, then publish their final metadata. An
+            # IO error remains inside abx-dl's handled-failure boundary, before
+            # the one terminal fact and its short DB projection.
             if self.plugin_queues is None:
                 cleanup_handler = self.bus.on(SnapshotCleanupEvent, project_cleanup)
             snapshot_event = None
