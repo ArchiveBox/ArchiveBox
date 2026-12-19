@@ -151,7 +151,7 @@ def _list_progress(request, *, public=False):
     from archivebox.plugins.discovery import get_snapshot_thumbnail_card_order
 
     # Use the same bounded projection and escaped links as the initial page.
-    # Never fetch the raw wget/response manifests or read archived files here.
+    # Never read archived files or fetch full output manifests here.
     keys = {key: count for key, _, count in (item.partition(":") for item in request.GET["rows"].split(",")[:20])}
     rows = Snapshot.objects.filter(pk__in=[k for k in keys if len(k) == 32 and all(c in "0123456789abcdef" for c in k)])
     if public:
@@ -176,20 +176,15 @@ def _list_progress(request, *, public=False):
         old_count, _, old_image = keys[str(row.pk)].partition(":")
         count = str(counts["succeeded"])
         kind = "image"
-        log = "\n".join(path) if isinstance(path, tuple) and row.status == "started" else ""
-        if isinstance(path, tuple):
-            path = ""
         if summary.thumbnail_image_paths:
             kind = "screenshot"
             path = summary.thumbnail_image_paths[0][1]
-        elif not path or "favicon" in path:
+        elif not path:
             # Request a single existing card in its isolated snapshot origin.
             # Text-only cards shouldn't displace a real page image.
             available = summary.first_succeeded_by_plugin(with_output=True)
             card = next((available[name] for name in cards if name in available), None)
-            if log and (not card or card.plugin in get_snapshot_role_names("list_icon")):
-                kind, path = "wget", log
-            elif card and card.plugin in get_snapshot_role_names("list_icon"):
+            if card and card.plugin in get_snapshot_role_names("list_icon"):
                 path = card.embed_path() or path
             elif card:
                 kind = "card"

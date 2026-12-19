@@ -973,8 +973,3 @@ body.model-snapshot.change-list .snapshot-library #changelist #changelist-form>.
 [data-snapshot-id] progress::-webkit-progress-bar { background: #dce3eb; }
 [data-snapshot-id] progress::-webkit-progress-value { background: #3976bc; }
 [data-snapshot-id] progress::-moz-progress-bar { background: #3976bc; }
-
-.snapshot-thumbnail:has(.wget-preview) { background: #172430 !important; }
-.wget-preview { display: block; box-sizing: border-box; width: 100%; max-height: 100%; overflow: hidden; padding: 0 7%; white-space: pre; text-align: left; color: #c6e2eb; font: clamp(9px, 5cqw, 15px)/1.45 ui-monospace, monospace; }
-.wget-preview::first-line { color: #83e8b7; font-weight: 600; }
-@container snapshot-thumbnail (max-height: 64px) { .wget-preview { white-space: pre-line; line-height: 1.15; } }

@@ -455,13 +455,7 @@
         if (size) size.textContent = n + (n === 1 ? ' result' : ' results');
       }
       tile.dataset.saved = count;
-      if (src && kind === 'wget') {
-        tile.preview = null;
-        const log = document.createElement('span');
-        log.className = 'wget-preview';
-        log.textContent = src;
-        tile.replaceChildren(log);
-      } else if (src && kind === 'card') {
+      if (src && kind === 'card') {
         tile.preview = null;
         tile.innerHTML = src;
         tile.firstElementChild.inert = true;

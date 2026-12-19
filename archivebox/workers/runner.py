@@ -21,7 +21,6 @@ from tempfile import TemporaryDirectory
 from typing import TYPE_CHECKING, Any, Literal, TextIO, cast
 
 from asgiref.sync import sync_to_async
-from django.core.cache import caches
 from django.core.exceptions import ValidationError
 from django.db.models import OuterRef, Q, Subquery
 from django.utils import timezone
@@ -361,7 +360,7 @@ class CrawlRunner:
         self.shared_files = hasattr(self.process_service, "shared_file") and hasattr(results, "shared_file")
         if self.shared_files:
             self.process_service.shared_file = results.shared_file = _shared_download
-        ArchiveResultService(self.bus)
+        self.results = ArchiveResultService(self.bus)
         self.requested_plugins = selected_plugins
         self.selected_plugins = selected_plugins
         self.initial_snapshot_ids = snapshot_ids
@@ -1556,17 +1555,15 @@ class CrawlRunner:
         output_dir = Path(self.crawl_output_dir)
         plugins = self.catalog.select(self.selected_plugins)
         if self.plugin_queues is not None:
-            if "seo" in plugins and "wget" in plugins and config.get("SEO_ENABLED", True) and config.get("WGET_ENABLED", True):
-                await self.plugin_queues.warm(self.crawl, snapshot_ids)
+            # Budget for the largest independent queue alongside the
+            # shared resource. Normal pressure limits still cap this estimate.
             limits = self.plugin_queues.limits
-            self.initial_concurrency = max((limits.get(name, 1) for name in plugins), default=1)
-            if all(name in limits and name in plugins for name in ("chrome", "wget")):
-                self.initial_concurrency = max(self.initial_concurrency, limits["wget"] + limits["chrome"])
-                # Estimate cold workers before starting the shared browser.
-                # Its resident tree is already charged once against available
-                # RAM. Actual growth from tabs and downloads replaces this.
-                if self._observed_snapshot_cost is None and config.get("CHROME_ISOLATION", "crawl") == "crawl":
-                    self._observed_snapshot_cost = await asyncio.to_thread(resource_admission.process_tree_memory)
+            selected = plugins.keys() & limits.keys()
+            shared = self.plugin_queues.shared = {name for name in selected if len(plugins[name].filter_hooks("Snapshot")) > 1}
+            independent = selected - shared
+            self.initial_concurrency = max(1, sum(max((limits[n] for n in names), default=0) for names in (independent, shared)))
+            if shared and independent and self._observed_snapshot_cost is None:
+                self._observed_snapshot_cost = await asyncio.to_thread(resource_admission.process_tree_memory)
         config["ABX_RUNTIME"] = "archivebox"
         if self.requested_plugins is not None:
             _enable_requested_plugins(config, plugins)
@@ -1863,6 +1860,10 @@ class CrawlRunner:
                     finally:
                         close_old_connections()
 
+                from archivebox.services.snapshot_preview import SnapshotPreview
+
+                preview = self.results.previews[snapshot_id] = SnapshotPreview(snapshot_service)
+                await preview.start(snapshot_service)
                 await asyncio.to_thread(publish_input)
 
             async def project_cleanup(event: SnapshotCleanupEvent) -> None:
@@ -1887,13 +1888,6 @@ class CrawlRunner:
                 snapshot_cleanup_phase_timeout=snapshot_phase_timeout,
                 abort_requested=snapshot_abort_requested,
             )
-
-            # The lists need the planned hook count before the first completion.
-            title = image = ""
-            if self.plugin_queues is not None:
-                owner = self.plugin_queues.by_id[snapshot_id]
-                title, image = owner.preview_title, owner.preview_path
-            await caches["thumbnails"].aset(f"live:{snapshot_id}", (len(snapshot_service.hooks), title, image), 3600)
 
             # This serial phase listener must follow the generic cleanup owner:
             # first stop/flush producers, then publish their final metadata. An
@@ -1964,6 +1958,8 @@ class CrawlRunner:
                 if self.plugin_queues is None:
                     self.bus.off(SnapshotEvent, preparation_handler)
                     self.bus.off(SnapshotCleanupEvent, cleanup_handler)
+                if preview := self.results.previews.pop(snapshot_id, None):
+                    preview.close()
                 snapshot_service.close()
                 # Projection and snapshot cleanup have finished. Historical
                 # capture results now live in the database; only active work
