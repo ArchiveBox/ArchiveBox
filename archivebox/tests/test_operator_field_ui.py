@@ -34,12 +34,20 @@ def test_operator_editor_on_phone(live_server, admin_user, crawl, browser_runtim
         hidden = page.locator("#changelist-search [name=q]")
 
         field.tap()
-        examples = page.locator("#changelist-search .django-operators")
-        expect(examples).to_be_visible()
-        expect(examples.locator("code")).to_have_text(
+        options = page.locator("#changelist-search [role=option]")
+        examples = options.last
+        expect(examples.locator(".suggestion-name")).to_have_text("Django SQL Operators:")
+        expect(examples).to_contain_text("failed_plugins__gt:5")
+        expect(examples).to_contain_text("tags__name__istartswith:retried")
+        assert examples.evaluate("row => row.scrollWidth <= row.clientWidth")
+        field.press("ArrowUp")
+        expect(examples).to_have_attribute("aria-selected", "true")
+        field.press("Enter")
+        expect(options.locator(".suggestion-name")).to_have_text(
             ["failed_plugins__gt:5", "tags__name__istartswith:retried", "created_at__past_days:7", "output_size__gte:50MB"],
         )
-        assert examples.evaluate("row => row.scrollWidth <= row.clientWidth")
+        field.press("Tab")
+        expect(hidden).to_have_value("failed_plugins__gt:5 ")
 
         def expect_icon_painted(icon):
             # Newly inserted SVG uses resolve on a render frame even when the
@@ -68,7 +76,7 @@ def test_operator_editor_on_phone(live_server, admin_user, crawl, browser_runtim
         field.fill("ur")
         url_option = page.get_by_role("option", name="url:", exact=False)
         expect(url_option).to_be_visible()
-        expect(examples).to_be_hidden()
+        expect(options.filter(has_text="Django SQL Operators:")).to_have_count(0)
         expect_icon_painted(url_option.locator("svg use"))
         field.press("Tab")
         expect(hidden).to_have_value("url:")
@@ -182,10 +190,13 @@ def test_standalone_mobile_search_submits_from_keyboard(live_server, crawl, brow
             expect(editor).not_to_be_focused()
             assert phone.evaluate("window.archiveBoxFocusSearch()") is True
             expect(editor).to_be_focused()
-            examples = phone.locator(".django-operators")
+            examples = phone.get_by_role("option", name=re.compile("Django SQL Operators:"))
             expect(examples).to_be_visible()
             expect(examples).not_to_contain_text("failed_plugins")
             expect(examples).to_contain_text("tags__name__istartswith:retried")
+            examples.tap()
+            phone.get_by_role("option", name="created_at__past_days:7", exact=True).tap()
+            expect(phone.locator("input[name=q]")).to_have_value("created_at__past_days:7 ")
             expect(phone.locator(".abx-query-control")).to_have_css("background-color", "rgb(255, 255, 255)")
             editor.fill('title:"Mobile keyboard"')
             editor.press("Enter")
