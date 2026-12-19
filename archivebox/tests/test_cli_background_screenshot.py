@@ -1,5 +1,7 @@
 """Exercise the browser target lifecycle through a real multi-page CLI crawl."""
 
+import hashlib
+import json
 import os
 import sqlite3
 import subprocess
@@ -45,7 +47,6 @@ def test_cli_crawl_captures_background_screenshots(tmp_path, browser_runtime):
 
 @pytest.mark.timeout(180, func_only=True)
 def test_breadth_first_downloads_before_navigation_and_hashes_after_cleanup(initialized_archive, recursive_test_site, browser_runtime):
-    import json
     from itertools import pairwise
 
     from archivebox.tests.conftest import run_archivebox_cmd, run_queued_crawls
@@ -99,7 +100,7 @@ def test_streaming_html_discovery(initialized_archive, recursive_test_site, brow
     env = {**os.environ, "ABXPKG_LIB_DIR": str(browser_runtime["lib_dir"]), "CRAWL_MAX_CONCURRENT_SNAPSHOTS": "5"}
     env.update(resolve_abxpkg_chrome_env(browser_runtime["lib_dir"], env))
     result = run_archivebox_cmd(
-        ["add", "--bg", "--depth=2", "--max-urls=5", "--plugins=title,wget,parse_html_urls,hashes", recursive_test_site["root_url"]],
+        ["add", "--bg", "--depth=2", "--max-urls=5", "--plugins=title,wget,dom,parse_html_urls,hashes", recursive_test_site["root_url"]],
         cwd=initialized_archive,
         env=env,
     )
@@ -112,3 +113,17 @@ def test_streaming_html_discovery(initialized_archive, recursive_test_site, brow
             "SELECT count(*) FROM core_snapshot s JOIN core_archiveresult r ON r.snapshot_id=s.parent_snapshot_id "
             "WHERE r.plugin='parse_html_urls' AND s.created_at < r.start_ts",
         ).fetchone() == (4,)
+
+        # A full queue may end early discovery, never the final parser. Its
+        # on-disk output must still include even the two unvisited deep URLs.
+        assert db.execute(
+            "SELECT count(*) FROM core_archiveresult d JOIN core_archiveresult p USING(snapshot_id) "
+            "WHERE d.plugin='dom' AND d.status='succeeded' AND p.plugin='parse_html_urls' AND d.end_ts <= p.start_ts",
+        ).fetchone() == (5,)
+    links = set()
+    for path in (initialized_archive / "archive" / "users").glob("*/snapshots/**/parse_html_urls/urls.jsonl"):
+        manifest = json.loads((path.parents[1] / "hashes/hashes.json").read_text())
+        data = path.read_bytes()
+        assert {"path": "parse_html_urls/urls.jsonl", "hash": hashlib.sha256(data).hexdigest(), "size": len(data)} in manifest["files"]
+        links.update(json.loads(line)["url"] for line in data.splitlines())
+    assert links == set(recursive_test_site["child_urls"] + recursive_test_site["deep_urls"])
