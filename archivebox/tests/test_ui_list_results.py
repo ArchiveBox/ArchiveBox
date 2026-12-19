@@ -916,7 +916,7 @@ def test_public_progress_shares_the_list_bar_and_only_sends_changed_outputs(clie
     assert response.status_code == 200
     assert set(response.json()) == {str(started.pk)}
     status, bar, title, url, files, version, kind = response.json()[str(started.pk)]
-    assert (status, title, kind) == ("started", started.title, "screenshot")
+    assert (status, title, kind) == ("started", started.title, "primary_preview")
     _assert_hook_progress(fromstring(f"<div>{bar}</div>"))
     assert "screenshot/screenshot.png" in url and 'data-tooltip="Images"' in files
     refresh = client.get(f"/progress.json?rows={started.pk}:{version}", HTTP_HOST=WEB_TEST_HOST)
