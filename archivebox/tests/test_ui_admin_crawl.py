@@ -22,6 +22,15 @@ def test_crawl_admin_change_diagram(admin_client, admin_user, crawl, snapshot):
 
     crawl.persona = Persona.objects.create(name="Reading", created_by=admin_user)
     crawl.save()
+    response = admin_client.get(reverse("admin:crawls_crawl_change", args=[crawl.pk]), HTTP_HOST=ADMIN_TEST_HOST)
+    assert response.status_code == 200
+    diagram = fromstring(response.content).find_class("crawl-diagram")[0]
+    nodes = diagram.find_class("ab-node")
+    assert [node.find("div/span").text for node in nodes] == ["Persona", "Crawl", "Snapshot", "Archive Result"]
+    assert nodes[0].get("href") == reverse("admin:personas_persona_change", args=[crawl.persona_id])
+    assert nodes[1].get("aria-current") == "page"
+    assert len(diagram.find_class("ab-connector")) == len(nodes) - 1
+
     schedule = CrawlSchedule.objects.create(template=crawl, schedule="@daily", created_by=admin_user)
     result = ArchiveResult.objects.create(snapshot=snapshot, plugin="title")
     records = [crawl.persona, schedule, crawl, snapshot, result]

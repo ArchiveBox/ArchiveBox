@@ -194,15 +194,16 @@
       <div><span>Persona</span><strong>{{ d.persona.name|default:"—" }}</strong></div>
     </a>
     {% partial connector %}
-    {% if d.schedules %}
+    {% if d.schedules.items %}
       {% with related=d.schedules kind="crawlschedule" label="Scheduled Crawl" %}{% partial related %}{% endwith %}
-    {% else %}
-    <a class="ab-node" {% if d.current == "crawlschedule" %}aria-current="page"{% elif d.schedule %}href="{% url 'admin:crawls_crawlschedule_change' d.schedule.pk %}"{% endif %}>
-      {% partial crawlschedule_icon %}
-      <div><span>Scheduled Crawl</span><strong>{% firstof d.schedule.label d.schedule.schedule "—" %}</strong>{% if d.schedule.label %}<small>{{ d.schedule.schedule }}</small>{% endif %}</div>
-    </a>
+      {% partial connector %}
+    {% elif d.schedule %}
+      <a class="ab-node" {% if d.current == "crawlschedule" %}aria-current="page"{% else %}href="{% url 'admin:crawls_crawlschedule_change' d.schedule.pk %}"{% endif %}>
+        {% partial crawlschedule_icon %}
+        <div><span>Scheduled Crawl</span><strong>{% firstof d.schedule.label d.schedule.schedule %}</strong>{% if d.schedule.label %}<small>{{ d.schedule.schedule }}</small>{% endif %}</div>
+      </a>
+      {% partial connector %}
     {% endif %}
-    {% partial connector %}
     {% if d.crawls %}
       {% with related=d.crawls kind="crawl" label="Crawl" %}{% partial related %}{% endwith %}
     {% else %}
