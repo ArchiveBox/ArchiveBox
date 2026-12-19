@@ -1037,3 +1037,27 @@ def test_remote_directory_zip_aborts_response_without_completing_partial_archive
     assert partial.startswith(b"PK\x03\x04") and len(partial) >= len(first)
     with pytest.raises(zipfile.BadZipFile):
         zipfile.ZipFile(io.BytesIO(partial))
+
+
+def test_local_outputs_keep_nested_names_and_current_metadata(tmp_path):
+    from archivebox.storage.workers import fingerprint, local_outputs
+
+    root = tmp_path / "archive" / "capture"
+    nested = root / "responses" / "café"
+    nested.mkdir(parents=True)
+    source = Path(__file__).parent / "fixtures/redirected-image/image.png"
+    output = nested / "image.png"
+    output.write_bytes(source.read_bytes())
+    (nested / "link").symlink_to(output)
+    (root / "alias").symlink_to(nested, target_is_directory=True)
+    (nested / ".archivebox-temporary").write_bytes(source.read_bytes())
+    for private in (".Persona", ".abx-dl"):
+        (root / private).mkdir()
+        (root / private / "image.png").write_bytes(source.read_bytes())
+
+    # The cache checkpoint uses the archive-relative key and the complete
+    # fingerprint. Incremental scans include the boundary itself.
+    info = output.lstat()
+    rows = list(local_outputs(root, tmp_path, since=info.st_ctime_ns))
+    assert [(name, fingerprint(item)) for name, item in rows] == [("archive/capture/responses/café/image.png", fingerprint(info))]
+    assert not list(local_outputs(root, tmp_path, since=info.st_ctime_ns + 1))

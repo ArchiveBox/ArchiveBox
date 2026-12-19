@@ -42,26 +42,36 @@ def fingerprint(info):
 def local_outputs(root, base, *, since=0):
     from archivebox.storage.backends import valid_name
 
-    def raise_walk_error(error):
-        raise error
-
     if not root.resolve(strict=True).is_relative_to(base.resolve()):
         raise ValueError(f"Invalid capture directory: {root}")
-    for directory, dirs, files in root.walk(on_error=raise_walk_error):
-        dirs[:] = [name for name in dirs if valid_name(name)]
+    # Validate the shared prefix once. Building a Path and recomputing its
+    # relative name for every response dominates a warm reconciliation.
+    relative = root.relative_to(base)
+    if relative.parts and not valid_name(relative.as_posix()):
+        return
+    pending = [(root, relative.as_posix() + "/" if relative.parts else "")]
+    while pending:
+        directory, prefix = pending.pop()
+        dirs = []
+        # Close the directory before yielding a batch to a slow remote PUT.
+        # DirEntry keeps the native path for lstat without resolving symlinks.
+        with os.scandir(directory) as entries:
+            children = list(entries)
+        for entry in children:
+            if not valid_name(entry.name):
+                continue
+            if entry.is_dir(follow_symlinks=False):
+                dirs.append((entry.path, prefix + entry.name + "/"))
+            elif not entry.name.startswith(".archivebox-"):
+                info = os.lstat(entry.path)
+                if stat.S_ISREG(info.st_mode) and info.st_ctime_ns >= since:
+                    yield prefix + entry.name, info
         if directory == root:
             # The list view requests these immediately after sealing. Send
             # them in the first batch, before large trees of response bodies
             # can leave both public nodes waiting on a single upload claim.
-            dirs.sort(key=lambda name: name not in {"favicon", "screenshot"})
-        for filename in files:
-            path = directory / filename
-            name = path.relative_to(base).as_posix()
-            if not valid_name(name) or filename.startswith(".archivebox-"):
-                continue
-            info = path.lstat()
-            if stat.S_ISREG(info.st_mode) and info.st_ctime_ns >= since:
-                yield name, info
+            dirs.sort(key=lambda item: os.path.basename(item[0]) not in {"favicon", "screenshot"})
+        pending.extend(reversed(dirs))
 
 
 def compare_remote(remote, name, source):
