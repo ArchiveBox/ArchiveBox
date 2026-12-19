@@ -328,7 +328,7 @@ class ArchivingConfig(BaseConfigSet):
         description="Limit the number of URLs each crawl attempts to archive, including submitted URLs and links discovered while crawling.",
     )
     CRAWL_MAX_SIZE: int = Field(default=10_000_000_000, description="Maximum total capture size in bytes (0 = unlimited).")
-    CRAWL_TIMEOUT: int = Field(default=7 * 24 * 60 * 60, description="Maximum total crawl runtime in seconds (0 = unlimited).")
+    CRAWL_TIMEOUT: int = Field(default=30 * 24 * 60 * 60, description="Maximum total crawl runtime in seconds (0 = unlimited).")
     CRAWL_MAX_CONCURRENT_SNAPSHOTS: int = Field(
         default=2,
         ge=0,

@@ -77,7 +77,7 @@
             return '';
         }
         let slider;
-        const rangeMax = format === 'retention' ? 31536000 : ({CRAWL_MAX_SIZE:100e12,SNAPSHOT_MAX_SIZE:10e12,CRAWL_TIMEOUT:604800}[configKey(input)] || Number(input.dataset.quantityRangeMax) || (kind === 'bytes' ? 100 * 1024**3 : 86400 / baseFactor));
+        const rangeMax = format === 'retention' ? 31536000 : ({CRAWL_MAX_SIZE:100e12,SNAPSHOT_MAX_SIZE:10e12,CRAWL_TIMEOUT:2592000}[configKey(input)] || Number(input.dataset.quantityRangeMax) || (kind === 'bytes' ? 100 * 1024**3 : 86400 / baseFactor));
         if (input.dataset.quantitySlider && !input.closest('.config-range')) {
             slider = document.createElement('input'); slider.type = 'range'; slider.className = 'config-quantity-slider';
             slider.min = min || '0'; slider.max = max || String(rangeMax); slider.step = format === 'retention' ? '3600' : integer ? '1' : 'any';

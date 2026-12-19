@@ -214,8 +214,8 @@ Accepts a raw byte count (`104857600`) or a unit-suffixed string (`100MB`, `5GB`
 
 ---
 #### `CRAWL_TIMEOUT`
-**Possible Values:** [`0`]/`300`/`3600`/...
-Maximum total wall-clock runtime for a single crawl in seconds. `0` means unlimited.
+**Possible Values:** [`2592000`]/`0`/`300`/`3600`/...
+The default time limit for a crawl is 30 days (2,592,000 seconds). Set `0` for unlimited time. Existing crawls keep the limit saved when they were created.
 
 Distinct from [`TIMEOUT`](#timeout): `TIMEOUT` caps one extractor invocation on one Snapshot; `CRAWL_TIMEOUT` caps the *entire crawl* — all Snapshots, all extractors, all retries, all recursive discovery passes — together. The clock uses the earliest Snapshot `created_at` timestamp in the crawl and persists across resumes. Time spent queued after that Snapshot was created counts toward the budget; a crawl with no Snapshots has not started its clock. At Snapshot boundaries, an exhausted budget prevents queued Snapshots from starting and reports `stop_reason = "crawl_timeout"`; in-flight captures and cleanup can finish.
 

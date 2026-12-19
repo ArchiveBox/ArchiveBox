@@ -146,7 +146,7 @@ print(json.dumps({'timeout': baseline.WGET_TIMEOUT, 'machine_id': str(machine.pk
                     ("CRAWL_MAX_URLS", "1000", "No limit", None, "1000"),
                     ("CRAWL_MAX_SIZE", "10000000000", "No limit", "GB", "10"),
                     ("SNAPSHOT_MAX_SIZE", "786432000", "No limit", "MiB", "750"),
-                    ("CRAWL_TIMEOUT", "604800", "No limit", "d", "7"),
+                    ("CRAWL_TIMEOUT", "2592000", "No limit", "d", "30"),
                     ("DELETE_AFTER", "1y", "Keep forever", "y", "1"),
                 ):
                     search.fill(key)
@@ -162,6 +162,9 @@ print(json.dumps({'timeout': baseline.WGET_TIMEOUT, 'machine_id': str(machine.pk
                     editable.fill(amount)
                     expect(canonical).to_have_value(preset)
                     editable.fill("")
+                    if key == "CRAWL_TIMEOUT":
+                        expect(field.locator("input[type=range]")).to_have_attribute("max", preset)
+                        expect(field.locator("[data-timeout-max]")).to_have_text("30 days")
                     expect(canonical).to_have_value("0")
                     expect(editable).to_be_visible()
                     expect(editable).to_have_value("")

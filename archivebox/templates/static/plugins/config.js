@@ -266,6 +266,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 const unit = slider.dataset.unit;
                 const durationLabel = value => {
                     const seconds = unit === 'ms' ? value / 1000 : value;
+                    if (input.dataset.configKey === 'CRAWL_TIMEOUT' && seconds >= 86400 && seconds % 86400 === 0) return seconds === 86400 ? '1 day' : `${seconds / 86400} days`;
                     return seconds >= 3600 && seconds % 3600 === 0 ? `${seconds / 3600} hr` : seconds >= 60 && seconds % 60 === 0 ? `${seconds / 60} min` : `${value} ${unit}`;
                 };
                 field.querySelector('[data-timeout-min]').textContent = input.dataset.configKey === 'CRAWL_TIMEOUT' && Number(slider.min) === 0 ? 'No limit' : durationLabel(Number(slider.min));

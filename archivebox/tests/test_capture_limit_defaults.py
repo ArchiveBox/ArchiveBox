@@ -33,7 +33,7 @@ print(json.dumps({'stored':crawl.config,'effective':{key:config[key] for key in 
     )
     assert code == 0, stderr
     observed = json.loads(stdout.splitlines()[-1])
-    defaults = {"CRAWL_MAX_URLS": 1_000, "CRAWL_MAX_SIZE": 10_000_000_000, "CRAWL_TIMEOUT": 604_800, "SNAPSHOT_MAX_SIZE": 786_432_000}
+    defaults = {"CRAWL_MAX_URLS": 1_000, "CRAWL_MAX_SIZE": 10_000_000_000, "CRAWL_TIMEOUT": 2_592_000, "SNAPSHOT_MAX_SIZE": 786_432_000}
     assert observed["effective"] == ({key: 0 for key in defaults} if unlimited else defaults)
     assert observed["initial"] == dict(zip(["max_urls", "crawl_max_size", "crawl_timeout", "snapshot_max_size"], defaults.values()))
     for key in defaults:
