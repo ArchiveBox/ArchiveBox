@@ -313,6 +313,84 @@ def test_public_alias_previews_render_in_real_browser(snapshot, admin_user, live
         browser.close()
 
 
+@pytest.mark.parametrize("mode", ["safe-onedomain-nojsreplay", "auto"])
+def test_single_domain_saved_html_keeps_source_and_viewer_separate(snapshot, client, mode):
+    from urllib.parse import urlsplit
+
+    from archivebox.core.routes_util import build_snapshot_url
+    from archivebox.plugins.discovery import get_plugin_catalog, get_snapshot_role_names
+
+    configure_hosts(mode=mode, base_url="http://archivebox.example.test:5797")
+    snapshot.permissions = "public"
+    snapshot.save(update_fields=["permissions"])
+    # Exercise new providers as they ship. The replay policy must also cover
+    # arbitrary helper files and old collections without result manifests.
+    providers = set(get_snapshot_role_names("html_replay"))
+    providers.update(p.name for p in get_plugin_catalog().values() if "text/html" in p.manifest.get("output_mimetypes", ()))
+    assert {"singlefile", "readability", "dom", "wget", "defuddle", "mercury", "trafilatura"} <= providers
+    paths = []
+    for plugin in sorted(providers):
+        result = save_output(snapshot, plugin, extra_files=("other.html",))
+        paths.extend([f"{plugin}/{result.output_str}", f"{plugin}/other.html"])
+    original = (snapshot.output_dir / paths[0]).read_bytes()
+    (snapshot.output_dir / "unlisted.html").write_bytes(original)
+    for path in [*paths, "unlisted.html"]:
+        target = urlsplit(build_snapshot_url(str(snapshot.id), path))
+        raw = client.get(target.path + "?raw=1", HTTP_HOST=target.netloc)
+        assert raw.status_code == 200, path
+        assert raw["Content-Type"].split(";")[0] == "text/plain", path
+        assert raw["X-Content-Type-Options"] == "nosniff"
+        assert b"".join(raw.streaming_content) == original
+        partial = client.get(target.path, HTTP_HOST=target.netloc, HTTP_RANGE="bytes=0-31")
+        assert partial.status_code == 206, path
+        assert partial["Content-Type"].split(";")[0] == "text/plain"
+        assert "Range" in partial["Vary"]
+        assert "script-src 'none'" in partial["Content-Security-Policy"]
+        assert b"".join(partial.streaming_content) == original[:32]
+        # Use the same document URL for both navigations. Installed full
+        # viewers have a separate URL and load saved HTML in a nested frame.
+        frame = client.get(target.path, HTTP_HOST=target.netloc, HTTP_SEC_FETCH_DEST="iframe")
+        assert frame.status_code == 200, path
+        assert "sandbox;" in frame["Content-Security-Policy"]
+        assert "script-src 'none'" in frame["Content-Security-Policy"]
+        assert b"<h1>ArchiveBox consolelog preview fixture</h1>" in frame.content, path
+        assert "Sec-Fetch-Dest" in frame["Vary"]
+        direct = client.get(target.path, HTTP_HOST=target.netloc, HTTP_SEC_FETCH_DEST="document")
+        assert direct.status_code == 200, path
+        assert "Sec-Fetch-Dest" in direct["Vary"]
+        assert "script-src 'none'" in direct["Content-Security-Policy"]
+        assert "sandbox;" in direct["Content-Security-Policy"]
+        assert b"&lt;h1&gt;ArchiveBox consolelog preview fixture&lt;/h1&gt;" in direct.content, path
+        assert b"<h1>ArchiveBox consolelog preview fixture</h1>" not in direct.content
+        assert b"<script>\n        console.log" not in direct.content
+
+
+@pytest.mark.parametrize("mode", ["safe-onedomain-nojsreplay", "auto", "safe-subdomains-fullreplay"])
+def test_saved_script_mime_tracks_replay_mode(snapshot, client, mode):
+    from pathlib import Path
+    from urllib.parse import urlsplit
+    from archivebox.core.routes_util import build_snapshot_url
+
+    configure_hosts(mode=mode, base_url="http://archivebox.example.test:5797")
+    snapshot.permissions = "public"
+    snapshot.save(update_fields=["permissions"])
+    source = (Path(__file__).parent / "fixtures/crontab-resources/index.js").read_bytes()
+    snapshot.output_dir.mkdir(parents=True, exist_ok=True)
+    for name in ("index.js", "index.mjs"):
+        (snapshot.output_dir / name).write_bytes(source)
+        target = urlsplit(build_snapshot_url(str(snapshot.id), name))
+        for query in ("", "?raw=1"):
+            response = client.get(target.path + query, HTTP_HOST=target.netloc, HTTP_SEC_FETCH_DEST="script")
+            assert response.status_code == 200
+            assert response["X-Content-Type-Options"] == "nosniff"
+            mime = response["Content-Type"].split(";")[0]
+            if mode == "safe-subdomains-fullreplay":
+                assert mime in {"text/javascript", "application/javascript"}
+            else:
+                assert mime == "text/plain"
+            assert b"".join(response.streaming_content) == source
+
+
 @pytest.mark.django_db(transaction=True)
 def test_single_domain_article_uses_reader_with_multiple_outputs(snapshot, live_server, browser_runtime):
     from urllib.parse import urlsplit
@@ -324,7 +402,7 @@ def test_single_domain_article_uses_reader_with_multiple_outputs(snapshot, live_
     snapshot.permissions = "public"
     snapshot.status = "sealed"
     snapshot.save(update_fields=["permissions", "status"])
-    for plugin in ("readability", "defuddle"):
+    for plugin in ("readability", "defuddle", "dom", "wget"):
         save_output(snapshot, plugin)
     # Multiple article outputs must not replace the reader with a file
     # chooser whose controls cannot run under the saved document's CSP.
@@ -339,6 +417,13 @@ def test_single_domain_article_uses_reader_with_multiple_outputs(snapshot, live_
         assert "allow-scripts" not in viewer.locator("#reader").get_attribute("sandbox").split()
         reader = viewer.frame_locator("#reader")
         expect(reader.get_by_text("ArchiveBox consolelog preview fixture", exact=True)).to_be_visible()
+        for plugin in ("dom", "wget"):
+            page.goto(f"{origin}{snapshot.get_absolute_url()}/index.html#{plugin}")
+            expect(viewer.locator("h1")).to_have_text("ArchiveBox consolelog preview fixture")
+            direct = browser.new_page()
+            direct.goto(page.locator("#main-frame").evaluate("frame => frame.src"))
+            expect(direct.locator("body")).to_contain_text("<h1>ArchiveBox consolelog preview fixture</h1>")
+            direct.close()
         assert "archivebox-consolelog-preview-fixture" not in messages
         browser.close()
 

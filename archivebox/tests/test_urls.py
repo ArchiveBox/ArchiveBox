@@ -1663,7 +1663,6 @@ class TestUrlRouting:
         self._run(
             """
             from datetime import timedelta
-            from lxml.html import fromstring
             import shutil
             from django.contrib.auth.models import AnonymousUser
             from django.db import connection
@@ -1713,7 +1712,8 @@ class TestUrlRouting:
                     response = OriginalDomainHostView.as_view()(request, domain=domain, path="docs")
 
                 assert response.status_code == 200
-                assert fromstring(response_body(response)).xpath("normalize-space(string(//body))") == "index-fallback"
+                assert response["Content-Type"].startswith("text/plain")
+                assert response_body(response) == b"index-fallback"
                 assert "script-src 'none'" in response["Content-Security-Policy"]
                 snapshot_queries = [
                     query["sql"] for query in queries.captured_queries
@@ -2348,6 +2348,17 @@ class TestUrlRouting:
                     assert "form-action 'none'" in csp
                     assert "base-uri 'none'" in csp
                     assert "script-src 'self'" in csp  # trusted viewer can run
+                    if path.endswith('.pdf'):
+                        viewer = response_body(response).decode()
+                        saved = client.get(target.path, HTTP_HOST=target.netloc)
+                        assert saved.status_code == 200
+                        assert saved['Content-Type'] == 'application/pdf'
+                        assert saved['X-Content-Type-Options'] == 'nosniff'
+                        assert '<iframe' in viewer
+                        assert '#toolbar=1' in viewer
+                        assert not saved.get('Content-Disposition', '').startswith('attachment')
+                        if config.SHOULD_NEUTER_RISKY_REPLAY:
+                            assert "script-src 'none'" in saved['Content-Security-Policy']
                     if path.endswith('.mhtml'):
                         assert 'sandbox="allow-popups allow-popups-to-escape-sandbox allow-same-origin"' in response_body(response).decode()
 
