@@ -46,7 +46,10 @@ def test_snapshot_rules(initialized_archive):
     from django.contrib.auth import get_user_model
     from django.utils import timezone
     from archivebox.api.models import Rule
-    from archivebox.api.snapshot_rules import tick
+    from signal_webhooks.settings import webhook_settings
+    from archivebox.api.snapshot_rules import matching_snapshots, tick
+    from archivebox.api.webhooks import deliver_webhooks
+    from archivebox.workers.runner import _first_due_id
     from archivebox.core.models import ArchiveResult, Snapshot, Tag
     from archivebox.crawls.models import Crawl
     from archivebox.machine.models import Process
@@ -122,6 +125,14 @@ def test_snapshot_rules(initialized_archive):
         Snapshot.objects.create(crawl=separate, url=failed.url)
     attempts = Snapshot.objects.filter(url=failed.url, crawl__persona=persona, crawl__created_by=admin_user)
     retry_rule = Rule.objects.get(signal="CAPTURE_COMPLETED")
+    # Preview the installed rule through the same editor that saves Python actions.
+    from django.test import Client
+    client = Client(HTTP_HOST="admin.archivebox.localhost:5797")
+    assert client.login(username="collector", password="testpassword")
+    payload = {"id": str(retry_rule.pk), "actions": retry_rule.actions}
+    preview = client.post("/admin/rules/preview/", payload, content_type="application/json")
+    assert preview.status_code == 200, preview.content
+    assert [row["id"] for row in preview.json()["objects"]] == [str(failed.pk)]
     Rule.objects.filter(pk=retry_rule.pk).update(enabled=False)
     tick(seen, active_ids=[str(stalled.pk), str(writing.pk), str(active.pk)])
     stalled.refresh_from_db()
@@ -138,6 +149,8 @@ def test_snapshot_rules(initialized_archive):
     retry = Crawl.objects.get(tags_str__contains="retry")
     assert retry.urls == failed.url and retry.max_depth == 2
     assert retry.retry_at == retry.snapshot_set.get().retry_at == old + timedelta(days=4)
+    assert _first_due_id(Crawl.objects.filter(pk=retry.pk)) == retry.pk
+    assert _first_due_id(retry.snapshot_set.all()) == retry.snapshot_set.get().pk
     assert retry.persona_id == persona.pk and retry.created_by_id == admin_user.pk
     assert retry.config == crawl.config
     assert retry.snapshot_set.get().config["PERMISSIONS"] == "private"
@@ -165,6 +178,8 @@ def test_snapshot_rules(initialized_archive):
     for attempt, days in enumerate((16, 64, 180, 180, 180, 180, 180), 2):
         current = attempts.get(status="queued")
         assert current.retry_at == current.crawl.retry_at == old + timedelta(days=days)
+        assert _first_due_id(Crawl.objects.filter(pk=current.crawl_id)) is None
+        assert _first_due_id(attempts.filter(pk=current.pk)) is None
         assert current.crawl.persona_id == persona.pk
         assert current.crawl.created_by_id == admin_user.pk
         assert current.tags.filter(name="retry").exists()
@@ -202,6 +217,24 @@ def test_snapshot_rules(initialized_archive):
     assert not recovered.tags.filter(name__startswith="retried=").exists()
     assert Snapshot.objects.filter(url=stalled.url).count() == 2
     assert Snapshot.objects.filter(url=fresh.url).count() == 1
+    # A manual capture starts a new sequence, even for an exhausted URL.
+    manual_crawl = Crawl.objects.create(urls=failed.url, persona=persona, created_by=admin_user)
+    manual = Snapshot.objects.create(crawl=manual_crawl, url=failed.url)
+    ArchiveResult.objects.create(snapshot=manual, plugin="wget", status="failed")
+    assert manual.seal()
+    attempts.filter(pk=manual.pk).update(modified_at=old)
+    selected = matching_snapshots(retry_rule, attempts).get()
+    assert selected.pk == manual.pk
+    # New activity between selection and Python startup invalidates the match.
+    attempts.filter(pk=manual.pk).update(modified_at=now)
+    deliver_webhooks(selected, webhook_settings.SERIALIZER(selected), retry_rule.signal, subscriptions=[retry_rule])
+    assert actions.count() == 10
+    assert not attempts.filter(status="queued").exists()
+    attempts.filter(pk=manual.pk).update(modified_at=old)
+    tick(set())
+    restarted = attempts.get(status="queued")
+    assert restarted.tags.get(name__startswith="retries=").name == "retries=1"
+    assert restarted.retry_at == restarted.crawl.retry_at == old + timedelta(days=4)
     retry_rule.refresh_from_db()
     assert retry_rule.num_uses_failed == 0, retry_rule.last_response
     print("Verified eight retries")

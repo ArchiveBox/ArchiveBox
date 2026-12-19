@@ -261,8 +261,11 @@ def test_migration_preserves_tags(archive_07):
     result = run_archivebox_migration_cmd(work_dir, ["init"], timeout=45)
     assert result.returncode == 0, f"Init failed: {result.stderr}"
 
-    ok, msg = verify_tag_count(db_path, expected_count)
+    ok, msg = verify_tag_count(db_path, expected_count + 1)
     assert ok, msg
+    with sqlite3.connect(db_path) as conn:
+        names = {row[0] for row in conn.execute("SELECT name FROM core_tag")}
+        assert names == {tag["name"] for tag in original_data["tags"]} | {"depth=1"}
 
 
 def test_migration_preserves_archiveresults(archive_07):

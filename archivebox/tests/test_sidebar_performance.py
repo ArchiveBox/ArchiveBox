@@ -40,6 +40,8 @@ def test_sidebar_cursors_search_and_parent_order(admin_client, admin_user):
 
     parent = Folder.objects.create(name="Parent", rules=CHILDREN_RULES)
     Folder.objects.bulk_create([Folder(name=f"Child {i:03}", parent=parent) for i in range(205)])
+    # Start with exactly the tags whose visibility and order this test checks.
+    Tag.objects.all().delete()
     Tag.objects.bulk_create([Tag(name=f"Topic {i:03}") for i in range(205)])
     path = "/admin/core/snapshot/sidebar/"
 

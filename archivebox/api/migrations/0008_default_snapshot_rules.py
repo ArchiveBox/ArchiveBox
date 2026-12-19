@@ -79,6 +79,7 @@ def retry_days(attempt):
     return min(4 * BACKOFF_FACTOR**attempt, 180)
 
 
+import os
 import sys
 from datetime import timedelta
 from archivebox.config.django import setup_django
@@ -86,14 +87,19 @@ from archivebox.config.django import setup_django
 setup_django()
 from django.db import transaction
 from django.utils.timezone import localdate
-from archivebox.api.snapshot_rules import new_crawl
+from archivebox.api.models import Rule
+from archivebox.api.snapshot_rules import matching_snapshots, new_crawl
 from archivebox.core.models import Snapshot, Tag
 from archivebox.crawls.models import Crawl
 from archivebox.misc.db import sqlite_immediate_transaction_mode
 
 # Recheck under the lock so other runners see the new crawl.
 with sqlite_immediate_transaction_mode("default"), transaction.atomic():
-    source = Snapshot.objects.select_for_update().get(pk=sys.argv[1])
+    # The search or the snapshot may change while Python starts.
+    source = Snapshot.objects.select_for_update().filter(pk=sys.argv[1]).first()
+    rule = Rule.objects.filter(pk=os.environ["ARCHIVEBOX_RULE_ID"], enabled=True).first()
+    if not source or not rule or not rule.query or not matching_snapshots(rule, Snapshot.objects.filter(pk=source.pk)).exists():
+        sys.exit()
     history = Snapshot.objects.filter(
         url=source.url,
         crawl__created_by_id=source.crawl.created_by_id,
@@ -116,7 +122,7 @@ with sqlite_immediate_transaction_mode("default"), transaction.atomic():
     Snapshot.objects.filter(pk=job["snapshot_id"]).update(retry_at=due)
     # Replace the inherited count only on the new seed. Crawl tags
     # would also number unrelated links discovered during this retry.
-    seed = Snapshot.objects.only("created_at").get(pk=job["snapshot_id"])
+    seed = Snapshot.objects.get(pk=job["snapshot_id"])
     owner = {"created_by_id": source.crawl.created_by_id}
     count, _ = Tag.get_or_create_by_name(f"retries={attempt + 1}", defaults=owner)
     seed.remove_tag_ids([tag.pk for tag in counts])
@@ -139,7 +145,8 @@ with sqlite_immediate_transaction_mode("default"), transaction.atomic():
                     "~tags__name__istartswith:retried= ~tags__name__exact:retries=8 AND (\n"
                     "  (tags__name__exact:stalled AND ~tags__name__exact:retry) OR\n"
                     "  (failed_plugins__gte:4 AND failed_plugins__gte:saved_plugins) OR\n"
-                    "  (failed_plugins__gt:0 AND saved_plugins__exact:0)\n)"
+                    # Older captures can have successful outputs without recorded byte sizes.
+                    "  ((failed_plugins__gt:0 OR tags__name__exact:stalled) AND ~archiveresult__status__exact:succeeded)\n)"
                 ),
             },
             {"type": "python", "code": retry_code},
