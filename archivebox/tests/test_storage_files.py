@@ -31,6 +31,39 @@ def test_file_field_uses_existing_archive(snapshot):
         assert stream.read() == b"two"
 
 
+def test_upload_reads_one_snapshot_catalog_without_server_cursors(snapshot):
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+    from archivebox.storage.inventory import register_snapshots
+
+    result = ArchiveResult.objects.create(
+        snapshot=snapshot,
+        plugin="title",
+        status="succeeded",
+        output_files={"title.txt": {"size": 20}},
+    )
+    assert register_snapshots([snapshot], ArchiveResult, File, "default") == set()
+    with CaptureQueriesContext(connection) as queries:
+        assert register_snapshots([snapshot], ArchiveResult, File, "default") == {snapshot.pk}
+    # Both sets are consumed in full. PostgreSQL DECLARE/FETCH/CLOSE
+    # adds round trips to the remote database for each one.
+    assert all("DECLARE " not in query["sql"].upper() for query in queries)
+    entry = File.objects.get(snapshot=snapshot, archiveresult=result)
+    assert entry.path.name == (snapshot.output_dir / "title/title.txt").relative_to(CONSTANTS.ARCHIVE_DIR).as_posix()
+    assert entry.size == 20
+
+    # A result arriving after publication must still join the same catalog.
+    late = ArchiveResult.objects.create(
+        snapshot=snapshot,
+        plugin="wget",
+        status="succeeded",
+        output_files={"page.html": {"size": 37}},
+    )
+    assert register_snapshots([snapshot], ArchiveResult, File, "default") == {snapshot.pk}
+    assert File.objects.get(snapshot=snapshot, archiveresult=late).size == 37
+    assert File.objects.get(snapshot=snapshot, archiveresult=result).pk == entry.pk
+
+
 @pytest.mark.django_db(transaction=True)
 def test_backfill_keeps_live_files_when_snapshot_and_result_deleted_after_scan(snapshot):
     from archivebox.storage.inventory import register_files, snapshot_files

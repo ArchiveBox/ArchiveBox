@@ -112,19 +112,23 @@ def register_snapshots(snapshots, result_model, file_model, using):
     """Register a page and return the snapshot IDs already in the catalog."""
     ids = [snapshot.pk for snapshot in snapshots]
     results = defaultdict(list)
-    rows = (
-        result_model.objects.using(using)
-        .filter(snapshot_id__in=ids)
-        .order_by(F("end_ts").desc(nulls_last=True), "-pk")
-        .values_list("snapshot_id", "pk", "plugin", "output_files")
-    )
-    for snapshot_id, result_id, plugin, raw in rows.iterator():
-        results[snapshot_id].append((result_id, plugin, raw))
-
-    manager = file_model.objects.using(using)
+    rows = result_model.objects.using(using).filter(snapshot_id__in=ids).order_by(F("end_ts").desc(nulls_last=True), "-pk")
+    catalog = file_model.objects.using(using).filter(snapshot_id__in=ids)
     existing = defaultdict(set)
-    for snapshot_id, name in manager.filter(snapshot_id__in=ids).values_list("snapshot_id", "path").iterator():
-        existing[snapshot_id].add(name)
+    if len(ids) == 1:
+        # An upload consumes both projections in full. Avoid PostgreSQL's
+        # DECLARE/FETCH/CLOSE round trips and sending the same UUID per file.
+        pk = ids[0]
+        results[pk] = list(rows.values_list("pk", "plugin", "output_files"))
+        paths = set(catalog.values_list("path", flat=True))
+        if paths:
+            existing[pk] = paths
+    else:
+        # Stream backfill pages so the ORM does not cache a second copy.
+        for snapshot_id, result_id, plugin, raw in rows.values_list("snapshot_id", "pk", "plugin", "output_files").iterator():
+            results[snapshot_id].append((result_id, plugin, raw))
+        for snapshot_id, name in catalog.values_list("snapshot_id", "path").iterator():
+            existing[snapshot_id].add(name)
 
     # The upload worker needs the state before publishing rows, including
     # registrations by a different machine. Reuse this batch lookup.
