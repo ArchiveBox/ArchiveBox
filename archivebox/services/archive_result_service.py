@@ -104,6 +104,19 @@ def _should_update_snapshot_title(current_title: str, next_title: str, *, snapsh
     return len(next_title) > len(current)
 
 
+def _with_hook_result(snapshots, plugin, hook_name):
+    from django.db.models import FilteredRelation, Q
+
+    # The unique constraint on (snapshot, plugin, hook_name) makes this
+    # a single optional row. Keep both reads on one DB round trip per hook.
+    return snapshots.alias(
+        hook_result=FilteredRelation(
+            "archiveresult",
+            condition=Q(archiveresult__plugin=plugin, archiveresult__hook_name=hook_name),
+        ),
+    ).select_related("hook_result")
+
+
 @_perf_trace("archivebox.ArchiveResultService._save_archiveresult_event_sync")
 def _save_archiveresult_event_to_db(
     event: ArchiveResultEvent,
@@ -159,6 +172,7 @@ def _save_archiveresult_event_to_db(
         # This independent scalar lookup shares the Snapshot round trip. Keep
         # the attempt identity and leave an existing link alone on a miss.
         snapshots = snapshots.annotate(hook_process_id=Subquery(process_query.order_by("-modified_at").values("id")[:1]))
+        snapshots = _with_hook_result(snapshots, event.plugin, event.hook_name)
     with _perf_span("archivebox.ArchiveResultService.on_ArchiveResultEvent.snapshot_lookup"):
         snapshot = snapshots.first()
     if snapshot is None:
@@ -210,12 +224,14 @@ def _save_archiveresult_event_to_db(
             defaults["process_id"] = process_id
 
     with _perf_span("archivebox.ArchiveResultService.on_ArchiveResultEvent.result_get_or_create"):
-        result, _created = ArchiveResult.get_or_create_by_hook(
-            snapshot,
-            event.plugin,
-            event.hook_name,
-            defaults=defaults,
-        )
+        result = getattr(snapshot, "hook_result", None)
+        if result is None:
+            result, _created = ArchiveResult.get_or_create_by_hook(
+                snapshot,
+                event.plugin,
+                event.hook_name,
+                defaults=defaults,
+            )
 
     with _perf_span("archivebox.ArchiveResultService.on_ArchiveResultEvent.diff_fields"):
         update_fields = []
@@ -280,25 +296,36 @@ def mark_archiveresult_started(event: ProcessStartedEvent, *, snapshot_id: str, 
     Rows are per snapshot/plugin/hook: a recorder's start hook cannot declare
     that its separate export hook succeeded.
     """
+    from django.db import IntegrityError
+
     from archivebox.core.models import ArchiveResult, Snapshot
 
     started_at = parse_event_datetime(event.start_ts)
     if started_at is None:
         raise ValueError("ProcessStartedEvent.start_ts is required")
-    snapshot = Snapshot.objects.filter(id=snapshot_id).first()
+
+    # Only the parent ID is needed. Keep the joined result intact: UPDATE
+    # webhooks serialize every field when a retry replaces the process.
+    snapshots = Snapshot.objects.filter(pk=snapshot_id).only("id")
+    snapshot = _with_hook_result(snapshots, event.plugin_name, event.hook_name).first()
     if snapshot is None:
         return
-    result, _created = ArchiveResult.get_or_create_by_hook(
-        snapshot,
-        event.plugin_name,
-        event.hook_name,
-        defaults={
-            "status": ArchiveResult.StatusChoices.STARTED,
-            "start_ts": started_at,
-            "end_ts": None,
-            "process_id": process_id,
-        },
-    )
+    result = getattr(snapshot, "hook_result", None)
+    if result is None:
+        lookup = {"snapshot": snapshot, "plugin": event.plugin_name, "hook_name": event.hook_name}
+        try:
+            ArchiveResult.objects.create(
+                **lookup,
+                status=ArchiveResult.StatusChoices.STARTED,
+                start_ts=started_at,
+                process_id=process_id,
+            )
+            return
+        except IntegrityError:
+            # A concurrently delivered result may have won the insert.
+            result = ArchiveResult.objects.filter(**lookup).first()
+            if result is None:
+                raise
     if result.start_ts is not None and started_at <= result.start_ts:
         return
     result.status = ArchiveResult.StatusChoices.STARTED
