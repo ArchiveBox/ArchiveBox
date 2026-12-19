@@ -103,8 +103,7 @@
         column.querySelector('.url-filter-label-row').remove();
         editor.append(...column.children);
         column.replaceWith(editor);
-        if (raw.name === 'url_filters_denylist') filterGrid.prepend(editor);
-        else editor.querySelector('summary').append(filterHelp);
+        if (raw.name === 'url_filters_denylist') editor.querySelector('summary').append(filterHelp);
 
         const panels = [builder, regex];
         function selectTab(index) {
@@ -693,7 +692,7 @@
         if (matchedDenyPattern) {
             return {
                 status: 'denied',
-                message: matchedAllowPattern ? 'Matches both lists. Exclude rules take priority.' : 'Matches an exclude rule.',
+                message: matchedAllowPattern ? 'In scope, but explicitly excluded.' : 'Matches an exclusion.',
                 pattern: matchedDenyPattern,
             };
         }
@@ -702,13 +701,13 @@
             if (matchedAllowPattern) {
                 return {
                     status: 'allowlisted',
-                    message: 'Matches an include rule.',
+                    message: 'Within crawl scope.',
                     pattern: matchedAllowPattern,
                 };
             }
             return {
                 status: 'filtered',
-                message: 'Doesn’t match any include rules.',
+                message: 'Outside crawl scope.',
             };
         }
 
@@ -955,14 +954,14 @@
             // rule cannot override a deny rule, which always takes priority.
             const excluded = controls.filter(control => control.active);
             const filtered = match.filter.status === 'filtered';
-            const action = excluded.length || filtered ? 'Include' : 'Exclude';
+            const action = excluded.length ? 'Remove exclusion' : filtered ? 'Add to scope' : 'Exclude';
             // A custom rule can cover many pages. Let the user inspect the
             // specific match before changing which other pages are excluded.
             const customExclusion = match.filter.status === 'denied' && !excluded.length;
             const controlsHTML = customExclusion
                 ? `<button type="button" class="detected-url-toggle-btn" data-edit-exclusion="${escapeHTML(match.filter.pattern).replaceAll('"', '&quot;')}">Edit exclusion</button>`
                 : (excluded.length ? excluded : controls).map(control => {
-                    const title = filtered ? 'Include ' + control.label : control.active ? control.titleRemove : control.titleAdd;
+                    const title = filtered ? 'Add ' + control.label + ' to crawl scope' : control.active ? control.titleRemove : control.titleAdd;
                     return `
                         <button
                             type="button"
@@ -1556,11 +1555,11 @@
             const include = name === 'url_filters_allowlist';
             const count = patterns.length;
             if (!count) {
-                summary.textContent = 'No rules';
+                summary.textContent = include ? 'All URLs' : 'None';
                 continue;
             }
             const rules = count === 1 ? 'rule' : 'rules';
-            filters.push(`${count} ${include ? 'include' : 'exclude'} ${rules}`);
+            filters.push(include ? `${count} scope ${rules}` : `${count} exclusion${count === 1 ? '' : 's'}`);
             // A domain is useful at a glance. Long generated expressions belong
             // in the Regex tab and must never be rewritten from their summary.
             const domain = patterns.find(isSimpleFilterPattern);

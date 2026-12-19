@@ -55,10 +55,10 @@
                     status.textContent = row.allowed ? 'Included' : 'Excluded';
                     item.append(status, document.createTextNode(row.url));
                     const matches = row.deny_matches.length ? row.deny_matches : row.allow_matches;
-                    item.title = matches.length ? matches.join('\n') : row.allowed ? 'No include rules' : 'No include rule matched';
+                    item.title = matches.length ? matches.join('\n') : row.allowed ? 'All URLs' : 'Outside crawl scope';
                     results.append(item);
                 }
-                message.textContent = data.errors.map(error => `${error.field === 'allowlist' ? 'Include' : 'Exclude'}: ${error.pattern} — ${error.message}`).join('\n');
+                message.textContent = data.errors.map(error => `${error.field === 'allowlist' ? 'Limit crawl to' : 'Always exclude'}: ${error.pattern} — ${error.message}`).join('\n');
             } else {
                 const lines = action === 'append' ? [raw.value, data.generated].join('\n').split('\n').filter(line => line.trim()) : data.generated.split('\n');
                 raw.value = [...new Set(lines)].join('\n');

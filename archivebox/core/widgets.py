@@ -458,25 +458,26 @@ class URLFiltersWidget(forms.Widget):
         widget_id_raw = attrs.get("id", name) if attrs else name
         widget_id = re.sub(r"[^A-Za-z0-9_]", "_", str(widget_id_raw)) or name
         value = value or {}
+        labels = {"allowlist": "Limit crawl to", "denylist": "Always exclude"}
         rule_editors = {
             key: render_to_string(
                 "config/url_rules_control.html",
                 {
                     "field": {
                         "key": f"URL_{key.upper()}",
-                        "label": "Include URLs" if key == "allowlist" else "Exclude URLs",
+                        "label": labels[key],
                         "input_name": f"{name}_{key}",
                         "input_id": f"{widget_id}_{key}",
                         "value": value.get(key, "") or "",
                     },
                 },
             )
-            for key in ("allowlist", "denylist")
+            for key in labels
         }
         same_domain_checked = " checked" if value.get("same_domain_only") else ""
         subpaths_checked = " checked" if value.get("subpaths_only") else ""
         only_new_checked = " checked" if value.get("only_new") else ""
-        patterns_help = '<div class="help-text">One regex or domain per line. Exclude rules take priority.</div>'
+        patterns_help = '<div class="help-text">One regex or domain per line. If a URL matches both lists, it’s excluded.</div>'
         patterns_start = '<details class="url-filter-patterns"><summary>URL filters</summary>' if self.collapse_patterns else ""
         patterns_end = patterns_help + "</details>" if self.collapse_patterns else ""
 
@@ -487,13 +488,13 @@ class URLFiltersWidget(forms.Widget):
             <div class="url-filters-grid">
                 <div class="url-filters-column">
                     <div class="url-filter-label-row">
-                        <label for="{widget_id}_allowlist" class="url-filter-label"><span class="url-filter-label-main">Include URLs</span></label>
+                        <label for="{widget_id}_allowlist" class="url-filter-label"><span class="url-filter-label-main">{labels["allowlist"]}</span></label>
                     </div>
                     {rule_editors["allowlist"]}
                 </div>
                 <div class="url-filters-column">
                     <div class="url-filter-label-row">
-                        <label for="{widget_id}_denylist" class="url-filter-label"><span class="url-filter-label-main">Exclude URLs</span></label>
+                        <label for="{widget_id}_denylist" class="url-filter-label"><span class="url-filter-label-main">{labels["denylist"]}</span></label>
                     </div>
                     {rule_editors["denylist"]}
                 </div>
