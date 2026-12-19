@@ -430,7 +430,56 @@
     if (event.persisted) departure = null;
   });
 
+  function liveRows() {
+    return [...document.querySelectorAll('[data-live-snapshot]')].slice(0, 20).map(tile => tile.dataset.liveSnapshot + ':' + (tile.dataset.saved || ''));
+  }
+  function updateRows(rows) {
+    for (const [id, [status, bar, title, src, files, count, kind]] of Object.entries(rows)) {
+      const tile = document.querySelector(`[data-live-snapshot="${id}"]`);
+      if (!tile) continue;
+      const row = tile.closest('[data-snapshot-id]');
+      const cell = row.querySelector('.field-status_with_progress, .card-status, .snapshot-status-cell');
+      // Only these two fragments come from our existing server renderers.
+      // A captured title is always text, never HTML.
+      if (!['started', 'queued'].includes(status)) delete tile.dataset.liveSnapshot;
+      if (status === 'sealed' && cell?.matches('.card-status')) cell.remove();
+      else if (cell && cell.innerHTML !== bar) cell.innerHTML = bar;
+      const heading = row.querySelector('.title-text, .snapshot-title, .snapshot-title-fallback b');
+      if (title && heading && heading.textContent !== title) heading.textContent = title;
+      const icons = row.querySelector('.field-files, .snapshot-files-cell > span');
+      if (icons && files != null) {
+        const n = parseInt(count, 10);
+        icons.innerHTML = files;
+        icons.title = n + ' successful outputs';
+        const size = row.querySelector('.snapshot-size-cell small');
+        if (size) size.textContent = n + (n === 1 ? ' result' : ' results');
+      }
+      tile.dataset.saved = count;
+      if (src && kind === 'card') {
+        tile.preview = null;
+        tile.innerHTML = src;
+        tile.firstElementChild.inert = true;
+      } else if (src && !tile.querySelector('template[data-admin-preview], .screenshot-thumbnail')) {
+        const image = new Image();
+        // Never enlarge a favicon or crop text from a social preview.
+        image.style.cssText = kind === 'screenshot' ?
+          'width:100%;height:100%;object-fit:cover;object-position:top' :
+          'max-width:100%;max-height:100%;object-fit:scale-down';
+        image.onload = () => { if (tile.preview === image) tile.replaceChildren(image); };
+        tile.preview = image;
+        image.src = src;
+      }
+    }
+  }
+  // Public lists have no monitor. Only sample a visible, unfinished page.
+  if (document.querySelector('.public-snapshot-list')) (async function refresh() {
+    const ids = liveRows();
+    if (!ids.length) return;
+    if (!document.hidden) updateRows(await (await fetch('/progress.json?rows=' + ids)).json());
+    setTimeout(refresh, 5000);
+  })();
   window.archiveboxLibraryLayout = {
+    liveRows, updateRows,
     get leaving() { return departure && !departure.aborted; },
     initializeTags,
     initializeSidebar,

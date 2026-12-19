@@ -21,6 +21,7 @@ from tempfile import TemporaryDirectory
 from typing import TYPE_CHECKING, Any, Literal, TextIO, cast
 
 from asgiref.sync import sync_to_async
+from django.core.cache import caches
 from django.core.exceptions import ValidationError
 from django.db.models import OuterRef, Q, Subquery
 from django.utils import timezone
@@ -311,6 +312,8 @@ class CrawlRunner:
 
         self.crawl = crawl
         self.catalog = get_plugin_catalog()
+        self.plugin_queues = None
+        self.initial_concurrency = 1
         self.bus = create_bus(
             name=_bus_name("ArchiveBox", str(crawl.id)),
             total_timeout=3600.0,
@@ -665,7 +668,17 @@ class CrawlRunner:
                 self._observed_snapshot_cost = resource_admission.observed_snapshot_cost
                 max_concurrent_snapshots = resource_admission.snapshot_limit(int(self.base_config.get("CRAWL_MAX_CONCURRENT_SNAPSHOTS", 0)))
                 self.max_concurrent_snapshots = max_concurrent_snapshots
-                self.snapshot_semaphore = asyncio.Semaphore(max_concurrent_snapshots)
+                # Resolve the frozen crawl choice once, never from a child's depth.
+                window = max_concurrent_snapshots
+                algorithm = self.base_config["CRAWL_ALGORITHM"]
+                if algorithm == "urls-all-at-once" or (algorithm == "auto" and self.crawl.max_depth > 1):
+                    from archivebox.workers.breadth_first import PluginQueues
+
+                    queues = self.plugin_queues = PluginQueues(self.bus, self.crawl.max_depth)
+                    window = queues.window = int(self.base_config["CRAWL_MAX_CONCURRENT_SNAPSHOTS"]) or window
+                    if queues.depth:
+                        self.process_service.stdout_filter = lambda line: not queues.full or _stream_hook_stdout(line)
+                self.snapshot_semaphore = asyncio.Semaphore(window)
                 live_ui = self._create_live_ui()
                 self._live_ui = live_ui
                 with live_ui if live_ui is not None else nullcontext():
@@ -771,7 +784,7 @@ class CrawlRunner:
             self._memory_peak_cost = 0
             self._memory_peak_sample = None
             self._memory_batch_remaining = 0
-            if self._observed_snapshot_cost is None:
+            if self._observed_snapshot_cost is None or self._observed_snapshot_cost > resource_admission.memory_headroom():
                 self._warmup_snapshot_id = snapshot_id
         else:
             await self._observe_snapshot_memory()
@@ -845,7 +858,19 @@ class CrawlRunner:
                     return True
                 continue
             await self.heartbeat_active_leases()
-            done, _pending = await asyncio.wait(pending_tasks, timeout=RESOURCE_RECHECK_SECONDS, return_when=asyncio.FIRST_COMPLETED)
+            # Idle downloads can make room for another URL before a single
+            # snapshot seals. Coalesce completions without polling faster.
+            queues = self.plugin_queues
+            wake = asyncio.create_task(queues.refill.wait()) if queues and not stop_scheduling else None
+            try:
+                waiting = [*pending_tasks, wake] if wake else pending_tasks
+                done, _pending = await asyncio.wait(waiting, timeout=RESOURCE_RECHECK_SECONDS, return_when=asyncio.FIRST_COMPLETED)
+            finally:
+                if wake:
+                    wake.cancel()
+            if queues and wake in done:
+                done.remove(wake)
+                queues.refill.clear()
             if not done:
                 if not stop_scheduling:
                     await refill()
@@ -892,6 +917,8 @@ class CrawlRunner:
             # a task does not attribute its resident bytes to its siblings.
             growth = max(0, sample.total_bytes - baseline)
             tracked = len(snapshot_ids)
+            if self.plugin_queues is not None:
+                tracked = max(1, tracked - self.plugin_queues.parked())
             peak = growth // max(1, tracked)
             if peak > self._memory_peak_cost:
                 if not self._memory_batch_remaining:
@@ -916,8 +943,10 @@ class CrawlRunner:
             prior_cost = resource_admission.observed_snapshot_cost
             # A trailing sibling can finish after the batch peak was consumed,
             # or Chrome can shrink between samples. Neither measures a new
-            # per-snapshot cost. Only use the resident tree for a cold start.
-            observed_cost = self._memory_peak_cost or prior_cost or self._memory_baseline
+            # per-snapshot cost. A solo remeasurement of an unaffordable
+            # prior also needs a fallback or it can never admit a sibling.
+            fallback = self._memory_baseline if self._warmup_snapshot_id == _snapshot_id else prior_cost
+            observed_cost = self._memory_peak_cost or fallback or self._memory_baseline
             # Reserve a larger peak immediately. After a smaller batch, halve
             # the gap to its measured cost: a single heavy page otherwise
             # prices ordinary pages like it for many more complete captures.
@@ -1017,14 +1046,24 @@ class CrawlRunner:
         active_memory = await self._observe_snapshot_memory() if active_snapshot_ids else None
         if any(task.done() for task in self.snapshot_tasks.values()):
             return None
+        active = len(active_snapshot_ids)
+        if self.plugin_queues is not None and (parked := self.plugin_queues.parked()):
+            # Keep idle attempts leased and inside the configured snapshot
+            # window. Their resident memory is already excluded from headroom.
+            # Don't credit it against the remaining active captures' growth.
+            active -= parked
+            active_memory = None
         available_slots, pressure = resource_admission.snapshot_slot_decision(
             self.max_concurrent_snapshots,
-            len(active_snapshot_ids),
+            active,
             self._observed_snapshot_cost,
             crawl_id=str(self.crawl.id),
             minimum_free=minimum_free,
             active_memory=active_memory,
+            initial=self.initial_concurrency,
         )
+        if self.plugin_queues is not None:
+            available_slots = min(available_slots, max(0, self.plugin_queues.window - len(active_snapshot_ids)))
         return active_snapshot_ids, available_slots, pressure
 
     async def enqueue_pending_snapshots_from_projection(self) -> None:
@@ -1045,7 +1084,10 @@ class CrawlRunner:
 
         await sync_to_async(self.crawl.refresh_from_db, thread_sensitive=True)()
         config = await sync_to_async(lambda: get_config(crawl=self.crawl, overrides=self.config_overrides), thread_sensitive=True)()
-        self.max_concurrent_snapshots = resource_admission.snapshot_limit(int(config["CRAWL_MAX_CONCURRENT_SNAPSHOTS"]))
+        configured = int(config["CRAWL_MAX_CONCURRENT_SNAPSHOTS"])
+        self.max_concurrent_snapshots = resource_admission.snapshot_limit(configured)
+        if self.plugin_queues is not None:
+            self.plugin_queues.window = configured or self.max_concurrent_snapshots
 
         admission = await self._snapshot_admission_capacity(minimum_free=int(config["MEMORY_MIN_FREE"]))
         if admission is None:
@@ -1479,6 +1521,16 @@ class CrawlRunner:
         derived_config = normalize_runtime_config(self.derived_config)
         output_dir = Path(self.crawl_output_dir)
         plugins = self.catalog.select(self.selected_plugins)
+        if self.plugin_queues is not None:
+            limits = self.plugin_queues.limits
+            self.initial_concurrency = max((limits.get(name, 1) for name in plugins), default=1)
+            if all(name in limits and name in plugins for name in ("chrome", "wget")):
+                self.initial_concurrency = max(self.initial_concurrency, limits["wget"] + limits["chrome"])
+                # Estimate cold workers before starting the shared browser.
+                # Its resident tree is already charged once against available
+                # RAM. Actual growth from tabs and downloads replaces this.
+                if self._observed_snapshot_cost is None and config.get("CHROME_ISOLATION", "crawl") == "crawl":
+                    self._observed_snapshot_cost = await asyncio.to_thread(resource_admission.process_tree_memory)
         config["ABX_RUNTIME"] = "archivebox"
         if self.requested_plugins is not None:
             _enable_requested_plugins(config, plugins)
@@ -1585,6 +1637,7 @@ class CrawlRunner:
                             0,
                             self._observed_snapshot_cost,
                             crawl_id=str(self.crawl.id),
+                            initial=self.initial_concurrency,
                             minimum_free=minimum_free,
                         )
                         if self._initial_snapshot_admitted:
@@ -1605,6 +1658,7 @@ class CrawlRunner:
                         0,
                         self._observed_snapshot_cost,
                         crawl_id=str(self.crawl.id),
+                        initial=self.initial_concurrency,
                         minimum_free=int(self.base_config["MEMORY_MIN_FREE"]),
                     )
                     if self._initial_snapshot_admitted:
@@ -1779,8 +1833,18 @@ class CrawlRunner:
 
                 await asyncio.to_thread(publish_input)
 
-            preparation_handler = self.bus.on(SnapshotEvent, prepare_snapshot)
-            snapshot_service = HookSnapshotService(
+            async def project_cleanup(event: SnapshotCleanupEvent) -> None:
+                if event.snapshot_id == snapshot_id and snapshot_id not in self._deleting_snapshot_ids:
+                    await self.snapshot_service.on_SnapshotCleanupEvent(event)
+
+            service = HookSnapshotService
+            if self.plugin_queues is not None:
+                from archivebox.workers.breadth_first import BreadthFirstSnapshotService
+
+                service = partial(BreadthFirstSnapshotService, queues=self.plugin_queues, prepare=prepare_snapshot, publish=project_cleanup)
+            else:
+                preparation_handler = self.bus.on(SnapshotEvent, prepare_snapshot)
+            snapshot_service = service(
                 self.bus,
                 url=snapshot["url"],
                 snapshot=abx_snapshot,
@@ -1792,15 +1856,15 @@ class CrawlRunner:
                 abort_requested=snapshot_abort_requested,
             )
 
-            async def project_cleanup(event: SnapshotCleanupEvent) -> None:
-                if event.snapshot_id == snapshot_id and snapshot_id not in self._deleting_snapshot_ids:
-                    await self.snapshot_service.on_SnapshotCleanupEvent(event)
+            # The lists need the planned hook count before the first completion.
+            await caches["thumbnails"].aset(f"live:{snapshot_id}", (len(snapshot_service.hooks), "", ""), 3600)
 
             # This serial phase listener must follow the generic cleanup owner:
             # first stop/flush producers, then publish their final metadata. An
             # IO error remains inside abx-dl's handled-failure boundary, before
             # the one terminal fact and its short DB projection.
-            cleanup_handler = self.bus.on(SnapshotCleanupEvent, project_cleanup)
+            if self.plugin_queues is None:
+                cleanup_handler = self.bus.on(SnapshotCleanupEvent, project_cleanup)
             snapshot_event = None
             projected = False
             try:
@@ -1861,8 +1925,9 @@ class CrawlRunner:
                     await self.enqueue_pending_snapshots_from_projection()
 
             finally:
-                self.bus.off(SnapshotEvent, preparation_handler)
-                self.bus.off(SnapshotCleanupEvent, cleanup_handler)
+                if self.plugin_queues is None:
+                    self.bus.off(SnapshotEvent, preparation_handler)
+                    self.bus.off(SnapshotCleanupEvent, cleanup_handler)
                 snapshot_service.close()
                 # Projection and snapshot cleanup have finished. Historical
                 # capture results now live in the database; only active work
