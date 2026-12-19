@@ -2088,16 +2088,10 @@ class PublicIndexView(ListView):
         for snapshot in snapshots:
             summary = list_results[snapshot.id]
             snapshot._admin_output_results = summary.results
-            status_counts = summary.status_counts
-            snapshot._icons_progress_stats = {
-                "total": len(summary.results),
-                "succeeded": status_counts[ArchiveResult.StatusChoices.SUCCEEDED],
-                "failed": status_counts[ArchiveResult.StatusChoices.FAILED],
-                "running": status_counts[ArchiveResult.StatusChoices.STARTED],
-                "skipped": status_counts[ArchiveResult.StatusChoices.SKIPPED],
-                "noresults": status_counts[ArchiveResult.StatusChoices.NORESULTS],
-            }
-            snapshot.num_outputs_cached = snapshot._icons_progress_stats["succeeded"]
+            counts = summary.status_counts
+            snapshot.num_outputs_cached = counts["succeeded"]
+            if snapshot.status == Snapshot.StatusChoices.STARTED:
+                snapshot._icons_progress_stats = snapshot.get_progress_stats(counts=counts)
             snapshot._tags_str_cached = ",".join(tag_names_by_snapshot[str(snapshot.id)])
             snapshot._snapshot_card_results = summary.results
             snapshot._snapshot_thumbnail_result = summary.thumbnail_result

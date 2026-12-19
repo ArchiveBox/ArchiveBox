@@ -4388,7 +4388,7 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
 
         return snapshot
 
-    def get_progress_stats(self) -> dict:
+    def get_progress_stats(self, *, counts=None, expected=0) -> dict:
         """
         Get progress statistics for this snapshot's archiving process.
 
@@ -4402,52 +4402,31 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
             - output_size: Total output size in bytes
             - is_sealed: Whether the snapshot is in a final state
         """
-        from django.db.models import Sum
+        # A list already has every status from its one page-wide projection.
+        # Detail views use indexed counts and include bytes still being written.
+        size = self.output_size
+        if counts is None:
+            results = self.archiveresult_set.all()
+            counts = ArchiveResult.status_counts(results, ("succeeded", "failed", "started", "skipped", "noresults"))
+            observed = results.count()
+            if self.status != self.StatusChoices.SEALED:
+                size = results.aggregate(total_size=Sum("output_size"))["total_size"]
+        else:
+            observed = sum(counts.values())
 
-        results = self.archiveresult_set.all()
-
-        counts = ArchiveResult.status_counts(
-            results,
-            (
-                ArchiveResult.StatusChoices.SUCCEEDED,
-                ArchiveResult.StatusChoices.FAILED,
-                ArchiveResult.StatusChoices.STARTED,
-                ArchiveResult.StatusChoices.SKIPPED,
-                ArchiveResult.StatusChoices.NORESULTS,
-            ),
-        )
-        succeeded = counts.get(ArchiveResult.StatusChoices.SUCCEEDED, 0)
-        failed = counts.get(ArchiveResult.StatusChoices.FAILED, 0)
-        running = counts.get(ArchiveResult.StatusChoices.STARTED, 0)
-        skipped = counts.get(ArchiveResult.StatusChoices.SKIPPED, 0)
-        noresults = counts.get(ArchiveResult.StatusChoices.NORESULTS, 0)
-        total = results.count()
-        pending = total - succeeded - failed - running - skipped - noresults
-
-        # Calculate percentage (succeeded + failed + skipped + noresults as completed)
-        completed = succeeded + failed + skipped + noresults
-        percent = int((completed / total * 100) if total > 0 else 0)
-
-        # Sealed snapshots have reconciled their shared output paths; active
-        # snapshots are still accumulating hook-by-hook sizes.
-        output_size = (
-            self.output_size if self.status == self.StatusChoices.SEALED else results.aggregate(total_size=Sum("output_size"))["total_size"]
-        ) or 0
-
-        # Check if sealed
-        is_sealed = self.status not in (self.StatusChoices.QUEUED, self.StatusChoices.STARTED)
-
+        # ArchiveResults appear as hooks start. Use the same denominator on
+        # the first paint and on refresh, even when only wget has finished.
+        total = max(observed, expected)
+        completed = counts["succeeded"] + counts["failed"] + counts["skipped"] + counts["noresults"]
         return {
+            **{key: counts[key] for key in ("succeeded", "failed", "skipped", "noresults")},
             "total": total,
-            "succeeded": succeeded,
-            "failed": failed,
-            "running": running,
-            "pending": pending,
-            "skipped": skipped,
-            "noresults": noresults,
-            "percent": percent,
-            "output_size": output_size,
-            "is_sealed": is_sealed,
+            "observed_total": observed,
+            "running": counts["started"],
+            "pending": max(total - completed - counts["started"], 0),
+            "percent": int(completed / total * 100) if total else 0,
+            "output_size": size or 0,
+            "is_sealed": self.status not in ("queued", "started", "paused"),
         }
 
     def retry_failed_archiveresults(self) -> int:

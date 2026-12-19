@@ -301,27 +301,7 @@ class SnapshotChangeList(SearchResultsChangeList):
             if self.snapshot_is_grid_view and obj.status == Snapshot.StatusChoices.SEALED:
                 # Sealed cards display no progress, so these are only the image results.
                 continue
-            counts = summary.status_counts + summary.unnamed_status_counts
-            total = sum(counts.values())
-            succeeded = counts[ArchiveResult.StatusChoices.SUCCEEDED]
-            failed = counts[ArchiveResult.StatusChoices.FAILED]
-            running = counts[ArchiveResult.StatusChoices.STARTED]
-            skipped = counts[ArchiveResult.StatusChoices.SKIPPED]
-            noresults = counts[ArchiveResult.StatusChoices.NORESULTS]
-            completed = succeeded + failed + skipped + noresults
-            obj.__dict__["_admin_progress_stats"] = {
-                "total": total,
-                "observed_total": total,
-                "succeeded": succeeded,
-                "failed": failed,
-                "running": running,
-                "pending": max(total - completed - running, 0),
-                "skipped": skipped,
-                "noresults": noresults,
-                "percent": int((completed / total * 100) if total else 0),
-                "output_size": obj.output_size or 0,
-                "is_sealed": obj.status not in (obj.StatusChoices.QUEUED, obj.StatusChoices.STARTED, obj.StatusChoices.PAUSED),
-            }
+            obj.__dict__["_admin_progress_stats"] = obj.get_progress_stats(counts=summary.status_counts + summary.unnamed_status_counts)
 
     @staticmethod
     def _indexed_lookup(leaf):
@@ -1895,46 +1875,12 @@ class SnapshotAdmin(SearchResultsAdminMixin, ConfigEditorMixin, BaseModelAdmin):
         if cached_stats is not None:
             return cached_stats
 
-        results = self._get_prefetched_results(obj)
-        if results is None:
-            stats = obj.get_progress_stats()
-            stats["observed_total"] = stats["total"]
-            expected_total = self._get_expected_hook_total(obj)
-            total = max(stats["total"], expected_total)
-            completed = stats["succeeded"] + stats["failed"] + stats.get("skipped", 0) + stats.get("noresults", 0)
-            stats["total"] = total
-            stats["pending"] = max(total - completed - stats["running"], 0)
-            stats["percent"] = int((completed / total * 100) if total > 0 else 0)
-            obj._admin_progress_stats = stats
-            return stats
+        from collections import Counter
 
-        expected_total = self._get_expected_hook_total(obj)
-        observed_total = len(results)
-        total = max(observed_total, expected_total)
-        succeeded = sum(1 for r in results if r.status == "succeeded")
-        failed = sum(1 for r in results if r.status == "failed")
-        running = sum(1 for r in results if r.status == "started")
-        skipped = sum(1 for r in results if r.status == "skipped")
-        noresults = sum(1 for r in results if r.status == "noresults")
-        pending = max(total - succeeded - failed - running - skipped - noresults, 0)
-        completed = succeeded + failed + skipped + noresults
-        percent = int((completed / total * 100) if total > 0 else 0)
-        is_sealed = obj.status not in (obj.StatusChoices.QUEUED, obj.StatusChoices.STARTED, obj.StatusChoices.PAUSED)
-        stats = {
-            "total": total,
-            "observed_total": observed_total,
-            "succeeded": succeeded,
-            "failed": failed,
-            "running": running,
-            "pending": pending,
-            "skipped": skipped,
-            "noresults": noresults,
-            "percent": percent,
-            "output_size": obj.output_size or 0,
-            "is_sealed": is_sealed,
-        }
-        obj._admin_progress_stats = stats
-        return stats
+        results = self._get_prefetched_results(obj)
+        counts = Counter(result.status for result in results) if results is not None else None
+        obj._admin_progress_stats = obj.get_progress_stats(counts=counts, expected=self._get_expected_hook_total(obj))
+        return obj._admin_progress_stats
 
     def _get_prefetched_results(self, obj):
         if "_admin_output_results" in obj.__dict__:
