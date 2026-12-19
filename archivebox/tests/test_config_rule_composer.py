@@ -181,6 +181,15 @@ def test_add_rule_composer_and_concurrency_save_existing_values(initialized_arch
             imports = page.locator("#import-options")
             assert imports.evaluate("panel => panel.offsetWidth === document.querySelector('.add-tasks').offsetWidth")
             assert imports.evaluate("panel => panel.scrollWidth <= panel.clientWidth")
+            custom = imports.get_by_role("link", name="Custom Importer", exact=True)
+            expect(imports.locator("hr + a").filter(has_text="Custom Importer")).to_be_visible()
+            expect(custom.locator("xpath=following-sibling::a[1]")).to_have_text("RSS Feed")
+            with page.expect_popup() as popup:
+                custom.click()
+            setup = popup.value
+            expect(setup).to_have_url(base + "/admin/importers/#custom-importer")
+            expect(setup.locator('#custom-importer form[action="/admin/importers/custom/"] button')).to_be_in_viewport()
+            setup.close()
             for label, href in {
                 "Social Media": "/admin/importers/",
                 "Via browser extension": "https://extension.archivebox.io/",

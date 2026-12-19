@@ -108,6 +108,14 @@
   <hr>
   {% if not bulk_import or can_override_crawl_config %}
   {% if request.user.is_superuser %}
+  {% url 'opencode-create-importer' as custom_importer %}
+  {% if custom_importer %}
+  {# The creation endpoint starts an Agent session by POST. Link to its form for confirmation. #}
+  <a {% partial import_link %} href="{% url 'importers:index' %}#custom-importer">
+    <svg class="folder-menu-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="4"/><path d="M7 12h10M12 7v10"/></svg>
+    <span class="folder-menu-label">Custom Importer</span>
+  </a>
+  {% endif %}
   {% importer_providers as providers %}
   {% for provider in providers %}
   {% if provider.definition.plugin == 'importer_rss' %}

@@ -13,7 +13,7 @@
 {% for definition in provider.feeds %}<li><a href="{% url 'importers:new' definition.plugin definition.feed %}"><span>{{ definition.title }}</span><span aria-hidden="true">→</span></a></li>{% endfor %}
 </ul></article>{% empty %}<p>No installed plugins currently provide importers.</p>{% endfor %}
 </div>
-{% plugin_ui "importers_actions" %}
+<div id="custom-importer">{% plugin_ui "importers_actions" %}</div>
 </section>
 <details class="card"><summary>Set up a browser persona for authenticated sources</summary><ol><li>Create a dedicated browser profile and install the ArchiveBox extension.</li><li>Log into the accounts whose activity you want to import.</li><li>Sync the selected cookies and browser settings to a server persona.</li><li>Select that persona here, then use <strong>Dry Run</strong> to verify the server can read the source.</li></ol><p class="muted">A new account has its own activity. To import an existing account's private saves or bookmarks, use that account. Available importers are supplied by installed plugins.</p><a href="/admin/personas/persona/">Open personas →</a></details>
 {% endblock %}
