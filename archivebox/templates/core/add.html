@@ -173,7 +173,7 @@
                                 {% for choice in form.depth %}
                                 <label title="{{ choice.choice_label }}"{% if choice.data.value > '2' and not choice.data.selected %} hidden{% endif %}>
                                     {{ choice.tag }}
-                                    <span>{% if choice.data.value == '0' %}Just these URLs{% elif choice.data.value == '1' %}+1 hop links{% else %}+{{ choice.data.value }}{% endif %}</span>
+                                    <span>{% if choice.data.value == '0' %}Just these URLs{% elif choice.data.value == '1' %}+1 hop out{% else %}+{{ choice.data.value }}{% endif %}</span>
                                 </label>
                                 {% endfor %}
                             </div>

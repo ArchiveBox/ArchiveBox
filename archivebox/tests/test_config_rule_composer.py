@@ -165,7 +165,7 @@ def test_add_rule_composer_and_concurrency_save_existing_values(initialized_arch
             expect(page.locator(".persona-field a").filter(has_text="Cookies & plugins")).to_have_count(0)
             expect(page.get_by_role("radiogroup", name="Archive linked pages")).to_be_visible()
             expect(page.get_by_role("radio", name="Just these URLs")).to_be_checked()
-            one_hop = page.get_by_role("radio", name="+1 hop links", exact=True)
+            one_hop = page.get_by_role("radio", name="+1 hop out", exact=True)
             expect(one_hop).to_be_visible()
             expect(page.get_by_role("radio", name="+2", exact=True)).to_be_visible()
             more_depths = page.get_by_role("button", name="More depths")
@@ -207,7 +207,7 @@ def test_add_rule_composer_and_concurrency_save_existing_values(initialized_arch
             more_depths.click()
             expect(more_depths).to_have_attribute("aria-expanded", "true")
             for hops in (2, 3, 4, 1):
-                page.get_by_role("radio", name=f"+{hops}" if hops > 1 else "+1 hop links", exact=True).check()
+                page.get_by_role("radio", name=f"+{hops}" if hops > 1 else "+1 hop out", exact=True).check()
                 expect(deny.locator(".config-rule-builder")).to_be_visible()
                 expect(allow.locator(".config-rule-builder")).to_be_hidden()
                 expect(page.get_by_text("Use strict filters", exact=False)).to_be_visible(visible=hops > 1)
