@@ -333,9 +333,10 @@ def captured_on_peer(snapshot):
     return hooks.filter(machine__config___ARCHIVE_STORAGE_WORKER=destination()).exists()
 
 
-def upload_capture(capture, storage, since=0, *, candidates=None, previews=False, automatic=False):
+def upload_capture(capture, storage, since=0, *, candidates=None, previews=False, automatic=False) -> bool:
+    """Return whether the worker can advance this directory's incremental scan."""
     with ExitStack() as stack:
-        _upload_capture(capture, storage, since, candidates, stack, previews, automatic or previews)
+        return _upload_capture(capture, storage, since, candidates, stack, previews, automatic or previews)
 
 
 def _upload_capture(capture, storage, since, candidates, stack, previews, automatic):
@@ -349,13 +350,14 @@ def _upload_capture(capture, storage, since, candidates, stack, previews, automa
 
     root = capture.output_dir
     if not root.is_dir():
-        return
+        return False
     paths = local_outputs(root, Path(storage.location), since=since, previews=previews)
     first = next(paths, None)
     if first is None:
         if not since and not previews:
             checkpoint_path(storage, capture).unlink(missing_ok=True)
-        return
+        # An incremental walk with no changes still has a valid prior scan.
+        return bool(since)
     checkpoint = checkpoint_path(storage, capture)
     # A snapshot can contain thousands of keys with the same long prefix.
     # Only the suffix is needed because each checkpoint covers one root.
@@ -368,7 +370,7 @@ def _upload_capture(capture, storage, since, candidates, stack, previews, automa
         # can start here, never resume, prune or replace an earlier upload.
         claim = stack.enter_context(upload_claim(capture))
         if checkpoint.exists() or marker.exists():
-            return
+            return False
     completed = read_checkpoint(checkpoint)
     # Only an unfiltered walk can establish that a previously uploaded file
     # disappeared. Do not prune on incremental, interrupted or failed walks.
@@ -468,11 +470,11 @@ def _upload_capture(capture, storage, since, candidates, stack, previews, automa
         # A page can take time to drain. A plugin rerun may now hold the lease.
         if not settled(type(capture)).filter(pk=capture.pk).exists():
             finish_uploads()
-            return
+            return False
         if claim is None:
             claim = stack.enter_context(upload_claim(capture))
             if automatic and isinstance(capture, Crawl) and crawl_taken_over(capture):
-                return
+                return False
         if claim.is_set():
             raise RuntimeError(f"Lost upload claim for {capture.pk}")
         if isinstance(capture, Snapshot):
@@ -482,7 +484,7 @@ def _upload_capture(capture, storage, since, candidates, stack, previews, automa
                 if started := read_checkpoint(marker).get("started"):
                     reruns = rerun_outputs(capture, started, prefix)
                 elif automatic and captured_on_peer(capture):
-                    return
+                    return False
                 # Publish the catalog before any PUT. A crash, a late file or
                 # another host with no local checkpoint must reconcile that
                 # prefix. Legacy paths may already contain stored aliases.
@@ -541,6 +543,7 @@ def _upload_capture(capture, storage, since, candidates, stack, previews, automa
         marker.unlink(missing_ok=True)
     if total and candidates is not None:
         candidates.append((last_used, capture.pk, total, checkpoint, native_paths))
+    return True
 
 
 def sealed_without_lease(model):
@@ -754,9 +757,11 @@ def reconcile(storage, verified, *, since=None, retry=None, max_bytes=0, min_age
 
     if retry is None:
         retry = set()
-    elif since is None:
-        # Full scans rebuild the set and drop deleted or unsealed captures.
+    if since is None:
+        # Full scans revisit every local file anyway. Rebuild both sets so
+        # deleted and requeued captures cannot accumulate for the worker's life.
         retry.clear()
+        verified.clear()
 
     def incremental(since):
         # A full scan can last minutes. Drain seals that arrived after their
@@ -782,8 +787,13 @@ def reconcile(storage, verified, *, since=None, retry=None, max_bytes=0, min_age
             before = time.time_ns()
             # Only a complete pass can establish the cache size. On such a
             # pass the same stat supplies both upload and eviction decisions.
-            upload_capture(capture, storage, 0 if since is None else verified.get(key, 0), candidates=candidates, automatic=True)
-            verified[key] = before
+            # Every peer sees the same rows, but most directories exist on
+            # just one node. A missing or skipped directory proves nothing
+            # about the ctime of files that may later move here.
+            if upload_capture(capture, storage, 0 if since is None else verified.get(key, 0), candidates=candidates, automatic=True):
+                verified[key] = before
+            else:
+                verified.pop(key, None)
             retry.discard(identity)
         except UploadBusy:
             retry.add(identity)

@@ -352,6 +352,7 @@ def test_storage_rejects_invalid_names_and_external_symlinks(tmp_path):
 def test_worker_uses_seals_and_recovers_late_subprocess_writes(snapshot, settings, tmp_path):
     from django.utils import timezone
 
+    from archivebox.storage.backends import archive_storage
     from archivebox.storage.workers import reconcile
 
     settings.STORAGES = {
@@ -361,7 +362,7 @@ def test_worker_uses_seals_and_recovers_late_subprocess_writes(snapshot, setting
             "OPTIONS": {"location": tmp_path / "bucket"},
         },
     }
-    storage = storages["archive"]
+    storage = archive_storage()
     path = snapshot.output_dir / "title/title.txt"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(b"first")
@@ -383,6 +384,27 @@ def test_worker_uses_seals_and_recovers_late_subprocess_writes(snapshot, setting
     assert File.objects.get(snapshot=snapshot, path__endswith="/receipt.txt").size == 4
     reconcile(storage, {})
     assert dest.read_bytes() == path.read_bytes()
+
+    key = (storage.remote, type(snapshot), snapshot.pk)
+    assert key in verified
+    # All nodes see this row, even after its local directory has moved away.
+    # The remaining remote copy must survive, and returning files need a
+    # complete first walk without a stale cutoff from this machine.
+    root = snapshot.output_dir
+    moved = root.rename(tmp_path / "moved")
+    (moved / "title" / "another.txt").write_bytes(b"another")
+    since = reconcile(storage, verified)
+    assert key not in verified
+    assert dest.read_bytes() == b"first"
+    moved.rename(root)
+    snapshot.save(update_fields=["modified_at"])
+    reconcile(storage, verified, since=since)
+    assert (dest.parent / "another.txt").read_bytes() == b"another"
+    assert key in verified
+    snapshot.status = snapshot.StatusChoices.QUEUED
+    snapshot.save(update_fields=["status"])
+    reconcile(storage, verified)
+    assert key not in verified
 
 
 @pytest.mark.django_db(transaction=True)
