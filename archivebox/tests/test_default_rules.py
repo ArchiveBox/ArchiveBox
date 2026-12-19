@@ -23,10 +23,18 @@ def test_initial_rules_survive_reinitialization(initialized_archive):
         "manage",
         "shell",
         "-c",
-        "from archivebox.api.models import Rule; Rule.objects.filter(name__contains='Stalled-snapshot-cleanup').delete()",
+        "from archivebox.api.models import Rule; from archivebox.core.models import Tag; "
+        "Rule.objects.filter(signal='UPDATE').delete(); "
+        "Rule.objects.filter(signal='CAPTURE_COMPLETED').update(name='Retry articles', enabled=False); "
+        "Tag.objects.filter(name='depth=1').delete()",
     )
     run("init", "--quick")
-    assert "Stalled-snapshot-cleanup" not in run("manage", "shell", "-c", check)
+    # Initialization must leave the collection exactly as the operator left it.
+    state = (
+        "from archivebox.api.models import Rule; from archivebox.core.models import Tag; "
+        "print(list(Rule.objects.values_list('name', 'enabled')), list(Tag.objects.values_list('name', flat=True)))"
+    )
+    assert "[('Retry articles', False)] []" in run("manage", "shell", "-c", state)
 
 
 @pytest.mark.django_db(transaction=True)
@@ -175,6 +183,7 @@ def test_scheduled_search_in_editor(admin_client, admin_user):
     for invalid in (
         {"actions": [{"type": "search", "query": "status:sealed", "periodic": 1}, payload["actions"][1]]},
         {"signal": "TAGGED"},
+        {"signal": "FOLDER_LEFT", "folder_id": "*"},
         {"actions": [{"type": "search", "query": "unknown:1"}, payload["actions"][1]]},
         {"actions": [{"type": "new_crawl", "max_depth": 5}]},
     ):
@@ -198,12 +207,24 @@ def test_immediate_snapshot_search(admin_client, admin_user):
     crawl = Crawl.objects.create(urls="https://sqlite.org/", created_by=admin_user)
     site = Snapshot.objects.create(url=crawl.urls, crawl=crawl)
     forum = Snapshot.objects.create(url="https://sqlite.org/forum/", crawl=crawl)
-    assert site.seal() and forum.seal()
+    # A simple event search should not materialize the folder tree.
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+    from archivebox.core.models import Folder
+
+    with CaptureQueriesContext(connection) as queries:
+        assert site.seal() and forum.seal()
+    assert not any(f'FROM "{Folder._meta.db_table}"' in entry["sql"] for entry in queries)
     assert not site.tags.filter(name="discussion").exists()
     assert forum.tags.filter(name="discussion").exists()
 
 
-def test_rollback_preserves_edited_rules(initialized_archive):
+@pytest.mark.parametrize(
+    "edit",
+    [{"enabled": False}, {"auth_token": "Bearer webhook-editor-regression"}, {"headers": {"Accept": "application/json"}}],
+    ids=["disabled", "token", "headers"],
+)
+def test_rollback_preserves_edited_rules(initialized_archive, edit):
     import sqlite3
     from contextlib import closing
 
@@ -212,15 +233,22 @@ def test_rollback_preserves_edited_rules(initialized_archive):
 
     with closing(sqlite3.connect(initialized_archive / "index.sqlite3")) as db:
         before = schema(db)
-        db.execute("UPDATE api_outboundwebhook SET enabled=0 WHERE signal='UPDATE'")
-        db.commit()
-        edited = db.execute("SELECT actions FROM api_outboundwebhook WHERE signal='UPDATE'").fetchone()
+        # Save with the real token field so rollback sees the encrypted value.
+        run_archivebox_cmd(
+            ["manage", "shell", "-c", f"from archivebox.api.models import Rule; Rule.objects.filter(signal='UPDATE').update(**{edit!r})"],
+            cwd=initialized_archive,
+            check=True,
+        )
+        fields = "SELECT actions, enabled, auth_token, headers FROM api_outboundwebhook"
+        edited = db.execute(fields + " WHERE signal='UPDATE'").fetchone()
         assert edited and "status:started" in edited[0]
+        if "auth_token" in edit:
+            assert edited[2] and "webhook-editor-regression" not in edited[2]
         run_archivebox_cmd(["manage", "migrate", "api", "0007", "--noinput"], cwd=initialized_archive, check=True)
         assert schema(db) == before
-        assert db.execute("SELECT actions FROM api_outboundwebhook").fetchall() == [edited]
+        assert db.execute(fields).fetchall() == [edited]
         run_archivebox_cmd(["manage", "migrate", "api", "--noinput"], cwd=initialized_archive, check=True)
         assert schema(db) == before
-        assert db.execute("SELECT actions FROM api_outboundwebhook WHERE enabled=0").fetchall() == [edited]
+        assert db.execute(fields + " WHERE signal='UPDATE'").fetchall() == [edited]
         assert db.execute("SELECT count(*) FROM api_outboundwebhook").fetchone() == (3,)
         assert db.execute("PRAGMA foreign_key_check").fetchall() == []

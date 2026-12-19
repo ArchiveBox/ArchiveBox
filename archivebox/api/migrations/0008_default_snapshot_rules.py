@@ -36,7 +36,16 @@ def create_rules(apps, schema_editor, *, reverse=False):
                 stop_processing=False,
                 stop_on_failure=True,
                 endpoint="",
+                # TokenField stores an empty token verbatim. Match only
+                # untouched HTTP settings without loading credentials.
+                auth_token="",
+                headers={},
                 keep_last_response=False,
+                last_response="",
+                last_success=None,
+                last_failure=None,
+                folder_id=None,
+                any_folder=False,
                 **defaults,
             ).delete()
         elif not rules.filter(pk=pk).exists():
