@@ -213,16 +213,16 @@
         wholeDomain.ariaPressed = 'true';
     });
 
-    // Keep the same controls in Crawl limits for every depth. Returning to
-    // individual URLs must preserve any filter drafts and validation errors.
-    function showDepthFilters() {
+    function showDepthFilters(event) {
         const depth = Number(form.elements.depth.value);
         wholeDomain.ariaPressed = 'false';
         depthHelp.hidden = depth < 2;
         depthHelp.querySelector('span').textContent = depth;
         // Whole domain and restored drafts can select a deeper hop directly.
         if (depth > 2) showMoreDepths();
-        if (depth > 0) crawlLimits.open = true;
+        // Collapse only on a depth selection. On load, a validation error
+        // or a link to a specific limit may have opened the section.
+        if (event || depth > 0) crawlLimits.open = depth > 0;
     }
     depthChoices.addEventListener('change', showDepthFilters);
     depthChoices.addEventListener('click', showDepthFilters);
