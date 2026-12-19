@@ -353,9 +353,27 @@ class Folder(models.Model):
             groups = {}
             for folder in smart:
                 groups.setdefault(compiler.folder(folder.pk), []).append(folder)
-            # Do not build one CASE with thousands of subqueries and bind
-            # parameters. Each predicate already binds up to 129 candidate IDs.
-            for group in batched(groups.items(), 6):
+            budget = connections[cls.objects.db].features.max_query_params
+
+            def visibility_for(ids, checks):
+                query = (
+                    cls.objects.filter(pk__in=ids)
+                    .annotate(matches=Case(*checks, default=False, output_field=models.BooleanField()))
+                    .values_list("pk", "matches")
+                )
+                # Count the actual parameters, including nested IN rules,
+                # candidate IDs and the CASE itself. Split only if necessary.
+                if budget is not None and len(query.query.get_compiler(using=query.db).as_sql()[1]) > budget:
+                    mid = len(ids) // 2
+                    if not mid:
+                        # Never expose a folder whose public membership cannot
+                        # be verified within the current database limit.
+                        return {ids[0]: False}
+                    return visibility_for(ids[:mid], checks[:mid]) | visibility_for(ids[mid:], checks[mid:])
+                return dict(query)
+
+            # Bound SQL complexity even on backends with no parameter cap.
+            for group in batched(groups.items(), 24):
                 checks = []
                 for predicate, members in group:
                     matches = public_snapshots_queryset(Snapshot.objects.filter(predicate))
@@ -365,11 +383,7 @@ class Folder(models.Model):
                     # Recheck current permissions even for cached witnesses.
                     visible = Snapshot.objects.filter(pk__in=candidates).filter(models.Exists(matches.filter(pk=models.OuterRef("pk"))))
                     checks.append(When(pk=members[0].pk, then=models.Exists(visible)))
-                visibility = dict(
-                    cls.objects.filter(pk__in=[members[0].pk for _, members in group])
-                    .annotate(matches=Case(*checks, default=False, output_field=models.BooleanField()))
-                    .values_list("pk", "matches"),
-                )
+                visibility = visibility_for([members[0].pk for _, members in group], checks)
                 for _, members in group:
                     for folder in members:
                         folder.has_public_snapshots = visibility[members[0].pk]

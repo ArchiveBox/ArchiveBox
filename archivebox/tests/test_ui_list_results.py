@@ -454,6 +454,13 @@ def _row(html, marker):
 def _manifests_shipped(captured_queries):
     """Re-run the page's one ArchiveResult query: {(plugin, status): manifest JSON it returned}."""
     result_queries = [query["sql"] for query in captured_queries if 'FROM "core_archiveresult"' in query["sql"]]
+    # Public smart folders check plugin membership with EXISTS. Verify that
+    # the sidebar cannot transfer manifests alongside the one card query.
+    probes = [sql for sql in result_queries if sql.startswith('SELECT "core_folder".')]
+    assert len(probes) <= 1
+    for sql in probes:
+        assert "EXISTS" in sql and "output_files" not in sql and "output_str" not in sql
+    result_queries = [sql for sql in result_queries if sql not in probes]
     assert len(result_queries) == 1, "icons, sizes, favicons, thumbnails and progress must share one ArchiveResult query"
     with connection.cursor() as cursor:
         cursor.execute(result_queries[0])
