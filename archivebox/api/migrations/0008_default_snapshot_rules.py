@@ -71,11 +71,12 @@ def create_rules(apps, schema_editor, *, reverse=False):
     )
     # Keep the delay calculation in the rule's editable Python action.
     retry_code = """\
-MAX_RETRIES = 8
+MAX_RETRIES = 8  # Match retries= in Snapshot search.
+BACKOFF_FACTOR = 4
 
 
 def retry_days(attempt):
-    return min(4 * 4**attempt, 180)
+    return min(4 * BACKOFF_FACTOR**attempt, 180)
 
 
 import sys
@@ -135,7 +136,7 @@ with sqlite_immediate_transaction_mode("default"), transaction.atomic():
                 "periodic": True,
                 "query": (
                     "status:sealed ~modified_at__past_days:4 ~downloaded_at__past_days:4\n"
-                    "~tags__name__istartswith:retried= AND (\n"
+                    "~tags__name__istartswith:retried= ~tags__name__exact:retries=8 AND (\n"
                     "  (tags__name__exact:stalled AND ~tags__name__exact:retry) OR\n"
                     "  (failed_plugins__gte:4 AND failed_plugins__gte:saved_plugins) OR\n"
                     "  (failed_plugins__gt:0 AND saved_plugins__exact:0)\n)"

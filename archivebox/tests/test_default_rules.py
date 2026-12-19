@@ -180,7 +180,9 @@ def test_snapshot_rules(initialized_archive):
         Snapshot.objects.filter(pk=current.pk).update(modified_at=old)
         tick(seen)
 
-    # Even a restart years later cannot restart an exhausted sequence.
+    # Eight attempts plus one stalled capture. Exhaustion must prevent
+    # launching Python, even when the next runner has no delivery history.
+    assert actions.count() == 9, actions.count()
     Snapshot.objects.filter(pk=current.pk).update(modified_at=now - timedelta(days=3650))
     recovered = Snapshot.objects.get(url=stalled.url, tags__name="retry")
     assert recovered.tags.filter(name="stalled").exists()
@@ -189,6 +191,7 @@ def test_snapshot_rules(initialized_archive):
     Snapshot.objects.filter(pk=recovered.pk).update(modified_at=now - timedelta(days=365))
     Snapshot.objects.filter(pk=fresh.pk).update(downloaded_at=now, modified_at=old)
     tick(set())
+    assert actions.count() == 9, actions.count()
     assert attempts.count() == 9
     # Every retry keeps its own number even after subsequent attempts and a restart.
     for number, snapshot in enumerate(attempts.exclude(pk=failed.pk).order_by("created_at", "pk"), 1):
