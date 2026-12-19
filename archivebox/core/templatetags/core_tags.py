@@ -998,10 +998,18 @@ def snapshot_thumbnail(context, snapshot, admin=False, width="100px", height="10
 
 @register.simple_tag(takes_context=True)
 def snapshot_index_rows(context, links) -> str:
+    from archivebox.core.admin_site import archivebox_admin
+    from archivebox.core.admin_snapshots import SnapshotAdmin
+    from archivebox.core.models import Snapshot
     from archivebox.core.settings_stream import FIRST_SNAPSHOT_ROWS
 
+    # Render inside the stream so deferred rows don't delay the first paint.
+    # One request shares the icon templates across all public rows.
+    admin = SnapshotAdmin(Snapshot, archivebox_admin)
+    admin.request = context["request"]
+
     def render(rows):
-        return "".join(snapshot_index_row(context, link, defer_preview=True) for link in rows)
+        return "".join(snapshot_index_row(context, link, files=admin.files(link)) for link in rows)
 
     if defer := context.get("defer_snapshot_rows"):
         # Django pops the request context after rendering the page. Keep it
@@ -1012,7 +1020,7 @@ def snapshot_index_rows(context, links) -> str:
 
 
 @register.simple_tag(takes_context=True)
-def snapshot_index_row(context, link, defer_preview=False) -> str:
+def snapshot_index_row(context, link, files=None) -> str:
     detail_url = snapshot_detail_url(context, link)
 
     status = getattr(link, "status", None) or "unknown"
@@ -1045,7 +1053,15 @@ def snapshot_index_row(context, link, defer_preview=False) -> str:
         tag_cell = '<span class="empty-value">...</span>'
 
     num_outputs = int(getattr(link, "num_outputs", 0) or 0)
-    if context.get("STATIC_EXPORT") and callable(getattr(link, "icons", None)):
+    if files is not None:
+        icons = files
+        if status == "started":
+            icons = format_html(
+                '<div class="snapshot-successful-plugin-icons files-icons">{}</div>',
+                icons,
+            )
+            icons = format_html("{}{}", link.progress_bar(link._icons_progress_stats), icons)
+    elif context.get("STATIC_EXPORT") and callable(getattr(link, "icons", None)):
         icons = link.icons(path=quote(link.static_archive_path, safe=_STATIC_URL_SAFE), prefix="./", quote_paths=True)
     else:
         icons = link.icons() if callable(getattr(link, "icons", None)) else getattr(link, "icons", "")
@@ -1055,7 +1071,7 @@ def snapshot_index_row(context, link, defer_preview=False) -> str:
     output_plural = "" if num_outputs == 1 else "s"
     files_url = snapshot_files_url(context, link)
 
-    defer_preview = defer_preview and not context.get("STATIC_EXPORT")
+    defer_preview = files is not None
     preview_html = snapshot_thumbnail(context, link, defer_preview=defer_preview)
 
     if "_public_list_icon_paths" in link.__dict__:
