@@ -1318,6 +1318,68 @@ assert (remote / "screenshot/screenshot.png").read_bytes() == b"second attempt"
     result = run_archivebox_cmd(["manage", "shell", "-c", recheck], cwd=nodes[0][0], env=nodes[0][1])
     assert result.returncode == 0, result.stderr
 
+    # The first worker still has its crawl setup log after the second
+    # worker takes over. Let the abandoned attempt see completion first.
+    metadata = (
+        common
+        + """
+import json
+from archivebox.machine.models import Machine, Process
+from archivebox.services.process_service import ProcessService
+from archivebox.storage.backends import archive_storage
+from archivebox.storage.workers import checkpoint_path, reconcile
+from archivebox.workers.runner import create_bus
+
+storage = archive_storage()
+crawl = Crawl.objects.get()
+index = crawl.output_dir / "index.jsonl"
+published = bucket / index.relative_to(storage.location)
+"""
+    )
+    setup = (
+        metadata
+        + """
+ProcessService(create_bus(name="crawl_config")).record_crawl_config(Machine.current(), None, crawl)
+index.parent.mkdir(parents=True, exist_ok=True)
+index.write_text(json.dumps(Process.current().to_json(), default=str))
+"""
+    )
+    run_archivebox_cmd(["manage", "shell", "-c", setup], cwd=nodes[0][0], env=nodes[0][1], check=True)
+    run_archivebox_cmd(["manage", "shell", "-c", setup + "assert crawl.seal()"], cwd=nodes[2][0], env=nodes[2][1], check=True)
+    interrupted = (
+        metadata
+        + """
+before = index.read_bytes()
+reconcile(storage, {})
+assert not published.exists(), "abandoned crawl index was published"
+assert index.read_bytes() == before
+assert not checkpoint_path(storage, crawl).exists()
+"""
+    )
+    result = run_archivebox_cmd(["manage", "shell", "-c", interrupted], cwd=nodes[0][0], env=nodes[0][1])
+    assert result.returncode == 0, result.stderr
+    publish_index = (
+        metadata
+        + """
+reconcile(storage, {})
+assert published.read_bytes() == index.read_bytes()
+assert checkpoint_path(storage, crawl).exists()
+"""
+    )
+    run_archivebox_cmd(["manage", "shell", "-c", publish_index], cwd=nodes[2][0], env=nodes[2][1], check=True)
+    check_index = (
+        metadata
+        + """
+before = index.read_bytes()
+saved = published.read_bytes()
+assert saved != before
+reconcile(storage, {})
+assert published.read_bytes() == saved and index.read_bytes() == before
+assert not checkpoint_path(storage, crawl).exists()
+"""
+    )
+    run_archivebox_cmd(["manage", "shell", "-c", check_index], cwd=nodes[0][0], env=nodes[0][1], check=True)
+
 
 def test_unreachable_postgres_cannot_boot_with_local_storage(tmp_path):
     import sys

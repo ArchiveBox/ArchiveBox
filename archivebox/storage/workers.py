@@ -297,6 +297,28 @@ def upload_claim(capture):
         notify_storage_upload(capture.pk)
 
 
+def crawl_taken_over(crawl):
+    from django.contrib.contenttypes.models import ContentType
+    from archivebox.machine.models import ConfigSet, Process
+    from archivebox.storage.cleanup import destination
+
+    # Each runner records Crawl.config before starting its setup hooks. The
+    # live Process claim is gone by upload time, but these rows still identify
+    # the attempts that wrote separate crawl logs under the same archive key.
+    attempts = ConfigSet.objects.filter(
+        created_from_type=ContentType.objects.get_for_model(crawl),
+        created_from_id=str(crawl.pk),
+        created_from_label="Crawl.config",
+    ).order_by("-created_at", "-pk")
+    latest = attempts.values_list("process__machine_id", "process__machine__config___ARCHIVE_STORAGE_WORKER").first()
+    machine_id = Process.current().machine_id
+    if not latest or latest[0] == machine_id or latest[1] != destination():
+        return False
+    # Imported or moved files may be the only copy. Require evidence that
+    # this machine ran an earlier attempt before leaving its log local.
+    return attempts.filter(process__machine_id=machine_id).exists()
+
+
 def captured_on_peer(snapshot):
     from archivebox.machine.models import Process
     from archivebox.storage.cleanup import destination
@@ -319,6 +341,7 @@ def upload_capture(capture, storage, since=0, *, candidates=None, previews=False
 def _upload_capture(capture, storage, since, candidates, stack, previews, automatic):
     from abx_dl.output_files import guess_mimetype
     from archivebox.core.models import ArchiveResult, Snapshot
+    from archivebox.crawls.models import Crawl
     from archivebox.storage.cleanup import queue_peer_cleanup
     from archivebox.storage.inventory import register_files, register_snapshots, storage_name
     from archivebox.storage.models import File
@@ -448,6 +471,8 @@ def _upload_capture(capture, storage, since, candidates, stack, previews, automa
             return
         if claim is None:
             claim = stack.enter_context(upload_claim(capture))
+            if automatic and isinstance(capture, Crawl) and crawl_taken_over(capture):
+                return
         if claim.is_set():
             raise RuntimeError(f"Lost upload claim for {capture.pk}")
         if isinstance(capture, Snapshot):
