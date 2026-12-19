@@ -353,9 +353,12 @@ class Folder(models.Model):
             groups = {}
             for folder in smart:
                 groups.setdefault(compiler.folder(folder.pk), []).append(folder)
-            # Do not build one CASE with thousands of subqueries and bind
-            # parameters. Each predicate already binds up to 129 candidate IDs.
-            for group in batched(groups.items(), 6):
+            # Keep a normal sidebar in one query. Allow room for each rule's
+            # own parameters alongside the 129 candidate IDs and bound CASE
+            # size even on backends with a high or unlimited parameter count.
+            budget = connections[cls.objects.db].features.max_query_params
+            batch_size = min(24, max(1, budget // 256)) if budget else 24
+            for group in batched(groups.items(), batch_size):
                 checks = []
                 for predicate, members in group:
                     matches = public_snapshots_queryset(Snapshot.objects.filter(predicate))

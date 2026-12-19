@@ -48,7 +48,9 @@ def test_public_sidebar_filters_paths_and_paginated_snapshots(client, public_fol
     parent, child, private, unlisted, empty, other, snapshots = public_folder_data
     response = client.get("/public/", {"folder": parent.pk}, HTTP_HOST=WEB_TEST_HOST)
     assert response.status_code == 200
-    assert [folder.pk for folder in response.context["folder_tree"]] == [other.pk, parent.pk, child.pk]
+    tree = response.context["folder_tree"]
+    assert [folder.pk for folder in tree[:3]] == [other.pk, parent.pk, child.pk]
+    assert [folder.path_label for folder in tree[3:]] == ["Sizes", "Sizes / <1mb", "Years", f"Years / {snapshots[0].bookmarked_at.year}"]
     assert len(response.context["object_list"]) == 2
     assert all(snapshot.folder_id == child.pk for snapshot in response.context["object_list"])
     html = response.content.decode()
@@ -86,7 +88,7 @@ def test_public_folder_tree_uses_bounded_indexed_exists_queries(public_folder_da
     sql = queries[0]["sql"]
     assert "EXISTS" in sql.upper()
     assert "COUNT(" not in sql.upper()
-    assert len(tree) == 3
+    assert len(tree) == 7
     if connection.vendor == "sqlite":
         with connection.cursor() as cursor:
             cursor.execute("EXPLAIN QUERY PLAN " + sql)
@@ -111,7 +113,9 @@ def test_public_folder_tree_seeks_index_with_skewed_assignments(admin_user):
                     cursor.execute("ANALYZE core_snapshot")
 
             with CaptureQueriesContext(connection) as queries:
-                assert [entry.pk for entry in Folder.tree(public=True)] == [folder.pk]
+                visible = Folder.tree(public=True)
+                assert visible[0].pk == folder.pk
+                assert [entry.name for entry in visible[1:]] == ["Sizes", "<1mb", "Years", str(crawl.created_at.year)]
 
             if connection.vendor == "sqlite":
                 with connection.cursor() as cursor:
