@@ -1,0 +1,19 @@
+archivebox/core/templatetags/core_tags.py
+  s_7ff33905cbfb0d::t_d673781cde90b9 1059-1063,1128
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "1cac2db53021946e8e2156a61d5565ea2af67aed",
+  "prompts": {},
+  "sessions": {
+    "s_7ff33905cbfb0d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a28fb7-ed5d-7d83-b58b-31b3344b543f",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
