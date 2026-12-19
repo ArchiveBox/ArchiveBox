@@ -43,7 +43,8 @@ def test_default_smart_folders(admin_user):
     article = saved("https://www.reuters.com/world/", 1_000_000_000, 5)
     video = saved("https://www.youtube.com/watch?v=jNQXAC9IVRw", 50_000_000)
     small = saved("https://vimeo.com/76979871", 49_999_999)
-    code = saved("https://github.com/ArchiveBox/ArchiveBox")
+    code = saved("https://github.com/ArchiveBox/ArchiveBox/releases?search=news")
+    reader = saved("https://github.com/nextcloud/news")
     mail = saved("https://mail.google.com/")
     other = saved("https://www.cockroachlabs.com/blog/source-code-protection/", 20_000_000)
     ArchiveResult.objects.bulk_create(
@@ -66,7 +67,7 @@ def test_default_smart_folders(admin_user):
         {video, article},
         {discussion, video},
         {mail, small},
-        {code, video},
+        {code, reader, video},
     ]
     assert matches(media) == set(Snapshot.objects.all())
     assert [matches(folder) for folder in sizes.children.all()] == [
@@ -74,7 +75,7 @@ def test_default_smart_folders(admin_user):
         {discussion},
         {article, discussion, video},
         {article, discussion, video, small, other},
-        {code, mail},
+        {code, reader, mail},
     ]
     assert matches(years.children.get(name=str(year - 4))) == {discussion}
     assert matches(years) == set(Snapshot.objects.all()) - {article}

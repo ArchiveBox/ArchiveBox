@@ -51,7 +51,7 @@ def create_default_folders(apps, schema_editor):
         "🗂️ Media Types",
         2,
         [
-            ("📰 News", {"query": f"url:news OR url:journal OR url:times OR plugins:readability OR {domains(NEWS)}"}),
+            ("📰 News", {"query": f"domain:news,journal,times OR plugins:readability OR {domains(NEWS)}"}),
             ("🎥 Videos", {"query": "(domain:*.youtube.com,*.youtu.be,*.vimeo.com OR plugins:ytdlp) AND output_size__gte:50MB"}),
             ("💬 Social Media", {"query": domains(SOCIAL)}),
             ("✉️ Email & Calendar", {"query": "domain:mail OR plugins:email OR plugins:calendar OR url:calendar"}),
