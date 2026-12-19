@@ -269,8 +269,9 @@ class BreadthFirstSnapshotService(SnapshotService):
         if "staticfile" in self.catalog:
             if plugin.name == "ytdlp":
                 return False
-            mime = mimetypes.guess_type(urlsplit(self.url).path)[0]
-            if plugin.name == "wget" and mime not in (None, "text/html", "application/xhtml+xml"):
+            # A .gz suffix can signal an attachment even with no known MIME type.
+            mime, encoding = mimetypes.guess_type(urlsplit(self.url).path)
+            if plugin.name == "wget" and (encoding or mime not in (None, "text/html", "application/xhtml+xml")):
                 return False
         config = plugin.config
         return (
