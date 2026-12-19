@@ -601,6 +601,17 @@ class CrawlRunner:
             # A crawl DELETE seals the crawl and requests deletion of its
             # active snapshots together, before ordinary abort cleanup.
             await self.stop_requested_snapshots()
+            cancelled = await self.crawl_is_cancelled()
+            # Ctrl+C can arrive while either database check yields. Do not
+            # echo that local abort as a different execution owner's stop.
+            if self._signal_abort_requested:
+                return
+            if cancelled:
+                # The database watcher runs outside an event handler, where the
+                # parent has no current bus. Preserve its lineage on our own bus.
+                abort_event = self.bus.emit(CrawlAbortEvent(user_initiated=False, event_parent_id=parent_event.event_id))
+                await _run_event_now(abort_event, abort_event.event_timeout)
+                return
             # A long-running crawl occupies the outer scheduler. Its existing
             # cancellation watcher can still check the leases it owns.
             if (
@@ -619,18 +630,6 @@ class CrawlRunner:
                         await sync_to_async(tick_rules)(seen_rules, active_ids=active_ids)
                     except Exception:
                         logging.getLogger(__name__).exception("Could not check active snapshot rules")
-            cancelled = await self.crawl_is_cancelled()
-            # Ctrl+C can arrive while either database check yields. Do not
-            # echo that local abort as a different execution owner's stop.
-            if self._signal_abort_requested:
-                return
-            if not cancelled:
-                continue
-            # The database watcher runs outside an event handler, where the
-            # parent has no current bus. Preserve its lineage on our own bus.
-            abort_event = self.bus.emit(CrawlAbortEvent(user_initiated=False, event_parent_id=parent_event.event_id))
-            await _run_event_now(abort_event, abort_event.event_timeout)
-            return
 
     @property
     def allow_maintenance_on_inactive_crawl(self) -> bool:
