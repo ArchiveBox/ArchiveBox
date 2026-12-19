@@ -586,6 +586,8 @@ class CrawlRunner:
     async def watch_for_cancelled_crawl(self, parent_event: BaseEvent, *, poll_interval: float = 1.0) -> None:
         from abx_dl.events import CrawlAbortEvent
 
+        next_rule_check = time.monotonic() + 60
+        seen_rules = set()
         while True:
             await asyncio.sleep(poll_interval)
             # A received control event already stopped admission. Echoing that
@@ -596,6 +598,18 @@ class CrawlRunner:
             # A crawl DELETE seals the crawl and requests deletion of its
             # active snapshots together, before ordinary abort cleanup.
             await self.stop_requested_snapshots()
+            # A long-running crawl occupies the outer scheduler. Its existing
+            # cancellation watcher can still check the leases it owns.
+            if (
+                self.schedule_all_crawls
+                and self.snapshot_tasks
+                and time.monotonic() >= next_rule_check
+                and os.environ.get("ARCHIVEBOX_RUNNER_DAEMON") == "1"
+            ):
+                from archivebox.api.snapshot_rules import tick as tick_rules
+
+                next_rule_check = time.monotonic() + 60
+                await sync_to_async(tick_rules)(seen_rules, active_ids=list(self.snapshot_tasks))
             cancelled = await self.crawl_is_cancelled()
             # Ctrl+C can arrive while either database check yields. Do not
             # echo that local abort as a different execution owner's stop.
@@ -2868,6 +2882,8 @@ def run_pending_crawls(
     last_retention_at = float("-inf")
     last_retention_repair_at = 0.0
     retention_backfill_cursors: dict = {}
+    rule_cursor = None
+    seen_rules = set()
     deletion_thread: threading.Thread | None = None
     last_deletion_started: datetime | None = None
     next_deletion_check = 0.0
@@ -2922,6 +2938,10 @@ def run_pending_crawls(
                         )
                         deletion_thread.start()
             if retention_due:
+                if daemon and not maintenance_only:
+                    from archivebox.api.snapshot_rules import tick as tick_rules
+
+                    rule_cursor = tick_rules(seen_rules, rule_cursor)
                 if not daemon:
                     Snapshot.delete_requested(batch_size=100)
                 for model in (ArchiveResult, Snapshot, Crawl, Process):

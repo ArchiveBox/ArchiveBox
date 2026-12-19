@@ -33,7 +33,7 @@ def test_rules_include_real_tag_editor_and_authenticated_suggestions(admin_clien
 
 
 def test_repeated_rule_tag_actions_preserve_csv_order_and_validation(admin_client):
-    before = list(Tag.objects.values_list("pk", "name"))
+    before = set(Tag.objects.values_list("pk", "name"))
     actions = [
         {"type": "add_tags", "add_tags": "Existing tag,Fresh"},
         {"type": "remove_tags", "remove_tags": "Old tag"},
@@ -50,7 +50,7 @@ def test_repeated_rule_tag_actions_preserve_csv_order_and_validation(admin_clien
     assert response.status_code == 200, response.content
     hook = Rule.objects.get(pk=response.json()["hook"]["id"])
     assert hook.actions == actions
-    assert list(Tag.objects.values_list("pk", "name")) == before  # Saving a rule must not execute its tag actions.
+    assert set(Tag.objects.values_list("pk", "name")) == before  # Saving a rule must not execute its tag actions.
     payload["id"] = str(hook.pk)
     payload["actions"] = list(reversed(actions))
     response = admin_client.post(reverse("rules:save"), json.dumps(payload), content_type="application/json", HTTP_HOST=ADMIN_TEST_HOST)

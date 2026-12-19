@@ -5,6 +5,7 @@ from contextlib import contextmanager
 import os
 
 from django.db import transaction
+from django.db.models import Q
 from signal_webhooks.handlers import default_hook_handler
 from signal_webhooks.settings import webhook_settings
 from signal_webhooks.typing import SignalChoices
@@ -17,6 +18,9 @@ executing_webhook = ContextVar("executing_webhook", default=False)
 active_relationship: ContextVar[str] = ContextVar("webhook_relationship", default="")
 RELATIONSHIP_EVENTS = {"M2M_ADD", "M2M_REMOVE", "M2M_CLEAR"}
 TAG_EVENTS = {"TAGGED", "UNTAGGED"}
+# Existing actions have no periodic key. A negated JSON equality alone
+# would also discard those subscriptions because missing keys return NULL.
+IMMEDIATE = Q(actions__0__periodic__isnull=True) | Q(actions__0__periodic=False)
 
 
 def relationship_fields(model):
@@ -278,7 +282,7 @@ def emit_event(instance, signal, **metadata):
     ref = reference_for_model(type(instance))
     if webhook_settings.HOOKS.get(ref) is None:
         return
-    if not get_webhook_model().objects.filter(ref=ref, signal=signal, enabled=True, inactive_days=0).exists():
+    if not get_webhook_model().objects.filter(IMMEDIATE, ref=ref, signal=signal, enabled=True).exists():
         return
     data = webhook_settings.SERIALIZER(instance)
     if event_options(type(instance), signal).get("blocking"):
@@ -337,9 +341,9 @@ def track_model_update(queryset, fields):
         not action_in_progress()
         and get_webhook_model()
         .objects.filter(
+            IMMEDIATE,
             ref=reference_for_model(queryset.model),
             signal="UPDATE",
-            inactive_days=0,
             enabled=True,
         )
         .exists()

@@ -39,7 +39,10 @@ def test_snapshot_rules(admin_user):
     # Transaction tests flush migration data between tests.
     import_module("archivebox.api.migrations.0008_default_snapshot_rules").create_rules(apps, connection.schema_editor())
 
-    assert set(Rule.objects.values_list("signal", "inactive_days")) == {("UPDATE", 2), ("CAPTURE_COMPLETED", 4), ("TAGGED", 0)}
+    assert set(Rule.objects.values_list("signal", flat=True)) == {"UPDATE", "CAPTURE_COMPLETED", "TAGGED"}
+    assert "~modified_at__past_days:2" in Rule.objects.get(signal="UPDATE").query
+    assert "~modified_at__past_days:4" in Rule.objects.get(signal="CAPTURE_COMPLETED").query
+    seen = set()
     now = timezone.now()
     old = now - timedelta(days=5)
     persona = Persona.objects.create(name="research", created_by=admin_user)
@@ -74,6 +77,7 @@ def test_snapshot_rules(admin_user):
     writing.output_dir.mkdir(parents=True, exist_ok=True)
     (writing.output_dir / "index.jsonl").touch()
     failed = saved("https://www.djangoproject.com/")
+    Snapshot.objects.filter(pk=failed.pk).update(notes="Save the release notes")
     partial = saved("https://github.com/ArchiveBox/ArchiveBox")
     fresh = saved("https://archivebox.io/")
     for item in (failed, partial, fresh):
@@ -83,14 +87,30 @@ def test_snapshot_rules(admin_user):
     for plugin in ("title", "singlefile", "dom", "staticfile", "hashes"):
         ArchiveResult.objects.create(snapshot=partial, plugin=plugin, status="succeeded", output_size=200)
     ArchiveResult.objects.filter(snapshot=partial).update(modified_at=old, start_ts=old, end_ts=old)
-    Snapshot.objects.filter(pk=fresh.pk).update(modified_at=now - timedelta(days=3))
+    Snapshot.objects.filter(pk=fresh.pk).update(downloaded_at=old, modified_at=now - timedelta(days=3))
+    # Builder groups and text searches use the same comparisons.
+    from archivebox.core.smart_folders import RuleQuery
+
+    predicate = RuleQuery().compile(
+        {
+            "op": "AND",
+            "rules": [
+                {"field": "failed_plugins", "lookup": "gte", "value": 4},
+                {"field": "saved_plugins", "lookup": "exact", "value": 0},
+            ],
+        },
+    )
+    assert set(Snapshot.objects.filter(predicate)) == {failed, fresh}
     retry_rule = Rule.objects.get(signal="CAPTURE_COMPLETED")
     Rule.objects.filter(pk=retry_rule.pk).update(enabled=False)
-    tick()
+    tick(seen, active_ids=[str(stalled.pk), str(writing.pk), str(active.pk)])
+    stalled.refresh_from_db()
+    assert stalled.status == "sealed"
+    tick(seen)
     assert not Crawl.objects.filter(tags_str__contains="retry").exists()
     Rule.objects.filter(pk=retry_rule.pk).update(enabled=True)
-    tick()
-    tick()
+    tick(seen)
+    tick(seen)
     for item in (active, writing, stalled):
         item.refresh_from_db()
     assert active.status == writing.status == "started"
@@ -100,20 +120,21 @@ def test_snapshot_rules(admin_user):
     assert retry.persona_id == persona.pk and retry.created_by_id == admin_user.pk
     assert retry.config == crawl.config
     assert retry.snapshot_set.get().config["PERMISSIONS"] == "private"
+    assert retry.snapshot_set.get().notes == "Save the release notes"
     assert stalled.tags.filter(name="stalled").exists()
-    assert set(retry_rule.matched_snapshots.all()) == {failed}
+    assert (retry_rule.pk, failed.pk) in seen
     assert set(retry.snapshot_set.get().tags.values_list("name", flat=True)) == {"retry", "research"}
     repeated = retry.snapshot_set.get()
     ArchiveResult.objects.create(snapshot=repeated, plugin="singlefile", status="failed")
     ArchiveResult.objects.filter(snapshot=repeated).update(modified_at=old, start_ts=old, end_ts=old)
     Snapshot.objects.filter(pk=repeated.pk).update(status="sealed", retry_at=None, modified_at=old)
     Snapshot.objects.filter(pk=stalled.pk).update(modified_at=old)
-    tick()
+    tick(seen)
     assert set(Crawl.objects.filter(tags_str__contains="retry").values_list("urls", flat=True)) == {failed.url, stalled.url}
 
 
 @pytest.mark.django_db(transaction=True)
-def test_search_and_delay_in_editor(admin_client, admin_user):
+def test_scheduled_search_in_editor(admin_client, admin_user):
     from archivebox.api.snapshot_rules import tick
     from archivebox.tests.test_webhook_views import post, webhook_input
 
@@ -124,9 +145,10 @@ def test_search_and_delay_in_editor(admin_client, admin_user):
         name="SQLite articles",
         signal="CAPTURE_COMPLETED",
         enabled=True,
-        query="domain:sqlite.org ~url:forum",
-        inactive_days=1,
-        actions=[{"type": "add_tags", "add_tags": "read"}],
+        actions=[
+            {"type": "search", "query": "domain:sqlite.org ~url:forum ~modified_at__past_days:1", "periodic": True},
+            {"type": "add_tags", "add_tags": "read"},
+        ],
     )
     response = post(admin_client, "save/", payload)
     assert response.status_code == 200, response.content
@@ -138,42 +160,67 @@ def test_search_and_delay_in_editor(admin_client, admin_user):
     Snapshot.objects.filter(crawl=crawl).update(modified_at=timezone.now() - timedelta(days=2))
     preview = post(admin_client, "preview/", payload)
     assert [row["id"] for row in preview.json()["objects"]] == [str(first.pk)]
-    assert not hook.matched_snapshots.exists()
-    tick()
+    assert not first.tags.filter(name="read").exists()
+    seen = set()
+    tick(seen)
     assert first.tags.filter(name="read").exists() and not other.tags.filter(name="read").exists()
-    assert list(hook.matched_snapshots.all()) == [first]
+    assert (hook.pk, first.pk) in seen
+    tick(seen)
+    hook.refresh_from_db()
+    assert hook.num_uses_succeeded == 1
+    # With a fresh runner a still-matching snapshot can be delivered again.
+    tick(set())
+    hook.refresh_from_db()
+    assert hook.num_uses_succeeded == 2
     for invalid in (
-        {"inactive_days": -1},
+        {"actions": [{"type": "search", "query": "status:sealed", "periodic": 1}, payload["actions"][1]]},
         {"signal": "TAGGED"},
-        {"query": "unknown:1"},
+        {"actions": [{"type": "search", "query": "unknown:1"}, payload["actions"][1]]},
         {"actions": [{"type": "new_crawl", "max_depth": 5}]},
     ):
         assert post(admin_client, "save/", {**payload, "id": str(hook.pk), **invalid}).status_code == 400
+
+
+@pytest.mark.django_db(transaction=True)
+def test_immediate_snapshot_search(admin_client, admin_user):
+    from archivebox.tests.test_webhook_views import post, webhook_input
+
+    payload = webhook_input(
+        name="SQLite forum",
+        signal="CAPTURE_COMPLETED",
+        enabled=True,
+        actions=[
+            {"type": "search", "query": "url:forum", "periodic": False},
+            {"type": "add_tags", "add_tags": "discussion"},
+        ],
+    )
+    assert post(admin_client, "save/", payload).status_code == 200
+    crawl = Crawl.objects.create(urls="https://sqlite.org/", created_by=admin_user)
+    site = Snapshot.objects.create(url=crawl.urls, crawl=crawl)
+    forum = Snapshot.objects.create(url="https://sqlite.org/forum/", crawl=crawl)
+    assert site.seal() and forum.seal()
+    assert not site.tags.filter(name="discussion").exists()
+    assert forum.tags.filter(name="discussion").exists()
 
 
 def test_rollback_preserves_edited_rules(initialized_archive):
     import sqlite3
     from contextlib import closing
 
-    # Exercise the real historical migration graph including the older
-    # webhook-only endpoint constraint. Undoing a search must never turn
-    # an edited rule into an unconditional action.
-    run_archivebox_cmd(
-        [
-            "manage",
-            "shell",
-            "-c",
-            "from archivebox.api.models import Rule; Rule.objects.filter(signal='UPDATE').update(query='status:started tags:research')",
-        ],
-        cwd=initialized_archive,
-        check=True,
-    )
-    result = run_archivebox_cmd(["manage", "migrate", "api", "0007", "--noinput"], cwd=initialized_archive)
-    assert result.returncode != 0
-    assert "Cannot remove rule conditions" in result.stderr
+    def schema(db):
+        return db.execute("SELECT type, name, sql FROM sqlite_master ORDER BY type, name").fetchall()
+
     with closing(sqlite3.connect(initialized_archive / "index.sqlite3")) as db:
-        # A rejected downgrade must leave even the untouched defaults intact.
-        rows = dict(db.execute("SELECT name,query FROM api_outboundwebhook"))
-        assert rows["🛑 Stalled-snapshot-cleanup"] == "status:started tags:research"
-        assert set(rows) == {"🛑 Stalled-snapshot-cleanup", "↻ Auto-retry-failed-snapshots", "🏷️ Set-depth-via-tags"}
+        before = schema(db)
+        db.execute("UPDATE api_outboundwebhook SET enabled=0 WHERE signal='UPDATE'")
+        db.commit()
+        edited = db.execute("SELECT actions FROM api_outboundwebhook WHERE signal='UPDATE'").fetchone()
+        assert edited and "status:started" in edited[0]
+        run_archivebox_cmd(["manage", "migrate", "api", "0007", "--noinput"], cwd=initialized_archive, check=True)
+        assert schema(db) == before
+        assert db.execute("SELECT actions FROM api_outboundwebhook").fetchall() == [edited]
+        run_archivebox_cmd(["manage", "migrate", "api", "--noinput"], cwd=initialized_archive, check=True)
+        assert schema(db) == before
+        assert db.execute("SELECT actions FROM api_outboundwebhook WHERE enabled=0").fetchall() == [edited]
+        assert db.execute("SELECT count(*) FROM api_outboundwebhook").fetchone() == (3,)
         assert db.execute("PRAGMA foreign_key_check").fetchall() == []

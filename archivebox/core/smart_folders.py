@@ -4,7 +4,7 @@ import json
 import re
 from datetime import timedelta
 from decimal import Decimal, InvalidOperation
-from functools import lru_cache
+from functools import cached_property, lru_cache
 
 from django.conf import settings
 from django.core.exceptions import ValidationError
@@ -125,17 +125,26 @@ def plugin_count(name):
 
 class RuleQuery:
     def __init__(self, folders=None, *, validate=False, freeze_limits=False):
-        from archivebox.core.models import Folder
-
-        self.folders = {str(f.pk): f for f in (folders if folders is not None else Folder.objects.all())}
-        # Child unions and public visibility reuse this compiler for the whole tree.
-        self.children = {}
-        for folder in self.folders.values():
-            self.children.setdefault(str(folder.parent_id), []).append(folder)
+        self._folders = folders
         self.validate = validate
         self.freeze_limits = freeze_limits
         self.cache = {}
         self.specs = {spec["name"]: spec for spec in self.schema()}
+
+    @cached_property
+    def folders(self):
+        # Most event searches use only snapshot fields. Load the tree
+        # only if a condition actually references folder membership.
+        from archivebox.core.models import Folder
+
+        return {str(f.pk): f for f in (self._folders if self._folders is not None else Folder.objects.all())}
+
+    @cached_property
+    def children(self):
+        children = {}
+        for folder in self.folders.values():
+            children.setdefault(str(folder.parent_id), []).append(folder)
+        return children
 
     @staticmethod
     @lru_cache(maxsize=1)
@@ -372,8 +381,8 @@ class RuleQuery:
                     rhs = plugin_count(value)
                 else:
                     rhs = models.PositiveIntegerField().clean(value, None)
-                count = plugin_count(name)
-                return Q(count.get_lookup(lookup)(count, rhs))
+                lhs = plugin_count(name)
+                return Q(lhs.get_lookup(lookup)(lhs, rhs))
             negative = lookup in {"not_exact", "not_contains", "not_in", "not_in_folder"}
             lookup = {"not_exact": "exact", "not_contains": "icontains", "not_in": "in", "not_in_folder": "in_folder"}.get(lookup, lookup)
             if name == "folder":

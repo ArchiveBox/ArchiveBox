@@ -61,10 +61,6 @@ class Rule(WebhookBase, ModelWithHealthStats):
     from archivebox.api.webhook_events import signal_choices
 
     signal = models.CharField(max_length=255, choices=signal_choices)
-    query = models.TextField(blank=True, default="")
-    inactive_days = models.PositiveIntegerField(default=0)
-    # The unique through row is the durable claim, independent of log retention.
-    matched_snapshots = models.ManyToManyField("core.Snapshot", related_name="+", blank=True)
     actions = models.JSONField(default=list, blank=True)
     folder = models.ForeignKey("core.Folder", null=True, blank=True, on_delete=models.CASCADE)
     any_folder = models.BooleanField(default=False)
@@ -81,6 +77,12 @@ class Rule(WebhookBase, ModelWithHealthStats):
         ordering = ("position", "created_at", "pk")
         constraints = []
 
+    @property
+    def query(self):
+        if self.actions and self.actions[0]["type"] == "search":
+            return self.actions[0]["query"]
+        return ""
+
     def clean(self):
         super().clean()
         from django.core.exceptions import ValidationError
@@ -93,18 +95,6 @@ class Rule(WebhookBase, ModelWithHealthStats):
             raise ValidationError({"ref": "Choose an available object type."})
         if self.signal not in {event["key"] for event in supported["events"]} and self.signal not in SignalChoices.values:
             raise ValidationError({"signal": "Choose an event for this object type."})
-        snapshot = self.ref == "archivebox.core.models.Snapshot"
-        if self.query:
-            from archivebox.core.smart_folders import RuleQuery
-
-            if not snapshot or self.signal == "DELETE":
-                raise ValidationError({"query": "Choose a snapshot event."})
-            RuleQuery(validate=True).compile({"query": self.query})
-        if self.inactive_days:
-            if not snapshot or self.signal not in {"UPDATE", "CAPTURE_COMPLETED"}:
-                raise ValidationError({"inactive_days": "Choose Updated or Capture completed for snapshots."})
-            if not isinstance(self.inactive_days, int) or not 1 <= self.inactive_days <= 365000:
-                raise ValidationError({"inactive_days": "Enter a valid number of days."})
         membership = self.signal in {"FOLDER_ENTERED", "FOLDER_LEFT"}
         if membership != bool(self.folder_id or self.any_folder) or (self.folder_id and self.any_folder):
             raise ValidationError({"folder": "Choose one folder or Any folder for a folder membership event only."})

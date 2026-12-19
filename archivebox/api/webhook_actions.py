@@ -25,6 +25,7 @@ logger = logging.getLogger(__name__)
 # These names are existing ArchiveBox configuration/model fields. No expression
 # evaluator lives here: Folder's queryset decides membership before dispatch.
 ACTION_FIELDS = {
+    "search": {"query", "periodic"},
     "seal_snapshot": set(),
     "new_crawl": {"tags", "max_depth", "only_new"},
     "disable_plugins": {"disable_plugins"},
@@ -72,7 +73,17 @@ def validate_actions(hook):
                 raise ValueError("This action requires a Snapshot.")
             if kind in CAPTURE_ACTIONS | SNAPSHOT_ACTIONS and hook.signal == "DELETE":
                 raise ValueError("A deleted object cannot be modified.")
-            if kind in {"enable_plugins", "disable_plugins"}:
+            if kind == "search":
+                from archivebox.core.smart_folders import RuleQuery
+
+                if index != 1 or len(hook.actions) == 1:
+                    raise ValueError("Place the search before the actions.")
+                if not snapshot or hook.signal not in {"UPDATE", "CAPTURE_COMPLETED"}:
+                    raise ValueError("Choose Updated or Capture completed for snapshots.")
+                if not isinstance(action.get("periodic", False), bool):
+                    raise ValueError("Check periodically must be a boolean.")
+                RuleQuery(validate=True).compile({"query": action.get("query")})
+            elif kind in {"enable_plugins", "disable_plugins"}:
                 names = action.get(kind)
                 catalog = get_plugin_catalog()
                 if not isinstance(names, list) or not names or any(not isinstance(name, str) or name not in catalog for name in names):
@@ -290,7 +301,10 @@ def execute_actions(hook, instance, signal, payload) -> bool:
         raise RuntimeError("Rule actions must run after commit, outside database transactions.")
     success = True
     last_process = None
-    for index, action in enumerate(hook.actions, 1):
+    # The search already selected the snapshot. Only executed actions
+    # receive a Process log and a position in the editor.
+    actions = hook.actions[1:] if hook.query else hook.actions
+    for index, action in enumerate(actions, 1):
         kind = action["type"]
         process = Process(
             machine=Machine.current(),
@@ -359,7 +373,7 @@ def execute_actions(hook, instance, signal, payload) -> bool:
     field = "last_success" if success else "last_failure"
     now = timezone.now()
     response = (
-        f"{'Completed' if success else 'Failed'} · {index} / {len(hook.actions)} actions · /admin/machine/process/{last_process.pk}/change/"
+        f"{'Completed' if success else 'Failed'} · {index} / {len(actions)} actions · /admin/machine/process/{last_process.pk}/change/"
         if last_process
         else "No actions"
     )

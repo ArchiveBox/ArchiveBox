@@ -254,7 +254,6 @@ def run_runner(
     from archivebox.core.recovery_util import recover_orchestrator_state
     from archivebox.workers.runner import run_pending_crawls
     from archivebox.crawls.locks import renew_queued_crawls
-    from archivebox.api.snapshot_rules import run_delayed_rules
 
     Machine.current()
     current = Process.current()
@@ -315,7 +314,6 @@ def run_runner(
             ) as shutdown_state,
             foreground_parent_watchdog(enabled=not daemon),
             renew_queued_crawls(current),
-            run_delayed_rules(enabled=daemon and crawl_id is None and not maintenance_only),
         ):
             exit_code = 0
             while True:

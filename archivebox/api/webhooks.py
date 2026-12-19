@@ -13,6 +13,7 @@ from signal_webhooks.utils import get_webhook_model
 from signal_webhooks.typing import METHOD_SIGNALS
 from signal_webhooks.utils import reference_for_model
 from archivebox.api.webhook_events import (
+    IMMEDIATE,
     RELATIONSHIP_EVENTS,
     TAG_EVENTS,
     active_relationship,
@@ -119,10 +120,10 @@ def deliver_webhooks(instance, data, method, *, metadata=None, subscriptions=Non
     # events use their exact signal name, on the same Rule model.
     if subscriptions is None:
         hooks = get_webhook_model().objects.filter(
+            IMMEDIATE,
             ref=reference_for_model(type(instance)),
             signal__in=(*METHOD_SIGNALS.get(method, ()), method),
             enabled=True,
-            inactive_days=0,
         )
         if method in {"FOLDER_ENTERED", "FOLDER_LEFT"}:
             hooks = hooks.filter(Q(folder_id=metadata["folder_id"]) | Q(any_folder=True))
@@ -132,11 +133,12 @@ def deliver_webhooks(instance, data, method, *, metadata=None, subscriptions=Non
             hooks = hooks.filter(relationship__in=["", metadata.get("relationship", "")])
         hooks = list(hooks)
         if any(hook.query for hook in hooks):
+            from archivebox.api.snapshot_rules import matching_snapshots
             from archivebox.core.smart_folders import RuleQuery
 
             compiler = RuleQuery()
             scope = type(instance).objects.filter(pk=instance.pk)
-            hooks = [hook for hook in hooks if not hook.query or scope.filter(compiler.compile({"query": hook.query})).exists()]
+            hooks = [hook for hook in hooks if not hook.query or matching_snapshots(hook, scope, compiler).exists()]
     else:
         hooks = subscriptions
     if not hooks:

@@ -154,10 +154,11 @@ def schedule(
         print(
             "[green]\\[*] Starting global crawl runner in foreground mode. It will materialize scheduled crawls and process queued work.[/green]",
         )
-        from archivebox.api.snapshot_rules import run_delayed_rules
+        # Use the same single-runner gate as the server and run --daemon.
+        from archivebox.cli.archivebox_run import run_runner
 
-        with run_delayed_rules():
-            run_pending_crawls(daemon=True)
+        if exit_code := run_runner(daemon=True):
+            raise SystemExit(exit_code)
 
     if quiet:
         return result

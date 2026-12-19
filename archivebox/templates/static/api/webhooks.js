@@ -58,9 +58,12 @@
   // Only presentation fields differ from stored actions. This conversion is the
   // inverse of outboundWebhookData; no UI preset or extra delivery type is stored.
   function editorWebhook(hook) {
+    const search = hook.actions[0]?.type === "search" ? hook.actions[0] : null;
     return {
       ...hook,
-      actions: hook.actions.flatMap((action) => {
+      query: search?.query || "",
+      periodic: !!search?.periodic,
+      actions: hook.actions.slice(search ? 1 : 0).flatMap((action) => {
         const { type } = action;
         if (type === "disable_plugins" || type === "enable_plugins")
           return action[type].map((value) => ({
@@ -175,7 +178,7 @@
               : esc(modelIcon(h.ref)) + " " + esc(modelName(h.ref))
         }</span></td><td class="event-cell">${esc(e.label)}<span>${esc(
           modelName(h.ref),
-        )}${h.inactive_days ? " · " + esc(h.inactive_days) + (h.inactive_days === 1 ? " day" : " days") : ""}</span></td><td class="delivery-column delivery">${
+        )}${h.periodic ? " · Periodic" : ""}</span></td><td class="delivery-column delivery">${
           h.actions.length
         } action${h.actions.length === 1 ? "" : "s"}${
           h.actions.some((a) => a.type === "http_request") ? " · HTTP" : ""
@@ -209,19 +212,13 @@
       .join("");
   }
   function canSearch(hook) {
-    return modelName(hook.ref) === "Snapshot" && hook.signal !== "DELETE";
-  }
-  function canDelay(hook) {
-    return canSearch(hook) && ["UPDATE", "CAPTURE_COMPLETED"].includes(hook.signal);
+    return modelName(hook.ref) === "Snapshot" && ["UPDATE", "CAPTURE_COMPLETED"].includes(hook.signal);
   }
   function fillScope() {
     const e = eventOf(current);
     $("match-fields").hidden = !canSearch(current);
-    $("delay-field").hidden = !canDelay(current);
-    $("delay-field").querySelector("label").textContent =
-      current.signal === "CAPTURE_COMPLETED" ? "Days after capture" : "Days without activity";
     $("match-query").value = current.query || "";
-    $("inactive-days").value = current.inactive_days ?? 0;
+    $("periodic").checked = !!current.periodic;
     const previous = window.jQuery($("scope"));
     if (previous.data("select2")) previous.select2("destroy");
     // Each event owns its control. A pending folder lookup from a previous
@@ -558,8 +555,8 @@
     current.query = $("match-query").value;
     setDirty();
   };
-  $("inactive-days").oninput = () => {
-    current.inactive_days = $("inactive-days").valueAsNumber;
+  $("periodic").onchange = () => {
+    current.periodic = $("periodic").checked;
     setDirty();
   };
   $("object-type").onchange = () => {
@@ -843,6 +840,9 @@
   );
   function outboundWebhookData(webhook) {
     if (webhook === current) flushActionTags();
+    const search = canSearch(webhook) && (webhook.query?.trim() || webhook.periodic)
+      ? [{ type: "search", query: webhook.query?.trim() || "", periodic: !!webhook.periodic }]
+      : [];
     return {
       id: webhook.id,
       auth_token: webhook.auth_token || "",
@@ -851,15 +851,13 @@
       name: webhook.name,
       ref: webhook.ref,
       signal: webhook.signal,
-      query: canSearch(webhook) ? webhook.query || "" : "",
-      inactive_days: canDelay(webhook) ? webhook.inactive_days ?? 0 : 0,
       enabled: webhook.enabled,
       folder_id: eventOf(webhook).membership ? webhook.folder_id || null : null,
       tag_id: eventOf(webhook).tag ? webhook.tag_id || null : null,
       relationship: eventOf(webhook).relationship ? webhook.relationship || "*" : null,
       stop_processing: !!webhook.stop_processing,
       stop_on_failure: webhook.stop_on_failure !== false,
-      actions: webhook.actions.map((action) => {
+      actions: search.concat(webhook.actions.map((action) => {
         const { type, value } = action;
         if (type === "http_request") {
           const request = requestFor(action, true);
@@ -901,7 +899,7 @@
         if (type === "python") return { type, code: value };
         if (type === "shell") return { type, command: value };
         return { type, [type]: value };
-      }),
+      })),
     };
   }
 
