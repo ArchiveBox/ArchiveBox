@@ -355,13 +355,13 @@ def captured_on_peer(snapshot):
     return hooks.filter(machine__config___ARCHIVE_STORAGE_WORKER=destination()).exists()
 
 
-def upload_capture(capture, storage, since=0, *, candidates=None, previews=False, automatic=False) -> bool:
+def upload_capture(capture, storage, since=0, *, candidates=None, previews=False, automatic=False, retry_since=None) -> bool:
     """Return whether the worker can advance this directory's incremental scan."""
     with ExitStack() as stack:
-        return _upload_capture(capture, storage, since, candidates, stack, previews, automatic or previews)
+        return _upload_capture(capture, storage, since, candidates, stack, previews, automatic or previews, retry_since)
 
 
-def _upload_capture(capture, storage, since, candidates, stack, previews, automatic):
+def _upload_capture(capture, storage, since, candidates, stack, previews, automatic, retry_since):
     from abx_dl.output_files import guess_mimetype
     from archivebox.core.models import ArchiveResult, Snapshot
     from archivebox.crawls.models import Crawl
@@ -529,14 +529,35 @@ def _upload_capture(capture, storage, since, candidates, stack, previews, automa
                 # another host with no local checkpoint must reconcile that
                 # prefix. Legacy paths may already contain stored aliases.
                 known = {}
-                registered = register_snapshots([capture], ArchiveResult, File, capture._state.db, known=known)
-                new = (
-                    not completed
-                    and capture.pk not in registered
-                    and capture.fs_version == Snapshot._fs_current_version()
-                    and capture.pk.version == 7
-                    and not root.is_symlink()
-                )
+                # After a takeover, a handful of conflicting files can outlive
+                # thousands of successful uploads. Recheck those keys against
+                # live metadata without transferring every sibling on each pass.
+                # A short batch exhausted the walk. New paths, new results and
+                # explicit reruns still need the complete inventory and owners.
+                if (
+                    retry_since is not None
+                    and completed
+                    and not started
+                    and len(batch) < batch_size
+                    and capture.modified_at < retry_since
+                    # An already registered path can still be a new local
+                    # inventory. Use the same ctime as the checkpoint walk.
+                    and all(signature[4] < retry_since.timestamp() * 1e9 for _, signature, _ in batch)
+                    and not ArchiveResult.objects.using(capture._state.db).filter(snapshot=capture, modified_at__gte=retry_since).exists()
+                ):
+                    names = [name for name, _, _ in batch]
+                    rows = catalog.filter(snapshot=capture, path__in=names).values_list("path", "size", "mimetype")
+                    known = {path: (size, mime) for path, size, mime in rows}
+                if len(known) != len(batch):
+                    known = {}
+                    registered = register_snapshots([capture], ArchiveResult, File, capture._state.db, known=known)
+                    new = (
+                        not completed
+                        and capture.pk not in registered
+                        and capture.fs_version == Snapshot._fs_current_version()
+                        and capture.pk.version == 7
+                        and not root.is_symlink()
+                    )
             prior = register_files(
                 [
                     dict(snapshot_id=capture.pk, archiveresult_id=None, path=name, size=signature[2], mimetype=guess_mimetype(name))
@@ -639,6 +660,7 @@ def with_snapshot_paths(rows):
         "url",
         "fs_version",
         "bookmarked_at",
+        "modified_at",
         "timestamp",
         "created_at",
         "crawl__created_by__username",
@@ -836,7 +858,14 @@ def reconcile(storage, verified, *, since=None, retry=None, max_bytes=0, min_age
             # Every peer sees the same rows, but most directories exist on
             # just one node. A missing or skipped directory proves nothing
             # about the ctime of files that may later move here.
-            if upload_capture(capture, storage, 0 if since is None else verified.get(key, 0), candidates=candidates, automatic=True):
+            if upload_capture(
+                capture,
+                storage,
+                0 if since is None else verified.get(key, 0),
+                candidates=candidates,
+                automatic=True,
+                retry_since=since if identity in retry else None,
+            ):
                 verified[key] = before
             else:
                 verified.pop(key, None)

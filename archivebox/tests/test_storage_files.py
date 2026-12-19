@@ -1056,7 +1056,23 @@ def test_worker_retries_without_another_seal(snapshot, settings, tmp_path):
     catalog_reads = [q["sql"] for q in queries if 'FROM "storage_file"' in q["sql"] and '"storage_file"."path"' in q["sql"]]
     assert len(catalog_reads) == 1
     assert '"storage_file"."size"' in catalog_reads[0] and '"storage_file"."mimetype"' in catalog_reads[0]
+    # A retry of an already registered file should read only pending paths.
+    # The unrelated response bodies can have thousands of catalog entries.
+    assert '"storage_file"."path" IN' in catalog_reads[0]
+    assert "title/title.txt" in catalog_reads[0] and "title/description.txt" not in catalog_reads[0]
+    assert not any('"core_archiveresult"."output_files"' in q["sql"] for q in queries)
     assert (type(snapshot), snapshot.pk) in retry and remote.read_text() == snapshot.url.upper()
+    # A peer can publish a result with no local file while this path
+    # remains in conflict. Its manifest must still reach the catalog.
+    result = ArchiveResult.objects.create(
+        snapshot=snapshot,
+        plugin="wget",
+        status="succeeded",
+        output_files={"page.html": {"size": 37}},
+    )
+    since = reconcile(storage, verified, since=since, retry=retry)
+    assert File.objects.get(snapshot=snapshot, archiveresult=result).size == 37
+    assert remote.read_text() == snapshot.url.upper()
     # A late file must make progress even while the conflict remains.
     late = local.with_name("late.txt")
     late.write_text("Another result")
