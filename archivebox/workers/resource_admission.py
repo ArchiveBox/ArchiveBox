@@ -294,7 +294,9 @@ class ResourceAdmission:
         elif pressure:
             self._concurrency = max(1, self._concurrency // 2)
             self._last_growth = now
-        elif self._concurrency < ceiling and now - self._last_growth >= 10:
+        elif self._concurrency > ceiling:
+            self._concurrency = ceiling
+        elif now - self._last_growth >= 10:
             self._concurrency += 1
             self._last_growth = now
         return min(ceiling, self._concurrency)
