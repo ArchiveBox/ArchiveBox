@@ -9,13 +9,14 @@ pytestmark = pytest.mark.django_db(transaction=True)
 
 
 def test_installed_app_owns_agent_and_importer_routes(admin_client):
-    from archivebox.plugins.discovery import get_plugin_app, get_plugin_apps
+    from archivebox.plugins.discovery import get_plugin_app, get_plugin_apps, get_plugin_catalog
 
     from archivebox.plugins.host import host
 
     app = get_plugin_app("opencode")
     assert app is not None and get_plugin_apps()["opencode"] is app
-    assert get_plugin_app("wget") is None
+    for name, plugin in get_plugin_catalog().items():
+        assert getattr(get_plugin_app(name), "__name__", "") == plugin.config.app_module
     assert resolve("/admin/agent/").func.__module__.startswith("abx_plugins.plugins.opencode.")
     custom = resolve("/admin/importers/custom/")
     assert custom.func.__module__.startswith("abx_plugins.plugins.opencode.")

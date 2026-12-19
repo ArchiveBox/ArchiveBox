@@ -983,6 +983,7 @@ def snapshot_thumbnail(context, snapshot, admin=False, width="100px", height="10
                 "card_modified_at": snapshot.modified_at,
                 "card_is_thumbnail": True,
                 "thumbnail_admin": admin,
+                "live": not context.get("STATIC_EXPORT") and snapshot.status in {"queued", "started"} and snapshot.pk,
                 "defer_preview": defer_preview,
                 "thumbnail_src": images[0] if images else "",
                 "thumbnail_fallbacks": "\n".join(images[1:]),
@@ -1053,14 +1054,11 @@ def snapshot_index_row(context, link, files=None) -> str:
         tag_cell = '<span class="empty-value">...</span>'
 
     num_outputs = int(getattr(link, "num_outputs", 0) or 0)
+    status_html = f'<span class="snapshot-status">{escape(status)}</span>'
     if files is not None:
         icons = files
         if status == "started":
-            icons = format_html(
-                '<div class="snapshot-successful-plugin-icons files-icons">{}</div>',
-                icons,
-            )
-            icons = format_html("{}{}", link.progress_bar(link._icons_progress_stats), icons)
+            status_html = link.progress_bar(link._icons_progress_stats)
     elif context.get("STATIC_EXPORT") and callable(getattr(link, "icons", None)):
         icons = link.icons(path=quote(link.static_archive_path, safe=_STATIC_URL_SAFE), prefix="./", quote_paths=True)
     else:
@@ -1125,7 +1123,7 @@ def snapshot_index_row(context, link, files=None) -> str:
         {tag_cell}
     </td>
     <td class="snapshot-status-cell">
-        <span class="snapshot-status">{escape(status)}</span>
+        {status_html}
     </td>
     <td class="snapshot-files-cell">
         <span data-number-for="{escape(url)}" title="{num_outputs} successful outputs">
