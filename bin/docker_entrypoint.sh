@@ -39,7 +39,9 @@ if [[ "${XDG_CONFIG_HOME:-}" == /tmp/archivebox/home/.config ]]; then XDG_CONFIG
 if [[ "${XDG_CACHE_HOME:-}" == /tmp/archivebox/cache ]]; then XDG_CACHE_HOME="$TMP_DIR/cache"; fi
 export XDG_CACHE_HOME="${XDG_CACHE_HOME:-$TMP_DIR/cache}"
 export ABXBUS_CACHE_DIR="${ABXBUS_CACHE_DIR:-$XDG_CACHE_HOME/abxbus}"
-export UV_CACHE_DIR="${UV_CACHE_DIR:-$XDG_CACHE_HOME/uv}"
+# docker exec bypasses this entrypoint. A root uv invocation can populate
+# XDG_CACHE_HOME/uv during startup, leaving files the server cannot open.
+export UV_CACHE_DIR="${UV_CACHE_DIR:-$TMP_DIR/uv}"
 
 # Global default uid/gid used when /data is empty or root-owned. PUID/PGID may
 # override the detected values for mounts with fixed server-side identities.
@@ -302,6 +304,7 @@ ensure_dir "${HOME:-/home/$ARCHIVEBOX_USER}"
 # A nested read-only browser-profile mount can create this parent as root.
 # Plugin installers need to create sibling config directories as archivebox.
 ensure_dir "${XDG_CONFIG_HOME:-/home/$ARCHIVEBOX_USER/.config}"
+ensure_dir "$XDG_CACHE_HOME"
 ensure_small_runtime_tree "$ABXBUS_CACHE_DIR"
 ensure_small_runtime_tree "$ABXBUS_CACHE_DIR/semaphores"
 ensure_small_runtime_tree "$UV_CACHE_DIR"

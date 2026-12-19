@@ -1,5 +1,6 @@
 import hashlib
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -29,7 +30,11 @@ def test_import_download_uses_shared_browser_identity(tmp_path, httpserver, over
     executable = str(Path(sys.executable).resolve())
     args, extra = ["--lang=en"], ["--disable-extensions"]
     key = hashlib.sha256(json.dumps([executable, True, args, extra], separators=(",", ":")).encode()).hexdigest()
-    (tmp_path / f"chrome-user-agent-{key}.json").write_text(json.dumps({"userAgent": "Recorded native browser identity"}))
+    uid = os.getuid() if hasattr(os, "getuid") else "user"
+    scratch = tmp_path / "tmp"
+    cache = scratch / f"abx-chrome-{uid}"
+    cache.mkdir(mode=0o700, parents=True)
+    (cache / f"chrome-user-agent-{key}.json").write_text(json.dumps({"userAgent": "Recorded native browser identity"}))
     (tmp_path / "chrome-user-agent.json").write_text(json.dumps({"userAgent": "Unscoped old browser identity"}))
     received = []
 
@@ -41,6 +46,7 @@ def test_import_download_uses_shared_browser_identity(tmp_path, httpserver, over
     config = ArchiveBoxConfig(
         USER_AGENT=override,
         ABXPKG_LIB_DIR=tmp_path,
+        TMP_DIR=scratch,
         CHROME_BINARY=executable,
         CHROME_HEADLESS=headless,
         CHROME_IS_LOCAL=not remote,

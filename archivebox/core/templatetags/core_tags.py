@@ -1358,11 +1358,15 @@ def render_plugin_full_document(snapshot, rel_path, result, *, output_url, snaps
         return record_urls
 
     catalog = get_plugin_catalog()
+    # Keep plugin assets first, then resolve shared includes the same way
+    # as other ArchiveBox templates in both live and exported previews.
+    engine = template.Engine.get_default()
+    plugin_dirs = [catalog[plugin].path] if plugin in catalog else []
     document = (
         template.Engine(
             debug=False,
-            dirs=[catalog[plugin].path] if plugin in catalog else [],
-            libraries=template.Engine.get_default().libraries,
+            dirs=[*plugin_dirs, *engine.dirs],
+            libraries=engine.libraries,
         )
         .from_string(source)
         .render(

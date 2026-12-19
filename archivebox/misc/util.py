@@ -478,7 +478,7 @@ def download_url(url: str, timeout: int | None = None, config: "ArchiveBoxBaseCo
         mode="json",
         include={
             "USER_AGENT",
-            "ABXPKG_LIB_DIR",
+            "TMP_DIR",
             "CHROME_BINARY",
             "CHROME_HEADLESS",
             "CHROME_IS_LOCAL",
