@@ -357,6 +357,7 @@ def _upload_capture(capture, storage, since, candidates, stack, previews, automa
     new = False
     failure = None
     total = last_used = 0
+    native_paths = {}
     jobs = {}
     checkpoint_size = len(completed)
 
@@ -409,6 +410,11 @@ def _upload_capture(capture, storage, since, candidates, stack, previews, automa
             missing.discard(relative)
             if candidates is not None and isinstance(capture, Snapshot) and info.st_nlink == 1:
                 if "/" in relative and not relative.startswith("hashes/"):
+                    # Keep only exceptional names from this trusted directory walk.
+                    # Never reconstruct a local deletion path from checkpoint JSON.
+                    catalog_name = storage_name(source_name)
+                    if catalog_name != source_name:
+                        native_paths[catalog_name] = source_name
                     total += info.st_size
                     last_used = max(last_used, info.st_atime, info.st_mtime, info.st_ctime)
             # Existing metadata-only checkpoints are still valid for
@@ -509,7 +515,7 @@ def _upload_capture(capture, storage, since, candidates, stack, previews, automa
     if reruns:
         marker.unlink(missing_ok=True)
     if total and candidates is not None:
-        candidates.append((last_used, capture.pk, total, checkpoint))
+        candidates.append((last_used, capture.pk, total, checkpoint, native_paths))
 
 
 def sealed_without_lease(model):
@@ -631,7 +637,7 @@ def remove_uploaded(path, info, digest):
                     staged.unlink()
 
 
-def trim_snapshot(storage, pk, checkpoint, excess, cutoff):
+def trim_snapshot(storage, pk, checkpoint, excess, cutoff, *, native_paths=None):
     from django.db.models import Exists
 
     from archivebox.core.models import Snapshot
@@ -659,15 +665,24 @@ def trim_snapshot(storage, pk, checkpoint, excess, cutoff):
     # of already evicted paths. For larger inventories use the snapshot index
     # alone so the IN list stays within SQLite's parameter budget.
     if len(completed) <= 256:
-        outputs = outputs.filter(path__in=[prefix + name for name in completed])
+        from archivebox.storage.inventory import storage_name
+
+        # Checkpoints use native filenames. A truncated wget character would
+        # otherwise prevent the database driver from encoding the entire query.
+        outputs = outputs.filter(path__in=[storage_name(prefix + name) for name in completed])
     freed = 0
     # Within the oldest capture, reclaim the largest files first. A single
     # PDF can satisfy the excess without touching thousands of small assets.
     for file_id, name, size in outputs.order_by("-size"):
-        key = name.removeprefix(prefix)
+        source_name = native_paths.get(name, name) if native_paths else name
+        key = source_name.removeprefix(prefix)
         if not size or key not in completed:
             continue
-        path = Path(storage.path(name))
+        if source_name != name and os.path.lexists(storage.path(name)):
+            # A peer restore can leave a literal escaped name beside the
+            # native file. Preserve both when the catalog key is ambiguous.
+            continue
+        path = Path(storage.path(source_name))
         if not path.is_relative_to(root) or path.resolve() != resolved_root / path.relative_to(root):
             continue
         relative = path.relative_to(root)
@@ -760,16 +775,16 @@ def reconcile(storage, verified, *, since=None, retry=None, max_bytes=0, min_age
                 retry.add(identity)
             logger.exception("Upload failed for %s %s", type(capture).__name__, capture.pk)
     if candidates:
-        excess = sum(size for _, _, size, _ in candidates) - max_bytes
+        excess = sum(size for _, _, size, _, _ in candidates) - max_bytes
         cutoff = started.timestamp() - min_age
-        for last_used, pk, _, checkpoint in sorted(candidates):
+        for last_used, pk, _, checkpoint, native_paths in sorted(candidates):
             if excess <= 0 or last_used > cutoff:
                 break
             if time.monotonic() >= next_poll:
                 started = incremental(started)
                 next_poll = time.monotonic() + 2
             try:
-                excess -= trim_snapshot(storage, pk, checkpoint, excess, cutoff)
+                excess -= trim_snapshot(storage, pk, checkpoint, excess, cutoff, native_paths=native_paths)
             except Exception:
                 logger.exception("Unable to reclaim local outputs for %s", pk)
     return started
