@@ -113,6 +113,19 @@ def _count_selected_hooks(catalog: PluginCatalog, selected_plugins: list[str] | 
     return sum(1 for plugin in selected.values() for hook in plugin.hooks if "CrawlSetup" in hook.name or "Snapshot" in hook.name)
 
 
+def _stream_hook_stdout(line: str) -> bool:
+    # CrawlRunner projects discovery from urls.jsonl, including plugin
+    # provenance and depth checks. Replaying every link through the bus can
+    # keep a finished parser busy for minutes. Intake uses its own service
+    # and still needs Snapshot events. Keep diagnostics, tags and results.
+    if not line.startswith("{"):
+        return True
+    try:
+        return json.loads(line).get("type") != "Snapshot"
+    except ValueError:
+        return True
+
+
 def _shared_download(env: dict[str, str], path: Path) -> bool:
     # The scanner and hooks ship separately. During a rolling upgrade the
     # host must keep rejecting external links until both support them.
@@ -309,6 +322,7 @@ class CrawlRunner:
             env_filter=filter_crawl_env,
             interrupted_hook_prompt=self._prompt_in_foreground if interactive_interrupts else None,
         )
+        self.process_service.stdout_filter = _stream_hook_stdout
         self.persisted_process_service = PersistedProcessService(self.bus)
         self.binary_process_service = ArchiveBoxBinaryService(self.bus)
         BinaryService(self.bus)

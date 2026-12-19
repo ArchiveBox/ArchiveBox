@@ -285,3 +285,32 @@ def test_parallel_capture_growth_is_not_reused_as_one_snapshot_cost(heavy_overla
     asyncio.run(next_runner.run())
     assert observed == [learned]
     assert ArchiveResult.objects.filter(snapshot=next_snapshot, plugin="parse_txt_urls", status="succeeded").count() == 1
+
+
+def test_parser_queues_links_from_disk_without_duplicate_stdout_events():
+    import json
+
+    from abx_dl.events import ProcessStdoutEvent
+
+    crawl = Crawl.objects.create(
+        urls="https://archivebox.io/",
+        max_depth=1,
+        config={"PLUGINS": "parse_txt_urls"},
+        created_by_id=get_or_create_system_user_pk(),
+    )
+    root = Snapshot.objects.create(crawl=crawl, url=crawl.urls)
+    links = {"https://github.com/ArchiveBox/ArchiveBox", "https://docs.archivebox.io/"}
+    source = root.output_dir / "staticfile" / "links.txt"
+    source.parent.mkdir(parents=True)
+    source.write_text("\n".join(sorted(links)))
+    runner = CrawlRunner(crawl, snapshot_ids=[str(root.id)], show_progress=False, process_discovered_snapshots_inline=False)
+    streamed = []
+    runner.bus.on(ProcessStdoutEvent, lambda event: streamed.append(event.line))
+    asyncio.run(runner.run())
+
+    result = root.archiveresult_set.get(plugin="parse_txt_urls")
+    assert result.status == ArchiveResult.StatusChoices.SUCCEEDED
+    log = [json.loads(line) for line in result.process.stdout.splitlines() if line.startswith("{")]
+    assert {record["url"] for record in log if record["type"] == "Snapshot"} == links
+    assert set(Snapshot.objects.filter(crawl=crawl, parent_snapshot=root, depth=1).values_list("url", flat=True)) == links
+    assert [json.loads(line)["type"] for line in streamed if line.startswith("{")] == ["ArchiveResult"]
