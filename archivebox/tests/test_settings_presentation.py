@@ -18,17 +18,17 @@ def test_documentation_matches_installed_gallery_metadata():
         links = get_plugin_documentation(name)
         assert links["docs_url"] == f"https://plugins.archivebox.io/#{name}"
         config = plugin.path / "config.json"
+        cards = plugin.path / "templates/cards"
+        has_thumbnail = any(cards.glob("*/card.html"))
+        has_full = any(cards.glob("*/full.html"))
         if config.is_file():
             schema = json.loads(config.read_text())
         else:
-            assert (plugin.path / "templates" / "snapshot_list" / name / "index.html").is_file() or any(
-                (plugin.path / "templates/cards").glob("*/card.html"),
-            )
+            assert (plugin.path / "templates" / "snapshot_list" / name / "index.html").is_file() or has_thumbnail or has_full
             assert plugin.manifest == {}
             schema = {}
         recipe = json.loads((plugin.path / schema["screenshot"]).read_text()) if schema.get("screenshot") else {}
-        cards = list((plugin.path / "templates/cards").glob("*/card.html"))
-        expected = bool(recipe or any(card.with_name("full.html").is_file() for card in cards) or (cards and not schema.get("card_hidden")))
+        expected = bool(recipe or has_full or (has_thumbnail and not schema.get("card_hidden")))
         assert bool(links["screenshot_url"]) is expected, name
         if expected:
             slug = re.sub(r"[^a-z0-9]+", "-", recipe.get("view", f"Snapshot View ({name})").lower()).strip("-")

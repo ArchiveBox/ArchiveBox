@@ -29,7 +29,10 @@ def get_importers() -> dict[tuple[str, str], ImporterDefinition]:
     catalog = get_plugin_catalog()
     definitions = {}
     for plugin in catalog.values():
-        declarations = {}
+        # Existing plugins can migrate their feed declarations one at a time.
+        # The executable still has to pass the catalog's command checks.
+        legacy = plugin.manifest.get("importers")
+        declarations = dict(legacy) if isinstance(legacy, dict) else {}
         for path in sorted((plugin.path / "importers").glob("*.json")):
             try:
                 declarations[path.stem] = json.loads(path.read_text(encoding="utf-8"))

@@ -315,7 +315,8 @@ def test_files_streams_media_with_byte_ranges(snapshot, live_server, browser_run
 
 
 @pytest.mark.django_db(transaction=True)
-def test_media_viewer_marks_a_response_missing_its_video_header_unplayable(snapshot, live_server, browser_runtime):
+@pytest.mark.parametrize("filename", ["tail.mp4", "tail.mp4.part"])
+def test_media_viewer_marks_a_response_missing_its_video_header_unplayable(snapshot, live_server, browser_runtime, filename):
     from pathlib import Path
     from urllib.parse import urlsplit
 
@@ -329,17 +330,17 @@ def test_media_viewer_marks_a_response_missing_its_video_header_unplayable(snaps
     snapshot.permissions = "public"
     snapshot.save(update_fields=["permissions"])
     # A browser range request can save just the tail of the original MP4.
-    video = snapshot.output_dir / "responses/all/tail.mp4"
+    video = snapshot.output_dir / "responses/all" / filename
     video.parent.mkdir(parents=True, exist_ok=True)
     video.write_bytes((Path(__file__).parents[2] / "publicsite/assets/archivebox.mp4").read_bytes()[-32768:])
     ArchiveResult.objects.create(
         snapshot=snapshot,
         plugin="responses",
         status="succeeded",
-        output_str="all/tail.mp4",
-        output_files={"all/tail.mp4": {"size": video.stat().st_size, "mimetype": "video/mp4"}},
+        output_str=f"all/{filename}",
+        output_files={f"all/{filename}": {"size": video.stat().st_size, "mimetype": "video/mp4"}},
     )
-    source = f"http://{get_snapshot_host(snapshot.archive_path_from_db)}/responses/all/tail.mp4"
+    source = f"http://{get_snapshot_host(snapshot.archive_path_from_db)}/responses/all/{filename}"
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(
             executable_path=str(browser_runtime["chrome_binary"]),
@@ -348,6 +349,7 @@ def test_media_viewer_marks_a_response_missing_its_video_header_unplayable(snaps
         page = browser.new_page()
         page.goto(source + "?preview=1&card=media")
         expect(page.locator("#count")).to_have_text("1 item · 0 playable")
+        expect(page.get_by_role("alert")).to_have_text("Your browser could not play this file.")
         expect(page.locator("#stage")).to_contain_text("Your browser could not play this file")
         expect(page.locator("#stage video")).to_have_count(0)
         expect(page.locator("#download")).to_have_attribute("href", source + "?raw=1")

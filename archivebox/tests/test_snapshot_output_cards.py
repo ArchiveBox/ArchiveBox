@@ -1226,6 +1226,10 @@ def test_article_card_and_full_preview_share_one_reader(snapshot, live_server, b
         thumb = card.locator(".thumbnail-wrapper iframe")
         thumb.scroll_into_view_if_needed()
         title = "ArchiveBox consolelog preview fixture"
+        # Only the generated reader runs script. Its archived document must
+        # stay sandboxed even when the viewer needs to measure its height.
+        sandbox = thumb.content_frame.locator("#reader").get_attribute("sandbox")
+        assert sandbox is not None and "allow-scripts" not in sandbox.split()
         reader = thumb.content_frame.frame_locator("#reader")
         assert reader.locator("h1").inner_text(timeout=5000) == title
         assert thumb.get_attribute("loading") == "lazy"
@@ -2302,3 +2306,12 @@ def test_mobile_snapshot_long_title_uses_space_before_tags(snapshot, live_server
         assert tags_box["width"] <= (row.bounding_box()["width"] - gap) * 0.4 + 1
         assert first_tag_box["x"] - (title_box["x"] + title_box["width"]) <= gap + 1
         browser.close()
+
+
+def test_exported_image_viewer_escapes_title_and_url():
+    from archivebox.plugins.discovery import preview_views
+
+    document = preview_views("render_image").render_image('photo.jpg?x="abc"&y=2', 'Photo <1> & "2"')
+    assert "<title>Photo &lt;1&gt; &amp; &quot;2&quot;</title>" in document
+    assert 'src="photo.jpg?x=&quot;abc&quot;&amp;y=2"' in document
+    assert 'alt="Photo &lt;1&gt; &amp; &quot;2&quot;"' in document

@@ -10,11 +10,11 @@ from archivebox.misc.util import docstring, enforce_types
 
 EVENT_FLOW_DIAGRAM = """
 ┌─────────────────────────────────────────────────────────────────────────────┐
-│                           ArchiveBox / abx-dl Flow                         │
+│                           ArchiveBox / abx-dl Flow                          │
 ├─────────────────────────────────────────────────────────────────────────────┤
 │                                                                             │
 │  InstallEvent                                                               │
-│    └─ config.json > binaries                                       │
+│    └─ config.json > binaries                                                │
 │         └─ BinaryRequestEvent                                               │
 │              └─ abxpkg BinaryService builtin providers                      │
 │                   └─ BinaryEvent                                            │
