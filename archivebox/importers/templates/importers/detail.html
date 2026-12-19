@@ -8,6 +8,7 @@
   <p class="muted">{{ definition.provider|default:"Plugin unavailable" }} · {{ definition.title|default:source.feed }}</p>
 </header>
 {% if not definition %}<p class="notice">Reinstall the plugin to run this importer.</p>{% endif %}
+{% if definition %}{% plugin_ui definition.plugin "importers/setup" %}{% endif %}
 <div class="actions importer-actions">
   {% if definition %}
     <form method="post" action="{% url 'importers:action' source.pk 'preview' %}">{% csrf_token %}<button data-discovery-action {% if active %}disabled{% endif %}><svg class="admin-action-icon" aria-hidden="true"><use href="{{ icons }}#search"/></svg>Dry Run</button></form>

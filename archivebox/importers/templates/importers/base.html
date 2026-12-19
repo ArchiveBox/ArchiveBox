@@ -1,4 +1,6 @@
 {% extends "admin/base.html" %}
+{% load core_tags %}
+{% block footer %}{{ block.super }}{% plugin_ui "importers/providers" %}{% endblock %}
 {% block extrahead %}{{ block.super }}{{ form.media }}{% endblock %}
 {% block title %}{{ title }}{% endblock %}
 {% block extrastyle %}{{ block.super }}{% include "importers/style.html" %}{% endblock %}
