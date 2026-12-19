@@ -123,51 +123,6 @@ def plugin_count(name):
     return Coalesce(models.Subquery(counts.values("total")), 0)
 
 
-def tag_backoff_days(text):
-    """Match the latest capture once its next delay has elapsed."""
-    from django.db.models.functions import Coalesce, Greatest
-    from django.db.models.lookups import LessThanOrEqual
-    from archivebox.core.models import Snapshot, Tag
-    from archivebox.core.tag_util import tag_assignments_matching
-
-    tag, *days = (part.strip() for part in text.split(","))
-    # Each interval adds one bounded history lookup to the SQL expression.
-    tag = Tag._meta.get_field("name").clean(tag, None)
-    if not 1 <= len(days) <= 32 or any(not re.fullmatch("[0-9]{1,6}", d) or not 1 <= int(d) <= 365000 for d in days):
-        raise ValidationError("Enter a tag followed by 1 to 32 comma-separated delays in days.")
-
-    # Two captures with no persona belong together too. SQL NULL = NULL
-    # would otherwise silently discard their entire history.
-    def persona(field):
-        return Coalesce(Cast(field, models.CharField()), Value(""))
-
-    history = Snapshot.objects.alias(_persona=persona("crawl__persona_id")).filter(
-        url=OuterRef("url"),
-        crawl__created_by_id=OuterRef("crawl__created_by_id"),
-        _persona=persona(OuterRef("crawl__persona_id")),
-    )
-    recent = history.order_by("-created_at", "-pk")
-    # Tag.get_or_create_by_name reuses tags regardless of capitalization.
-    tagged = tag_assignments_matching(Q(name__iexact=tag)).filter(snapshot_id=OuterRef("pk"))
-    attempts = recent.annotate(_tagged=Exists(tagged)).values("_tagged")
-    # CASE stops at the first untagged capture. A fresh manual capture
-    # restarts the sequence, and exhausting every interval leaves no due date.
-    now = timezone.now()
-    cutoff = models.Case(
-        *[
-            models.When(~Coalesce(models.Subquery(attempts[i : i + 1]), Value(False)), then=Value(now - timedelta(days=int(delay))))
-            for i, delay in enumerate(days)
-        ],
-        output_field=models.DateTimeField(),
-    )
-    latest = Greatest("modified_at", Coalesce("downloaded_at", "modified_at"))
-    return (
-        Q(pk=models.Subquery(recent.values("pk")[:1]))
-        & ~Q(Exists(history.filter(status__in=Snapshot.OPEN_STATES)))
-        & Q(Coalesce(LessThanOrEqual(latest, cutoff), Value(False)))
-    )
-
-
 class RuleQuery:
     def __init__(self, folders=None, *, validate=False, freeze_limits=False):
         self._folders = folders
@@ -344,8 +299,6 @@ class RuleQuery:
 
     def advanced_term(self, field, lookup, text, stack):
         """Decode the builder's typed values, then apply its existing allowlist and cleaning."""
-        if field == "tags" and lookup == "backoff_days":
-            return tag_backoff_days(text)
         spec = self.specs.get(field, {})
         value = text
         try:

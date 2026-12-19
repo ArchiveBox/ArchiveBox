@@ -223,7 +223,7 @@ def _apply_model_action(action, instance, hook, payload):
     if kind == "new_crawl":
         from archivebox.api.snapshot_rules import new_crawl
 
-        return new_crawl(instance, action, payload, hook)
+        return new_crawl(instance, action, payload)
     if kind in CAPTURE_ACTIONS:
         return _apply_capture_action(action, instance)
     if kind == "add_tags":

@@ -12,7 +12,6 @@ from archivebox.api.webhooks import deliver_webhooks
 from archivebox.core.models import Snapshot
 from archivebox.core.smart_folders import RuleQuery
 from archivebox.crawls.models import Crawl
-from archivebox.misc.db import sqlite_immediate_transaction_mode
 from archivebox.misc.util import validate_url
 
 logger = logging.getLogger(__name__)
@@ -103,7 +102,7 @@ def tick(seen, cursor=None, *, active_ids=None):
     return ids[-1] if len(ids) == 1024 else None
 
 
-def new_crawl(snapshot, action, payload, rule):
+def new_crawl(snapshot, action, payload):
     original = snapshot.crawl
     tags = original.parse_tag_names(original.tags_str or "")
     if payload["event"] == "TAGGED" and snapshot.depth:
@@ -125,15 +124,7 @@ def new_crawl(snapshot, action, payload, rule):
     if "only_new" in action:
         config["ONLY_NEW"] = action["only_new"]
         overrides.pop("ONLY_NEW", None)
-    with sqlite_immediate_transaction_mode("default"), transaction.atomic():
-        # Earlier actions in the same delivery may deliberately change membership.
-        if rule.query and rule.actions[0].get("periodic") and action is rule.actions[1]:
-            # Multiple daemons can select the same snapshot on one pass.
-            # Read the search again after acquiring the lock so we can see
-            # any new seed committed by the previous writer.
-            source = Snapshot.objects.filter(pk=snapshot.pk)
-            if not source.select_for_update().exists() or not matching_snapshots(rule, source).exists():
-                return {}
+    with transaction.atomic():
         crawl = Crawl.objects.create(
             urls=url,
             created_by_id=original.created_by_id,

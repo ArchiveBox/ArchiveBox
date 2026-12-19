@@ -4,9 +4,8 @@ import pytest
 from django.utils import timezone
 
 from archivebox.api.models import Rule
-from archivebox.core.models import ArchiveResult, Snapshot, Tag
+from archivebox.core.models import Snapshot
 from archivebox.crawls.models import Crawl
-from archivebox.personas.models import Persona
 from archivebox.tests.conftest import run_archivebox_cmd
 
 
@@ -37,19 +36,25 @@ def test_initial_rules_survive_reinitialization(initialized_archive):
     assert "[('Retry articles', False)] []" in run("manage", "shell", "-c", state)
 
 
-@pytest.mark.django_db(transaction=True)
-def test_snapshot_rules(admin_user):
-    from importlib import import_module
-    from django.apps import apps
-    from django.db import connection
+def test_snapshot_rules(initialized_archive):
+    # Run against the initialized collection so the rule's Python subprocess
+    # and the scheduler both see the same database and archive directory.
+    from textwrap import dedent
+
+    script = dedent("""
+    from datetime import timedelta
+    from django.contrib.auth import get_user_model
+    from django.utils import timezone
+    from archivebox.api.models import Rule
     from archivebox.api.snapshot_rules import tick
+    from archivebox.core.models import ArchiveResult, Snapshot, Tag
+    from archivebox.crawls.models import Crawl
+    from archivebox.personas.models import Persona
 
-    # Transaction tests flush migration data between tests.
-    import_module("archivebox.api.migrations.0008_default_snapshot_rules").create_rules(apps, connection.schema_editor())
-
+    admin_user = get_user_model().objects.create_superuser(username="collector", password="testpassword")
     assert set(Rule.objects.values_list("signal", flat=True)) == {"UPDATE", "CAPTURE_COMPLETED", "TAGGED"}
     assert "~modified_at__past_days:2" in Rule.objects.get(signal="UPDATE").query
-    assert "tags__backoff_days:retry,4,16,64,180,180,180,180,180" in Rule.objects.get(signal="CAPTURE_COMPLETED").query
+    assert "~modified_at__past_days:4" in Rule.objects.get(signal="CAPTURE_COMPLETED").query
     seen = set()
     now = timezone.now()
     old = now - timedelta(days=5)
@@ -109,6 +114,12 @@ def test_snapshot_rules(admin_user):
         },
     )
     assert set(Snapshot.objects.filter(predicate)) == {failed, fresh}
+    # Open captures outside this owner and persona must not block the retry.
+    other = get_user_model().objects.create_user(username="other")
+    for owner, profile in ((other, persona), (admin_user, None)):
+        separate = Crawl.objects.create(urls=failed.url, created_by=owner, persona=profile)
+        Snapshot.objects.create(crawl=separate, url=failed.url)
+    attempts = Snapshot.objects.filter(url=failed.url, crawl__persona=persona, crawl__created_by=admin_user)
     retry_rule = Rule.objects.get(signal="CAPTURE_COMPLETED")
     Rule.objects.filter(pk=retry_rule.pk).update(enabled=False)
     tick(seen, active_ids=[str(stalled.pk), str(writing.pk), str(active.pk)])
@@ -125,6 +136,7 @@ def test_snapshot_rules(admin_user):
     assert stalled.status == "sealed" and stalled.retry_at is None
     retry = Crawl.objects.get(tags_str__contains="retry")
     assert retry.urls == failed.url and retry.max_depth == 2
+    assert retry.retry_at == retry.snapshot_set.get().retry_at == old + timedelta(days=4)
     assert retry.persona_id == persona.pk and retry.created_by_id == admin_user.pk
     assert retry.config == crawl.config
     assert retry.snapshot_set.get().config["PERMISSIONS"] == "private"
@@ -139,6 +151,22 @@ def test_snapshot_rules(admin_user):
     Snapshot.objects.filter(pk=stalled.pk).update(modified_at=old)
     tick(seen)
     assert set(Crawl.objects.filter(tags_str__contains="retry").values_list("urls", flat=True)) == {failed.url, stalled.url}
+    assert retry_rule.actions[1]["type"] == "python"
+    # The queue checks both dates independently. Neither may admit a job early.
+    for attempt, days in enumerate((16, 64, 180, 180, 180, 180, 180), 2):
+        current = attempts.get(status="queued")
+        assert current.retry_at == current.crawl.retry_at == old + timedelta(days=days)
+        assert current.crawl.persona_id == persona.pk
+        assert current.crawl.created_by_id == admin_user.pk
+        assert current.tags.filter(name="retry").exists()
+        assert attempts.count() == attempt + 1
+        ArchiveResult.objects.create(snapshot=current, plugin="wget", status="failed")
+        assert current.seal()
+        Snapshot.objects.filter(pk=current.pk).update(modified_at=old)
+        tick(seen)
+
+    # Even a restart years later cannot restart an exhausted sequence.
+    Snapshot.objects.filter(pk=current.pk).update(modified_at=now - timedelta(days=3650))
     recovered = Snapshot.objects.get(url=stalled.url, tags__name="retry")
     assert recovered.tags.filter(name="stalled").exists()
     ArchiveResult.objects.create(snapshot=recovered, plugin="wget", status="succeeded", output_size=512)
@@ -146,103 +174,16 @@ def test_snapshot_rules(admin_user):
     Snapshot.objects.filter(pk=recovered.pk).update(modified_at=now - timedelta(days=365))
     Snapshot.objects.filter(pk=fresh.pk).update(downloaded_at=now, modified_at=old)
     tick(set())
-    assert Crawl.objects.filter(tags_str__contains="retry").count() == 2
-
-
-@pytest.mark.django_db(transaction=True)
-def test_retry_backoff_stops_after_eight_attempts(admin_user):
-    from importlib import import_module
-    from django.apps import apps
-    from django.db import connection
-    from archivebox.api.snapshot_rules import tick
-
-    import_module("archivebox.api.migrations.0008_default_snapshot_rules").create_rules(apps, connection.schema_editor())
-    url = "https://qualiacomputing.com/2017/04/10/political-peacocks/"
-    crawl = Crawl.objects.create(urls=url, created_by=admin_user)
-    current = Snapshot.objects.create(crawl=crawl, url=url)
-    for attempt, days in enumerate([4, 16, 64, 180, 180, 180, 180, 180], 1):
-        ArchiveResult.objects.create(snapshot=current, plugin="wget", status="failed")
-        assert current.seal()
-        # Check both sides of each boundary. A new set on every pass also
-        # exercises restarts while a previously queued attempt is still open.
-        cutoff = timezone.now() - timedelta(days=days)
-        Snapshot.objects.filter(pk=current.pk).update(modified_at=cutoff + timedelta(hours=1))
-        tick(set())
-        assert Crawl.objects.count() == attempt
-        Snapshot.objects.filter(pk=current.pk).update(modified_at=cutoff - timedelta(hours=1))
-        tick(set())
-        tick(set())
-        assert Crawl.objects.count() == attempt + 1
-        current = Snapshot.objects.order_by("-created_at", "-pk").first()
-        assert current.tags.filter(name="retry").exists()
-    ArchiveResult.objects.create(snapshot=current, plugin="wget", status="failed")
-    assert current.seal()
-    Snapshot.objects.filter(pk=current.pk).update(modified_at=timezone.now() - timedelta(days=3650))
-    tick(set())
-    assert Crawl.objects.count() == 9
-
-    # A fresh untagged capture starts its own sequence, independent of the
-    # older failures. A successful retry makes the original ineligible.
-    manual = Snapshot.objects.create(crawl=Crawl.objects.create(urls=url, created_by=admin_user), url=url)
-    ArchiveResult.objects.create(snapshot=manual, plugin="wget", status="failed")
-    assert manual.seal()
-    Snapshot.objects.filter(pk=manual.pk).update(modified_at=timezone.now() - timedelta(days=5))
-    tick(set())
-    assert Crawl.objects.count() == 11
-    saved = Snapshot.objects.order_by("-created_at", "-pk").first()
-    ArchiveResult.objects.create(snapshot=saved, plugin="wget", status="succeeded", output_size=500)
-    assert saved.seal()
-    Snapshot.objects.filter(pk=saved.pk).update(modified_at=timezone.now() - timedelta(days=366))
-    tick(set())
-    assert Crawl.objects.count() == 11
-
-
-@pytest.mark.django_db(transaction=True)
-def test_backoff_in_editor(admin_client, admin_user, django_user_model):
-    from archivebox.api.snapshot_rules import tick
-    from archivebox.tests.test_webhook_views import post, webhook_input
-
-    url = "https://www.sqlite.org/lang.html"
-    other = django_user_model.objects.create_user(username="other")
-    persona = Persona.objects.create(name="reading", created_by=admin_user)
-
-    def capture(owner, profile=None):
-        crawl = Crawl.objects.create(urls=url, created_by=owner, persona=profile)
-        return Snapshot.objects.create(crawl=crawl, url=url)
-
-    Tag.objects.create(name="Again")
-    first = capture(admin_user)
-    assert first.seal()
-    Snapshot.objects.filter(pk=first.pk).update(modified_at=timezone.now() - timedelta(days=2))
-    capture(other)
-    capture(admin_user, persona)
-    payload = webhook_input(
-        name="Read again",
-        signal="CAPTURE_COMPLETED",
-        enabled=True,
-        actions=[
-            {"type": "search", "query": "tags__backoff_days:again,3,9", "periodic": True},
-            {"type": "new_crawl", "tags": "again"},
-        ],
-    )
-    assert not post(admin_client, "preview/", payload).json()["objects"]
-    payload["actions"][0]["query"] = "tags__backoff_days:again,1,9"
-    assert [o["id"] for o in post(admin_client, "preview/", payload).json()["objects"]] == [str(first.pk)]
-    response = post(admin_client, "save/", payload)
-    assert response.status_code == 200, response.content
-    payload["id"] = response.json()["hook"]["id"]
-    tick(set())
-    next_capture = Snapshot.objects.get(tags__name="Again")
-    assert next_capture.crawl.created_by_id == admin_user.pk
-    assert not post(admin_client, "preview/", payload).json()["objects"]
-    assert next_capture.seal()
-    Snapshot.objects.filter(pk=next_capture.pk).update(modified_at=timezone.now() - timedelta(days=2))
-    # The crawl reuses the existing capitalization of the tag. The search
-    # must recognize it as an attempt or the schedule could loop forever.
-    assert not post(admin_client, "preview/", payload).json()["objects"]
-    for value in ("again", "again,0", "again,-1", "again,1,", "again,999999", ",1", "again,1.5"):
-        payload["actions"][0]["query"] = f"tags__backoff_days:{value}"
-        assert post(admin_client, "preview/", payload).status_code == 400
+    assert attempts.count() == 9
+    assert Snapshot.objects.filter(url=stalled.url).count() == 2
+    assert Snapshot.objects.filter(url=fresh.url).count() == 1
+    retry_rule.refresh_from_db()
+    assert retry_rule.num_uses_failed == 0, retry_rule.last_response
+    print("Verified eight retries")
+    """)
+    result = run_archivebox_cmd(["manage", "shell", "-c", script], cwd=initialized_archive)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "Verified eight retries" in result.stdout
 
 
 @pytest.mark.django_db(transaction=True)

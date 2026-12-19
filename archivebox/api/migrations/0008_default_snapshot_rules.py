@@ -69,8 +69,52 @@ def create_rules(apps, schema_editor, *, reverse=False):
             {"type": "add_tags", "add_tags": "stalled"},
         ],
     )
-    # A few unavailable formats can coexist with many useful outputs.
-    # The delays count from each seal. Stop after the last tagged attempt.
+    # Keep the delay calculation in the rule's editable Python action.
+    retry_code = """\
+MAX_RETRIES = 8
+
+
+def retry_days(attempt):
+    return min(4 * 4**attempt, 180)
+
+
+import sys
+from datetime import timedelta
+from archivebox.config.django import setup_django
+
+setup_django()
+from django.db import transaction
+from archivebox.api.snapshot_rules import new_crawl
+from archivebox.core.models import Snapshot
+from archivebox.crawls.models import Crawl
+from archivebox.misc.db import sqlite_immediate_transaction_mode
+
+# Recheck under the lock so other runners see the new crawl.
+with sqlite_immediate_transaction_mode("default"), transaction.atomic():
+    source = Snapshot.objects.select_for_update().get(pk=sys.argv[1])
+    history = Snapshot.objects.filter(
+        url=source.url,
+        crawl__created_by_id=source.crawl.created_by_id,
+        crawl__persona_id=source.crawl.persona_id,
+    ).order_by("-created_at", "-pk")
+    recent = list(history.values_list("pk", flat=True)[:MAX_RETRIES])
+    if recent[0] != source.pk or history.filter(status__in=Snapshot.OPEN_STATES).exists():
+        sys.exit()
+
+    # Count consecutive retries. An untagged capture starts over.
+    retries = set(history.filter(pk__in=recent, tags__name__iexact="retry").values_list("pk", flat=True))
+    attempt = next((i for i, pk in enumerate(recent) if pk not in retries), len(recent))
+    if attempt >= MAX_RETRIES:
+        sys.exit()
+
+    last = max(source.modified_at, source.downloaded_at or source.modified_at)
+    due = last + timedelta(days=retry_days(attempt))
+    job = new_crawl(source, {"tags": "retry"}, {"event": sys.argv[3]})
+    # Either queue can start work, so publish both dates atomically.
+    Crawl.objects.filter(pk=job["crawl_id"]).update(retry_at=due)
+    Snapshot.objects.filter(pk=job["snapshot_id"]).update(retry_at=due)
+    print(job, due)
+"""
     create(
         "↻ Auto-retry-failed-snapshots",
         "CAPTURE_COMPLETED",
@@ -79,13 +123,13 @@ def create_rules(apps, schema_editor, *, reverse=False):
                 "type": "search",
                 "periodic": True,
                 "query": (
-                    "status:sealed tags__backoff_days:retry,4,16,64,180,180,180,180,180 AND (\n"
+                    "status:sealed ~modified_at__past_days:4 ~downloaded_at__past_days:4 AND (\n"
                     "  (tags__name__exact:stalled AND ~tags__name__exact:retry) OR\n"
                     "  (failed_plugins__gte:4 AND failed_plugins__gte:saved_plugins) OR\n"
                     "  (failed_plugins__gt:0 AND saved_plugins__exact:0)\n)"
                 ),
             },
-            {"type": "new_crawl", "tags": "retry"},
+            {"type": "python", "code": retry_code},
         ],
     )
     tag = tags.filter(name__iexact="depth=1").first()
