@@ -632,8 +632,16 @@ def trim_snapshot(storage, pk, checkpoint, excess, cutoff):
     # manifests, crawl metadata, hardlinks and uncatalogued outputs local.
     # Carry the primary key into the final check. Looking up each path by
     # snapshot alone repeatedly scans thousands of sibling response files.
-    outputs = File.objects.filter(snapshot=snapshot, archiveresult__snapshot=snapshot).values_list("pk", "path", "size")
     prefix = root.relative_to(storage.location).as_posix() + "/"
+    catalog = File.objects.filter(snapshot=snapshot)
+    # Joining all results here can repeat a full snapshot index scan per hook.
+    # Check ownership only on the individual row immediately before removal.
+    outputs = catalog.filter(archiveresult__isnull=False).values_list("pk", "path", "size")
+    # Old checkpoints often retain only sidecars. Avoid transferring thousands
+    # of already evicted paths. For larger inventories use the snapshot index
+    # alone so the IN list stays within SQLite's parameter budget.
+    if len(completed) <= 256:
+        outputs = outputs.filter(path__in=[prefix + name for name in completed])
     freed = 0
     # Within the oldest capture, reclaim the largest files first. A single
     # PDF can satisfy the excess without touching thousands of small assets.
@@ -663,7 +671,7 @@ def trim_snapshot(storage, pk, checkpoint, excess, cutoff):
         # Check both conditions in the same database snapshot. A separate
         # query per condition doubles network round trips to a remote index
         # and leaves a window for a rerun between the two checks.
-        if not outputs.filter(Exists(rows), pk=file_id, path=name, size=size).exists():
+        if not catalog.filter(Exists(rows), archiveresult__snapshot=snapshot, pk=file_id, path=name, size=size).exists():
             if not rows.exists():
                 break
             continue

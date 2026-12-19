@@ -698,11 +698,25 @@ def test_eviction_rechecks_snapshot_and_catalog_together(snapshot, settings, tmp
     # largest output. Reclaiming it alone satisfies this pass's excess.
     with django_assert_num_queries(3) as queries:
         assert trim_snapshot(storage, snapshot.pk, checkpoint, len(image), time.time()) == len(image)
+    # Enumerate only local candidates. The ownership join belongs on the
+    # final recheck so a snapshot with many hooks needs only one index scan.
+    assert '"storage_file"."path" IN' in queries[1]["sql"]
+    assert '"core_archiveresult"' not in queries[1]["sql"]
+    assert '"core_archiveresult"."snapshot_id" =' in queries[-1]["sql"]
     # Without the primary key, each output can scan every sibling again.
     assert '"storage_file"."id" =' in queries[-1]["sql"].partition(" WHERE ")[2]
     assert not (root / "screenshot.png").exists()
     assert (root / "screenshot.json").read_bytes() == files["screenshot.json"]
     assert "screenshot/screenshot.png" not in read_checkpoint(checkpoint)
+    # A path still in the checkpoint cannot authorize eviction if its result
+    # now belongs to another snapshot, even when the contents match exactly.
+    other = type(snapshot).objects.create(crawl=snapshot.crawl, url="https://www.postgresql.org/docs/current/")
+    result = ArchiveResult.objects.create(snapshot=other, plugin="screenshot", status="succeeded")
+    name = (root / "screenshot.json").relative_to(CONSTANTS.ARCHIVE_DIR).as_posix()
+    assert File.objects.filter(snapshot=snapshot, path=name).update(archiveresult=result) == 1
+    assert trim_snapshot(storage, snapshot.pk, checkpoint, 1, time.time()) == 0
+    assert (root / "screenshot.json").read_bytes() == files["screenshot.json"]
+    assert "screenshot/screenshot.json" in read_checkpoint(checkpoint)
     for name, data in files.items():
         assert (bucket / (root / name).relative_to(CONSTANTS.ARCHIVE_DIR)).read_bytes() == data
 
