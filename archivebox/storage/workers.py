@@ -297,12 +297,26 @@ def upload_claim(capture):
         notify_storage_upload(capture.pk)
 
 
-def upload_capture(capture, storage, since=0, *, candidates=None, previews=False):
+def captured_on_peer(snapshot):
+    from archivebox.machine.models import Process
+    from archivebox.storage.cleanup import destination
+
+    # The upload claim serializes writes, but a peer can still have files
+    # from an abandoned attempt. Allow any worker that produced a result,
+    # including a late one. Stop at its first hook on the common path.
+    hooks = snapshot.process_set.filter(parent__isnull=False)
+    if hooks.filter(machine_id=Process.current().machine_id).exists():
+        return False
+    # Imported processes can lack a runner or belong to another collection.
+    return hooks.filter(machine__config___ARCHIVE_STORAGE_WORKER=destination()).exists()
+
+
+def upload_capture(capture, storage, since=0, *, candidates=None, previews=False, automatic=False):
     with ExitStack() as stack:
-        _upload_capture(capture, storage, since, candidates, stack, previews)
+        _upload_capture(capture, storage, since, candidates, stack, previews, automatic or previews)
 
 
-def _upload_capture(capture, storage, since, candidates, stack, previews):
+def _upload_capture(capture, storage, since, candidates, stack, previews, automatic):
     from abx_dl.output_files import guess_mimetype
     from archivebox.core.models import ArchiveResult, Snapshot
     from archivebox.storage.cleanup import queue_peer_cleanup
@@ -432,11 +446,15 @@ def _upload_capture(capture, storage, since, candidates, stack, previews):
             raise RuntimeError(f"Lost upload claim for {capture.pk}")
         if isinstance(capture, Snapshot):
             if known is None:
+                # Check once under the claim, before catalog changes or PUTs.
+                # Explicit migrations, reruns and deletions can run on a peer.
+                if started := read_checkpoint(marker).get("started"):
+                    reruns = rerun_outputs(capture, started, prefix)
+                elif automatic and captured_on_peer(capture):
+                    return
                 # Publish the catalog before any PUT. A crash, a late file or
                 # another host with no local checkpoint must reconcile that
                 # prefix. Legacy paths may already contain stored aliases.
-                if started := read_checkpoint(marker).get("started"):
-                    reruns = rerun_outputs(capture, started, prefix)
                 registered = register_snapshots([capture], ArchiveResult, File, capture._state.db)
                 new = (
                     not completed
@@ -724,7 +742,7 @@ def reconcile(storage, verified, *, since=None, retry=None, max_bytes=0, min_age
             before = time.time_ns()
             # Only a complete pass can establish the cache size. On such a
             # pass the same stat supplies both upload and eviction decisions.
-            upload_capture(capture, storage, 0 if since is None else verified.get(key, 0), candidates=candidates)
+            upload_capture(capture, storage, 0 if since is None else verified.get(key, 0), candidates=candidates, automatic=True)
             verified[key] = before
             retry.discard(identity)
         except UploadBusy:

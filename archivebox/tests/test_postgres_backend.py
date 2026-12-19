@@ -1217,6 +1217,107 @@ assert archive_storage().restore(entry.path.name).read_text() == Snapshot.object
     for data, env in (nodes[0], nodes[2]):
         run_archivebox_cmd(["manage", "shell", "-c", refresh], cwd=data, env=env, check=True)
 
+    # An interrupted worker kept the first attempt's manifest and preview.
+    # Let it see the peer's seal before the peer gets its first upload claim.
+    capture = (
+        common
+        + """
+from archivebox.core.models import ArchiveResult
+from archivebox.machine.models import Machine, Process
+from archivebox.storage.backends import archive_storage
+from archivebox.storage.workers import checkpoint_path, reconcile, upload_capture
+storage = archive_storage()
+snapshot, _ = Snapshot.objects.get_or_create(crawl=Crawl.objects.get(), url="https://www.postgresql.org/support/", defaults={"status": "started"})
+preview = snapshot.output_dir / "screenshot/screenshot.png"
+index = snapshot.output_dir / "index.jsonl"
+remote = bucket / snapshot.output_dir.relative_to(storage.location)
+"""
+    )
+    abandoned = (
+        capture
+        + """
+preview.parent.mkdir(parents=True)
+preview.write_bytes(b"first attempt")
+snapshot.write_index_jsonl()
+"""
+    )
+    run_archivebox_cmd(["manage", "shell", "-c", abandoned], cwd=nodes[0][0], env=nodes[0][1], check=True)
+    finish = (
+        capture
+        + """
+from django.utils import timezone
+preview.parent.mkdir(parents=True)
+preview.write_bytes(b"second attempt")
+hook = Process.objects.create(machine=Machine.current(), parent=Process.current(), process_type="hook", status="exited")
+ArchiveResult.objects.create(snapshot=snapshot, plugin="screenshot", process=hook, status="succeeded",
+    start_ts=timezone.now(), end_ts=timezone.now(), output_files={"screenshot.png": {"size": preview.stat().st_size}})
+assert snapshot.seal()
+snapshot.write_index_jsonl()
+"""
+    )
+    run_archivebox_cmd(["manage", "shell", "-c", finish], cwd=nodes[2][0], env=nodes[2][1], check=True)
+    stale = (
+        capture
+        + """
+before = index.read_bytes()
+upload_capture(snapshot, storage, previews=True)
+assert not remote.exists(), "abandoned preview was published"
+retry = set()
+reconcile(storage, {}, retry=retry)
+assert not remote.exists(), "abandoned index was published"
+assert not File.objects.filter(snapshot=snapshot).exists()
+assert not checkpoint_path(storage, snapshot).exists()
+assert (Snapshot, snapshot.pk) not in retry
+assert preview.read_bytes() == b"first attempt" and index.read_bytes() == before
+"""
+    )
+    result = run_archivebox_cmd(["manage", "shell", "-c", stale], cwd=nodes[0][0], env=nodes[0][1])
+    assert result.returncode == 0, result.stderr
+    winner = (
+        capture
+        + """
+upload_capture(snapshot, storage, previews=True)
+assert (remote / "screenshot/screenshot.png").read_bytes() == b"second attempt"
+reconcile(storage, {})
+assert (remote / "index.jsonl").read_bytes() == index.read_bytes()
+"""
+    )
+    run_archivebox_cmd(["manage", "shell", "-c", winner], cwd=nodes[2][0], env=nodes[2][1], check=True)
+
+    # A late result from another worker needs neither a second seal nor
+    # a local copy of the original machine's manifest.
+    late_result = (
+        capture
+        + """
+assert not index.exists()
+late = snapshot.output_dir / "title/title.txt"
+late.parent.mkdir(parents=True)
+late.write_text(snapshot.url)
+hook = Process.objects.create(machine=Machine.current(), parent=Process.current(), process_type="hook", status="exited")
+ArchiveResult.objects.create(snapshot=snapshot, plugin="title", process=hook, status="succeeded",
+    output_files={"title.txt": {"size": late.stat().st_size}})
+reconcile(storage, {})
+assert (remote / "title/title.txt").read_text() == snapshot.url
+assert (remote / "screenshot/screenshot.png").read_bytes() == b"second attempt"
+"""
+    )
+    run_archivebox_cmd(["manage", "shell", "-c", late_result], cwd=nodes[1][0], env=nodes[1][1], check=True)
+
+    # The late writer does not make the interrupted node a producer.
+    recheck = (
+        capture
+        + """
+retry = set()
+reconcile(storage, {}, retry=retry)
+assert (Snapshot, snapshot.pk) not in retry, "abandoned copy was retried"
+assert not checkpoint_path(storage, snapshot).exists()
+assert preview.read_bytes() == b"first attempt"
+assert (remote / "screenshot/screenshot.png").read_bytes() == b"second attempt"
+"""
+    )
+    result = run_archivebox_cmd(["manage", "shell", "-c", recheck], cwd=nodes[0][0], env=nodes[0][1])
+    assert result.returncode == 0, result.stderr
+
 
 def test_unreachable_postgres_cannot_boot_with_local_storage(tmp_path):
     import sys
