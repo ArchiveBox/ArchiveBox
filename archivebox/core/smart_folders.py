@@ -102,6 +102,27 @@ def field_spec(name, field):
     }
 
 
+# Count plugins, not attempts. A hook can report multiple results and a
+# successful metadata-only operation need not have saved any output.
+PLUGIN_COUNTS = {
+    "failed_plugins": Q(status="failed"),
+    "saved_plugins": Q(status="succeeded", output_size__gt=0),
+}
+
+
+def plugin_count(name):
+    from django.db.models.functions import Coalesce
+    from archivebox.core.models import ArchiveResult
+
+    counts = (
+        ArchiveResult.objects.filter(PLUGIN_COUNTS[name], snapshot_id=OuterRef("pk"))
+        .order_by()
+        .values("snapshot_id")
+        .annotate(total=models.Count("plugin", distinct=True))
+    )
+    return Coalesce(models.Subquery(counts.values("total")), 0)
+
+
 class RuleQuery:
     def __init__(self, folders=None, *, validate=False, freeze_limits=False):
         from archivebox.core.models import Folder
@@ -191,6 +212,17 @@ class RuleQuery:
     @lru_cache(maxsize=1)
     def schema():
         result = [field_spec(name, field) for name, (field, _) in model_fields().items() if name != "folder"]
+        for name in PLUGIN_COUNTS:
+            result.append(
+                dict(
+                    name=name,
+                    label=name.replace("_", " ").capitalize(),
+                    type="number",
+                    operators=["exact", "gt", "gte", "lt", "lte"],
+                    choices=[],
+                    units=[],
+                ),
+            )
         result[:0] = [
             {
                 "name": "folder",
@@ -335,6 +367,13 @@ class RuleQuery:
             spec = self.specs.get(name)
             if not spec or lookup not in spec["operators"]:
                 raise ValidationError("Choose a supported model field and comparison.")
+            if name in PLUGIN_COUNTS:
+                if isinstance(value, str) and value in PLUGIN_COUNTS:
+                    rhs = plugin_count(value)
+                else:
+                    rhs = models.PositiveIntegerField().clean(value, None)
+                count = plugin_count(name)
+                return Q(count.get_lookup(lookup)(count, rhs))
             negative = lookup in {"not_exact", "not_contains", "not_in", "not_in_folder"}
             lookup = {"not_exact": "exact", "not_contains": "icontains", "not_in": "in", "not_in_folder": "in_folder"}.get(lookup, lookup)
             if name == "folder":
