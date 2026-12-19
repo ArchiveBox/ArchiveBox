@@ -913,9 +913,11 @@ class CrawlRunner:
         if self.snapshot_tasks and (self._memory_batch_remaining or not self._memory_peak_cost):
             return
         if self._memory_baseline is not None and self._memory_baseline > 0:
-            # A short child between 2s samples or shared Chrome heap shrinkage can hide growth; reserve the measured whole-tree baseline.
-            observed_cost = self._memory_peak_cost or self._memory_baseline
             prior_cost = resource_admission.observed_snapshot_cost
+            # A trailing sibling can finish after the batch peak was consumed,
+            # or Chrome can shrink between samples. Neither measures a new
+            # per-snapshot cost. Only use the resident tree for a cold start.
+            observed_cost = self._memory_peak_cost or prior_cost or self._memory_baseline
             # Reserve a larger peak immediately. After a smaller batch, halve
             # the gap to its measured cost: a single heavy page otherwise
             # prices ordinary pages like it for many more complete captures.
@@ -928,7 +930,7 @@ class CrawlRunner:
             if self._observed_snapshot_cost > observed_cost:
                 source = "prior_decay"
             elif self._memory_peak_sample is None:
-                source = "baseline_fallback"
+                source = "prior" if prior_cost else "baseline_fallback"
             else:
                 source = "sampled_peak"
                 sample, tracked, growth, sample_prior_cost = self._memory_peak_sample

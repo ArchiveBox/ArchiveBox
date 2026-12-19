@@ -67,7 +67,12 @@ def test_runner_relearns_capture_cost_while_slots_refill(crawl, replacement_mb, 
             assert not runner.snapshot_tasks[remaining].done()
             assert growth <= runner._observed_snapshot_cost < peak
             assert resource_admission.observed_snapshot_cost == runner._observed_snapshot_cost
+            # Finishing the last sibling without any additional growth gives
+            # no new measurement. The idle process tree is already resident.
+            learned = runner._observed_snapshot_cost
             await finish(remaining)
+            assert runner._observed_snapshot_cost == learned
+            assert resource_admission.observed_snapshot_cost == learned
         finally:
             for child in children.values():
                 if child.returncode is None:
