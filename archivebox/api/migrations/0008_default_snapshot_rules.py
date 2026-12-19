@@ -70,7 +70,7 @@ def create_rules(apps, schema_editor, *, reverse=False):
         ],
     )
     # A few unavailable formats can coexist with many useful outputs.
-    # Count distinct plugins and exclude retries to keep failures bounded.
+    # The delays count from each seal. Stop after the last tagged attempt.
     create(
         "↻ Auto-retry-failed-snapshots",
         "CAPTURE_COMPLETED",
@@ -79,9 +79,8 @@ def create_rules(apps, schema_editor, *, reverse=False):
                 "type": "search",
                 "periodic": True,
                 "query": (
-                    "status:sealed ~modified_at__past_days:4 ~downloaded_at__past_days:4\n"
-                    "~tags__name__exact:retry AND (\n"
-                    "  tags__name__exact:stalled OR\n"
+                    "status:sealed tags__backoff_days:retry,4,16,64,180,180,180,180,180 AND (\n"
+                    "  (tags__name__exact:stalled AND ~tags__name__exact:retry) OR\n"
                     "  (failed_plugins__gte:4 AND failed_plugins__gte:saved_plugins) OR\n"
                     "  (failed_plugins__gt:0 AND saved_plugins__exact:0)\n)"
                 ),
