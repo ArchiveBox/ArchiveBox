@@ -1121,7 +1121,7 @@
     const editURLList = document.getElementById('edit-url-list');
     const urlEditorShell = urlTextarea.closest('.url-editor-shell');
     const bulkUploadSize = 8 * 1024 * 1024;
-    const dropZone = document.querySelector('.url-editor-column');
+    const importUpload = document.getElementById('import-upload');
     let pendingFileReads = 0;
     let fileReadQueue = Promise.resolve();
 
@@ -1148,6 +1148,8 @@
 
     function importURLFiles(files) {
         if (!files.length) return;
+        // Keep Bulk Import open if the picker was cancelled. Show the draft and any read errors together.
+        showImport(false);
         pendingFileReads++;
         setUploadStatus('Reading files…');
         const errors = [];
@@ -1206,6 +1208,7 @@
         });
     }
 
+    importUpload.addEventListener('click', () => fileInput.click());
     uploadButton.addEventListener('click', () => fileInput.click());
     fileInput.addEventListener('change', function() {
         const files = Array.from(fileInput.files);
@@ -1217,13 +1220,13 @@
         if (!Array.from(event.dataTransfer.types).includes('Files')) return;
         event.preventDefault();
         event.dataTransfer.dropEffect = 'copy';
-        dropZone.classList.add('url-file-dragover');
+        form.classList.add('url-file-dragover');
     });
     document.addEventListener('dragleave', function(event) {
-        if (!event.relatedTarget) dropZone.classList.remove('url-file-dragover');
+        if (!event.relatedTarget) form.classList.remove('url-file-dragover');
     });
     document.addEventListener('drop', function(event) {
-        dropZone.classList.remove('url-file-dragover');
+        form.classList.remove('url-file-dragover');
         if (!Array.from(event.dataTransfer.types).includes('Files')) return;
         event.preventDefault();
         importURLFiles(Array.from(event.dataTransfer.files));

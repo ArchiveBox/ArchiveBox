@@ -132,7 +132,7 @@ def test_url_rule_composer_uses_crawl_filter_semantics(initialized_archive):
         stop_archivebox_process(server)
 
 
-def test_add_rule_composer_and_concurrency_save_existing_values(initialized_archive, browser_runtime):
+def test_add_rule_composer_and_concurrency_save_existing_values(initialized_archive, browser_runtime, tmp_path):
     root = initialized_archive
     create_admin_and_token(root)
     port = get_free_port()
@@ -178,11 +178,30 @@ def test_add_rule_composer_and_concurrency_save_existing_values(initialized_arch
             expect(whole_domain).to_be_visible()
             import_urls.click()
             expect(page.locator("#submit")).to_be_hidden()
-            expect(page.get_by_role("link", name=re.compile("Importers"))).to_have_attribute("href", "/admin/importers/")
-            expect(page.get_by_role("link", name=re.compile("Browser extension"))).to_have_attribute(
-                "href",
-                "https://extension.archivebox.io/",
-            )
+            imports = page.locator("#import-options")
+            assert imports.evaluate("panel => panel.offsetWidth === document.querySelector('.add-tasks').offsetWidth")
+            assert imports.evaluate("panel => panel.scrollWidth <= panel.clientWidth")
+            for label, href in {
+                "Social Media": "/admin/importers/",
+                "Via browser extension": "https://extension.archivebox.io/",
+                "ArchiveBox for iOS": "https://app.archivebox.io/",
+                "ArchiveBox for Android": "https://android.archivebox.io/",
+                "REST API": "/api/v1/docs#/ArchiveBox%20CLI%20Sub-Commands/archivebox_api_v1_cli_cli_add",
+                "CLI": "https://github.com/ArchiveBox/ArchiveBox/wiki/Usage#import-a-list-of-urls-from-a-text-file",
+            }.items():
+                link = imports.get_by_role("link", name=label, exact=True)
+                expect(link).to_be_visible()
+                expect(link).to_have_attribute("href", href)
+                expect(link).to_have_attribute("target", "_blank")
+            source = tmp_path / "links.txt"
+            source.write_text("https://www.w3.org/DesignIssues/Architecture.html")
+            with page.expect_file_chooser() as picker:
+                imports.get_by_role("button", name="Upload file (or drag)").click()
+            picker.value.set_files(source)
+            expect(save).to_have_attribute("aria-pressed", "true")
+            expect(page.locator('[name="url"]')).to_have_value("https://example.com/docs/article\n" + source.read_text())
+            page.locator('[name="url"]').fill("https://example.com/docs/article")
+            import_urls.click()
             follow = page.get_by_role("button", name=re.compile("Follow links"))
             follow.click()
             expect(page.locator('[name="url"]')).to_have_value("https://example.com/docs/article")

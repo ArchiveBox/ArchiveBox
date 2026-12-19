@@ -18,6 +18,7 @@
     {% include 'plugins/config_quantity.html' %}
     {% if can_override_crawl_config %}{% include 'plugins/config_assets.html' %}{% endif %}
     {% endif %}
+    <link rel="stylesheet" href="{% static 'library/folders.css' %}" />
     <link rel="stylesheet" href="{% static 'add.css' %}" />
     <script src="{% static 'add-input-handoff.js' %}" defer></script>
     <link rel="stylesheet" href="{% static 'tag-badges.css' %}" />
@@ -27,7 +28,6 @@
     {# Discover the folder dialog's assets with the form, before parsing the settings panels. #}
     <link rel="stylesheet" href="{% static 'search/field.css' %}" />
     <script src="{% static 'search/field.js' %}" defer></script>
-    <link rel="stylesheet" href="{% static 'library/folders.css' %}" />
     <script src="{% static 'library/folders.js' %}" defer></script>
     {% endif %}
     {% if not stdout %}
@@ -103,29 +103,8 @@
                         <svg class="add-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-4-4 4 4 4-4M4 14v6h16v-6"/></svg>Bulk Import
                     </button>
                 </div>
-                <div id="import-options" hidden>
-                    {% if can_override_crawl_config %}
-                    <a href="{% url 'importers:index' %}" target="_blank" rel="noopener">
-                        <svg class="add-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 11a8 8 0 0 1 8 8M5 4a15 15 0 0 1 15 15"/><circle cx="5" cy="19" r="1"/></svg>
-                        <span>Search results, social media, RSS feeds and more</span><strong>Importers ↗</strong>
-                    </a>
-                    {% endif %}
-                    <a href="https://extension.archivebox.io/" target="_blank" rel="noopener">
-                        <svg class="add-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M6.5 6.5h.01m3 0h.01"/></svg>
-                        <span>Bookmarks, browsing history or links from your phone</span><strong>Browser extension ↗</strong>
-                    </a>
-                    {% url 'opencode-agent' as agent_url %}
-                    {% if can_override_crawl_config and agent_url %}
-                    {% url 'admin:machine_machine_change' current_machine.pk as settings_url %}
-                    <a href="{% if request.archivebox_config.OPENCODE_ENABLED %}{{ agent_url }}{% else %}{{ settings_url }}#id_plugin_config__opencode__OPENCODE_ENABLED{% endif %}" target="_blank" rel="noopener">
-                        <svg class="add-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 4c0 5-3 8-8 8 5 0 8 3 8 8 0-5 3-8 8-8-5 0-8-3-8-8ZM19 2v6m-3-3h6"/></svg>
-                        <span>Describe a custom crawl in your own words</span><strong>{% if request.archivebox_config.OPENCODE_ENABLED %}Ask{% else %}Set up{% endif %} the AI agent ↗</strong>
-                    </a>
-                    {% endif %}
-                    <button type="button" id="follow-links" aria-controls="crawl-fields">
-                        <svg class="add-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="12" r="2.5"/><circle cx="18" cy="5" r="2.5"/><circle cx="18" cy="19" r="2.5"/><path d="m8.2 10.7 7.6-4.4m-7.6 7 7.6 4.4"/></svg>
-                        <span>Follow links from a starting page</span><strong>Set up crawl →</strong>
-                    </button>
+                <div id="import-options" class="library-import-menu" hidden>
+                    {% include "core/library_import_menu.html#import_rows" with bulk_import=True menu_id="import-options" %}
                 </div>
                 <div id="crawl-fields">
                 <div class="form-section">
