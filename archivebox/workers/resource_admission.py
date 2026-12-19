@@ -295,7 +295,7 @@ class ResourceAdmission:
             self._concurrency = max(1, self._concurrency // 2)
             self._last_growth = now
         elif now - self._last_growth >= 10:
-            # After a measured warmup, independent plugin limits can fill
+            # With a memory estimate, independent plugin limits can fill
             # several slots at once. Never jump back up after pressure.
             target = initial if self._last_growth == float("-inf") else 1
             self._concurrency = min(ceiling, max(target, self._concurrency + 1))
@@ -311,6 +311,7 @@ class ResourceAdmission:
         crawl_id: str | None = None,
         minimum_free: int = 0,
         active_memory: int | None = None,
+        initial: int = 1,
     ) -> int:
         slots, _ = self.snapshot_slot_decision(
             configured,
@@ -319,6 +320,7 @@ class ResourceAdmission:
             crawl_id=crawl_id,
             minimum_free=minimum_free,
             active_memory=active_memory,
+            initial=initial,
         )
         return slots
 

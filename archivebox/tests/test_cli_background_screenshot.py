@@ -52,7 +52,7 @@ def test_breadth_first_downloads_before_navigation_and_hashes_after_cleanup(init
 
     env = {**os.environ, "ABXPKG_LIB_DIR": str(browser_runtime["lib_dir"]), "ARCHIVEBOX_BREADTH_FIRST": '{"chrome":1,"wget":2,"git":1}'}
     env.update(resolve_abxpkg_chrome_env(browser_runtime["lib_dir"], env))
-    # The two siblings are eligible together after the warmup. They share a
+    # These URLs are eligible together on a parallel runner. They share a
     # hostname, so even the early downloads must wait for the previous seal.
     urls = [recursive_test_site["root_url"], *recursive_test_site["child_urls"][:2]]
     captured = run_archivebox_cmd(

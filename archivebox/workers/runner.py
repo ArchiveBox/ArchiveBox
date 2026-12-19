@@ -671,7 +671,12 @@ class CrawlRunner:
                 self._observed_snapshot_cost = resource_admission.observed_snapshot_cost
                 max_concurrent_snapshots = resource_admission.snapshot_limit(int(self.base_config.get("CRAWL_MAX_CONCURRENT_SNAPSHOTS", 0)))
                 self.max_concurrent_snapshots = max_concurrent_snapshots
-                self.snapshot_semaphore = asyncio.Semaphore(max_concurrent_snapshots)
+                window = max_concurrent_snapshots
+                if self.plugin_queues is not None:
+                    self.plugin_queues.bind(self.bus)
+                    window = int(self.base_config.get("CRAWL_MAX_CONCURRENT_SNAPSHOTS", 0)) or window
+                    self.plugin_queues.window = window
+                self.snapshot_semaphore = asyncio.Semaphore(window)
                 live_ui = self._create_live_ui()
                 self._live_ui = live_ui
                 with live_ui if live_ui is not None else nullcontext():
@@ -851,7 +856,23 @@ class CrawlRunner:
                     return True
                 continue
             await self.heartbeat_active_leases()
-            done, _pending = await asyncio.wait(pending_tasks, timeout=RESOURCE_RECHECK_SECONDS, return_when=asyncio.FIRST_COMPLETED)
+            # Idle downloads can make room for another URL before a single
+            # snapshot seals. Coalesce completions without polling faster.
+            wake = None
+            if self.plugin_queues is not None and not stop_scheduling:
+                wake = asyncio.create_task(self.plugin_queues.refill.wait())
+            try:
+                done, _pending = await asyncio.wait(
+                    [*pending_tasks, wake] if wake else pending_tasks,
+                    timeout=RESOURCE_RECHECK_SECONDS,
+                    return_when=asyncio.FIRST_COMPLETED,
+                )
+            finally:
+                if wake:
+                    wake.cancel()
+            if self.plugin_queues is not None and wake is not None and wake in done:
+                done.remove(wake)
+                self.plugin_queues.refill.clear()
             if not done:
                 if not stop_scheduling:
                     await refill()
@@ -898,6 +919,8 @@ class CrawlRunner:
             # a task does not attribute its resident bytes to its siblings.
             growth = max(0, sample.total_bytes - baseline)
             tracked = len(snapshot_ids)
+            if self.plugin_queues is not None:
+                tracked = max(1, tracked - self.plugin_queues.parked())
             peak = growth // max(1, tracked)
             if peak > self._memory_peak_cost:
                 if not self._memory_batch_remaining:
@@ -1023,15 +1046,24 @@ class CrawlRunner:
         active_memory = await self._observe_snapshot_memory() if active_snapshot_ids else None
         if any(task.done() for task in self.snapshot_tasks.values()):
             return None
+        active = len(active_snapshot_ids)
+        if self.plugin_queues is not None and (parked := self.plugin_queues.parked()):
+            # Keep idle attempts leased and inside the configured snapshot
+            # window. Their resident memory is already excluded from headroom.
+            # Don't credit it against the remaining active captures' growth.
+            active -= parked
+            active_memory = None
         available_slots, pressure = resource_admission.snapshot_slot_decision(
             self.max_concurrent_snapshots,
-            len(active_snapshot_ids),
+            active,
             self._observed_snapshot_cost,
             crawl_id=str(self.crawl.id),
             minimum_free=minimum_free,
             active_memory=active_memory,
             initial=self.initial_concurrency,
         )
+        if self.plugin_queues is not None:
+            available_slots = min(available_slots, max(0, self.plugin_queues.window - len(active_snapshot_ids)))
         return active_snapshot_ids, available_slots, pressure
 
     async def enqueue_pending_snapshots_from_projection(self) -> None:
@@ -1052,7 +1084,10 @@ class CrawlRunner:
 
         await sync_to_async(self.crawl.refresh_from_db, thread_sensitive=True)()
         config = await sync_to_async(lambda: get_config(crawl=self.crawl, overrides=self.config_overrides), thread_sensitive=True)()
-        self.max_concurrent_snapshots = resource_admission.snapshot_limit(int(config["CRAWL_MAX_CONCURRENT_SNAPSHOTS"]))
+        configured = int(config["CRAWL_MAX_CONCURRENT_SNAPSHOTS"])
+        self.max_concurrent_snapshots = resource_admission.snapshot_limit(configured)
+        if self.plugin_queues is not None:
+            self.plugin_queues.window = configured or self.max_concurrent_snapshots
 
         admission = await self._snapshot_admission_capacity(minimum_free=int(config["MEMORY_MIN_FREE"]))
         if admission is None:
@@ -1487,7 +1522,12 @@ class CrawlRunner:
         output_dir = Path(self.crawl_output_dir)
         plugins = self.catalog.select(self.selected_plugins)
         if self.plugin_queues is not None:
-            self.initial_concurrency = max((self.plugin_queues.limits.get(name, 1) for name in plugins), default=1)
+            limits = self.plugin_queues.limits
+            self.initial_concurrency = max((limits.get(name, 1) for name in plugins), default=1)
+            if all(name in limits and name in plugins for name in ("chrome", "wget")) and not {"headers", "staticfile"}.intersection(
+                plugins,
+            ):
+                self.initial_concurrency = max(self.initial_concurrency, limits["wget"] + limits["chrome"])
         config["ABX_RUNTIME"] = "archivebox"
         if self.requested_plugins is not None:
             _enable_requested_plugins(config, plugins)
@@ -1553,6 +1593,10 @@ class CrawlRunner:
             self.root_crawl_start_event_id = event.event_id
             scheduling_error: BaseException | None = None
             try:
+                if self.plugin_queues is not None and self.initial_concurrency > 1 and self._observed_snapshot_cost is None:
+                    # Use the post-setup resident tree as a conservative first
+                    # estimate until we have real per-capture measurements.
+                    self._observed_snapshot_cost = await asyncio.to_thread(resource_admission.process_tree_memory)
                 if self.initial_snapshot_ids is not None:
                     next_snapshot = 0
                     minimum_free = int(self.base_config["MEMORY_MIN_FREE"])
@@ -1594,6 +1638,7 @@ class CrawlRunner:
                             0,
                             self._observed_snapshot_cost,
                             crawl_id=str(self.crawl.id),
+                            initial=self.initial_concurrency,
                             minimum_free=minimum_free,
                         )
                         if self._initial_snapshot_admitted:
@@ -1614,6 +1659,7 @@ class CrawlRunner:
                         0,
                         self._observed_snapshot_cost,
                         crawl_id=str(self.crawl.id),
+                        initial=self.initial_concurrency,
                         minimum_free=int(self.base_config["MEMORY_MIN_FREE"]),
                     )
                     if self._initial_snapshot_admitted:
@@ -1788,12 +1834,21 @@ class CrawlRunner:
 
                 await asyncio.to_thread(publish_input)
 
-            preparation_handler = self.bus.on(SnapshotEvent, prepare_snapshot)
+            async def project_cleanup(event: SnapshotCleanupEvent) -> None:
+                if event.snapshot_id == snapshot_id and snapshot_id not in self._deleting_snapshot_ids:
+                    await self.snapshot_service.on_SnapshotCleanupEvent(event)
+
+            # This serial phase listener must follow the generic cleanup owner:
+            # first stop/flush producers, then publish their final metadata. An
+            # IO error remains inside abx-dl's handled-failure boundary, before
+            # the one terminal fact and its short DB projection.
             service = HookSnapshotService
             if self.plugin_queues is not None:
                 from archivebox.workers.breadth_first import BreadthFirstSnapshotService
 
-                service = partial(BreadthFirstSnapshotService, queues=self.plugin_queues)
+                service = partial(BreadthFirstSnapshotService, queues=self.plugin_queues, prepare=prepare_snapshot, publish=project_cleanup)
+            else:
+                preparation_handler = self.bus.on(SnapshotEvent, prepare_snapshot)
             snapshot_service = service(
                 self.bus,
                 url=snapshot["url"],
@@ -1806,15 +1861,8 @@ class CrawlRunner:
                 abort_requested=snapshot_abort_requested,
             )
 
-            async def project_cleanup(event: SnapshotCleanupEvent) -> None:
-                if event.snapshot_id == snapshot_id and snapshot_id not in self._deleting_snapshot_ids:
-                    await self.snapshot_service.on_SnapshotCleanupEvent(event)
-
-            # This serial phase listener must follow the generic cleanup owner:
-            # first stop/flush producers, then publish their final metadata. An
-            # IO error remains inside abx-dl's handled-failure boundary, before
-            # the one terminal fact and its short DB projection.
-            cleanup_handler = self.bus.on(SnapshotCleanupEvent, project_cleanup)
+            if self.plugin_queues is None:
+                cleanup_handler = self.bus.on(SnapshotCleanupEvent, project_cleanup)
             snapshot_event = None
             projected = False
             try:
@@ -1875,8 +1923,9 @@ class CrawlRunner:
                     await self.enqueue_pending_snapshots_from_projection()
 
             finally:
-                self.bus.off(SnapshotEvent, preparation_handler)
-                self.bus.off(SnapshotCleanupEvent, cleanup_handler)
+                if self.plugin_queues is None:
+                    self.bus.off(SnapshotEvent, preparation_handler)
+                    self.bus.off(SnapshotCleanupEvent, cleanup_handler)
                 snapshot_service.close()
                 # Projection and snapshot cleanup have finished. Historical
                 # capture results now live in the database; only active work
