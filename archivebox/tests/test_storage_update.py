@@ -676,6 +676,41 @@ def test_persona_sync_stages_private_files_on_peer(snapshot, bucket, settings, c
 
 
 @pytest.mark.django_db(transaction=True)
+def test_large_source_rescan_streams_and_detects_same_size_changes(snapshot, bucket, settings):
+    import tracemalloc
+    from archivebox.storage.inputs import sync_sources
+
+    settings.ARCHIVE_STORAGE_UPLOAD = True
+    local = CONSTANTS.SOURCES_DIR / f"{snapshot.pk}.txt"
+    local.parent.mkdir(parents=True, exist_ok=True)
+    data = (snapshot.url.encode() + b"\n") * 200000
+    local.write_bytes(data)
+    try:
+        sync_sources()
+        (original,) = (bucket / "sources").glob(f"*/{local.name}")
+        encrypted = original.read_bytes()
+        # The source already exists on both sides. Rechecking its version
+        # must not allocate another entire import on every worker thread.
+        tracemalloc.start()
+        try:
+            sync_sources()
+            _, peak = tracemalloc.get_traced_memory()
+        finally:
+            tracemalloc.stop()
+        assert peak < local.stat().st_size
+        assert list((bucket / "sources").glob(f"*/{local.name}")) == [original]
+        assert original.read_bytes() == encrypted
+
+        with local.open("r+b") as source:
+            source.write(b"#")
+        sync_sources()
+        assert len(list((bucket / "sources").glob(f"*/{local.name}"))) == 2
+        assert original.read_bytes() == encrypted
+    finally:
+        local.unlink(missing_ok=True)
+
+
+@pytest.mark.django_db(transaction=True)
 def test_sources_mirror_without_exposing_raw_urls(snapshot, bucket, settings):
     from archivebox.storage.inputs import sync_sources
 
