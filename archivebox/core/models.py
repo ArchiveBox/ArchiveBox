@@ -5739,7 +5739,10 @@ class ArchiveResult(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithNotes):
         # queue is idle, outside the hook-result write hot path.
         # Skip ModelWithOutputDir.save() to avoid creating index.json in plugin directories
         # Call the Django Model.save() directly instead
-        models.Model.save(self, *args, **kwargs)
+        from archivebox.api.webhook_events import check_hook_subscriptions
+
+        with check_hook_subscriptions(self, update_fields, kwargs.get("using") or self._state.db):
+            models.Model.save(self, *args, **kwargs)
         if refresh_snapshot_size:
             current_snapshot_id = self.snapshot_id
             snapshot_ids = {snapshot_id for snapshot_id in (old_snapshot_id, current_snapshot_id) if snapshot_id}
