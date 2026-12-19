@@ -332,6 +332,8 @@ def test_queue_eta_from_real_completion_rate(admin_user, crawl, live_server, bro
             page.locator('input[type="submit"]').click()
             page.wait_for_url(f"{origin}/admin/")
             expect(page.locator("#orchestrator-text")).to_have_text(f"0 - {label}")
+            expect(page.locator("#metric-throughput")).to_be_visible()
+            expect(page.locator("#metric-throughput")).to_contain_text(f"{completed} URLs/hr")
         finally:
             browser.close()
 
