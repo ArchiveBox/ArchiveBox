@@ -2334,7 +2334,7 @@ def test_snapshot_rows_on_mobile_tablet_and_desktop(configured_snapshot_admin, b
             "plugin": "chrome_extension_singlefile",
             "files": SimpleUploadedFile("singlefile.html", payload, content_type="text/html"),
         },
-        **api_auth_headers(token.token, django_client=True),
+        **{**api_auth_headers(token.token, django_client=True), "HTTP_HOST": urlsplit(configured_snapshot_admin.url).netloc},
     )
     assert uploaded.status_code == 200, uploaded.content
     today.refresh_from_db()

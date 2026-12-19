@@ -86,6 +86,7 @@ def test_full_viewers_render_saved_sibling_files(snapshot, live_server, browser_
     snapshot.permissions = "public"
     snapshot.save(update_fields=["permissions"])
     image = (Path(__file__).parents[2] / "publicsite/assets/social-card.png").read_bytes()
+    image_width = int.from_bytes(image[16:20], "big")  # PNG IHDR width
     source_name = "capture-source-" * 8 + ".png"
     # These literal title characters must survive JSON, HTML and DOM rendering.
     caption = ' & "quoted" <metadata-marker>'
@@ -139,7 +140,7 @@ def test_full_viewers_render_saved_sibling_files(snapshot, live_server, browser_
             if plugin in {"gallerydl", "responses", "liteparse"}:
                 expect(page.get_by_role("button", name="Icon grid")).to_have_attribute("aria-pressed", "true")
                 expect(page.locator("#gallery .tile")).to_have_count(1)
-                page.wait_for_function("document.querySelector('#gallery img')?.naturalWidth > 0")
+                expect(page.locator("#gallery img")).to_have_js_property("naturalWidth", image_width)
                 if plugin == "gallerydl":
                     page.locator("#gallery .tile > a").click()
                     expect(page.locator("#preview")).to_be_visible()
@@ -170,7 +171,7 @@ def test_full_viewers_render_saved_sibling_files(snapshot, live_server, browser_
             elif plugin == "seo":
                 expect(page.locator(".link-copy")).to_contain_text("Saved social title" + caption)
                 expect(page.locator("metadata-marker")).to_have_count(0)
-                page.wait_for_function("document.querySelector('.site-icon')?.naturalWidth > 0")
+                expect(page.locator(".site-icon")).to_have_js_property("naturalWidth", image_width)
             elif plugin == "git":
                 listing = page.frame_locator("#repository-archive iframe")
                 expect(listing.locator("#entries")).to_contain_text("README.md")
