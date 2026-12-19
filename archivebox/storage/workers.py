@@ -385,9 +385,10 @@ def _upload_capture(capture, storage, since, candidates, stack, previews, automa
     native_paths = {}
     jobs = {}
     checkpoint_size = len(completed)
+    checkpoint_changed = False
 
     def finish_uploads(keep=0):
-        nonlocal failure, checkpoint_size
+        nonlocal failure, checkpoint_size, checkpoint_changed
         if not jobs:
             return
         replaced = []
@@ -396,7 +397,9 @@ def _upload_capture(capture, storage, since, candidates, stack, previews, automa
             try:
                 digest = job.result()
             except Exception as exc:
-                completed.pop(relative, None)
+                if relative in completed:
+                    del completed[relative]
+                    checkpoint_changed = True
                 failure = failure or exc
             else:
                 if known is not None and name in known:
@@ -409,6 +412,7 @@ def _upload_capture(capture, storage, since, candidates, stack, previews, automa
                             fields["archiveresult_id"] = replacement[0]
                         catalog.filter(snapshot=capture, path=name).update(**fields)
                 completed[relative] = [*signature, digest]
+                checkpoint_changed = True
             if len(jobs) <= keep:
                 break
         if replaced:
@@ -419,9 +423,13 @@ def _upload_capture(capture, storage, since, candidates, stack, previews, automa
         # of saved entries between writes keeps total disk traffic linear.
         # A restart compares uncheckpointed objects against the bucket. Flush
         # replacements immediately and always persist the final partial batch.
-        if not keep or replaced or len(completed) >= 2 * checkpoint_size:
+        # An unchanged remote conflict has to be rechecked, but rewriting
+        # and fsyncing every successful sibling cannot resolve it. Carry
+        # changes across batches even when the last batch entirely fails.
+        if checkpoint_changed and (not keep or replaced or len(completed) >= 2 * checkpoint_size):
             save_checkpoint(checkpoint, completed)
             checkpoint_size = len(completed)
+            checkpoint_changed = False
 
     batch_size = 64
     for batch in batched(chain((first,), paths), batch_size):

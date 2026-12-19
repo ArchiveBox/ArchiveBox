@@ -947,7 +947,9 @@ def test_local_open_preserves_missing_file_error(snapshot, settings):
 
 
 def test_worker_retries_without_another_seal(snapshot, settings, tmp_path):
-    from archivebox.storage.workers import reconcile
+    import os
+
+    from archivebox.storage.workers import checkpoint_path, read_checkpoint, reconcile
 
     bucket = tmp_path / "bucket"
     settings.STORAGES = {
@@ -957,6 +959,8 @@ def test_worker_retries_without_another_seal(snapshot, settings, tmp_path):
     local = snapshot.output_dir / "title/title.txt"
     local.parent.mkdir(parents=True, exist_ok=True)
     local.write_text(snapshot.url)
+    other = local.with_name("description.txt")
+    other.write_text("First version")
     assert snapshot.seal()
     remote = bucket / local.relative_to(CONSTANTS.ARCHIVE_DIR)
     remote.parent.mkdir(parents=True)
@@ -964,11 +968,35 @@ def test_worker_retries_without_another_seal(snapshot, settings, tmp_path):
     storage = storages["archive"]
     verified, retry = {}, set()
     since = reconcile(storage, verified, retry=retry)
-    since = reconcile(storage, verified, since=since, retry=retry)
+    checkpoint = checkpoint_path(storage, snapshot)
+    published = remote.with_name(other.name)
+    assert published.read_bytes() == other.read_bytes()
+    assert "title/title.txt" not in read_checkpoint(checkpoint)
+
+    # A rejected object must still be checked, but it has no new progress
+    # to persist. Keep the original open so an inode cannot be reused.
+    with checkpoint.open("rb") as previous:
+        since = reconcile(storage, verified, since=since, retry=retry)
+        assert checkpoint.stat().st_ino == os.fstat(previous.fileno()).st_ino
     assert (type(snapshot), snapshot.pk) in retry and remote.read_text() == snapshot.url.upper()
+    # A late file must make progress even while the conflict remains.
+    late = local.with_name("late.txt")
+    late.write_text("Another result")
+    since = reconcile(storage, verified, since=since, retry=retry)
+    assert remote.with_name(late.name).read_bytes() == late.read_bytes()
+    assert "title/late.txt" in read_checkpoint(checkpoint)
+
+    # Losing verification for a changed file must be persisted even if
+    # there are no successful uploads in this pass.
+    other.write_text("Updated version")
+    since = reconcile(storage, verified, since=since, retry=retry)
+    assert "title/description.txt" not in read_checkpoint(checkpoint)
+    assert published.read_text() == "First version"
+    published.unlink()
     remote.unlink()
     reconcile(storage, verified, since=since, retry=retry)
     assert not retry and remote.read_text() == snapshot.url
+    assert published.read_bytes() == other.read_bytes()
 
 
 def test_eviction_preserves_in_place_rewrite(tmp_path):
