@@ -896,3 +896,22 @@ def test_admin_detail_preserves_explicit_result_output_path(client, admin_user, 
     favicon = re.search(r'<img src="([^"]+)" alt="Favicon"', page)
     assert favicon is not None
     assert favicon.group(1).endswith("/favicon/selected.ico")
+
+
+@override_settings(PUBLIC_INDEX=True)
+def test_public_progress_shares_the_list_bar_and_only_sends_changed_outputs(client, list_collection):
+    private, started = list_collection
+    private.config = {"PERMISSIONS": "private"}
+    private.save(update_fields=["config"])
+    private.refresh_from_db()
+    assert private.permissions == "private"
+    response = client.get(f"/progress.json?rows={private.pk},{started.pk}", HTTP_HOST=WEB_TEST_HOST)
+    assert response.status_code == 200
+    assert set(response.json()) == {str(started.pk)}
+    status, bar, title, url, files, version, kind = response.json()[str(started.pk)]
+    assert (status, title, kind) == ("started", started.title, "screenshot")
+    _assert_hook_progress(fromstring(f"<div>{bar}</div>"))
+    assert "screenshot/screenshot.png" in url and 'data-tooltip="Images"' in files
+    refresh = client.get(f"/progress.json?rows={started.pk}:{version}", HTTP_HOST=WEB_TEST_HOST)
+    assert refresh.json()[str(started.pk)] == [status, bar, title, "", None, version, kind]
+    assert client.get(f"/progress.json?poll=1&rows={started.pk}", HTTP_HOST=WEB_TEST_HOST).status_code == 403

@@ -140,9 +140,70 @@ def _sampled_runner():
         return cache.get_or_set("progress-runner", _runner, timeout=15)
 
 
+def _list_progress(request, *, public=False):
+    from archivebox.core.admin_site import archivebox_admin
+    from archivebox.core.admin_snapshots import SnapshotAdmin
+    from archivebox.core.list_results_util import _archive_result_from_row, load_snapshot_list_results
+    from archivebox.core.models import Snapshot
+    from archivebox.core.permissions import public_snapshots_queryset
+    from archivebox.core.templatetags.core_tags import plugin_card
+    from archivebox.core.views import PublicIndexView
+    from archivebox.plugins.discovery import get_snapshot_thumbnail_card_order
+
+    # Use the same bounded projection and escaped links as the initial page.
+    # Never fetch the raw wget/response manifests or read archived files here.
+    keys = {key: count for key, _, count in (item.partition(":") for item in request.GET["rows"].split(",")[:20])}
+    rows = Snapshot.objects.filter(pk__in=[k for k in keys if len(k) == 32 and all(c in "0123456789abcdef" for c in k)])
+    if public:
+        rows = public_snapshots_queryset(rows)
+    elif not request.user.is_superuser:
+        rows = rows.filter(crawl__created_by=request.user)
+    # Queued snapshots still belong to the page's normal preview loader.
+    rows = rows.exclude(status="queued").select_related("crawl__created_by").only(*PublicIndexView()._base_public_snapshot_fields())
+    summaries = load_snapshot_list_results(rows, images_only=True)
+    order = get_snapshot_thumbnail_card_order()
+    cards = sorted(order.keys() - set(get_snapshot_role_names("primary_preview")), key=order.__getitem__)
+    admin = SnapshotAdmin(Snapshot, archivebox_admin)
+    admin.request = request
+    result = {}
+    for row in rows:
+        summary = summaries[row.pk]
+        row._admin_output_results = summary.results
+        counts = row._admin_progress_stats = row.get_progress_stats(counts=summary.status_counts)
+        _, title, path = row.live_preview
+        # An unrelated successful hook should never retransmit a cover.
+        old_count, _, old_image = keys[str(row.pk)].partition(":")
+        count = str(counts["succeeded"])
+        kind = "image"
+        if summary.thumbnail_image_paths:
+            kind = "screenshot"
+            path = summary.thumbnail_image_paths[0][1]
+        elif not path or "favicon" in path:
+            # Request a single existing card in its isolated snapshot origin.
+            # Text-only cards shouldn't displace a real page image.
+            available = summary.first_succeeded_by_plugin(with_output=True)
+            card = next((available[name] for name in cards if name in available), None)
+            if card and card.plugin in get_snapshot_role_names("list_icon"):
+                path = card.embed_path() or path
+            elif card:
+                kind = "card"
+                context = {"request": request, "card_is_thumbnail": True, "card_modified_at": row.created_at}
+                path = plugin_card(context, _archive_result_from_row(card))
+        image = sha256(path.encode()).hexdigest()[:12] if path else ""
+        if image == old_image:
+            path = ""
+        elif path and kind != "card" and not path.startswith("data:image/jpeg;"):
+            path = build_snapshot_url(str(row.pk), path, request=request, config=request.archivebox_config)
+        files = admin.files(row) if count != old_count else None
+        result[str(row.pk)] = [row.status, admin.status_with_progress(row), row.title or title, path, files, f"{count}:{image}", kind]
+    return result
+
+
 def _add_telemetry(payload, request, *, background=False):
     if not payload["is_admin"]:
         return
+    if not background and request.GET.get("rows"):
+        payload["rows"] = _list_progress(request)
     if request.GET.get("metrics") == "1" or request.GET.get("collection") == "1":
         from archivebox.progressmonitor.collection import collection_summary
 
@@ -214,6 +275,8 @@ def live_progress_view(request, *, authorized_snapshot=None):
         crawl_id_filter = (request.GET.get("crawl_id") or "").strip().replace("-", "")
         is_admin = is_admin_user(request)
 
+        if request.GET.get("rows") and not request.GET.get("poll") and request.archivebox_config.PUBLIC_INDEX:
+            return JsonResponse(_list_progress(request, public=True))
         scoped_snapshot = None
         if snapshot_id_filter:
             import uuid as _uuid
@@ -260,6 +323,7 @@ def live_progress_view(request, *, authorized_snapshot=None):
                 request.scheme,
                 request.get_host(),
                 *scope.values(),
+                request.GET.get("rows", ""),
                 request.GET.get("more_snapshots", ""),
                 request.GET.get("metrics"),
                 request.GET.get("collection"),

@@ -2085,7 +2085,6 @@ class PublicIndexView(ListView):
         # plus the few manifest entries their links need (list_results_util).
         list_results = load_snapshot_list_results(snapshots)
         list_icon_plugins = set(get_snapshot_role_names("list_icon"))
-        icon_metadata = {}
         from archivebox.core.admin_site import archivebox_admin
         from archivebox.core.admin_snapshots import SnapshotAdmin
 
@@ -2095,19 +2094,7 @@ class PublicIndexView(ListView):
             summary = list_results[snapshot.id]
             snapshot._admin_output_results = summary.results
             snapshot._public_icon_renderer = icon_admin.files
-            status_counts = summary.status_counts
-            snapshot._icons_compact = True
-            snapshot._icons_plugin_metadata = icon_metadata
-            snapshot._icons_output_sizes = summary.output_sizes
-            snapshot._icons_archive_results = summary.first_succeeded_by_plugin()
-            snapshot._icons_progress_stats = {
-                "total": len(summary.results),
-                "succeeded": status_counts[ArchiveResult.StatusChoices.SUCCEEDED],
-                "failed": status_counts[ArchiveResult.StatusChoices.FAILED],
-                "running": status_counts[ArchiveResult.StatusChoices.STARTED],
-                "skipped": status_counts[ArchiveResult.StatusChoices.SKIPPED],
-                "noresults": status_counts[ArchiveResult.StatusChoices.NORESULTS],
-            }
+            snapshot._icons_progress_stats = snapshot.get_progress_stats(counts=summary.status_counts)
             snapshot.num_outputs_cached = snapshot._icons_progress_stats["succeeded"]
             snapshot._tags_str_cached = ",".join(tag_names_by_snapshot[str(snapshot.id)])
             snapshot._snapshot_card_results = summary.results

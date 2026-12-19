@@ -21,6 +21,7 @@ from tempfile import TemporaryDirectory
 from typing import TYPE_CHECKING, Any, Literal, TextIO, cast
 
 from asgiref.sync import sync_to_async
+from django.core.cache import caches
 from django.core.exceptions import ValidationError
 from django.db.models import OuterRef, Q, Subquery
 from django.utils import timezone
@@ -673,8 +674,7 @@ class CrawlRunner:
                 if algorithm == "urls-all-at-once" or (algorithm == "auto" and self.crawl.max_depth > 1):
                     from archivebox.workers.breadth_first import PluginQueues
 
-                    queues = self.plugin_queues = PluginQueues(self.crawl.max_depth)
-                    queues.bind(self.bus)
+                    queues = self.plugin_queues = PluginQueues(self.bus, self.crawl.max_depth)
                     window = queues.window = int(self.base_config["CRAWL_MAX_CONCURRENT_SNAPSHOTS"]) or window
                     if queues.depth:
                         self.process_service.stdout_filter = lambda line: not queues.full or _stream_hook_stdout(line)
@@ -860,21 +860,17 @@ class CrawlRunner:
             await self.heartbeat_active_leases()
             # Idle downloads can make room for another URL before a single
             # snapshot seals. Coalesce completions without polling faster.
-            wake = None
-            if self.plugin_queues is not None and not stop_scheduling:
-                wake = asyncio.create_task(self.plugin_queues.refill.wait())
+            queues = self.plugin_queues
+            wake = asyncio.create_task(queues.refill.wait()) if queues and not stop_scheduling else None
             try:
-                done, _pending = await asyncio.wait(
-                    [*pending_tasks, wake] if wake else pending_tasks,
-                    timeout=RESOURCE_RECHECK_SECONDS,
-                    return_when=asyncio.FIRST_COMPLETED,
-                )
+                waiting = [*pending_tasks, wake] if wake else pending_tasks
+                done, _pending = await asyncio.wait(waiting, timeout=RESOURCE_RECHECK_SECONDS, return_when=asyncio.FIRST_COMPLETED)
             finally:
                 if wake:
                     wake.cancel()
-            if self.plugin_queues is not None and wake is not None and wake in done:
+            if queues and wake in done:
                 done.remove(wake)
-                self.plugin_queues.refill.clear()
+                queues.refill.clear()
             if not done:
                 if not stop_scheduling:
                     await refill()
@@ -1859,6 +1855,9 @@ class CrawlRunner:
                 snapshot_cleanup_phase_timeout=snapshot_phase_timeout,
                 abort_requested=snapshot_abort_requested,
             )
+
+            # The lists need the planned hook count before the first completion.
+            await caches["thumbnails"].aset(f"live:{snapshot_id}", (len(snapshot_service.hooks), "", ""), 3600)
 
             # This serial phase listener must follow the generic cleanup owner:
             # first stop/flush producers, then publish their final metadata. An

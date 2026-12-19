@@ -1135,6 +1135,8 @@
         const requestUrl = new URL(progressEndpoint);
         const sampledAt = Math.min(latestMetrics?.sampled_at || 0, latestCollection?.sampled_at || 0);
         if (!sampledAt || serverNowMs() / 1000 - sampledAt >= 60) requestUrl.searchParams.set('metrics', '1');
+        const rows = !backgroundPolling && window.archiveboxLibraryLayout?.liveRows();
+        if (rows?.length) requestUrl.searchParams.set('rows', rows);
         if (backgroundPolling) requestUrl.searchParams.set('background', '1');
         if (omittedTree) requestUrl.searchParams.set('tree', '0');
         else if (requestedBucket) requestUrl.searchParams.set('more_snapshots', requestedBucket);
@@ -1158,6 +1160,7 @@
                     idleMessage.style.color = '#f85149';
                     return;
                 }
+                if (data.rows) window.archiveboxLibraryLayout.updateRows(data.rows);
                 monitor.classList.toggle('is-guest', data.is_admin === false);
                 // An empty live snapshot has no cards to update. Load its final
                 // server-rendered results once, without interrupting opened files.

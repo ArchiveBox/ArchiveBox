@@ -359,13 +359,8 @@ class ResourceAdmission:
             return self.slots_for_headroom(configured, active, observed_cost, headroom), None
         previous_limit = self._concurrency
         # Only partial I/O pressure can reach here with a measured stall.
-        ceiling = self.concurrency_limit(
-            configured,
-            pressure=self._io_stalled,
-            now=time.monotonic(),
-            partial_io=self._io_stalled,
-            initial=initial,
-        )
+        stalled = self._io_stalled
+        ceiling = self.concurrency_limit(configured, pressure=stalled, now=time.monotonic(), partial_io=stalled, initial=initial)
         slots = self.slots_for_headroom(ceiling, active, observed_cost, headroom, active_memory=active_memory)
         first_slot = int(active == 0)
         parallel_headroom = None

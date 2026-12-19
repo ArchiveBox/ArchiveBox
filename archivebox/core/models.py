@@ -15,6 +15,7 @@ from urllib.parse import urlparse, urlsplit
 
 from django.conf import settings
 from django.contrib import admin
+from django.core.cache import caches
 from django.core.exceptions import ObjectDoesNotExist, ValidationError
 from django.db import IntegrityError, connections, models, transaction
 from django.db.models import Case, F, Q, QuerySet, Sum, Value, When
@@ -3482,10 +3483,12 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
 
         from archivebox.core.routes_util import build_snapshot_detail_path, build_snapshot_index_path, get_snapshot_output_anchor
 
-        compact_icons = self.__dict__.get("_icons_compact", False)
+        # Public rows and live updates share the admin's file piles. Keep
+        # the separate path-based renderer for exports and standalone icons.
+        if "_public_icon_renderer" in self.__dict__:
+            return self._public_icon_renderer(self)
 
         def calc_icons():
-            from archivebox.core.list_results_util import ListResult
             from archivebox.plugins.output_groups import (
                 OUTPUT_GROUPS,
                 display_plugin_name,
@@ -3495,75 +3498,16 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
                 plugin_output_sizes,
             )
 
-            precomputed_archive_results = self.__dict__.get("_icons_archive_results")
-            if precomputed_archive_results is not None and compact_icons:
-                archive_results = {
-                    plugin: result if isinstance(result, (ArchiveResult, ListResult)) else True
-                    for plugin, result in (
-                        precomputed_archive_results.items()
-                        if isinstance(precomputed_archive_results, dict)
-                        else ((plugin, True) for plugin in precomputed_archive_results)
-                    )
-                }
-                output_sizes = self.__dict__.get("_icons_output_sizes")
-                if output_sizes is None:
-                    output_sizes = plugin_output_sizes(result for result in archive_results.values() if isinstance(result, ArchiveResult))
-            else:
-                results = list(self.archiveresult_set.all())
-                output_sizes = plugin_output_sizes(results)
-                archive_results = {
-                    result.plugin: result
-                    for result in results
-                    if result.status == "succeeded" and (compact_icons or result.output_files or result.output_str)
-                }
-            ordered_plugins = order_output_plugins(archive_results, output_sizes)
-            if compact_icons and self.status == self.StatusChoices.STARTED:
-                progress_stats = self.__dict__.get("_icons_progress_stats") or self.get_progress_stats()
-                successful_icons = format_html(
-                    '<div class="snapshot-successful-plugin-icons files-icons">{}</div>',
-                    self._public_icon_renderer(self)
-                    if "_public_icon_renderer" in self.__dict__
-                    else mark_safe(
-                        self._compact_icon_piles(
-                            ordered_plugins,
-                            archive_results,
-                            linked=False,
-                            plugin_metadata=self.__dict__.get("_icons_plugin_metadata"),
-                        ),
-                    ),
-                )
-                return format_html("{}{}", self.progress_bar(progress_stats), successful_icons)
-
-            if compact_icons and "_public_icon_renderer" in self.__dict__:
-                return self._public_icon_renderer(self)
-            if compact_icons:
-                return format_html(
-                    '<span class="files-icons" style="font-size: 1em;">{}</span>',
-                    mark_safe(
-                        self._compact_icon_piles(
-                            ordered_plugins,
-                            archive_results,
-                            linked=True,
-                            archive_path=path or self.archive_path_from_db,
-                            prefix=prefix,
-                            quote_paths=quote_paths,
-                            plugin_metadata=self.__dict__.get("_icons_plugin_metadata"),
-                        ),
-                    ),
-                )
-
+            results = list(self.archiveresult_set.all())
+            archive_results = {r.plugin: r for r in results if r.status == "succeeded" and (r.output_files or r.output_str)}
+            ordered_plugins = order_output_plugins(archive_results, plugin_output_sizes(results))
             archive_path = path or self.archive_path_from_db
             icons_by_group: dict[str, list[dict[str, object]]] = {group_id: [] for group_id, _ in OUTPUT_GROUPS}
 
             for plugin in ordered_plugins:
                 if plugin_icon_is_hidden(plugin):
                     continue
-                result = archive_results.get(plugin)
-                existing = result is True or bool(
-                    result and result.status == "succeeded" and (compact_icons or result.output_files or result.output_str),
-                )
-                if not existing:
-                    continue
+                result = archive_results[plugin]
                 icon = mark_safe(get_plugin_icon(plugin))
 
                 # Skip plugins with empty icons that have no output
@@ -3571,14 +3515,12 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
                 if not icon.strip():
                     continue
 
-                embed_path = result.embed_path() if isinstance(result, (ArchiveResult, ListResult)) else f"{plugin}/"
+                embed_path = result.embed_path()
                 if not embed_path or str(embed_path).strip() in (".", "/", "./"):
                     continue
                 output_path = Path(str(embed_path))
-                if (
-                    quote_paths
-                    and not compact_icons
-                    and (output_path.is_absolute() or ".." in output_path.parts or not (Path(self.output_dir) / output_path).exists())
+                if quote_paths and (
+                    output_path.is_absolute() or ".." in output_path.parts or not (Path(self.output_dir) / output_path).exists()
                 ):
                     continue
                 group_id = output_group_for_plugin(plugin)
@@ -3592,7 +3534,7 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
                             if quote_paths
                             else build_snapshot_detail_path(archive_path, output_path=anchor_path, prefix=prefix)
                         ),
-                        "existing": bool(existing),
+                        "existing": True,
                     },
                 )
 
@@ -3666,106 +3608,6 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
             )
 
         return calc_icons()
-
-    @staticmethod
-    def _compact_icon_piles(
-        ordered_plugins: list[str],
-        archive_results: dict[str, Any],
-        *,
-        linked: bool,
-        archive_path: str = "",
-        prefix: str = "/",
-        quote_paths: bool = False,
-        plugin_metadata: dict[str, tuple[str, str, str] | None] | None = None,
-    ) -> str:
-        """Render list-row file icon piles (public index) as plain strings.
-
-        A page renders ~2,000 icons, so this skips format_html's lazy escaping
-        (html.escape gives the same text) and writes only the CSS variables
-        public_index.html/admin.css read, leaving out values equal to their
-        var() fallback. That keeps every icon, link, label and position while
-        cutting the row HTML that dominated page size and render time.
-        """
-        from html import escape
-
-        from archivebox.core.list_results_util import ListResult
-        from archivebox.core.routes_util import build_snapshot_detail_path, build_snapshot_index_path, get_snapshot_output_anchor
-        from archivebox.plugins.discovery import get_plugin_list_icon
-        from archivebox.plugins.output_groups import OUTPUT_GROUPS, display_plugin_name, output_group_for_plugin, plugin_icon_is_hidden
-
-        build_path = build_snapshot_index_path if quote_paths else build_snapshot_detail_path
-        # Public rows share these catalog-derived values only within this render.
-        plugin_metadata = plugin_metadata if plugin_metadata is not None else {}
-        icons_by_group: dict[str, list[tuple[str, str, str, str]]] = {group_id: [] for group_id, _ in OUTPUT_GROUPS}
-        for plugin in ordered_plugins:
-            if plugin not in plugin_metadata:
-                plugin_metadata[plugin] = (
-                    None
-                    if plugin_icon_is_hidden(plugin) or not str(get_plugin_icon(plugin)).strip()
-                    else (str(get_plugin_list_icon(plugin)), output_group_for_plugin(plugin), escape(display_plugin_name(plugin)))
-                )
-            metadata = plugin_metadata[plugin]
-            if metadata is None:
-                continue
-            icon, group, display_name = metadata
-            result = archive_results.get(plugin)
-            href = ""
-            if linked and not (result is True or (result and result.status == "succeeded")):
-                continue
-            if linked:
-                if isinstance(result, ListResult):
-                    anchor = result.icon_anchor()
-                    if not anchor:
-                        continue
-                else:
-                    embed_path = result.embed_path() if isinstance(result, ArchiveResult) else f"{plugin}/"
-                    if not embed_path or str(embed_path).strip() in (".", "/", "./"):
-                        continue
-                    anchor = get_snapshot_output_anchor(plugin, embed_path)
-                href = build_path(archive_path, output_path=anchor, prefix=prefix)
-            icons_by_group[group].append((plugin, icon, escape(href), display_name))
-
-        tag = "a" if linked else "span"
-        piles = []
-        for group_id, label in OUTPUT_GROUPS:
-            icons = icons_by_group[group_id]
-            if not icons:
-                continue
-            column = len(piles)
-            rows = (len(icons) + 4) // 5
-            label = escape(label)
-            pile_vars = []
-            if column:
-                pile_vars += [
-                    f"--files-icon-popup-left:{column * -22}px",
-                    f"--files-icon-bridge-start:{column * 22}px",
-                    f"--files-icon-bridge-end:{column * 22 + 16}px",
-                ]
-            if rows > 1:
-                pile_vars.append(f"--files-icon-rows:{rows}")
-            pile_style = f' style="{";".join(pile_vars)}"' if pile_vars else ""
-            top_plugin, top_icon, top_href, _top_name = icons[0]
-            href_attr = f' href="{top_href}"' if linked else ""
-            parts = [
-                f'<span class="files-icon-pile files-icon-pile--{escape(group_id)}" role="group" aria-label="{label} saved outputs"{pile_style}>',
-                '<span class="files-icon-pile-backplate" aria-hidden="true"></span><span class="files-icon-pile-hover-bridge" aria-hidden="true"></span>',
-                f'<{tag}{href_attr} class="files-icon-pile-top files-icon-pile-cover files-icon-plugin--{escape(top_plugin)}" aria-label="{label}" data-tooltip="{label}">{top_icon}</{tag}>',
-            ]
-            for index, (plugin, icon, href, display_name) in enumerate(icons):
-                row = index // 5
-                row_offset = (5 - min(5, len(icons) - row * 5)) * 11 + 3
-                member_vars = [f"--files-icon-index:{index}"] if index else []
-                if row:
-                    member_vars.append(f"--files-icon-row:{row}")
-                member_vars.append(f"--files-icon-member-left:{3 + row_offset + (index % 5) * 22 - column * 22}px")
-                href_attr = f' href="{href}"' if linked else ""
-                parts.append(
-                    f'<{tag}{href_attr} class="files-icon-plugin--{escape(plugin)}" aria-label="{display_name}" '
-                    f'data-tooltip="{escape(plugin)}" style="{";".join(member_vars)}">{icon}</{tag}>',
-                )
-            parts.append("</span>")
-            piles.append("".join(parts))
-        return "".join(piles)
 
     @property
     def api_url(self) -> str:
@@ -4535,7 +4377,11 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
 
         return snapshot
 
-    def get_progress_stats(self) -> dict:
+    @cached_property
+    def live_preview(self):
+        return caches["thumbnails"].get(f"live:{self.pk}", (0, "", ""))
+
+    def get_progress_stats(self, *, counts=None, expected=None) -> dict:
         """
         Get progress statistics for this snapshot's archiving process.
 
@@ -4549,52 +4395,31 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
             - output_size: Total output size in bytes
             - is_sealed: Whether the snapshot is in a final state
         """
-        from django.db.models import Sum
+        # A list already has every status from its one page-wide projection.
+        # Detail views use indexed counts and include bytes still being written.
+        size = self.output_size
+        if counts is None:
+            results = self.archiveresult_set.all()
+            counts = ArchiveResult.status_counts(results, ("succeeded", "failed", "started", "skipped", "noresults"))
+            observed = results.count()
+            if self.status != self.StatusChoices.SEALED:
+                size = results.aggregate(total_size=Sum("output_size"))["total_size"]
+        else:
+            observed = sum(counts.values())
 
-        results = self.archiveresult_set.all()
-
-        counts = ArchiveResult.status_counts(
-            results,
-            (
-                ArchiveResult.StatusChoices.SUCCEEDED,
-                ArchiveResult.StatusChoices.FAILED,
-                ArchiveResult.StatusChoices.STARTED,
-                ArchiveResult.StatusChoices.SKIPPED,
-                ArchiveResult.StatusChoices.NORESULTS,
-            ),
-        )
-        succeeded = counts.get(ArchiveResult.StatusChoices.SUCCEEDED, 0)
-        failed = counts.get(ArchiveResult.StatusChoices.FAILED, 0)
-        running = counts.get(ArchiveResult.StatusChoices.STARTED, 0)
-        skipped = counts.get(ArchiveResult.StatusChoices.SKIPPED, 0)
-        noresults = counts.get(ArchiveResult.StatusChoices.NORESULTS, 0)
-        total = results.count()
-        pending = total - succeeded - failed - running - skipped - noresults
-
-        # Calculate percentage (succeeded + failed + skipped + noresults as completed)
-        completed = succeeded + failed + skipped + noresults
-        percent = int((completed / total * 100) if total > 0 else 0)
-
-        # Sealed snapshots have reconciled their shared output paths; active
-        # snapshots are still accumulating hook-by-hook sizes.
-        output_size = (
-            self.output_size if self.status == self.StatusChoices.SEALED else results.aggregate(total_size=Sum("output_size"))["total_size"]
-        ) or 0
-
-        # Check if sealed
-        is_sealed = self.status not in (self.StatusChoices.QUEUED, self.StatusChoices.STARTED)
-
+        # ArchiveResults appear as hooks start. Use the same denominator on
+        # the first paint and on refresh, even when only wget has finished.
+        total = max(observed, self.live_preview[0] if self.status == "started" else 0, expected or 0)
+        completed = counts["succeeded"] + counts["failed"] + counts["skipped"] + counts["noresults"]
         return {
+            **{key: counts[key] for key in ("succeeded", "failed", "skipped", "noresults")},
             "total": total,
-            "succeeded": succeeded,
-            "failed": failed,
-            "running": running,
-            "pending": pending,
-            "skipped": skipped,
-            "noresults": noresults,
-            "percent": percent,
-            "output_size": output_size,
-            "is_sealed": is_sealed,
+            "observed_total": observed,
+            "running": counts["started"],
+            "pending": max(total - completed - counts["started"], 0),
+            "percent": int(completed / total * 100) if total else 0,
+            "output_size": size or 0,
+            "is_sealed": self.status not in ("queued", "started", "paused"),
         }
 
     def retry_failed_archiveresults(self) -> int:
