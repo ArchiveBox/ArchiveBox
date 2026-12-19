@@ -25,6 +25,9 @@ logger = logging.getLogger(__name__)
 # These names are existing ArchiveBox configuration/model fields. No expression
 # evaluator lives here: Folder's queryset decides membership before dispatch.
 ACTION_FIELDS = {
+    "search": {"query", "periodic"},
+    "seal_snapshot": set(),
+    "new_crawl": {"tags", "max_depth", "only_new"},
     "disable_plugins": {"disable_plugins"},
     "enable_plugins": {"enable_plugins"},
     "config_overrides": {"config_overrides"},
@@ -38,7 +41,7 @@ ACTION_FIELDS = {
     "shell": {"command"},
 }
 CAPTURE_ACTIONS = {"disable_plugins", "enable_plugins", "config_overrides", "max_depth"}
-SNAPSHOT_ACTIONS = {"add_tags", "remove_tags", "folder", "permissions"}
+SNAPSHOT_ACTIONS = {"seal_snapshot", "new_crawl", "add_tags", "remove_tags", "folder", "permissions"}
 
 
 def configurable_fields():
@@ -70,7 +73,17 @@ def validate_actions(hook):
                 raise ValueError("This action requires a Snapshot.")
             if kind in CAPTURE_ACTIONS | SNAPSHOT_ACTIONS and hook.signal == "DELETE":
                 raise ValueError("A deleted object cannot be modified.")
-            if kind in {"enable_plugins", "disable_plugins"}:
+            if kind == "search":
+                from archivebox.core.smart_folders import RuleQuery
+
+                if index != 1 or len(hook.actions) == 1:
+                    raise ValueError("Place the search before the actions.")
+                if not snapshot or hook.signal not in {"UPDATE", "CAPTURE_COMPLETED"}:
+                    raise ValueError("Choose Updated or Capture completed for snapshots.")
+                if not isinstance(action.get("periodic", False), bool):
+                    raise ValueError("Check periodically must be a boolean.")
+                RuleQuery(validate=True).compile({"query": action.get("query")})
+            elif kind in {"enable_plugins", "disable_plugins"}:
                 names = action.get(kind)
                 catalog = get_plugin_catalog()
                 if not isinstance(names, list) or not names or any(not isinstance(name, str) or name not in catalog for name in names):
@@ -87,6 +100,15 @@ def validate_actions(hook):
                 if "PLUGINS" in overrides:
                     if any(name not in get_plugin_catalog() for name in (parse_plugin_selection(overrides["PLUGINS"]) or ())):
                         raise ValueError("PLUGINS must contain installed plugin names.")
+            elif kind == "new_crawl":
+                if "max_depth" in action and (type(action["max_depth"]) is not int or not 0 <= action["max_depth"] <= 4):
+                    raise ValueError("Choose a Crawl depth from 0 to 4.")
+                if "only_new" in action and not isinstance(action["only_new"], bool):
+                    raise ValueError("Only new URLs must be a boolean.")
+                if "tags" in action and (
+                    not isinstance(action["tags"], str) or any(len(name.strip()) > 100 for name in action["tags"].split(","))
+                ):
+                    raise ValueError("Enter comma-separated tags, at most 100 characters each.")
             elif kind == "max_depth":
                 depth = action.get(kind)
                 if not crawl or not isinstance(depth, int) or isinstance(depth, bool) or not 0 <= depth <= 4:
@@ -179,10 +201,29 @@ def _apply_capture_action(action, instance):
     return {"config": {key: config[key] for key in (action.get("config_overrides") or {"PLUGINS": None})}}
 
 
-def _apply_model_action(action, instance, hook):
+def _apply_model_action(action, instance, hook, payload):
     from archivebox.core.models import Folder, Snapshot, Tag
 
     kind = action["type"]
+    if kind == "seal_snapshot":
+        from django.db import transaction
+        from archivebox.core.models import ArchiveResult
+
+        with transaction.atomic():
+            if instance.status != Snapshot.StatusChoices.STARTED or not instance.seal():
+                raise ValueError("Snapshot is no longer running.")
+            # A revoked lease can no longer publish a terminal result. Leave
+            # finished outputs intact and close only unfinished attempts.
+            instance.archiveresult_set.filter(status=ArchiveResult.StatusChoices.STARTED).update(
+                status=ArchiveResult.StatusChoices.FAILED,
+                end_ts=instance.modified_at,
+                modified_at=instance.modified_at,
+            )
+        return {"status": instance.status}
+    if kind == "new_crawl":
+        from archivebox.api.snapshot_rules import new_crawl
+
+        return new_crawl(instance, action, payload)
     if kind in CAPTURE_ACTIONS:
         return _apply_capture_action(action, instance)
     if kind == "add_tags":
@@ -260,7 +301,10 @@ def execute_actions(hook, instance, signal, payload) -> bool:
         raise RuntimeError("Rule actions must run after commit, outside database transactions.")
     success = True
     last_process = None
-    for index, action in enumerate(hook.actions, 1):
+    # The search already selected the snapshot. Only executed actions
+    # receive a Process log and a position in the editor.
+    actions = hook.actions[1:] if hook.query else hook.actions
+    for index, action in enumerate(actions, 1):
         kind = action["type"]
         process = Process(
             machine=Machine.current(),
@@ -299,7 +343,7 @@ def execute_actions(hook, instance, signal, payload) -> bool:
                     raise RuntimeError(f"{kind} exited with status {process.exit_code}")
             else:
                 process.mark_running()
-                result = _request(action, hook, payload) if kind == "http_request" else _apply_model_action(action, instance, hook)
+                result = _request(action, hook, payload) if kind == "http_request" else _apply_model_action(action, instance, hook, payload)
                 process.stdout = json.dumps(result, cls=DjangoJSONEncoder, indent=2)
                 process.stdout_file.write_text(process.stdout + "\n")
                 process.save(update_fields=["stdout", "started_at", "modified_at"])
@@ -329,7 +373,7 @@ def execute_actions(hook, instance, signal, payload) -> bool:
     field = "last_success" if success else "last_failure"
     now = timezone.now()
     response = (
-        f"{'Completed' if success else 'Failed'} · {index} / {len(hook.actions)} actions · /admin/machine/process/{last_process.pk}/change/"
+        f"{'Completed' if success else 'Failed'} · {index} / {len(actions)} actions · /admin/machine/process/{last_process.pk}/change/"
         if last_process
         else "No actions"
     )

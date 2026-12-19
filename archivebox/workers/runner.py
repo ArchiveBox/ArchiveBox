@@ -572,20 +572,28 @@ class CrawlRunner:
             crawl = await Crawl.objects.only("status").aget(id=self.crawl.id)
         return not maintenance and (crawl.is_paused or crawl.status == Crawl.StatusChoices.SEALED)
 
-    async def stop_requested_snapshots(self) -> None:
-        from archivebox.core.models import Snapshot
-
-        active_ids = [
+    def active_snapshot_ids(self) -> list[str]:
+        return [
             snapshot_id
             for snapshot_id, task in self.snapshot_tasks.items()
             if not task.done() and snapshot_id not in self._deleting_snapshot_ids
         ]
+
+    async def stop_requested_snapshots(self, *, lost_lease: str | None = None) -> None:
+        from archivebox.core.models import Snapshot
+
+        active_ids = self.active_snapshot_ids()
         if not active_ids:
             return
         # The durable delete intent changes the lease but cancelling the task
         # waiting for SnapshotEvent does not stop the hook processes it owns.
-        deleted = Snapshot.objects.filter(pk__in=active_ids, status=Snapshot.DELETING_STATE).values_list("pk", flat=True)
-        async for snapshot_pk in deleted:
+        stop = Q(status=Snapshot.DELETING_STATE)
+        if lost_lease:
+            # A seal action revokes a running capture. Restrict this to the
+            # lost lease so ordinary maintenance on sealed rows keeps running.
+            stop |= Q(pk=lost_lease, status=Snapshot.StatusChoices.SEALED, retry_at=None)
+        stopped = Snapshot.objects.filter(stop, pk__in=active_ids).values_list("pk", flat=True)
+        async for snapshot_pk in stopped:
             snapshot_id = str(compact_uuid(snapshot_pk))
             task = self.snapshot_tasks.get(snapshot_id)
             if task is None or task.done() or snapshot_id in self._deleting_snapshot_ids:
@@ -597,6 +605,8 @@ class CrawlRunner:
     async def watch_for_cancelled_crawl(self, parent_event: BaseEvent, *, poll_interval: float = 1.0) -> None:
         from abx_dl.events import CrawlAbortEvent
 
+        next_rule_check = time.monotonic() + 60
+        seen_rules = set()
         while True:
             await asyncio.sleep(poll_interval)
             # A received control event already stopped admission. Echoing that
@@ -612,13 +622,30 @@ class CrawlRunner:
             # echo that local abort as a different execution owner's stop.
             if self._signal_abort_requested:
                 return
-            if not cancelled:
-                continue
-            # The database watcher runs outside an event handler, where the
-            # parent has no current bus. Preserve its lineage on our own bus.
-            abort_event = self.bus.emit(CrawlAbortEvent(user_initiated=False, event_parent_id=parent_event.event_id))
-            await _run_event_now(abort_event, abort_event.event_timeout)
-            return
+            if cancelled:
+                # The database watcher runs outside an event handler, where the
+                # parent has no current bus. Preserve its lineage on our own bus.
+                abort_event = self.bus.emit(CrawlAbortEvent(user_initiated=False, event_parent_id=parent_event.event_id))
+                await _run_event_now(abort_event, abort_event.event_timeout)
+                return
+            # A long-running crawl occupies the outer scheduler. Its existing
+            # cancellation watcher can still check the leases it owns.
+            if (
+                self.schedule_all_crawls
+                and self.snapshot_tasks
+                and time.monotonic() >= next_rule_check
+                and os.environ.get("ARCHIVEBOX_RUNNER_DAEMON") == "1"
+            ):
+                from archivebox.api.snapshot_rules import tick as tick_rules
+
+                next_rule_check = time.monotonic() + 60
+                if active_ids := self.active_snapshot_ids():
+                    # Rule failures must not stop the watcher that handles
+                    # cancellation and terminates running hooks on deletion.
+                    try:
+                        await sync_to_async(tick_rules)(seen_rules, active_ids=active_ids)
+                    except Exception:
+                        logging.getLogger(__name__).exception("Could not check active snapshot rules")
 
     @property
     def allow_maintenance_on_inactive_crawl(self) -> bool:
@@ -1006,7 +1033,7 @@ class CrawlRunner:
         for snapshot_id in active_snapshot_ids:
             renewed = await self.snapshot_service.renew_lease(snapshot_id, lease_until)
             if renewed is False:
-                await self.stop_requested_snapshots()
+                await self.stop_requested_snapshots(lost_lease=snapshot_id)
                 if snapshot_id in self._deleting_snapshot_ids:
                     continue
                 task = self.snapshot_tasks.get(snapshot_id)
@@ -2901,6 +2928,8 @@ def run_pending_crawls(
     last_retention_at = float("-inf")
     last_retention_repair_at = 0.0
     retention_backfill_cursors: dict = {}
+    rule_cursor = None
+    seen_rules = set()
     deletion_thread: threading.Thread | None = None
     last_deletion_started: datetime | None = None
     next_deletion_check = 0.0
@@ -2955,6 +2984,13 @@ def run_pending_crawls(
                         )
                         deletion_thread.start()
             if retention_due:
+                if daemon and not maintenance_only:
+                    from archivebox.api.snapshot_rules import tick as tick_rules
+
+                    try:
+                        rule_cursor = tick_rules(seen_rules, rule_cursor)
+                    except Exception:
+                        logging.getLogger(__name__).exception("Could not check scheduled snapshot rules")
                 if not daemon:
                     Snapshot.delete_requested(batch_size=100)
                 for model in (ArchiveResult, Snapshot, Crawl, Process):

@@ -223,7 +223,9 @@ def test_seeded_legacy_upgrade_preserves_every_row(tmp_path, seed, journal, targ
                 _digest_rows(db, "SELECT id,url,timestamp,title,created_at,modified_at,downloaded_at FROM core_snapshot ORDER BY id")
                 == expected_digests[0]
             )
-            assert _digest_rows(db, "SELECT id,name FROM core_tag ORDER BY id") == expected_digests[1]
+            # Check the new tag separately so every legacy ID and name must still match byte for byte.
+            assert db.execute("SELECT COUNT(*) FROM core_tag WHERE name='depth=1'").fetchone() == (1,)
+            assert _digest_rows(db, "SELECT id,name FROM core_tag WHERE name!='depth=1' ORDER BY id") == expected_digests[1]
             assert _digest_rows(db, "SELECT snapshot_id,tag_id FROM core_snapshot_tags ORDER BY snapshot_id,tag_id") == expected_digests[2]
             rows = db.execute("""
                 SELECT ar.snapshot_id,ar.plugin,ar.status,ar.output_str,p.cmd,p.pwd,COALESCE(b.version,''),ar.start_ts,ar.end_ts,ar.id

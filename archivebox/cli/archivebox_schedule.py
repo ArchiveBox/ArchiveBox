@@ -154,7 +154,10 @@ def schedule(
         print(
             "[green]\\[*] Starting global crawl runner in foreground mode. It will materialize scheduled crawls and process queued work.[/green]",
         )
-        run_pending_crawls(daemon=True)
+        # Use the same single-runner gate as the server and run --daemon.
+        from archivebox.cli.archivebox_run import run_runner
+
+        result["exit_code"] = run_runner(daemon=True)
 
     if quiet:
         return result
@@ -201,7 +204,10 @@ def main(**kwargs):
     only_new = kwargs.pop("only_new", None)
     if only_new is not None:
         kwargs["config"] = {"ONLY_NEW": bool(only_new)}
-    schedule(**kwargs)
+    result = schedule(**kwargs)
+    # The REST endpoint shares schedule(). Only the CLI owns process exit.
+    if exit_code := result.get("exit_code"):
+        raise SystemExit(exit_code)
 
 
 if __name__ == "__main__":

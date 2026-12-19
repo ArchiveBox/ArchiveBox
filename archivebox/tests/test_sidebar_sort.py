@@ -16,6 +16,8 @@ def test_sidebar_order_stays_scoped_and_consistent_across_pages(admin_client, ad
     monkeypatch.setattr("archivebox.core.sidebar.DOMAIN_SIDEBAR_PAGE_SIZE", 2)
     Machine.from_json({"config": {"PUBLIC_INDEX": True}})
     crawl = Crawl.objects.create(created_by=admin_user, urls="https://alpha.com/")
+    # Start with exactly the tags whose visibility and order this test checks.
+    Tag.objects.all().delete()
     tags = {name: Tag.objects.create(name=name.title()) for name in ("alpha", "gamma", "zebra", "hidden")}
     start = datetime(2026, 1, 1, tzinfo=timezone.utc)
     for i, (name, host, access) in enumerate(

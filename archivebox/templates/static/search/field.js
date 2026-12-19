@@ -34,6 +34,7 @@
     const options = root.querySelector('[role="listbox"]'), feedback = root.querySelector('.feedback');
     const hidden = root.querySelector('input[name]'), clear = root.querySelector('.abx-query-clear');
     const precedenceHint = root.querySelector('.precedence-hint');
+    const examples = JSON.parse(root.dataset.examples || '[]');
 
     // A dialog's scroll pane clips ordinary dropdowns. Keep the list in this
     // editor for focus/ARIA, but let the browser paint it in the top layer.
@@ -357,7 +358,7 @@
       clearTimeout(menuTimer);
       menuTimer = setTimeout(() => showMenu(), 150);
     }
-    function showMenu(reset = true) {
+    function showMenu(reset = true, choices = null) {
       clearTimeout(menuTimer);
       menuTimer = null;
       if (!focused || composing || !menuOpen || !root.isConnected) {
@@ -372,12 +373,17 @@
       const parts = completionParts(token);
       suggestValues(token, parts);
       const previous = reset ? undefined : suggestions[selected]?.replacement;
-      suggestions = completions(token, wholeToken, parts);
-      selected = suggestions.findIndex(suggestion => suggestion.replacement === previous);
+      // Keep examples out of the operator lookup. Choosing the row opens
+      // actual queries without inserting a made-up field into the editor.
+      suggestions = choices || completions(token, wholeToken, parts);
+      if (!choices && !query.trim() && examples.length) {
+        suggestions.push({label:'Django SQL Operators:', detail:examples.join(' · '), icon:'database', examples});
+      }
+      selected = previous === undefined ? -1 : suggestions.findIndex(suggestion => suggestion.replacement === previous);
       menu.hidden = suggestions.length === 0;
       if (dialogMenu) menu.togglePopover(!menu.hidden);
       editor.setAttribute('aria-expanded',String(!menu.hidden));
-      options.innerHTML = suggestions.map((s,i) => `<button type="button" class="suggestion cursor-interaction" role="option" id="${hidden.id}-option-${i}" data-index="${i}" aria-selected="${i===selected}">${icon(s.icon)}<span class="suggestion-name">${esc(s.label)}</span><span class="suggestion-detail">${esc(s.detail)}</span></button>`).join('');
+      options.innerHTML = suggestions.map((s,i) => `<button type="button" class="suggestion cursor-interaction${s.examples ? ' django-operators' : ''}" role="option" id="${hidden.id}-option-${i}" data-index="${i}" aria-selected="${i===selected}">${icon(s.icon)}<span class="suggestion-name">${esc(s.label)}</span><span class="suggestion-detail">${esc(s.detail)}</span></button>`).join('');
       fitMenu();
       if (reset) options.scrollTop = 0;
       selectSuggestion(selected);
@@ -448,6 +454,10 @@
     }
     function choose(index) {
       const suggestion = suggestions[index]; if (!suggestion) return;
+      if (suggestion.examples) {
+        showMenu(true, suggestion.examples.map(label => ({label, detail:'', icon:suggestion.icon, replacement:label})));
+        return;
+      }
       const token = activeToken();
       const trailing = query.slice(token.end);
       const suffix = suggestion.operator || /^\s/.test(trailing) ? '' : ' ';

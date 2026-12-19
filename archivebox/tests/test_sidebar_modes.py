@@ -26,6 +26,8 @@ def sidebar_data(admin_user):
             ("https://unlisted.invalid/", "unlisted"),
         ]
     ]
+    # Start with exactly the tags whose visibility and order this test checks.
+    Tag.objects.all().delete()
     research = Tag.objects.create(name="Research & notes")
     other = Tag.objects.create(name="Other")
     secret = Tag.objects.create(name="Secret tag")

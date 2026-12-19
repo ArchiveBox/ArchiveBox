@@ -1,0 +1,359 @@
+from datetime import timedelta
+
+import pytest
+from django.utils import timezone
+
+from archivebox.api.models import Rule
+from archivebox.core.models import Snapshot
+from archivebox.crawls.models import Crawl
+from archivebox.tests.conftest import run_archivebox_cmd
+
+
+def test_initial_rules_survive_reinitialization(initialized_archive):
+    def run(*args):
+        return run_archivebox_cmd(list(args), cwd=initialized_archive, check=True).stdout
+
+    check = "from archivebox.api.models import Rule; print(list(Rule.objects.filter(enabled=True).values_list('name', flat=True)))"
+    initial = run("manage", "shell", "-c", check)
+    assert all(name in initial for name in ("Stalled-snapshot-cleanup", "Auto-retry-failed-snapshots", "Set-depth-via-tags"))
+    tags = run("manage", "shell", "-c", "from archivebox.core.models import Tag; print(list(Tag.objects.values_list('name', flat=True)))")
+    assert "['depth=1']" in tags
+    run(
+        "manage",
+        "shell",
+        "-c",
+        "from archivebox.api.models import Rule; from archivebox.core.models import Tag; "
+        "Rule.objects.filter(signal='UPDATE').delete(); "
+        "Rule.objects.filter(signal='CAPTURE_COMPLETED').update(name='Retry articles', enabled=False); "
+        "Tag.objects.filter(name='depth=1').delete()",
+    )
+    run("init", "--quick")
+    # Initialization must leave the collection exactly as the operator left it.
+    state = (
+        "from archivebox.api.models import Rule; from archivebox.core.models import Tag; "
+        "print(list(Rule.objects.values_list('name', 'enabled')), list(Tag.objects.values_list('name', flat=True)))"
+    )
+    assert "[('Retry articles', False)] []" in run("manage", "shell", "-c", state)
+
+
+def test_snapshot_rules(initialized_archive):
+    # Run against the initialized collection so the rule's Python subprocess
+    # and the scheduler both see the same database and archive directory.
+    from textwrap import dedent
+
+    script = dedent("""
+    from datetime import timedelta
+    from django.contrib.auth import get_user_model
+    from django.utils import timezone
+    from archivebox.api.models import Rule
+    from signal_webhooks.settings import webhook_settings
+    from archivebox.api.snapshot_rules import matching_snapshots, tick
+    from archivebox.api.webhooks import deliver_webhooks
+    from archivebox.workers.runner import _first_due_id
+    from archivebox.core.models import ArchiveResult, Snapshot, Tag
+    from archivebox.crawls.models import Crawl
+    from archivebox.machine.models import Process
+    from archivebox.personas.models import Persona
+
+    admin_user = get_user_model().objects.create_superuser(username="collector", password="testpassword")
+    assert set(Rule.objects.values_list("signal", flat=True)) == {"UPDATE", "CAPTURE_COMPLETED", "TAGGED"}
+    assert "~modified_at__past_days:2" in Rule.objects.get(signal="UPDATE").query
+    assert "~modified_at__past_days:4" in Rule.objects.get(signal="CAPTURE_COMPLETED").query
+    seen = set()
+    now = timezone.now()
+    old = now - timedelta(days=5)
+    persona = Persona.objects.create(name="research", created_by=admin_user)
+    crawl = Crawl.objects.create(
+        urls="https://news.ycombinator.com/",
+        persona=persona,
+        created_by=admin_user,
+        tags_str="research",
+        max_depth=2,
+        config={"TIMEOUT": 55, "ONLY_NEW": False},
+    )
+
+    def saved(url, status="sealed"):
+        snapshot = Snapshot.objects.create(url=url, crawl=crawl, status=status, retry_at=None, config={"PERMISSIONS": "private"})
+        Snapshot.objects.filter(pk=snapshot.pk).update(modified_at=old)
+        snapshot.refresh_from_db()
+        return snapshot
+
+    seed = saved(crawl.urls)
+    for depth in (0, 5, 1, 2, 3, 4):
+        tag, _ = Tag.objects.get_or_create(name=f"depth={depth}")
+        seed.tags.add(tag)
+        seed.tags.add(tag)
+    assert sorted(Crawl.objects.exclude(pk=crawl.pk).values_list("max_depth", flat=True)) == [1]
+    for child in Crawl.objects.exclude(pk=crawl.pk):
+        assert child.config["ONLY_NEW"] is True and child.persona_id == persona.pk
+        assert child.snapshot_set.get().url == seed.url
+    stalled = saved("https://docs.archivebox.io/", "started")
+    active = saved("https://www.freebsd.org/", "started")
+    ArchiveResult.objects.create(snapshot=active, plugin="screenshot", status="succeeded")
+    writing = saved("https://www.python.org/", "started")
+    writing.output_dir.mkdir(parents=True, exist_ok=True)
+    (writing.output_dir / "index.jsonl").touch()
+    failed = saved("https://www.djangoproject.com/")
+    Snapshot.objects.filter(pk=failed.pk).update(notes="Save the release notes")
+    partial = saved("https://github.com/ArchiveBox/ArchiveBox")
+    fresh = saved("https://archivebox.io/")
+    for item in (failed, partial, fresh):
+        for plugin in ("screenshot", "pdf", "readability", "wget"):
+            ArchiveResult.objects.create(snapshot=item, plugin=plugin, status="failed")
+        ArchiveResult.objects.filter(snapshot=item).update(modified_at=old, start_ts=old, end_ts=old)
+    for plugin in ("title", "singlefile", "dom", "staticfile", "hashes"):
+        ArchiveResult.objects.create(snapshot=partial, plugin=plugin, status="succeeded", output_size=200)
+    ArchiveResult.objects.filter(snapshot=partial).update(modified_at=old, start_ts=old, end_ts=old)
+    Snapshot.objects.filter(pk=fresh.pk).update(downloaded_at=old, modified_at=now - timedelta(days=3))
+    # Builder groups and text searches use the same comparisons.
+    from archivebox.core.smart_folders import RuleQuery
+
+    predicate = RuleQuery().compile(
+        {
+            "op": "AND",
+            "rules": [
+                {"field": "failed_plugins", "lookup": "gte", "value": 4},
+                {"field": "saved_plugins", "lookup": "exact", "value": 0},
+            ],
+        },
+    )
+    assert set(Snapshot.objects.filter(predicate)) == {failed, fresh}
+    # Open captures outside this owner and persona must not block the retry.
+    other = get_user_model().objects.create_user(username="other")
+    for owner, profile in ((other, persona), (admin_user, None)):
+        separate = Crawl.objects.create(urls=failed.url, created_by=owner, persona=profile)
+        Snapshot.objects.create(crawl=separate, url=failed.url)
+    attempts = Snapshot.objects.filter(url=failed.url, crawl__persona=persona, crawl__created_by=admin_user)
+    retry_rule = Rule.objects.get(signal="CAPTURE_COMPLETED")
+    # Preview the installed rule through the same editor that saves Python actions.
+    from django.test import Client
+    client = Client(HTTP_HOST="admin.archivebox.localhost:5797")
+    assert client.login(username="collector", password="testpassword")
+    payload = {"id": str(retry_rule.pk), "actions": retry_rule.actions}
+    preview = client.post("/admin/rules/preview/", payload, content_type="application/json")
+    assert preview.status_code == 200, preview.content
+    assert [row["id"] for row in preview.json()["objects"]] == [str(failed.pk)]
+    Rule.objects.filter(pk=retry_rule.pk).update(enabled=False)
+    tick(seen, active_ids=[str(stalled.pk), str(writing.pk), str(active.pk)])
+    stalled.refresh_from_db()
+    assert stalled.status == "sealed"
+    tick(seen)
+    assert not Crawl.objects.filter(tags_str__contains="retry").exists()
+    Rule.objects.filter(pk=retry_rule.pk).update(enabled=True)
+    tick(seen)
+    tick(seen)
+    for item in (active, writing, stalled):
+        item.refresh_from_db()
+    assert active.status == writing.status == "started"
+    assert stalled.status == "sealed" and stalled.retry_at is None
+    retry = Crawl.objects.get(tags_str__contains="retry")
+    assert retry.urls == failed.url and retry.max_depth == 2
+    assert retry.retry_at == retry.snapshot_set.get().retry_at == old + timedelta(days=4)
+    assert _first_due_id(Crawl.objects.filter(pk=retry.pk)) == retry.pk
+    assert _first_due_id(retry.snapshot_set.all()) == retry.snapshot_set.get().pk
+    assert retry.persona_id == persona.pk and retry.created_by_id == admin_user.pk
+    assert retry.config == crawl.config
+    assert retry.snapshot_set.get().config["PERMISSIONS"] == "private"
+    assert retry.snapshot_set.get().notes == "Save the release notes"
+    assert stalled.tags.filter(name="stalled").exists()
+    assert (retry_rule.pk, failed.pk) in seen
+    assert set(retry.snapshot_set.get().tags.values_list("name", flat=True)) == {"retry", "retries=1", "research"}
+    repeated = retry.snapshot_set.get()
+    assert set(failed.tags.values_list("name", flat=True)) == {"research", f"retried={timezone.localdate(repeated.created_at)}"}
+    # A fresh runner has no in-memory delivery history. The search must
+    # exclude the marked source before a second Python action is launched.
+    actions = Process.objects.filter(worker_type="rule", env__ARCHIVEBOX_RULE_ID=str(retry_rule.pk))
+    assert actions.count() == 1
+    tick(set())
+    assert actions.count() == 1, actions.count()
+    ArchiveResult.objects.create(snapshot=repeated, plugin="singlefile", status="failed")
+    ArchiveResult.objects.filter(snapshot=repeated).update(modified_at=old, start_ts=old, end_ts=old)
+    Snapshot.objects.filter(pk=repeated.pk).update(status="sealed", retry_at=None, modified_at=old)
+    Snapshot.objects.filter(pk=stalled.pk).update(modified_at=old)
+    tick(seen)
+    assert set(Crawl.objects.filter(tags_str__contains="retry").values_list("urls", flat=True)) == {failed.url, stalled.url}
+    assert retry_rule.actions[1]["type"] == "python"
+    # The queue checks both dates independently. Neither may admit a job early.
+    previous = repeated
+    for attempt, days in enumerate((16, 64, 180, 180, 180, 180, 180), 2):
+        current = attempts.get(status="queued")
+        assert current.retry_at == current.crawl.retry_at == old + timedelta(days=days)
+        assert _first_due_id(Crawl.objects.filter(pk=current.crawl_id)) is None
+        assert _first_due_id(attempts.filter(pk=current.pk)) is None
+        assert current.crawl.persona_id == persona.pk
+        assert current.crawl.created_by_id == admin_user.pk
+        assert current.tags.filter(name="retry").exists()
+        assert current.tags.get(name__startswith="retries=").name == f"retries={attempt}"
+        assert previous.tags.get(name__startswith="retries=").name == f"retries={attempt - 1}"
+        assert "retries=" not in current.crawl.tags_str
+        assert not current.tags.filter(name__startswith="retried=").exists()
+        assert previous.tags.get(name__startswith="retried=").name == f"retried={timezone.localdate(current.created_at)}"
+        previous = current
+        assert attempts.count() == attempt + 1
+        ArchiveResult.objects.create(snapshot=current, plugin="wget", status="failed")
+        assert current.seal()
+        Snapshot.objects.filter(pk=current.pk).update(modified_at=old)
+        tick(seen)
+
+    # Eight attempts plus one stalled capture. Exhaustion must prevent
+    # launching Python, even when the next runner has no delivery history.
+    assert actions.count() == 9, actions.count()
+    Snapshot.objects.filter(pk=current.pk).update(modified_at=now - timedelta(days=3650))
+    recovered = Snapshot.objects.get(url=stalled.url, tags__name="retry")
+    assert recovered.tags.filter(name="stalled").exists()
+    ArchiveResult.objects.create(snapshot=recovered, plugin="wget", status="succeeded", output_size=512)
+    assert recovered.seal()
+    Snapshot.objects.filter(pk=recovered.pk).update(modified_at=now - timedelta(days=365))
+    Snapshot.objects.filter(pk=fresh.pk).update(downloaded_at=now, modified_at=old)
+    tick(set())
+    assert actions.count() == 9, actions.count()
+    assert attempts.count() == 9
+    # Every retry keeps its own number even after subsequent attempts and a restart.
+    for number, snapshot in enumerate(attempts.exclude(pk=failed.pk).order_by("created_at", "pk"), 1):
+        assert snapshot.tags.get(name__startswith="retries=").name == f"retries={number}"
+    assert attempts.filter(tags__name__startswith="retried=").count() == 8
+    assert not current.tags.filter(name__startswith="retried=").exists()
+    assert stalled.tags.get(name__startswith="retried=").name == f"retried={timezone.localdate(recovered.created_at)}"
+    assert not recovered.tags.filter(name__startswith="retried=").exists()
+    assert Snapshot.objects.filter(url=stalled.url).count() == 2
+    assert Snapshot.objects.filter(url=fresh.url).count() == 1
+    # A manual capture starts a new sequence, even for an exhausted URL.
+    manual_crawl = Crawl.objects.create(urls=failed.url, persona=persona, created_by=admin_user)
+    manual = Snapshot.objects.create(crawl=manual_crawl, url=failed.url)
+    ArchiveResult.objects.create(snapshot=manual, plugin="wget", status="failed")
+    assert manual.seal()
+    attempts.filter(pk=manual.pk).update(modified_at=old)
+    selected = matching_snapshots(retry_rule, attempts).get()
+    assert selected.pk == manual.pk
+    # New activity between selection and Python startup invalidates the match.
+    attempts.filter(pk=manual.pk).update(modified_at=now)
+    deliver_webhooks(selected, webhook_settings.SERIALIZER(selected), retry_rule.signal, subscriptions=[retry_rule])
+    assert actions.count() == 10
+    assert not attempts.filter(status="queued").exists()
+    attempts.filter(pk=manual.pk).update(modified_at=old)
+    tick(set())
+    restarted = attempts.get(status="queued")
+    assert restarted.tags.get(name__startswith="retries=").name == "retries=1"
+    assert restarted.retry_at == restarted.crawl.retry_at == old + timedelta(days=4)
+    retry_rule.refresh_from_db()
+    assert retry_rule.num_uses_failed == 0, retry_rule.last_response
+    print("Verified eight retries")
+    """)
+    result = run_archivebox_cmd(["manage", "shell", "-c", script], cwd=initialized_archive)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "Verified eight retries" in result.stdout
+
+
+@pytest.mark.django_db(transaction=True)
+def test_scheduled_search_in_editor(admin_client, admin_user):
+    from archivebox.api.snapshot_rules import tick
+    from archivebox.tests.test_webhook_views import post, webhook_input
+
+    crawl = Crawl.objects.create(urls="https://www.sqlite.org/", created_by=admin_user)
+    first = Snapshot.objects.create(url=crawl.urls, crawl=crawl)
+    second = Snapshot.objects.create(url="https://sqlite.org/lang.html", crawl=crawl)
+    other = Snapshot.objects.create(url="https://sqlite.org/forum/", crawl=crawl)
+    payload = webhook_input(
+        name="SQLite articles",
+        signal="CAPTURE_COMPLETED",
+        enabled=True,
+        actions=[
+            {"type": "search", "query": "domain:sqlite.org ~url:forum ~modified_at__past_days:1", "periodic": True},
+            {"type": "add_tags", "add_tags": "read"},
+        ],
+    )
+    response = post(admin_client, "save/", payload)
+    assert response.status_code == 200, response.content
+    hook = Rule.objects.get(pk=response.json()["hook"]["id"])
+    payload["id"] = str(hook.pk)
+    assert first.seal() and second.seal() and other.seal()
+    assert not first.tags.filter(name="read").exists()
+    assert not post(admin_client, "preview/", payload).json()["objects"]
+    Snapshot.objects.filter(crawl=crawl).update(modified_at=timezone.now() - timedelta(days=2))
+    preview = post(admin_client, "preview/", payload)
+    assert {row["id"] for row in preview.json()["objects"]} == {str(first.pk), str(second.pk)}
+    assert not first.tags.filter(name="read").exists()
+    seen = set()
+    tick(seen)
+    assert first.tags.filter(name="read").exists() and not other.tags.filter(name="read").exists()
+    assert second.tags.filter(name="read").exists()
+    assert seen == {(hook.pk, first.pk), (hook.pk, second.pk)}
+    tick(seen)
+    hook.refresh_from_db()
+    assert hook.num_uses_succeeded == 2
+    # With a fresh runner a still-matching snapshot can be delivered again.
+    tick(set())
+    hook.refresh_from_db()
+    assert hook.num_uses_succeeded == 4
+    for invalid in (
+        {"actions": [{"type": "search", "query": "status:sealed", "periodic": 1}, payload["actions"][1]]},
+        {"signal": "TAGGED"},
+        {"signal": "FOLDER_LEFT", "folder_id": "*"},
+        {"actions": [{"type": "search", "query": "unknown:1"}, payload["actions"][1]]},
+        {"actions": [{"type": "new_crawl", "max_depth": 5}]},
+    ):
+        assert post(admin_client, "save/", {**payload, "id": str(hook.pk), **invalid}).status_code == 400
+
+
+@pytest.mark.django_db(transaction=True)
+def test_immediate_snapshot_search(admin_client, admin_user):
+    from archivebox.tests.test_webhook_views import post, webhook_input
+
+    payload = webhook_input(
+        name="SQLite forum",
+        signal="CAPTURE_COMPLETED",
+        enabled=True,
+        actions=[
+            {"type": "search", "query": "url:forum", "periodic": False},
+            {"type": "add_tags", "add_tags": "discussion"},
+        ],
+    )
+    assert post(admin_client, "save/", payload).status_code == 200
+    crawl = Crawl.objects.create(urls="https://sqlite.org/", created_by=admin_user)
+    site = Snapshot.objects.create(url=crawl.urls, crawl=crawl)
+    forum = Snapshot.objects.create(url="https://sqlite.org/forum/", crawl=crawl)
+    # A simple event search should not materialize the folder tree.
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+    from archivebox.core.models import Folder
+
+    with CaptureQueriesContext(connection) as queries:
+        assert site.seal() and forum.seal()
+    assert not any(f'FROM "{Folder._meta.db_table}"' in entry["sql"] for entry in queries)
+    assert not site.tags.filter(name="discussion").exists()
+    assert forum.tags.filter(name="discussion").exists()
+
+
+@pytest.mark.parametrize(
+    "edit",
+    [{"enabled": False}, {"auth_token": "Bearer webhook-editor-regression"}, {"headers": {"Accept": "application/json"}}],
+    ids=["disabled", "token", "headers"],
+)
+def test_rollback_preserves_edited_rules(initialized_archive, edit):
+    import sqlite3
+    from contextlib import closing
+
+    def schema(db):
+        return db.execute("SELECT type, name, sql FROM sqlite_master ORDER BY type, name").fetchall()
+
+    with closing(sqlite3.connect(initialized_archive / "index.sqlite3")) as db:
+        before = schema(db)
+        # Save with the real token field so rollback sees the encrypted value.
+        run_archivebox_cmd(
+            ["manage", "shell", "-c", f"from archivebox.api.models import Rule; Rule.objects.filter(signal='UPDATE').update(**{edit!r})"],
+            cwd=initialized_archive,
+            check=True,
+        )
+        fields = "SELECT actions, enabled, auth_token, headers FROM api_outboundwebhook"
+        edited = db.execute(fields + " WHERE signal='UPDATE'").fetchone()
+        assert edited and "status:started" in edited[0]
+        if "auth_token" in edit:
+            assert edited[2] and "webhook-editor-regression" not in edited[2]
+        run_archivebox_cmd(["manage", "migrate", "api", "0007", "--noinput"], cwd=initialized_archive, check=True)
+        assert schema(db) == before
+        assert db.execute(fields).fetchall() == [edited]
+        run_archivebox_cmd(["manage", "migrate", "api", "--noinput"], cwd=initialized_archive, check=True)
+        assert schema(db) == before
+        assert db.execute(fields + " WHERE signal='UPDATE'").fetchall() == [edited]
+        assert db.execute("SELECT count(*) FROM api_outboundwebhook").fetchone() == (3,)
+        assert db.execute("PRAGMA foreign_key_check").fetchall() == []

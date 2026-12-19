@@ -155,6 +155,7 @@ def test_migration_preserves_supported_extended_08_metadata(migration_08_data, u
             table: conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
             for table in ("core_snapshot", "core_archiveresult", "core_tag", "core_snapshot_tags")
         }
+        expected_counts["core_tag"] += 1  # The new rule's depth=1 tag has no memberships.
         expected_tag_memberships = conn.execute(tag_memberships_sql).fetchall()
 
     result = run_archivebox_migration_cmd(work_dir, ["init"], timeout=90)
@@ -258,8 +259,11 @@ def test_migration_preserves_08_collection(migration_08_data):
     conn.close()
 
     # migration_preserves_tags
-    ok, msg = verify_tag_count(db_path, len(original_data["tags"]))
+    ok, msg = verify_tag_count(db_path, len(original_data["tags"]) + 1)
     assert ok, msg
+    with sqlite3.connect(db_path) as conn:
+        names = {row[0] for row in conn.execute("SELECT name FROM core_tag")}
+        assert names == {tag["name"] for tag in original_data["tags"]} | {"depth=1"}
 
     # migration_preserves_archiveresults
     expected_count = len(original_data["archiveresults"])

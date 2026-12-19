@@ -282,9 +282,10 @@ def cli_schedule(request: HttpRequest, args: ScheduleCommandSchema):
 
     stdout = request.__dict__.get("stdout")
     stderr = request.__dict__.get("stderr")
+    exit_code = result.get("exit_code", 0)
     return {
-        "success": True,
-        "errors": [],
+        "success": exit_code == 0,
+        "errors": [f"Crawl runner exited with status {exit_code}."] if exit_code else [],
         "result": result,
         "result_format": "json",
         "stdout": ansi_to_html(stdout.getvalue().strip()) if isinstance(stdout, StringIO) else "",

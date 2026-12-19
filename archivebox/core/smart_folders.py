@@ -4,7 +4,7 @@ import json
 import re
 from datetime import timedelta
 from decimal import Decimal, InvalidOperation
-from functools import lru_cache
+from functools import cached_property, lru_cache
 
 from django.conf import settings
 from django.core.exceptions import ValidationError
@@ -102,19 +102,49 @@ def field_spec(name, field):
     }
 
 
+# Count plugins, not attempts. A hook can report multiple results and a
+# successful metadata-only operation need not have saved any output.
+PLUGIN_COUNTS = {
+    "failed_plugins": Q(status="failed"),
+    "saved_plugins": Q(status="succeeded", output_size__gt=0),
+}
+
+
+def plugin_count(name):
+    from django.db.models.functions import Coalesce
+    from archivebox.core.models import ArchiveResult
+
+    counts = (
+        ArchiveResult.objects.filter(PLUGIN_COUNTS[name], snapshot_id=OuterRef("pk"))
+        .order_by()
+        .values("snapshot_id")
+        .annotate(total=models.Count("plugin", distinct=True))
+    )
+    return Coalesce(models.Subquery(counts.values("total")), 0)
+
+
 class RuleQuery:
     def __init__(self, folders=None, *, validate=False, freeze_limits=False):
-        from archivebox.core.models import Folder
-
-        self.folders = {str(f.pk): f for f in (folders if folders is not None else Folder.objects.all())}
-        # Child unions and public visibility reuse this compiler for the whole tree.
-        self.children = {}
-        for folder in self.folders.values():
-            self.children.setdefault(str(folder.parent_id), []).append(folder)
+        self._folders = folders
         self.validate = validate
         self.freeze_limits = freeze_limits
         self.cache = {}
         self.specs = {spec["name"]: spec for spec in self.schema()}
+
+    @cached_property
+    def folders(self):
+        # Most event searches use only snapshot fields. Load the tree
+        # only if a condition actually references folder membership.
+        from archivebox.core.models import Folder
+
+        return {str(f.pk): f for f in (self._folders if self._folders is not None else Folder.objects.all())}
+
+    @cached_property
+    def children(self):
+        children = {}
+        for folder in self.folders.values():
+            children.setdefault(str(folder.parent_id), []).append(folder)
+        return children
 
     @staticmethod
     @lru_cache(maxsize=1)
@@ -191,6 +221,17 @@ class RuleQuery:
     @lru_cache(maxsize=1)
     def schema():
         result = [field_spec(name, field) for name, (field, _) in model_fields().items() if name != "folder"]
+        for name in PLUGIN_COUNTS:
+            result.append(
+                dict(
+                    name=name,
+                    label=name.replace("_", " ").capitalize(),
+                    type="number",
+                    operators=["exact", "gt", "gte", "lt", "lte"],
+                    choices=[],
+                    units=[],
+                ),
+            )
         result[:0] = [
             {
                 "name": "folder",
@@ -335,6 +376,13 @@ class RuleQuery:
             spec = self.specs.get(name)
             if not spec or lookup not in spec["operators"]:
                 raise ValidationError("Choose a supported model field and comparison.")
+            if name in PLUGIN_COUNTS:
+                if isinstance(value, str) and value in PLUGIN_COUNTS:
+                    rhs = plugin_count(value)
+                else:
+                    rhs = models.PositiveIntegerField().clean(value, None)
+                lhs = plugin_count(name)
+                return Q(lhs.get_lookup(lookup)(lhs, rhs))
             negative = lookup in {"not_exact", "not_contains", "not_in", "not_in_folder"}
             lookup = {"not_exact": "exact", "not_contains": "icontains", "not_in": "in", "not_in_folder": "in_folder"}.get(lookup, lookup)
             if name == "folder":
