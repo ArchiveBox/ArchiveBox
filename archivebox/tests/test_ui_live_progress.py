@@ -331,11 +331,25 @@ class TestLiveProgressView:
             )
             try:
                 page = browser.new_page(viewport={"width": 1440, "height": 900})
+
+                # Hold the real script until the control's pre-initialization state is visible.
+                def hold_progress_script(route):
+                    response = route.fetch()
+                    route.fulfill(
+                        response=response,
+                        body="window.runProgressMonitor = () => {\n" + response.text() + "\n};",
+                    )
+
+                page.route("**/progress-monitor.js*", hold_progress_script)
                 page.goto(f"{origin}/admin/login/?next=/admin/")
                 page.locator("#id_username").fill(admin_user.username)
                 page.locator("#id_password").fill("testpassword")
                 page.locator('input[type="submit"]').click()
                 toggle = page.locator("#progress-collapse")
+                expect(toggle).to_be_disabled()
+                page.wait_for_function("typeof window.runProgressMonitor === 'function'")
+                page.evaluate("window.runProgressMonitor()")
+                expect(toggle).to_be_enabled()
                 if toggle.get_attribute("aria-expanded") == "false":
                     toggle.click()
                 header = page.locator(f'.crawl-item[data-crawl-id="{crawl.pk}"] .crawl-header')
