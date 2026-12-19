@@ -131,3 +131,40 @@ def test_depth_zero_result_does_not_probe_url_discovery(cached_abxpkg_lib_dir):
     assert not probes, "A depth-zero hook unnecessarily probed remote archive storage for discovered URLs"
     hashes = json.loads((source.parent / "hashes/hashes.json").read_text())
     assert any(item["path"] == "source.txt" and item["hash"] == hashlib.sha256(source.read_bytes()).hexdigest() for item in hashes["files"])
+
+
+def test_result_replay_reads_retention_without_fetching_crawl_urls(recursive_test_site, cached_abxpkg_lib_dir):
+    from datetime import timedelta
+
+    from asgiref.sync import async_to_sync
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
+    snapshot = _run_real_title_crawl(recursive_test_site["root_url"], cached_abxpkg_lib_dir)
+    records = (snapshot.output_dir / "index.jsonl").read_text().splitlines()
+    event = ArchiveResultEvent.model_validate(
+        next(row for line in records if (row := json.loads(line)).get("type") == "ArchiveResult" and row["plugin"] == "title"),
+    )
+    result = snapshot.archiveresult_set.get(plugin="title")
+    assert result.delete_at is None
+    snapshot.crawl.config["DELETE_AFTER"] = "7d"
+    snapshot.crawl.save(update_fields=["config"])
+
+    async def replay():
+        bus = create_bus(name="test_result_retention")
+        ArchiveResultService(bus)
+        try:
+            await bus.emit(event).now()
+            await event.event_results_list()
+        finally:
+            await bus.destroy(clear=False)
+
+    # Keep the thread-sensitive Django executor on the connection being measured.
+    with CaptureQueriesContext(connection) as queries:
+        async_to_sync(replay)()
+    result.refresh_from_db()
+    assert result.delete_at == result.created_at + timedelta(days=7)
+    reads = [q["sql"] for q in queries if 'JOIN "crawls_crawl"' in q["sql"]]
+    assert reads
+    assert all('"crawls_crawl"."urls"' not in query for query in reads)
+    _cleanup_machine_process_rows()

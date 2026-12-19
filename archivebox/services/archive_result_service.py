@@ -119,11 +119,48 @@ def _save_archiveresult_event_to_db(
     reads/writes without per-query asyncio/threadpool churn. Return the loaded
     snapshot for subsequent output reads outside the shared DB executor.
     """
+    from django.db.models import F, Subquery
+
+    from archivebox.config.common import resolve_delete_after_config_value
     from archivebox.core.models import ArchiveResult, Snapshot
     from archivebox.machine.models import Process
 
+    # Each hook needs the current retention policy and discovery depth. Reading
+    # the entire crawl here sends the full seed list and config across the
+    # network for every result, including hooks with no output.
+    snapshots = (
+        Snapshot.objects.filter(id=event.snapshot_id)
+        .select_related("crawl__created_by")
+        .only(
+            "id",
+            "url",
+            "depth",
+            "config",
+            "fs_version",
+            "timestamp",
+            "created_at",
+            "bookmarked_at",
+            "crawl__max_depth",
+            "crawl__created_by__username",
+        )
+        .annotate(crawl_delete_after=F("crawl__config__DELETE_AFTER"))
+    )
+    if process_started is not None and event.status != "cancelled":
+        started_at = parse_event_datetime(process_started.start_ts)
+        if started_at is None:
+            raise ValueError("ProcessStartedEvent.start_ts is required")
+        process_query = Process.objects.filter(
+            pwd=process_started.output_dir,
+            cmd=[process_started.hook_path, *process_started.hook_args],
+            started_at=started_at,
+        )
+        if process_started.pid:
+            process_query = process_query.filter(pid=process_started.pid)
+        # This independent scalar lookup shares the Snapshot round trip. Keep
+        # the attempt identity and leave an existing link alone on a miss.
+        snapshots = snapshots.annotate(hook_process_id=Subquery(process_query.order_by("-modified_at").values("id")[:1]))
     with _perf_span("archivebox.ArchiveResultService.on_ArchiveResultEvent.snapshot_lookup"):
-        snapshot = Snapshot.objects.filter(id=event.snapshot_id).select_related("crawl", "crawl__created_by").first()
+        snapshot = snapshots.first()
     if snapshot is None:
         return
 
@@ -154,23 +191,7 @@ def _save_archiveresult_event_to_db(
     with _perf_span("archivebox.ArchiveResultService.on_ArchiveResultEvent.resolve_output_metadata"):
         output_files, output_size, output_mimetypes = _resolve_output_metadata(event.output_files)
 
-    process_id = None
-    if process_started is not None:
-        with _perf_span("archivebox.ArchiveResultService.on_ArchiveResultEvent.process_lookup"):
-            started_at = parse_event_datetime(process_started.start_ts)
-            if started_at is None:
-                raise ValueError("ProcessStartedEvent.start_ts is required")
-            process_query = Process.objects.filter(
-                pwd=process_started.output_dir,
-                cmd=[process_started.hook_path, *process_started.hook_args],
-                started_at=started_at,
-            )
-            if process_started.pid:
-                process_query = process_query.filter(pid=process_started.pid)
-            # Only the foreign key is needed. Fetching the full row transfers
-            # the hook environment and both logs over the network for every result.
-            process_id = process_query.order_by("-modified_at").values_list("id", flat=True).first()
-
+    process_id = getattr(snapshot, "hook_process_id", None)
     with _perf_span("archivebox.ArchiveResultService.on_ArchiveResultEvent.prepare_defaults"):
         start_ts = parse_event_datetime(event.start_ts)
         end_ts = parse_event_datetime(event.end_ts) or timezone.now()
@@ -202,7 +223,8 @@ def _save_archiveresult_event_to_db(
         # retention here without extra parent reads so new results do not wait
         # for the bounded legacy-repair sweep to traverse historical rows.
         result.snapshot = snapshot
-        if result.set_delete_at_from_config():
+        retention = resolve_delete_after_config_value(snapshot.config, {"DELETE_AFTER": snapshot.crawl_delete_after})
+        if result.set_delete_at_from_config(retention):
             update_fields.append("delete_at")
         for field, value in defaults.items():
             if result.__dict__[field] != value:
