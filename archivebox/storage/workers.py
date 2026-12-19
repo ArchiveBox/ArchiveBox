@@ -377,6 +377,13 @@ def _upload_capture(capture, storage, since, candidates, stack, previews, automa
     # Only the suffix is needed because each checkpoint covers one root.
     prefix = root.relative_to(storage.location).as_posix() + "/"
     marker = checkpoint.with_suffix(".rerun")
+    # Replay can leave a local screenshot or favicon with no upload history.
+    # Claiming it on every scan competes with the producer and wakes readers
+    # for an upload that never happened. A local rerun can publish on a peer.
+    # This check can only decline work. Recheck under the claim before any PUT.
+    completed = {} if previews else read_checkpoint(checkpoint)
+    if automatic and not completed and isinstance(capture, Snapshot) and not marker.exists() and captured_on_peer(capture):
+        return False
     claim = None
     if previews:
         # The main worker may have won the race since the notification.
@@ -385,7 +392,6 @@ def _upload_capture(capture, storage, since, candidates, stack, previews, automa
         claim = stack.enter_context(upload_claim(capture))
         if checkpoint.exists() or marker.exists():
             return False
-    completed = read_checkpoint(checkpoint)
     # Only an unfiltered walk can establish that a previously uploaded file
     # disappeared. Do not prune on incremental, interrupted or failed walks.
     missing = set(completed) if not since else set()

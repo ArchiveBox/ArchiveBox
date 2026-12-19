@@ -1259,9 +1259,19 @@ snapshot.write_index_jsonl()
     stale = (
         capture
         + """
+from django.test.utils import CaptureQueriesContext
 before = index.read_bytes()
-upload_capture(snapshot, storage, previews=True)
-assert not remote.exists(), "abandoned preview was published"
+Process.current()
+# A cached preview on the wrong node must not block the producer's
+# first publication or notify waiting readers of a nonexistent upload.
+with CaptureQueriesContext(connection) as queries:
+    upload_capture(snapshot, storage, previews=True)
+    assert not remote.exists(), "abandoned preview was published"
+    upload_capture(snapshot, storage, automatic=True)
+assert not remote.exists(), "abandoned index was published"
+updates = sum(q["sql"].startswith('UPDATE "machine_process"') and "STORAGE_UPLOAD" in q["sql"] for q in queries)
+assert updates == 0, f"peer wrote upload state {updates} times"
+assert not any("pg_notify" in q["sql"] for q in queries), "peer announced an upload"
 retry = set()
 reconcile(storage, {}, retry=retry)
 assert not remote.exists(), "abandoned index was published"
