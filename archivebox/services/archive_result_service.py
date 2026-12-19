@@ -234,6 +234,13 @@ def _save_archiveresult_event_to_db(
         }
         if process_id is not None:
             defaults["process_id"] = process_id
+        elif process_started is None and event.status == "noresults" and start_ts is not None and start_ts == end_ts:
+            # abx-dl reports a URL filter decision at one instant without a
+            # subprocess. On takeover the same hook row can still point to a
+            # real process from the prior node. Keep that Process in history,
+            # but don't attribute this decision to it. A lookup miss for a
+            # spawned attempt still preserves its existing link.
+            defaults["process_id"] = None
 
     with _perf_span("archivebox.ArchiveResultService.on_ArchiveResultEvent.result_get_or_create"):
         result = getattr(snapshot, "hook_result", None)
