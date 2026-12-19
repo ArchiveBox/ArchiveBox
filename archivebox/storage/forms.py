@@ -23,7 +23,7 @@ class ConnectionForm(forms.Form):
         def password(label):
             return text(label=label, strip=False, widget=forms.PasswordInput)
 
-        if provider in ("s3", "gcloud", "libcloud"):
+        if provider in ("s3", "gcloud"):
             fields["bucket_name"] = text(label="Bucket")
         if provider == "s3":
             fields["endpoint_url"] = text(label="Endpoint URL", required=False)
@@ -58,12 +58,7 @@ class ConnectionForm(forms.Form):
             fields["password"] = password("Password")
         elif provider == "ftp":
             fields["location"] = password("Connection URL (ftps://user:password@host:port/path)")
-        elif provider == "libcloud":
-            fields["type"] = text(label="Libcloud provider")
-            fields["user"] = text(label="User")
-            fields["key"] = password("Key")
-            fields["region"] = text(required=False)
-        if provider not in ("ftp", "libcloud"):
+        if provider != "ftp":
             fields["root_path" if provider in ("sftp", "dropbox") else "location"] = text(label="Folder", required=False)
         fields["cache_max_bytes"] = forms.IntegerField(
             label="Local cache limit",
@@ -130,7 +125,6 @@ class ConnectionForm(forms.Form):
             "sftp": "paramiko",
             "azure": "azure.storage.blob",
             "gcloud": "google.cloud.storage",
-            "libcloud": "libcloud",
             "dropbox": "dropbox",
         }.get(self.provider)
         try:
@@ -158,11 +152,6 @@ class ConnectionForm(forms.Form):
                 Credentials.from_service_account_info(data["credentials"])
             except (GoogleAuthError, ValueError, TypeError, KeyError, AttributeError):
                 raise forms.ValidationError("Enter a valid service account key.") from None
-        if self.provider == "libcloud":
-            from libcloud.storage.types import Provider
-
-            if not hasattr(Provider, data["type"].upper()):
-                raise forms.ValidationError("Choose a Libcloud storage provider.")
         return data
 
     def connection(self):
@@ -174,10 +163,5 @@ class ConnectionForm(forms.Form):
         if self.provider == "sftp":
             options["params"] = {key: options.pop(key) for key in ("port", "username", "password")}
             options["params"].update(look_for_keys=False, allow_agent=False)
-        if self.provider == "libcloud":
-            options["bucket"] = options.pop("bucket_name")
-            options["type"] = "libcloud.storage.types.Provider." + options["type"].upper()
-            data["providers"] = {"default": options}
-            options = {}
         data["options"] = options
         return data

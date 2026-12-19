@@ -33,16 +33,18 @@
 .storage .providers, .storage .fields {display: grid; gap: 12px; grid-template-columns: repeat(4,minmax(0,1fr))}
 /* The admin sets block labels and removes padding on every form. Keep
    the native radio in the corner, independent of the icon and caption. */
-#content .storage .providers label {
+#content .storage .providers :is(label, a) {
     display: grid; grid-template-rows: 44px auto; align-content: center; justify-items: center; text-align: center;
     position: relative; gap: 7px; padding: 15px 9px !important; min-height: 126px; margin: 0; box-sizing: border-box; color: inherit;
     border: 1px solid var(--line); border-radius: 12px; font-weight: 550; line-height: 1.3;
-    cursor: pointer; background: linear-gradient(var(--body-bg),color-mix(in srgb,#8393ac 6%,var(--body-bg)));
+    cursor: pointer; text-decoration: none; background: linear-gradient(var(--body-bg),color-mix(in srgb,#8393ac 6%,var(--body-bg)));
     box-shadow: 0 2px 3px #11203308, inset 0 -1px #11203308;
 }
-#content .storage .providers label:hover {border-color: var(--accent)}
+#content .storage .providers :is(label, a):hover {border-color: var(--accent)}
 #content .storage .providers label:has(:checked) {background: var(--tint); color: var(--accent); border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent)}
-#content .storage .providers label:has(:focus-visible) {outline: 3px solid var(--link-fg); outline-offset: 2px}
+#content .storage .providers :is(label:has(:focus-visible), a:focus-visible) {outline: 3px solid var(--link-fg); outline-offset: 2px}
+.storage .providers a::after {content: "↗"; position: absolute; top: 8px; right: 11px; color: var(--link-fg); font-size: 16px}
+.storage .providers small {font-size: .85em; font-weight: 400; color: var(--body-quiet-color)}
 .storage .providers input {position: absolute; top: 10px; right: 10px; margin: 0; appearance: none; width: 17px; height: 17px; border: 1px solid #afbdca; border-radius: 50%; cursor: pointer}
 .storage .providers input:checked {border-color: var(--accent); background: var(--accent)}
 .storage .providers input:checked::after {content: ""; position: absolute; inset: 19% 20% 39% 19%; border: solid white; border-width: 0 0 2px 2px; transform: rotate(-45deg)}
@@ -100,7 +102,7 @@
     .storage h1 {font-size: 21px; margin-bottom: 11px}
     .storage h2 {font-size: 14px; margin: 0 0 12px}
     .storage .providers {grid-template-columns: repeat(2,minmax(0,1fr)); gap: 9px}
-    #content .storage .providers label {grid-template-rows: 35px auto; min-height: 92px; padding: 9px 6px !important; gap: 5px}
+    #content .storage .providers :is(label, a) {grid-template-rows: 35px auto; min-height: 92px; padding: 9px 6px !important; gap: 5px}
     .storage .providers img {width: 34px; height: 34px}
     .storage .providers span {font-size: 12.5px}
     .storage .providers input {top: 8px; right: 8px; height: 15px; width: 15px}
@@ -151,7 +153,7 @@
     <section class="details">
     {% if not provider %}
       <h2 id="provider-title">Where should captures be stored?</h2>
-      <div class="providers" role="radiogroup" aria-labelledby="provider-title">
+      <div class="providers" role="group" aria-labelledby="provider-title">
         {% for key, name in form.provider.field.choices %}
           <label>
             <input type="radio" name="provider" value="{{ key }}"{% if form.provider.value == key %} checked{% endif %} required>
@@ -159,6 +161,11 @@
             <span>{{ name }}</span>
           </label>
         {% endfor %}
+        {# GitHub prefixes custom anchors with user-content-, so also target the visible heading. #}
+        <a href="https://github.com/ArchiveBox/ArchiveBox/wiki/Setting-Up-Storage#rclone:~:text=Existing%20rclone%20mounts" target="_blank" rel="noopener noreferrer">
+          <img src="{% static 'storage/google-drive.svg' %}" alt="">
+          <span>Google Drive<small>others via rclone</small></span>
+        </a>
       </div>
     {% elif provider == "local" %}
       Keep captures on the local filesystem and stop remote uploads.

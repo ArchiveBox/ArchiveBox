@@ -18,7 +18,6 @@ BACKENDS = {
     "dropbox": ("Dropbox", "storages.backends.dropbox.DropboxStorage"),
     "sftp": ("SFTP", "storages.backends.sftpstorage.SFTPStorage"),
     "ftp": ("FTP or FTPS", "archivebox.storage.connection.ArchiveFTPStorage"),
-    "libcloud": ("Apache Libcloud", "storages.backends.apache_libcloud.LibCloudStorage"),
 }
 TOKEN = "_ARCHIVE_STORAGE_TOKEN"
 

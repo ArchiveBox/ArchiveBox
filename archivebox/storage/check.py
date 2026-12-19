@@ -18,7 +18,6 @@ from django.core.files.storage import storages
 from .connection import ArchiveFTPStorage, remote_config
 
 if TYPE_CHECKING:
-    from storages.backends.apache_libcloud import LibCloudStorage
     from storages.backends.sftpstorage import SFTPStorage
     from .s3 import ArchiveS3Storage
 
@@ -38,7 +37,7 @@ def failure(stage, exc):
         return {"error": "Authentication failed.", "field": "access_key" if code == "InvalidAccessKeyId" else "secret_key"}
     if code in {"PermanentRedirect", "AuthorizationHeaderMalformed", "IncorrectEndpoint"}:
         return {"error": "Check the endpoint and region.", "field": "region_name"}
-    if type(exc).__name__ in {"AuthenticationException", "ClientAuthenticationError", "RefreshError", "AuthError", "InvalidCredsError"}:
+    if type(exc).__name__ in {"AuthenticationException", "ClientAuthenticationError", "RefreshError", "AuthError"}:
         return {"error": "Authentication failed."}
     if code in {"AccessDenied", "403"} or isinstance(exc, PermissionError):
         return {"error": f"{stage} denied."}
@@ -93,12 +92,6 @@ def measure(data):
             stage = "Directory listing"
             if s3 is not None:
                 found = any(key == name for key, _ in s3.iter_objects(directory + "/"))
-            elif data["provider"] == "libcloud":
-                # LibCloudStorage.listdir fetches the whole container first.
-                libcloud = cast("LibCloudStorage", storage)
-                container = libcloud.driver.get_container(libcloud.bucket)
-                objects = libcloud.driver.iterate_container_objects(container, prefix=directory + "/")
-                found = any(obj.name == name for obj in objects)
             else:
                 _, files = storage.listdir(directory)
                 # Azure returns full blob names, most drivers return basenames.
@@ -156,5 +149,5 @@ if __name__ == "__main__":
         signal.alarm(100)
     data = json.load(sys.stdin)
     socket.setdefaulttimeout(15)
-    settings.configure(LIBCLOUD_PROVIDERS=data.get("providers", {}))
+    settings.configure()
     print(json.dumps(measure(data)))

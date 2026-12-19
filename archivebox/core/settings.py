@@ -444,7 +444,6 @@ _storage = storage_settings(_machines, SECRET_KEY)
 del _machines
 ARCHIVE_STORAGE_UPLOAD = bool(_storage.get("upload"))
 ARCHIVE_STORAGE_CACHE_MAX_BYTES = _storage.get("cache_max_bytes", 0) if ARCHIVE_STORAGE_UPLOAD else 0
-LIBCLOUD_PROVIDERS = _storage.get("providers", {})
 if _storage.get("remote"):
     STORAGES["archive_remote"] = _storage["remote"]
 

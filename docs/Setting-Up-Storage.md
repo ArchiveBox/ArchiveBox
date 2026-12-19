@@ -6,7 +6,7 @@ ArchiveBox saves captures locally by default. Keep `./data` on a persistent loca
 
    ![Storage setup beside Machines on the Admin homepage](screenshots/storage/storage-machine.png)
 
-2. Choose a destination and click **Continue**. Choose **S3-compatible storage** for Amazon S3, Backblaze B2’s S3 API, or another S3 endpoint. Other choices include Azure Blob Storage, Google Cloud Storage, Dropbox, SFTP, FTP or FTPS, and Apache Libcloud. The Docker image includes the provider libraries. For a Python installation, use `uv tool install 'archivebox[storage]'` for the extra providers.
+2. Choose a destination and click **Continue**. Choose **S3-compatible storage** for Amazon S3, Backblaze B2’s S3 API, or another S3 endpoint. Other choices include Azure Blob Storage, Google Cloud Storage, Dropbox, SFTP, and FTP or FTPS. The **Google Drive** card opens the [rclone instructions](#rclone). The Docker image includes the provider libraries. For a Python installation, use `uv tool install 'archivebox[storage]'` for the extra providers.
 
    ![Choosing S3-compatible storage while the saved location is Local filesystem](screenshots/storage/storage-provider.png)
 
@@ -170,9 +170,27 @@ volumes:
 
 <img src="https://github.com/ArchiveBox/ArchiveBox/assets/511499/0a159c27-5d54-46b9-814b-480f239ed27e" alt="local filesystem icon" height="80px" align="right"/><img src="https://github.com/ArchiveBox/ArchiveBox/assets/511499/5ca561b4-4597-401f-84b6-d53042fd7359" alt="local filesystem icon" height="80px" align="right"/>
 
+<a name="rclone"></a>
+
 ### Existing rclone mounts
 
-For an existing [rclone mount](https://github.com/ArchiveBox/rclone#readme), mount only `data/archive/`. Use `--vfs-links --vfs-cache-mode=full --dir-cache-time=10m` with a separate local cache on each host. Other hosts may see stale directory listings for up to ten minutes. Set `--vfs-write-back=0s` to start uploads when files close.
+Choose **Local filesystem** in ArchiveBox. Use [archivebox-rclone](https://github.com/ArchiveBox/rclone#install) to mount [Google Drive](https://rclone.org/drive/), [iCloud Drive](https://rclone.org/iclouddrive/) or [another remote](https://rclone.org/overview/) at `data/archive/`. Keep `index.sqlite3` on local disk.
+
+1. Run `archivebox-rclone config`. Choose **New remote**, name it `gdrive`, select **Google Drive** (`drive`) and follow the authorization prompts. Save the remote and quit with `q`.
+2. Create an empty mount point with `mkdir -p ~/archivebox/data/archive`. For Docker, use the host directory that maps to `/data/archive`.
+3. [Mount](https://rclone.org/commands/rclone_mount/) the `ArchiveBox` folder from Google Drive before starting ArchiveBox. Leave this command running while you use the archive.
+
+```bash
+archivebox-rclone mount gdrive:ArchiveBox ~/archivebox/data/archive \
+  --vfs-links --vfs-cache-mode=full \
+  --dir-cache-time=10m --vfs-write-back=0s
+```
+
+![archivebox-rclone showing the Google Drive remote and the command to mount it at ~/archivebox/data/archive](screenshots/storage/rclone-google-drive.png)
+
+Use a separate local cache on each host. Other hosts may see stale directory listings for up to ten minutes. `--vfs-write-back=0s` starts uploads when files close.
+
+For S3, the [ArchiveBox/rclone fork](https://github.com/ArchiveBox/rclone#mount) can look up a file by name without listing the entire directory.
 
 ### More Docker Storage Plugins
 

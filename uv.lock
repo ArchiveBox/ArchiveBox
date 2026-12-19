@@ -141,18 +141,6 @@ wheels = [
 ]
 
 [[package]]
-name = "apache-libcloud"
-version = "3.9.1"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "requests" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/f0/ed/555a1869de19413efc270078632a8f9a049828ab65f2cc09fd61e6ba3f15/apache_libcloud-3.9.1.tar.gz", hash = "sha256:b65eaa5ac32b28a0f9555e6a223dba39e73b99b682cd849624587ce7bc251661", size = 2582796, upload-time = "2026-04-21T07:09:45.939Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/ed/fd/6dbe8405dfbd6980513af65901548e3ee894a2879f3be1627830f023e38e/apache_libcloud-3.9.1-py3-none-any.whl", hash = "sha256:362806efe3602a781afa0b0c8ad2e8963a708c8d5957fb999735c1cc1e0762d2", size = 3817284, upload-time = "2026-04-21T07:09:43.515Z" },
-]
-
-[[package]]
 name = "archivebox"
 version = "0.9.80rc406"
 source = { editable = "." }
@@ -210,7 +198,7 @@ all = [
     { name = "django-auth-ldap" },
     { name = "django-autotyping" },
     { name = "django-debug-toolbar" },
-    { name = "django-storages", extra = ["azure", "dropbox", "google", "libcloud", "sftp"] },
+    { name = "django-storages", extra = ["azure", "dropbox", "google", "sftp"] },
     { name = "djdt-flamegraph" },
     { name = "ipdb" },
     { name = "pyasn1" },
@@ -236,7 +224,7 @@ saml = [
     { name = "django-allauth", extra = ["saml", "socialaccount"] },
 ]
 storage = [
-    { name = "django-storages", extra = ["azure", "dropbox", "google", "libcloud", "sftp"] },
+    { name = "django-storages", extra = ["azure", "dropbox", "google", "sftp"] },
 ]
 
 [package.dev-dependencies]
@@ -328,7 +316,7 @@ requires-dist = [
     { name = "django-ninja", specifier = ">=1.7.3" },
     { name = "django-object-actions", specifier = ">=4.3.0" },
     { name = "django-signal-webhooks", specifier = ">=0.3.0" },
-    { name = "django-storages", extras = ["azure", "dropbox", "google", "libcloud", "sftp"], marker = "extra == 'storage'", specifier = ">=1.14.6" },
+    { name = "django-storages", extras = ["azure", "dropbox", "google", "sftp"], marker = "extra == 'storage'", specifier = ">=1.14.6" },
     { name = "django-storages", extras = ["s3"], specifier = ">=1.14.6" },
     { name = "django-stubs", specifier = ">=5.0.4" },
     { name = "djdt-flamegraph", marker = "extra == 'debug'", specifier = ">=0.2.13" },
@@ -1276,9 +1264,6 @@ dropbox = [
 ]
 google = [
     { name = "google-cloud-storage" },
-]
-libcloud = [
-    { name = "apache-libcloud" },
 ]
 s3 = [
     { name = "boto3" },
