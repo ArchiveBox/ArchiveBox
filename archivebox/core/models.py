@@ -5436,8 +5436,25 @@ class ArchiveResult(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithNotes):
         result = cls.objects.filter(**lookup).first()
         if result:
             return result, False
+        return cls.create_by_hook(snapshot, plugin, hook_name, defaults=defaults)
+
+    @classmethod
+    def create_by_hook(
+        cls,
+        snapshot: Snapshot,
+        plugin: str,
+        hook_name: str,
+        *,
+        defaults: Mapping[str, Any] | None = None,
+        hook_subscribed: bool | None = None,
+    ) -> tuple["ArchiveResult", bool]:
+        # Callers already checked for this hook. Only a concurrent insert
+        # requires another lookup, and the winner keeps its durable identity.
+        lookup = {"snapshot": snapshot, "plugin": plugin, "hook_name": hook_name}
         try:
-            return cls.objects.create(**lookup, **(defaults or {})), True
+            result = cls(**lookup, **(defaults or {}))
+            result.save(force_insert=True, hook_subscribed=hook_subscribed)
+            return result, True
         except IntegrityError:
             result = cls.objects.filter(**lookup).first()
             if result is None:
@@ -5712,7 +5729,7 @@ class ArchiveResult(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithNotes):
         except Snapshot.DoesNotExist:
             return None
 
-    def save(self, *args, **kwargs):
+    def save(self, *args, hook_subscribed: bool | None = None, **kwargs):
         is_new = self._state.adding
         update_fields = kwargs.get("update_fields")
         refresh_snapshot_size = (
@@ -5741,7 +5758,7 @@ class ArchiveResult(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithNotes):
         # Call the Django Model.save() directly instead
         from archivebox.api.webhook_events import check_hook_subscriptions
 
-        with check_hook_subscriptions(self, update_fields, kwargs.get("using") or self._state.db):
+        with check_hook_subscriptions(self, update_fields, kwargs.get("using") or self._state.db, subscribed=hook_subscribed):
             models.Model.save(self, *args, **kwargs)
         if refresh_snapshot_size:
             current_snapshot_id = self.snapshot_id

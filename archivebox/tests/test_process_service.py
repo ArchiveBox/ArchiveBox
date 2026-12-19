@@ -193,6 +193,9 @@ def test_real_hook_persists_exact_runtime_logs_across_completion(tmp_path, cache
             assert '"core_archiveresult"."status"' in lookups[1]
         else:
             assert len(lookups) == 1
+        if not subscribed:
+            assert Rule._meta.db_table in lookups[0]
+            assert len([q for q in queries if Rule._meta.db_table in q["sql"]]) == 1
         assert 'LEFT OUTER JOIN "core_archiveresult"' in lookups[0]
         assert '"core_snapshot"."config"' not in lookups[0]
         assert all('"output_files"' not in sql for sql in lookups[1:])

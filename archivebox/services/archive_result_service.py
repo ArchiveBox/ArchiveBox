@@ -9,6 +9,7 @@ from contextlib import contextmanager
 from functools import wraps
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
+from uuid import UUID
 from weakref import WeakValueDictionary
 
 from asgiref.sync import sync_to_async
@@ -105,16 +106,24 @@ def _should_update_snapshot_title(current_title: str, next_title: str, *, snapsh
 
 
 def _with_hook_result(snapshots, plugin, hook_name):
-    from django.db.models import FilteredRelation, Q
+    from django.db.models import Exists, FilteredRelation, Q
+
+    from archivebox.api.webhook_events import hook_subscriptions
+    from archivebox.core.models import ArchiveResult
 
     # The unique constraint on (snapshot, plugin, hook_name) makes this
-    # a single optional row. Keep both reads on one DB round trip per hook.
-    return snapshots.alias(
-        hook_result=FilteredRelation(
-            "archiveresult",
-            condition=Q(archiveresult__plugin=plugin, archiveresult__hook_name=hook_name),
-        ),
-    ).select_related("hook_result")
+    # a single optional row. EXISTS also checks for rules without duplicating
+    # the result when several rules match. Recheck on each new event.
+    return (
+        snapshots.alias(
+            hook_result=FilteredRelation(
+                "archiveresult",
+                condition=Q(archiveresult__plugin=plugin, archiveresult__hook_name=hook_name),
+            ),
+        )
+        .select_related("hook_result")
+        .annotate(hook_subscribed=Exists(hook_subscriptions(ArchiveResult)))
+    )
 
 
 @_perf_trace("archivebox.ArchiveResultService._save_archiveresult_event_sync")
@@ -172,6 +181,9 @@ def _save_archiveresult_event_to_db(
         # This independent scalar lookup shares the Snapshot round trip. Keep
         # the attempt identity and leave an existing link alone on a miss.
         snapshots = snapshots.annotate(hook_process_id=Subquery(process_query.order_by("-modified_at").values("id")[:1]))
+    # URL filtering can report a result without launching a process. It
+    # needs the same hook identity and rule check as a spawned hook.
+    if event.status != "cancelled":
         snapshots = _with_hook_result(snapshots, event.plugin, event.hook_name)
     with _perf_span("archivebox.ArchiveResultService.on_ArchiveResultEvent.snapshot_lookup"):
         snapshot = snapshots.first()
@@ -225,13 +237,17 @@ def _save_archiveresult_event_to_db(
 
     with _perf_span("archivebox.ArchiveResultService.on_ArchiveResultEvent.result_get_or_create"):
         result = getattr(snapshot, "hook_result", None)
+        subscribed = snapshot.hook_subscribed
         if result is None:
-            result, _created = ArchiveResult.get_or_create_by_hook(
+            result, _created = ArchiveResult.create_by_hook(
                 snapshot,
                 event.plugin,
                 event.hook_name,
                 defaults=defaults,
+                hook_subscribed=subscribed,
             )
+            # An insert, including one lost to a peer, consumes this check.
+            subscribed = None
 
     with _perf_span("archivebox.ArchiveResultService.on_ArchiveResultEvent.diff_fields"):
         update_fields = []
@@ -248,7 +264,7 @@ def _save_archiveresult_event_to_db(
                 update_fields.append(field)
     if update_fields:
         with _perf_span("archivebox.ArchiveResultService.on_ArchiveResultEvent.result_update"):
-            result.save(update_fields=[*update_fields, "modified_at"])
+            result.save(update_fields=[*update_fields, "modified_at"], hook_subscribed=subscribed)
 
     if result.status in (ArchiveResult.StatusChoices.SUCCEEDED, ArchiveResult.StatusChoices.NORESULTS):
         return snapshot
@@ -296,8 +312,6 @@ def mark_archiveresult_started(event: ProcessStartedEvent, *, snapshot_id: str, 
     Rows are per snapshot/plugin/hook: a recorder's start hook cannot declare
     that its separate export hook succeeded.
     """
-    from django.db import IntegrityError
-
     from archivebox.core.models import ArchiveResult, Snapshot
 
     started_at = parse_event_datetime(event.start_ts)
@@ -311,28 +325,25 @@ def mark_archiveresult_started(event: ProcessStartedEvent, *, snapshot_id: str, 
     if snapshot is None:
         return
     result = getattr(snapshot, "hook_result", None)
+    subscribed = snapshot.hook_subscribed
     if result is None:
-        lookup = {"snapshot": snapshot, "plugin": event.plugin_name, "hook_name": event.hook_name}
-        try:
-            ArchiveResult.objects.create(
-                **lookup,
-                status=ArchiveResult.StatusChoices.STARTED,
-                start_ts=started_at,
-                process_id=process_id,
-            )
+        result, created = ArchiveResult.create_by_hook(
+            snapshot,
+            event.plugin_name,
+            event.hook_name,
+            defaults={"status": ArchiveResult.StatusChoices.STARTED, "start_ts": started_at, "process_id": process_id},
+            hook_subscribed=subscribed,
+        )
+        if created:
             return
-        except IntegrityError:
-            # A concurrently delivered result may have won the insert.
-            result = ArchiveResult.objects.filter(**lookup).first()
-            if result is None:
-                raise
+        subscribed = None
     if result.start_ts is not None and started_at <= result.start_ts:
         return
     result.status = ArchiveResult.StatusChoices.STARTED
     result.start_ts = started_at
     result.end_ts = None
-    result.process_id = process_id
-    result.save(update_fields=["status", "start_ts", "end_ts", "process_id", "modified_at"])
+    result.process_id = UUID(process_id)
+    result.save(update_fields=["status", "start_ts", "end_ts", "process_id", "modified_at"], hook_subscribed=subscribed)
 
 
 class ArchiveResultService(BaseService):

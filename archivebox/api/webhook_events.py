@@ -24,10 +24,18 @@ TAG_EVENTS = {"TAGGED", "UNTAGGED"}
 unsubscribed_instance: ContextVar[object | None] = ContextVar("unsubscribed_instance", default=None)
 
 
-@contextmanager
-def check_hook_subscriptions(instance, update_fields, using):
+def hook_subscriptions(model):
     from django.db.models import Q
 
+    scope = Q(ref=reference_for_model(model))
+    if model._meta.label_lower == "core.archiveresult":
+        # Related result changes can move the parent Snapshot between folders.
+        scope |= Q(ref="archivebox.core.models.Snapshot", signal__in=["FOLDER_ENTERED", "FOLDER_LEFT"])
+    return get_webhook_model().objects.filter(scope, enabled=True)
+
+
+@contextmanager
+def check_hook_subscriptions(instance, update_fields, using, *, subscribed=None):
     # In a transaction a subscription can be created after save but before
     # on_commit. Preserve the deferred lookup there. Process heartbeats have
     # no status transition and already need only one lookup.
@@ -39,11 +47,11 @@ def check_hook_subscriptions(instance, update_fields, using):
     ):
         yield
         return
-    scope = Q(ref=reference_for_model(type(instance)))
-    if result:
-        # Related result changes can move the parent Snapshot between folders.
-        scope |= Q(ref="archivebox.core.models.Snapshot", signal__in=["FOLDER_ENTERED", "FOLDER_LEFT"])
-    if get_webhook_model().objects.filter(scope, enabled=True).exists():
+    # The hook projection can load this check with its identity lookup.
+    # Never cache the answer on the model: a later save needs a fresh read.
+    if subscribed is None:
+        subscribed = hook_subscriptions(type(instance)).exists()
+    if subscribed:
         yield
         return
 
