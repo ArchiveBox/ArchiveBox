@@ -143,7 +143,7 @@ def test_snapshot_rules(initialized_archive):
     assert retry.snapshot_set.get().notes == "Save the release notes"
     assert stalled.tags.filter(name="stalled").exists()
     assert (retry_rule.pk, failed.pk) in seen
-    assert set(retry.snapshot_set.get().tags.values_list("name", flat=True)) == {"retry", "research"}
+    assert set(retry.snapshot_set.get().tags.values_list("name", flat=True)) == {"retry", "retries=1", "research"}
     repeated = retry.snapshot_set.get()
     assert set(failed.tags.values_list("name", flat=True)) == {"research", f"retried={timezone.localdate(repeated.created_at)}"}
     ArchiveResult.objects.create(snapshot=repeated, plugin="singlefile", status="failed")
@@ -161,6 +161,9 @@ def test_snapshot_rules(initialized_archive):
         assert current.crawl.persona_id == persona.pk
         assert current.crawl.created_by_id == admin_user.pk
         assert current.tags.filter(name="retry").exists()
+        assert current.tags.get(name__startswith="retries=").name == f"retries={attempt}"
+        assert previous.tags.get(name__startswith="retries=").name == f"retries={attempt - 1}"
+        assert "retries=" not in current.crawl.tags_str
         assert not current.tags.filter(name__startswith="retried=").exists()
         assert previous.tags.get(name__startswith="retried=").name == f"retried={timezone.localdate(current.created_at)}"
         previous = current
@@ -180,6 +183,9 @@ def test_snapshot_rules(initialized_archive):
     Snapshot.objects.filter(pk=fresh.pk).update(downloaded_at=now, modified_at=old)
     tick(set())
     assert attempts.count() == 9
+    # Every retry keeps its own number even after subsequent attempts and a restart.
+    for number, snapshot in enumerate(attempts.exclude(pk=failed.pk).order_by("created_at", "pk"), 1):
+        assert snapshot.tags.get(name__startswith="retries=").name == f"retries={number}"
     assert attempts.filter(tags__name__startswith="retried=").count() == 8
     assert not current.tags.filter(name__startswith="retried=").exists()
     assert stalled.tags.get(name__startswith="retried=").name == f"retried={timezone.localdate(recovered.created_at)}"

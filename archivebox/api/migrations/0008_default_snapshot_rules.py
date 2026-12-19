@@ -98,13 +98,12 @@ with sqlite_immediate_transaction_mode("default"), transaction.atomic():
         crawl__created_by_id=source.crawl.created_by_id,
         crawl__persona_id=source.crawl.persona_id,
     ).order_by("-created_at", "-pk")
-    recent = list(history.values_list("pk", flat=True)[:MAX_RETRIES])
-    if recent[0] != source.pk or history.filter(status__in=Snapshot.OPEN_STATES).exists():
+    if history.values_list("pk", flat=True).first() != source.pk or history.filter(status__in=Snapshot.OPEN_STATES).exists():
         sys.exit()
 
-    # Count consecutive retries. An untagged capture starts over.
-    retries = set(history.filter(pk__in=recent, tags__name__iexact="retry").values_list("pk", flat=True))
-    attempt = next((i for i, pk in enumerate(recent) if pk not in retries), len(recent))
+    # Use the highest count if multiple tags were assigned manually.
+    counts = list(source.tags.filter(name__iregex="^retries=[0-9]+$"))
+    attempt = max((int(tag.name.split("=")[1]) for tag in counts), default=0)
     if attempt >= MAX_RETRIES:
         sys.exit()
 
@@ -114,10 +113,16 @@ with sqlite_immediate_transaction_mode("default"), transaction.atomic():
     # Either queue can start work, so publish both dates atomically.
     Crawl.objects.filter(pk=job["crawl_id"]).update(retry_at=due)
     Snapshot.objects.filter(pk=job["snapshot_id"]).update(retry_at=due)
-    # Mark the source after its tags have been copied. The new snapshot
-    # can be created months before its scheduled capture.
-    created = Snapshot.objects.values_list("created_at", flat=True).get(pk=job["snapshot_id"])
-    tag, _ = Tag.get_or_create_by_name(f"retried={localdate(created)}", defaults={"created_by_id": source.crawl.created_by_id})
+    # Replace the inherited count only on the new seed. Crawl tags
+    # would also number unrelated links discovered during this retry.
+    seed = Snapshot.objects.only("created_at").get(pk=job["snapshot_id"])
+    owner = {"created_by_id": source.crawl.created_by_id}
+    count, _ = Tag.get_or_create_by_name(f"retries={attempt + 1}", defaults=owner)
+    seed.remove_tag_ids([tag.pk for tag in counts])
+    seed.add_tag_ids([count.pk])
+
+    # Mark the source after copying its tags. Creation can precede capture by months.
+    tag, _ = Tag.get_or_create_by_name(f"retried={localdate(seed.created_at)}", defaults=owner)
     source.add_tag_ids([tag.pk])
     print(job, due)
 """
