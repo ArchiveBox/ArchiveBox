@@ -858,7 +858,7 @@ document.addEventListener('DOMContentLoaded', () => {
   if (!sidebar) return;
   let form = document.querySelector('#changelist-form');
   function confirmScopedSnapshotDeletion() {
-    if (location.hash !== '#delete-snapshots' || !['folder','tag','domain','persona','importer','crawl_schedule','crawl'].some(key => new URLSearchParams(location.search).has(key))) return false;
+    if (location.hash !== '#delete-snapshots' || !['folder','tag','domain','persona','importer','crawl_schedule','crawl','crawl_date'].some(key => new URLSearchParams(location.search).has(key))) return false;
     const currentForm = document.querySelector('#changelist-form');
     const action = currentForm?.querySelector('select[name=action]');
     const selection = currentForm?.querySelector('input.action-select');
@@ -1069,7 +1069,7 @@ document.addEventListener('DOMContentLoaded', () => {
       return url;
     };
     history.replaceState(history.state, '', setSort(new URL(location.href)));
-    sidebar.querySelectorAll('.library-root-link, [data-sidebar-mode-link="tags"], [data-sidebar-mode-link="domains"], [data-sidebar-mode-link="importers"], [data-sidebar-mode-link="personas"], [data-sidebar-mode-link="scheduled-crawls"]').forEach(link => {
+    sidebar.querySelectorAll('.library-root-link, [data-sidebar-mode-link="tags"], [data-sidebar-mode-link="domains"], [data-sidebar-mode-link="importers"], [data-sidebar-mode-link="personas"], [data-sidebar-mode-link="scheduled-crawls"], [data-sidebar-mode-link="crawls"]').forEach(link => {
       link.href = setSort(new URL(link.href));
     });
     sortMenu.querySelectorAll('[data-sidebar-sort]').forEach(item => {

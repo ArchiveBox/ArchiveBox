@@ -18,7 +18,7 @@ from archivebox.search.backends import get_available_backends, get_backend, iter
 from archivebox.search.config import get_search_mode, get_search_mode_backend, get_search_mode_base
 
 MAX_SEARCH_RANK_IDS = 500
-SNAPSHOT_PROVENANCE_SCOPES = ("persona", "importer", "crawl_schedule", "crawl")
+SNAPSHOT_PROVENANCE_SCOPES = ("persona", "importer", "crawl_schedule", "crawl", "crawl_date")
 
 
 def filter_search_ids(scope, ids):
@@ -54,10 +54,39 @@ def require_snapshot_provenance_permissions(provenance, *, user, request=None):
             raise PermissionDenied
     if "importer" in selected and not user.is_superuser:
         raise PermissionDenied
-    if selected.intersection(("crawl_schedule", "crawl")) and not all(
-        user.has_perm(f"crawls.view_{model}") or user.has_perm(f"crawls.change_{model}") for model in ("crawl", "crawlschedule")
-    ):
-        raise PermissionDenied
+    if selected.intersection(("crawl_schedule", "crawl", "crawl_date")):
+        if not (user.has_perm("crawls.view_crawl") or user.has_perm("crawls.change_crawl")):
+            raise PermissionDenied
+        if "crawl_schedule" in selected and not (
+            user.has_perm("crawls.view_crawlschedule") or user.has_perm("crawls.change_crawlschedule")
+        ):
+            raise PermissionDenied
+
+
+def crawl_date_filters(value):
+    """Use the same local calendar boundaries for navigation, lists and exports."""
+    from calendar import monthrange
+    from datetime import datetime, timedelta
+    from django.utils import timezone
+
+    # Deferred archive exports carry the exact interval seen by the browser.
+    if "/" in value:
+        start, end = map(datetime.fromisoformat, value.split("/"))
+        if timezone.is_naive(start) or timezone.is_naive(end) or start >= end:
+            raise ValueError("Invalid crawl interval")
+        return {"created_at__gte": start, "created_at__lt": end}
+    fmt = {4: "%Y", 7: "%Y-%m", 10: "%Y-%m-%d"}.get(len(value))
+    if not fmt:
+        raise ValueError("Invalid crawl date")
+    start = datetime.strptime(value, fmt)
+    if start.date().isoformat()[: len(value)] != value or start.year == 9999:
+        raise ValueError("Invalid crawl date")
+    # Half-open local days handle daylight saving and keep created_at indexed.
+    if len(value) == 4:
+        end = start.replace(year=start.year + 1)
+    else:
+        end = start + timedelta(days=monthrange(start.year, start.month)[1] if len(value) == 7 else 1)
+    return {"created_at__gte": timezone.make_aware(start), "created_at__lt": timezone.make_aware(end)}
 
 
 def apply_snapshot_filters(
@@ -107,6 +136,8 @@ def apply_snapshot_filters(
             for param, field in (("persona", "persona_id"), ("crawl_schedule", "schedule_id"))
             if (value := provenance.get(param))
         }
+        if crawl_date := provenance.get("crawl_date"):
+            crawl_filters.update(crawl_date_filters(crawl_date))
         if crawl_filters:
             from archivebox.crawls.models import Crawl
 

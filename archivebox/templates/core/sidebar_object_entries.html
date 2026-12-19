@@ -1,5 +1,5 @@
 {% for entry in sidebar_entries %}
-  <div class="folder-row library-object-row" data-folder-id="{{ entry.id }}" data-folder-name="{{ entry.name }}" data-parent-id="{{ entry.parent_id }}"{% if entry.expand %} data-expanded{% endif %}{% if entry.children_loaded %} data-children-loaded="true" data-children-requested="true"{% endif %} style="--folder-depth:{% if entry.parent_id %}1{% else %}0{% endif %}">
+  <div class="folder-row library-object-row" data-folder-id="{{ entry.id }}" data-folder-name="{{ entry.name }}" data-parent-id="{{ entry.parent_id }}"{% if entry.expand %} data-expanded{% endif %}{% if entry.children_loaded %} data-children-loaded="true" data-children-requested="true"{% endif %} style="--folder-depth:{% if entry.depth %}{{ entry.depth }}{% elif entry.parent_id %}1{% else %}0{% endif %}">
     {% if entry.url %}<a class="library-link folder-link" title="{{ entry.name }}" href="{{ entry.url }}"{% if entry.selected %} aria-current="page"{% endif %}>
     {% else %}<button type="button" class="library-link folder-link library-branch-label" title="{{ entry.name }}" aria-expanded="false">{% endif %}
       {% if entry.icon_url %}<img class="library-object-icon" src="{{ entry.icon_url }}" alt="" loading="lazy">

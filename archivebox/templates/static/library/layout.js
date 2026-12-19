@@ -279,6 +279,9 @@
     // briefly exposes every collapsed child, moving the next click to another row.
     const folderPath = (sidebar.dataset.folderPath || '').split(',').filter(Boolean);
     const folderMode = mode === 'folders';
+    // Search pages include their own ancestors. Opening them must not
+    // expand every matching date after the search is cleared.
+    const searchTree = folderMode || mode === 'crawls';
     const search = sidebar.querySelector('.folder-search');
     const rows = [];
     const rowsById = new Map();
@@ -342,7 +345,7 @@
       try {localStorage.setItem(folderExpansionKey, JSON.stringify({expanded, collapsed}));} catch (_) {}
     }
     function isFolderExpanded(id) {
-      return folderMode && search.value.trim() ? !searchCollapsed.has(id) : revealedFolders.has(id) || folderExpansion.get(id) === true;
+      return searchTree && search.value.trim() ? !searchCollapsed.has(id) : revealedFolders.has(id) || folderExpansion.get(id) === true;
     }
 
     function initializeTreeRows() {
@@ -365,7 +368,7 @@
       if (!row || !row.querySelector('.folder-toggle')) return;
       const id = row.dataset.folderId;
       const open = !isFolderExpanded(id);
-      if (folderMode && search.value.trim()) {
+      if (searchTree && search.value.trim()) {
         if (open) searchCollapsed.delete(id);
         else searchCollapsed.add(id);
       } else {
@@ -379,7 +382,7 @@
 
     function renderTree() {
       if (!sidebar.hasAttribute('data-tree-navigation')) return;
-      const loadedParents = folderMode && search.value.trim() ? new Set(rows.map(row => row.dataset.parentId)) : null;
+      const loadedParents = searchTree && search.value.trim() ? new Set(rows.map(row => row.dataset.parentId)) : null;
       rows.forEach(row => {
         let parent = row.dataset.parentId;
         let hidden = false;

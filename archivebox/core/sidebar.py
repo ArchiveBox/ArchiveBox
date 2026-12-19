@@ -10,6 +10,7 @@ from django.db.models.functions import Lower
 from django.http import JsonResponse
 from django.template.loader import render_to_string
 from django.urls import reverse
+from django.utils import timezone
 from django.views.decorators.http import require_GET
 from django.views.decorators.cache import never_cache
 
@@ -31,7 +32,7 @@ SIDEBAR_PAGE_SIZE = 100
 DOMAIN_SIDEBAR_PAGE_SIZE = 50
 INITIAL_FOLDER_PAGE_SIZE = 50
 SIDEBAR_SORTS = {"count", "name", "newest", "size"}
-SORTABLE_SIDEBARS = {"tags", "domains", "importers", "personas", "scheduled-crawls"}
+SORTABLE_SIDEBARS = {"tags", "domains", "importers", "personas", "scheduled-crawls", "crawls"}
 
 SIDEBAR_SCOPES = {"folders": "folder", "tags": "tag", "domains": "domain"}
 
@@ -39,12 +40,14 @@ OBJECT_SIDEBAR_MODES = {
     "personas": ("Personas", "Find a persona", "library-persona", ("persona",)),
     "importers": ("Importers", "Find an importer", "library-tray", ("importer",)),
     "scheduled-crawls": ("Scheduled Crawls", "Find a scheduled crawl", "library-schedule", ("crawl_schedule", "crawl")),
+    "crawls": ("Crawls", "Find a crawl", "library-crawl", ("crawl_date", "crawl")),
 }
 
 
 def _object_sidebar_adapters(request, public):
     if public:
         return {}
+    from archivebox.core.sidebar_crawls import crawl_add_actions, crawl_entries_page, crawl_sidebar_allowed
     from archivebox.core.sidebar_importers import importer_add_actions, importer_entries_page, importer_sidebar_allowed
     from archivebox.core.sidebar_personas import persona_add_actions, persona_entries_page, persona_sidebar_allowed
     from archivebox.core.sidebar_schedules import schedule_add_actions, schedule_entries_page, schedule_sidebar_allowed
@@ -55,6 +58,7 @@ def _object_sidebar_adapters(request, public):
             ("personas", persona_sidebar_allowed, persona_entries_page, persona_add_actions),
             ("importers", importer_sidebar_allowed, importer_entries_page, importer_add_actions),
             ("scheduled-crawls", schedule_sidebar_allowed, schedule_entries_page, schedule_add_actions),
+            ("crawls", crawl_sidebar_allowed, crawl_entries_page, crawl_add_actions),
         )
         if allowed(request)
     }
@@ -132,7 +136,8 @@ def sidebar_context(request, *, public=False, folder_tree=None):
     label, search_label, icon, active_scopes = modes[mode]
     export_filters = _sidebar_view_filters(request)
     mode_filters = export_filters.copy()
-    selected = [scope for _, _, _, scopes in modes.values() for scope in scopes if export_filters.get(scope)]
+    # A single crawl can be reached through both Crawls and Scheduled Crawls.
+    selected = list(dict.fromkeys(scope for _, _, _, scopes in modes.values() for scope in scopes if export_filters.get(scope)))
     if len(selected) == 1 and selected[0] in active_scopes:
         mode_filters.pop(selected[0], None)
 
@@ -156,7 +161,9 @@ def sidebar_context(request, *, public=False, folder_tree=None):
     if mode in SORTABLE_SIDEBARS and _sidebar_sort(request) != "count":
         root_filters["sidebar_sort"] = _sidebar_sort(request)
 
+    today = timezone.localdate().isoformat()
     return {
+        "sidebar_date_path": (today[:4], today[:7], today) if mode == "crawls" and not selected else (),
         "sidebar_mode_queries": mode_queries,
         "sidebar_mode_items": mode_items,
         "sidebar_mode": mode,
