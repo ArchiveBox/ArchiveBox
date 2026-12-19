@@ -1,0 +1,17 @@
+on_Snapshot__51_screenshot                                             succeeded      2.2MB  0.9s/60s       screenshot/screenshot.png                                                                   
+[2026-12-19 16:44:46] INFO archivebox.workers.resource_admission Snapshot admission decision: configured=18 adaptive=2 active=0 slots=2 observed_cost=517406720 available=21489680384 active_memory=None parallel_available=13642884711 pressure=none
+[2026-12-19 16:44:48] INFO archivebox.workers.resource_admission Snapshot admission decision: configured=18 adaptive=2 active=2 slots=0 observed_cost=517406720 available=21538308096 active_memory=447414272 parallel_available=13691512423 pressure=none
+on_Snapshot__51_screenshot                                             succeeded      290KB  0.5s/60s       screenshot/screenshot.png                                                                   
+on_Snapshot__51_screenshot                                             succeeded      274KB  0.7s/60s       screenshot/screenshot.png                                                                   
+[2026-12-19 16:44:49] INFO archivebox.workers.resource_admission Snapshot admission decision: configured=18 adaptive=2 active=1 slots=1 observed_cost=713637888 available=21421473792 active_memory=713637888 parallel_available=13574678119 pressure=none
+[2026-12-19 16:44:49] INFO archivebox.workers.resource_admission Snapshot admission decision: configured=18 adaptive=2 active=1 slots=1 observed_cost=717062144 available=21403090944 active_memory=674316288 parallel_available=13556295271 pressure=none
+[2026-12-19 16:44:51] INFO archivebox.workers.resource_admission Snapshot admission decision: configured=18 adaptive=2 active=2 slots=0 observed_cost=756236288 available=21124235264 active_memory=1512472576 parallel_available=13277423207 pressure=none
+on_Snapshot__51_screenshot                                             succeeded      1.4MB  1.0s/60s       screenshot/screenshot.png                                                                   
+on_Snapshot__51_screenshot                                             succeeded      2.3MB  1.3s/60s       screenshot/screenshot.png                                                                   
+[2026-12-19 16:44:53] INFO archivebox.workers.resource_admission Snapshot admission decision: configured=18 adaptive=2 active=1 slots=1 observed_cost=1376583680 available=21168848896 active_memory=1376583680 parallel_available=13322053223 pressure=none
+[2026-12-19 16:44:53] INFO archivebox.workers.resource_admission Snapshot admission decision: configured=18 adaptive=2 active=0 slots=2 observed_cost=1376583680 available=21168848896 active_memory=None parallel_available=13322053223 pressure=none
+[2026-12-19 16:44:53] INFO archivebox.workers.resource_admission Snapshot admission decision: configured=18 adaptive=2 active=0 slots=2 observed_cost=1376583680 available=21168848896 active_memory=None parallel_available=13322053223 pressure=none
+total urls snapshotted: 5
+total size: 7 MB
+total time: 17s
+85 passed in 56.60s
