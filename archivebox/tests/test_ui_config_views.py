@@ -325,6 +325,28 @@ def test_live_config_value_view_escapes_machine_config_source_values(admin_reque
     assert "&lt;/code&gt;&lt;script id=&quot;config-value-xss&quot;&gt;" in help_text
 
 
+@pytest.mark.django_db(transaction=True)
+def test_machine_editor_reconciles_file_edits_after_startup(admin_client, machine):
+    from django.urls import reverse
+
+    from archivebox.config.common import get_request_config
+    from archivebox.config.configset import read_ini_config
+
+    machine.config = {**machine.config, "TIMEOUT": 81}
+    machine.save(update_fields=["config", "modified_at"])
+    url = reverse("admin:machine_machine_change", args=[machine.pk])
+    assert admin_client.get(url, HTTP_HOST=ADMIN_TEST_HOST).status_code == 200
+    CONSTANTS.CONFIG_FILE.write_text("[ARCHIVING_CONFIG]\nTIMEOUT = 87\n")
+    response = admin_client.get(url, HTTP_HOST=ADMIN_TEST_HOST)
+    assert response.status_code == 200
+    machine.refresh_from_db()
+    assert int(machine.config["TIMEOUT"]) == 87
+    assert get_request_config(response.wsgi_request).TIMEOUT == 87
+    Machine.objects.filter(pk=machine.pk).update(config={**machine.config, "TIMEOUT": 91})
+    assert admin_client.get(url, HTTP_HOST=ADMIN_TEST_HOST).status_code == 200
+    assert read_ini_config(CONSTANTS.CONFIG_FILE)["TIMEOUT"] == "91"
+
+
 def test_find_config_source_prefers_machine_over_file(machine):
     machine.config = {"CHECK_SSL_VALIDITY": "true", "TIMEOUT": 83}
     machine.save(update_fields=["config"])
@@ -351,5 +373,6 @@ def test_live_config_value_view_priority_text_matches_runtime_precedence(admin_r
     assert section["fields"]["Currently read from"] == "Machine"
     assert section["fields"]["Value"] is True
     help_text = section["help_texts"]["Currently read from"]
-    assert help_text.index("Machine") < help_text.index("Environment") < help_text.index("File") < help_text.index("Default")
+    help_text = help_text.split("<ol>")[1]
+    assert help_text.index("Environment") < help_text.index("Machine") < help_text.index("File") < help_text.index("Default")
     assert "Configuration Sources (highest priority first):" in section["help_texts"]["Value"]

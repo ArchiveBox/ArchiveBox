@@ -230,8 +230,8 @@ def _mirror_file_to_machine_config(file_config: dict[str, str]) -> None:
     machine.save(update_fields=["config", "modified_at"])
 
 
-def sync_machine_and_file(machine: Any = None) -> None:
-    """One-time-per-process reconciliation between the two stores.
+def sync_machine_and_file(machine: Any = None, *, startup: bool = True) -> None:
+    """Reconcile on startup and when reopening this machine's settings.
 
     Cheap on the common case where they already agree (single ``stat`` + dict
     compare ≈ 1ms). When the two sides diverge we merge them: each side's
@@ -245,9 +245,10 @@ def sync_machine_and_file(machine: Any = None) -> None:
     ``get_host_guid()`` round-trip on the cold path.
     """
     global _INITIAL_SYNC_DONE, _MIRROR_IN_PROGRESS
-    if _INITIAL_SYNC_DONE:
-        return
-    _INITIAL_SYNC_DONE = True
+    if startup:
+        if _INITIAL_SYNC_DONE:
+            return
+        _INITIAL_SYNC_DONE = True
     if _MIRROR_IN_PROGRESS:
         return
     _MIRROR_IN_PROGRESS = True
@@ -285,7 +286,10 @@ def sync_machine_and_file(machine: Any = None) -> None:
         from django.conf import settings
         from django.db import transaction
 
-        merged.update(SECRET_KEY=settings.SECRET_KEY, _SECRET_KEY_DB="True")
+        # Only bootstrap adopts the collection signing key. Opening the
+        # editor must never persist the web process's environment secret.
+        if startup:
+            merged.update(SECRET_KEY=settings.SECRET_KEY, _SECRET_KEY_DB="True")
         if merged != machine_config:
             machine.config = _coerce_from_str_dict(merged)
             machine.save(update_fields=["config", "modified_at"])

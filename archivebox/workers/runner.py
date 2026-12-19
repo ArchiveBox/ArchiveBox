@@ -1517,7 +1517,9 @@ class CrawlRunner:
                 "retry_at": snapshot.retry_at,
                 "output_dir": snapshot_output_dir,
                 "config": normalized_config,
-                "selected_plugins": parse_plugin_selection((snapshot.config or {}).get("PLUGINS")),
+                # Keep the crawl selection when the snapshot has none. For
+                # an explicit selection, use the worker's resolved value.
+                "selected_plugins": parse_plugin_selection(base_config.PLUGINS) if (snapshot.config or {}).get("PLUGINS") else None,
                 "retry_plugins": list((snapshot.config or {}).get("RETRY_PLUGINS") or []),
                 "_snapshot": snapshot,
             }

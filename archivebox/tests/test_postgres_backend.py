@@ -535,6 +535,16 @@ assert get_config(crawl=explicit).CRAWL_MAX_CONCURRENT_SNAPSHOTS == 4
 """
     for (data, env), slots in zip(nodes, (4, 2), strict=True):
         script = check + f"assert get_config().CRAWL_MAX_CONCURRENT_SNAPSHOTS == {slots}"
+        script += """
+import os
+os.environ["CRAWL_MAX_CONCURRENT_SNAPSHOTS"] = "3"
+assert get_config(crawl=default).CRAWL_MAX_CONCURRENT_SNAPSHOTS == 3
+assert get_config(crawl=explicit).CRAWL_MAX_CONCURRENT_SNAPSHOTS == 3
+explicit.refresh_from_db()
+assert explicit.config["CRAWL_MAX_CONCURRENT_SNAPSHOTS"] == 4
+del os.environ["CRAWL_MAX_CONCURRENT_SNAPSHOTS"]
+assert get_config(crawl=explicit).CRAWL_MAX_CONCURRENT_SNAPSHOTS == 4
+"""
         result = run_archivebox_cmd(["manage", "shell", "-c", script], cwd=data, env=env)
         assert result.returncode == 0, result.stderr
 

@@ -51,6 +51,7 @@ from archivebox.config.common import (
     PLUGIN_CONFIG_SCHEMAS,
     SENSITIVE_CONFIG_VALUE_REDACTED,
     UI_MANAGED_CONFIG_KEYS,
+    _config_source_inputs,
     _plugin_config_properties,
     _plugin_enabled_input_names,
     find_config_default,
@@ -63,7 +64,7 @@ from archivebox.config.common import (
     host_config_keys,
     redact_sensitive_config,
 )
-from archivebox.config.configset import RUNTIME_REPORTING_CONFIG_KEYS, BaseConfigSet
+from archivebox.config.configset import RUNTIME_REPORTING_CONFIG_KEYS
 from archivebox.core.admin_timing import timed_admin_view
 from archivebox.core.forms import AddLinkForm
 from archivebox.core.models import ArchiveResult, Folder, Snapshot, SnapshotTag
@@ -2889,31 +2890,20 @@ def live_config_list_view(request: HttpRequest, **kwargs) -> TableContext:
 def live_config_value_view(request: HttpRequest, key: str, **kwargs) -> ItemContext:
     from archivebox.machine.models import Machine
 
-    CONFIGS = get_all_configs()
-
     assert request.user.is_superuser, "Must be a superuser to view configuration settings."
 
-    merged_config = get_config(redact_sensitive=True)
+    machine = Machine.current_readonly() or Machine.current()
+    merged_config = get_config(machine=machine, redact_sensitive=True)
 
     # Determine all sources for this config value
     sources_info = []
     runtime_only = key in RUNTIME_REPORTING_CONFIG_KEYS
 
-    # Machine config
-    machine = Machine.current()
     machine_admin_url = machine.admin_change_url
-    if not runtime_only and machine.config and key in machine.config:
-        sources_info.append(("Machine", redact_sensitive_config(machine.config).get(key), "purple"))
-
-    # Environment variable
-    if key in os.environ:
-        sources_info.append(("Environment", redact_sensitive_config(os.environ).get(key), "blue"))
-
-    # Config file value
-    if not runtime_only and CONSTANTS.CONFIG_FILE.exists():
-        file_config = BaseConfigSet.load_from_file(CONSTANTS.CONFIG_FILE)
-        if key in file_config:
-            sources_info.append(("File", redact_sensitive_config(file_config).get(key), "green"))
+    inputs = _config_source_inputs(machine, merged_config)
+    for source, values in inputs:
+        if key in values and (source == "Environment" or not runtime_only):
+            sources_info.append((source, redact_sensitive_config({key: values[key]})[key], "blue" if source == "Environment" else "purple"))
 
     # Default value
     default_val = find_config_default(key)
@@ -2923,8 +2913,8 @@ def live_config_value_view(request: HttpRequest, key: str, **kwargs) -> ItemCont
         sources_info.append(("Default", default_val, "gray"))
 
     # Final computed value
-    config_source = find_config_source(key, merged_config)
-    final_value = merged_config.get(key, CONFIGS.get(key, None))
+    config_source = find_config_source(key, merged_config, source_inputs=inputs)
+    final_value = merged_config.get(key)
     is_redacted = final_value == SENSITIVE_CONFIG_VALUE_REDACTED
 
     # Build sources display
@@ -2974,7 +2964,7 @@ def live_config_value_view(request: HttpRequest, key: str, **kwargs) -> ItemCont
             machine_admin_url,
             f'{{"{key}": "your_value_here"}}',
         )
-        if machine_admin_url and key not in CONSTANTS_CONFIG and not runtime_only
+        if machine_admin_url and key not in CONSTANTS_CONFIG and not runtime_only and config_source != "Environment"
         else ""
     )
 
@@ -3035,11 +3025,11 @@ def live_config_value_view(request: HttpRequest, key: str, **kwargs) -> ItemCont
                 <br/><br/>
                 Priority order (highest to lowest):
                 <ol>
-                    <li><b style="color: purple">Machine</b> - Machine-specific overrides
+                    <li><b style="color: blue">Environment</b> - process environment variables</li>
+                    <li><b style="color: purple">Machine</b> - saved settings
                         {}
+                        <br/><b style="color: green">File</b> - data/ArchiveBox.conf is used when no Machine is available
                     </li>
-                    <li><b style="color: blue">Environment</b> - process defaults from environment variables</li>
-                    <li><b style="color: green">File</b> - data/ArchiveBox.conf</li>
                     <li><b style="color: gray">Plugin Default</b> - Default value from plugin config.json</li>
                     <li><b style="color: gray">Default</b> - Default value from code</li>
                 </ol>
