@@ -739,6 +739,25 @@ def test_b2_round_trips_control_characters_in_paper_titles(snapshot, component):
     assert storage._listed_name(literal) == literal
 
 
+def test_b2_long_snapshot_keys_round_trip_without_changing_the_archive_path(snapshot):
+    from archivebox.storage.s3 import ArchiveS3Storage
+
+    storage = ArchiveS3Storage(bucket_name="archivebox", location="collection", endpoint_url="https://s3.us-west-004.backblazeb2.com")
+    root = snapshot.output_dir.relative_to(CONSTANTS.ARCHIVE_DIR).as_posix() + "/"
+    storage.existing_outputs(root, new=True)
+    prefix = storage._normalize_name(root)
+    # Include the collection prefix and count UTF-8 bytes, not Python characters.
+    path = "wget/" + "café/" * 140
+    path += "a" * (1024 - len((prefix + path).encode()))
+    assert storage._normalize_name(root + path) == prefix + path
+    long_path = path + "/image.jpg"
+    key = storage._normalize_name(root + long_path)
+    assert len(key.encode()) <= 1024
+    assert key.startswith(prefix + ".abx-dl/")
+    assert key != storage._normalize_name(root + long_path + "2")
+    assert key != storage._normalize_name(root + long_path + storage.link_suffix)
+
+
 def test_concurrent_uploads_share_client_without_sharing_replacement_hooks():
     from concurrent.futures import ThreadPoolExecutor
     from secrets import token_hex

@@ -36,6 +36,22 @@ def main(root: Path, bucket: str):
             obj = remote.bucket.Object(f"{remote.location}/{prefix}/{filename}")
             response = obj.put(Body=content)
             objects.append((obj, response.get("VersionId")))
+        if remote._b2:
+            # A deep wget path must be retrievable from the logical filename
+            # and discoverable by a cold node with only the snapshot prefix.
+            name = f"{prefix}/" + "repeated/β/" * 112 + "archive.zip"
+            source = root / "archive.zip"
+            source.write_bytes(data)
+            with source.open("rb") as stream:
+                assert remote.save(name, File(stream, name=name)) == name
+            obj = remote.bucket.Object(remote._normalize_name(name))
+            objects.append((obj, obj.version_id))
+            assert len(obj.key.encode()) <= 1024
+            assert obj.content_type == "application/zip"
+            assert name in remote.existing_outputs("1700000000/")
+            assert remote.sha256(name) == hashlib.sha256(data).digest()
+            with remote.open_range(name, 10, 30) as body:
+                assert body.read() == data[10:30]
         # A concurrent replacement can change Django's path-based File.size
         # after the upload worker has already opened and hashed the old inode.
         # Keep this multipart fixture distinct from the storage check's transfer.bin.

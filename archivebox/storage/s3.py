@@ -1,10 +1,12 @@
 """S3 object keys and symbolic links in existing archives."""
 
+import base64
 import hashlib
 import io
 import os
 import posixpath
 import re
+import zlib
 from collections import OrderedDict
 from contextlib import closing
 from functools import cached_property
@@ -57,6 +59,9 @@ class ArchiveS3Storage(S3Storage):
     region_name: str | None
     endpoint_url: str | None
     secret_key: str | None
+    use_ssl: bool
+    verify: bool | str | None
+    gzip: bool
     # Older buckets represent symbolic links as objects containing relative
     # paths. Recognize them both on read and before claiming an upload key.
     link_suffix = ".rclonelink"
@@ -137,7 +142,25 @@ class ArchiveS3Storage(S3Storage):
                 )
             return self._transfer_client
 
+    def _get_write_parameters(self, name, content=None):
+        if not self._b2 or not re.search(r"/\.abx-dl/[a-f0-9]{64}\Z", name):
+            return super()._get_write_parameters(name, content)
+        from archivebox.misc.archive_ownership import snapshot_location
+
+        # django-storages passes the physical key here, including on multipart
+        # and replacement uploads. Infer the MIME type from the original path.
+        original = self._connections.upload_name
+        root, _ = snapshot_location(CONSTANTS.ARCHIVE_DIR / original)
+        relative = (CONSTANTS.ARCHIVE_DIR / original).relative_to(root).as_posix()
+        params = super()._get_write_parameters(original, content)
+        encoded = base64.b64encode(zlib.compress(relative.encode())).decode("ascii")
+        params["Metadata"] = {**params.get("Metadata", {}), "archivebox-path": encoded}
+        return params
+
     def _save(self, name, content):
+        # Concurrent PUTs share the client, so keep the original name on
+        # the same thread that constructs this upload's parameters.
+        self._connections.upload_name = name
         try:
             if (
                 not getattr(self._connections, "replacing", False)
@@ -179,6 +202,8 @@ class ArchiveS3Storage(S3Storage):
             if exc.response["ResponseMetadata"]["HTTPStatusCode"] == 412:
                 raise FileExistsError(name) from exc
             raise
+        finally:
+            del self._connections.upload_name
 
     def existing_outputs(self, prefix, *, new=False):
         if new:
@@ -280,7 +305,26 @@ class ArchiveS3Storage(S3Storage):
         pages = self.bucket.meta.client.get_paginator("list_objects_v2").paginate(Bucket=self.bucket_name, Prefix=remote_prefix)
         for page in pages:
             for obj in page.get("Contents", ()):
-                yield prefix + self._listed_name(obj["Key"].removeprefix(remote_prefix)), obj
+                suffix = obj["Key"].removeprefix(remote_prefix)
+                if self._b2 and re.fullmatch(r"\.abx-dl/[a-f0-9]{64}", suffix):
+                    # Only the oversized keys need a HEAD. Never let malformed
+                    # metadata silently remove a file from a rescan or redirect
+                    # a read into a sibling snapshot.
+                    head = self.transfer_client.head_object(Bucket=self.bucket_name, Key=obj["Key"])
+                    decoder = zlib.decompressobj()
+                    data = base64.b64decode(head["Metadata"]["archivebox-path"], validate=True)
+                    # File.path holds at most 4096 characters (four UTF-8 bytes each).
+                    relative = decoder.decompress(data, 4096 * 4).decode()
+                    if (
+                        not decoder.eof
+                        or decoder.unused_data
+                        or not valid_name(relative)
+                        or self._normalize_name(prefix + relative) != obj["Key"]
+                    ):
+                        raise SuspiciousFileOperation(obj["Key"])
+                    yield prefix + relative, obj
+                else:
+                    yield prefix + self._listed_name(suffix), obj
 
     def read_link(self, key):
         try:
@@ -376,17 +420,30 @@ class ArchiveS3Storage(S3Storage):
     def _normalize_name(self, name):
         from archivebox.misc.archive_ownership import snapshot_location
 
+        physical_root = ""
+        relative = ""
         try:
             root, _ = snapshot_location(CONSTANTS.ARCHIVE_DIR / name)
         except ValueError:
             pass
         else:
             prefix = root.relative_to(CONSTANTS.ARCHIVE_DIR).as_posix()
-            if "/" in prefix:
-                name = self.snapshot_root(prefix) + name[len(prefix) :]
+            physical_root = self.snapshot_root(prefix) if "/" in prefix else prefix
+            relative = name[len(prefix) :]
+            name = physical_root + relative
         # B2 rejects control characters, including newlines in downloaded
         # paper titles. Use the component excluded by valid_name so an
         # escaped key can never overwrite a literal archive filename.
         if self._b2 and _CONTROL.search(name):
             name = "/".join(".abx-dl/" + quote(part, safe="") if _CONTROL.search(part) else part for part in name.split("/"))
-        return super()._normalize_name(name)
+        key = super()._normalize_name(name)
+        # Wget can nest hundreds of URL components. B2 counts the entire
+        # UTF-8 key including the bucket location against its 1024-byte limit.
+        # Keep the snapshot prefix listable and use the original relative
+        # path for identity, independent of compression or the owner.
+        if self._b2 and physical_root and len(key.encode()) > 1024:
+            relative = relative.removeprefix("/")
+            if not valid_name(relative):
+                raise SuspiciousFileOperation(name)
+            return super()._normalize_name(f"{physical_root}/.abx-dl/{hashlib.sha256(relative.encode()).hexdigest()}")
+        return key
