@@ -12,7 +12,7 @@ from pathlib import Path
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from threading import Thread
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 
 import pytest
 import requests
@@ -80,6 +80,9 @@ async function main() {
   const browser = await puppeteer.launch({
     executablePath: config.chromePath,
     headless: true,
+    // Parallel workers each own their Chrome process. Use its private pipe
+    // instead of waiting for a debugging port announcement on stderr.
+    pipe: true,
     args: [
       "--no-sandbox",
       "--disable-dev-shm-usage",
@@ -1006,6 +1009,9 @@ def test_server_security_modes_in_chrome(
         assert dangerous_page["contentSecurityPolicy"] is None
 
     if mode == "safe-subdomains-fullreplay":
+        # Full replay runs scripts, so the saved document must have a
+        # different hostname from the host that issued the admin session.
+        assert urlsplit(dangerous_page["finalUrl"]).hostname != urlsplit(login["finalUrl"]).hostname
         assert probe_results["own"]["ok"] is True
         assert probe_results["own"]["status"] == 200
         assert "ATTACKER_SECRET" in probe_results["own"]["sample"]
@@ -1014,6 +1020,18 @@ def test_server_security_modes_in_chrome(
         assert probe_results["api"]["ok"] is expected["api_ok"]
         assert any("CORS policy" in text for text in console_texts)
     elif mode == "safe-onedomain-nojsreplay":
+        # HttpOnly alone cannot stop same-origin scripts acting as the user.
+        # Require the response sandbox itself, even outside a viewer iframe.
+        assert urlsplit(dangerous_page["finalUrl"]).netloc == urlsplit(login["finalUrl"]).netloc
+        directives = {part.strip() for part in dangerous_page["contentSecurityPolicy"].split(";")}
+        assert {
+            "sandbox",
+            "script-src 'none'",
+            "object-src 'none'",
+            "form-action 'none'",
+            "connect-src 'none'",
+            "worker-src 'none'",
+        } <= directives
         assert probe_results == {}
         assert "Dangerous Replay Fixture" in page_state["bodyText"]
         assert any("Blocked script execution" in text for text in console_texts)

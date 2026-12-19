@@ -1132,7 +1132,11 @@ def snapshot_preview_url(context, snapshot, path: str = "", result=None) -> str:
     snapshot_id = _snapshot_id(snapshot)
     if context.get("STATIC_EXPORT") and (preview := context.get("STATIC_PREVIEW_PATHS", {}).get(path)):
         return _snapshot_url_for_context(context, snapshot, preview)
-    if not context.get("STATIC_EXPORT") and path in context.get("output_files", {}):
+    # The file chooser needs JavaScript to open the selected file. In
+    # one-domain mode keep the installed plugin viewer instead of relaxing
+    # the saved document's sandbox to make that chooser work.
+    config = context.get("CONFIG")
+    if not context.get("STATIC_EXPORT") and not (config and config.SHOULD_NEUTER_RISKY_REPLAY) and path in context.get("output_files", {}):
         from archivebox.plugins.cards import file_view_links
 
         # This context already has the authorized manifests. Share selections

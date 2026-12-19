@@ -4,8 +4,10 @@ import ipaddress
 import re
 from gzip import GzipFile
 from secrets import randbelow
+from urllib.parse import urlsplit
 
 from asgiref.sync import iscoroutinefunction, sync_to_async
+from django.conf import settings
 from django.contrib.auth.middleware import RemoteUserMiddleware
 from django.contrib.auth.models import AnonymousUser
 from django.core.exceptions import DisallowedHost, ImproperlyConfigured
@@ -26,6 +28,7 @@ from archivebox.core.routes_util import (
     get_admin_host,
     get_api_host,
     get_base_host,
+    get_base_url,
     get_listen_host,
     get_listen_subdomain,
     get_web_host,
@@ -42,6 +45,11 @@ from archivebox.misc.serve_static import FAVICON_CACHE_CONTROL
 from archivebox.plugins.forms import PluginConfigFormMixin
 
 ADMIN_LOGIN_HINT_COOKIE = "archivebox_admin_logged_in"
+CONTROL_PLANE_PREFIXES = ("/admin", "/accounts", "/api", "/add", "/web")
+READ_ONLY_METHODS = {"GET", "HEAD", "OPTIONS"}
+SNAPSHOT_PATH_RE = re.compile(
+    r"^/(?P<username>[^/]+)/(?P<date>\d{4}(?:\d{2})?(?:\d{2})?)/(?P<domain>[^/]+)/(?P<snapshot_id>[0-9a-fA-F-]{8,36})(?:/(?P<path>.*))?$",
+)
 
 
 @sync_and_async_middleware
@@ -118,6 +126,34 @@ def TimezoneMiddleware(get_response):
 
 def AdminCookieIsolationMiddleware(get_response):
     def middleware(request):
+        config = get_request_config(request, resolve_plugins=False)
+        if config.SERVER_SECURITY_MODE == "safe-onedomain-nojsreplay" and config.BASE_URL:
+            # Public aliases are for reading. Enforce the configured origin
+            # before SessionMiddleware can load a session from a former alias.
+            # Cookies ignore ports, so comparing just the hostname isn't enough.
+            base = urlsplit(get_base_url(config=config))
+            host = request.get_host()
+            hostname, port = split_host_port(host)
+            default_port = 443 if request.is_secure() else 80
+            if request.scheme != base.scheme or hostname != base.hostname or int(port or default_port) != (base.port or default_port):
+                if not is_public_host(host, config):
+                    raise DisallowedHost(f"Public ArchiveBox host {host!r} is not in ALLOWED_HOSTS or BASE_URL.")
+                # A dated snapshot can belong to a user named web or admin.
+                # Only its anonymous, read-only URL is a public route.
+                if request.method not in READ_ONLY_METHODS or (
+                    not SNAPSHOT_PATH_RE.match(request.path_info)
+                    and any(request.path_info == prefix or request.path_info.startswith(f"{prefix}/") for prefix in CONTROL_PLANE_PREFIXES)
+                ):
+                    return HttpResponseForbidden("ArchiveBox is running with the control plane disabled on this host.")
+                request.COOKIES.pop(settings.SESSION_COOKIE_NAME, None)
+                request.COOKIES.pop(settings.CSRF_COOKIE_NAME, None)
+                request.archivebox_public_alias = True
+                response = get_response(request)
+                # A public template may render a CSRF token or use messages.
+                # Do not let those views mint credentials on the alias.
+                response.cookies.clear()
+                return response
+
         response = get_response(request)
 
         if request.path in {"/admin", "/accounts"} or request.path.startswith(("/admin/", "/accounts/")):
@@ -125,11 +161,6 @@ def AdminCookieIsolationMiddleware(get_response):
                 response.headers["X-Frame-Options"] = "DENY"
                 response.headers["Content-Security-Policy"] = "frame-ancestors 'none'"
 
-        config = request.__dict__.get("archivebox_config")
-        if config is None or config.SERVER_SECURITY_MODE == "auto":
-            from archivebox.config.common import get_request_config
-
-            config = get_request_config(request, resolve_plugins=False)
         if not config.USES_SUBDOMAIN_ROUTING:
             return response
 
@@ -285,15 +316,12 @@ def CacheControlMiddleware(get_response):
 
 
 def ServerSecurityModeMiddleware(get_response):
-    blocked_prefixes = ("/admin", "/accounts", "/api", "/add", "/web")
-    allowed_methods = {"GET", "HEAD", "OPTIONS"}
-
     def middleware(request):
         config = request.__dict__.get("archivebox_config")
         configured_mode = request.__dict__.get("_archivebox_config_security_mode", config.SERVER_SECURITY_MODE if config else None)
         if config is None or configured_mode == "auto":
             base_config = config or get_config(resolve_plugins=False)
-            if (configured_mode or base_config.SERVER_SECURITY_MODE) == "auto" and request.method.upper() not in allowed_methods:
+            if (configured_mode or base_config.SERVER_SECURITY_MODE) == "auto" and request.method.upper() not in READ_ONLY_METHODS:
                 request_host, _request_port = split_host_port((request.get_host() or "").lower())
                 base_host, _base_port = split_host_port(get_base_host(config=base_config))
                 admin_host, _admin_port = split_host_port(get_admin_host(config=base_config))
@@ -319,7 +347,7 @@ def ServerSecurityModeMiddleware(get_response):
 
             config = get_request_config(request, resolve_plugins=False)
 
-        if config.USES_SUBDOMAIN_ROUTING and config.BASE_URL and request.method.upper() not in allowed_methods:
+        if config.USES_SUBDOMAIN_ROUTING and config.BASE_URL and request.method.upper() not in READ_ONLY_METHODS:
             request_host, _request_port = split_host_port((request.get_host() or "").lower())
             control_hosts = {
                 split_host_port(host)[0]
@@ -340,10 +368,10 @@ def ServerSecurityModeMiddleware(get_response):
         request.user = AnonymousUser()
         request._cached_user = request.user
 
-        if request.method.upper() not in allowed_methods:
+        if request.method.upper() not in READ_ONLY_METHODS:
             return HttpResponseForbidden("ArchiveBox is running with the control plane disabled in this security mode.")
 
-        for prefix in blocked_prefixes:
+        for prefix in CONTROL_PLANE_PREFIXES:
             if request.path == prefix or request.path.startswith(f"{prefix}/"):
                 return HttpResponseForbidden("ArchiveBox is running with the control plane disabled in this security mode.")
 
@@ -353,9 +381,6 @@ def ServerSecurityModeMiddleware(get_response):
 
 
 def HostRoutingMiddleware(get_response):
-    snapshot_path_re = re.compile(
-        r"^/(?P<username>[^/]+)/(?P<date>\d{4}(?:\d{2})?(?:\d{2})?)/(?P<domain>[^/]+)/(?P<snapshot_id>[0-9a-fA-F-]{8,36})(?:/(?P<path>.*))?$",
-    )
     snapshot_replay_path_re = re.compile(
         r"^/snapshot/(?P<snapshot_id>[0-9a-fA-F-]{8,36})(?:/(?P<path>.*))?$",
     )
@@ -393,7 +418,7 @@ def HostRoutingMiddleware(get_response):
             and not host_matches(request_host, admin_host)
             # A dated snapshot path can belong to an owner named admin/accounts/add.
             # Keep it on the replay path instead of cycling through the admin host.
-            and not snapshot_path_re.match(request.path)
+            and not SNAPSHOT_PATH_RE.match(request.path)
         ):
             add_should_redirect = not config.PUBLIC_ADD_VIEW and (request.path == "/add" or request.path.startswith("/add/"))
             if (
@@ -458,7 +483,7 @@ def HostRoutingMiddleware(get_response):
             return get_response(request)
 
         if host_matches(request_host, admin_host):
-            snapshot_match = snapshot_path_re.match(request.path)
+            snapshot_match = SNAPSHOT_PATH_RE.match(request.path)
             if config.USES_SUBDOMAIN_ROUTING and snapshot_match:
                 snapshot_id = snapshot_match.group("snapshot_id")
                 replay_path = (snapshot_match.group("path") or "").strip("/")
@@ -548,6 +573,8 @@ class ReverseProxyAuthMiddleware(RemoteUserMiddleware):
     header = "HTTP_REMOTE_USER"
 
     def process_request(self, request):
+        if getattr(request, "archivebox_public_alias", False):
+            return
         config = get_request_config(request, resolve_plugins=False)
         self.header = "HTTP_{normalized}".format(normalized=config.REVERSE_PROXY_USER_HEADER.replace("-", "_").upper())
         if config.REVERSE_PROXY_WHITELIST == "":

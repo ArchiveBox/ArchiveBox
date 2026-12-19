@@ -561,7 +561,14 @@ class TestUrlRouting:
 
             snapshot_host = get_snapshot_host(str(snapshot.id)) if SERVER_CONFIG.USES_SUBDOMAIN_ROUTING else get_base_host()
             snapshot_path = "/index.html" if SERVER_CONFIG.USES_SUBDOMAIN_ROUTING else f"/snapshot/{snapshot.id}/index.html"
-            detail = client.get(snapshot_path, HTTP_HOST=snapshot_host, follow=True)
+            # Django's follow=True drops the explicit port from HTTP_HOST
+            # on absolute redirects. Follow the same origin a browser uses.
+            from urllib.parse import urlsplit
+            detail = client.get(snapshot_path, HTTP_HOST=snapshot_host)
+            if detail.status_code == 302:
+                target = urlsplit(detail["Location"])
+                assert target.netloc == get_web_host()
+                detail = client.get(target.path, HTTP_HOST=target.netloc, secure=target.scheme == "https")
             html = response_body(detail).decode("utf-8", "ignore")
 
             assert detail.status_code == 200, (detail.status_code, detail.headers.get("Location"), html[:200])
