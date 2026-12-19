@@ -1,0 +1,225 @@
+archivebox/api/webhook_events.py
+  s_0639e646f52d3b::t_d67811ef3f28c8 22-64,348,360
+archivebox/api/webhook_membership.py
+  s_0639e646f52d3b::t_2601fe67b10af5 131-133
+archivebox/api/webhooks.py
+  s_0639e646f52d3b::t_ad71a49db483ec 23,81-82
+archivebox/config/schema.py
+  s_0639e646f52d3b::t_729627c64076e8 326,328,331-332,338
+archivebox/core/exports.py
+  s_0639e646f52d3b::t_35d5ecbaaed24d 65,608-618
+archivebox/core/forms.py
+  s_0639e646f52d3b::t_a88a1631006061 322
+archivebox/core/middleware.py
+  s_0639e646f52d3b::t_6984b433b67d59 7,10,31,48-52,129-156,324,350,371,374,421,486,576-577
+archivebox/core/migrations/0069_default_smart_folders.py
+  s_0639e646f52d3b::t_94fc23ffbf1238 1-89
+archivebox/core/models.py
+  s_0639e646f52d3b::t_d396bc2eb6fe78 357-377,387,5256-5270,5272-5274,5549,5576-5579
+archivebox/core/replay_timing.py
+  s_0639e646f52d3b::t_cf610cb1d87475 162-163,167-191,219-220
+archivebox/core/routes_util.py
+  s_0639e646f52d3b::t_50ac023b581c70 28,59-61
+archivebox/core/sidebar.py
+  s_0639e646f52d3b::t_16a79327836796 13,35,43,50,61,139-140,164,166
+archivebox/core/sidebar_crawls.py
+  s_0639e646f52d3b::t_a0aa6e18a95b07 1-145
+archivebox/core/sidebar_schedules.py
+  s_0639e646f52d3b::t_f46239f663d93a 20-29,146
+archivebox/core/templatetags/core_tags.py
+  s_0639e646f52d3b::t_83e875d27e8e36 1002-1004,1007-1011,1013,1024,1058-1062,1072,1149-1153
+archivebox/domains/forms.py
+  s_0639e646f52d3b::t_85f2e5286ec3bc 3,41-46
+archivebox/importers/service.py
+  s_0639e646f52d3b::t_965b5dcb356c69 396,407-411,415-418
+archivebox/importers/templates/importers/activity.html
+  s_0639e646f52d3b::t_2508a3197c37b4 1,7
+archivebox/importers/templates/importers/base.html
+  s_0639e646f52d3b::t_abb1c887fd5489 2-3
+archivebox/importers/templates/importers/configure.html
+  s_0639e646f52d3b::t_f9998fe55a02ae 2,10
+archivebox/importers/templates/importers/detail.html
+  s_0639e646f52d3b::t_746731d5c5094e 11
+archivebox/importers/templates/importers/index.html
+  s_0639e646f52d3b::t_c55a8f277c9aab 16
+archivebox/machine/models.py
+  s_0639e646f52d3b::t_97e002fb0ad256 1334-1337
+archivebox/progressmonitor/templates/progressmonitor/progress_monitor.html
+  s_0639e646f52d3b::t_4927ec6ed6e16d 22
+archivebox/search/query.py
+  s_0639e646f52d3b::t_e4386664a302bc 21,57-89,139-140
+archivebox/services/archive_result_service.py
+  s_0639e646f52d3b::t_3fdb3c84524bb4 12,108-128,184-187,239-250,267,320-324,327-339,345-346
+archivebox/storage/backends.py
+  s_0639e646f52d3b::t_a4eadd893b1c49 234-238
+archivebox/storage/check.py
+  s_0639e646f52d3b::t_efe931e31df7af 40,152
+archivebox/storage/forms.py
+  s_0639e646f52d3b::t_ece93a6471ffa5 26,61
+archivebox/storage/inputs.py
+  s_0639e646f52d3b::t_dcdde64d19b4f8 4,218-227,229
+archivebox/storage/inventory.py
+  s_0639e646f52d3b::t_01f4022060cbf3 111,115-116,118-144,163-167
+archivebox/storage/s3.py
+  s_0639e646f52d3b::t_de9c8a20ba3ad7 12,23,33-41,126-128,222-230,328-331,335-337
+archivebox/storage/templates/storage/index.html
+  s_0639e646f52d3b::t_e09c1d7d445ccc 36,40,43,45-47,105,156,164-168
+archivebox/storage/workers.py
+  s_0639e646f52d3b::t_2d0ea6a191372f 107,113,116,119-126,135-138,188,196-208,322-359,361,364,367,375,381-382,388-395,404,415,417-418,421,430-432,445,452-466,474-478,502-507,511,514-517,522-527,531-532,543,554-559,564,571,591-592,714,731-732,734-746,750-752,755-759,781,806-808,810,836-842,859,861,868
+archivebox/templates/config/fields/CRAWL_TIMEOUT.html
+  s_0639e646f52d3b::t_43bab5f9d0885a 4
+archivebox/templates/core/add.html
+  s_0639e646f52d3b::t_48f41a37c9f914 21,106-107,265,288-289,293,295,302-327
+archivebox/templates/core/folder_sidebar.html
+  s_0639e646f52d3b::t_ad117ca3e698bf 16,24
+archivebox/templates/core/library_import_menu.html
+  s_0639e646f52d3b::t_71909f3fb58701 8-16,25-28,30-31,34-35,49,59,71,76-77,80,94,98-107,109,111-118,122,129,144-145,158-163,165,170,174
+archivebox/templates/core/sidebar_object_entries.html
+  s_0639e646f52d3b::t_ac1bc939aa38a8 2
+archivebox/templates/core/system_warnings_banner.html
+  s_0639e646f52d3b::t_de700e00177f0c 40
+archivebox/templates/static/add.css
+  s_0639e646f52d3b::t_6ef6846440223a 22,109-131,202,517-526,528-531,533-535,537-554,683-684,720,733,742-744,746-747,966-969,986-989,1043-1052
+archivebox/templates/static/add.js
+  s_0639e646f52d3b::t_813713e2c8b9ae 164-168,210-211,213,216,218,223-225,229,1124,1151-1152,1211,1223,1226,1229,1373-1375,1407,1410,1428-1435,1567,1610-1611,1615,1618
+archivebox/templates/static/library/folders.css
+  s_0639e646f52d3b::t_20b8303a7fcad3 887-888
+archivebox/templates/static/library/folders.js
+  s_0639e646f52d3b::t_4de62fd067df75 861,1072
+archivebox/templates/static/library/import-icons.svg
+  s_0639e646f52d3b::t_d1936e2e46aeed 69,80
+archivebox/templates/static/library/layout.js
+  s_0639e646f52d3b::t_08408b671a4474 282-284,348,371,385
+archivebox/templates/static/plugins/config-quantity.js
+  s_0639e646f52d3b::t_befabfa07c15fd 80
+archivebox/templates/static/plugins/config.js
+  s_0639e646f52d3b::t_de6d50bcf3bc87 269
+archivebox/templates/static/progress-monitor.js
+  s_0639e646f52d3b::t_2bc403c6d92377 1315-1316
+archivebox/templates/static/storage/google-drive.svg
+  s_0639e646f52d3b::t_62ef9d11cc11c4 1
+archivebox/tests/test_add_panel_layout.py
+  s_0639e646f52d3b::t_6c9cebf141353a 47-50,153-159
+archivebox/tests/test_add_plugin_presets.py
+  s_0639e646f52d3b::t_b9dbc90b981696 42,97
+archivebox/tests/test_admin_button_layout.py
+  s_0639e646f52d3b::t_ec938081dad640 118
+archivebox/tests/test_allowed_public_hosts.py
+  s_0639e646f52d3b::t_e19d82590089f5 11-13,17,94-153,232,236,263,280,283-300,313-342
+archivebox/tests/test_archive_result_service.py
+  s_0639e646f52d3b::t_199e2be8c87fab 359-361,372-403
+archivebox/tests/test_capture_limit_defaults.py
+  s_0639e646f52d3b::t_7554fdad153d59 28-29,36
+archivebox/tests/test_cli_add_2.py
+  s_0639e646f52d3b::t_f7314f79d96094 477
+archivebox/tests/test_cli_add_4.py
+  s_0639e646f52d3b::t_c213f4d0c111e5 501
+archivebox/tests/test_config_rule_composer.py
+  s_0639e646f52d3b::t_43e3d798a73bc9 135,181-213,225-227,229-231,233-234,246,265-266,268,281-283,285-294,296-298,315,378
+archivebox/tests/test_crawl_memory_admission.py
+  s_0639e646f52d3b::t_c3f08c1ca18eb4 267-269,272-274,293-302,308-309
+archivebox/tests/test_crawl_runner.py
+  s_0639e646f52d3b::t_4cc211d64ed0ed 76-94
+archivebox/tests/test_default_smart_folders.py
+  s_0639e646f52d3b::t_4abee9ac31fa05 1-98
+archivebox/tests/test_domains.py
+  s_0639e646f52d3b::t_017f529eefa9ed 50-61
+archivebox/tests/test_folder_ownership.py
+  s_0639e646f52d3b::t_22b55913bb71df 59,65,71,77,82-84
+archivebox/tests/test_importers.py
+  s_0639e646f52d3b::t_86d8221adda9a3 97-139
+archivebox/tests/test_library.py
+  s_0639e646f52d3b::t_b6930c0e87018b 23,526,530,747,760,774,780,798-799
+archivebox/tests/test_plugin_config_widgets.py
+  s_0639e646f52d3b::t_5d84f5b665516d 56
+archivebox/tests/test_plugin_recovery.py
+  s_0639e646f52d3b::t_38225dda4fdf99 27,58-59,62-66,70-84
+archivebox/tests/test_plugin_settings_navigation.py
+  s_0639e646f52d3b::t_0273947b521a94 53,66,262
+archivebox/tests/test_postgres_backend.py
+  s_0639e646f52d3b::t_d5cdf5c4771a8a 1220-1392
+archivebox/tests/test_process_service.py
+  s_0639e646f52d3b::t_6ea025362feecf 71-72,75,129,164-213
+archivebox/tests/test_provider_plugin_config_ui.py
+  s_0639e646f52d3b::t_7dc47871e26e90 42
+archivebox/tests/test_public_folders.py
+  s_0639e646f52d3b::t_128c48bdbbb526 1-3,54-56,94,102-125,143-145
+archivebox/tests/test_replay_admission.py
+  s_0639e646f52d3b::t_b569efb0b36745 1928-2003
+archivebox/tests/test_resource_admission.py
+  s_0639e646f52d3b::t_5f4630024dedb5 7-8,337-338,350,353-362,375,417-469,519-547,718
+archivebox/tests/test_runner_query_budget.py
+  s_0639e646f52d3b::t_155b11abb167b0 176-218
+archivebox/tests/test_sentry_plugin.py
+  s_0639e646f52d3b::t_9bd1128e817556 123
+archivebox/tests/test_server_security_browser.py
+  s_0639e646f52d3b::t_43eae818351fd5 15,83-85,1012-1014,1023-1034
+archivebox/tests/test_settings_sidebar_scroll.py
+  s_0639e646f52d3b::t_73638e8dc17efd 39
+archivebox/tests/test_sidebar_crawls.py
+  s_0639e646f52d3b::t_6bf87b09a32f64 1-93
+archivebox/tests/test_sidebar_modes.py
+  s_0639e646f52d3b::t_031a1c6ce7ad49 186,352
+archivebox/tests/test_sidebar_object_modes.py
+  s_0639e646f52d3b::t_5d45fd3cdf1591 62,265-297
+archivebox/tests/test_sidebar_performance.py
+  s_0639e646f52d3b::t_8effe8424e7b85 363-364,396-399,408
+archivebox/tests/test_sidebar_public_visibility.py
+  s_0639e646f52d3b::t_22019c03945809 41-47,93-94
+archivebox/tests/test_smart_folders.py
+  s_0639e646f52d3b::t_5103fc29574500 264-265,277
+archivebox/tests/test_snapshot_accessibility.py
+  s_0639e646f52d3b::t_cbd9874c13700a 267
+archivebox/tests/test_storage_files.py
+  s_0639e646f52d3b::t_7c93c2fa8d2127 34-66,311-370,388,398,421-441,484-514,753,783-790,793,795-801,805-814,883-905,980-1018,1020-1025,1035-1036,1044-1058,1060-1073,1077,1173-1178,1211-1230
+archivebox/tests/test_storage_update.py
+  s_0639e646f52d3b::t_d070c4476b8672 442-447,678-712
+archivebox/tests/test_ui_add_view.py
+  s_0639e646f52d3b::t_bee86223bf1228 173,693,880
+archivebox/tests/test_ui_admin_config_widget.py
+  s_0639e646f52d3b::t_7a3c6ed56fbd2a 498-500,514-516
+archivebox/tests/test_ui_list_results.py
+  s_0639e646f52d3b::t_3fd2eb929c5fd4 457-463
+archivebox/tests/test_ui_live_progress.py
+  s_0639e646f52d3b::t_293ff05380a2a5 334-343,349-352
+archivebox/tests/test_ui_public_snapshot.py
+  s_0639e646f52d3b::t_930f9645291ff3 611-616
+archivebox/tests/test_ui_system_settings.py
+  s_0639e646f52d3b::t_9e35f6c2dd9c3d 146-149,165-167
+archivebox/tests/test_urls.py
+  s_0639e646f52d3b::t_f2e1b9b77ff837 564-571
+archivebox/tests/test_webhook_events.py
+  s_0639e646f52d3b::t_f0f1f98ea58782 268-330
+archivebox/workers/resource_admission.py
+  s_0639e646f52d3b::t_809d47a2ce6c68 50-65,313,359-362,380,383-385,389,391-404,463,479,497-508,568-586,646-649
+archivebox/workers/runner.py
+  s_0639e646f52d3b::t_5f045cbd6e0d23 377,530,536-542,562,565-576,756,788,801-802,909,937,946,953-962,966-968,971-972,1012,1104,1429-1431,1446,1448,1465,1470,1642,1701
+docs/Configuration.md
+  s_0639e646f52d3b::t_448c2db06489bb 217-218
+docs/Setting-Up-Storage.md
+  s_0639e646f52d3b::t_c8c179a3005b0f 9,31,173-174,177-193
+docs/codeblocks.toml
+  s_0639e646f52d3b::t_df9b59045f0a2f 219
+etc/package.json
+  s_0639e646f52d3b::t_bedce97c9a9152 3
+pyproject.toml
+  s_0639e646f52d3b::t_35399f517933bf 3,94-95,102,376
+uv.lock
+  s_0639e646f52d3b::t_1873f38863bc61 36,50,52,57,69,71,145,201,227,293-294,319
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "fb1e22a0271f0547b1a5acce0ac094d14d69f1c8",
+  "prompts": {},
+  "sessions": {
+    "s_0639e646f52d3b": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a28d79-8d39-7e10-a28f-34f1529b0b61",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
