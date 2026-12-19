@@ -104,21 +104,26 @@ def compare_remote(remote, name, source):
         raise FileExistsError(name)
 
 
-def prepare_rerun(snapshot):
+def prepare_rerun(snapshot, *, overwrite=False):
     from archivebox.storage.backends import archive_storage
 
     # Only the machine preparing this rerun has this local marker. A stale
     # cache on another node cannot claim the new ArchiveResult as its own.
     marker = checkpoint_path(archive_storage(), snapshot).with_suffix(".rerun")
-    save_checkpoint(marker, {"started": time.time()})
+    save_checkpoint(marker, {"started": time.time(), "overwrite": overwrite})
 
 
-def rerun_outputs(snapshot, started, prefix):
+def rerun_outputs(snapshot, started, prefix, *, overwrite=False):
     from archivebox.config.constants import CONSTANTS
 
-    # The runner reuses ArchiveResult rows across attempts. A matching PK
-    # alone is insufficient proof that this file came from a successful run.
-    results = snapshot.archiveresult_set.filter(status="succeeded", start_ts__isnull=False, end_ts__isnull=False).order_by("end_ts")
+    # A full overwrite clears downloaded_at and sets it again after all
+    # writers finish. Match the sealed files even when navigation failed
+    # and wrote an empty index, or Chrome changed a file after its tab hook.
+    # A targeted extraction may replace only its successful hook outputs.
+    finished = snapshot.downloaded_at.timestamp() if snapshot.downloaded_at else 0
+    overwrite = overwrite and finished >= started
+    results = snapshot.archiveresult_set.filter(start_ts__isnull=False, end_ts__isnull=False).order_by("end_ts")
+    results = results.filter(status__in=["succeeded", "failed", "noresults"] if overwrite else ["succeeded"])
     outputs = {}
     for result in results:
         if result.start_ts.timestamp() < started:
@@ -127,7 +132,10 @@ def rerun_outputs(snapshot, started, prefix):
         for key, metadata in manifest.items():
             name = result.output_file_path(key, manifest)
             if name and not metadata.get("is_dir"):
-                outputs[prefix + name] = (result.pk, metadata.get("size"), result.start_ts.timestamp(), result.end_ts.timestamp())
+                if overwrite:
+                    outputs[prefix + name] = (result.pk, None, started, finished)
+                else:
+                    outputs[prefix + name] = (result.pk, metadata.get("size", -1), result.start_ts.timestamp(), result.end_ts.timestamp())
     # Deleting the last result also rewrites the index. There need not
     # be any successful plugin outputs left to publish alongside it.
     outputs[prefix + CONSTANTS.JSONL_INDEX_FILENAME] = (None, None, started, time.time())
@@ -384,6 +392,8 @@ def _upload_capture(capture, storage, since, candidates, stack, previews, automa
     completed = {} if previews else read_checkpoint(checkpoint)
     if automatic and not completed and isinstance(capture, Snapshot) and not marker.exists() and captured_on_peer(capture):
         return False
+    request = {}
+    started = None
     claim = None
     if previews:
         # The main worker may have won the race since the notification.
@@ -503,14 +513,16 @@ def _upload_capture(capture, storage, since, candidates, stack, previews, automa
             claim = stack.enter_context(upload_claim(capture))
             if automatic and isinstance(capture, Crawl) and crawl_taken_over(capture):
                 return False
+            request = read_checkpoint(marker)
+            started = request.get("started")
         if claim.is_set():
             raise RuntimeError(f"Lost upload claim for {capture.pk}")
         if isinstance(capture, Snapshot):
             if known is None:
                 # Check once under the claim, before catalog changes or PUTs.
                 # Explicit migrations, reruns and deletions can run on a peer.
-                if started := read_checkpoint(marker).get("started"):
-                    reruns = rerun_outputs(capture, started, prefix)
+                if started:
+                    reruns = rerun_outputs(capture, started, prefix, overwrite=request.get("overwrite", False))
                 elif automatic and captured_on_peer(capture):
                     return False
                 # Publish the catalog before any PUT. A crash, a late file or
@@ -552,7 +564,11 @@ def _upload_capture(capture, storage, since, candidates, stack, previews, automa
         for name, signature, source_name in batch:
             replacement = None
             result = reruns.get(name)
-            if result and (result[0] is None or result[1] == signature[2]) and result[2] <= signature[4] / 1e9 <= result[3]:
+            # Crawl logs have no ArchiveResult. Limit replacements to paths
+            # this worker previously uploaded and the current run rewrote.
+            if started and not isinstance(capture, Snapshot) and name.removeprefix(prefix) in completed:
+                result = (None, None, started, capture.modified_at.timestamp())
+            if result and (result[1] is None or result[1] == signature[2]) and result[2] <= signature[4] / 1e9 <= result[3]:
                 replacement = result
             pool = _small_s3_uploads if signature[2] <= 256 * 1024 and isinstance(storage.remote, ArchiveS3Storage) else _uploads
             job = pool.submit(upload_file, storage, name, signature, existing, replacement, source_name)
@@ -569,7 +585,7 @@ def _upload_capture(capture, storage, since, candidates, stack, previews, automa
         for name in missing:
             completed.pop(name, None)
         save_checkpoint(checkpoint, completed)
-    if reruns:
+    if started:
         marker.unlink(missing_ok=True)
     if total and candidates is not None:
         candidates.append((last_used, capture.pk, total, checkpoint, native_paths))

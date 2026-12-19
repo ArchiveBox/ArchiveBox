@@ -1116,6 +1116,7 @@ class CrawlRunner:
                 await self.enqueue_snapshot(snapshot_id)
 
     def load_run_state(self) -> list[str]:
+        from django.conf import settings
         from archivebox.config.common import get_config
         from archivebox.core.models import Snapshot
         from archivebox.plugins.discovery import get_enabled_plugins
@@ -1154,6 +1155,14 @@ class CrawlRunner:
         # Crawl.output_dir no longer probes for pre-0.9.4 hyphenated dirs (it
         # is read by request handlers). Link one into place before writing.
         self.crawl.migrate_legacy_output_dir()
+        # Crawl hooks also overwrite their own indexes. Only this machine's
+        # existing upload checkpoint authorizes replacing those paths.
+        if "archive_remote" in settings.STORAGES and not self.allow_maintenance_on_inactive_crawl:
+            from archivebox.storage.backends import archive_storage
+            from archivebox.storage.workers import checkpoint_path, prepare_rerun
+
+            if checkpoint_path(archive_storage(), self.crawl).is_file():
+                prepare_rerun(self.crawl)
         self.crawl_output_dir = str(self.crawl.output_dir)
         Path(self.crawl_output_dir).mkdir(parents=True, exist_ok=True)
         if self.selected_plugins is None:
@@ -1366,6 +1375,7 @@ class CrawlRunner:
         return live_ui
 
     async def load_snapshot_payload(self, snapshot_id: str, *, prepare: bool = True) -> dict[str, Any]:
+        from django.conf import settings
         from archivebox.config.common import get_config
         from archivebox.core.models import Snapshot
 
@@ -1376,7 +1386,9 @@ class CrawlRunner:
             # Once per admission, before native config and Persona preparation.
             # Existing results mean this is a resume/maintenance pass, not a new
             # capture. The existing lifecycle owns admission; no event rows are stored.
-            if snapshot_id not in self._prepared_webhook_snapshots and not snapshot.archiveresult_set.exists():
+            first = snapshot_id not in self._prepared_webhook_snapshots
+            has_results = first and snapshot.archiveresult_set.exists()
+            if first and not has_results:
                 if snapshot.status in Snapshot.RUNNABLE_STATES:
                     emit_event(snapshot, "BEFORE_QUEUE")
                     emit_event(snapshot, "BEFORE_CAPTURE")
@@ -1391,9 +1403,9 @@ class CrawlRunner:
             local_root = None
             if str(base_config.get("CHROME_ISOLATION") or "crawl").lower() == "snapshot":
                 local_root = crawl_local_root.parent.parent / "snapshots" / str(snapshot.id) / ".persona" / runtime_persona.name
-            return snapshot, persona, runtime_persona, base_config, snapshot.tags_str(), local_root, crawl_local_root
+            return snapshot, persona, runtime_persona, base_config, snapshot.tags_str(), local_root, crawl_local_root, has_results
 
-        snapshot, persona, runtime_persona, base_config, tags, local_root, crawl_local_root = await sync_to_async(
+        snapshot, persona, runtime_persona, base_config, tags, local_root, crawl_local_root, has_results = await sync_to_async(
             load_context,
             thread_sensitive=True,
         )()
@@ -1406,15 +1418,16 @@ class CrawlRunner:
                 # Re-read persisted privacy immediately before hook preparation;
                 # config defaults/overrides must never grant external disclosure.
                 snapshot.refresh_from_db(fields=["permissions"])
-                if snapshot.status == snapshot.StatusChoices.SEALED:
-                    from django.conf import settings
+
+                # Full overwrites are queued, while targeted extraction stays
+                # sealed. Both must include offloaded files in hashes.json and
+                # authorize the uploader to replace newly written paths.
+                if "archive_remote" in settings.STORAGES and (snapshot.status == snapshot.StatusChoices.SEALED or has_results):
                     from archivebox.storage.backends import restore_snapshot
+                    from archivebox.storage.workers import prepare_rerun
 
                     restore_snapshot(snapshot)
-                    if "archive_remote" in settings.STORAGES and (snapshot.config or {}).get("RETRY_PLUGINS"):
-                        from archivebox.storage.workers import prepare_rerun
-
-                        prepare_rerun(snapshot)
+                    prepare_rerun(snapshot, overwrite=snapshot.status != snapshot.StatusChoices.SEALED)
                 snapshot.crawl.migrate_legacy_output_dir()
             runtime_chrome_overrides = {}
             if create_outputs and str(base_config.get("CHROME_ISOLATION") or "crawl").lower() == "snapshot":

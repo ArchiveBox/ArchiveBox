@@ -1327,12 +1327,8 @@ class SnapshotAdmin(SearchResultsAdminMixin, ConfigEditorMixin, BaseModelAdmin):
         if not self.has_change_permission(request, snapshot):
             raise PermissionDenied
         if request.method == "POST":
-            retried = snapshot.retry_failed_archiveresults()
-            if retried:
-                messages.success(
-                    request,
-                    f"Queued {retried} failed extractors for retry on this snapshot.",
-                )
+            if snapshot.retry_failed_archiveresults():
+                messages.success(request, "Queued this snapshot for full re-archive.")
             else:
                 messages.info(
                     request,
@@ -2040,15 +2036,9 @@ class SnapshotAdmin(SearchResultsAdminMixin, ConfigEditorMixin, BaseModelAdmin):
         description="🔁 Redo Failed",
     )
     def update_snapshots(self, request, queryset):
-        queued = 0
-        for snapshot in queryset:
-            queued += snapshot.retry_failed_archiveresults()
-
+        queued = sum(snapshot.retry_failed_archiveresults() for snapshot in queryset)
         if queued:
-            messages.success(
-                request,
-                f"Queued {queued} failed extractors for retry. The background runner will process them.",
-            )
+            messages.success(request, f"Queued {queued} snapshots for full re-archive.")
         else:
             messages.info(request, "No failed extractors were found in the selected snapshots.")
 

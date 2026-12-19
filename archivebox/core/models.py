@@ -3427,6 +3427,9 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
         }
         if overwrite:
             updates["downloaded_at"] = None
+            # A pending extract --plugins must not narrow a full overwrite.
+            if "RETRY_PLUGINS" in self.config:
+                updates["config"] = {key: value for key, value in self.config.items() if key != "RETRY_PLUGINS"}
         return int(self.update_and_requeue(**updates))
 
     @admin.display(description="Tags")
@@ -4448,18 +4451,12 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
         }
 
     def retry_failed_archiveresults(self) -> int:
-        """Queue the parent Snapshot to rerun plugins with failed facts."""
-        plugins = list(
-            self.archiveresult_set.filter(status=ArchiveResult.StatusChoices.FAILED)
-            .exclude(plugin="")
-            .order_by("plugin")
-            .values_list("plugin", flat=True)
-            .distinct(),
-        )
-        if not plugins:
-            return 0
-        self.schedule_plugin_run(plugins)
-        return len(plugins)
+        """Use failures to select snapshots, then run the full configured capture."""
+        # Successful consumers may have seen incomplete inputs. Running the
+        # normal schedule keeps parsers, hashes and search in the same order.
+        if self.archiveresult_set.filter(status=ArchiveResult.StatusChoices.FAILED).exists():
+            return self.archive(overwrite=True)
+        return 0
 
     # =========================================================================
     # URL Helper Properties (migrated from Link schema)

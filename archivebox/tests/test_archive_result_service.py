@@ -543,6 +543,9 @@ def test_retry_failed_archiveresults_requeues_snapshot_in_queued_state():
     from archivebox.core.models import ArchiveResult, Snapshot
 
     snapshot = _create_snapshot()
+    assert snapshot.seal()
+    assert snapshot.retry_failed_archiveresults() == 0
+    assert snapshot.status == Snapshot.StatusChoices.SEALED
     ArchiveResult.objects.create(
         snapshot=snapshot,
         plugin="chrome",
@@ -568,6 +571,8 @@ def test_retry_failed_archiveresults_requeues_snapshot_in_queued_state():
         output_str="0 outputs",
     )
 
+    # A full redo supersedes even a pending targeted extraction.
+    snapshot.schedule_plugin_run(["title"])
     reset_count = snapshot.retry_failed_archiveresults()
 
     snapshot.refresh_from_db()
@@ -575,7 +580,7 @@ def test_retry_failed_archiveresults_requeues_snapshot_in_queued_state():
     assert reset_count == 1
     assert snapshot.status == Snapshot.StatusChoices.QUEUED
     assert snapshot.retry_at is not None
-    assert snapshot.config["RETRY_PLUGINS"] == ["chrome"]
+    assert "RETRY_PLUGINS" not in snapshot.config
     assert "PLUGINS" not in snapshot.config
     assert result.status == ArchiveResult.StatusChoices.FAILED
     assert result.output_str == "timed out"
