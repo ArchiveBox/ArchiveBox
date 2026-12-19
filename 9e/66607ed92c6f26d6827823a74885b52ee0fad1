@@ -1,0 +1,21 @@
+Setting-Up-Storage.md
+  s_48e77269b2c11f::t_7dd889f35b56b5 191,193-201,203-207
+codeblocks.toml
+  s_48e77269b2c11f::t_806485a61e6918 208
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "9e66607ed92c6f26d6827823a74885b52ee0fad1",
+  "prompts": {},
+  "sessions": {
+    "s_48e77269b2c11f": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a28e0b-f2da-78b2-b1cd-f64d5407dd7c",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
