@@ -510,7 +510,8 @@ def _upload_capture(capture, storage, since, candidates, stack, previews, automa
                 # Publish the catalog before any PUT. A crash, a late file or
                 # another host with no local checkpoint must reconcile that
                 # prefix. Legacy paths may already contain stored aliases.
-                registered = register_snapshots([capture], ArchiveResult, File, capture._state.db)
+                known = {}
+                registered = register_snapshots([capture], ArchiveResult, File, capture._state.db, known=known)
                 new = (
                     not completed
                     and capture.pk not in registered
@@ -518,9 +519,6 @@ def _upload_capture(capture, storage, since, candidates, stack, previews, automa
                     and capture.pk.version == 7
                     and not root.is_symlink()
                 )
-                known = {
-                    name: (size, mime) for name, size, mime in catalog.filter(snapshot=capture).values_list("path", "size", "mimetype")
-                }
             prior = register_files(
                 [
                     dict(snapshot_id=capture.pk, archiveresult_id=None, path=name, size=signature[2], mimetype=guess_mimetype(name))

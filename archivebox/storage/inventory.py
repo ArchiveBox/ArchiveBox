@@ -108,19 +108,32 @@ def snapshot_files(snapshot, results):
         }
 
 
-def register_snapshots(snapshots, result_model, file_model, using):
+def register_snapshots(snapshots, result_model, file_model, using, *, known=None):
     """Register a page and return the snapshot IDs already in the catalog."""
     ids = [snapshot.pk for snapshot in snapshots]
     results = defaultdict(list)
     rows = result_model.objects.using(using).filter(snapshot_id__in=ids).order_by(F("end_ts").desc(nulls_last=True), "-pk")
     catalog = file_model.objects.using(using).filter(snapshot_id__in=ids)
     existing = defaultdict(set)
+    if known is not None and (len(ids) != 1 or known):
+        raise ValueError("Expected one snapshot and an empty upload catalog")
+
+    def read_catalog():
+        return ((name, (size, mime)) for name, size, mime in catalog.values_list("path", "size", "mimetype"))
+
     if len(ids) == 1:
         # An upload consumes both projections in full. Avoid PostgreSQL's
         # DECLARE/FETCH/CLOSE round trips and sending the same UUID per file.
         pk = ids[0]
         results[pk] = list(rows.values_list("pk", "plugin", "output_files"))
-        paths = set(catalog.values_list("path", flat=True))
+        # Uploads need sizes and MIME types to update metadata after successful
+        # PUTs. Reuse this projection when a preview or previous attempt already
+        # registered the whole snapshot, including on repeated conflicts.
+        if known is None:
+            paths = set(catalog.values_list("path", flat=True))
+        else:
+            known.update(read_catalog())
+            paths = known.keys()
         if paths:
             existing[pk] = paths
     else:
@@ -147,6 +160,11 @@ def register_snapshots(snapshots, result_model, file_model, using):
         # of each snapshot can classify it as an existing remote prefix.
         registered.update(register_files(batch, file_model, using) - seen)
         seen.update(item["snapshot_id"] for item in batch)
+    if seen and known is not None:
+        # The locked insert can find a concurrent backfill or a deleted owner.
+        # Only the database can say which rows actually survived that race.
+        known.clear()
+        known.update(read_catalog())
     return registered
 
 

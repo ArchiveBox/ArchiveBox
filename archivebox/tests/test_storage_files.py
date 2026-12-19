@@ -949,6 +949,9 @@ def test_local_open_preserves_missing_file_error(snapshot, settings):
 def test_worker_retries_without_another_seal(snapshot, settings, tmp_path):
     import os
 
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
     from archivebox.storage.workers import checkpoint_path, read_checkpoint, reconcile
 
     bucket = tmp_path / "bucket"
@@ -975,9 +978,14 @@ def test_worker_retries_without_another_seal(snapshot, settings, tmp_path):
 
     # A rejected object must still be checked, but it has no new progress
     # to persist. Keep the original open so an inode cannot be reused.
-    with checkpoint.open("rb") as previous:
+    with checkpoint.open("rb") as previous, CaptureQueriesContext(connection) as queries:
         since = reconcile(storage, verified, since=since, retry=retry)
         assert checkpoint.stat().st_ino == os.fstat(previous.fileno()).st_ino
+    # A conflict with one object should not transfer every sibling's path
+    # twice from a remote PostgreSQL server on each reconciliation.
+    catalog_reads = [q["sql"] for q in queries if 'FROM "storage_file"' in q["sql"] and '"storage_file"."path"' in q["sql"]]
+    assert len(catalog_reads) == 1
+    assert '"storage_file"."size"' in catalog_reads[0] and '"storage_file"."mimetype"' in catalog_reads[0]
     assert (type(snapshot), snapshot.pk) in retry and remote.read_text() == snapshot.url.upper()
     # A late file must make progress even while the conflict remains.
     late = local.with_name("late.txt")
