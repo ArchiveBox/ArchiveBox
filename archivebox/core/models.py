@@ -4393,7 +4393,7 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
     def live_preview(self):
         return caches["thumbnails"].get(f"live:{self.pk}", (0, "", ""))
 
-    def get_progress_stats(self, *, counts=None, expected=None) -> dict:
+    def get_progress_stats(self, *, counts=None, expected=0) -> dict:
         """
         Get progress statistics for this snapshot's archiving process.
 
@@ -4421,7 +4421,7 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
 
         # ArchiveResults appear as hooks start. Use the same denominator on
         # the first paint and on refresh, even when only wget has finished.
-        total = max(observed, self.live_preview[0] if self.status == "started" else 0, expected or 0)
+        total = max(observed, self.live_preview[0] if self.status == "started" else 0, expected)
         completed = counts["succeeded"] + counts["failed"] + counts["skipped"] + counts["noresults"]
         return {
             **{key: counts[key] for key in ("succeeded", "failed", "skipped", "noresults")},

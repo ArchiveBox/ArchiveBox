@@ -831,6 +831,17 @@ class TestSnapshotProgressStats:
         assert f'title="0/{expected_total}"' in html
         assert re.fullmatch(r"<progress [^>]+></progress>", html)
 
+    def test_paused_progress_matches_list(self, snapshot, django_assert_num_queries):
+        from archivebox.core.list_results_util import load_snapshot_list_results
+
+        snapshot.status = snapshot.StatusChoices.PAUSED
+        snapshot.save()
+        detail = snapshot.get_progress_stats()
+        assert detail["is_sealed"] is False
+        summary = load_snapshot_list_results([snapshot])[snapshot.pk]
+        with django_assert_num_queries(0):
+            assert snapshot.get_progress_stats(counts=summary.status_counts) == detail
+
     def test_get_progress_stats_sealed(self, snapshot):
         """Test progress stats for sealed snapshot."""
         from archivebox.core.models import Snapshot
