@@ -161,6 +161,11 @@
     savePages.addEventListener('click', () => showImport(false));
     document.getElementById('follow-links').addEventListener('click', () => {
         showImport(false);
+        if (wholeDomain.ariaPressed === 'true') {
+            crawlLimits.open = true;
+            wholeDomain.focus();
+            return;
+        }
         const current = Number(form.elements.depth.value) || 1;
         depthChoices.querySelector('input[value="' + current + '"]').click();
         depthChoices.querySelector('input:checked').focus();
@@ -202,13 +207,17 @@
             fields.url_filters_same_domain_only.checked = true;
         }
         dispatchChange(urlTextarea);
+        // The radio submits depth=4. Mark the preset after the radio events
+        // so choosing +4 directly can still move the highlight back to it.
         depthChoices.querySelector('input[value="4"]').click();
+        wholeDomain.ariaPressed = 'true';
     });
 
     // Keep the same controls in Crawl limits for every depth. Returning to
     // individual URLs must preserve any filter drafts and validation errors.
     function showDepthFilters() {
         const depth = Number(form.elements.depth.value);
+        wholeDomain.ariaPressed = 'false';
         depthHelp.hidden = depth < 2;
         depthHelp.querySelector('span').textContent = depth;
         // Whole domain and restored drafts can select a deeper hop directly.
@@ -217,6 +226,7 @@
     }
     depthChoices.addEventListener('change', showDepthFilters);
     depthChoices.addEventListener('click', showDepthFilters);
+    form.addEventListener('reset', () => queueMicrotask(showDepthFilters));
 
     const personaConfigData = JSON.parse(document.getElementById('add-persona-config').textContent);
     const personaSelect = document.querySelector('select[name="persona"]');

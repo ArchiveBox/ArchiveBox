@@ -636,7 +636,8 @@
 #id_depth label > span, .depth-controls button { display: flex; align-items: center; justify-content: center; padding: 0 12px; min-height: 34px; white-space: nowrap; }
 #more-depths[hidden] { display: none; }
 #id_depth label:hover > span, .depth-controls button:hover { background: var(--abx-soft); }
-#id_depth input:checked + span { color: var(--abx-accent); background: #f7ebf0; font-weight: 600; }
+.depth-controls:not(:has(#whole-domain[aria-pressed="true"])) input:checked + span,
+#whole-domain[aria-pressed="true"] { color: var(--abx-accent); background: #f7ebf0; font-weight: 600; }
 #id_depth input:focus-visible + span { outline: 2px solid var(--abx-accent); outline-offset: -1px; }
 
 /* Keep scope and resource limits scannable even when a rule has many lines. */
