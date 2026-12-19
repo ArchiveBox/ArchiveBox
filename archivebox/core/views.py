@@ -1080,6 +1080,10 @@ def _plugin_full_preview_response(
     raw_query.pop("preview", None)
     raw_query.pop("titlebar", None)
     output_url = request.path
+    # A full viewer opened through an old PNG bookmark needs the resolved
+    # image URL, including the snapshot prefix on single-host installations.
+    if plugin == "screenshot" and output_url.endswith("/screenshot.png") and Path(rel_path).name in {"screenshot.jpg", "screenshot-1.png"}:
+        output_url = output_url.removesuffix("screenshot.png") + Path(rel_path).name
     if raw_query:
         output_url = f"{output_url}?{raw_query.urlencode()}"
 

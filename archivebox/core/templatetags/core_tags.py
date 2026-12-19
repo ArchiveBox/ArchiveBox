@@ -901,7 +901,15 @@ def snapshot_result_file_url(context, snapshot, result, path: str, preview: bool
         key = id(result)
         if key not in manifests:
             manifests[key] = (result, result.output_file_map())
-        output_path = result.output_file_path(path, output_file_map=manifests[key][1])
+        manifest = manifests[key][1]
+        output_path = result.output_file_path(path, output_file_map=manifest)
+        if not output_path and path == "screenshot.png":
+            from archivebox.plugins.discovery import get_screenshot_filenames
+
+            # Older cards request the original viewport by its PNG name.
+            # Keep it separate from the numbered pages in the same manifest.
+            if get_screenshot_filenames(result.plugin):
+                output_path = result.output_file_path("screenshot.jpg", output_file_map=manifest)
     except (AttributeError, TypeError, ValueError, OverflowError):
         return ""
     if not output_path:

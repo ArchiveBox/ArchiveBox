@@ -833,7 +833,17 @@ def test_overload_reports_real_activity_and_cached_capacity_without_measurement(
             await asyncio.gather(*(client.wait(timeout=5) for client in occupied))
         assert app.active == 0
 
-    asyncio.run(run())
+    # Uvicorn does not propagate to the root logger. Capture directly on
+    # the emitting logger across pytest versions, once per rejection.
+    logger = logging.getLogger("uvicorn.error")
+    propagates = logger.propagate
+    logger.propagate = False
+    logger.addHandler(caplog.handler)
+    try:
+        asyncio.run(run())
+    finally:
+        logger.removeHandler(caplog.handler)
+        logger.propagate = propagates
 
 
 def test_replay_slot_stays_taken_until_the_real_file_stream_closes(snapshot):
@@ -1840,34 +1850,34 @@ def test_replay_kernel_wait_only_reports_allowlisted_labels(monkeypatch, wchan, 
     assert replay_timing.replay_io_kernel_wait(123) == expected
 
 
-def test_installed_replay_asset_does_not_take_an_ordinary_slot_or_skip_snapshot_auth(snapshot, initialized_archive, tmp_path, monkeypatch):
-    from types import SimpleNamespace
+def test_installed_replay_asset_does_not_take_an_ordinary_slot_or_skip_snapshot_auth(snapshot, initialized_archive, tmp_path):
+    import os
+    from pathlib import Path
 
     from django.test import override_settings
 
-    from archivebox.core import installed_replay_assets
+    from abx_plugins import get_plugins_dir
+    from abx_plugins.plugins.base.testing import install_required_binary_from_config
     from archivebox.core.asgi import ArchiveBoxASGIHandler
+    from archivebox.plugins.discovery import get_plugin_catalog, prepare_installed_replay_assets
 
     scope = replay_scope(snapshot)
     library = tmp_path / "library"
-    binary = library / "cache/prepared.js.gz"
-    binary.parent.mkdir(parents=True)
-    wire = gzip.compress(b"const ownedReplayAsset = true;", mtime=0)
-    binary.write_bytes(wire)
-    response_headers = {
-        "Content-Type": "application/javascript",
-        "Content-Encoding": "gzip",
-        "Vary": "Accept-Encoding",
-        "Cache-Control": "public, no-cache",
-        "ETag": '"prepared-gzip"',
-        "Service-Worker-Allowed": "/",
+    # Exercise the installed worker through the same provider discovery and
+    # asset preparation as the runner, including its actual gzip validator.
+    env = {
+        **os.environ,
+        "ABXPKG_LIB_DIR": str(library),
+        "CHROMEWEBSTORE_EXTENSIONS_DIR": str(library / "chromewebstore/extensions"),
     }
-    provider = SimpleNamespace(
-        INSTALLED_REPLAY_ASSET_ROUTES=(("replay/prepared.js", b"serveIndex=1"),),
-        installed_replay_asset=lambda config, path: (binary, response_headers) if path == "replay/prepared.js" else None,
-    )
-    monkeypatch.setattr(installed_replay_assets, "get_installed_replay_asset_provider", lambda: provider)
-    path = "/replay/prepared.js"
+    install_required_binary_from_config(Path(get_plugins_dir()) / "archivewebpage", "archivewebpage", env=env)
+    prepare_installed_replay_assets({"archivewebpage": get_plugin_catalog()["archivewebpage"]}, env)
+    path = "/replay/sw-index.js"
+    cache = library / "cache/archivewebpage/replay"
+    asset = json.loads((cache / "assets.json").read_text())["assets"][path.lstrip("/")]
+    wire = (cache / asset["filename"]).read_bytes()
+    assert gzip.decompress(wire)
+    etag = asset["headers"]["ETag"].encode()
     request = {
         **scope,
         "path": path,
@@ -1891,7 +1901,7 @@ def test_installed_replay_asset_does_not_take_an_ordinary_slot_or_skip_snapshot_
                 return
 
             assert b"".join(message.get("body", b"") for message in result) == wire
-            conditional = {**request, "headers": [*request["headers"], (b"if-none-match", b'"prepared-gzip"')]}
+            conditional = {**request, "headers": [*request["headers"], (b"if-none-match", etag)]}
             checked = await exchange(app, conditional)
             assert checked[0]["status"] == 304
             headers = {name.lower(): value for name, value in checked[0]["headers"]}

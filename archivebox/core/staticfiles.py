@@ -7,6 +7,7 @@ import stat
 from asgiref.sync import sync_to_async
 
 from django.conf import global_settings, settings
+from django.contrib import admin
 from django.contrib.staticfiles import finders
 from django.contrib.staticfiles.storage import StaticFilesStorage
 from django.http import Http404, HttpResponse
@@ -33,6 +34,9 @@ _UI_ASSET_MIMES = {
     "font/woff2",
 }
 _INSTALLED_PACKAGE_ROOT = Path(get_path("purelib")).resolve()
+# uv run --with can install the entry point separately from Django. Only
+# include the admin static directory of the imported Django distribution.
+_ADMIN_STATIC_ROOT = Path(admin.__file__).resolve().parent / "static"
 _VALIDATED_STATIC_SOURCE = "archivebox.static_asset_source"
 SKIP_ASSET_CACHE = "archivebox.skip_static_asset_cache"
 
@@ -46,7 +50,11 @@ def uses_default_staticfiles_sources() -> bool:
 
 
 def _small_installed_file(source):
-    if not (source.is_relative_to(_BUILTIN_STATIC_ROOT) or source.is_relative_to(_INSTALLED_PACKAGE_ROOT)):
+    if (
+        not source.is_relative_to(_BUILTIN_STATIC_ROOT)
+        and not source.is_relative_to(_INSTALLED_PACKAGE_ROOT)
+        and not source.is_relative_to(_ADMIN_STATIC_ROOT)
+    ):
         return False
     info = source.stat(follow_symlinks=False)
     return stat.S_ISREG(info.st_mode) and info.st_size <= MAX_CACHED_ASSET_BYTES and source.resolve(strict=True) == source
