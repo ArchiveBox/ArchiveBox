@@ -79,7 +79,10 @@ def local_outputs(root, base, *, since=0, previews=False):
                 continue
             if entry.is_dir(follow_symlinks=False):
                 dirs.append((entry.path, prefix + entry.name + "/"))
-            elif not entry.name.startswith(".archivebox-"):
+            # Response aliases can outnumber retained files after eviction.
+            # Use the directory entry type to skip links without fetching
+            # each inode. Recheck with lstat in case a file was replaced.
+            elif not entry.name.startswith(".archivebox-") and entry.is_file(follow_symlinks=False):
                 info = os.lstat(entry.path)
                 if stat.S_ISREG(info.st_mode) and info.st_ctime_ns >= since:
                     yield prefix + entry.name, info
