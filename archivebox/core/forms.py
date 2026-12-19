@@ -126,7 +126,7 @@ class AddLinkForm(PluginConfigFormMixin, forms.Form):
         widget=FolderPicker(destination=True),
     )
     depth = forms.ChoiceField(
-        label="Archive depth",
+        label="Archive linked pages",
         choices=DEPTH_CHOICES,
         initial="0",
         widget=forms.RadioSelect(attrs={"class": "depth-selection"}),

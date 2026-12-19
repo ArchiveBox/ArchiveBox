@@ -163,7 +163,7 @@ def test_add_rule_composer_and_concurrency_save_existing_values(initialized_arch
             expect(browser_import).to_be_visible()
             expect(browser_import).to_have_attribute("href", "/admin/personas/persona/add/?import_mode=discovered")
             expect(page.locator(".persona-field a").filter(has_text="Cookies & plugins")).to_have_count(0)
-            expect(page.get_by_role("radiogroup", name="Archive depth")).to_be_visible()
+            expect(page.get_by_role("radiogroup", name="Archive linked pages")).to_be_visible()
             expect(page.get_by_role("radio", name="Just these URLs")).to_be_checked()
             one_hop = page.get_by_role("radio", name="+1 hop links", exact=True)
             expect(one_hop).to_be_visible()
