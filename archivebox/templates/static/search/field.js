@@ -34,6 +34,7 @@
     const options = root.querySelector('[role="listbox"]'), feedback = root.querySelector('.feedback');
     const hidden = root.querySelector('input[name]'), clear = root.querySelector('.abx-query-clear');
     const precedenceHint = root.querySelector('.precedence-hint');
+    const examples = menu.querySelector('.django-operators');
 
     // A dialog's scroll pane clips ordinary dropdowns. Keep the list in this
     // editor for focus/ARIA, but let the browser paint it in the top layer.
@@ -226,7 +227,9 @@
       paintedTerms = tokens(query);
       const showPrecedence = annotateScopes(paintedTerms);
       precedenceHint.hidden = !showPrecedence;
+      examples.hidden = Boolean(query.trim());
       if (showPrecedence) editor.setAttribute('aria-describedby', precedenceHint.id);
+      else if (!examples.hidden) editor.setAttribute('aria-describedby', examples.id);
       else editor.removeAttribute('aria-describedby');
       for (const token of paintedTerms) {
         pieces.push(esc(query.slice(offset, token.start)));

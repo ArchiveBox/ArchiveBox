@@ -37,5 +37,8 @@ def search_field(context, value="", name="q", field_id="searchbar", placeholder=
         "name": name,
         "field_id": field_id,
         "operators": json.dumps(operators),
+        # The admin changelist renders this inside Django's search_form
+        # inclusion tag, whose context omits the request.
+        "admin_search": plugin_search or (context.get("admin_target") and request and is_admin_user(request)),
         "assets_in_head": context.get("search_field_assets_in_head"),
     }

@@ -16,6 +16,13 @@
           <span class="key-tip"><kbd>↑</kbd> <kbd>↓</kbd> <kbd>Tab</kbd> Select</span><span class="key-tip">Esc close</span><span class="touch-tip">Tap to select</span>
           <span>Group with <code>()</code> <code>AND</code> <code>OR</code> <code>~</code></span>
           <span>Exact with <code>""</code></span>
+          <span class="django-operators" id="{{ field_id }}-examples" hidden>
+            <span>Django SQL Operators:</span>
+            {% if admin_search %}<code>failed_plugins__gt:5</code>{% endif %}
+            <code>tags__name__istartswith:<wbr>retried</code>
+            <code>created_at__past_days:7</code>
+            <code>output_size__gte:50MB</code>
+          </span>
         </div>
       </div>
       <div class="feedback" role="status" aria-live="polite"></div>

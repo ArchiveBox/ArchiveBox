@@ -44,14 +44,16 @@
     .abx-search-field .abx-query-clear { align-self: center; display: grid; place-items: center; border: 0; border-radius: 3px; background: transparent; color: var(--abx-muted); width: 30px; height: 30px; margin-right: 3px; }
     .abx-search-field .abx-query-clear:hover { background: var(--abx-soft); }
     .abx-search-field .suggestions { margin-top: 5px; border: 1px solid var(--abx-line); border-radius: 5px; background: var(--abx-bg); box-shadow: 0 5px 14px light-dark(#17243b14,#00000030); overflow: hidden; }
-    .abx-search-field .suggestion { display: flex; align-items: center; gap: 10px; width: 100%; padding: 7px 11px; min-height: 34px; border: 0; text-align: left; background: transparent; }
+    .abx-search-field .suggestion { white-space: normal; display: flex; align-items: center; gap: 10px; width: 100%; padding: 7px 11px; min-height: 34px; border: 0; text-align: left; background: transparent; }
     .abx-search-field .suggestion[aria-selected="true"], .abx-search-field .suggestion:hover { background: var(--abx-chip); }
     .abx-search-field .suggestion > svg { flex: 0 0 15px; color: var(--abx-muted); }
     .abx-search-field [role="listbox"] { max-height: min(18rem, var(--menu-room, 18rem)); overflow-y: auto; overscroll-behavior: contain; }
     .abx-search-field .suggestion-name { font-weight: 500; min-width: 0; overflow-wrap: anywhere; }
-    .abx-search-field .suggestion-detail { color: var(--abx-muted); font-size: 12px; margin-left: auto; text-align: right; }
+    .abx-search-field .suggestion-name:has(+ .suggestion-detail:not(:empty)) { flex-shrink: 0; max-width: 50%; }
+    .abx-search-field .suggestion-detail { min-width: 0; overflow-wrap: anywhere; color: var(--abx-muted); font-size: 12px; margin-left: auto; text-align: right; }
     .abx-search-field .menu-foot { display: flex; flex-wrap: wrap; gap: 3px 14px; border-top: 1px solid var(--abx-line); background: var(--abx-soft); padding: 6px 11px; color: var(--abx-muted); font-size: 11px; }
     .abx-search-field .menu-foot :is(code, kbd) { padding: 0 3px; border-radius: 3px; background: var(--abx-logic-bg); color: var(--abx-logic); }
+    .abx-search-field .django-operators { display: flex; flex: 1 0 100%; min-width: 0; flex-wrap: wrap; align-items: baseline; gap: 3px 7px; overflow-wrap: anywhere; }
     .abx-search-field .feedback { display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 12px; color: var(--abx-muted); font-size: 12px; overflow-wrap: anywhere; }
     .abx-search-field .feedback:not(:empty) { margin: 6px 1px 0; }
     .abx-search-field .match-count { white-space: nowrap; font-variant-numeric: tabular-nums; color: var(--abx-fg); }
