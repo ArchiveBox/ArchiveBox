@@ -177,6 +177,7 @@ def replace_output(remote, name, source, existing, started):
 
 def upload_file(storage, name, expected, existing, replacement=None, source_name=None):
     from django.core.files import File
+    from archivebox.storage.s3 import ArchiveS3Storage
 
     remote = storage.remote
     path = Path(storage.path(source_name or name))
@@ -184,6 +185,19 @@ def upload_file(storage, name, expected, existing, replacement=None, source_name
     with path.open("rb") as source:
         if fingerprint(os.fstat(source.fileno())) != expected:
             raise OSError(f"Changed before upload: {name}")
+        # A takeover can leave large, different versions on two nodes.
+        # Reject unequal lengths from the fresh LIST before reading either
+        # file. Equal sizes still require digest verification. Aliases have
+        # no direct listing and explicit reruns can replace a different size.
+        if not replacement and existing and isinstance(remote, ArchiveS3Storage) and not remote.gzip:
+            listed = existing.get(name)
+            if (
+                listed
+                and listed.get("Size") is not None
+                and listed["Size"] != expected[2]
+                and listed["Key"] == remote._normalize_name(name)
+            ):
+                raise FileExistsError(name)
         # Save the digest for eviction. A same-size rewrite can
         # restore mtime inside a single filesystem ctime tick. Hash the
         # opened upload source, never a later replacement at this path.
