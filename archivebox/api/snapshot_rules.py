@@ -92,7 +92,9 @@ def tick(seen, cursor=None, *, active_ids=None):
             rule
             for rule in hooks
             if matching_snapshots(rule, current, compiler).exists()
-            and Rule.objects.filter(pk=rule.pk, enabled=True, modified_at=rule.modified_at).exists()
+            # A delivery increments health stats and advances modified_at.
+            # WebhookBase.updated tracks saves by the editor independently.
+            and Rule.objects.filter(pk=rule.pk, enabled=True, updated=rule.updated).exists()
         ]
         if selected:
             seen.update((rule.pk, pk) for rule in selected)

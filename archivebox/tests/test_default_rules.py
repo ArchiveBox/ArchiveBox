@@ -148,6 +148,7 @@ def test_scheduled_search_in_editor(admin_client, admin_user):
 
     crawl = Crawl.objects.create(urls="https://www.sqlite.org/", created_by=admin_user)
     first = Snapshot.objects.create(url=crawl.urls, crawl=crawl)
+    second = Snapshot.objects.create(url="https://sqlite.org/lang.html", crawl=crawl)
     other = Snapshot.objects.create(url="https://sqlite.org/forum/", crawl=crawl)
     payload = webhook_input(
         name="SQLite articles",
@@ -162,24 +163,25 @@ def test_scheduled_search_in_editor(admin_client, admin_user):
     assert response.status_code == 200, response.content
     hook = Rule.objects.get(pk=response.json()["hook"]["id"])
     payload["id"] = str(hook.pk)
-    assert first.seal() and other.seal()
+    assert first.seal() and second.seal() and other.seal()
     assert not first.tags.filter(name="read").exists()
     assert not post(admin_client, "preview/", payload).json()["objects"]
     Snapshot.objects.filter(crawl=crawl).update(modified_at=timezone.now() - timedelta(days=2))
     preview = post(admin_client, "preview/", payload)
-    assert [row["id"] for row in preview.json()["objects"]] == [str(first.pk)]
+    assert {row["id"] for row in preview.json()["objects"]} == {str(first.pk), str(second.pk)}
     assert not first.tags.filter(name="read").exists()
     seen = set()
     tick(seen)
     assert first.tags.filter(name="read").exists() and not other.tags.filter(name="read").exists()
-    assert (hook.pk, first.pk) in seen
+    assert second.tags.filter(name="read").exists()
+    assert seen == {(hook.pk, first.pk), (hook.pk, second.pk)}
     tick(seen)
     hook.refresh_from_db()
-    assert hook.num_uses_succeeded == 1
+    assert hook.num_uses_succeeded == 2
     # With a fresh runner a still-matching snapshot can be delivered again.
     tick(set())
     hook.refresh_from_db()
-    assert hook.num_uses_succeeded == 2
+    assert hook.num_uses_succeeded == 4
     for invalid in (
         {"actions": [{"type": "search", "query": "status:sealed", "periodic": 1}, payload["actions"][1]]},
         {"signal": "TAGGED"},

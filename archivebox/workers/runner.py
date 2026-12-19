@@ -556,14 +556,17 @@ class CrawlRunner:
         crawl = await Crawl.objects.only("status").aget(id=self.crawl.id)
         return crawl.is_paused
 
-    async def stop_requested_snapshots(self, *, lost_lease: str | None = None) -> None:
-        from archivebox.core.models import Snapshot
-
-        active_ids = [
+    def active_snapshot_ids(self) -> list[str]:
+        return [
             snapshot_id
             for snapshot_id, task in self.snapshot_tasks.items()
             if not task.done() and snapshot_id not in self._deleting_snapshot_ids
         ]
+
+    async def stop_requested_snapshots(self, *, lost_lease: str | None = None) -> None:
+        from archivebox.core.models import Snapshot
+
+        active_ids = self.active_snapshot_ids()
         if not active_ids:
             return
         # The durable delete intent changes the lease but cancelling the task
@@ -609,7 +612,13 @@ class CrawlRunner:
                 from archivebox.api.snapshot_rules import tick as tick_rules
 
                 next_rule_check = time.monotonic() + 60
-                await sync_to_async(tick_rules)(seen_rules, active_ids=list(self.snapshot_tasks))
+                if active_ids := self.active_snapshot_ids():
+                    # Rule failures must not stop the watcher that handles
+                    # cancellation and terminates running hooks on deletion.
+                    try:
+                        await sync_to_async(tick_rules)(seen_rules, active_ids=active_ids)
+                    except Exception:
+                        logging.getLogger(__name__).exception("Could not check active snapshot rules")
             cancelled = await self.crawl_is_cancelled()
             # Ctrl+C can arrive while either database check yields. Do not
             # echo that local abort as a different execution owner's stop.
@@ -2941,7 +2950,10 @@ def run_pending_crawls(
                 if daemon and not maintenance_only:
                     from archivebox.api.snapshot_rules import tick as tick_rules
 
-                    rule_cursor = tick_rules(seen_rules, rule_cursor)
+                    try:
+                        rule_cursor = tick_rules(seen_rules, rule_cursor)
+                    except Exception:
+                        logging.getLogger(__name__).exception("Could not check scheduled snapshot rules")
                 if not daemon:
                     Snapshot.delete_requested(batch_size=100)
                 for model in (ArchiveResult, Snapshot, Crawl, Process):

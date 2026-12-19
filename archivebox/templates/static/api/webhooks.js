@@ -217,6 +217,7 @@
   function fillScope() {
     const e = eventOf(current);
     $("match-fields").hidden = !canSearch(current);
+    $("match-query").setCustomValidity("");
     $("match-query").value = current.query || "";
     $("periodic").checked = !!current.periodic;
     const previous = window.jQuery($("scope"));
@@ -552,10 +553,12 @@
     setDirty();
   };
   $("match-query").oninput = () => {
+    $("match-query").setCustomValidity("");
     current.query = $("match-query").value;
     setDirty();
   };
   $("periodic").onchange = () => {
+    $("match-query").setCustomValidity("");
     current.periodic = $("periodic").checked;
     setDirty();
   };
@@ -720,7 +723,14 @@
     renderActions();
     setDirty();
   };
+  function validSearch() {
+    if (!canSearch(current) || !current.periodic || current.query?.trim()) return true;
+    const input = $("match-query");
+    input.setCustomValidity("Enter a snapshot search to check periodically.");
+    return input.reportValidity();
+  }
   $("save").onclick = async () => {
+    if (!validSearch()) return;
     try {
       const response = await post("save/", outboundWebhookData(current));
       const saved = editorWebhook(response.hook),
@@ -766,6 +776,7 @@
       );
   };
   $("preview-button").onclick = async () => {
+    if (!validSearch()) return;
     try {
       const response = await post("preview/", outboundWebhookData(current));
       const output = current.actions.map(actionSummary).join("\n");
