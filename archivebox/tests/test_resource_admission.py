@@ -516,6 +516,35 @@ def test_auto_admission_grows_gradually_and_backs_off_without_canceling_work():
     assert admission.concurrency_limit(1, pressure=False, now=40) == 1
 
 
+def test_memory_limited_refills_do_not_accumulate_parallel_starts():
+    import psutil
+
+    admission = ResourceAdmission()
+    # Reserve the entire host for the running capture. A refill must not
+    # learn that parallel work fits when no second capture can start.
+    cost = psutil.virtual_memory().total + psutil.swap_memory().total
+    assert admission.additional_snapshot_slots(3, active=1, observed_cost=cost) == 0
+    assert admission._concurrency == 1
+
+    # A limit learned before the capture grew must also come back down.
+    admission = ResourceAdmission()
+    assert admission.concurrency_limit(3, pressure=False, now=0) == 2
+    assert admission.concurrency_limit(3, pressure=False, now=10) == 3
+    assert admission.additional_snapshot_slots(3, active=1, observed_cost=cost) == 0
+    assert admission._concurrency == 1
+
+
+def test_growth_clock_advances_only_when_the_limit_grows():
+    admission = ResourceAdmission()
+    # A busy capture can leave room for only itself across many refills.
+    # As soon as memory returns, try one more before growing again.
+    for now in range(0, 60, 2):
+        assert admission.concurrency_limit(1, pressure=False, now=now) == 1
+    assert admission.concurrency_limit(3, pressure=False, now=59) == 2
+    assert admission.concurrency_limit(3, pressure=False, now=60) == 2
+    assert admission.concurrency_limit(3, pressure=False, now=69) == 3
+
+
 def test_memory_observation_ignores_reclaimable_page_cache_of_written_files(tmp_path):
     # Captures write hundreds of MB of output files. Their page cache is
     # reclaimable, so it must not be charged as per-snapshot memory cost.

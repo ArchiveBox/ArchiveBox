@@ -310,8 +310,10 @@ class ResourceAdmission:
         elif pressure:
             self._concurrency = max(1, self._concurrency // 2)
             self._last_growth = now
+        elif self._concurrency > ceiling:
+            self._concurrency = ceiling
         elif now - self._last_growth >= 10:
-            self._concurrency = min(ceiling, self._concurrency + 1)
+            self._concurrency += 1
             self._last_growth = now
         return min(ceiling, self._concurrency)
 
@@ -371,17 +373,30 @@ class ResourceAdmission:
             # hook trees. Even this warmup must wait for resource pressure to clear.
             return self.slots_for_headroom(configured, active, observed_cost, headroom), None
         previous_limit = self._concurrency
-        # Only partial I/O pressure can reach here with a measured stall.
-        ceiling = self.concurrency_limit(configured, pressure=self._io_stalled, now=time.monotonic(), partial_io=self._io_stalled)
-        slots = self.slots_for_headroom(ceiling, active, observed_cost, headroom, active_memory=active_memory)
+        slots = self.slots_for_headroom(configured, active, observed_cost, headroom, active_memory=active_memory)
         first_slot = int(active == 0)
         parallel_headroom = None
-        if slots > first_slot:
+        # Partial I/O pressure already rules out parallel work. Only sample
+        # the HTTP reserve when it can affect the admission decision.
+        if slots > first_slot and not self._io_stalled:
             # Cache reclaim and swap can let a capture run, but parallel
             # captures must leave the RAM that HTTP already reserves.
             parallel_headroom = self.http_memory_headroom(minimum_free=minimum_free)
-            parallel_slots = self.slots_for_headroom(ceiling, active, observed_cost, parallel_headroom, active_memory=active_memory)
+            parallel_slots = self.slots_for_headroom(configured, active, observed_cost, parallel_headroom, active_memory=active_memory)
             slots = min(slots, max(first_slot, parallel_slots))
+        # Only grow into slots that fit. While captures are running, their
+        # measured growth can also invalidate a previously learned limit.
+        # Otherwise one release of RAM can start several hook trees at once.
+        capacity = min(configured, active + slots)
+        if active:
+            self._concurrency = min(self._concurrency, capacity)
+        ceiling = self.concurrency_limit(
+            capacity,
+            pressure=self._io_stalled,
+            now=time.monotonic(),
+            partial_io=self._io_stalled,
+        )
+        slots = max(0, ceiling - active)
         if ceiling != previous_limit or slots < max(0, configured - active):
             logging.getLogger(__name__).info(
                 "Snapshot admission decision: configured=%s adaptive=%s active=%s slots=%s observed_cost=%s available=%s active_memory=%s parallel_available=%s pressure=%s",
