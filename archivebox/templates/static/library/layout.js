@@ -461,8 +461,8 @@
         tile.firstElementChild.inert = true;
       } else if (src && !tile.querySelector('template[data-admin-preview], .screenshot-thumbnail')) {
         const image = new Image();
-        // Never enlarge a favicon or crop text from a social preview.
-        image.style.cssText = kind === 'screenshot' ?
+        // Keep small icons at native size and social previews uncropped.
+        image.style.cssText = kind === 'primary_preview' ?
           'width:100%;height:100%;object-fit:cover;object-position:top' :
           'max-width:100%;max-height:100%;object-fit:scale-down';
         image.onload = () => { if (tile.preview === image) tile.replaceChildren(image); };

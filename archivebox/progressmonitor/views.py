@@ -161,7 +161,8 @@ def _list_progress(request, *, public=False):
     rows = rows.select_related("crawl__created_by").only(*PublicIndexView()._base_public_snapshot_fields())
     summaries = load_snapshot_list_results(rows, images_only=True)
     order = get_snapshot_thumbnail_card_order()
-    cards = sorted(order.keys() - set(get_snapshot_role_names("primary_preview")), key=order.__getitem__)
+    primary = get_snapshot_role_names("primary_preview")
+    cards = sorted(order.keys() - set(primary), key=order.__getitem__)
     admin = SnapshotAdmin(Snapshot, archivebox_admin)
     admin.request = request
     result = {}
@@ -177,8 +178,11 @@ def _list_progress(request, *, public=False):
         count = str(counts["succeeded"])
         kind = "image"
         if summary.thumbnail_image_paths:
-            kind = "screenshot"
-            path = summary.thumbnail_image_paths[0][1]
+            name, saved = summary.thumbnail_image_paths[0]
+            if name in primary:
+                kind, path = "primary_preview", saved
+            elif not path:
+                path = saved
         elif not path:
             # Request a single existing card in its isolated snapshot origin.
             # Text-only cards shouldn't displace a real page image.
@@ -193,7 +197,7 @@ def _list_progress(request, *, public=False):
         image = sha256(path.encode()).hexdigest()[:12] if path else ""
         if image == old_image:
             path = ""
-        elif path and kind in {"image", "screenshot"} and not path.startswith("data:image/jpeg;"):
+        elif path and kind in {"image", "primary_preview"} and not path.startswith("data:image/jpeg;"):
             path = build_snapshot_url(str(row.pk), path, request=request, config=request.archivebox_config)
         files = admin.files(row) if count != old_count else None
         # A preview can arrive before the first hook starts. Do not assign
