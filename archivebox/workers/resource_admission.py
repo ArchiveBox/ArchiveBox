@@ -355,7 +355,9 @@ class ResourceAdmission:
         slots = self.slots_for_headroom(configured, active, observed_cost, headroom, active_memory=active_memory)
         first_slot = int(active == 0)
         parallel_headroom = None
-        if slots > first_slot:
+        # Partial I/O pressure already rules out parallel work. Only sample
+        # the HTTP reserve when it can affect the admission decision.
+        if slots > first_slot and not self._io_stalled:
             # Cache reclaim and swap can let a capture run, but parallel
             # captures must leave the RAM that HTTP already reserves.
             parallel_headroom = self.http_memory_headroom(minimum_free=minimum_free)
