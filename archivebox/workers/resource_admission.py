@@ -47,6 +47,22 @@ def snapshot_memory_requirement(observed_cost: int, *, active: bool) -> int:
     return observed_cost if active else min(observed_cost, IDLE_SNAPSHOT_HEADROOM_BYTES)
 
 
+def zfs_arc_reclaimable_bytes(meminfo: dict[str, int], arc: dict[str, int], pc_percent: int) -> int:
+    """Estimate clean ZFS data outside Linux MemAvailable, in bytes."""
+    # A container can see a virtualized meminfo alongside host-wide ARC stats.
+    if meminfo["MemTotal"] != arc["memory_all_bytes"]:
+        return 0
+    # Follow OpenZFS arc_evictable_memory() in module/os/linux/zfs/arc_os.c.
+    # The shrinker protects a fraction of file cache in addition to enforcing
+    # c_min. Count only evictable data, excluding metadata and any non-slab
+    # reclaimable memory Linux could already have included in MemAvailable.
+    file_cache = meminfo["Active(file)"] + meminfo["Inactive(file)"]
+    floor = max(arc["c_min"], min(arc["c_max"], file_cache // 100 * pc_percent))
+    clean = arc["mru_evictable_data"] + arc["mfu_evictable_data"]
+    counted = max(0, meminfo["KReclaimable"] - meminfo["SReclaimable"])
+    return max(0, min(clean, arc["size"] - floor) - counted)
+
+
 def zram_swap_identifiers(sys_block: Path = Path("/sys/block")) -> set[str]:
     """Return zram block names and major:minor IDs known to sysfs."""
     identifiers = set()
@@ -334,7 +350,10 @@ class ResourceAdmission:
         measured = self.resource_pressure()
         io_full_percent = self._pressure_percent.get("io", 100)
         pressure = snapshot_pressure(measured, active=active, io_full_percent=io_full_percent)
-        headroom = self.memory_headroom(minimum_free=minimum_free)
+        headroom = self.memory_headroom(
+            minimum_free=minimum_free,
+            idle_requirement=snapshot_memory_requirement(observed_cost or 0, active=False) if not active else 0,
+        )
         if pressure or headroom <= 0:
             reason = pressure or f"memory headroom {headroom} bytes"
             partial_io = headroom > 0 and measured == "io stalls" and io_full_percent < IO_SATURATION_PERCENT
@@ -421,6 +440,7 @@ class ResourceAdmission:
         self,
         *,
         minimum_free: int = 0,
+        idle_requirement: int = 0,
         include_swap: bool = True,
         respect_high: bool = False,
         reserve_fraction: float = 0,
@@ -436,6 +456,7 @@ class ResourceAdmission:
             host_ram_available = meminfo["MemAvailable"]
             host_ram_total = meminfo["MemTotal"]
         except (OSError, ValueError, KeyError):
+            idle_requirement = 0
             host_swap_free = 0 if sys.platform.startswith("linux") or not include_swap else psutil.swap_memory().free
             memory = psutil.virtual_memory()
             host_ram_available, host_ram_total = memory.available, memory.total
@@ -453,6 +474,18 @@ class ResourceAdmission:
             return 0
 
         available = host_gap + host_swap_free
+        # An idle ZFS host can keep clean data in ARC indefinitely. Only use
+        # it to fill a shortfall for the first capture, after checking the
+        # real hook reserve and before applying every cgroup limit below.
+        if available < idle_requirement and sys.platform.startswith("linux"):
+            try:
+                pc_percent = int(Path("/sys/module/zfs/parameters/zfs_arc_pc_percent").read_text())
+                lines = Path("/proc/spl/kstat/zfs/arcstats").read_text().splitlines()[2:]
+                arc = {name: int(value) for name, _, value in (line.split() for line in lines)}
+                available += min(idle_requirement - available, zfs_arc_reclaimable_bytes(meminfo, arc, pc_percent))
+            except (OSError, KeyError, ValueError):
+                # ZFS is optional and some versions omit the eviction counters.
+                pass
         for path in cgroup_paths():
             try:
                 configured_max = (path / "memory.max").read_text().strip()
@@ -590,7 +623,10 @@ class ResourceAdmission:
         # idle runner still needs room for its last measured capture; allowing
         # one unconditionally can restart work into an already exhausted host.
         if required_memory is not None:
-            available = self.memory_headroom(minimum_free=minimum_free)
+            available = self.memory_headroom(
+                minimum_free=minimum_free,
+                idle_requirement=required_memory if active_snapshots == 0 else 0,
+            )
             if available <= 0 or available < required_memory:
                 return f"memory headroom {available} bytes below capture requirement {required_memory} bytes"
         now = time.monotonic()
