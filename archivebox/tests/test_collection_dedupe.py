@@ -34,6 +34,7 @@ def test_capture_dedup_scope_and_verified_backfill(admin_user, client):
         dest = snap.output_dir / "download" / "content.txt"
         dest.parent.mkdir(parents=True)
         dest.write_bytes(b"content")
+        dest.with_name("empty.txt").touch()
         dest.with_name("other.bin").write_bytes(b"different")
         asyncio.run(CrawlRunner(crawl).run())
         snap.refresh_from_db()
@@ -46,6 +47,7 @@ def test_capture_dedup_scope_and_verified_backfill(admin_user, client):
     assert not disabled.samefile(first)
     linked = capture(admin_user)
     assert linked.samefile(first)
+    assert linked.with_name("empty.txt").samefile(first.with_name("empty.txt"))
     foreign = [capture(other), capture(admin_user, persona), capture(admin_user, visibility="private")]
     assert all(not path.samefile(first) for path in foreign)
     disabled.write_bytes(b"changed")  # Historical manifest has same length and obsolete digest.
@@ -64,7 +66,8 @@ def test_capture_dedup_scope_and_verified_backfill(admin_user, client):
 
     assert read(first) == (206, b"ont")
     assert read(linked) == (206, b"ont")
-    assert read(first.with_name("other.bin")) == (206, b"iff")
+    # An unrelated retained output in the same scope is still the wrong file.
+    assert read(first.with_name("other.bin"))[0] == 404
     unarchived = first.with_name("unarchived")
     unarchived.write_bytes(b"unarchived")
     for denied in (*foreign, unarchived):
@@ -73,6 +76,31 @@ def test_capture_dedup_scope_and_verified_backfill(admin_user, client):
     source_snapshot.crawl.persona = persona
     source_snapshot.crawl.save(update_fields=["persona"])
     assert read(first)[0] == 404
+    # A replay grant for the destination must not authorize even a matching
+    # retained file in another private snapshot.
+    from django.test import Client
+    from archivebox.core.routes_util import get_admin_host
+
+    private_source = foreign[-1]
+    private_link = capture(admin_user, visibility="private")
+    private_id = private_link.parents[1].name
+    private_url = urlsplit(build_snapshot_url(private_id, "download/content.txt"))
+    admin = Client()
+    admin.force_login(admin_user)
+    grant = admin.get(
+        f"/admin/core/snapshot/replay-auth/?snapshot={private_id}&next={private_url.path}",
+        HTTP_HOST=get_admin_host(),
+    )
+    assert grant.status_code == 302
+    target = urlsplit(grant["Location"])
+    assert client.get(f"{target.path}?{target.query}", HTTP_HOST=target.netloc).status_code == 302
+    with closing(client.get(private_url.path, HTTP_HOST=private_url.netloc)) as response:
+        assert response.status_code == 200
+        assert b"".join(response.streaming_content) == b"content"
+    private_link.unlink()
+    private_link.symlink_to(os.path.relpath(private_source, private_link.parent))
+    with closing(client.get(private_url.path, HTTP_HOST=private_url.netloc)) as response:
+        assert response.status_code == 404
     first.unlink()
     assert linked.read_bytes() == b"content"
     elected = capture(admin_user)

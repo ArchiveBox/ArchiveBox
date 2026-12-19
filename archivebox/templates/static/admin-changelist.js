@@ -164,6 +164,13 @@ function updateActionControlVisibility() {
     if (!checked) document.querySelectorAll('.action-folder-select').forEach(function(el) { el.value = '__choose__' })
     if (!checked) document.querySelectorAll('.action-tags-toggle').forEach(function(el) { el.setAttribute('aria-expanded', 'false') })
 }
+function compactCount(count) {
+    if (count < 1000) return String(count)
+    if (count < 10000) return `${Math.ceil(count / 100) / 10}k`
+    if (count < 999500) return `${Math.round(count / 1000)}k`
+    return `${Math.round(count / 100000) / 10}M`
+}
+
 function setupActionSummary() {
     const summary = document.querySelector('.action-summary')
     if (!summary || summary.dataset.summaryReady) return
@@ -176,13 +183,6 @@ function setupActionSummary() {
     const selectAllParam = '_archivebox_select_all'
     const mobileButton = summary.querySelector('.snapshot-count-toggle')
     const mobileMenu = mobileButton?.popoverTargetElement
-    const compactCount = function(count) {
-        if (count < 1000) return String(count)
-        if (count < 10000) return `${Math.ceil(count / 100) / 10}k`
-        if (count < 999500) return `${Math.round(count / 1000)}k`
-        return `${Math.round(count / 100000) / 10}M`
-    }
-
     const getSelectedCount = function() {
         const selectAcross = document.querySelector('div.actions input.select-across')?.value === '1'
         if (selectAcross) {
@@ -326,7 +326,7 @@ function setupActionSummary() {
             const url = new URL(location.href)
             // Keep presentation choices; remove search, scopes and pagination.
             url.hash = ''
-            const keep = new Set(['o', 'ot', 'view', 'sidebar', 'search_mode'])
+            const keep = new Set(['o', 'ot', 'view', 'sidebar', 'sidebar_sort', 'search_mode'])
             for (const key of [...url.searchParams.keys()]) if (!keep.has(key)) url.searchParams.delete(key)
             location.assign(url.href)
         }

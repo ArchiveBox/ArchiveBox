@@ -19,7 +19,7 @@ def main():
     def capture(name):
         url = "https://example.org/" + name
         c = Crawl.objects.create(urls=url, config={"PLUGINS": "hashes", "HASHES_COLLECTION_DEDUP": True})
-        s = Snapshot.objects.create(crawl=c, url=url)
+        s = Snapshot.objects.create(crawl=c, url=url, permissions="public", config={"PERMISSIONS": "public"})
         d = s.output_dir / "download"
         d.mkdir(parents=True)
         (d / "note.txt").write_bytes(b"intended")
@@ -33,37 +33,43 @@ def main():
     b = capture("second")
     link = b.output_dir / "download/note.txt"
     backing = a.output_dir / "download/note.txt"
-    assert not link.is_symlink() and not link.samefile(backing)
+    if link.is_symlink() or link.samefile(backing):
+        raise AssertionError("Expected an independent capture")
 
     def read():
         r = serve_static_with_byterange_support(RequestFactory().get("/download/note.txt?raw=1"), "download/note.txt", b.output_dir)
         try:
-            assert r.streaming
+            if not r.streaming:
+                raise AssertionError(f"Unexpected replay status {r.status_code}")
             return b"".join(r)
         finally:
             r.close()
 
-    assert read() == b"intended"
+    if read() != b"intended":
+        raise AssertionError("Incorrect retained bytes")
     # Preserve the independent capture while exercising legacy alias replay.
     retained = link.with_suffix(".retained")
     link.rename(retained)
-    link.symlink_to(os.path.relpath(a.output_dir / "download/other.txt", link.parent))
-    assert read() == b"unrelated"
+    link.symlink_to(os.path.relpath(backing, link.parent))
+    if read() != b"intended":
+        raise AssertionError("Matching alias failed")
     unarchived = a.output_dir / "download/private.txt"
     unarchived.write_bytes(b"unarchived")
-    link.unlink()
-    link.symlink_to(os.path.relpath(unarchived, link.parent))
-    try:
-        read()
-    except Http404:
-        pass
-    else:
-        raise AssertionError("unarchived target accepted")
+    for target in (a.output_dir / "download/other.txt", unarchived):
+        link.unlink()
+        link.symlink_to(os.path.relpath(target, link.parent))
+        try:
+            read()
+        except Http404:
+            continue
+        raise AssertionError(f"Unexpected alias target accepted: {target}")
     os.replace(retained, link)
     source_id = a.pk
     a.delete()
-    assert not Snapshot.objects.filter(pk=source_id).exists()
-    assert not backing.exists() and read() == b"intended"
+    if Snapshot.objects.filter(pk=source_id).exists() or backing.exists():
+        raise AssertionError("Original snapshot was not deleted")
+    if read() != b"intended":
+        raise AssertionError("Retained bytes changed after deletion")
     print("Independent bytes survived purge; legacy symlink replay checks passed")
 
 

@@ -184,7 +184,20 @@ def _resolve_contained_path(root: Path, path: Path, *, resolved: Path | None = N
         if not resolved.is_relative_to(root):
             from archivebox.core.collection_dedupe import permitted_shared_file
 
-            if permitted_shared_file(root, path, resolved):
+            from archivebox.core.permissions import PERMISSIONS_PRIVATE, can_view_snapshot, get_snapshot_permissions
+
+            def authorize(source):
+                # A grant on the requested host only covers its own snapshot.
+                # Background directory walks have no private replay authority.
+                if get_snapshot_permissions(source) != PERMISSIONS_PRIVATE:
+                    return True
+                if request is None:
+                    return False
+                from archivebox.core.views import _has_replay_cookie
+
+                return (hasattr(request, "user") and can_view_snapshot(request, source)) or _has_replay_cookie(request, source)
+
+            if permitted_shared_file(root, path, resolved, authorize=authorize):
                 return resolved
         relative = resolved.relative_to(root)
     except (OSError, RuntimeError, ValueError) as err:
@@ -306,7 +319,7 @@ def _open_archive_path(
                         # from its lexical path. Ordinary roots need no separate lookup.
                         root = cast(Path, _resolve_existing_path(root, request=request, operation=operation, strict=True))
                     _validate_archive_root(request, original_root, root)
-                    fullpath = _resolve_contained_path(root, fullpath, resolved=resolved)
+                    fullpath = _resolve_contained_path(root, fullpath, resolved=resolved, request=request)
                 with measure_replay_io(request, "output_inode_stat"):
                     info = os.fstat(fd)
             else:
@@ -317,7 +330,7 @@ def _open_archive_path(
                     fullpath = Path(safe_join(root, rel_path))
                 try:
                     with measure_replay_io(request, "validate_output_target"):
-                        fullpath = _resolve_contained_path(root, fullpath)
+                        fullpath = _resolve_contained_path(root, fullpath, request=request)
                     with measure_replay_io(request, "output_inode_stat"):
                         info = fullpath.stat()
                 except (FileNotFoundError, NotADirectoryError):
@@ -326,7 +339,7 @@ def _open_archive_path(
                     with measure_replay_io(request, "casefold_lookup"):
                         fullpath, rel_path = casefold_archive_path(root, rel_path)
                     with measure_replay_io(request, "validate_output_target"):
-                        fullpath = _resolve_contained_path(root, fullpath)
+                        fullpath = _resolve_contained_path(root, fullpath, request=request)
                     with measure_replay_io(request, "output_inode_stat"):
                         info = fullpath.stat()
                 pinned = fullpath
@@ -788,7 +801,7 @@ def _render_directory_index(
                     if stat.S_ISLNK(stat_result.st_mode):
                         if isinstance(stat_result, DirectoryEntryStat):
                             resolved, *metadata = stat_result.target
-                            _resolve_contained_path(document_root, entry_path, resolved=Path(resolved))
+                            _resolve_contained_path(document_root, entry_path, resolved=Path(resolved), request=request)
                             stat_result = DirectoryEntryStat(*metadata)
                         else:
                             resolved = _resolve_contained_path(document_root, entry_path, request=request, operation=operation)

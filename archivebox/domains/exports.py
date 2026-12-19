@@ -14,7 +14,7 @@ from urllib.parse import unquote, urljoin, urlsplit
 from archivebox.config.common import get_config
 from archivebox.storage.backends import archive_storage, restore_snapshot
 from archivebox.core.models import ArchiveResult, Snapshot
-from archivebox.misc.logging_util import printable_filesize
+from django.template.defaultfilters import filesizeformat
 from abx_plugins.plugins.base.html import Resources
 from archivebox.plugins.discovery import (
     get_file_preview_providers,
@@ -152,7 +152,7 @@ def write_static_site(destination, snapshots, *, title, progress, max_bytes=0):
                     discovered_bytes += source.stat().st_size
                     if discovered_bytes > max_bytes:
                         raise ExportLimitExceeded(
-                            f"Static HTML export exceeds the {printable_filesize(max_bytes)} ({max_bytes} bytes) limit.",
+                            f"Static HTML export exceeds the {filesizeformat(max_bytes)} ({max_bytes} bytes) limit.",
                         )
                     now = time.monotonic()
                     if now - reported_at >= 1:
@@ -178,7 +178,7 @@ def write_static_site(destination, snapshots, *, title, progress, max_bytes=0):
     def report_bytes(count):
         nonlocal size, reported_at
         if max_bytes and size + count > max_bytes:
-            raise ExportLimitExceeded(f"Static HTML export exceeds the {printable_filesize(max_bytes)} ({max_bytes} bytes) limit.")
+            raise ExportLimitExceeded(f"Static HTML export exceeds the {filesizeformat(max_bytes)} ({max_bytes} bytes) limit.")
         size += count
         now = time.monotonic()
         if now - reported_at >= 1:
@@ -347,7 +347,7 @@ def export_snapshots_to_directory(
 
     def report(update):
         if max_bytes and max(update.get("bytes", 0), update.get("total_bytes", 0)) > max_bytes:
-            raise ValueError(f"Export exceeds the {printable_filesize(max_bytes)} ({max_bytes} bytes) limit.")
+            raise ValueError(f"Export exceeds the {filesizeformat(max_bytes)} ({max_bytes} bytes) limit.")
         state.update(update)
         if progress:
             progress(dict(state))
@@ -408,12 +408,12 @@ def export_snapshots_to_directory(
                     if item.is_file() and item != archive_file:
                         bundle.write(item, item.relative_to(destination).as_posix())
             if max_bytes and archive_file.stat().st_size > max_bytes:
-                raise ExportLimitExceeded(f"Export ZIP exceeds the {printable_filesize(max_bytes)} ({max_bytes} bytes) limit.")
+                raise ExportLimitExceeded(f"Export ZIP exceeds the {filesizeformat(max_bytes)} ({max_bytes} bytes) limit.")
             for item in destination.iterdir():
                 if item != archive_file:
                     shutil.rmtree(item) if item.is_dir() else item.unlink()
         if archive_file.is_file() and max_bytes and archive_file.stat().st_size > max_bytes:
-            raise ValueError(f"Export archive exceeds the {printable_filesize(max_bytes)} ({max_bytes} bytes) limit.")
+            raise ValueError(f"Export archive exceeds the {filesizeformat(max_bytes)} ({max_bytes} bytes) limit.")
         report(
             {
                 "complete": True,

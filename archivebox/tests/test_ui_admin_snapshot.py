@@ -2860,7 +2860,7 @@ def test_mobile_selection_menu_preserves_django_scope(configured_snapshot_admin,
         page.locator("#id_password").fill("testpassword")
         page.locator('input[type="submit"]').click()
         route = reverse("admin:grid") if grid else reverse("admin:core_snapshot_changelist")
-        page.goto(f"{configured_snapshot_admin.url}{route}?q=title:Selection&o=-1")
+        page.goto(f"{configured_snapshot_admin.url}{route}?q=title:Selection&o=-1&sidebar_sort=name")
         summary = page.locator(".action-summary")
         # Selection scope does not depend on whether the first page can report
         # an exact count or only the lookahead until the full count is available.
@@ -2910,30 +2910,35 @@ def test_mobile_selection_menu_preserves_django_scope(configured_snapshot_admin,
         expect(page.locator("#changelist-filter")).to_be_visible()
         count.click()
         menu.locator('[data-selection="reset"]').click()
-        expect(page).to_have_url(f"{configured_snapshot_admin.url}{route}?o=-1")
+        expect(page).to_have_url(f"{configured_snapshot_admin.url}{route}?o=-1&sidebar_sort=name")
         expect(page.locator(".action-summary")).to_have_attribute("data-page-count", "50")
+        # Use the shipped function in Chrome with the server filter's exact
+        # boundary cases, including rounding up from thousands to millions.
+        assert page.evaluate("counts => counts.map(compactCount)", [value for value, _ in MOBILE_COUNTS]) == [
+            label for _, label in MOBILE_COUNTS
+        ]
         browser.close()
 
 
-@pytest.mark.parametrize(
-    ("count", "label"),
-    [
-        (0, "0"),
-        (999, "999"),
-        (1000, "1k"),
-        (1001, "1.1k"),
-        (9200, "9.2k"),
-        (9999, "10k"),
-        (10000, "10k"),
-        (45598, "46k"),
-        (240000, "240k"),
-        (999000, "999k"),
-        (999500, "1M"),
-        (1000000, "1M"),
-        (1050000, "1.1M"),
-        (9800000, "9.8M"),
-    ],
-)
+MOBILE_COUNTS = [
+    (0, "0"),
+    (999, "999"),
+    (1000, "1k"),
+    (1001, "1.1k"),
+    (9200, "9.2k"),
+    (9999, "10k"),
+    (10000, "10k"),
+    (45598, "46k"),
+    (240000, "240k"),
+    (999000, "999k"),
+    (999500, "1M"),
+    (1000000, "1M"),
+    (1050000, "1.1M"),
+    (9800000, "9.8M"),
+]
+
+
+@pytest.mark.parametrize(("count", "label"), MOBILE_COUNTS)
 def test_mobile_compact_count(count, label):
     from archivebox.core.templatetags.core_tags import compact_count
 

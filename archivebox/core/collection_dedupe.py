@@ -124,7 +124,7 @@ def index_snapshot(snapshot_id, snapshot, index, scope, authorized_roots):
             eligible(name)
             and not meta.get("is_dir")
             and isinstance(size, int)
-            and size > 0
+            and size >= 0
             and isinstance(sha, str)
             and sha != "0" * 64
             and re.fullmatch("[0-9a-f]{64}", sha)
@@ -241,7 +241,7 @@ def deduplicate_sealed(pk):
         close_old_connections()
 
 
-def permitted_shared_file(root, path, target):
+def permitted_shared_file(root, path, target, *, authorize=None):
     """Allow retained files between sealed snapshots in the same live access scope."""
     try:
         if not same_archive_owner(CONSTANTS.USERS_DIR, root, target):
@@ -251,12 +251,13 @@ def permitted_shared_file(root, path, target):
         if not target.is_file():
             return False
         rows = Snapshot.objects.filter(dst_filter | src_filter, status="sealed", retry_at__isnull=True).select_related("crawl__created_by")
-        scopes = {directory(row): scope(row) for row in rows}
-        link_scope, target_scope = scopes.get(dst), scopes.get(src)
+        snapshots = {directory(row): row for row in rows}
+        if dst not in snapshots or src not in snapshots:
+            return False
+        link_scope, target_scope = scope(snapshots[dst]), scope(snapshots[src])
         if (
-            link_scope is None
-            or target_scope is None
-            or link_scope != target_scope
+            link_scope != target_scope
+            or (authorize is not None and not authorize(snapshots[src]))
             or not permits_snapshot_link(link_scope[2], target_scope[2])
         ):
             return False
@@ -281,6 +282,17 @@ def permitted_shared_file(root, path, target):
         entry = output_inventory.get(name, {})
         other_entry = inventory(src).get(other, {})
         if not all(isinstance(meta, dict) and not meta.get("is_dir") and meta.get("hash") for meta in (entry, other_entry)):
+            return False
+        # Equal permissions alone do not bind a legacy alias to the bytes
+        # its snapshot retained. Reject missing and placeholder digests too.
+        digest = entry["hash"]
+        if (
+            not isinstance(digest, str)
+            or not re.fullmatch("[0-9a-f]{64}", digest)
+            or digest == "0" * 64
+            or digest != other_entry["hash"]
+            or entry.get("size") != other_entry.get("size")
+        ):
             return False
         # Private snapshot icons have a public cache policy. An alias may
         # reuse the captured icon bytes, never publish another private output.
