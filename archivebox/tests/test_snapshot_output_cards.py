@@ -1431,6 +1431,29 @@ def test_pdf_card_shows_pdf_fallback_without_any_preview_image(snapshot, live_se
         assert card.evaluate("el => getComputedStyle(el).color") == "rgb(34, 34, 34)"
         assert page.locator('[data-plugin-name="downloads"]').count() == 1
         assert page.locator("#main-frame").get_attribute("src").startswith(f"http://{host}:{port}/pdf/output.pdf?preview=1&card=pdf")
+
+        # A portrait first page must fit the landscape thumbnail without
+        # cropping the bottom. Check the loaded image, not just the CSS rule.
+        preview = output.parents[1] / "pdftoppm/pdf/output.pdf.png"
+        preview.parent.mkdir(parents=True)
+        page.set_viewport_size({"width": 612, "height": 792})
+        page.set_content("<h1>Archived page</h1>")
+        page.screenshot(path=preview)
+        with ThreadPoolExecutor(max_workers=1) as executor:
+            executor.submit(
+                ArchiveResult.objects.create,
+                snapshot=snapshot,
+                plugin="pdftoppm",
+                status=ArchiveResult.StatusChoices.SUCCEEDED,
+                output_str="pdftoppm/pdf/output.pdf.png",
+                output_files={"pdf/output.pdf.png": {"size": preview.stat().st_size, "mimetype": "image/png"}},
+            ).result()
+        page.reload()
+        image = card.locator('img[src*="output.pdf.png"]')
+        image.evaluate("img => img.decode()")
+        assert image.evaluate("img => img.naturalHeight > img.naturalWidth")
+        assert image.evaluate("img => getComputedStyle(img).objectFit") == "contain"
+        assert image.evaluate("img => img.clientHeight") == card.evaluate("el => el.clientHeight")
         browser.close()
 
 
