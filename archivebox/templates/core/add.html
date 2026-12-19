@@ -85,7 +85,7 @@
                     {% if can_override_crawl_config %}
                     <button type="button" id="refresh-personas" hidden>Refresh personas</button>
                     <a href="{% url 'admin:personas_persona_add' %}?import_mode=discovered" class="persona-import-btn" target="_blank" rel="noopener">
-                        <svg class="add-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M6.5 6.5h.01m3 0h.01"/></svg>
+                        <img src="{% static 'personas/chrome.svg' %}" width="17" height="17" alt="">
                         Import from browser
                     </a>
                     {% if recent_personas|length <= 1 %}
@@ -134,8 +134,9 @@
                             <div class="url-editor-column">
                                 <div class="field-header">
                                     <svg class="add-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7 .5l3-3a5 5 0 0 0-7-7l-2 2m3 5.5a5 5 0 0 0-7-.5l-3 3a5 5 0 0 0 7 7l2-2"/></svg>{{ form.url.label_tag }}
-                                    <div id="url-counter" class="url-counter" role="status">0 URLs detected</div>
-                                    <button type="button" id="url-preview-toggle" aria-expanded="false" aria-controls="detected-urls" hidden>Filter URLs</button>
+                                    <button type="button" id="url-preview-toggle" aria-expanded="false" aria-controls="detected-urls" disabled>
+                                        <span id="url-counter" class="url-counter" role="status">0 URLs detected</span>
+                                    </button>
                                 </div>
                                 <div class="url-editor-shell">
                                     <pre id="url-highlight-layer" class="url-highlight-layer" aria-hidden="true"></pre>
@@ -182,7 +183,7 @@
                             </button>
                             <button type="button" id="whole-domain" title="Add sitemap.xml and follow links up to 4 hops on the same domain">+ Whole domain</button>
                         </div>
-                        <div class="help-text" id="depth-help" hidden>Use strict filters here. Each extra hop can multiply the URL count.</div>
+                        <div class="help-text" id="depth-help" hidden>Includes pages up to <span></span> clicks away.</div>
                         {% if form.depth.errors %}
                             <div class="error">{{ form.depth.errors }}</div>
                         {% endif %}
@@ -232,11 +233,11 @@
                     </div>
                 </div>
 
-                <details class="form-section crawl-options"{% if form.depth.errors or form.url_filters.errors %} open{% endif %}>
-                    <summary><svg class="add-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M6 12h12m-9 6h6"/></svg>URL filters<span class="crawl-summary" id="filter-summary"></span></summary>
+                <details id="crawl-limits" class="form-section crawl-options"{% if form.depth.errors or form.url_filters.errors or form.max_urls.errors or form.crawl_max_size.errors or form.crawl_timeout.errors or form.timeout.errors or form.snapshot_max_size.errors or form.delete_after.errors or form.crawl_max_concurrent_snapshots.errors %} open{% endif %}>
+                    <summary><svg class="add-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h3m4 0h11M3 17h11m4 0h3"/><circle cx="8" cy="7" r="2"/><circle cx="16" cy="17" r="2"/></svg>Crawl limits<span class="crawl-summary" id="limit-summary"></span><span class="crawl-summary" id="filter-summary"></span></summary>
                     <div class="settings-row">
-                        <div id="same-domain-toggle-slot"></div>
                         <div class="form-field url-filters-field">
+                            <div id="same-domain-toggle-slot"></div>
                             {# The shared widget also serves Domains. Only Add groups each editor under its own disclosure. #}
                             <template id="url-filter-editor"{% if can_override_crawl_config %} data-can-compose{% endif %}>
                                 <details class="url-filters-column">
@@ -253,72 +254,29 @@
                                 <div class="error">{{ form.url_filters.errors }}</div>
                             {% endif %}
                         </div>
-                    </div>
-                </details>
-
-                <details class="form-section crawl-options"{% if form.max_urls.errors or form.crawl_max_size.errors or form.crawl_timeout.errors or form.timeout.errors or form.snapshot_max_size.errors or form.delete_after.errors or form.crawl_max_concurrent_snapshots.errors %} open{% endif %}>
-                    <summary><svg class="add-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h3m4 0h11M3 17h11m4 0h3"/><circle cx="8" cy="7" r="2"/><circle cx="16" cy="17" r="2"/></svg>Crawl limits<span class="crawl-summary" id="limit-summary"></span></summary>
-                    <div class="crawl-limit-grid">
-                        <div class="crawl-limit-field">
-                            {{ form.max_urls.label_tag }}
-                            {{ form.max_urls }}
-                            {% if form.max_urls.errors %}
-                                <div class="error">{{ form.max_urls.errors }}</div>
-                            {% endif %}
-                            <div class="help-text">Maximum URLs in this crawl.</div>
-                        </div>
-
-                        <div class="crawl-limit-field">
-                            {{ form.crawl_max_size.label_tag }}
-                            {{ form.crawl_max_size }}
-                            {% if form.crawl_max_size.errors %}
-                                <div class="error">{{ form.crawl_max_size.errors }}</div>
-                            {% endif %}
-                            <div class="help-text">Combined size of files saved by this crawl.</div>
-                        </div>
-
-                        <div class="crawl-limit-field">
-                            {{ form.crawl_timeout.label_tag }}
-                            {{ form.crawl_timeout }}
-                            {% if form.crawl_timeout.errors %}
-                                <div class="error">{{ form.crawl_timeout.errors }}</div>
-                            {% endif %}
-                            <div class="help-text">Time budget for this crawl.</div>
-                        </div>
-
-                        <div class="crawl-limit-field">
-                            {{ form.timeout.label_tag }}
-                            {{ form.timeout }}
-                            {% if form.timeout.errors %}
-                                <div class="error">{{ form.timeout.errors }}</div>
-                            {% endif %}
-                            <div class="help-text">Must be >10s: 11, 1.5m, 1hr.</div>
-                        </div>
-
-                        <div class="crawl-limit-field">
-                            {{ form.snapshot_max_size.label_tag }}
-                            {{ form.snapshot_max_size }}
-                            {% if form.snapshot_max_size.errors %}
-                                <div class="error">{{ form.snapshot_max_size.errors }}</div>
-                            {% endif %}
-                            <div class="help-text">Combined size of files saved per snapshot.</div>
-                        </div>
-
-                        <div class="crawl-limit-field">
-                            {{ form.delete_after.label_tag }}
-                            {{ form.delete_after }}
-                            {% if form.delete_after.errors %}
-                                <div class="error">{{ form.delete_after.errors }}</div>
-                            {% endif %}
-                            <div class="help-text">0 = keep forever. Durations: 1hr, 30d, 3mo.</div>
-                        </div>
-
-                        <div class="crawl-limit-field">
-                            {{ form.crawl_max_concurrent_snapshots.label_tag }}
-                            {% include 'config/concurrency_control.html' with field=form.concurrency_config_field %}
-                            {% if form.crawl_max_concurrent_snapshots.errors %}
-                                <div class="error">{{ form.crawl_max_concurrent_snapshots.errors }}</div>
-                            {% endif %}
+                        <div class="crawl-limit-grid">
+                            {% partialdef limit_field %}
+                                <details class="crawl-limit-field"{% if field.errors %} open{% endif %}>
+                                    <summary>{{ field.label }}<span class="limit-value"></span></summary>
+                                    <div class="limit-editor">
+                                        {{ field.label_tag }}
+                                        {% if field.name == "crawl_max_concurrent_snapshots" %}
+                                            {% include 'config/concurrency_control.html' with field=form.concurrency_config_field %}
+                                        {% else %}
+                                            {{ field }}
+                                        {% endif %}
+                                        {% if field.errors %}<div class="error">{{ field.errors }}</div>{% endif %}
+                                        {% if help %}<div class="help-text">{{ help }}</div>{% endif %}
+                                    </div>
+                                </details>
+                            {% endpartialdef %}
+                            {% with field=form.max_urls help="Maximum URLs in this crawl." %}{% partial limit_field %}{% endwith %}
+                            {% with field=form.crawl_max_size help="Combined size of files saved by this crawl." %}{% partial limit_field %}{% endwith %}
+                            {% with field=form.crawl_timeout help="Time budget for this crawl." %}{% partial limit_field %}{% endwith %}
+                            {% with field=form.crawl_max_concurrent_snapshots %}{% partial limit_field %}{% endwith %}
+                            {% with field=form.snapshot_max_size help="Combined size of files saved per snapshot." %}{% partial limit_field %}{% endwith %}
+                            {% with field=form.timeout %}{% partial limit_field %}{% endwith %}
+                            {% with field=form.delete_after %}{% partial limit_field %}{% endwith %}
                         </div>
                     </div>
                 </details>
@@ -400,7 +358,7 @@
                             <div class="error">{{ form.config.errors }}</div>
                         {% endif %}
                         <div class="help-text">
-                            Override crawl-scoped config options (e.g., TIMEOUT, USER_AGENT, URL_ALLOWLIST, URL_DENYLIST). <code>*_BINARY</code> paths are managed on Persona or Machine config.
+                            Override crawl-scoped config options (e.g., TIMEOUT, USER_AGENT). <code>*_BINARY</code> paths are managed on Persona or Machine config.
                         </div>
                     </div>
                 </details>
@@ -409,18 +367,23 @@
                 </details>
 
                 <div class="crawl-actions">
-                    <div id="only-new-toggle-slot"></div>
                     <button type="submit" id="submit" title="Create Crawl and Start Archiving"{% if can_override_crawl_config %} data-settings-submit disabled{% endif %}><svg class="add-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span class="submit-detail">Save pages</span></button>
                 </div>
                 <div class="crawl-explanation">
-                    <button type="button" class="crawl-tip-dismiss" aria-label="Dismiss tip">×</button>
+                    <button type="button" class="crawl-tip-dismiss" aria-label="Dismiss tip">
+                        <svg class="add-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
+                    </button>
                     <p class="crawl-tip">
+                        <span><strong>Tip:</strong> Save a page by visiting
+                            <code class="crawl-tip-url"><span class="crawl-tip-url-prefix">{{ web_base_url }}/web/</span><span class="crawl-tip-url-target">https://example.com/url_to_save</span></code>
+                        </span>
                         <span class="crawl-links">
                             {% plugin_ui "add" %}
-                            <a href="https://github.com/ArchiveBox/archivebox-browser-extension"><img src="{% static 'chrome_extension_icon.png' %}" alt="" title="Chrome Extension">&nbsp; Get the extension</a>
+                            <a href="https://github.com/ArchiveBox/archivebox-browser-extension" class="extension-link">
+                                <svg class="add-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h5V4a2.5 2.5 0 0 1 5 0v1h5v5h1a2.5 2.5 0 0 1 0 5h-1v5h-5v-1a2.5 2.5 0 0 0-5 0v1H4v-5h1a2.5 2.5 0 0 0 0-5H4Z"/></svg>
+                                Get the extension
+                            </a>
                         </span>
-                        <strong>Tip:</strong> Instantly save a single URL by visiting
-                        <code class="crawl-tip-url"><span class="crawl-tip-url-prefix">{{ web_base_url }}/web/</span><span class="crawl-tip-url-target">https://example.com/url_to_save</span></code>
                     </p>
                 </div>
                 </div>

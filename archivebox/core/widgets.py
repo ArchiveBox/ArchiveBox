@@ -438,8 +438,17 @@ class URLFiltersWidget(forms.Widget):
 
     template_name = ""
 
-    def __init__(self, attrs=None, *, source_selector='textarea[name="url"]', auto_update_allowlist=True, collapse_patterns=False):
+    def __init__(
+        self,
+        attrs=None,
+        *,
+        source_selector='textarea[name="url"]',
+        auto_update_allowlist=True,
+        collapse_patterns=False,
+        sync_config=True,
+    ):
         self.source_selector = source_selector
+        self.sync_config = sync_config
         self.auto_update_allowlist = auto_update_allowlist
         self.collapse_patterns = collapse_patterns
         super().__init__(attrs)
@@ -643,6 +652,9 @@ class URLFiltersWidget(forms.Widget):
                 }}
 
                 function syncConfigEditor() {{
+                    // Add submits the multiline fields directly. The crawl
+                    // admin still uses its config editor to store these rules.
+                    if (!{json.dumps(self.sync_config)}) return;
                     setConfigRow('URL_ALLOWLIST', allowlistField.value.trim());
                     setConfigRow('URL_DENYLIST', denylistField ? denylistField.value.trim() : '');
                 }}

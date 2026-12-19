@@ -69,6 +69,7 @@ def test_archivebox_exports_roundtrip_through_add(initialized_archive, browser_r
                         page.get_by_role("button", name="Upload", exact=True).click()
                     chooser.value.set_files(source)
                     expect(page.locator(".detected-url-value")).to_have_text([item["url"] for item in originals])
+                    page.locator("#crawl-limits > summary").click()
                     page.locator("#id_url_filters_only_new").uncheck()
                     page.locator("#submit").click()
                     page.wait_for_url("**/admin/crawls/crawl/*/change/")

@@ -72,18 +72,15 @@
     ];
     const requiredSearchPlugin = form.dataset.requiredSearchPlugin || '';
     const sameDomainToggleSlot = document.getElementById('same-domain-toggle-slot');
-    const onlyNewSlot = document.getElementById('only-new-toggle-slot');
-    // Keep duplicate handling next to submission, including on public Add.
-    for (const toggle of form.querySelectorAll('.url-filters-toggle')) {
-        const slot = toggle.querySelector('[name="url_filters_only_new"]') ? onlyNewSlot : sameDomainToggleSlot;
-        slot.appendChild(toggle);
-    }
+    sameDomainToggleSlot.append(...form.querySelectorAll('.url-filters-toggle'));
+    sameDomainToggleSlot.prepend(form.elements.url_filters_only_new.closest('label'));
     // Move the existing inputs, keeping their listeners, draft text and the
     // single named textarea that the preview and the server both read.
     const filterGrid = form.querySelector('.url-filters-grid');
     const editorTemplate = document.getElementById('url-filter-editor');
     const ruleSummaries = {};
-    filterGrid.parentElement.querySelector('.help-text').textContent = 'Exclude rules take priority.';
+    const filterHelp = filterGrid.parentElement.querySelector('.help-text');
+    filterHelp.textContent = 'If a URL matches both lists, it’s excluded.';
     for (const column of filterGrid.querySelectorAll('.url-filters-column')) {
         const editor = editorTemplate.content.firstElementChild.cloneNode(true);
         const title = column.querySelector('.url-filter-label').textContent.trim();
@@ -107,6 +104,7 @@
         editor.append(...column.children);
         column.replaceWith(editor);
         if (raw.name === 'url_filters_denylist') filterGrid.prepend(editor);
+        else editor.querySelector('summary').append(filterHelp);
 
         const panels = [builder, regex];
         function selectTab(index) {
@@ -150,8 +148,7 @@
     const wholeDomain = document.getElementById('whole-domain');
     const depthHelp = document.getElementById('depth-help');
     const moreOptions = document.getElementById('more-options');
-    const excludeEditor = form.elements.url_filters_denylist.closest('details');
-    const filterSection = excludeEditor.closest('.crawl-options');
+    const crawlLimits = document.getElementById('crawl-limits');
 
     // The Import chooser shares a draft with Save. Switching tabs never
     // changes the submitted depth, even when a bulk action prefilled it.
@@ -170,15 +167,15 @@
         depthChoices.querySelector('input:checked').focus();
     });
 
-    function showMoreDepths(expanded) {
-        for (const choice of form.elements.depth) {
-            // Keep the selected depth visible when the extra choices collapse.
-            if (Number(choice.value) > 2) choice.closest('label').hidden = !expanded && !choice.checked;
-        }
-        moreDepths.setAttribute('aria-expanded', String(expanded));
+    function showMoreDepths() {
+        moreDepths.hidden = true;
+        moreDepths.setAttribute('aria-expanded', 'true');
+        for (const label of depthChoices.querySelectorAll('label[hidden]')) label.hidden = false;
     }
-    moreDepths.addEventListener('click', () => {
-        showMoreDepths(moreDepths.getAttribute('aria-expanded') !== 'true');
+    moreDepths.addEventListener('click', event => {
+        showMoreDepths();
+        // Keyboard focus would otherwise be lost when the button disappears.
+        if (event.detail === 0) depthChoices.querySelector('input[value="3"]').focus();
     });
     wholeDomain.addEventListener('click', () => {
         // Keep the entered pages, even deep links. Add each site's sitemap
@@ -206,23 +203,18 @@
             fields.url_filters_same_domain_only.checked = true;
         }
         dispatchChange(urlTextarea);
-        showMoreDepths(true);
         depthChoices.querySelector('input[value="4"]').click();
     });
 
-    // Move the same filter inputs next to depth when following links. Keep
-    // rules and drafts intact when returning to a list of individual pages.
+    // Keep the same controls in Crawl limits for every depth. Returning to
+    // individual URLs must preserve any filter drafts and validation errors.
     function showDepthFilters() {
         const depth = Number(form.elements.depth.value);
         depthHelp.hidden = depth < 2;
-        showMoreDepths(moreDepths.getAttribute('aria-expanded') === 'true');
-        if (depth > 0) {
-            if (moreOptions.contains(filterSection)) depthChoices.closest('.crawl-depth').after(filterSection);
-            filterSection.open = excludeEditor.open = true;
-        } else {
-            if (!moreOptions.contains(filterSection)) moreOptions.querySelector('summary').after(filterSection);
-            if (!filterSection.querySelector('.errorlist')) filterSection.open = excludeEditor.open = false;
-        }
+        depthHelp.querySelector('span').textContent = depth;
+        // Whole domain and restored drafts can select a deeper hop directly.
+        if (depth > 2) showMoreDepths();
+        if (depth > 0) crawlLimits.open = true;
     }
     depthChoices.addEventListener('change', showDepthFilters);
     depthChoices.addEventListener('click', showDepthFilters);
@@ -500,11 +492,25 @@
         if (onlyNewInput && onlyNewValue !== undefined && onlyNewValue !== null) {
             onlyNewInput.checked = Boolean(onlyNewValue);
         }
-        if (typeof window.archiveboxSetPluginConfigValues === 'function') {
-            window.archiveboxSetPluginConfigValues(effectiveConfig, binaryUrls);
+        // Add submits URL rules through the multiline inputs in Crawl limits.
+        // A second copy in Custom config overrides loses newlines.
+        const overrides = {...config};
+        const pluginValues = {...effectiveConfig};
+        delete overrides.ONLY_NEW;
+        for (const name of Object.keys(ruleSummaries)) {
+            const input = form.elements[name];
+            const key = input.dataset.configKey;
+            const inherited = input.value === input.defaultValue;
+            input.defaultValue = overrides[key] || '';
+            if (inherited) input.value = input.defaultValue;
+            delete overrides[key];
+            // Preserve drafts and avoid copying machine defaults over them.
+            delete pluginValues[key];
         }
+        window.archiveboxSetPluginConfigValues?.(pluginValues, binaryUrls);
         syncSectionTogglesFromEffectiveConfig(effectiveConfig);
-        replaceConfigRows(config || {});
+        replaceConfigRows(overrides);
+        queueSummaries();
         updateChromeToggleButton();
         queueURLPreview();
     }
@@ -678,62 +684,31 @@
         }
     }
 
-    function getConfigOverrideValue(key) {
-        const rows = document.querySelectorAll('#id_config_rows .key-value-row');
-        let value = '';
-        rows.forEach(row => {
-            const keyInput = row.querySelector('.kv-key');
-            const valueInput = row.querySelector('.kv-value');
-            if (keyInput && valueInput && keyInput.value.trim() === key) {
-                value = valueInput.value.trim();
-            }
-        });
-        return value;
-    }
-
-    function getEffectiveFilterText(key, fallbackSelector) {
-        const configValue = getConfigOverrideValue(key);
-        if (configValue) {
-            return configValue;
-        }
-        const fallbackField = document.querySelector(fallbackSelector);
-        return fallbackField ? fallbackField.value.trim() : '';
-    }
-
-    function getEffectiveFilterPatterns(key, fallbackSelector) {
-        const fallbackField = document.querySelector(fallbackSelector);
-        const fallbackPatterns = splitFilterPatterns(fallbackField ? fallbackField.value : '');
-        // The single-line advanced config input mirrors the textarea without
-        // newlines. That concatenated copy is not an additional pattern.
-        const config = getConfigOverrideValue(key);
-        if (fallbackField && config === fallbackField.value.trim().replace(/[\r\n]/g, '')) return fallbackPatterns;
-        const configPatterns = splitFilterPatterns(config);
-        return Array.from(new Set([...fallbackPatterns, ...configPatterns]));
-    }
-
     function getFilterState(url) {
-        const allowPatterns = getEffectiveFilterPatterns('URL_ALLOWLIST', 'textarea[name="url_filters_allowlist"]');
-        const denyPatterns = getEffectiveFilterPatterns('URL_DENYLIST', 'textarea[name="url_filters_denylist"]');
+        const allowPatterns = splitFilterPatterns(form.elements.url_filters_allowlist.value);
+        const denyPatterns = splitFilterPatterns(form.elements.url_filters_denylist.value);
 
         const matchedDenyPattern = denyPatterns.find(pattern => patternMatchesURL(url, pattern));
+        const matchedAllowPattern = allowPatterns.find(pattern => patternMatchesURL(url, pattern));
         if (matchedDenyPattern) {
             return {
                 status: 'denied',
-                message: `Excluded by URL_DENYLIST: ${matchedDenyPattern}`,
+                message: matchedAllowPattern ? 'Matches both lists. Exclude rules take priority.' : 'Matches an exclude rule.',
+                pattern: matchedDenyPattern,
             };
         }
 
         if (allowPatterns.length) {
-            const matchedAllowPattern = allowPatterns.find(pattern => patternMatchesURL(url, pattern));
             if (matchedAllowPattern) {
                 return {
                     status: 'allowlisted',
-                    message: `Included by URL_ALLOWLIST: ${matchedAllowPattern}`,
+                    message: 'Matches an include rule.',
+                    pattern: matchedAllowPattern,
                 };
             }
             return {
                 status: 'filtered',
-                message: 'Not matched by URL_ALLOWLIST',
+                message: 'Doesn’t match any include rules.',
             };
         }
 
@@ -744,7 +719,7 @@
     }
 
     function getCurrentDenyPatterns() {
-        return getEffectiveFilterPatterns('URL_DENYLIST', 'textarea[name="url_filters_denylist"]');
+        return splitFilterPatterns(form.elements.url_filters_denylist.value);
     }
 
     function getMaxURLsLimit() {
@@ -921,7 +896,7 @@
     function renderDetectedURLs(matches, hasMore = false) {
         // Avoid resizing the editor halfway through typing a single URL. Open
         // automatically for batches and filter decisions until the user chooses.
-        previewToggle.hidden = !matches.length;
+        previewToggle.disabled = !matches.length;
         if (!matches.length) previewOpen = undefined;
         showPreview(previewOpen ?? (matches.length > 1 || matches.some(match => match.filter.status !== 'neutral')));
         if (!matches.length) {
@@ -936,7 +911,7 @@
             filtered: matches.filter(match => match.filter.status === 'filtered').length,
             limited: matches.filter(match => match.filter.status === 'limited').length,
         };
-        summary.total = matches.length - summary.denied - summary.filtered - summary.limited;
+        summary.total = matches.length;
         const summaryParts = [];
         if (summary.allowlisted) summaryParts.push(`${summary.allowlisted} allowed`);
         if (summary.denied) summaryParts.push(`${summary.denied} denied`);
@@ -949,7 +924,7 @@
             const color = urlPalette[match.colorIndex];
             const messageHTML = match.filter.status === 'neutral'
                 ? ''
-                : `<div class="detected-url-message">${escapeHTML(match.filter.message)}</div>`;
+                : `<div class="detected-url-message" title="${escapeHTML(match.filter.pattern || '').replaceAll('"', '&quot;')}">${escapeHTML(match.filter.message)}</div>`;
             const exactPattern = buildExactURLRegex(match.url);
             const domainPattern = buildDomainPattern(match.url);
             const extensionPattern = buildExtensionPattern(match.url);
@@ -958,41 +933,51 @@
                     pattern: exactPattern,
                     active: hasDenyPattern(exactPattern),
                     label: 'URL',
-                    titleAdd: 'Add exact-match regex to URL_DENYLIST',
-                    titleRemove: 'Remove exact-match regex from URL_DENYLIST',
+                    titleAdd: 'Exclude this URL',
+                    titleRemove: 'Remove the exclusion for this URL',
                 },
                 {
                     pattern: domainPattern,
                     active: hasDenyPattern(domainPattern),
                     label: 'Domain',
-                    titleAdd: 'Add domain pattern to URL_DENYLIST',
-                    titleRemove: 'Remove domain pattern from URL_DENYLIST',
+                    titleAdd: 'Exclude this domain',
+                    titleRemove: 'Remove the exclusion for this domain',
                 },
                 {
                     pattern: extensionPattern,
                     active: hasDenyPattern(extensionPattern),
                     label: getURLExtension(match.url) || 'EXT',
-                    titleAdd: 'Add extension regex to URL_DENYLIST',
-                    titleRemove: 'Remove extension regex from URL_DENYLIST',
+                    titleAdd: 'Exclude this file type',
+                    titleRemove: 'Remove the exclusion for this file type',
                 },
             ].filter(control => control.pattern);
-            const controlsHTML = controls.map(control => {
-                const title = control.active ? control.titleRemove : control.titleAdd;
-                return `
-                    <button
-                        type="button"
-                        class="detected-url-toggle-btn ${control.active ? 'detected-url-toggle-btn-active' : 'detected-url-toggle-btn-inactive'}"
-                        data-pattern="${escapeHTML(control.pattern)}"
-                        data-active="${control.active ? '1' : '0'}"
-                        title="${title}" aria-pressed="${control.active}"
-                    >${escapeHTML(control.label)}</button>
-                `;
-            }).join('');
+            // Undo the matching exclusion at its original scope. An include
+            // rule cannot override a deny rule, which always takes priority.
+            const excluded = controls.filter(control => control.active);
+            const filtered = match.filter.status === 'filtered';
+            const action = excluded.length || filtered ? 'Include' : 'Exclude';
+            // A custom rule can cover many pages. Let the user inspect the
+            // specific match before changing which other pages are excluded.
+            const customExclusion = match.filter.status === 'denied' && !excluded.length;
+            const controlsHTML = customExclusion
+                ? `<button type="button" class="detected-url-toggle-btn" data-edit-exclusion="${escapeHTML(match.filter.pattern).replaceAll('"', '&quot;')}">Edit exclusion</button>`
+                : (excluded.length ? excluded : controls).map(control => {
+                    const title = filtered ? 'Include ' + control.label : control.active ? control.titleRemove : control.titleAdd;
+                    return `
+                        <button
+                            type="button"
+                            class="detected-url-toggle-btn ${control.active ? 'detected-url-toggle-btn-active' : 'detected-url-toggle-btn-inactive'}"
+                            data-pattern="${escapeHTML(control.pattern).replaceAll('"', '&quot;')}"
+                            data-active="${control.active ? '1' : '0'}"
+                            title="${title}" aria-pressed="${control.active}"
+                        >${escapeHTML(control.label)}</button>
+                    `;
+                }).join('');
             return `
                 <div class="detected-url-item detected-url-${match.filter.status}" style="--detected-url-bg:${color.bg}; --detected-url-border:${color.border};">
                     <div class="detected-url-topline">
                         <div class="detected-url-number">${match.number}</div>
-                        <div class="detected-url-controls">Exclude ${controlsHTML}</div>
+                        <div class="detected-url-controls">${customExclusion ? '' : action} ${controlsHTML}</div>
                     </div>
                     <div class="detected-url-body">
                         <code class="detected-url-value">${escapeHTML(match.url)}</code>
@@ -1017,26 +1002,16 @@
         }));
     }
 
-    function setDenylistPatternEntry(pattern, shouldDeny) {
+    function setFilterPatternEntry(field, pattern, add) {
         if (!pattern) {
             return;
         }
-        const denylistField = document.querySelector('textarea[name="url_filters_denylist"]');
-        const existingPatterns = splitFilterPatterns(
-            denylistField ? denylistField.value : getEffectiveFilterText('URL_DENYLIST', '')
-        );
-        const nextPatterns = shouldDeny
+        const existingPatterns = splitFilterPatterns(field.value);
+        const nextPatterns = add
             ? (existingPatterns.includes(pattern) ? existingPatterns : [...existingPatterns, pattern])
             : existingPatterns.filter(existingPattern => existingPattern !== pattern);
-        const nextValue = nextPatterns.join('\n');
-        if (denylistField) {
-            denylistField.value = nextValue;
-            dispatchChange(denylistField);
-            return;
-        }
-
-        setConfigRow('URL_DENYLIST', nextValue);
-        queueURLPreview();
+        field.value = nextPatterns.join('\n');
+        dispatchChange(field);
     }
 
     let scrollTop = 0;
@@ -1250,9 +1225,7 @@
             event.target === urlTextarea ||
             event.target === maxURLsInput ||
             event.target.matches('textarea[name="url_filters_allowlist"]') ||
-            event.target.matches('textarea[name="url_filters_denylist"]') ||
-            event.target.matches('#id_config_rows .kv-key') ||
-            event.target.matches('#id_config_rows .kv-value')
+            event.target.matches('textarea[name="url_filters_denylist"]')
         ) {
             queueURLPreview();
         }
@@ -1265,9 +1238,7 @@
             event.target.matches('input[name="max_urls"]') ||
             event.target.matches('input[name="url_filters_same_domain_only"]') ||
             event.target.matches('input[name="url_filters_subpaths_only"]') ||
-            event.target.matches('input[name="url_filters_only_new"]') ||
-            event.target.matches('#id_config_rows .kv-key') ||
-            event.target.matches('#id_config_rows .kv-value')
+            event.target.matches('input[name="url_filters_only_new"]')
         ) {
             queueURLPreview();
         }
@@ -1278,7 +1249,25 @@
         if (!button || button.disabled) {
             return;
         }
-        setDenylistPatternEntry(button.dataset.pattern || '', button.dataset.active !== '1');
+        const field = button.closest('.detected-url-filtered') ? form.elements.url_filters_allowlist : form.elements.url_filters_denylist;
+        if (button.dataset.editExclusion) {
+            const editor = field.closest('.url-filters-column');
+            crawlLimits.open = editor.open = true;
+            editor.querySelector('[aria-controls="' + field.id + '_regex"]').click();
+            // WebKit can focus the newly expanded textarea without scrolling
+            // it into view. Keep the match above the fixed Save pages button.
+            field.focus({preventScroll: true});
+            field.scrollIntoView({block: 'center'});
+            // Match a complete line so /path doesn't select part of /path/sub.
+            for (const line of field.value.matchAll(/[^\n]+/g)) {
+                if (line[0].trim() === button.dataset.editExclusion) {
+                    field.setSelectionRange(line.index, line.index + line[0].length);
+                    break;
+                }
+            }
+            return;
+        }
+        setFilterPatternEntry(field, button.dataset.pattern, button.dataset.active !== '1');
     });
 
     queueURLPreview(); // Initial count + preview
@@ -1403,6 +1392,7 @@
         const state = {persona: preferredPersona};
         document.querySelectorAll('#add-form input, #add-form textarea, #add-form select').forEach(el => {
             if (el.name === 'csrfmiddlewaretoken' || el.name === 'url' || el === personaSelect) return;
+            if (Object.hasOwn(ruleSummaries, el.name) && el.value === el.defaultValue) return;
             if (el.name === 'config' || el.name.startsWith('plugin_config__') || el.closest('#id_config_container')) return;
             if (el.type === 'checkbox' || el.type === 'radio') {
                 state[el.name + ':' + el.value] = el.checked;
@@ -1562,7 +1552,7 @@
         if (fields.url_filters_subpaths_only.checked) filters.push('Subpaths only');
         for (const [name, summary] of Object.entries(ruleSummaries)) {
             const input = fields[name];
-            const patterns = getEffectiveFilterPatterns(input.dataset.configKey, '#' + input.id);
+            const patterns = splitFilterPatterns(input.value);
             const include = name === 'url_filters_allowlist';
             const count = patterns.length;
             if (!count) {
@@ -1581,17 +1571,19 @@
         // Reuse the units chosen by the quantity widgets, including fractional values.
         const max = Number(maxURLsInput.value);
         const limits = [max ? `${max.toLocaleString()} URL${max === 1 ? '' : 's'}` : 'Unlimited URLs'];
-        for (const field of [fields.crawl_max_size, fields.crawl_timeout, fields.delete_after]) {
-            const widget = field.closest('.config-quantity');
-            const amount = widget?.querySelector('.config-quantity-value').value;
-            if (!amount) continue;
-            const unit = widget.querySelector('select').value;
-            limits.push((field === fields.delete_after ? 'Delete after ' : '') + amount + unit);
+        for (const row of crawlLimits.querySelectorAll('.crawl-limit-field')) {
+            const field = row.querySelector('input[name]');
+            const amount = row.querySelector('.config-quantity-value, .config-zero-value, .config-concurrency-value') || field;
+            const unit = row.querySelector('.config-quantity-unit')?.value;
+            const value = amount.value ? Number(amount.value).toLocaleString(undefined, {maximumFractionDigits: 8}) : amount.placeholder;
+            row.querySelector('.limit-value').textContent = amount.value && unit ? value + ' ' + unit : value;
+            if (!amount.value || !unit) continue;
+            if (field === fields.crawl_max_size || field === fields.crawl_timeout) limits.push(amount.value + unit);
+            if (field === fields.delete_after) limits.push('Delete after ' + amount.value + unit);
         }
         document.getElementById('limit-summary').textContent = limits.join(' · ');
         document.getElementById('notes-summary').textContent = fields.notes.value;
         const options = [];
-        if (!depth) options.push(filters.length > 1 ? filters.slice(1).join(' · ') : 'URL filters');
         if (advancedSummary) options.push('Plugins');
         options.push(fields.notes.value || 'Notes');
         if (advancedSummary) options.push(fields.schedule.value || 'Schedule', 'Config');
@@ -1617,6 +1609,8 @@
 
     // The browser needs a visible target for validation and links such as /add/#schedule.
     function revealOptions(target) {
+        const limit = target?.closest('.crawl-limit-field');
+        if (limit) limit.open = true;
         const options = target?.closest('.crawl-options');
         if (options) options.open = true;
         if (moreOptions.contains(target)) moreOptions.open = true;

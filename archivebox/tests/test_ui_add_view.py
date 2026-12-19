@@ -623,6 +623,7 @@ def test_add_view_persona_switch_restores_automatic_concurrency(public_add_enabl
         expect(submit).to_be_enabled()
         url_field.fill("This text needs a URL.")
         page.locator(".crawl-options > summary").filter(has_text="Crawl limits").click()
+        page.locator('.crawl-limit-field:has([name="crawl_max_concurrent_snapshots"]) > summary').click()
         page.locator("#id_crawl_max_concurrent_snapshots").fill("4")
 
         def is_add_submission(response):
@@ -698,6 +699,7 @@ def test_add_view_linked_persona_config_wins_over_saved_persona(public_add_enabl
         assert "PLUGINS" not in json.loads(config.input_value())
         expect(page.locator('input.kv-key[value="PLUGINS"]')).to_have_count(0)
         page.locator(".crawl-options > summary").filter(has_text="Crawl limits").click()
+        page.locator('.crawl-limit-field:has([name="timeout"]) > summary').click()
         page.locator("#id_timeout").fill("17")
         page.get_by_role("button", name="👤 Linked", exact=True).click()
         expect(page.locator('input[name="timeout"]')).to_have_value("61")

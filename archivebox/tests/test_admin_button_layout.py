@@ -250,7 +250,16 @@ def test_add_crawl_tip_dismisses_after_three_background_clicks(live_server, brow
                 event.preventDefault();
             });
         }""")
-        link.locator("img").click()
+        icon = link.locator("svg")
+        expect(icon).to_be_visible()
+        dismiss = tip.get_by_role("button", name="Dismiss tip")
+        for width in (390, 1280):
+            page.set_viewport_size({"width": width, "height": 900})
+            assert tip.evaluate("el => el.scrollWidth <= el.clientWidth")
+            button, close, glyph = (element.bounding_box() for element in (link, dismiss, icon))
+            assert button["x"] + button["width"] < close["x"]
+            assert abs(button["y"] + button["height"] / 2 - glyph["y"] - glyph["height"] / 2) < 1
+        icon.click()
         link.press("Enter")
         assert page.evaluate("window.linkActivations") == [
             ["https://github.com/ArchiveBox/archivebox-browser-extension", False],

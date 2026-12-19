@@ -6,10 +6,14 @@ import pytest
 from playwright.sync_api import expect, sync_playwright
 
 from archivebox.machine.models import Machine
+from archivebox.personas.models import Persona
 
 
 @pytest.mark.django_db(transaction=True)
 def test_add_filter_panel_tracks_native_textarea_resize(live_server, browser_runtime, admin_user):
+    rules = "/login\n/private"
+    Persona.get_or_create_default()
+    Persona.objects.create(name="Reading", config={"URL_DENYLIST": rules}, created_by=admin_user)
     port = urlsplit(live_server.url).port
     machine = Machine.current()
     machine.config = {**machine.config, "BASE_URL": f"http://archivebox.localhost:{port}"}
@@ -37,14 +41,48 @@ def test_add_filter_panel_tracks_native_textarea_resize(live_server, browser_run
         expect(page.locator(".crawl-help")).to_contain_text("https://news.ycombinator.com")
         page.locator(".crawl-help > summary").click()
         editor.fill("https://news.ycombinator.com/")
-        toggle = page.get_by_role("button", name="Filter URLs", exact=True)
+        limits = page.locator("#crawl-limits")
+        expect(page.locator("#more-options .url-filters-grid")).to_have_count(0)
+        expect(page.locator("#more-summary")).not_to_contain_text("URL filters")
+        expect(limits.locator(".url-filters-grid")).to_have_count(1)
+        expect(limits.locator(".url-filters-toggle")).to_have_count(3)
+        expect(limits.locator(".url-filters-toggle span")).to_have_text(["Only new URLs", "Same domain only", "Subpaths only"])
+        expect(page.locator(".url-workbench .detected-urls-panel")).to_have_count(1)
+        toggle = page.locator("#url-preview-toggle")
         expect(toggle).to_have_attribute("aria-expanded", "false")
         expect(panel).to_be_hidden()
         toggle.click()
         expect(panel).to_be_visible()
+        exclude = panel.get_by_role("button", name="Domain", exact=True)
+        exclude.click()
+        expect(exclude).to_have_attribute("aria-pressed", "true")
+        expect(panel.locator(".detected-url-controls")).to_contain_text("Include")
+        expect(limits.locator("#filter-summary")).to_contain_text("1 exclude rule")
+        expect(limits.locator("#id_url_filters_denylist")).not_to_have_value("")
+        assert "URL_DENYLIST" not in page.locator("#id_config_rows .kv-key").evaluate_all("els => els.map(el => el.value)")
+        exclude.click()
+        expect(panel.locator(".detected-url-controls")).to_contain_text("Exclude")
+        expect(limits.locator("#id_url_filters_denylist")).to_have_value("")
+        persona = page.locator("#id_persona")
+        original = persona.input_value()
+        persona.select_option("Reading")
+        expect(limits.locator("#id_url_filters_denylist")).to_have_value(rules)
+        assert "URL_DENYLIST" not in page.locator("#id_config_rows .kv-key").evaluate_all("els => els.map(el => el.value)")
+        # An existing custom exclusion can cover many URLs. Jump to the
+        # matching line so the user can decide how to change its scope.
+        editor.fill("https://news.ycombinator.com/private")
+        panel.get_by_role("button", name="Edit exclusion", exact=True).click()
+        raw = limits.locator("#id_url_filters_denylist")
+        expect(raw).to_be_focused()
+        expect(raw).to_be_in_viewport(ratio=0.95)
+        assert raw.evaluate("el => el.value.slice(el.selectionStart, el.selectionEnd)") == "/private"
+        expect(raw).to_have_value(rules)
+        limits.locator(":scope > summary").click()
+        persona.select_option(original)
+        expect(limits.locator("#id_url_filters_denylist")).to_have_value("")
         editor.clear()
         expect(panel).to_be_hidden()
-        expect(toggle).to_be_hidden()
+        expect(toggle).to_be_disabled()
         editor.fill("https://example.com/\nhttps://example.org/")
         expect(panel).to_be_visible()
         typography = page.evaluate("""() => {
@@ -64,6 +102,7 @@ def test_add_filter_panel_tracks_native_textarea_resize(live_server, browser_run
         after = editor.bounding_box()
         box = panel.bounding_box()
         assert after["height"] > before["height"] + 50
+        assert box["x"] > after["x"] + after["width"]
         assert abs(box["y"] - after["y"]) <= 1
         assert abs(box["height"] - after["height"]) <= 1
         assert not panel.evaluate("element => element.style.height")

@@ -247,7 +247,7 @@ class AddLinkForm(PluginConfigFormMixin, forms.Form):
     url_filters = forms.Field(
         label="URL allowlist / denylist",
         required=False,
-        widget=URLFiltersWidget(source_selector='textarea[name="url"]'),
+        widget=URLFiltersWidget(source_selector='textarea[name="url"]', sync_config=False),
     )
 
     # Plugin groups
@@ -325,7 +325,7 @@ class AddLinkForm(PluginConfigFormMixin, forms.Form):
     )
     config = forms.JSONField(
         label="Custom config overrides",
-        widget=KeyValueWidget(excluded_keys=host_config_keys()),
+        widget=KeyValueWidget(excluded_keys=host_config_keys() | {"URL_ALLOWLIST", "URL_DENYLIST", "ONLY_NEW"}),
         initial=dict,
         required=False,
     )
@@ -381,9 +381,12 @@ class AddLinkForm(PluginConfigFormMixin, forms.Form):
             self.fields[field].initial = default_config[key]
         self.fields["crawl_max_concurrent_snapshots"].initial = default_config.CRAWL_MAX_CONCURRENT_SNAPSHOTS
         self.fields["delete_after"].initial = default_config.DELETE_AFTER
+        # Only the admin form can expose a persona's custom config. Keep the
+        # same rules in the named fields used for validation and submission.
+        persona_config = selected_persona.config if self.can_override_crawl_config and selected_persona else {}
         self.fields["url_filters"].initial = {
-            "allowlist": "",
-            "denylist": "",
+            "allowlist": persona_config.get("URL_ALLOWLIST") or "",
+            "denylist": persona_config.get("URL_DENYLIST") or "",
             "same_domain_only": False,
             "subpaths_only": False,
             "only_new": bool(default_config.ONLY_NEW),

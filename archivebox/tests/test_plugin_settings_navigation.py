@@ -247,6 +247,7 @@ def test_settings_keyboard_validation_and_persona_state(initialized_archive, bro
                 ("crawl_timeout", "min", "1.5", "90"),
             ):
                 canonical = page.locator(f'[name="{key}"]')
+                page.locator(".crawl-limit-field").filter(has=canonical).locator("summary").click()
                 quantity = page.locator(".config-quantity").filter(has=canonical)
                 quantity.locator(".config-quantity-unit").select_option(unit)
                 quantity.locator(".config-quantity-value").fill(amount)
