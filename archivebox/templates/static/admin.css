@@ -1607,6 +1607,46 @@ body.model-crawl.change-list #result_list td.field-short_id a {
     overflow-wrap: normal;
 }
 
+#content .archive-results-table td {
+    padding: 4px 8px;
+}
+
+#content .archive-results-table th {
+    padding: 8px;
+    text-align: left;
+    font-weight: 600;
+    color: #475569;
+    font-size: 12px;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    white-space: nowrap;
+}
+
+#content .archive-results-table th:is(.archive-results-files, .archive-results-size) {
+    text-align: right;
+}
+
+.archive-results-table .archive-results-output button {
+    border: 0;
+    background: none;
+    margin: 0;
+    padding: 4px 0;
+    text-align: left;
+    color: #2563eb;
+    font: 12px ui-monospace, monospace;
+    cursor: pointer;
+}
+
+.archive-results-output button::before {
+    content: "▸";
+    color: #64748b;
+    margin-right: 6px;
+}
+
+.archive-results-output button[aria-expanded="true"]::before {
+    content: "▾";
+}
+
 .archive-results-table .archive-results-plugin {
     min-width: 120px;
     white-space: nowrap;
@@ -1631,7 +1671,6 @@ body.model-crawl.change-list #result_list td.field-short_id a {
 .archive-results-table .archive-results-actions-cell {
     width: 100px;
     min-width: 100px;
-    padding: 10px 8px;
     white-space: nowrap;
 }
 

@@ -13,7 +13,7 @@ from django.contrib.admin.actions import delete_selected
 from django.contrib.admin.helpers import ACTION_CHECKBOX_NAME
 from django.contrib.admin.views.main import ChangeList
 from django.core.exceptions import PermissionDenied, SuspiciousOperation, ValidationError
-from django.db.models import Count, Min, Prefetch, Q, Subquery, TextField, Window
+from django.db.models import Min, Prefetch, Q, TextField
 from django.db.models.functions import Cast
 from django.http import JsonResponse
 from django.shortcuts import get_object_or_404, redirect
@@ -94,13 +94,14 @@ def get_process_link_label(process) -> str:
     return str(process.id)[-8:]
 
 
-def render_archiveresults_list(archiveresults_qs, limit=50, config=None, can_delete=False):
-    """Render a nice inline list view of archive results with status, plugin, output, and actions."""
+def render_archiveresults_list(archiveresults_qs, config=None, can_delete=False):
+    """Render every result for the snapshot so size sorting covers all outputs."""
 
     results = list(
-        ArchiveResult.objects.filter(pk__in=Subquery(archiveresults_qs.order_by().values("pk")))
+        # The snapshot admin prefetches only summary fields. Clear that
+        # projection before joining the process and loading result details.
+        archiveresults_qs.defer(None)
         .order_by("plugin")
-        .annotate(_inline_total_count=Window(expression=Count("pk")))
         .select_related(
             "snapshot",
             "snapshot__crawl",
@@ -120,8 +121,7 @@ def render_archiveresults_list(archiveresults_qs, limit=50, config=None, can_del
             "process__machine__config",
             "snapshot__crawl__urls",
             "snapshot__crawl__notes",
-        )
-        .all()[:limit],
+        ),
     )
 
     if not results:
@@ -229,22 +229,22 @@ def render_archiveresults_list(archiveresults_qs, limit=50, config=None, can_del
 
         rows.append(f'''
             <tr data-output-size="{output_size}" style="border-bottom: 1px solid #f1f5f9; transition: background 0.15s;" onmouseover="this.style.background='#f8fafc'" onmouseout="this.style.background='transparent'">
-                <td style="padding: 10px 12px; white-space: nowrap;">
+                <td style="white-space: nowrap;">
                     <a href="{reverse("admin:core_archiveresult_change", args=[result.id])}"
                        style="color: #2563eb; text-decoration: none; font-family: ui-monospace, monospace; font-size: 11px;"
                        title="View/edit archive result">
                         <code>{str(result.id)[-8:]}</code>
                     </a>
                 </td>
-                <td style="padding: 10px 12px; white-space: nowrap;">
-                    <span style="display: inline-block; padding: 3px 10px; border-radius: 12px;
+                <td style="white-space: nowrap;">
+                    <span style="display: inline-block; padding: 2px 8px; border-radius: 12px;
                                  font-size: 11px; font-weight: 600; text-transform: uppercase;
                                  color: {color}; background: {bg};">{status_text}</span>
                 </td>
-                <td style="padding: 10px 12px; white-space: nowrap; font-size: 20px;" title="{plugin_text}">
+                <td style="white-space: nowrap; font-size: 16px;" title="{plugin_text}">
                     {icon}
                 </td>
-                <td class="archive-results-plugin" style="padding: 10px 12px; font-weight: 500; color: #334155;">
+                <td class="archive-results-plugin" style="font-weight: 500; color: #334155;">
                         <a href="{output_link_attr}" target="_blank"
                            style="color: #334155; text-decoration: none;"
                        title="View output fullscreen"
@@ -253,30 +253,28 @@ def render_archiveresults_list(archiveresults_qs, limit=50, config=None, can_del
                         {plugin_text}
                     </a>
                 </td>
-                <td class="archive-results-output" style="padding: 10px 12px; max-width: 280px;">
-                    <span onclick="document.getElementById('{row_id}').open = !document.getElementById('{row_id}').open"
-                          style="display: block; max-width: 280px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-                                 color: #2563eb; text-decoration: none; font-family: ui-monospace, monospace; font-size: 12px; cursor: pointer;"
-                          title="Click to expand full output">
+                <td class="archive-results-output" style="max-width: 280px;">
+                    <button type="button" aria-controls="{row_id}" aria-expanded="false" title="Details &amp; Output"
+                            style="display: block; max-width: 280px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">
                         {output_display}
-                    </span>
+                    </button>
                 </td>
-                <td class="archive-results-files" style="padding: 10px 12px; color: #64748b; font-size: 12px; text-align: right;">
+                <td class="archive-results-files" style="color: #64748b; font-size: 12px; text-align: right;">
                     {output_file_count}
                 </td>
-                <td class="archive-results-size" style="padding: 10px 12px; color: #64748b; font-size: 12px; text-align: right; white-space: nowrap;">
+                <td class="archive-results-size" style="color: #64748b; font-size: 12px; text-align: right; white-space: nowrap;">
                     {output_size_display}
                 </td>
-                <td class="archive-results-completed" style="padding: 10px 12px; color: #64748b; font-size: 12px;">
+                <td class="archive-results-completed" style="color: #64748b; font-size: 12px;">
                     {end_time}
                 </td>
-                <td style="padding: 10px 12px; white-space: nowrap;">
+                <td style="white-space: nowrap;">
                     {process_display}
                 </td>
-                <td style="padding: 10px 12px; white-space: nowrap;">
+                <td style="white-space: nowrap;">
                     {machine_display}
                 </td>
-                <td style="padding: 10px 12px; white-space: nowrap; font-family: ui-monospace, monospace; font-size: 11px; color: #64748b;">
+                <td style="white-space: nowrap; font-family: ui-monospace, monospace; font-size: 11px; color: #64748b;">
                     {version}
                 </td>
                 <td class="archive-results-actions-cell">
@@ -289,76 +287,57 @@ def render_archiveresults_list(archiveresults_qs, limit=50, config=None, can_del
                     </div>
                 </td>
             </tr>
-            <tr style="border-bottom: 1px solid #e2e8f0;">
-                <td colspan="12" style="padding: 0 12px 10px 12px;">
-                    <details id="{row_id}" style="margin: 0;">
-                        <summary style="cursor: pointer; font-size: 11px; color: #94a3b8; user-select: none;">
-                            Details &amp; Output
-                        </summary>
-                        <div style="margin-top: 8px; padding: 10px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px; max-height: 200px; overflow: auto;">
-                            <div style="font-size: 11px; color: #64748b; margin-bottom: 8px;">
-                                <span style="margin-right: 16px;"><b>ID:</b> <code>{result.id!s}</code></span>
-                                <span style="margin-right: 16px;"><b>Version:</b> <code>{version}</code></span>
-                                <span style="margin-right: 16px;"><b>PWD:</b> <code>{pwd_text}</code></span>
-                            </div>
-                            <div style="font-size: 11px; color: #64748b; margin-bottom: 8px;">
-                                <b>Output:</b>
-                            </div>
-                            <pre style="margin: 0; padding: 8px; background: #1e293b; border-radius: 4px; color: #e2e8f0; font-size: 12px; white-space: pre-wrap; word-break: break-all; max-height: 120px; overflow: auto;">{full_output}</pre>
-                            <div style="font-size: 11px; color: #64748b; margin-top: 8px;">
-                                <b>Command:</b>
-                            </div>
-                            <div style="position: relative; margin: 0; padding: 8px 56px 8px 8px; background: #1e293b; border-radius: 4px;">
-                                <button type="button"
-                                        data-command-url="{command_url}"
-                                        style="position: absolute; top: 50%; transform: translateY(-50%); right: 6px; margin: 0; padding: 2px 8px; border: 0; border-radius: 4px; background: #334155; color: #e2e8f0; font-size: 11px; cursor: pointer;">
-                                    Copy
-                                </button>
-                                <code title="{cmd_str_escaped}" style="display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #e2e8f0; font-size: 11px;">{cmd_str_escaped}</code>
-                            </div>
+            <tr id="{row_id}" hidden>
+                <td colspan="12">
+                    <div style="padding: 10px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px; max-height: 200px; overflow: auto;">
+                        <div style="font-size: 11px; color: #64748b; margin-bottom: 8px;">
+                            <span style="margin-right: 16px;"><b>ID:</b> <code>{result.id!s}</code></span>
+                            <span style="margin-right: 16px;"><b>Version:</b> <code>{version}</code></span>
+                            <span style="margin-right: 16px;"><b>PWD:</b> <code>{pwd_text}</code></span>
                         </div>
-                    </details>
+                        <div style="font-size: 11px; color: #64748b; margin-bottom: 8px;">
+                            <b>Output:</b>
+                        </div>
+                        <pre style="margin: 0; padding: 8px; background: #1e293b; border-radius: 4px; color: #e2e8f0; font-size: 12px; white-space: pre-wrap; word-break: break-all; max-height: 120px; overflow: auto;">{full_output}</pre>
+                        <div style="font-size: 11px; color: #64748b; margin-top: 8px;">
+                            <b>Command:</b>
+                        </div>
+                        <div style="position: relative; margin: 0; padding: 8px 56px 8px 8px; background: #1e293b; border-radius: 4px;">
+                            <button type="button"
+                                    data-command-url="{command_url}"
+                                    style="position: absolute; top: 50%; transform: translateY(-50%); right: 6px; margin: 0; padding: 2px 8px; border: 0; border-radius: 4px; background: #334155; color: #e2e8f0; font-size: 11px; cursor: pointer;">
+                                Copy
+                            </button>
+                            <code title="{cmd_str_escaped}" style="display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #e2e8f0; font-size: 11px;">{cmd_str_escaped}</code>
+                        </div>
+                    </div>
                 </td>
             </tr>
         ''')
-
-    total_count = results[0]._inline_total_count
-    footer = ""
-    if total_count > limit:
-        footer = f"""
-            <tr data-output-footer>
-                <td colspan="12" style="padding: 12px; text-align: center; color: #64748b; font-size: 13px; background: #f8fafc;">
-                    Showing {limit} of {total_count} results &nbsp;
-                    <a href="/admin/core/archiveresult/?snapshot__id__exact={results[0].snapshot_id if results else ""}"
-                       style="color: #2563eb;">View all →</a>
-                </td>
-            </tr>
-        """
 
     return mark_safe(f"""
         <div style="border: 1px solid #e2e8f0; border-radius: 8px; overflow-x: auto; overflow-y: hidden; background: #fff; width: 100%;">
             <table class="archive-results-table" style="width: 100%; min-width: 1100px; border-collapse: collapse; font-size: 14px;">
                 <thead>
                     <tr style="background: #f8fafc; border-bottom: 2px solid #e2e8f0;">
-                        <th style="padding: 10px 12px; text-align: left; font-weight: 600; color: #475569; font-size: 12px; text-transform: uppercase; letter-spacing: 0.05em;">Details</th>
-                        <th style="padding: 10px 12px; text-align: left; font-weight: 600; color: #475569; font-size: 12px; text-transform: uppercase; letter-spacing: 0.05em;">Status</th>
-                        <th style="padding: 10px 12px; text-align: left; font-weight: 600; color: #475569; font-size: 12px; width: 32px;"></th>
-                        <th class="archive-results-plugin" style="padding: 10px 12px; text-align: left; font-weight: 600; color: #475569; font-size: 12px; text-transform: uppercase; letter-spacing: 0.05em;">Plugin</th>
-                        <th class="archive-results-output" style="padding: 10px 12px; text-align: left; font-weight: 600; color: #475569; font-size: 12px; text-transform: uppercase; letter-spacing: 0.05em;">Output</th>
-                        <th class="archive-results-files" style="padding: 10px 12px; text-align: right; font-weight: 600; color: #475569; font-size: 12px; text-transform: uppercase; letter-spacing: 0.05em;">Files</th>
-                        <th class="archive-results-size" style="padding: 10px 12px; text-align: right; font-weight: 600; color: #475569; font-size: 12px; text-transform: uppercase; letter-spacing: 0.05em;">
+                        <th>Details</th>
+                        <th>Status</th>
+                        <th style="width: 24px;"></th>
+                        <th class="archive-results-plugin">Plugin</th>
+                        <th class="archive-results-output">Output</th>
+                        <th class="archive-results-files">Files</th>
+                        <th class="archive-results-size">
                             <button type="button" data-output-size-sort style="all: unset; cursor: pointer;">Size ↕</button>
                         </th>
-                        <th class="archive-results-completed" style="padding: 10px 12px; text-align: left; font-weight: 600; color: #475569; font-size: 12px; text-transform: uppercase; letter-spacing: 0.05em;">Completed</th>
-                        <th style="padding: 10px 12px; text-align: left; font-weight: 600; color: #475569; font-size: 12px; text-transform: uppercase; letter-spacing: 0.05em;">Process</th>
-                        <th style="padding: 10px 12px; text-align: left; font-weight: 600; color: #475569; font-size: 12px; text-transform: uppercase; letter-spacing: 0.05em;">Machine</th>
-                        <th style="padding: 10px 12px; text-align: left; font-weight: 600; color: #475569; font-size: 12px; text-transform: uppercase; letter-spacing: 0.05em;">Version</th>
-                        <th class="archive-results-actions-cell" style="text-align: left; font-weight: 600; color: #475569; font-size: 12px; text-transform: uppercase; letter-spacing: 0.05em;">Actions</th>
+                        <th class="archive-results-completed">Completed</th>
+                        <th>Process</th>
+                        <th>Machine</th>
+                        <th>Version</th>
+                        <th class="archive-results-actions-cell">Actions</th>
                     </tr>
                 </thead>
                 <tbody>
                     {"".join(rows)}
-                    {footer}
                 </tbody>
             </table>
         </div>

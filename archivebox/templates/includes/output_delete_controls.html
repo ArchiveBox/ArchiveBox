@@ -5,6 +5,14 @@
 </style>
 <script>
     (() => {
+        for (const button of document.querySelectorAll('.archive-results-output button[aria-controls]')) {
+            button.addEventListener('click', () => {
+                const row = document.getElementById(button.getAttribute('aria-controls'))
+                row.hidden = !row.hidden
+                button.setAttribute('aria-expanded', String(!row.hidden))
+            })
+        }
+
         for (const sortButton of document.querySelectorAll('[data-output-size-sort]')) {
             sortButton.addEventListener('click', () => {
                 const tbody = sortButton.closest('table').tBodies[0]
@@ -12,8 +20,6 @@
                 const groups = [...tbody.querySelectorAll('tr[data-output-size]')].map((row) => [row, row.nextElementSibling])
                 groups.sort((left, right) => (Number(left[0].dataset.outputSize) - Number(right[0].dataset.outputSize)) * (direction === 'asc' ? 1 : -1))
                 groups.forEach((rows) => rows.forEach((row) => tbody.appendChild(row)))
-                const footer = tbody.querySelector('[data-output-footer]')
-                if (footer) tbody.appendChild(footer)
                 sortButton.dataset.direction = direction
                 sortButton.textContent = `Size ${direction === 'asc' ? '▲' : '▼'}`
                 sortButton.closest('th').setAttribute('aria-sort', direction === 'asc' ? 'ascending' : 'descending')

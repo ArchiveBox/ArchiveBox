@@ -8,7 +8,7 @@ body.change-form #content:has(.archivebox-fields) {
     box-sizing: border-box;
     margin: 0 auto;
     width: 100%;
-    max-width: 1220px;
+    max-width: 1830px;
     padding: 0 24px 48px;
 }
 #content .archivebox-toolbar:has(.ab-toolbar-title) {
@@ -303,7 +303,7 @@ body.change-form #content-main > form > div:has(> .archivebox-fields) {
 #content .archivebox-fields > .ab-section:is(:only-child, :last-child:nth-child(odd), :has(> .wide, .selector)) {
     grid-column: 1 / -1;
 }
-body.change-form #content:has(.ab-section:only-child > fieldset:not(.wide)) { max-width: 840px; }
+body.change-form #content:has(.ab-section:only-child > fieldset:not(.wide)) { max-width: 1260px; }
 #content .ab-terminal {
     display: grid;
     place-items: center;

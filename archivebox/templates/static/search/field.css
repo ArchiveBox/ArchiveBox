@@ -88,7 +88,7 @@ dialog .abx-search-field .suggestions[popover][data-above] { top: auto; bottom: 
 .abx-search-field .feedback:empty {display:none;}
 
 .abx-search-standalone { margin: 0; padding: 1rem; color-scheme: light; background: Canvas; font: 1rem system-ui, sans-serif; }
-.abx-search-standalone form { display: flex; align-items: flex-start; gap: .5rem; max-width: 54rem; margin: 0 auto; }
+.abx-search-standalone form { display: flex; align-items: flex-start; gap: .5rem; max-width: 81rem; margin: 0 auto; }
 .abx-search-standalone .query { min-height: 36px; }
 .abx-search-standalone button[type=submit] { min-height: 38px; padding-inline: 1rem; border: 1px solid #9a3051; border-radius: 4px; color: white; background: #a62d54; font: inherit; cursor: pointer; }
 @media (max-width: 600px), (pointer: coarse) {

@@ -50,7 +50,7 @@
 .plugin-title-row { display: flex; align-items: center; gap: 24px; margin-bottom: 12px; }
 #plugin-settings .plugin-title-row .plugin-card-label { flex: 1; min-width: 0; margin: 0; }
 .plugin-settings-content { flex: 1; min-width: 0; padding: 24px; }
-.plugin-card { max-width: 860px; margin: 0 auto; }
+.plugin-card { max-width: 1290px; margin: 0 auto; }
 #plugin-settings .plugin-card-main { height: auto; font: inherit; color: inherit; margin-bottom: 24px; }
 .plugin-settings-breadcrumb { color: var(--settings-muted); font-size: 11px; margin-bottom: 18px; }
 .plugin-settings-breadcrumb span { margin: 0 7px; color: #b0b1b8; }

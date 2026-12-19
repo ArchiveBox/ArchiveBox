@@ -626,6 +626,24 @@ def test_snapshot_admin_tag_editor_escapes_tag_json_script_breakout(admin_client
     assert b"&lt;/script&gt;&lt;script id=&quot;archivebox-tag-xss&quot;&gt;" in body
 
 
+def test_snapshot_admin_shows_all_archive_results(admin_client, snapshot):
+    from lxml.html import fromstring
+
+    plugins = ["wget", "title", "screenshot", "readability", "pdf", "htmltotext", "headers", "favicon", "dom", "dns"]
+    results = [snapshot.archiveresult_set.create(plugin=plugin) for plugin in plugins]
+
+    response = admin_client.get(reverse("admin:core_snapshot_change", args=[snapshot.pk]), HTTP_HOST=ADMIN_TEST_HOST)
+
+    assert response.status_code == 200
+    (table,) = fromstring(response.content).find_class("archive-results-table")
+    assert table.xpath(".//tr[@data-output-size]/td[1]/a/@href") == [
+        reverse("admin:core_archiveresult_change", args=[result.pk]) for result in sorted(results, key=lambda result: result.plugin)
+    ]
+    assert len(table.xpath("./tbody/tr[not(@hidden)]")) == len(results)
+    assert table.xpath('.//button[@aria-expanded="false"]/@aria-controls') == table.xpath("./tbody/tr[@hidden]/@id")
+    assert "View all" not in table.text_content()
+
+
 def test_snapshot_admin_archive_results_escape_extractor_output(admin_client, snapshot, real_hash_projection):
     from archivebox.core.models import ArchiveResult
 
