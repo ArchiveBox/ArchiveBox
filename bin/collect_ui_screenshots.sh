@@ -457,9 +457,21 @@ add_supplementary_template_capture() {
     for supplementary_plugin in "${supplementary_plugins[@]}"; do
         output_plugin="$(uv run --no-project python -c 'import json,sys; print(json.load(open(sys.argv[1]))["overrides"][sys.argv[2]].get("output_plugin", sys.argv[2]))' "$PLUGIN_SCREENSHOT_PLAN" "$supplementary_plugin")"
         discovered_preview_url="$(
-            UI_SCREENSHOT_DISCOVERY_REPORT="$discovery_report" UI_SCREENSHOT_EXPECT_PLUGIN="$output_plugin" \
-                uv run --no-cache --project "$REPO_DIR" python -c \
-                'import json, os; report=json.load(open(os.environ["UI_SCREENSHOT_DISCOVERY_REPORT"])); match=next((output for output in report["checks"]["snapshotOutputs"] if output["plugin"] == os.environ["UI_SCREENSHOT_EXPECT_PLUGIN"]), None); print(match["previewUrl"] if match else "")'
+            uv run --no-cache --project "$REPO_DIR" python - "$discovery_report" "$output_plugin" <<'PYOUTPUT'
+import json, sys
+from urllib.parse import parse_qs, urljoin, urlsplit
+
+outputs = json.load(open(sys.argv[1]))["checks"]["snapshotOutputs"]
+for output in outputs:
+    if output["plugin"] == sys.argv[2]:
+        url = output["previewUrl"]
+        # Files opens at the snapshot root. Recipe paths are relative to
+        # the plugin's manifest, even when its card opens in that viewer.
+        if parse_qs(urlsplit(url).query).get("files") == ["1"] and output["outputPath"]:
+            url = urljoin(url, output["outputPath"])
+        print(url)
+        break
+PYOUTPUT
         )"
         preview_path="$output_plugin"
         if [[ -z "$discovered_preview_url" ]]; then

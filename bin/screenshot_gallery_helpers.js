@@ -492,7 +492,9 @@ async function takeScreenshot() {
       }
     }
 
-    await page.waitForSelector('body');
+    // Only readiness matters here. Transferring a DOM node across Puppeteer
+    // worlds can stall while the snapshot's lazy preview frames attach.
+    await page.waitForFunction(() => Boolean(document.body));
     if (process.env.SCREENSHOT_REPLAY_URL) {
       const original = process.env.SCREENSHOT_REPLAY_URL;
       const replay = await page.waitForFrame(frame => frame.url().split('#')[0].endsWith('/' + original), {timeout: 45000});
@@ -514,6 +516,11 @@ async function takeScreenshot() {
         const previewHandle = await page.waitForSelector('#main-frame');
         const preview = await previewHandle.contentFrame();
         if (preview) {
+          // Models opens in Full preview. Reveal the file list before reading
+          // its text and clicking the requested model, as a user would.
+          if (process.env.SCREENSHOT_WAIT_FOR_MODEL === '1') {
+            await preview.locator('button[data-layout="split"]').click();
+          }
           await preview.waitForFunction(
             (text) => document.body?.innerText.includes(text),
             {},
@@ -667,7 +674,10 @@ async function takeScreenshot() {
         if (filename) {
           const directory = await (await page.waitForSelector('#main-frame')).contentFrame();
           const entry = await directory.waitForFunction(name =>
-            [...document.querySelectorAll('tr[data-name]')].find(row => row.dataset.name === name)?.querySelector('a.entry'), {}, filename);
+            // The Models view lists snapshot-relative paths, while a folder
+            // listing uses just the filename from the capture recipe.
+            [...document.querySelectorAll('tr[data-name]')].find(row =>
+              row.dataset.name === name || row.dataset.name === `caddl/files/${name}`)?.querySelector('a.entry'), {}, filename);
           if (!await entry.evaluate(link => link.closest('tr').classList.contains('selected'))) {
             await entry.asElement().click();
           }
