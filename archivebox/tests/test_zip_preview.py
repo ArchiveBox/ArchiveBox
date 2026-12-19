@@ -10,13 +10,14 @@ from archivebox.tests.conftest import localhost_session
 
 
 @pytest.mark.django_db(transaction=True)
-def test_zip64_browser_seeks_saved_output_from_any_plugin(snapshot, live_server, browser_runtime):
-    from archivebox.core.routes_util import get_snapshot_host
+@pytest.mark.parametrize("mode", ["safe-onedomain-nojsreplay", "safe-subdomains-fullreplay"])
+def test_zip64_browser_seeks_saved_output_from_any_plugin(snapshot, live_server, browser_runtime, mode):
+    from archivebox.core.routes_util import build_snapshot_url
     from archivebox.machine.models import Machine
 
     port = urlsplit(live_server.url).port
     machine = Machine.current()
-    machine.config = {**machine.config, "BASE_URL": f"http://archivebox.localhost:{port}"}
+    machine.config = {**machine.config, "BASE_URL": f"http://archivebox.localhost:{port}", "SERVER_SECURITY_MODE": mode}
     machine.save(update_fields=["config"])
     snapshot.permissions = "public"
     snapshot.save(update_fields=["permissions"])
@@ -33,7 +34,8 @@ def test_zip64_browser_seeks_saved_output_from_any_plugin(snapshot, live_server,
         archive.writestr("../unsafe.txt", "never listed")
         for i in range(65536):
             archive.writestr(f"bulk/{i}.txt", "ZIP64 entry")
-    host = get_snapshot_host(str(snapshot.id)).split(":")[0]
+    listing = build_snapshot_url(str(snapshot.id), "staticfile/nested/").rstrip("/") + "/?files=1"
+    host = urlsplit(listing).hostname
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(
             executable_path=str(browser_runtime["chrome_binary"]),
@@ -49,8 +51,9 @@ def test_zip64_browser_seeks_saved_output_from_any_plugin(snapshot, live_server,
                 else None
             ),
         )
-        listing = f"http://{host}:{port}/staticfile/nested/?files=1"
-        page.goto(listing)
+        response = page.goto(listing)
+        assert response.status == 200
+        assert "script-src 'none'" not in response.headers.get("content-security-policy", "")
         page.locator(".directory-link").filter(has_text="short.zip").click()
         expect(page.locator("#entries")).to_contain_text("readme.txt")
         size = short.stat().st_size

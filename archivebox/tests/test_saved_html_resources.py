@@ -89,7 +89,9 @@ def test_passive_thumbnail_omits_script_fetches_without_changing_raw_or_full_rep
     assert not any(attrs.get("src") for tag, attrs in tags if tag == "script")
     assert not any(attrs.get("href") for tag, attrs in tags if tag == "link" and attrs.get("as") == "script")
     assert any(attrs.get("href") for tag, attrs in tags if tag == "link" and attrs.get("rel") == "stylesheet")
-    _, full = get()
+    # Compare the rendered frame to the passive thumbnail. Direct tab
+    # navigation to the saved file shows escaped source in one-domain mode.
+    _, full = get(HTTP_SEC_FETCH_DEST="iframe")
     assert len([attrs for tag, attrs in ResourceTags(full.decode()).tags if tag == "script" and attrs.get("src")]) == len(
         [attrs for tag, attrs in ResourceTags(original.decode()).tags if tag == "script" and attrs.get("src")],
     )

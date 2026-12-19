@@ -416,7 +416,10 @@ client = Client()
 for host in ('archivebox.mydomain', 'other-intranet-name'):
     for app_path in ('/public/', '/admin/login/', '/api/v1/docs'):
         app_response = client.get(app_path, HTTP_HOST=host)
-        assert app_response.status_code == 200
+        public_only = host == 'other-intranet-name' and app_path != '/public/'
+        assert app_response.status_code == (403 if public_only else 200)
+        if public_only:
+            assert not app_response.cookies
         assert "script-src 'none'" not in (app_response.headers.get('Content-Security-Policy') or '')
 
 for app_path in ('/public/', '/admin/login/', '/api/v1/docs'):
@@ -463,7 +466,8 @@ for path, content_type in (
     response = client.get(f'/snapshot/{{snapshot_id}}/{{path}}', HTTP_HOST='archivebox.mydomain')
     assert response.status_code == 200
     assert response['Content-Type'].startswith(content_type)
-    assert "script-src 'none'" not in (response.headers.get('Content-Security-Policy') or '')
+    assert response['X-Content-Type-Options'] == 'nosniff'
+    assert ("script-src 'none'" in response.get('Content-Security-Policy', '')) == (content_type == 'application/pdf')
 
 wacz = client.get(
     f'/snapshot/{{snapshot_id}}/archivewebpage/archivewebpage.wacz?preview=1', HTTP_HOST='archivebox.mydomain'

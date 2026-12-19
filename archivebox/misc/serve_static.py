@@ -1398,6 +1398,7 @@ def _apply_archive_replay_headers(
     original_url: str = "",
     config=None,
     display_path: Path | None = None,
+    viewer_request=None,
     **config_kwargs,
 ) -> HttpResponse:
     if (display_path or fullpath).suffix.lower() in get_file_preview_providers():
@@ -1414,6 +1415,29 @@ def _apply_archive_replay_headers(
     response.headers.setdefault("X-Content-Type-Options", "nosniff")
     config = config or get_config(resolve_plugins=False, **config_kwargs)
     response.headers.setdefault("X-ArchiveBox-Security-Mode", config.SERVER_SECURITY_MODE)
+    if config.SHOULD_NEUTER_RISKY_REPLAY:
+        if viewer_request is not None:
+            # Only the installed file browser and viewer templates below
+            # opt in. Their saved inputs always make separate requests and
+            # must never inherit the viewer's script policy.
+            from archivebox.core.views import _trusted_snapshot_frame_csp
+
+            response.headers["Content-Security-Policy"] = _trusted_snapshot_frame_csp(viewer_request)
+            response.headers["Referrer-Policy"] = "no-referrer"
+        # A tab, embedded preview and byte range can share a URL, but
+        # must never reuse each other's cached representation.
+        if (display_path or fullpath).suffix.lower() in {".html", ".htm", ".xhtml"}:
+            patch_vary_headers(response, ("Range", "Sec-Fetch-Dest"))
+        mime = _content_type_base(content_type)
+        if mime.endswith(("javascript", "ecmascript")):
+            # A script subresource runs under its caller's policy. Keep saved
+            # source readable but never supply an executable MIME type to a
+            # plugin viewer or worker. Installed replay assets use a separate route.
+            response.headers["Content-Type"] = "text/plain; charset=utf-8"
+        if mime == "application/pdf":
+            # Chrome requires its native viewer to load outside the HTML
+            # sandbox. Keep the strict PDF MIME type and deny web scripts.
+            response.headers["Content-Security-Policy"] = "script-src 'none'; base-uri 'none'; form-action 'none'; connect-src 'none'"
 
     # Sniffing opens the file (a remote round trip on FUSE archive storage), so
     # only do it when the answer can change the response.
@@ -1510,6 +1534,9 @@ def serve_static_with_byterange_support(
 ):
     """Open replay output once; derive metadata and stream from that same inode."""
     assert document_root
+    # Admin image previews also read snapshot storage. A new caller with an
+    # authorized snapshot must inherit the same policy as the replay routes.
+    is_archive_replay = is_archive_replay or request.__dict__.get("archivebox_snapshot") is not None
     source = None
     response = None
 
@@ -1643,6 +1670,7 @@ def _serve_static_response(
             response.headers["Last-Modified"] = http_date(statobj.st_mtime)
             return _apply_archive_replay_headers(
                 response,
+                viewer_request=request,
                 fullpath=fullpath,
                 content_type="text/html",
                 is_archive_replay=is_archive_replay,
@@ -1725,6 +1753,20 @@ def _serve_static_response(
     # yt-dlp description sidecars have no standard mimetypes mapping; serving
     # them as octet-stream makes browsers download instead of displaying text.
     preserve_plain_text = display_path.suffix.lower() in {".log", ".sh", ".jsonl", ".description"}
+    # Fetch metadata selects the display only. Every plugin's saved HTML
+    # still gets the response sandbox, even for imported or unlisted files.
+    # Plain HTTP browsers may omit the header on explicit preview requests.
+    destination = request.headers.get("Sec-Fetch-Dest")
+    thumbnail = request.GET.get("preview") == "thumbnail"
+    embedded = destination == "iframe" or (not destination and (thumbnail or request.GET.get("preview") == "1"))
+    source_only = (
+        is_archive_replay
+        and config.SHOULD_NEUTER_RISKY_REPLAY
+        and content_type in {"text/html", "application/xhtml+xml"}
+        # A generated thumbnail ignores Range. Its raw file supports Range.
+        and (not embedded or bool(request.GET.get("raw")) or (not thumbnail and bool(request.META.get("HTTP_RANGE"))))
+    )
+    preserve_plain_text = preserve_plain_text or source_only
     if preserve_plain_text:
         content_type = "text/plain"
     content_type = content_type or "application/octet-stream"
@@ -1738,10 +1780,12 @@ def _serve_static_response(
     }
     if is_text_like and "charset=" not in content_type:
         content_type = f"{content_type}; charset=utf-8"
-    thumbnail = request.GET.get("preview") == "thumbnail"
     preview_provider = get_file_preview_providers().get(display_path.suffix.lower())
+    # Original-domain resources and raw downloads retain the exact bytes.
+    # Only the snapshot UI needs the escaped source viewer and its controls.
+    show_source = source_only and not request.GET.get("raw") and not getattr(request, "archivebox_original_domain", "")
     preview_as_text_html = (
-        bool(request.GET.get("preview"))
+        (bool(request.GET.get("preview")) or show_source)
         and not thumbnail
         and (is_text_like or display_path.suffix.lower() in CODE_PREVIEW_EXTS)
         and (bool(request.GET.get("raw")) or not content_type.startswith("text/html"))
@@ -1785,6 +1829,7 @@ def _serve_static_response(
         _set_transformed_response_headers(response, display_path, statobj, None, cache_policy)
         return _apply_archive_replay_headers(
             response,
+            viewer_request=request,
             fullpath=fullpath,
             display_path=display_path,
             content_type="text/html",
@@ -1810,6 +1855,7 @@ def _serve_static_response(
         _set_transformed_response_headers(response, fullpath, statobj, None, cache_policy)
         return _apply_archive_replay_headers(
             response,
+            viewer_request=request,
             fullpath=fullpath,
             display_path=display_path,
             content_type="text/html; charset=utf-8",
