@@ -147,6 +147,7 @@
     const crawlFields = document.getElementById('crawl-fields');
     const depthChoices = document.getElementById('id_depth');
     const moreDepths = document.getElementById('more-depths');
+    const wholeDomain = document.getElementById('whole-domain');
     const depthHelp = document.getElementById('depth-help');
     const moreOptions = document.getElementById('more-options');
     const excludeEditor = form.elements.url_filters_denylist.closest('details');
@@ -171,29 +172,56 @@
 
     function showMoreDepths(expanded) {
         for (const choice of form.elements.depth) {
-            if (Number(choice.value) > 1) choice.closest('label').hidden = !expanded;
+            // A prefilled or selected depth must stay visible when the gear closes.
+            if (Number(choice.value) > 2) choice.closest('label').hidden = !expanded && !choice.checked;
         }
-        depthChoices.classList.toggle('expanded', expanded);
-        moreDepths.hidden = expanded;
+        moreDepths.setAttribute('aria-expanded', String(expanded));
     }
     moreDepths.addEventListener('click', () => {
+        showMoreDepths(moreDepths.getAttribute('aria-expanded') !== 'true');
+    });
+    wholeDomain.addEventListener('click', () => {
+        // Keep the entered pages, even deep links. Add each site's sitemap
+        // only once, including when the user already pasted it.
+        const urls = new Set();
+        const sitemaps = new Set();
+        for (const {url} of extractURLs(urlTextarea.value)) {
+            if (!URL.canParse(url)) continue;
+            const parsed = new URL(url);
+            urls.add(parsed.href);
+            sitemaps.add(parsed.origin + '/sitemap.xml');
+        }
+        if (!sitemaps.size) {
+            urlTextarea.focus();
+            return;
+        }
+        const missing = [...sitemaps].filter(url => !urls.has(url));
+        if (missing.length) urlTextarea.value += (urlTextarea.value.endsWith('\n') ? '' : '\n') + missing.join('\n');
+        // Use the existing filter widget to generate the host allowlist
+        // from the final URL list and keep the preview and saved rules in sync.
+        const fields = form.elements;
+        // Preserve manually entered inclusion rules instead of replacing them.
+        if (!fields.url_filters_allowlist.value.trim() || fields.url_filters_subpaths_only.checked) {
+            fields.url_filters_subpaths_only.checked = false;
+            fields.url_filters_same_domain_only.checked = true;
+        }
+        dispatchChange(urlTextarea);
         showMoreDepths(true);
-        depthChoices.querySelector('input:checked').focus();
+        depthChoices.querySelector('input[value="4"]').click();
     });
 
     // Move the same filter inputs next to depth when following links. Keep
     // rules and drafts intact when returning to a list of individual pages.
     function showDepthFilters() {
         const depth = Number(form.elements.depth.value);
-        depthHelp.querySelector('span').hidden = depth < 2;
-        if (depth > 1) showMoreDepths(true);
+        depthHelp.hidden = depth < 2;
+        showMoreDepths(moreDepths.getAttribute('aria-expanded') === 'true');
         if (depth > 0) {
             if (moreOptions.contains(filterSection)) depthChoices.closest('.crawl-depth').after(filterSection);
             filterSection.open = excludeEditor.open = true;
         } else {
             if (!moreOptions.contains(filterSection)) moreOptions.querySelector('summary').after(filterSection);
             if (!filterSection.querySelector('.errorlist')) filterSection.open = excludeEditor.open = false;
-            showMoreDepths(false);
         }
     }
     depthChoices.addEventListener('change', showDepthFilters);
@@ -1035,6 +1063,8 @@
     async function updateURLPreview() {
         previewQueued = false;
         // Previewing partial uploads competes with the workbook request needed to finish reading them.
+        // Appending plain sitemap URLs would invalidate JSON or CSV imports.
+        wholeDomain.disabled = true;
         if (pendingFileReads) return;
         // Preview work must stay bounded even for multi-megabyte
         // exports. The textarea is submitted unchanged to the CLI.
@@ -1076,6 +1106,7 @@
             previewInput = '';
         }
         const previewText = text.slice(0, 50000);
+        wholeDomain.disabled = Boolean(parsed?.format);
         const previewMatches = parsed?.format
             ? parsed.urls.map(url => ({url}))
             : extractURLs(previewText, 101).filter(match => text.length <= 50000 || match.end < previewText.length);

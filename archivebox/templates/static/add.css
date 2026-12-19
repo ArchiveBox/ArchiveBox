@@ -477,7 +477,7 @@
 .persona-help, #add-persona-status:not(:empty) { width: 100%; font-size: 13px; color: var(--abx-muted); }
 #add-persona-status:empty { display: none; }
 .add-tasks { display: flex; gap: 14px; margin: 12px 0 16px; border-bottom: 1px solid var(--abx-line); }
-.add-tasks button, #import-options button, #more-depths {
+.add-tasks button, #import-options button {
   background: transparent;
   border: none;
   color: var(--abx-muted);
@@ -493,7 +493,7 @@
   font-weight: 600;
 }
 .add-tasks button[aria-pressed="true"] { border-bottom-color: currentColor; color: var(--abx-accent); }
-.add-tasks button:hover, #more-depths:hover { color: var(--abx-accent); }
+.add-tasks button:hover { color: var(--abx-accent); }
 #add-form #import-options > :is(a, button) {
   display: grid;
   grid-template-columns: auto 1fr auto;
@@ -508,9 +508,8 @@
   border-bottom: 1px solid var(--abx-line);
 }
 #import-options > :hover { background: var(--abx-soft); }
-#import-options strong, #import-options .add-icon, #more-depths { color: var(--abx-accent); }
+#import-options strong, #import-options .add-icon { color: var(--abx-accent); }
 #refresh-personas { background: none; color: var(--abx-accent); border: 0; font-size: 13px; padding: 4px; }
-#more-depths { padding: 6px 0; font-size: 13px; text-decoration: underline; }
 
 
 .tags-persona-row {
@@ -626,27 +625,28 @@
 .crawl-depth .field-label-with-icon { font-size: 13px; font-weight: 600; margin: 0; }
 .crawl-depth + .crawl-options { border-bottom: 1px solid var(--abx-line); }
 .crawl-depth + .crawl-options[open] { padding-bottom: 12px; }
-.crawl-depth #depth-help { font-size: 12px; color: var(--abx-muted); margin: 0; }
+.crawl-depth #depth-help { font-size: 12px; color: #935000; font-weight: 600; margin: 0; }
 #same-domain-toggle-slot { flex-wrap: wrap; gap: 0 18px; font-size: 13px; }
 #only-new-toggle-slot small { color: var(--abx-muted); font-size: 12px; }
 .checkbox-field label, .checkbox-field .help-text { margin: 0; }
 
-#id_depth {
+.depth-controls {
   display: flex;
   border: 1px solid var(--abx-line);
   border-radius: 4px;
   font-size: 13px;
 }
-#id_depth label { position: relative; margin: 0; }
-#id_depth label:not([hidden]) + label { border-left: 1px solid var(--abx-line); }
+#id_depth { display: flex; }
+#id_depth label { position: relative; margin: 0; font: inherit; }
+#id_depth label > span { height: 100%; }
+.depth-controls button { font: inherit; color: inherit; background: transparent; border: none; }
+#add-form #whole-domain:disabled { opacity: .5; cursor: default; }
+#id_depth label + label, .depth-controls button { border-left: 1px solid var(--abx-line); }
 /* Keep the native radio keyboard behavior and make the full segment clickable. */
 #id_depth input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; margin: 0; }
-.depth-star { color: #a86400; font-size: 13px; margin-right: 4px; }
-#depth-help strong { color: var(--abx-fg); }
-#depth-help span { color: #935000; font-weight: 600; }
-#id_depth label > span { display: flex; align-items: center; justify-content: center; padding: 0 12px; min-height: 32px; text-align: center; }
-#id_depth label:hover > span { background: var(--abx-soft); }
-#id_depth input:checked + span { color: var(--abx-accent); background: #f7ebf0; font-weight: 600; }
+#id_depth label > span, .depth-controls button { display: flex; align-items: center; justify-content: center; padding: 0 12px; min-height: 34px; text-align: center; text-wrap: balance; }
+#id_depth label:hover > span, .depth-controls button:hover { background: var(--abx-soft); }
+#id_depth input:checked + span, #more-depths[aria-expanded="true"] { color: var(--abx-accent); background: #f7ebf0; font-weight: 600; }
 #id_depth input:focus-visible + span { outline: 2px solid var(--abx-accent); outline-offset: -1px; }
 
 .url-filters-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: 12px; }
@@ -820,12 +820,14 @@
   .settings-row { padding: 0; gap: 6px; }
   .crawl-depth { margin: 12px 0; gap: 4px 10px; }
   .crawl-depth .field-label-with-icon { flex-basis: 100%; }
+  .depth-controls { flex: 1; font-size: 12px; line-height: 1.2; }
   #id_depth { flex: 1; }
-  #id_depth label { flex: 1; }
-
-  #id_depth label:first-child { flex: 1.65; }
-  #id_depth label:has(.depth-star) { flex: 1.35; }
-  #id_depth label > span { font-size: 12px; min-height: 42px; line-height: 1.15; padding: 0 2px; }
+  #id_depth label { flex: 1 0 26px; }
+  #id_depth label:first-child { flex: 3 0 62px; }
+  #id_depth label:nth-child(2) { flex: 2 0 47px; }
+  #whole-domain { flex: 0 1 28%; }
+  #more-depths { flex: 0 0 38px; }
+  #id_depth label > span, .depth-controls button { min-height: 42px; padding: 0 2px; }
   .url-filters-grid [role="tab"], .url-filters-grid .config-rule-toolbar :is(button, select) { min-height: 40px; }
   .url-filters-grid .config-rule-toolbar select { flex-basis: 100%; }
   .url-filters-grid .config-rule-toolbar button { flex: 1; }

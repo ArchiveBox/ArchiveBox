@@ -97,10 +97,10 @@
 
                 <div class="add-tasks" role="group" aria-label="Add URLs">
                     <button type="button" id="save-pages" aria-pressed="true" aria-controls="crawl-fields">
-                        <svg class="add-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12v18l-6-4-6 4Z"/></svg>Save these pages
+                        <svg class="add-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12v18l-6-4-6 4Z"/></svg>Quick Save
                     </button>
                     <button type="button" id="import-urls" aria-pressed="false" aria-controls="import-options">
-                        <svg class="add-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-4-4 4 4 4-4M4 14v6h16v-6"/></svg>Import
+                        <svg class="add-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-4-4 4 4 4-4M4 14v6h16v-6"/></svg>Bulk Import
                     </button>
                 </div>
                 <div id="import-options" hidden>
@@ -168,22 +168,21 @@
                             <svg class="add-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="5" rx="1"/><rect x="3" y="16" width="6" height="5" rx="1"/><rect x="15" y="16" width="6" height="5" rx="1"/><path d="M12 8v4M6 16v-4h12v4"/></svg>
                             {{ form.depth.label }}
                         </div>
-                        <div id="id_depth" role="radiogroup" aria-label="{{ form.depth.label }}" aria-describedby="depth-help">
-                            {% for choice in form.depth %}
-                            <label title="{{ choice.choice_label }}"{% if choice.data.value != '1' and choice.data.value != '0' %} hidden{% endif %}>
-                                {{ choice.tag }}
-                                <span>
-                                    {% if choice.data.value == '1' %}<span aria-hidden="true" class="depth-star">★</span>{% endif %}
-                                    {% if choice.data.value == '0' %}Just these URLs{% else %}{{ choice.data.value }} hop{{ choice.data.value|pluralize }}{% endif %}
-                                </span>
-                            </label>
-                            {% endfor %}
+                        <div class="depth-controls">
+                            <div id="id_depth" role="radiogroup" aria-label="{{ form.depth.label }}">
+                                {% for choice in form.depth %}
+                                <label title="{{ choice.choice_label }}"{% if choice.data.value > '2' and not choice.data.selected %} hidden{% endif %}>
+                                    {{ choice.tag }}
+                                    <span>{% if choice.data.value == '0' %}Just these URLs{% elif choice.data.value == '1' %}+1 hop links{% else %}+{{ choice.data.value }}{% endif %}</span>
+                                </label>
+                                {% endfor %}
+                            </div>
+                            <button type="button" id="whole-domain" title="Add sitemap.xml and follow links up to 4 hops on the same domain">+ Whole domain</button>
+                            <button type="button" id="more-depths" aria-label="More depths" title="More depths" aria-controls="id_depth" aria-expanded="false">
+                                <svg class="add-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m10 2-.5 2.5-2 .9-2.3-1.3-2 3.5 1.9 1.7L5 12l.1 2.7-1.9 1.7 2 3.5 2.3-1.3 2 .9L10 22h4l.5-2.5 2-.9 2.3 1.3 2-3.5-1.9-1.7L19 12l-.1-2.7 1.9-1.7-2-3.5-2.3 1.3-2-.9L14 2Z"/><circle cx="12" cy="12" r="3.5"/></svg>
+                            </button>
                         </div>
-                        <button type="button" id="more-depths" aria-controls="id_depth">More depths</button>
-                        <div class="help-text" id="depth-help" aria-live="polite">
-                            <strong>1 hop is usually enough.</strong> Each hop follows another level of links.
-                            <span hidden>Use strict filters here. Each extra hop can multiply the URL count.</span>
-                        </div>
+                        <div class="help-text" id="depth-help" hidden>Use strict filters here. Each extra hop can multiply the URL count.</div>
                         {% if form.depth.errors %}
                             <div class="error">{{ form.depth.errors }}</div>
                         {% endif %}
