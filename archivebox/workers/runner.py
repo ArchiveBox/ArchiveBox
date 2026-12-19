@@ -523,13 +523,18 @@ class CrawlRunner:
         if self._run_task is not None and not self._run_task.done():
             self._run_task.cancel()
 
-    async def crawl_is_cancelled(self) -> bool:
-        from archivebox.crawls.models import Crawl
-
+    async def _execution_stop_requested(self) -> bool:
         if self._signal_abort_requested or crawl_claim_lost():
             return True
         if self.keep_running is not None and not await sync_to_async(self.keep_running, thread_sensitive=True)():
             self._execution_interrupted = True
+            return True
+        return False
+
+    async def crawl_is_cancelled(self) -> bool:
+        from archivebox.crawls.models import Crawl
+
+        if await self._execution_stop_requested():
             return True
         if self.allow_maintenance_on_inactive_crawl:
             # SEALED is the normal terminal state of a finished crawl, not a
@@ -550,11 +555,21 @@ class CrawlRunner:
             return await self.crawl_is_cancelled()
         return self._signal_abort_requested
 
-    async def crawl_is_paused(self) -> bool:
+    async def admission_stopped(self, *, refresh_config: bool = False) -> bool:
         from archivebox.crawls.models import Crawl
 
-        crawl = await Crawl.objects.only("status").aget(id=self.crawl.id)
-        return crawl.is_paused
+        if await self._execution_stop_requested():
+            return True
+        # Pause only stops admission. Read it and cancellation from the same
+        # row so a pause turning into a cancellation cannot slip between polls.
+        maintenance = self.allow_maintenance_on_inactive_crawl
+        if refresh_config:
+            # Refill needs current config and persona, never the URL intake.
+            await self.crawl.arefresh_from_db(fields=["status", "config", "persona"])
+            crawl = self.crawl
+        else:
+            crawl = await Crawl.objects.only("status").aget(id=self.crawl.id)
+        return not maintenance and (crawl.is_paused or crawl.status == Crawl.StatusChoices.SEALED)
 
     async def stop_requested_snapshots(self) -> None:
         from archivebox.core.models import Snapshot
@@ -724,7 +739,7 @@ class CrawlRunner:
         # Foreground callers and shared-collection runners retain the bus
         # while waiting. A single-node scheduler can reconsider other work.
         while True:
-            if await self.crawl_is_cancelled() or (await self.crawl_is_paused() and not self.allow_maintenance_on_inactive_crawl):
+            if await self.admission_stopped():
                 return False
             self._resource_deferred = await sync_to_async(defer_crawl_for_resources, thread_sensitive=True)(
                 self.crawl,
@@ -756,9 +771,7 @@ class CrawlRunner:
         ):
             self._resource_deferred = True
             return
-        if await self.crawl_is_cancelled():
-            return
-        if await self.crawl_is_paused() and not self.allow_maintenance_on_inactive_crawl:
+        if await self.admission_stopped():
             return
         task = self.snapshot_tasks.get(snapshot_id)
         if task is not None and not task.done():
@@ -866,9 +879,7 @@ class CrawlRunner:
                 except Exception as err:
                     task_errors.append(err)
                     stop_scheduling = True
-            if self.snapshot_tasks and (
-                await self.crawl_is_cancelled() or (await self.crawl_is_paused() and not self.allow_maintenance_on_inactive_crawl)
-            ):
+            if self.snapshot_tasks and await self.admission_stopped():
                 stop_scheduling = True
             if not stop_scheduling:
                 await refill()
@@ -1038,12 +1049,9 @@ class CrawlRunner:
             return
         if not isinstance(get_current_event(), CrawlStartEvent):
             return
-        if await self.crawl_is_cancelled():
-            return
-        if await self.crawl_is_paused() and not self.allow_maintenance_on_inactive_crawl:
+        if await self.admission_stopped(refresh_config=True):
             return
 
-        await sync_to_async(self.crawl.refresh_from_db, thread_sensitive=True)()
         config = await sync_to_async(lambda: get_config(crawl=self.crawl, overrides=self.config_overrides), thread_sensitive=True)()
         self.max_concurrent_snapshots = resource_admission.snapshot_limit(int(config["CRAWL_MAX_CONCURRENT_SNAPSHOTS"]))
 
@@ -1551,9 +1559,7 @@ class CrawlRunner:
                     async def enqueue_explicit_batch(slots: int) -> bool:
                         nonlocal next_snapshot
                         for snapshot_id in snapshot_ids[next_snapshot : next_snapshot + slots]:
-                            if await self.crawl_is_cancelled():
-                                return False
-                            if await self.crawl_is_paused() and not self.allow_maintenance_on_inactive_crawl:
+                            if await self.admission_stopped():
                                 return False
                             await self.enqueue_snapshot(snapshot_id)
                             if self._resource_deferred:
@@ -1610,9 +1616,7 @@ class CrawlRunner:
                     if self._initial_snapshot_admitted:
                         slots = max(1, slots)
                     for snapshot_id in snapshot_ids[:slots]:
-                        if await self.crawl_is_cancelled():
-                            break
-                        if await self.crawl_is_paused():
+                        if await self.admission_stopped():
                             break
                         await self.enqueue_snapshot(snapshot_id)
                     await self.wait_for_snapshot_tasks()

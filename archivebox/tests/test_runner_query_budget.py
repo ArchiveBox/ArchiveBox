@@ -173,3 +173,46 @@ def test_hook_abort_checks_reuse_crawl_watcher(cached_abxpkg_lib_dir):
     result = snapshot.archiveresult_set.get(plugin="hashes")
     assert result.status == "succeeded"
     assert (snapshot.output_dir / "hashes/hashes.json").is_file()
+
+
+def test_paused_admission_reads_crawl_status_once():
+    from asgiref.sync import async_to_sync
+    from archivebox.crawls.models import Crawl
+    from archivebox.workers.runner import CrawlRunner
+
+    crawl = Crawl.objects.create(urls="https://www.postgresql.org/", status=Crawl.StatusChoices.STARTED)
+    runner = CrawlRunner(crawl, show_progress=False)
+    Crawl.objects.filter(pk=crawl.pk).update(status=Crawl.StatusChoices.PAUSED)
+    with CaptureQueriesContext(connection) as queries:
+        assert not async_to_sync(runner.wait_for_resource_admission)()
+    reads = [q["sql"] for q in queries if 'FROM "crawls_crawl"' in q["sql"]]
+    assert len(reads) == 1, reads
+    assert '"urls"' not in reads[0]
+    # Pausing stops new captures while the watcher lets active hooks finish.
+    assert not async_to_sync(runner.crawl_is_cancelled)()
+    Crawl.objects.filter(pk=crawl.pk).update(status=Crawl.StatusChoices.SEALED)
+    assert not async_to_sync(runner.wait_for_resource_admission)()
+    assert async_to_sync(runner.crawl_is_cancelled)()
+
+
+def test_refill_refreshes_status_and_config_without_crawl_intake():
+    from asgiref.sync import async_to_sync
+    from archivebox.crawls.models import Crawl
+    from archivebox.workers.runner import CrawlRunner
+
+    crawl = Crawl.objects.create(urls="https://www.sqlite.org/\n" * 40000, status=Crawl.StatusChoices.STARTED)
+    runner = CrawlRunner(crawl, show_progress=False)
+    Crawl.objects.filter(pk=crawl.pk).update(config={"CRAWL_MAX_CONCURRENT_SNAPSHOTS": 4})
+    with CaptureQueriesContext(connection) as queries:
+        assert not async_to_sync(runner.admission_stopped)(refresh_config=True)
+    assert len(queries) == 1, queries.captured_queries
+    sql = queries[0]["sql"]
+    assert '"urls"' not in sql
+    assert '"persona_id"' in sql
+    assert runner.crawl.config == {"CRAWL_MAX_CONCURRENT_SNAPSHOTS": 4}
+    Crawl.objects.filter(pk=crawl.pk).update(status=Crawl.StatusChoices.PAUSED)
+    assert async_to_sync(runner.admission_stopped)(refresh_config=True)
+    Crawl.objects.filter(pk=crawl.pk).update(status=Crawl.StatusChoices.STARTED)
+    assert not async_to_sync(runner.admission_stopped)(refresh_config=True)
+    Crawl.objects.filter(pk=crawl.pk).update(status=Crawl.StatusChoices.SEALED)
+    assert async_to_sync(runner.admission_stopped)(refresh_config=True)
