@@ -154,7 +154,7 @@ def _save_archiveresult_event_to_db(
     with _perf_span("archivebox.ArchiveResultService.on_ArchiveResultEvent.resolve_output_metadata"):
         output_files, output_size, output_mimetypes = _resolve_output_metadata(event.output_files)
 
-    process = None
+    process_id = None
     if process_started is not None:
         with _perf_span("archivebox.ArchiveResultService.on_ArchiveResultEvent.process_lookup"):
             started_at = parse_event_datetime(process_started.start_ts)
@@ -167,7 +167,9 @@ def _save_archiveresult_event_to_db(
             )
             if process_started.pid:
                 process_query = process_query.filter(pid=process_started.pid)
-            process = process_query.order_by("-modified_at").first()
+            # Only the foreign key is needed. Fetching the full row transfers
+            # the hook environment and both logs over the network for every result.
+            process_id = process_query.order_by("-modified_at").values_list("id", flat=True).first()
 
     with _perf_span("archivebox.ArchiveResultService.on_ArchiveResultEvent.prepare_defaults"):
         start_ts = parse_event_datetime(event.start_ts)
@@ -183,8 +185,8 @@ def _save_archiveresult_event_to_db(
             "end_ts": end_ts,
             "notes": event.error or "",
         }
-        if process is not None:
-            defaults["process_id"] = process.id
+        if process_id is not None:
+            defaults["process_id"] = process_id
 
     with _perf_span("archivebox.ArchiveResultService.on_ArchiveResultEvent.result_get_or_create"):
         result, _created = ArchiveResult.get_or_create_by_hook(
