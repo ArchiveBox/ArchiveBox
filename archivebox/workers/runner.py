@@ -358,7 +358,7 @@ class CrawlRunner:
         self.shared_files = hasattr(self.process_service, "shared_file") and hasattr(results, "shared_file")
         if self.shared_files:
             self.process_service.shared_file = results.shared_file = _shared_download
-        ArchiveResultService(self.bus)
+        self.results = ArchiveResultService(self.bus)
         self.requested_plugins = selected_plugins
         self.selected_plugins = selected_plugins
         self.initial_snapshot_ids = snapshot_ids
@@ -1809,6 +1809,10 @@ class CrawlRunner:
                     finally:
                         close_old_connections()
 
+                from archivebox.services.snapshot_preview import SnapshotPreview
+
+                preview = self.results.previews[snapshot_id] = SnapshotPreview(snapshot_service)
+                await preview.start(snapshot_service)
                 await asyncio.to_thread(publish_input)
 
             preparation_handler = self.bus.on(SnapshotEvent, prepare_snapshot)
@@ -1895,6 +1899,8 @@ class CrawlRunner:
             finally:
                 self.bus.off(SnapshotEvent, preparation_handler)
                 self.bus.off(SnapshotCleanupEvent, cleanup_handler)
+                if preview := self.results.previews.pop(snapshot_id, None):
+                    preview.close()
                 snapshot_service.close()
                 # Projection and snapshot cleanup have finished. Historical
                 # capture results now live in the database; only active work

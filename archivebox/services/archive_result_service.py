@@ -356,6 +356,7 @@ class ArchiveResultService(BaseService):
         # A crawl can project hundreds of thousands of hook results. Completed
         # keys must not retain one lock forever; holders and waiters keep their
         # local strong reference until projection ends, preserving serialization.
+        self.previews = {}
         self._save_locks: WeakValueDictionary[tuple[str, str, str], asyncio.Lock] = WeakValueDictionary()
         super().__init__(bus)
         self.bus.on(ArchiveResultEvent, self.on_ArchiveResultEvent__save_to_db)
@@ -394,6 +395,8 @@ class ArchiveResultService(BaseService):
                 raise
             if snapshot is None:
                 return
+            if preview := self.previews.get(event.snapshot_id):
+                await preview.update(event)
             # Archive storage may block on remote reads. Keep title/URL discovery
             # outside Django's shared executor so one hook cannot prevent other
             # hooks from persisting their result before the event deadline.

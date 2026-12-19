@@ -15,6 +15,7 @@ from urllib.parse import urlparse, urlsplit
 
 from django.conf import settings
 from django.contrib import admin
+from django.core.cache import caches
 from django.core.exceptions import ObjectDoesNotExist, ValidationError
 from django.db import IntegrityError, connections, models, transaction
 from django.db.models import Case, F, Q, QuerySet, Sum, Value, When
@@ -4388,6 +4389,10 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
 
         return snapshot
 
+    @cached_property
+    def live_preview(self):
+        return caches["thumbnails"].get(f"live:{self.pk}", (0, "", ""))
+
     def get_progress_stats(self, *, counts=None, expected=0) -> dict:
         """
         Get progress statistics for this snapshot's archiving process.
@@ -4416,7 +4421,7 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
 
         # ArchiveResults appear as hooks start. Use the same denominator on
         # the first paint and on refresh, even when only wget has finished.
-        total = max(observed, expected)
+        total = max(observed, self.live_preview[0] if self.status == "started" else 0, expected)
         completed = counts["succeeded"] + counts["failed"] + counts["skipped"] + counts["noresults"]
         return {
             **{key: counts[key] for key in ("succeeded", "failed", "skipped", "noresults")},
