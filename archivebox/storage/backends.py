@@ -231,8 +231,11 @@ class ArchiveStorage(FileSystemStorage):
             # body directly, preserving configured decoding and request options.
             stream = isinstance(backend, ArchiveS3Storage) and not backend.gzip and not backend.get_object_parameters(name)
             with read_remote(name, lambda: backend.open_body(name) if stream else backend.open(name, "rb")) as remote:
-                path.parent.mkdir(parents=True, exist_ok=True)
-                with tempfile.NamedTemporaryFile(dir=path.parent, prefix=".archivebox-", delete=False) as tmp:
+                parent = path.parent
+                # mkdir can block on the parent inode even if the directory already exists.
+                if not parent.is_dir():
+                    parent.mkdir(parents=True, exist_ok=True)
+                with tempfile.NamedTemporaryFile(dir=parent, prefix=".archivebox-", delete=False) as tmp:
                     try:
                         for chunk in remote.iter_chunks(chunk_size=1024 * 1024) if stream else remote.chunks():
                             tmp.write(chunk)

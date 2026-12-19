@@ -481,6 +481,37 @@ def test_remote_restore_releases_database_and_filesystem_locks(snapshot, setting
     assert output.read_text() == snapshot.url
 
 
+@pytest.mark.parametrize("directory_exists", [True, False], ids=["existing-directory", "missing-directory"])
+def test_restore_creates_only_missing_directories(snapshot, settings, tmp_path, monkeypatch, directory_exists):
+    from django.core.files.base import ContentFile
+
+    settings.STORAGES = {
+        **settings.STORAGES,
+        "archive_remote": {"BACKEND": "django.core.files.storage.FileSystemStorage", "OPTIONS": {"location": tmp_path / "bucket"}},
+    }
+    output = snapshot.output_dir / "readability" / "content.txt"
+    output.parent.parent.mkdir(parents=True, exist_ok=True)
+    if directory_exists:
+        output.parent.mkdir(parents=True, exist_ok=True)
+    name = output.relative_to(CONSTANTS.ARCHIVE_DIR).as_posix()
+    payload = b"archived content"
+    assert storages["archive_remote"].save(name, ContentFile(payload)) == name
+
+    mkdir = Path.mkdir
+    output_mkdirs = []
+
+    def count_output_mkdir(path, *args, **kwargs):
+        if path == output.parent:
+            output_mkdirs.append(path)
+        return mkdir(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "mkdir", count_output_mkdir)
+    restored = storages["archive"].restore(name, recorded=False)
+    assert restored == output
+    assert restored.read_bytes() == payload
+    assert len(output_mkdirs) == (0 if directory_exists else 1)
+
+
 def test_recorded_metadata_needs_no_remote_access(snapshot, settings, tmp_path):
     # A real filesystem with a regular file where the bucket directory should
     # be causes any attempted listing or open underneath it to fail.
