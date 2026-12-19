@@ -49,6 +49,7 @@ def test_snapshot_rules(initialized_archive):
     from archivebox.api.snapshot_rules import tick
     from archivebox.core.models import ArchiveResult, Snapshot, Tag
     from archivebox.crawls.models import Crawl
+    from archivebox.machine.models import Process
     from archivebox.personas.models import Persona
 
     admin_user = get_user_model().objects.create_superuser(username="collector", password="testpassword")
@@ -146,6 +147,12 @@ def test_snapshot_rules(initialized_archive):
     assert set(retry.snapshot_set.get().tags.values_list("name", flat=True)) == {"retry", "retries=1", "research"}
     repeated = retry.snapshot_set.get()
     assert set(failed.tags.values_list("name", flat=True)) == {"research", f"retried={timezone.localdate(repeated.created_at)}"}
+    # A fresh runner has no in-memory delivery history. The search must
+    # exclude the marked source before a second Python action is launched.
+    actions = Process.objects.filter(worker_type="rule", env__ARCHIVEBOX_RULE_ID=str(retry_rule.pk))
+    assert actions.count() == 1
+    tick(set())
+    assert actions.count() == 1, actions.count()
     ArchiveResult.objects.create(snapshot=repeated, plugin="singlefile", status="failed")
     ArchiveResult.objects.filter(snapshot=repeated).update(modified_at=old, start_ts=old, end_ts=old)
     Snapshot.objects.filter(pk=repeated.pk).update(status="sealed", retry_at=None, modified_at=old)

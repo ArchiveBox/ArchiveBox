@@ -134,7 +134,8 @@ with sqlite_immediate_transaction_mode("default"), transaction.atomic():
                 "type": "search",
                 "periodic": True,
                 "query": (
-                    "status:sealed ~modified_at__past_days:4 ~downloaded_at__past_days:4 AND (\n"
+                    "status:sealed ~modified_at__past_days:4 ~downloaded_at__past_days:4\n"
+                    "~tags__name__istartswith:retried= AND (\n"
                     "  (tags__name__exact:stalled AND ~tags__name__exact:retry) OR\n"
                     "  (failed_plugins__gte:4 AND failed_plugins__gte:saved_plugins) OR\n"
                     "  (failed_plugins__gt:0 AND saved_plugins__exact:0)\n)"
