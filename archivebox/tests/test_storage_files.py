@@ -275,6 +275,66 @@ def test_upload_continues_past_slow_object_in_first_batch(snapshot, settings, tm
         assert saved[path.relative_to(remote).as_posix()][-1] == hashlib.sha256(image).hexdigest()
 
 
+def test_large_upload_checkpoint_writes_scale_with_outputs(snapshot, settings, tmp_path):
+    import sys
+
+    from archivebox.storage.workers import checkpoint_path, read_checkpoint, save_checkpoint, upload
+
+    bucket = tmp_path / "bucket"
+    settings.STORAGES = {
+        **settings.STORAGES,
+        "archive_remote": {"BACKEND": "django.core.files.storage.FileSystemStorage", "OPTIONS": {"location": bucket}},
+    }
+    root = snapshot.output_dir
+    assets = root / "responses"
+    assets.mkdir(parents=True)
+    body = (Path(__file__).parent / "fixtures/redirected-image/image.png").read_bytes()
+    for i in range(1025):
+        (assets / f"{i}.png").write_bytes(body)
+    assert snapshot.seal()
+    checkpoint = checkpoint_path(storages["archive"], snapshot)
+    sizes = []
+    first = None
+
+    def observe(frame, event, arg):
+        nonlocal first
+        if event == "return" and frame.f_code is save_checkpoint.__code__ and frame.f_locals["path"] == checkpoint:
+            sizes.append(checkpoint.stat().st_size)
+            if first is None:
+                first = checkpoint.read_bytes()
+
+    previous = sys.getprofile()
+    sys.setprofile(observe)
+    try:
+        upload("snapshot", snapshot.pk)
+    finally:
+        sys.setprofile(previous)
+
+    # Count actual bytes replaced on disk. Each intermediate file should
+    # cover at least twice the progress of the previous one, plus a final flush.
+    assert 0 < sizes[0] < sizes[-1]
+    assert sum(sizes) <= 3 * sizes[-1]
+    saved = read_checkpoint(checkpoint)
+    remote = bucket / assets.relative_to(CONSTANTS.ARCHIVE_DIR)
+    assert len(list(remote.iterdir())) == 1025
+    digest = hashlib.sha256(body).hexdigest()
+    for path in remote.iterdir():
+        assert saved[f"responses/{path.name}"][-1] == digest == hashlib.sha256(path.read_bytes()).hexdigest()
+
+    # A killed worker can leave more objects in the bucket than in the
+    # checkpoint. Resume by comparing those objects, never overwriting them.
+    assert first is not None
+    checkpoint.write_bytes(first)
+    pending = next(name for name in saved if name.startswith("responses/") and name not in json.loads(first))
+    conflict = remote / Path(pending).name
+    conflict.write_bytes(b"changed")
+    with pytest.raises(FileExistsError):
+        upload("snapshot", snapshot.pk)
+    assert conflict.read_bytes() == b"changed"
+    del saved[pending]
+    assert read_checkpoint(checkpoint) == saved
+
+
 def test_storage_rejects_invalid_names_and_external_symlinks(tmp_path):
     from django.core.exceptions import SuspiciousFileOperation
 

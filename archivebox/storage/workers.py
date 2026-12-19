@@ -344,9 +344,10 @@ def _upload_capture(capture, storage, since, candidates, stack, previews):
     failure = None
     total = last_used = 0
     jobs = {}
+    checkpoint_size = len(completed)
 
     def finish_uploads(keep=0):
-        nonlocal failure
+        nonlocal failure, checkpoint_size
         if not jobs:
             return
         replaced = []
@@ -374,7 +375,13 @@ def _upload_capture(capture, storage, since, candidates, stack, previews):
             # One queue entry per peer and batch, only after successful
             # publication. Local reads never need to ask another machine.
             queue_peer_cleanup(capture, replaced=replaced)
-        save_checkpoint(checkpoint, completed)
+        # Every checkpoint rewrites the whole inventory. Doubling the number
+        # of saved entries between writes keeps total disk traffic linear.
+        # A restart compares uncheckpointed objects against the bucket. Flush
+        # replacements immediately and always persist the final partial batch.
+        if not keep or replaced or len(completed) >= 2 * checkpoint_size:
+            save_checkpoint(checkpoint, completed)
+            checkpoint_size = len(completed)
 
     batch_size = 64
     for batch in batched(chain((first,), paths), batch_size):
