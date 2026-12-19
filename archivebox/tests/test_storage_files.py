@@ -794,6 +794,29 @@ def test_cold_replay_folds_unicode_keys_for_ascii_requests(snapshot, settings, c
     assert not (tmp_path / "bucket").exists()
 
 
+def test_s3_listing_timestamp_decoder_preserves_object_versions():
+    from datetime import UTC, datetime
+    from botocore.utils import parse_timestamp
+    from archivebox.storage.s3 import ArchiveS3Storage
+
+    # B2 disables conditional creates. Its listings and AWS listings must
+    # still feed the same precise replacement and conflict checks.
+    for endpoint in (None, "https://s3.us-west-002.backblazeb2.com"):
+        storage = ArchiveS3Storage(bucket_name="archivebox", endpoint_url=endpoint)
+        session = storage._create_session()
+        parser = session._session.get_component("response_parser_factory").create_parser("rest-xml")
+        for stamp in ("2026-12-19T11:05:46.465Z", "2026-12-19T11:05:46.465123Z", "2026-12-19T11:05:46Z"):
+            modified = parser._timestamp_parser(stamp)
+            assert modified == parse_timestamp(stamp)
+            assert modified.tzinfo is UTC
+        assert parser._timestamp_parser("2026-12-19T11:05:46.465Z") == datetime(2026, 12, 19, 11, 5, 46, 465000, tzinfo=UTC)
+        # HEAD/GET responses use HTTP dates. Other SDK protocols accept epochs.
+        for stamp in ("Sat, 19 Dec 2026 11:05:46 GMT", "2026-12-19T12:05:46.465+01:00", 1797678346):
+            assert parser._timestamp_parser(stamp) == parse_timestamp(stamp)
+        with pytest.raises(ValueError):
+            parser._timestamp_parser("2026-12-32T11:05:46.465Z")
+
+
 @pytest.mark.parametrize(
     ("endpoint", "override", "conditional"),
     [

@@ -9,6 +9,7 @@ import re
 import zlib
 from collections import OrderedDict
 from contextlib import closing
+from datetime import datetime
 from functools import cached_property
 from pathlib import PurePosixPath
 from threading import Lock
@@ -19,6 +20,7 @@ from uuid import UUID
 from boto3.s3.transfer import create_transfer_manager
 from botocore.config import Config
 from botocore.exceptions import ClientError
+from botocore.utils import parse_timestamp
 from django.core.exceptions import SuspiciousFileOperation
 from django.core.files import File
 from storages.backends.s3 import S3Storage
@@ -26,6 +28,15 @@ from storages.utils import clean_name
 
 from archivebox.config.constants import CONSTANTS
 from .backends import valid_name
+
+
+def parse_s3_timestamp(value):
+    # Every LIST object has a LastModified. Avoid dateutil's general date
+    # tokenizer for UTC ISO timestamps, keeping subsecond version precision.
+    # HTTP header dates, epochs and other formats still use the SDK parser.
+    if isinstance(value, str) and value.endswith("Z") and value[10:11] == "T":
+        return datetime.fromisoformat(value)
+    return parse_timestamp(value)
 
 
 def linked_snapshot(root, target):
@@ -112,6 +123,9 @@ class ArchiveS3Storage(S3Storage):
 
     def _create_session(self):
         session = super()._create_session()
+        # Limit this parser to the storage session, including B2 clients
+        # which return before conditional-write handlers are registered.
+        session._session.get_component("response_parser_factory").set_parser_defaults(timestamp_parser=parse_s3_timestamp)
         if not self.if_none_match:
             return session
 

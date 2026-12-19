@@ -68,7 +68,8 @@ def test_process_completed_persists_with_uncached_network_interface(tmp_path, re
 
 
 @pytest.mark.django_db(transaction=True)
-def test_real_hook_persists_exact_runtime_logs_across_completion(tmp_path, cached_abxpkg_lib_dir, snapshot):
+@pytest.mark.parametrize("subscribed", [False, True])
+def test_real_hook_persists_exact_runtime_logs_across_completion(tmp_path, cached_abxpkg_lib_dir, snapshot, subscribed):
     import asyncio
     import os
     import sys
@@ -166,16 +167,32 @@ def test_real_hook_persists_exact_runtime_logs_across_completion(tmp_path, cache
     from django.db import connection
     from django.test.utils import CaptureQueriesContext
 
+    from archivebox.api.models import Rule
     from archivebox.core.models import ArchiveResult
     from archivebox.services.archive_result_service import mark_archiveresult_started
+
+    if subscribed:
+        rule = Rule(
+            name="result completion",
+            ref="archivebox.core.models.ArchiveResult",
+            signal="CAPTURE_COMPLETED",
+            actions=[{"type": "python", "code": "import sys; print(sys.stdin.read())"}],
+        )
+        rule.full_clean()
+        rule.save()
 
     manifest = {"source.txt": {"size": (output_dir.parent / "source.txt").stat().st_size}}
     for index in (0, 1):
         with CaptureQueriesContext(connection) as queries:
             mark_archiveresult_started(started[index], snapshot_id=str(snapshot.pk), process_id=str(processes[index].pk))
-        # Webhook subscriptions and status transitions have separate queries.
+        # Only a subscribed retry needs the previous status. A new hook or
+        # an unsubscribed write must finish with just the identity join.
         lookups = [q["sql"] for q in queries if 'FROM "core_snapshot"' in q["sql"] or 'FROM "core_archiveresult"' in q["sql"]]
-        assert len(lookups) == 1 + index  # The retry also reads the previous status for webhooks.
+        if subscribed and index:
+            assert len(lookups) == 2
+            assert '"core_archiveresult"."status"' in lookups[1]
+        else:
+            assert len(lookups) == 1
         assert 'LEFT OUTER JOIN "core_archiveresult"' in lookups[0]
         assert '"core_snapshot"."config"' not in lookups[0]
         assert all('"output_files"' not in sql for sql in lookups[1:])
