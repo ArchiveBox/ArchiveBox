@@ -601,6 +601,50 @@ def test_cache_reclaims_uploaded_sealed_outputs_without_remote_io(snapshot, sett
     assert output.read_bytes() == original
 
 
+def test_eviction_rechecks_snapshot_and_catalog_together(snapshot, settings, tmp_path, django_assert_num_queries):
+    import time
+
+    from archivebox.storage.workers import checkpoint_path, read_checkpoint, reconcile, trim_snapshot
+
+    bucket = tmp_path / "bucket"
+    settings.STORAGES = {
+        **settings.STORAGES,
+        "archive_remote": {"BACKEND": "django.core.files.storage.FileSystemStorage", "OPTIONS": {"location": bucket}},
+    }
+    storage = storages["archive"]
+    root = snapshot.output_dir / "screenshot"
+    root.mkdir(parents=True, exist_ok=True)
+    image = (Path(__file__).parents[2] / "publicsite/assets/social-card.png").read_bytes()
+    files = {"screenshot.json": b'{"height": 630}', "screenshot.png": image}
+    for name, data in files.items():
+        (root / name).write_bytes(data)
+    ArchiveResult.objects.create(
+        snapshot=snapshot,
+        plugin="screenshot",
+        status="succeeded",
+        output_files={name: {"size": len(data)} for name, data in files.items()},
+    )
+    assert snapshot.seal()
+    reconcile(storage, {})
+    checkpoint = checkpoint_path(storage, snapshot)
+    # A rerun queued after the full scan must still protect both local files.
+    snapshot.config = {"RETRY_PLUGINS": ["screenshot"]}
+    snapshot.save(update_fields=["config"])
+    assert trim_snapshot(storage, snapshot.pk, checkpoint, len(image), time.time()) == 0
+    assert all((root / name).read_bytes() == data for name, data in files.items())
+    snapshot.config = {}
+    snapshot.save(update_fields=["config"])
+    # Load the snapshot, its files and one final eligibility check for the
+    # largest output. Reclaiming it alone satisfies this pass's excess.
+    with django_assert_num_queries(3):
+        assert trim_snapshot(storage, snapshot.pk, checkpoint, len(image), time.time()) == len(image)
+    assert not (root / "screenshot.png").exists()
+    assert (root / "screenshot.json").read_bytes() == files["screenshot.json"]
+    assert "screenshot/screenshot.png" not in read_checkpoint(checkpoint)
+    for name, data in files.items():
+        assert (bucket / (root / name).relative_to(CONSTANTS.ARCHIVE_DIR)).read_bytes() == data
+
+
 def test_eviction_keeps_a_concurrent_replacement(tmp_path):
     from archivebox.storage.workers import remove_uploaded
 

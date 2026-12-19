@@ -523,6 +523,20 @@ def upload(kind, pk):
     upload_capture(capture, storage)
 
 
+def with_snapshot_paths(rows):
+    # Checkpoint names include the full output path, including the crawl
+    # owner's username. Load its components together without the crawl body.
+    return rows.select_related("crawl__created_by").only(
+        "id",
+        "url",
+        "fs_version",
+        "bookmarked_at",
+        "timestamp",
+        "created_at",
+        "crawl__created_by__username",
+    )
+
+
 def sealed_captures(since, retry):
     from django.db.models import Q
     from archivebox.core.models import Snapshot
@@ -539,15 +553,7 @@ def sealed_captures(since, retry):
         # Limit each query to one page. An iterator with an open database cursor
         # can hold a SQLite read transaction throughout a slow remote upload.
         if model is Snapshot:
-            rows = rows.select_related("crawl__created_by").only(
-                "id",
-                "url",
-                "fs_version",
-                "bookmarked_at",
-                "timestamp",
-                "created_at",
-                "crawl__created_by__username",
-            )
+            rows = with_snapshot_paths(rows)
         else:
             rows = rows.select_related("created_by").only("id", "created_at", "urls", "created_by__username")
         rows = rows.order_by("-pk")
@@ -598,11 +604,13 @@ def remove_uploaded(path, info, digest):
 
 
 def trim_snapshot(storage, pk, checkpoint, excess, cutoff):
+    from django.db.models import Exists
+
     from archivebox.core.models import Snapshot
     from archivebox.storage.models import File
 
     rows = settled(Snapshot).filter(pk=pk)
-    snapshot = rows.first()
+    snapshot = with_snapshot_paths(rows).first()
     if snapshot is None or checkpoint_path(storage, snapshot) != checkpoint:
         return 0
     root = snapshot.output_dir
@@ -615,7 +623,9 @@ def trim_snapshot(storage, pk, checkpoint, excess, cutoff):
     outputs = File.objects.filter(snapshot=snapshot, archiveresult__snapshot=snapshot).values_list("path", "size")
     prefix = root.relative_to(storage.location).as_posix() + "/"
     freed = 0
-    for name, size in outputs:
+    # Within the oldest capture, reclaim the largest files first. A single
+    # PDF can satisfy the excess without touching thousands of small assets.
+    for name, size in outputs.order_by("-size"):
         key = name.removeprefix(prefix)
         if not size or key not in completed:
             continue
@@ -638,9 +648,12 @@ def trim_snapshot(storage, pk, checkpoint, excess, cutoff):
             continue
         # The upload already succeeded for this destination and fingerprint.
         # Recheck only local state in case a rerun or writer took over.
-        if not rows.exists():
-            break
-        if not outputs.filter(path=name, size=size).exists():
+        # Check both conditions in the same database snapshot. A separate
+        # query per condition doubles network round trips to a remote index
+        # and leaves a window for a rerun between the two checks.
+        if not outputs.filter(Exists(rows), path=name, size=size).exists():
+            if not rows.exists():
+                break
             continue
         if fingerprint(path.lstat()) != signature[:5]:
             continue
@@ -761,20 +774,7 @@ def run(*, previews=False):
                 if not ids:
                     continue
                 close_old_connections()
-                captures = (
-                    settled(Snapshot)
-                    .filter(pk__in=ids)
-                    .select_related("crawl__created_by")
-                    .only(
-                        "id",
-                        "url",
-                        "fs_version",
-                        "bookmarked_at",
-                        "timestamp",
-                        "created_at",
-                        "crawl__created_by__username",
-                    )
-                )
+                captures = with_snapshot_paths(settled(Snapshot).filter(pk__in=ids))
                 for capture in captures:
                     try:
                         upload_capture(capture, storage, previews=True)
