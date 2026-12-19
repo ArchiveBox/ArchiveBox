@@ -41,3 +41,50 @@ def test_cli_crawl_captures_background_screenshots(tmp_path, browser_runtime):
     images = list((tmp_path / "archive" / "users").glob("*/snapshots/**/screenshot/screenshot.png"))
     assert len(images) == 2
     assert all(image.read_bytes().startswith(b"\x89PNG\r\n\x1a\n") and image.stat().st_size > 1000 for image in images)
+
+
+@pytest.mark.timeout(180, func_only=True)
+def test_breadth_first_downloads_before_navigation_and_hashes_after_cleanup(initialized_archive, recursive_test_site, browser_runtime):
+    import json
+    from itertools import pairwise
+
+    from archivebox.tests.conftest import run_archivebox_cmd, run_queued_crawls
+
+    env = {**os.environ, "ABXPKG_LIB_DIR": str(browser_runtime["lib_dir"]), "ARCHIVEBOX_BREADTH_FIRST": '{"chrome":1,"wget":2,"git":1}'}
+    env.update(resolve_abxpkg_chrome_env(browser_runtime["lib_dir"], env))
+    # The two siblings are eligible together after the warmup. They share a
+    # hostname, so even the early downloads must wait for the previous seal.
+    urls = [recursive_test_site["root_url"], *recursive_test_site["child_urls"][:2]]
+    captured = run_archivebox_cmd(
+        ["add", "--bg", "--plugins=title,wget,git,hashes", "--crawl-max-concurrent-snapshots=2", *urls],
+        cwd=initialized_archive,
+        env=env,
+    )
+    assert captured.returncode == 0, captured.stderr
+    run_queued_crawls(initialized_archive, env=env)
+    with sqlite3.connect(initialized_archive / "index.sqlite3") as db:
+        snapshots = db.execute("SELECT id, status FROM core_snapshot").fetchall()
+        assert len(snapshots) == len(urls)
+        intervals = []
+        for snapshot_id, status in snapshots:
+            assert status == "sealed"
+            rows = db.execute(
+                "SELECT plugin, status, start_ts, end_ts FROM core_archiveresult "
+                "WHERE snapshot_id=? AND (plugin IN ('wget','git','hashes') OR hook_name LIKE '%chrome_navigate')",
+                (snapshot_id,),
+            ).fetchall()
+            assert len(rows) == 4
+            results = {plugin: (status, start, end) for plugin, status, start, end in rows}
+            assert results["wget"][0] == results["chrome"][0] == results["hashes"][0] == "succeeded"
+            assert results["git"][0] == "noresults"
+            intervals.append((min(start for _, _, start, _ in rows), results["hashes"][2]))
+            for plugin in ("wget", "git"):
+                assert results[plugin][1] < results["chrome"][1]
+                assert results[plugin][2] <= results["hashes"][1]
+    intervals.sort()
+    for earlier, later in pairwise(intervals):
+        assert earlier[1] <= later[0]
+    manifests = list((initialized_archive / "archive" / "users").glob("*/snapshots/**/hashes/hashes.json"))
+    assert len(manifests) == len(urls)
+    for manifest in manifests:
+        assert any(entry["path"].startswith("wget/") for entry in json.loads(manifest.read_text())["files"])

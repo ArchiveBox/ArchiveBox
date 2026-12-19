@@ -311,6 +311,12 @@ class CrawlRunner:
 
         self.crawl = crawl
         self.catalog = get_plugin_catalog()
+        self.plugin_queues = None
+        self.initial_concurrency = 1
+        if setting := os.environ.get("ARCHIVEBOX_BREADTH_FIRST"):
+            from archivebox.workers.breadth_first import PluginQueues
+
+            self.plugin_queues = PluginQueues(setting)
         self.bus = create_bus(
             name=_bus_name("ArchiveBox", str(crawl.id)),
             total_timeout=3600.0,
@@ -1024,6 +1030,7 @@ class CrawlRunner:
             crawl_id=str(self.crawl.id),
             minimum_free=minimum_free,
             active_memory=active_memory,
+            initial=self.initial_concurrency,
         )
         return active_snapshot_ids, available_slots, pressure
 
@@ -1479,6 +1486,8 @@ class CrawlRunner:
         derived_config = normalize_runtime_config(self.derived_config)
         output_dir = Path(self.crawl_output_dir)
         plugins = self.catalog.select(self.selected_plugins)
+        if self.plugin_queues is not None:
+            self.initial_concurrency = max((self.plugin_queues.limits.get(name, 1) for name in plugins), default=1)
         config["ABX_RUNTIME"] = "archivebox"
         if self.requested_plugins is not None:
             _enable_requested_plugins(config, plugins)
@@ -1780,7 +1789,12 @@ class CrawlRunner:
                 await asyncio.to_thread(publish_input)
 
             preparation_handler = self.bus.on(SnapshotEvent, prepare_snapshot)
-            snapshot_service = HookSnapshotService(
+            service = HookSnapshotService
+            if self.plugin_queues is not None:
+                from archivebox.workers.breadth_first import BreadthFirstSnapshotService
+
+                service = partial(BreadthFirstSnapshotService, queues=self.plugin_queues)
+            snapshot_service = service(
                 self.bus,
                 url=snapshot["url"],
                 snapshot=abx_snapshot,

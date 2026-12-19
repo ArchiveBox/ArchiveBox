@@ -285,7 +285,7 @@ class ResourceAdmission:
         }
         return limit
 
-    def concurrency_limit(self, ceiling: int, *, pressure: bool, now: float, partial_io: bool = False) -> int:
+    def concurrency_limit(self, ceiling: int, *, pressure: bool, now: float, partial_io: bool = False, initial: int = 1) -> int:
         if pressure and partial_io:
             # One busy mount can stall every active task. Keep serial admission
             # until a fresh PSI sample clears, without restarting the growth
@@ -295,7 +295,10 @@ class ResourceAdmission:
             self._concurrency = max(1, self._concurrency // 2)
             self._last_growth = now
         elif now - self._last_growth >= 10:
-            self._concurrency = min(ceiling, self._concurrency + 1)
+            # After a measured warmup, independent plugin limits can fill
+            # several slots at once. Never jump back up after pressure.
+            target = initial if self._last_growth == float("-inf") else 1
+            self._concurrency = min(ceiling, max(target, self._concurrency + 1))
             self._last_growth = now
         return min(ceiling, self._concurrency)
 
@@ -328,6 +331,7 @@ class ResourceAdmission:
         crawl_id: str | None = None,
         minimum_free: int = 0,
         active_memory: int | None = None,
+        initial: int = 1,
     ) -> tuple[int, str | None]:
         # A partial I/O stall permits one capture. Keep the actual sample for
         # diagnostics even when it only blocks the parallel slots.
@@ -353,7 +357,13 @@ class ResourceAdmission:
             return self.slots_for_headroom(configured, active, observed_cost, headroom), None
         previous_limit = self._concurrency
         # Only partial I/O pressure can reach here with a measured stall.
-        ceiling = self.concurrency_limit(configured, pressure=self._io_stalled, now=time.monotonic(), partial_io=self._io_stalled)
+        ceiling = self.concurrency_limit(
+            configured,
+            pressure=self._io_stalled,
+            now=time.monotonic(),
+            partial_io=self._io_stalled,
+            initial=initial,
+        )
         slots = self.slots_for_headroom(ceiling, active, observed_cost, headroom, active_memory=active_memory)
         first_slot = int(active == 0)
         parallel_headroom = None
