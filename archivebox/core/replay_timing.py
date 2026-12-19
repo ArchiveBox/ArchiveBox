@@ -159,9 +159,36 @@ def replay_io_sample(thread_id, *, include_parent_groups=False):
     # that may contain thousands of outputs.
     frame = sys._current_frames().get(thread_id)
     rewrite_stage = ""
+    restore_stage = ""
+    restore_seen = False
     while frame is not None:
         module = frame.f_globals.get("__name__")
         caller = frame.f_back
+        # Preserve the first (deepest) stage so the upload waiter isn't
+        # mistaken for its enclosing remote open. Only report it for restore.
+        if not restore_stage:
+            function = frame.f_code.co_qualname
+            if module == "archivebox.misc.db" and function == "wait_for_storage_upload":
+                restore_stage = "upload_wait"
+            elif module == "archivebox.storage.backends" and function == "read_remote":
+                restore_stage = "remote_open"
+            elif (module, function) in {
+                ("botocore.response", "StreamingBody.read"),
+                ("botocore.response", "StreamingBody.iter_chunks"),
+                ("django.core.files.base", "File.chunks"),
+            }:
+                restore_stage = "remote_body"
+            elif (
+                caller is not None
+                and caller.f_globals.get("__name__") == "archivebox.storage.backends"
+                and caller.f_code.co_qualname == "ArchiveStorage.restore"
+            ):
+                if module == "threading" and function == "Semaphore.acquire":
+                    restore_stage = "download_permit"
+                elif module == "tempfile" or (module in {"pathlib", "pathlib._local"} and function == "Path.mkdir"):
+                    restore_stage = "local_file"
+        if module == "archivebox.storage.backends" and frame.f_code.co_qualname == "ArchiveStorage.restore":
+            restore_seen = True
         if module == "archivebox.plugins.discovery" and frame.f_code.co_name == "rewrite_plugin_replay_document":
             state = frame.f_locals
             name = state.get("_active_plugin")
@@ -189,6 +216,8 @@ def replay_io_sample(thread_id, *, include_parent_groups=False):
         ):
             path = frame.f_locals.get("fullpath") if include_parent_groups and frame.f_code.co_name == "_open_archive_path" else None
             callsite = f"{frame.f_code.co_name}:{frame.f_lineno}"
+            if frame.f_code.co_name == "open_source" and restore_seen and restore_stage:
+                callsite += f" restore_stage={restore_stage}"
             if frame.f_code.co_name == "_rewrite_replay_document_for_request":
                 callsite += rewrite_stage
             # The same containment open can check the directory or one of its links.

@@ -1925,3 +1925,79 @@ def test_installed_replay_asset_does_not_take_an_ordinary_slot_or_skip_snapshot_
         snapshot.config = {**snapshot.config, "PERMISSIONS": "private"}
         snapshot.save(update_fields=["config"])
         asyncio.run(check_visibility(302))
+
+
+def test_replay_slow_sample_distinguishes_cold_restore_stages(snapshot, settings, tmp_path, client):
+    from tempfile import NamedTemporaryFile
+    from threading import Semaphore, get_ident
+
+    from django.core.files.base import File
+
+    from archivebox.config.constants import CONSTANTS
+    from archivebox.core.replay_timing import replay_io_sample
+    from archivebox.core.routes_util import get_snapshot_host
+    from archivebox.misc.db import wait_for_storage_upload
+    from archivebox.storage.backends import read_remote
+    from archivebox.storage.models import File as StoredFile
+    from archivebox.storage.workers import upload_claim
+
+    bucket = tmp_path / "private-test-bucket"
+    settings.ARCHIVE_STORAGE_CACHE_MAX_BYTES = 1024 * 1024
+    settings.STORAGES = {
+        **settings.STORAGES,
+        "archive_remote": {"BACKEND": "django.core.files.storage.FileSystemStorage", "OPTIONS": {"location": bucket}},
+    }
+    snapshot.config = {"PERMISSIONS": "public"}
+    snapshot.save(update_fields=["config"])
+    assert snapshot.seal()
+    original = b"genuine cold replay fixture"
+    output = snapshot.output_dir / "private-test-output.txt"
+    name = output.relative_to(CONSTANTS.ARCHIVE_DIR).as_posix()
+    StoredFile.objects.bulk_create([StoredFile(snapshot=snapshot, path=name, size=len(original))])
+    remote = bucket / name
+    remote.parent.mkdir(parents=True)
+    remote.write_bytes(original)
+    captured = {}
+    stages = {
+        Semaphore.acquire.__code__: "download_permit",
+        read_remote.__code__: "remote_open",
+        File.chunks.__code__: "remote_body",
+        NamedTemporaryFile.__code__: "local_file",
+        wait_for_storage_upload.__code__: "upload_wait",
+    }
+
+    def collect(frame, event, _arg):
+        if event == "call" and frame.f_code in stages:
+            callsite, _ = replay_io_sample(get_ident())
+            if callsite.startswith("open_source:"):
+                captured[stages[frame.f_code]] = callsite
+
+    def request():
+        previous = sys.getprofile()
+        sys.setprofile(collect)
+        try:
+            return client.get("/private-test-output.txt?raw=1", headers={"Host": get_snapshot_host(str(snapshot.pk))})
+        finally:
+            sys.setprofile(previous)
+
+    cold = request()
+    assert cold.status_code == 200
+    assert b"".join(cold.streaming_content) == original
+    cold.close()
+    assert output.read_bytes() == original
+    assert set(captured) == {"download_permit", "remote_open", "remote_body", "local_file"}
+    assert all(callsite.endswith(f" restore_stage={stage}") for stage, callsite in captured.items())
+    assert not any(secret in str(captured) for secret in (str(bucket), output.name, str(snapshot.pk)))
+
+    captured.clear()
+    warm = request()
+    assert warm.status_code == 200
+    assert b"".join(warm.streaming_content) == original
+    warm.close()
+    assert not captured
+
+    output.unlink()
+    remote.unlink()
+    with upload_claim(snapshot):
+        assert request().status_code == 503
+    assert captured["upload_wait"].endswith(" restore_stage=upload_wait")
