@@ -119,6 +119,10 @@ def rerun_outputs(snapshot, started, prefix):
     # The runner reuses ArchiveResult rows across attempts. A matching PK
     # alone is insufficient proof that this file came from a successful run.
     results = snapshot.archiveresult_set.filter(status="succeeded", start_ts__isnull=False, end_ts__isnull=False).order_by("end_ts")
+    # Multiple hooks publish the same plugin directory. Chrome opens files
+    # before navigation and keeps writing after it. Only accept paths declared
+    # by a successful hook, within this run through its last successful output.
+    ended = max((result.end_ts.timestamp() for result in results), default=started)
     outputs = {}
     for result in results:
         if result.start_ts.timestamp() < started:
@@ -127,7 +131,7 @@ def rerun_outputs(snapshot, started, prefix):
         for key, metadata in manifest.items():
             name = result.output_file_path(key, manifest)
             if name and not metadata.get("is_dir"):
-                outputs[prefix + name] = (result.pk, metadata.get("size"), result.start_ts.timestamp(), result.end_ts.timestamp())
+                outputs[prefix + name] = (result.pk, metadata.get("size"), started, ended)
     # Deleting the last result also rewrites the index. There need not
     # be any successful plugin outputs left to publish alongside it.
     outputs[prefix + CONSTANTS.JSONL_INDEX_FILENAME] = (None, None, started, time.time())
@@ -324,6 +328,7 @@ def _upload_capture(capture, storage, since, candidates, stack, previews):
     # Only the suffix is needed because each checkpoint covers one root.
     prefix = root.relative_to(storage.location).as_posix() + "/"
     marker = checkpoint.with_suffix(".rerun")
+    started = None
     claim = None
     if previews:
         # The main worker may have won the race since the notification.
@@ -421,6 +426,7 @@ def _upload_capture(capture, storage, since, candidates, stack, previews):
             return
         if claim is None:
             claim = stack.enter_context(upload_claim(capture))
+            started = read_checkpoint(marker).get("started")
         if claim.is_set():
             raise RuntimeError(f"Lost upload claim for {capture.pk}")
         if isinstance(capture, Snapshot):
@@ -428,7 +434,7 @@ def _upload_capture(capture, storage, since, candidates, stack, previews):
                 # Publish the catalog before any PUT. A crash, a late file or
                 # another host with no local checkpoint must reconcile that
                 # prefix. Legacy paths may already contain stored aliases.
-                if started := read_checkpoint(marker).get("started"):
+                if started:
                     reruns = rerun_outputs(capture, started, prefix)
                 registered = register_snapshots([capture], ArchiveResult, File, capture._state.db)
                 new = (
@@ -463,6 +469,10 @@ def _upload_capture(capture, storage, since, candidates, stack, previews):
         for name, signature in pending.items():
             replacement = None
             result = reruns.get(name)
+            # Crawl logs have no ArchiveResult. Limit replacements to paths
+            # this worker previously uploaded and the current run rewrote.
+            if started and not isinstance(capture, Snapshot) and name.removeprefix(prefix) in completed:
+                result = (None, None, started, capture.modified_at.timestamp())
             if result and (result[0] is None or result[1] == signature[2]) and result[2] <= signature[4] / 1e9 <= result[3]:
                 replacement = result
             pool = _small_s3_uploads if signature[2] <= 256 * 1024 and isinstance(storage.remote, ArchiveS3Storage) else _uploads
@@ -481,7 +491,7 @@ def _upload_capture(capture, storage, since, candidates, stack, previews):
         for name in missing:
             completed.pop(name, None)
         save_checkpoint(checkpoint, completed)
-    if reruns:
+    if started:
         marker.unlink(missing_ok=True)
     if total and candidates is not None:
         candidates.append((last_used, capture.pk, total, checkpoint))
