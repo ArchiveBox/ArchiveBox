@@ -839,20 +839,28 @@ second = Snapshot.objects.create(crawl=crawl, url="https://www.postgresql.org/ab
 image = (Path(tests.__file__).parent / "fixtures/redirected-image/image.png").read_bytes()
 root = second.output_dir
 dest = bucket / root.relative_to(storage.location)
-paths = ("screenshot/screenshot.png", "favicon/favicon.ico", "screenshot/screenshot-2.png", "responses/image.png")
+previews = (
+    "screenshot/screenshot.png",
+    "favicon/favicon.ico",
+    "screenshot/screenshot-1.png",
+    "chrome_extension_screenshot/screenshot-1.png",
+    "chrome_extension_screenshot/screenshot.png",
+)
+other = ("screenshot/screenshot-2.png", "chrome_extension_screenshot/screenshot-2.png", "responses/image.png")
+paths = previews + other
 for name in paths:
     (root / name).parent.mkdir(parents=True, exist_ok=True)
     (root / name).write_bytes(image)
 with upload_claim(first):
     assert second.seal()
     deadline = time.monotonic() + 10
-    while not all((dest / name).is_file() for name in paths[:2]) or active_upload(f"core.snapshot:{second.pk}"):
+    while not all((dest / name).is_file() for name in previews) or active_upload(f"core.snapshot:{second.pk}"):
         assert time.monotonic() < deadline, "Previews queued behind bulk upload"
         time.sleep(0.05)
     assert active_upload(f"core.snapshot:{first.pk}")
-    assert all((dest / name).read_bytes() == image for name in paths[:2])
-    assert not any((dest / name).exists() for name in paths[2:])
-    assert set(read_checkpoint(checkpoint_path(storage, second))) == set(paths[:2])
+    assert all((dest / name).read_bytes() == image for name in previews)
+    assert not any((dest / name).exists() for name in other)
+    assert set(read_checkpoint(checkpoint_path(storage, second))) == set(previews)
 upload_capture(second, storage)
 assert all((dest / name).read_bytes() == image for name in paths)
 assert set(paths) <= set(read_checkpoint(checkpoint_path(storage, second)))

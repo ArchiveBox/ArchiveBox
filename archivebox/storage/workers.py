@@ -43,7 +43,13 @@ def fingerprint(info):
     return [info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns]
 
 
-_PREVIEWS = {"favicon": "favicon.ico", "screenshot": "screenshot.png"}
+# The card shows page one for tall captures and keeps the original viewport
+# as its fallback. Both URLs can be requested as soon as the snapshot seals.
+_PREVIEWS = {
+    "favicon": ("favicon.ico",),
+    "screenshot": ("screenshot.png", "screenshot-1.png"),
+    "chrome_extension_screenshot": ("screenshot.png", "screenshot-1.png"),
+}
 
 
 def local_outputs(root, base, *, since=0, previews=False):
@@ -66,12 +72,10 @@ def local_outputs(root, base, *, since=0, previews=False):
             children = list(entries)
         for entry in children:
             if previews:
-                # Only the two list images, never numbered screenshots,
-                # response trees, or a partially reconciled capture index.
                 if directory == root:
                     if entry.name not in _PREVIEWS or not entry.is_dir(follow_symlinks=False):
                         continue
-                elif entry.name != _PREVIEWS[os.path.basename(directory)] or not entry.is_file(follow_symlinks=False):
+                elif entry.name not in _PREVIEWS[os.path.basename(directory)] or not entry.is_file(follow_symlinks=False):
                     continue
             if not valid_name(entry.name):
                 continue
