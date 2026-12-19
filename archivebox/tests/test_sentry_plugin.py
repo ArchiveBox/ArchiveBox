@@ -905,9 +905,13 @@ for enabled in [False, True]:
             assert browser_config["user"]["email"] == "apitestadmin@example.com"
             assert browser_config["release"] == "plugin-test@1"
             user_id = browser_config["user"]["id"]
-            replay = session.get(f"{origin}/snapshot/{replay_snapshot_id}/{replay_path}", timeout=10)
+            replay_url = f"{origin}/snapshot/{replay_snapshot_id}/{replay_path}"
+            replay = session.get(replay_url, timeout=10)
             assert replay.status_code == 200, replay.text
-            assert "<title>Root</title>" in replay.text
+            # The installed viewer has its own title. Check the archived title in the saved response.
+            saved = session.get(replay_url, params={"raw": "1"}, timeout=10)
+            assert saved.status_code == 200, saved.text
+            assert "<title>Root</title>" in saved.text
         anonymous = requests.get(f"{origin}/admin/login/", timeout=10)
         assert anonymous.status_code == 200
         assert '"user": null' in anonymous.text
