@@ -674,6 +674,7 @@ def trim_snapshot(storage, pk, checkpoint, excess, cutoff):
 
 
 def reconcile(storage, verified, *, since=None, retry=None, max_bytes=0, min_age=300, wait=None):
+    from archivebox.crawls.models import Crawl
     from django.utils import timezone
 
     if retry is None:
@@ -713,10 +714,15 @@ def reconcile(storage, verified, *, since=None, retry=None, max_bytes=0, min_age
             retry.add(identity)
             # Leave the watermark alone so late files on this node are retried.
             continue
-        except Exception:
-            retry.add(identity)
-            # A single conflict must not strand the next sealed capture.
-            # The next reconciliation retries without advancing this key.
+        except Exception as error:
+            # After takeover, another node can have a different crawl index.
+            # Recheck it on a crawl change or full pass. A snapshot seal cannot
+            # resolve that conflict and should not claim and LIST it again.
+            if isinstance(capture, Crawl) and isinstance(error, FileExistsError):
+                retry.discard(identity)
+                verified.pop(key, None)
+            else:
+                retry.add(identity)
             logger.exception("Upload failed for %s %s", type(capture).__name__, capture.pk)
     if candidates:
         excess = sum(size for _, _, size, _ in candidates) - max_bytes
