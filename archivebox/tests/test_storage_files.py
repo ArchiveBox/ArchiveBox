@@ -174,6 +174,80 @@ def test_upload_is_explicit_and_local_reads_take_precedence(snapshot, settings, 
     assert entry.mimetype == "text/plain"
 
 
+@pytest.mark.parametrize("conflict", [False, True])
+def test_upload_continues_past_slow_object_in_first_batch(snapshot, settings, tmp_path, conflict):
+    import os
+    import time
+    from concurrent.futures import ThreadPoolExecutor
+
+    from archivebox.storage.workers import checkpoint_path, read_checkpoint, upload
+
+    bucket = tmp_path / "bucket"
+    settings.STORAGES = {
+        **settings.STORAGES,
+        "archive_remote": {"BACKEND": "django.core.files.storage.FileSystemStorage", "OPTIONS": {"location": bucket}},
+    }
+    root = snapshot.output_dir
+    remote = bucket / root.relative_to(CONSTANTS.ARCHIVE_DIR)
+    image = (Path(__file__).parent / "fixtures/redirected-image/image.png").read_bytes()
+    (root / "screenshot").mkdir(parents=True, exist_ok=True)
+    (root / "screenshot/screenshot.png").write_bytes(image)
+    (root / "responses").mkdir()
+    for i in range(130):
+        (root / "responses" / str(i)).write_bytes(image)
+    assert snapshot.seal()
+
+    # Hold a real remote comparison open while the remaining workers publish
+    # more than two batches. A batch barrier leaves those workers idle.
+    first = remote / "screenshot/screenshot.png"
+    first.parent.mkdir(parents=True)
+    os.mkfifo(first)
+    siblings = [remote / "responses" / str(i) for i in range(130)]
+
+    def finish_comparison():
+        import errno
+
+        deadline = time.monotonic() + 10
+        while True:
+            try:
+                fd = os.open(first, os.O_WRONLY | os.O_NONBLOCK)
+                break
+            except OSError as exc:
+                if exc.errno != errno.ENXIO or time.monotonic() >= deadline:
+                    raise
+                time.sleep(0.01)
+        os.set_blocking(fd, True)
+        with os.fdopen(fd, "wb") as stream:
+            while time.monotonic() < deadline:
+                if all(path.exists() and path.stat().st_size == len(image) for path in siblings):
+                    break
+                time.sleep(0.01)
+            complete = all(path.exists() and path.stat().st_size == len(image) for path in siblings)
+            stream.write(b"previous" if conflict else image)
+            return complete
+
+    try:
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            finished = pool.submit(finish_comparison)
+            if conflict:
+                with pytest.raises(FileExistsError):
+                    upload("snapshot", snapshot.pk)
+            else:
+                upload("snapshot", snapshot.pk)
+            assert finished.result(), "The slow comparison blocked later batches"
+    finally:
+        first.unlink()
+
+    assert all(path.read_bytes() == image for path in siblings)
+    saved = read_checkpoint(checkpoint_path(storages["archive"], snapshot))
+    if conflict:
+        assert first.relative_to(remote).as_posix() not in saved
+    else:
+        siblings.append(first)
+    for path in siblings:
+        assert saved[path.relative_to(remote).as_posix()][-1] == hashlib.sha256(image).hexdigest()
+
+
 def test_storage_rejects_invalid_names_and_external_symlinks(tmp_path):
     from django.core.exceptions import SuspiciousFileOperation
 

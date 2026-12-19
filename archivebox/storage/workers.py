@@ -8,7 +8,7 @@ import os
 import stat
 import sys
 import time
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import ThreadPoolExecutor, as_completed, wait
 from contextlib import ExitStack, contextmanager
 from datetime import timedelta
 from itertools import batched, chain
@@ -342,7 +342,41 @@ def _upload_capture(capture, storage, since, candidates, stack, previews):
     new = False
     failure = None
     total = last_used = 0
-    for batch in batched(chain((first,), paths), 64):
+    jobs = {}
+
+    def finish_uploads(keep=0):
+        nonlocal failure
+        if not jobs:
+            return
+        replaced = []
+        for job in as_completed(jobs):
+            name, signature, replacement = jobs.pop(job)
+            try:
+                digest = job.result()
+            except Exception as exc:
+                completed.pop(name.removeprefix(prefix), None)
+                failure = failure or exc
+            else:
+                if known is not None and name in known:
+                    # A conflict must leave the published metadata untouched.
+                    size, mime = signature[2], guess_mimetype(name)
+                    if replacement is not None or known[name] != (size, mime):
+                        fields = {"size": size, "mimetype": mime}
+                        if replacement is not None:
+                            replaced.append(name)
+                            fields["archiveresult_id"] = replacement[0]
+                        catalog.filter(snapshot=capture, path=name).update(**fields)
+                completed[name.removeprefix(prefix)] = [*signature, digest]
+            if len(jobs) <= keep:
+                break
+        if replaced:
+            # One queue entry per peer and batch, only after successful
+            # publication. Local reads never need to ask another machine.
+            queue_peer_cleanup(capture, replaced=replaced)
+        save_checkpoint(checkpoint, completed)
+
+    batch_size = 64
+    for batch in batched(chain((first,), paths), batch_size):
         pending = {}
         for name, info in batch:
             signature = fingerprint(info)
@@ -366,6 +400,7 @@ def _upload_capture(capture, storage, since, candidates, stack, previews):
             continue
         # A page can take time to drain. A plugin rerun may now hold the lease.
         if not settled(type(capture)).filter(pk=capture.pk).exists():
+            finish_uploads()
             return
         if claim is None:
             claim = stack.enter_context(upload_claim(capture))
@@ -404,40 +439,23 @@ def _upload_capture(capture, storage, since, candidates, stack, previews):
         # inventory for a first upload.
         if existing is None and hasattr(storage.remote, "existing_outputs"):
             existing = storage.remote.existing_outputs(prefix, new=new)
-        replacements = {}
-        jobs = {}
+        if not jobs:
+            # An exception while scanning the next page must still drain the
+            # outstanding transfers before the Process releases its claim.
+            stack.callback(wait, jobs)
         for name, signature in pending.items():
+            replacement = None
             result = reruns.get(name)
             if result and (result[0] is None or result[1] == signature[2]) and result[2] <= signature[4] / 1e9 <= result[3]:
-                replacements[name] = result
+                replacement = result
             pool = _small_s3_uploads if signature[2] <= 256 * 1024 and isinstance(storage.remote, ArchiveS3Storage) else _uploads
-            jobs[pool.submit(upload_file, storage, name, signature, existing, replacements.get(name))] = name
-        # Drain the batch even on a conflict. Otherwise retries redo successful
-        # siblings and a failed task can race the next pass for the same key.
-        replaced = []
-        for job in as_completed(jobs):
-            name = jobs[job]
-            try:
-                digest = job.result()
-            except Exception as exc:
-                completed.pop(name.removeprefix(prefix), None)
-                failure = failure or exc
-            else:
-                if known is not None and name in known:
-                    # A conflict must leave the published metadata untouched.
-                    size, mime = pending[name][2], guess_mimetype(name)
-                    if name in replacements or known[name] != (size, mime):
-                        fields = {"size": size, "mimetype": mime}
-                        if name in replacements:
-                            replaced.append(name)
-                            fields["archiveresult_id"] = replacements[name][0]
-                        catalog.filter(snapshot=capture, path=name).update(**fields)
-                completed[name.removeprefix(prefix)] = [*pending[name], digest]
-        if replaced:
-            # One queue entry per peer and batch, only after successful
-            # publication. Local reads never need to ask another machine.
-            queue_peer_cleanup(capture, replaced=replaced)
-        save_checkpoint(checkpoint, completed)
+            jobs[pool.submit(upload_file, storage, name, signature, existing, replacement)] = (name, signature, replacement)
+        # Refill while the last requests are still in flight. Keep a page
+        # of work for the small-object pool across database round trips,
+        # queuing only paths and fingerprints, never payloads.
+        if len(jobs) > batch_size:
+            finish_uploads(keep=batch_size)
+    finish_uploads()
     if failure:
         raise failure
     if missing:
