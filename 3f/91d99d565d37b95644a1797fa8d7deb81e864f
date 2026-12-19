@@ -1,0 +1,21 @@
+archivebox/core/replay_timing.py
+  s_eecb291e1dc952::t_b65a0fecc07681 162-163,167-191,219-220
+archivebox/tests/test_replay_admission.py
+  s_eecb291e1dc952::t_5e9475baae4697 1928-2003
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "3f91d99d565d37b95644a1797fa8d7deb81e864f",
+  "prompts": {},
+  "sessions": {
+    "s_eecb291e1dc952": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a28d72-8614-7530-84b8-eb27485a68b1",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
