@@ -37,9 +37,8 @@
       ArchiveBox single-domain mode — archived pages share an origin with this site
       <a href="https://github.com/ArchiveBox/ArchiveBox/wiki/Configuration#server_security_mode" target="_blank" rel="noopener noreferrer" style="color:#fff;text-decoration:underline;margin-left:6px;">why?</a>
     {% elif mode == "base_url_mismatch" %}
-      Editing disabled from unrecognized URL. Visit
+      This address differs from the configured BASE_URL. Canonical address:
       <a href="{{ configured_base_url }}" style="color:#fff;text-decoration:underline;text-transform:none;">{{ configured_base_url }}</a>
-      to make changes.
     {% else %}
       Ask an ArchiveBox superuser to finish server setup and pin the canonical URL.
     {% endif %}
