@@ -158,8 +158,7 @@ def _list_progress(request, *, public=False):
         rows = public_snapshots_queryset(rows)
     elif not request.user.is_superuser:
         rows = rows.filter(crawl__created_by=request.user)
-    # Queued snapshots still belong to the page's normal preview loader.
-    rows = rows.exclude(status="queued").select_related("crawl__created_by").only(*PublicIndexView()._base_public_snapshot_fields())
+    rows = rows.select_related("crawl__created_by").only(*PublicIndexView()._base_public_snapshot_fields())
     summaries = load_snapshot_list_results(rows, images_only=True)
     order = get_snapshot_thumbnail_card_order()
     cards = sorted(order.keys() - set(get_snapshot_role_names("primary_preview")), key=order.__getitem__)
@@ -167,6 +166,8 @@ def _list_progress(request, *, public=False):
     admin.request = request
     result = {}
     for row in rows:
+        if row.status == "queued" and not any(row.live_preview):
+            continue
         summary = summaries[row.pk]
         row._admin_output_results = summary.results
         counts = row._admin_progress_stats = row.get_progress_stats(counts=summary.status_counts)
@@ -175,6 +176,9 @@ def _list_progress(request, *, public=False):
         old_count, _, old_image = keys[str(row.pk)].partition(":")
         count = str(counts["succeeded"])
         kind = "image"
+        log = "\n".join(path) if isinstance(path, tuple) and row.status == "started" else ""
+        if isinstance(path, tuple):
+            path = ""
         if summary.thumbnail_image_paths:
             kind = "screenshot"
             path = summary.thumbnail_image_paths[0][1]
@@ -183,7 +187,9 @@ def _list_progress(request, *, public=False):
             # Text-only cards shouldn't displace a real page image.
             available = summary.first_succeeded_by_plugin(with_output=True)
             card = next((available[name] for name in cards if name in available), None)
-            if card and card.plugin in get_snapshot_role_names("list_icon"):
+            if log and (not card or card.plugin in get_snapshot_role_names("list_icon")):
+                kind, path = "wget", log
+            elif card and card.plugin in get_snapshot_role_names("list_icon"):
                 path = card.embed_path() or path
             elif card:
                 kind = "card"
@@ -192,10 +198,13 @@ def _list_progress(request, *, public=False):
         image = sha256(path.encode()).hexdigest()[:12] if path else ""
         if image == old_image:
             path = ""
-        elif path and kind != "card" and not path.startswith("data:image/jpeg;"):
+        elif path and kind in {"image", "screenshot"} and not path.startswith("data:image/jpeg;"):
             path = build_snapshot_url(str(row.pk), path, request=request, config=request.archivebox_config)
         files = admin.files(row) if count != old_count else None
-        result[str(row.pk)] = [row.status, admin.status_with_progress(row), row.title or title, path, files, f"{count}:{image}", kind]
+        # A preview can arrive before the first hook starts. Do not assign
+        # a completion percentage until the runner knows the actual hook count.
+        bar = '<progress title="Queued"></progress>' if row.status == "queued" else admin.status_with_progress(row)
+        result[str(row.pk)] = [row.status, bar, row.title or title, path, files, f"{count}:{image}", kind]
     return result
 
 

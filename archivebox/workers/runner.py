@@ -1522,6 +1522,8 @@ class CrawlRunner:
         output_dir = Path(self.crawl_output_dir)
         plugins = self.catalog.select(self.selected_plugins)
         if self.plugin_queues is not None:
+            if "seo" in plugins and "wget" in plugins and config.get("SEO_ENABLED", True) and config.get("WGET_ENABLED", True):
+                await self.plugin_queues.warm(self.crawl, snapshot_ids)
             limits = self.plugin_queues.limits
             self.initial_concurrency = max((limits.get(name, 1) for name in plugins), default=1)
             if all(name in limits and name in plugins for name in ("chrome", "wget")):
@@ -1857,7 +1859,11 @@ class CrawlRunner:
             )
 
             # The lists need the planned hook count before the first completion.
-            await caches["thumbnails"].aset(f"live:{snapshot_id}", (len(snapshot_service.hooks), "", ""), 3600)
+            title = image = ""
+            if self.plugin_queues is not None:
+                owner = self.plugin_queues.by_id[snapshot_id]
+                title, image = owner.preview_title, owner.preview_path
+            await caches["thumbnails"].aset(f"live:{snapshot_id}", (len(snapshot_service.hooks), title, image), 3600)
 
             # This serial phase listener must follow the generic cleanup owner:
             # first stop/flush producers, then publish their final metadata. An

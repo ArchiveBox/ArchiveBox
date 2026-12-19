@@ -1177,6 +1177,7 @@
                 if (!omittedTree && requestedBucket !== expandedSnapshotBucket) return;
                 const restoreExpansionFocus = expansionFocus && document.activeElement === expansionFocus.link;
                 updateProgress(data);
+                if (rows?.length && performance.now() < 4500) setPollingDelay(1000);
                 if (expansionFocus?.bucket === requestedBucket && !omittedTree) {
                     if (restoreExpansionFocus && !expansionFocus.link.isConnected) {
                         const crawl = [...crawlTree.querySelectorAll('.crawl-item')].find(item => item.dataset.crawlId.replaceAll('-', '') === requestedBucket.split(':')[0]);

@@ -10,6 +10,7 @@ import mimetypes
 import os
 import re
 import socket
+import ssl
 import sys
 from contextlib import nullcontext
 from html.parser import HTMLParser
@@ -18,6 +19,7 @@ from io import BytesIO
 from ipaddress import ip_address
 from pathlib import Path
 from urllib.parse import urljoin, urlsplit
+from urllib.request import getproxies_environment
 from weakref import WeakValueDictionary
 
 import urllib3
@@ -103,26 +105,58 @@ def largest_image(root, event, cover):
                 continue
             area = w * h
         featured = event.plugin == "seo" or file.path == target.netloc + target.path
-        rank = (4 if featured else 1 if "favicon" in relative.lower() else 2, area)
+        rank = (4 if featured else 0 if "favicon" in relative.lower() else 2, area)
         if rank > best:
             best, path = rank, relative
     return best, path
 
 
-def fetch_cover(url):
-    # One credential-free request. Pin the checked address, retain TLS host
-    # verification and never let an image redirect into the local network.
+def web_page(url):
+    # A .gz suffix can signal an attachment even with no known MIME type.
+    mime, encoding = mimetypes.guess_type(urlsplit(url).path)
+    return not encoding and mime in (None, "text/html", "application/xhtml+xml")
+
+
+# Loading the system trust store separately for 20 simultaneous TLS
+# handshakes can take longer than the actual page reads.
+_preview_tls = ssl.create_default_context()
+
+
+def fetch_cover(url, *, metadata=False, redirects=3):
+    # A preview never carries the user's cookies. Pin and check each hop,
+    # including redirects, before requesting a page or a public HTTPS image.
     target = urlsplit(url)
-    if target.scheme != "https" or not target.hostname or target.port not in (None, 443):
+    if not target.hostname or target.username is not None or target.port not in (None, 443 if target.scheme == "https" else 80):
+        return
+    if target.scheme != "https" and not (metadata and target.scheme == "http"):
+        return
+    if getproxies_environment().keys() & {"http", "https", "all"}:
         return
     address = socket.gethostbyname(target.hostname)
     if not ip_address(address).is_global or ip_address(address).is_multicast:
         return
-    with urllib3.HTTPSConnectionPool(address, server_hostname=target.hostname, assert_hostname=target.hostname, timeout=3) as pool:
+    if target.scheme == "https":
+        pool = urllib3.HTTPSConnectionPool(address, server_hostname=target.hostname, ssl_context=_preview_tls, timeout=2)
+    else:
+        pool = urllib3.HTTPConnectionPool(address, timeout=2)
+    with pool:
         uri = urllib3.util.parse_url(url).request_uri
         with pool.urlopen("GET", uri, headers={"Host": target.hostname}, retries=False, redirect=False, preload_content=False) as response:
+            if redirects and (location := response.get_redirect_location()):
+                return fetch_cover(urljoin(url, location), metadata=metadata, redirects=redirects - 1)
             if response.status != 200:
                 return
+            if metadata:
+                if "html" not in response.headers.get("Content-Type", ""):
+                    return
+                page = Page()
+                remaining = 256 * 1024
+                while remaining and (chunk := response.read1(min(remaining, 16384))):
+                    remaining -= len(chunk)
+                    page.feed(chunk.decode("utf-8", errors="replace"))
+                    if page.cover or b"</head>" in chunk.lower():
+                        break
+                return page.title[:140], fetch_cover(urljoin(url, page.cover)) if page.cover else ""
             source = BytesIO(response.read(2_000_000, decode_content=False))
     with Image.open(source, formats=("JPEG", "PNG", "WEBP", "GIF", "AVIF")) as image:
         if image.width * image.height <= 8_000_000:
@@ -144,6 +178,7 @@ class PluginQueues:
         self.by_id: dict[str, BreadthFirstSnapshotService] = {}
         self.depth, self.window, self.full = depth, 0, False
         self.refill = asyncio.Event()
+        self.previews = {}
         # Recursive pages can download while the parent holds a tab. Still
         # serialize each kind of work per host, without hoarding global slots.
         self.hosts: WeakValueDictionary[tuple[str, str], asyncio.Lock] = WeakValueDictionary()
@@ -154,6 +189,27 @@ class PluginQueues:
         for event in SnapshotService.LISTENS_TO:
             bus.on(event, self.abort if event is events.CrawlAbortEvent else self.route)
         bus.on(events.SnapshotCleanupEvent, self.publish)
+
+    async def warm(self, crawl, ids):
+        # Hide installation and shared browser startup behind one page of
+        # metadata reads. Only use submitted URLs already admitted by the crawl.
+        rows = crawl.snapshot_set.filter(pk__in=ids[:20], status="queued").values_list("id", "url")
+        hosts = set()
+        async for pk, url in rows:
+            host = urlsplit(url).hostname
+            if host not in hosts and web_page(url):
+                hosts.add(host)
+                self.previews[str(pk)] = asyncio.create_task(self.prefetch(str(pk), url))
+
+    async def prefetch(self, pk, url):
+        try:
+            if result := await asyncio.wait_for(asyncio.to_thread(fetch_cover, url, metadata=True), 4):
+                title, image = result
+                await caches["thumbnails"].aset(f"live:{pk}", (0, title, image or ""), 3600)
+                return title, image or ""
+        except (OSError, urllib3.exceptions.HTTPError, ValueError, Image.DecompressionBombError) as error:
+            logging.getLogger(__name__).debug("Preview unavailable for %s: %s", pk, error)
+        return "", ""
 
     async def route(self, event):
         if isinstance(event, (events.ProcessCompletedEvent, events.ProcessStdoutEvent)):
@@ -233,6 +289,13 @@ class BreadthFirstSnapshotService(SnapshotService):
         self.locks: dict[str, asyncio.Lock] = {}
         self.preview = (0, 0)
         self.preview_title = self.preview_path = ""
+        if task := queues.previews.pop(self.snapshot.id, None):
+            if task.done():
+                self.preview_title, self.preview_path = task.result()
+                if self.preview_path:
+                    self.preview = (3, 0)
+            else:
+                task.cancel()
         self.cover_urls: set[str] = set()
         self.early_tasks: list[asyncio.Task[None]] = []
         self.launches: dict[str, asyncio.Task[None]] = {}
@@ -261,6 +324,8 @@ class BreadthFirstSnapshotService(SnapshotService):
             self.queues.wake(name)
 
     async def on_ProcessStdoutEvent(self, event):
+        if event.plugin_name == "wget" and event.line.strip() == "wget download started":
+            await self.offer((1, 0), ("wget", "download started"))
         if event.plugin_name.startswith("parse_") and event.line.startswith("{"):
             record = parse_url_output(event.line, event.plugin_name)
             if record and record["type"] == "Snapshot":
@@ -388,6 +453,12 @@ class BreadthFirstSnapshotService(SnapshotService):
                     self.wget_pending = False
                     if self in self.queues.waiting.get("chrome", {}):
                         self.queues.refill.set()
+        if event.plugin_name == "wget" and not event.cancelled:
+            # Wget flushes stderr at exit. Never publish raw URLs, headers,
+            # credentials or local paths from its log, even on public pages.
+            codes = re.findall(r"awaiting response\.\.\. (\d{3})", event.stderr)
+            lines = ["wget", *(f"HTTP {code}" for code in codes[:1]), f"exit {event.exit_code}"]
+            await self.offer((1, 1), tuple(lines))
         await super().on_ProcessCompletedEvent(event)
 
     async def on_SnapshotCleanupEvent(self, event: events.SnapshotCleanupEvent) -> None:
@@ -415,9 +486,7 @@ class BreadthFirstSnapshotService(SnapshotService):
         if "staticfile" in self.catalog:
             if plugin.name == "ytdlp":
                 return False
-            # A .gz suffix can signal an attachment even with no known MIME type.
-            mime, encoding = mimetypes.guess_type(urlsplit(self.url).path)
-            if plugin.name == "wget" and (encoding or mime not in (None, "text/html", "application/xhtml+xml")):
+            if plugin.name == "wget" and not web_page(self.url):
                 return False
         cfg = plugin.config
         waits = cfg.required_plugins or cfg.wait_for_background_cleanup or cfg.hook_wait_for_output_groups or cfg.input_url_patterns
