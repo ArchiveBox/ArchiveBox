@@ -14,7 +14,8 @@ pytestmark = pytest.mark.django_db
 
 
 @pytest.mark.parametrize("replacement_mb", [4, 64])
-def test_runner_relearns_capture_cost_while_slots_refill(crawl, replacement_mb):
+@pytest.mark.parametrize("first_done", ["lighter", "replacement"])
+def test_runner_relearns_capture_cost_while_slots_refill(crawl, replacement_mb, first_done):
     from archivebox.workers.runner import CrawlRunner, resource_admission
 
     runner = CrawlRunner(crawl)
@@ -59,11 +60,14 @@ def test_runner_relearns_capture_cost_while_slots_refill(crawl, replacement_mb):
             growth = await start("lighter", 32 * 1024 * 1024)
             await start("replacement", replacement_mb * 1024 * 1024)
             assert runner._observed_snapshot_cost == peak
-            await finish("lighter")
-            assert not runner.snapshot_tasks["replacement"].done()
+            # A download can outlive every capture in the adjacent slot.
+            # The measured peak must still update in either completion order.
+            remaining = "replacement" if first_done == "lighter" else "lighter"
+            await finish(first_done)
+            assert not runner.snapshot_tasks[remaining].done()
             assert growth <= runner._observed_snapshot_cost < peak
             assert resource_admission.observed_snapshot_cost == runner._observed_snapshot_cost
-            await finish("replacement")
+            await finish(remaining)
         finally:
             for child in children.values():
                 if child.returncode is None:
