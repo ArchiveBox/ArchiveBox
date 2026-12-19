@@ -443,13 +443,15 @@ add_supplementary_template_capture() {
     local snapshot_id snapshot_view_url snapshot_view_path
     IFS=$'\t' read -r snapshot_id snapshot_view_url snapshot_view_path <<<"$snapshot_record"
     local discovery_report="$CAPTURE_ROOT/${capture_name}-output-discovery.json"
+    # Files exposes the same output cards without starting the default web
+    # replay. Large WACZs can stall Chrome before it discovers the recipe.
     NODE_PATH="$ABXPKG_LIB_DIR/pnpm/packages/chrome/node_modules" \
         CHROME_BINARY="$SCREENSHOT_CHROME_BINARY" \
         SCREENSHOT_USER_DATA_DIR="$PERSONAS_DIR/$ACTIVE_PERSONA/chrome_profile" \
         SCREENSHOT_SNAPSHOT_HEADER=collapsed \
         SCREENSHOT_WIDTH=1600 \
         SCREENSHOT_HEIGHT=1000 \
-        node "$REPO_DIR/bin/screenshot_gallery_helpers.js" "$snapshot_view_url" "$CAPTURE_ROOT/${capture_name}-output-discovery.png" >"$discovery_report"
+        node "$REPO_DIR/bin/screenshot_gallery_helpers.js" "$snapshot_view_url#all" "$CAPTURE_ROOT/${capture_name}-output-discovery.png" >"$discovery_report"
 
     uv run --no-sync --project "$REPO_DIR" "$REPO_DIR/bin/screenshot_gallery_helpers.py" validate "$discovery_report" "$snapshot_view_path"
 
