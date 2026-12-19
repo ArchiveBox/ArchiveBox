@@ -921,12 +921,19 @@ def _resolve_archiveresult_relpath(
     include_all_files: bool = False,
 ) -> tuple[str, ArchiveResult | None, tuple[str, ...]]:
     """Resolve a declared output path and its exact historical fallbacks."""
+    from archivebox.plugins.discovery import get_screenshot_filenames
+
     parts = Path(rel_path).parts
     if len(parts) < 2:
+        if rel_path == "screenshot.png":
+            return rel_path, None, get_screenshot_filenames("screenshot")[1:]
         return rel_path, None, ()
 
     plugin = parts[0]
     plugin_relpath = posixpath.join(*parts[1:])
+    # Old links name the viewport even when only a JPEG or first page
+    # survives. Never substitute a different page for an explicit numbered URL.
+    alternatives = get_screenshot_filenames(plugin) if plugin_relpath == "screenshot.png" else ()
     from archivebox.core.list_results_util import _LinkManifest
     from archivebox.plugins.discovery import plugin_output_is_text
 
@@ -941,7 +948,10 @@ def _resolve_archiveresult_relpath(
     # manifest for the normal fallback selector.
     # Older SQLite versions cannot address quoted object keys reliably.
     project_manifest = (
-        not include_all_files and not plugin_output_is_text(plugin) and not (connection.vendor == "sqlite" and '"' in plugin_relpath)
+        not include_all_files
+        and not alternatives
+        and not plugin_output_is_text(plugin)
+        and not (connection.vendor == "sqlite" and '"' in plugin_relpath)
     )
     if project_manifest:
         results_query = results_query.annotate(
@@ -950,11 +960,16 @@ def _resolve_archiveresult_relpath(
     results = list(
         results_query.only("plugin", "output_str", *(() if project_manifest else ("output_files",))),
     )
-    if not results:
+    if not results or (alternatives and not any(result.output_files for result in results)):
         from archivebox.plugins.discovery import get_plugin_default_output_path
 
         fallbacks = (plugin_relpath,) if get_plugin_default_output_path(plugin) == rel_path else ()
-        return rel_path, None, fallbacks
+        if alternatives:
+            fallbacks += tuple(f"{plugin}/{name}" for name in alternatives if name != plugin_relpath)
+            # Only the original server plugin predates per-plugin directories.
+            if plugin == "screenshot":
+                fallbacks += tuple(name for name in alternatives if name != plugin_relpath)
+        return rel_path, results[0] if results else None, fallbacks
 
     declared_paths: list[tuple[str, ArchiveResult]] = []
     historical_fallbacks: list[str] = []
@@ -979,6 +994,15 @@ def _resolve_archiveresult_relpath(
         # path: the static response performs the only happy-path filesystem IO.
         if plugin_relpath in output_files and plugin_relpath not in historical_fallbacks:
             historical_fallbacks.append(plugin_relpath)
+
+    for name in alternatives:
+        if name == plugin_relpath:
+            continue
+        for result in results:
+            if path := result.output_file_path(name, output_file_map=result._render_output_file_map):
+                declared_paths.append((path, result))
+                if name in result._render_output_file_map:
+                    historical_fallbacks.append(name)
 
     if declared_paths:
         primary_path, primary_result = declared_paths[0]
@@ -1024,7 +1048,12 @@ def _plugin_full_preview_response(
     # A full viewer owns the main document and its alternate formats (for
     # example content.md/content.txt), not every file in an exported folder.
     if result and (main_output := result.embed_path()):
-        if Path(rel_path).with_suffix("") != Path(main_output).with_suffix(""):
+        from archivebox.plugins.discovery import get_screenshot_filenames
+
+        # A legacy viewport link still opens the whole capture. The raw
+        # download keeps its original bytes, even for a scrolled viewport.
+        cover = rel_path.removeprefix(f"{result.plugin}/") in get_screenshot_filenames(result.plugin)
+        if not cover and Path(rel_path).with_suffix("") != Path(main_output).with_suffix(""):
             return None
 
     # Preview templates can read saved artifacts before the static-file view.

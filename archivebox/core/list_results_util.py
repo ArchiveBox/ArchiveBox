@@ -447,7 +447,13 @@ def load_snapshot_list_results(
         )
     else:
         results = results.filter(page)
-        path_plugins = [name for name in set(card_plugins) | set(get_snapshot_role_names("list_icon")) if not plugin_output_is_text(name)]
+        # Keep the small screenshot manifests intact so a later tile in
+        # output_str cannot hide the first page from the preview selector.
+        path_plugins = [
+            name
+            for name in set(card_plugins) | set(get_snapshot_role_names("list_icon"))
+            if name not in get_snapshot_role_names("primary_preview") and not plugin_output_is_text(name)
+        ]
         # A second hook is enough to require the full manifest. Skipping the
         # first index entry avoids reading a sibling row just to compare its id.
         results = results.alias(

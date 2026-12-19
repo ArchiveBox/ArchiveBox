@@ -7,6 +7,7 @@ from archivebox.plugins.discovery import (
     get_extra_snapshot_output_cards,
     get_plugin_catalog,
     get_plugin_name,
+    get_screenshot_filenames,
     get_snapshot_thumbnail_card_order,
     get_snapshot_thumbnail_image_names,
 )
@@ -179,6 +180,11 @@ def snapshot_thumbnail_image_paths(results, *, screenshots_only=False):
         if primary and (primary_mime or guess_file_type(primary)[0] or "").startswith("image/") and primary not in seen:
             seen.add(primary)
             yield result.plugin, primary
+        filenames = get_screenshot_filenames(result.plugin)
+        if filenames and other_images:
+            # A JPEG or viewport should precede the remaining numbered tiles.
+            priority = {filename: index for index, filename in enumerate(filenames)}
+            other_images.sort(key=lambda path: priority.get(path.rpartition("/")[2], len(priority)))
         for path in other_images:
             if path not in seen:
                 seen.add(path)

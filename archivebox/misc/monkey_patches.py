@@ -50,7 +50,7 @@ class ModifiedAccessLogGenerator(access.AccessLogGenerator):
             return
         if "GET /admin/jsi18n/" in request:
             return
-        if request.endswith("/favicon.ico") or request.endswith("/robots.txt") or request.endswith("/screenshot.png"):
+        if request.endswith(("/favicon.ico", "/robots.txt", "/screenshot.png", "/screenshot.jpg", "/screenshot-1.png")):
             return
         if request.endswith(".css") or request.endswith(".js") or request.endswith(".woff") or request.endswith(".ttf"):
             return

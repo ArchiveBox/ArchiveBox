@@ -1222,32 +1222,47 @@ class SnapshotAdmin(SearchResultsAdminMixin, ConfigEditorMixin, BaseModelAdmin):
             .only("plugin", "output_files", "output_str")
             .order_by("id")
         )
-        output_path = None
+        from archivebox.plugins.discovery import get_screenshot_filenames
+
+        # Honor an exact request first. Only declared images may be served
+        # from the authenticated origin, including on a stale PNG bookmark.
+        filenames = [filename]
+        if filename == "screenshot.png":
+            filenames.extend(name for name in get_screenshot_filenames(plugin) if name != filename)
+        paths = {}
         for result in results:
             try:
                 manifest = result.output_file_map()
-                output_path = result.output_file_path(filename, output_file_map=manifest)
                 if not manifest:
                     # Legacy captures can have a saved image path and no manifest.
                     primary = result.embed_path_db(manifest)
-                    if primary and primary.removeprefix(f"{plugin}/") == filename:
-                        output_path = primary
+                    if primary and primary.removeprefix(f"{plugin}/") in filenames:
+                        paths.setdefault(primary.removeprefix(f"{plugin}/"), primary)
+                else:
+                    for name in filenames:
+                        if path := result.output_file_path(name, output_file_map=manifest):
+                            paths.setdefault(name, path)
             except (TypeError, ValueError, OverflowError):
                 continue
-            if output_path:
-                break
-        if not output_path:
-            raise Http404("Snapshot image does not exist")
         request.archivebox_cache_policy = "private"
         request.archivebox_snapshot = snapshot
         root = snapshot.output_dir
-        response = None
-        if request.GET.get("thumbnail") == "1" and request.method == "GET" and not request.headers.get("Range"):
-            from archivebox.misc.serve_static import screenshot_thumbnail
+        for name in filenames:
+            if not (output_path := paths.get(name)):
+                continue
+            try:
+                response = None
+                if request.GET.get("thumbnail") == "1" and request.method == "GET" and not request.headers.get("Range"):
+                    from archivebox.misc.serve_static import screenshot_thumbnail
 
-            response = screenshot_thumbnail(request, output_path, root)
-        if response is None:
-            response = serve_static_with_byterange_support(request, output_path, document_root=root)
+                    response = screenshot_thumbnail(request, output_path, root)
+                if response is None:
+                    response = serve_static_with_byterange_support(request, output_path, document_root=root)
+                break
+            except Http404:
+                continue
+        else:
+            raise Http404("Snapshot image does not exist")
         if response.status_code != 304 and not response.headers.get("Content-Type", "").lower().startswith("image/"):
             raise Http404("Snapshot preview is not an image")
         response.headers["Vary"] = "Cookie"

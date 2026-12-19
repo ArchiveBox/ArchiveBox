@@ -390,6 +390,89 @@ def test_snapshot_grid_missing_preview_is_inside_snapshot_detail_link(admin_clie
     assert "Pending..." not in html
 
 
+@pytest.mark.parametrize("plugin", ["screenshot", "chrome_extension_screenshot", "chrome_extension_viewport"])
+@pytest.mark.parametrize(
+    "filename,fixture,mime", [("screenshot.jpg", "pic.jpg", "image/jpeg"), ("screenshot-1.png", "work-1.png", "image/png")]
+)
+def test_screenshot_fallbacks(admin_client, client, snapshot, plugin, filename, fixture, mime):
+    from archivebox.core.models import ArchiveResult
+    from archivebox.core.routes_util import get_snapshot_host
+
+    snapshot.permissions = "public"
+    snapshot.save(update_fields=["permissions"])
+    directory = snapshot.output_dir / plugin
+    directory.mkdir(parents=True, exist_ok=True)
+    images = Path(__file__).parent / "fixtures/bablosoft-lazy-image"
+    shutil.copyfile(images / fixture, directory / filename)
+    # A later page can be larger than the first and still isn't a cover.
+    shutil.copyfile(REPO_ROOT / "publicsite/assets/social-card.png", directory / "screenshot-2.png")
+    files = {p.name: {"size": p.stat().st_size} for p in directory.glob("screenshot*")}
+    result = ArchiveResult.objects.create(
+        snapshot=snapshot, plugin=plugin, status="succeeded", output_str=f"{plugin}/screenshot.png", output_files=files
+    )
+    assert result.embed_path() == f"{plugin}/{filename}"
+    assert snapshot.plugin_output_path("screenshot") == result.embed_path()
+    host = get_snapshot_host(str(snapshot.pk))
+    old_path = f"/{plugin}/screenshot.png"
+    admin_path = reverse("admin:core_snapshot_preview", args=(snapshot.pk, plugin, "screenshot.png"))
+    for response in (client.get(old_path, HTTP_HOST=host), admin_client.get(admin_path, HTTP_HOST=ADMIN_TEST_HOST)):
+        assert response.status_code == 200
+        assert response["Content-Type"] == mime
+        assert b"".join(response.streaming_content) == (images / fixture).read_bytes()
+    for path in (f"/_card/{result.pk}", old_path + "?preview=1"):
+        response = client.get(path, HTTP_HOST=host)
+        assert response.status_code == 200
+        assert f"/{plugin}/{filename}" in response.content.decode()
+
+
+def test_screenshot_uploads_and_server_capture_have_separate_previews(client, api_headers, snapshot):
+    from django.core.files.uploadedfile import SimpleUploadedFile
+    from archivebox.core.models import ArchiveResult
+    from archivebox.core.routes_util import get_snapshot_host
+    from archivebox.plugins.discovery import get_snapshot_role_paths
+
+    snapshot.permissions = "public"
+    snapshot.save(update_fields=["permissions"])
+    images = Path(__file__).parent / "fixtures/bablosoft-lazy-image"
+    plugin = "chrome_extension_screenshot"
+    png = (images / "work-1.png").read_bytes()
+    # OPFS directory enumeration can upload a later tile before the top of the page.
+    response = client.post(
+        "/api/v1/core/archiveresults",
+        {
+            "snapshot_id": str(snapshot.id),
+            "plugin": plugin,
+            "files": [
+                SimpleUploadedFile(name, png, content_type="image/png")
+                for name in ("screenshot-2.png", "screenshot.png", "screenshot-1.png")
+            ],
+            "output_str": "screenshot-2.png",
+        },
+        **api_headers,
+    )
+    assert response.status_code == 200, response.content
+    uploaded = ArchiveResult.objects.get(pk=response.json()["id"])
+    path = snapshot.output_dir / "screenshot" / "screenshot.jpg"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(images / "pic.jpg", path)
+    server = ArchiveResult.objects.create(
+        snapshot=snapshot,
+        plugin="screenshot",
+        status="succeeded",
+        output_files={path.name: {"size": path.stat().st_size, "mimetype": "image/jpeg"}},
+    )
+    first_page = f"{plugin}/screenshot-1.png"
+    assert uploaded.embed_path() == first_page
+    for results in ([uploaded, server], [server, uploaded]):
+        assert list(get_snapshot_role_paths(snapshot, results, "primary_preview")) == ["screenshot/screenshot.jpg", first_page]
+    # Old links still open the stitched viewer. The corresponding raw
+    # screenshot.png remains the original viewport for downloads.
+    for filename in ("screenshot-1.png", "screenshot.png"):
+        preview = client.get(f"/{plugin}/{filename}?preview=1", HTTP_HOST=get_snapshot_host(str(snapshot.pk)))
+        assert preview.status_code == 200
+        assert re.findall(r'<img src="[^"]*/(screenshot[^"]+)"', preview.content.decode()) == ["screenshot-1.png", "screenshot-2.png"]
+
+
 def test_snapshot_grid_serves_extension_preview_from_authenticated_admin_origin(admin_client, snapshot, real_hash_projection):
     _process, result = real_hash_projection
     preview_dir = Path(snapshot.output_dir) / "chrome_extension_screenshot"

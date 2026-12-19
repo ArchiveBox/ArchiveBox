@@ -218,6 +218,16 @@ def get_plugin_default_output_path(plugin_name: str) -> str | None:
     return f"{archive_result_name}/{path}" if path else None
 
 
+def get_screenshot_filenames(plugin_name: str) -> tuple[str, ...]:
+    """Keep screenshot lookups within the provider's own output directory."""
+    if get_plugin_name(plugin_name) != "screenshot":
+        return ()
+    # The extension's initial viewport may be scrolled partway down the page.
+    if plugin_name != "screenshot":
+        return ("screenshot-1.png", "screenshot.png", "screenshot.jpg")
+    return ("screenshot.png", "screenshot.jpg", "screenshot-1.png")
+
+
 def plugin_output_is_text(plugin_name: str) -> bool:
     plugin = get_plugin_catalog().get(get_plugin_name(plugin_name))
     return bool(plugin and plugin.manifest.get("output_str_type") == "text")

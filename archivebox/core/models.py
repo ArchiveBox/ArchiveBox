@@ -3423,7 +3423,7 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
 
     def plugin_output_path(self, plugin: str, archive_results=None) -> str | None:
         """Return the first declared successful output path for one plugin."""
-        from archivebox.plugins.discovery import get_archive_result_names
+        from archivebox.plugins.discovery import get_archive_result_names, get_screenshot_filenames
 
         result_names = get_archive_result_names(plugin)
         if archive_results is None:
@@ -3441,6 +3441,14 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
                 "output_files",
             )
 
+        if get_screenshot_filenames(plugin):
+            # An extension upload and a server capture can coexist. Prefer the
+            # requested provider before using its aliases, regardless of DB order.
+            providers = (plugin, *result_names)
+            archive_results = sorted(
+                (result for result in archive_results if result.plugin in result_names),
+                key=lambda result: providers.index(result.plugin),
+            )
         for result in archive_results:
             if result.plugin not in result_names or result.status != ArchiveResult.StatusChoices.SUCCEEDED:
                 continue
@@ -6053,6 +6061,16 @@ class ArchiveResult(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithNotes):
         plugin_name: str | None = None,
         output_file_map: dict[str, dict[str, Any]] | None = None,
     ) -> str | None:
+        from archivebox.plugins.discovery import get_screenshot_filenames
+
+        # A lower page can be larger than the cover. Apply the same order
+        # during filesystem repair, export and DB-only list rendering.
+        screenshot_filenames = get_screenshot_filenames(plugin_name or "")
+        for filename in screenshot_filenames:
+            for path in (filename, f"{plugin_name}/{filename}"):
+                if path in output_file_paths:
+                    return path
+
         preferred_names = (
             "index.html",
             "index.htm",
@@ -6078,6 +6096,9 @@ class ArchiveResult(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithNotes):
         # image/media groups or their metadata.
         for path in output_file_paths:
             normalized = path.rstrip("/").lower()
+            # A capture with only a metadata sidecar cannot supply an image.
+            if screenshot_filenames and not normalized.endswith((".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".ico")):
+                continue
             if normalized.endswith((".pid", ".log", ".sh")):
                 continue
             candidates.append((path, normalized))
@@ -6183,7 +6204,7 @@ class ArchiveResult(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithNotes):
         A classmethod so list pages can resolve plain value rows without
         instantiating a model per result (see archivebox.core.list_results_util).
         """
-        from archivebox.plugins.discovery import plugin_output_is_text
+        from archivebox.plugins.discovery import get_screenshot_filenames, plugin_output_is_text
 
         if output_str and not plugin_output_is_text(plugin):
             raw_output = str(output_str).strip()
@@ -6206,7 +6227,8 @@ class ArchiveResult(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithNotes):
                     # payload storage while rendering a live snapshot page.
                     return candidates[0] if ".." not in output_path.parts else None
 
-                for relative_path in candidates:
+                # The first file in an extension upload can be any tile.
+                for relative_path in (*get_screenshot_filenames(plugin), *candidates):
                     resolved_path = cls._resolve_output_file_path(plugin, relative_path, output_file_map)
                     if resolved_path:
                         return resolved_path
