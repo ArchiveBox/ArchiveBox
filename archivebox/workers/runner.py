@@ -313,10 +313,6 @@ class CrawlRunner:
         self.catalog = get_plugin_catalog()
         self.plugin_queues = None
         self.initial_concurrency = 1
-        if setting := os.environ.get("ARCHIVEBOX_BREADTH_FIRST"):
-            from archivebox.workers.breadth_first import PluginQueues
-
-            self.plugin_queues = PluginQueues(setting)
         self.bus = create_bus(
             name=_bus_name("ArchiveBox", str(crawl.id)),
             total_timeout=3600.0,
@@ -671,11 +667,17 @@ class CrawlRunner:
                 self._observed_snapshot_cost = resource_admission.observed_snapshot_cost
                 max_concurrent_snapshots = resource_admission.snapshot_limit(int(self.base_config.get("CRAWL_MAX_CONCURRENT_SNAPSHOTS", 0)))
                 self.max_concurrent_snapshots = max_concurrent_snapshots
+                # Resolve the frozen crawl choice once, never from a child's depth.
                 window = max_concurrent_snapshots
-                if self.plugin_queues is not None:
-                    self.plugin_queues.bind(self.bus)
-                    window = int(self.base_config.get("CRAWL_MAX_CONCURRENT_SNAPSHOTS", 0)) or window
-                    self.plugin_queues.window = window
+                algorithm = self.base_config["CRAWL_ALGORITHM"]
+                if algorithm == "urls-all-at-once" or (algorithm == "auto" and self.crawl.max_depth > 1):
+                    from archivebox.workers.breadth_first import PluginQueues
+
+                    queues = self.plugin_queues = PluginQueues(self.crawl.max_depth)
+                    queues.bind(self.bus)
+                    window = queues.window = int(self.base_config["CRAWL_MAX_CONCURRENT_SNAPSHOTS"]) or window
+                    if queues.depth:
+                        self.process_service.stdout_filter = lambda line: not queues.full or _stream_hook_stdout(line)
                 self.snapshot_semaphore = asyncio.Semaphore(window)
                 live_ui = self._create_live_ui()
                 self._live_ui = live_ui

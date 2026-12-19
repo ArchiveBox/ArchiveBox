@@ -55,8 +55,9 @@ def test_breadth_first_downloads_before_navigation_and_hashes_after_cleanup(init
     # These URLs are eligible together on a parallel runner. They share a
     # hostname, so even the early downloads must wait for the previous seal.
     urls = [recursive_test_site["root_url"], *recursive_test_site["child_urls"][:2]]
+    plugins = "--plugins=title,wget,git,headers,staticfile,hashes"
     captured = run_archivebox_cmd(
-        ["add", "--bg", "--plugins=title,wget,git,headers,staticfile,hashes", "--crawl-max-concurrent-snapshots=2", *urls],
+        ["add", "--bg", "--crawl-algorithm=urls-all-at-once", plugins, "--crawl-max-concurrent-snapshots=2", *urls],
         cwd=initialized_archive,
         env=env,
     )
@@ -89,3 +90,25 @@ def test_breadth_first_downloads_before_navigation_and_hashes_after_cleanup(init
     assert len(manifests) == len(urls)
     for manifest in manifests:
         assert any(entry["path"].startswith("wget/") for entry in json.loads(manifest.read_text())["files"])
+
+
+@pytest.mark.timeout(180, func_only=True)
+def test_streaming_html_discovery(initialized_archive, recursive_test_site, browser_runtime):
+    from archivebox.tests.conftest import run_archivebox_cmd, run_queued_crawls
+
+    env = {**os.environ, "ABXPKG_LIB_DIR": str(browser_runtime["lib_dir"]), "CRAWL_MAX_CONCURRENT_SNAPSHOTS": "5"}
+    env.update(resolve_abxpkg_chrome_env(browser_runtime["lib_dir"], env))
+    result = run_archivebox_cmd(
+        ["add", "--bg", "--depth=2", "--max-urls=5", "--plugins=title,wget,parse_html_urls,hashes", recursive_test_site["root_url"]],
+        cwd=initialized_archive,
+        env=env,
+    )
+    assert result.returncode == 0, result.stderr
+    run_queued_crawls(initialized_archive, env=env)
+    with sqlite3.connect(initialized_archive / "index.sqlite3") as db:
+        depths = db.execute("SELECT depth, count(*) FROM core_snapshot WHERE status='sealed' GROUP BY depth").fetchall()
+        assert depths == [(0, 1), (1, 3), (2, 1)]
+        assert db.execute(
+            "SELECT count(*) FROM core_snapshot s JOIN core_archiveresult r ON r.snapshot_id=s.parent_snapshot_id "
+            "WHERE r.plugin='parse_html_urls' AND s.created_at < r.start_ts",
+        ).fetchone() == (4,)

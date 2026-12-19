@@ -1,19 +1,25 @@
-"""Opt-in per-crawl queues for independent Snapshot hooks."""
+"""Per-crawl queues for urls-all-at-once."""
 
 from __future__ import annotations
 
 import asyncio
 import json
 import mimetypes
+import os
 import re
+import sys
+from contextlib import nullcontext
 from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import urlsplit
 from weakref import WeakValueDictionary
 
+from asgiref.sync import sync_to_async
 from abx_dl import events
 from abx_dl.models import Hook, Plugin
 from abx_dl.services.snapshot_service import SnapshotService
+
+from archivebox.plugins.url_outputs import parse_url_output
 
 
 class PageText(HTMLParser):
@@ -38,36 +44,21 @@ class PageText(HTMLParser):
             self.length += len(" ".join(data.split()))
 
 
-def useful_wget(directory: Path, event: events.ArchiveResultEvent) -> bool:
-    # Sample only a nonempty primary file inventoried by abx-dl. This is a
-    # scheduling hint, never a reason to discard an output or skip a hook.
-    root = directory / "wget"
-    for output in event.output_files:
-        path = (directory if getattr(output, "root_relative", False) else root) / output.path
-        if not output.size or path != directory / event.output_str:
-            continue
-        if path.suffix.lower() not in {".html", ".htm"} and output.mimetype != "text/html":
-            return True
-        try:
-            resolved = path.resolve(strict=True)
-            if not resolved.is_relative_to(root.resolve()) or not resolved.is_file():
-                return False
-            with resolved.open("rb") as file:
-                page = PageText()
-                page.feed(file.read(256 * 1024).decode("utf-8", errors="replace"))
-            return page.length >= 500 and not re.search(
-                "captcha|just a moment|client challenge|access denied|403 forbidden|404 not found|checking your browser",
-                page.title,
-                re.I,
-            )
-        except (OSError, ValueError, AssertionError):
-            return False
-    return False
+def useful_html(path: Path) -> bool:
+    # This sample only affects queue priority. All hooks still run.
+    with path.open("rb") as file:
+        page = PageText()
+        page.feed(file.read(256 * 1024).decode("utf-8", errors="replace"))
+    return page.length >= 500 and not re.search(
+        "captcha|just a moment|client challenge|access denied|403 forbidden|404 not found|checking your browser",
+        page.title,
+        re.I,
+    )
 
 
 class PluginQueues:
-    def __init__(self, setting: str):
-        limits = json.loads(setting)
+    def __init__(self, depth: int):
+        limits = json.loads(os.environ.get("ARCHIVEBOX_BREADTH_FIRST", '{"chrome":2,"wget":12,"git":2,"ytdlp":3}'))
         if (
             not isinstance(limits, dict)
             or not limits
@@ -79,10 +70,13 @@ class PluginQueues:
         self.waiting: dict[str, dict[BreadthFirstSnapshotService, asyncio.Event]] = {name: {} for name in limits}
         self.by_dir: dict[Path, BreadthFirstSnapshotService] = {}
         self.by_id: dict[str, BreadthFirstSnapshotService] = {}
+        self.depth = depth
         self.window = 0
+        self.full = False
         self.refill = asyncio.Event()
-        # Keep one active capture per host without retaining every host ever visited.
-        self.hosts: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()
+        # Recursive pages can download while the parent holds a tab. Still
+        # serialize each kind of work per host, without hoarding global slots.
+        self.hosts: WeakValueDictionary[tuple[str, str], asyncio.Lock] = WeakValueDictionary()
 
     def bind(self, bus) -> None:
         # Register once per crawl so waiting pages don't add eight listeners
@@ -122,6 +116,11 @@ class PluginQueues:
 
     async def stdout(self, event: events.ProcessStdoutEvent) -> None:
         if owner := self.by_dir.get(Path(event.output_dir).parent):
+            if event.plugin_name.startswith("parse_") and event.line.startswith("{"):
+                record = parse_url_output(event.line, event.plugin_name)
+                if record and record["type"] == "Snapshot":
+                    await owner.discover([record])
+                    return
             await owner.on_ProcessStdoutEvent(event)
 
     async def result(self, event: events.ArchiveResultEvent) -> None:
@@ -154,6 +153,10 @@ class PluginQueues:
             waiting[min(waiting, key=priority)].set()
 
     async def acquire(self, name: str, service: BreadthFirstSnapshotService) -> None:
+        if self.depth:
+            lock = self.hosts.setdefault((service.host, name), asyncio.Lock())
+            await lock.acquire()
+            service.locks[name] = lock
         waiting = self.waiting[name]
         ready = waiting[service] = asyncio.Event()
         self.wake(name)
@@ -186,6 +189,9 @@ class BreadthFirstSnapshotService(SnapshotService):
         self.held: set[str] = set()
         self.chrome_background: set[str] = set()
         self.cleaning_up = False
+        self.host = (urlsplit(self.url).hostname or "").rstrip(".")
+        self.locks: dict[str, asyncio.Lock] = {}
+        self.parsers: list[asyncio.Task[None]] = []
         self.launches: dict[str, asyncio.Task[None]] = {}
 
     def close(self) -> None:
@@ -194,31 +200,100 @@ class BreadthFirstSnapshotService(SnapshotService):
         super().close()
 
     async def on_SnapshotEvent(self, event: events.SnapshotEvent) -> None:
-        host = (urlsplit(event.url).hostname or "").rstrip(".")
-        async with self.queues.hosts.setdefault(host, asyncio.Lock()):
+        async with nullcontext() if self.queues.depth else self.queues.hosts.setdefault((self.host, ""), asyncio.Lock()):
             try:
                 await super().on_SnapshotEvent(event)
             finally:
                 # Disabled hooks, pre-spawn failures and interrupted attempts
                 # may have no ProcessCompletedEvent to release their slot.
-                for name in tuple(self.held):
+                for name in self.held | self.locks.keys():
                     self.release(name)
 
     def release(self, name: str) -> None:
+        if lock := self.locks.pop(name, None):
+            lock.release()
         if name in self.held:
             self.held.remove(name)
             self.queues.slots[name].release()
             self.queues.wake(name)
 
+    async def discover(self, records):
+        from archivebox.services.snapshot_service import _load_discovery_context, _project_discovered_snapshots, _read_discovery_outputs
+
+        @sync_to_async
+        def project():
+            context = _load_discovery_context(self.snapshot.id)
+            if not context:
+                return []
+            snapshot, _ = context
+            created = _project_discovered_snapshots(context, _read_discovery_outputs(context, records))
+            self.queues.full = not snapshot.crawl.has_remaining_snapshot_capacity()
+            return created
+
+        if not self.queues.full and self.snapshot.depth < self.queues.depth and await project():
+            self.queues.refill.set()
+
+    async def parse(self, path: Path) -> None:
+        # The hook changes cwd on import. Only the regular final invocation
+        # owns urls.jsonl and merges all inputs, including later browser data.
+        proc = await asyncio.create_subprocess_exec(
+            sys.executable,
+            "-u",
+            str(Path(__file__).with_name("parse_html.py")),
+            str(path),
+            self.url,
+            env={**os.environ, "SNAP_DIR": str(self.output_dir)},
+            stdout=asyncio.subprocess.PIPE,
+        )
+        assert proc.stdout
+        try:
+            # read() returns immediately with available bytes. Project lines
+            # already in the pipe together, never wait for a batch to fill.
+            pending = b""
+            while chunk := await proc.stdout.read(16384):
+                if self.queues.full:
+                    return
+                *lines, pending = (pending + chunk).split(b"\n")
+                if lines:
+                    await self.discover([record for line in lines if (record := parse_url_output(line.decode(), "parse_html_urls"))])
+            if await proc.wait():
+                raise RuntimeError(f"parse_html_urls exited {proc.returncode} reading {path}")
+        finally:
+            if proc.returncode is None:
+                proc.kill()
+                await proc.communicate()
+
+    def primary_html(self, event: events.ArchiveResultEvent) -> Path | None:
+        # Only the inventoried primary document is a page. Page requisites
+        # can include unrelated frames and must not expand the crawl.
+        path = self.output_dir / event.output_str
+        for output in event.output_files:
+            base = self.output_dir if getattr(output, "root_relative", False) else self.output_dir / event.plugin
+            if not output.size or base / output.path != path:
+                continue
+            if output.mimetype != "text/html" and path.suffix.lower() not in {".html", ".htm"}:
+                return None
+            if event.plugin == "wget":
+                # --backup-converted preserves the original hrefs before
+                # --convert-links replaces them with local mirror filenames.
+                path = next((p for p in (Path(str(path) + ".orig"), path.with_suffix(".orig")) if p.is_file()), path)
+            path = path.resolve(strict=True)
+            path.relative_to(self.output_dir.resolve())
+            return path
+        return None
+
     async def on_ArchiveResultEvent(self, event: events.ArchiveResultEvent) -> None:
         await super().on_ArchiveResultEvent(event)
+        useful = event.status == "succeeded" and any(output.size for output in event.output_files)
+        discover = not self.queues.full and self.snapshot.depth < self.queues.depth and "parse_html_urls" in self.catalog
+        if useful and (event.plugin == "wget" or discover) and (path := self.primary_html(event)):
+            if discover:
+                self.parsers.append(asyncio.create_task(self.parse(path)))
+            if event.plugin == "wget":
+                useful = await asyncio.to_thread(useful_html, path)
+                self.thin_html = not useful
         if event.plugin not in {"wget", "git", "ytdlp"}:
             return
-        # A failed exit can correct an earlier success on the same hook.
-        useful = event.status == "succeeded" and any(output.size for output in event.output_files)
-        if useful and event.plugin == "wget":
-            useful = await asyncio.to_thread(useful_wget, self.output_dir, event)
-            self.thin_html = not useful
         if useful:
             self.useful.add(event.plugin)
         else:
@@ -254,6 +329,7 @@ class BreadthFirstSnapshotService(SnapshotService):
         self.launches.clear()
         await super().on_SnapshotCleanupEvent(event)
         self.release("chrome")
+        await asyncio.gather(*self.parsers)
         # If a launch already failed, cancellation above cannot undo it.
         # Report the failure after the other processes have been drained.
         for outcome in outcomes:
