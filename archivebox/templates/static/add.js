@@ -172,7 +172,7 @@
 
     function showMoreDepths(expanded) {
         for (const choice of form.elements.depth) {
-            // A prefilled or selected depth must stay visible when the gear closes.
+            // Keep the selected depth visible when the extra choices collapse.
             if (Number(choice.value) > 2) choice.closest('label').hidden = !expanded && !choice.checked;
         }
         moreDepths.setAttribute('aria-expanded', String(expanded));
