@@ -1132,6 +1132,26 @@ def test_concurrent_uploads_share_client_without_sharing_replacement_hooks():
     assert storage.bucket.meta.client is not storage.transfer_client
 
 
+def test_storage_listing_reuses_transfer_client():
+    from secrets import token_hex
+
+    from botocore.exceptions import ParamValidationError
+    from archivebox.storage.s3 import ArchiveS3Storage
+
+    storage = ArchiveS3Storage(
+        bucket_name="invalid bucket",
+        region_name="us-east-1",
+        access_key=token_hex(12),
+        secret_key=token_hex(24),
+    )
+    # Exercise the real paginator through parameter validation. A LIST
+    # must not allocate a second SDK session on each source sync thread.
+    with pytest.raises(ParamValidationError, match="Invalid bucket name"):
+        list(storage.iter_objects("sources/"))
+    assert not hasattr(storage._connections, "connection")
+    assert hasattr(storage, "_transfer_client")
+
+
 @pytest.mark.django_db(transaction=True)
 def test_cold_read_uses_a_published_file_while_other_outputs_upload(snapshot, settings, tmp_path):
     from threading import Event, Thread
