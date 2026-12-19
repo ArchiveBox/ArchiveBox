@@ -556,7 +556,7 @@ class CrawlRunner:
         crawl = await Crawl.objects.only("status").aget(id=self.crawl.id)
         return crawl.is_paused
 
-    async def stop_requested_snapshots(self) -> None:
+    async def stop_requested_snapshots(self, *, lost_lease: str | None = None) -> None:
         from archivebox.core.models import Snapshot
 
         active_ids = [
@@ -568,8 +568,13 @@ class CrawlRunner:
             return
         # The durable delete intent changes the lease but cancelling the task
         # waiting for SnapshotEvent does not stop the hook processes it owns.
-        deleted = Snapshot.objects.filter(pk__in=active_ids, status=Snapshot.DELETING_STATE).values_list("pk", flat=True)
-        async for snapshot_pk in deleted:
+        stop = Q(status=Snapshot.DELETING_STATE)
+        if lost_lease:
+            # A seal action revokes a running capture. Restrict this to the
+            # lost lease so ordinary maintenance on sealed rows keeps running.
+            stop |= Q(pk=lost_lease, status=Snapshot.StatusChoices.SEALED, retry_at=None)
+        stopped = Snapshot.objects.filter(stop, pk__in=active_ids).values_list("pk", flat=True)
+        async for snapshot_pk in stopped:
             snapshot_id = str(compact_uuid(snapshot_pk))
             task = self.snapshot_tasks.get(snapshot_id)
             if task is None or task.done() or snapshot_id in self._deleting_snapshot_ids:
@@ -980,7 +985,7 @@ class CrawlRunner:
         for snapshot_id in active_snapshot_ids:
             renewed = await self.snapshot_service.renew_lease(snapshot_id, lease_until)
             if renewed is False:
-                await self.stop_requested_snapshots()
+                await self.stop_requested_snapshots(lost_lease=snapshot_id)
                 if snapshot_id in self._deleting_snapshot_ids:
                     continue
                 task = self.snapshot_tasks.get(snapshot_id)

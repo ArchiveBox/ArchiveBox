@@ -59,6 +59,8 @@ def webhook_data(hook, tag_names=None):
         "name": hook.name,
         "ref": hook.ref,
         "signal": hook.signal,
+        "query": hook.query,
+        "inactive_days": hook.inactive_days,
         "enabled": hook.enabled,
         "folder_id": "*" if hook.any_folder else str(hook.folder_id) if hook.folder_id else None,
         "tag_id": tag_id,
@@ -140,6 +142,8 @@ def submitted_rule(request):
         "name",
         "ref",
         "signal",
+        "query",
+        "inactive_days",
         "enabled",
         "folder_id",
         "tag_id",
@@ -158,6 +162,10 @@ def submitted_rule(request):
             raise ValidationError(f"{field} must be a boolean.")
     if "auth_token" in payload and not isinstance(payload["auth_token"], str):
         raise ValidationError("auth_token must be a string.")
+    if "inactive_days" in payload and type(payload["inactive_days"]) is not int:
+        raise ValidationError("Enter a whole number of days.")
+    if "query" in payload and not isinstance(payload["query"], str):
+        raise ValidationError("Enter a search expression.")
     hook = get_object_or_404(Rule, pk=payload["id"]) if payload.get("id") else Rule(created_by=request.user)
     previous_signal = hook.signal
     for field in allowed - {"id", "auth_token", "clear_auth_token", "tag_id", "relationship"}:
@@ -223,6 +231,10 @@ def preview(request):
         hook = submitted_rule(request)
         model = model_from_reference(hook.ref)
         candidates = model._default_manager.all()
+        if hook.inactive_days or hook.query or hook.signal == "CAPTURE_COMPLETED":
+            from archivebox.api.snapshot_rules import matching_snapshots
+
+            candidates = matching_snapshots(hook, candidates)
         if hook.folder_id:
             # Parent folders and predicate folders share precisely the sidebar's
             # selector. No second matcher or include-subfolders flag belongs here.

@@ -32,6 +32,8 @@
     move_folder: "Move to folder",
     visibility: "Set visibility",
     set_depth: "Set crawl depth",
+    seal_snapshot: "Seal snapshot",
+    new_crawl: "Start a new crawl",
     http_request: "Send HTTP request",
     python: "Run a Python snippet",
     shell: "Run a shell command",
@@ -76,6 +78,9 @@
                   : String(value),
             }),
           );
+        if (type === "seal_snapshot") return [{type}];
+        if (type === "new_crawl")
+          return [{type, value: action.tags || "", max_depth: action.max_depth ?? "", only_new: action.only_new ?? ""}];
         if (type === "max_depth")
           return [{ type: "set_depth", value: String(action.max_depth) }];
         if (type === "permissions")
@@ -170,7 +175,7 @@
               : esc(modelIcon(h.ref)) + " " + esc(modelName(h.ref))
         }</span></td><td class="event-cell">${esc(e.label)}<span>${esc(
           modelName(h.ref),
-        )}</span></td><td class="delivery-column delivery">${
+        )}${h.inactive_days ? " · " + esc(h.inactive_days) + (h.inactive_days === 1 ? " day" : " days") : ""}</span></td><td class="delivery-column delivery">${
           h.actions.length
         } action${h.actions.length === 1 ? "" : "s"}${
           h.actions.some((a) => a.type === "http_request") ? " · HTTP" : ""
@@ -203,8 +208,20 @@
       )
       .join("");
   }
+  function canSearch(hook) {
+    return modelName(hook.ref) === "Snapshot" && hook.signal !== "DELETE";
+  }
+  function canDelay(hook) {
+    return canSearch(hook) && ["UPDATE", "CAPTURE_COMPLETED"].includes(hook.signal);
+  }
   function fillScope() {
     const e = eventOf(current);
+    $("match-fields").hidden = !canSearch(current);
+    $("delay-field").hidden = !canDelay(current);
+    $("delay-field").querySelector("label").textContent =
+      current.signal === "CAPTURE_COMPLETED" ? "Days after capture" : "Days without activity";
+    $("match-query").value = current.query || "";
+    $("inactive-days").value = current.inactive_days ?? 0;
     const previous = window.jQuery($("scope"));
     if (previous.data("select2")) previous.select2("destroy");
     // Each event owns its control. A pending folder lookup from a previous
@@ -285,6 +302,12 @@
     return `<details class="http-auth"><summary>Authentication</summary><label>Authorization<input type="password" class="http-auth-token" autocomplete="new-password" aria-label="Authorization" placeholder="${current.has_auth_token ? "Saved token" : "Bearer …"}" value="${esc(current.auth_token || "")}"></label>${current.has_auth_token ? `<label><input type="checkbox" class="clear-auth-token" ${current.clear_auth_token ? "checked" : ""}>Clear saved token</label>` : ""}</details>`;
   }
   function actionFields(a) {
+    if (a.type === "seal_snapshot") return "";
+    if (a.type === "new_crawl")
+      return '<div style="display:grid;gap:7px;width:100%">' +
+        selectHTML([["", "Original depth"], ...[0, 1, 2, 3, 4].map(x => [x, "Depth " + x])], a.max_depth ?? "", "Maximum crawl depth", "crawl-depth") +
+        selectHTML([["", "Original URL settings"], ["true", "Only new URLs"], ["false", "All URLs"]], a.only_new ?? "", "URLs to crawl", "crawl-only-new") +
+        '<div data-tag-editor></div></div>';
     if (a.type === "python" || a.type === "shell") return snippetFields(a);
     if (a.preset === "archivebox") return apiFields(a) + authenticationFields();
     if (a.type === "http_request")
@@ -531,6 +554,14 @@
     $("enabled").setAttribute("aria-checked", current.enabled);
     setDirty();
   };
+  $("match-query").oninput = () => {
+    current.query = $("match-query").value;
+    setDirty();
+  };
+  $("inactive-days").oninput = () => {
+    current.inactive_days = $("inactive-days").valueAsNumber;
+    setDirty();
+  };
   $("object-type").onchange = () => {
     current.ref = $("object-type").value;
     current.signal = "CREATE";
@@ -627,7 +658,9 @@
       setDirty();
       return;
     }
-    if (e.target.classList.contains("config-key")) a.key = e.target.value;
+    if (e.target.classList.contains("crawl-depth")) a.max_depth = e.target.value;
+    else if (e.target.classList.contains("crawl-only-new")) a.only_new = e.target.value;
+    else if (e.target.classList.contains("config-key")) a.key = e.target.value;
     else if (e.target.classList.contains("http-method"))
       a.method = e.target.value;
     else if (e.target.classList.contains("http-headers"))
@@ -818,6 +851,8 @@
       name: webhook.name,
       ref: webhook.ref,
       signal: webhook.signal,
+      query: canSearch(webhook) ? webhook.query || "" : "",
+      inactive_days: canDelay(webhook) ? webhook.inactive_days ?? 0 : 0,
       enabled: webhook.enabled,
       folder_id: eventOf(webhook).membership ? webhook.folder_id || null : null,
       tag_id: eventOf(webhook).tag ? webhook.tag_id || null : null,
@@ -840,6 +875,14 @@
           };
         }
         // Persist native configuration and model fields, not the editor's value/key.
+        if (type === "seal_snapshot") return {type};
+        if (type === "new_crawl") {
+          const crawl = {type};
+          if (value) crawl.tags = value;
+          if ((action.max_depth ?? "") !== "") crawl.max_depth = Number(action.max_depth);
+          if ((action.only_new ?? "") !== "") crawl.only_new = String(action.only_new) === "true";
+          return crawl;
+        }
         if (type === "disable_plugin")
           return { type: "disable_plugins", disable_plugins: [value] };
         if (type === "enable_plugin")
@@ -1170,6 +1213,10 @@
     };
   }
   function actionSummary(a) {
+    if (a.type === "seal_snapshot") return types[a.type];
+    if (a.type === "new_crawl")
+      return [types[a.type], (a.max_depth ?? "") !== "" && "Depth " + a.max_depth,
+        String(a.only_new) === "true" && "Only new URLs", a.value].filter(Boolean).join(" · ");
     if (["python", "shell"].includes(a.type))
       return types[a.type] + " · JSON stdin + UUID, type, event arguments";
     if (a.type !== "http_request")

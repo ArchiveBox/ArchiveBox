@@ -278,7 +278,7 @@ def emit_event(instance, signal, **metadata):
     ref = reference_for_model(type(instance))
     if webhook_settings.HOOKS.get(ref) is None:
         return
-    if not get_webhook_model().objects.filter(ref=ref, signal=signal, enabled=True).exists():
+    if not get_webhook_model().objects.filter(ref=ref, signal=signal, enabled=True, inactive_days=0).exists():
         return
     data = webhook_settings.SERIALIZER(instance)
     if event_options(type(instance), signal).get("blocking"):
@@ -339,6 +339,7 @@ def track_model_update(queryset, fields):
         .objects.filter(
             ref=reference_for_model(queryset.model),
             signal="UPDATE",
+            inactive_days=0,
             enabled=True,
         )
         .exists()

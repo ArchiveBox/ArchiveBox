@@ -1,0 +1,179 @@
+from datetime import timedelta
+
+import pytest
+from django.utils import timezone
+
+from archivebox.api.models import Rule
+from archivebox.core.models import ArchiveResult, Snapshot, Tag
+from archivebox.crawls.models import Crawl
+from archivebox.personas.models import Persona
+from archivebox.tests.conftest import run_archivebox_cmd
+
+
+def test_initial_rules_survive_reinitialization(initialized_archive):
+    def run(*args):
+        return run_archivebox_cmd(list(args), cwd=initialized_archive, check=True).stdout
+
+    check = "from archivebox.api.models import Rule; print(list(Rule.objects.filter(enabled=True).values_list('name', flat=True)))"
+    initial = run("manage", "shell", "-c", check)
+    assert all(name in initial for name in ("Stalled-snapshot-cleanup", "Auto-retry-failed-snapshots", "Set-depth-via-tags"))
+    tags = run("manage", "shell", "-c", "from archivebox.core.models import Tag; print(list(Tag.objects.values_list('name', flat=True)))")
+    assert "['depth=1']" in tags
+    run(
+        "manage",
+        "shell",
+        "-c",
+        "from archivebox.api.models import Rule; Rule.objects.filter(name__contains='Stalled-snapshot-cleanup').delete()",
+    )
+    run("init", "--quick")
+    assert "Stalled-snapshot-cleanup" not in run("manage", "shell", "-c", check)
+
+
+@pytest.mark.django_db(transaction=True)
+def test_snapshot_rules(admin_user):
+    from importlib import import_module
+    from django.apps import apps
+    from django.db import connection
+    from archivebox.api.snapshot_rules import tick
+
+    # Transaction tests flush migration data between tests.
+    import_module("archivebox.api.migrations.0008_default_snapshot_rules").create_rules(apps, connection.schema_editor())
+
+    assert set(Rule.objects.values_list("signal", "inactive_days")) == {("UPDATE", 2), ("CAPTURE_COMPLETED", 4), ("TAGGED", 0)}
+    now = timezone.now()
+    old = now - timedelta(days=5)
+    persona = Persona.objects.create(name="research", created_by=admin_user)
+    crawl = Crawl.objects.create(
+        urls="https://news.ycombinator.com/",
+        persona=persona,
+        created_by=admin_user,
+        tags_str="research",
+        max_depth=2,
+        config={"TIMEOUT": 55, "ONLY_NEW": False},
+    )
+
+    def saved(url, status="sealed"):
+        snapshot = Snapshot.objects.create(url=url, crawl=crawl, status=status, retry_at=None, config={"PERMISSIONS": "private"})
+        Snapshot.objects.filter(pk=snapshot.pk).update(modified_at=old)
+        snapshot.refresh_from_db()
+        return snapshot
+
+    seed = saved(crawl.urls)
+    for depth in (0, 5, 1, 2, 3, 4):
+        tag, _ = Tag.objects.get_or_create(name=f"depth={depth}")
+        seed.tags.add(tag)
+        seed.tags.add(tag)
+    assert sorted(Crawl.objects.exclude(pk=crawl.pk).values_list("max_depth", flat=True)) == [1]
+    for child in Crawl.objects.exclude(pk=crawl.pk):
+        assert child.config["ONLY_NEW"] is True and child.persona_id == persona.pk
+        assert child.snapshot_set.get().url == seed.url
+    stalled = saved("https://docs.archivebox.io/", "started")
+    active = saved("https://www.freebsd.org/", "started")
+    ArchiveResult.objects.create(snapshot=active, plugin="screenshot", status="succeeded")
+    writing = saved("https://www.python.org/", "started")
+    writing.output_dir.mkdir(parents=True, exist_ok=True)
+    (writing.output_dir / "index.jsonl").touch()
+    failed = saved("https://www.djangoproject.com/")
+    partial = saved("https://github.com/ArchiveBox/ArchiveBox")
+    fresh = saved("https://archivebox.io/")
+    for item in (failed, partial, fresh):
+        for plugin in ("screenshot", "pdf", "readability", "wget"):
+            ArchiveResult.objects.create(snapshot=item, plugin=plugin, status="failed")
+        ArchiveResult.objects.filter(snapshot=item).update(modified_at=old, start_ts=old, end_ts=old)
+    for plugin in ("title", "singlefile", "dom", "staticfile", "hashes"):
+        ArchiveResult.objects.create(snapshot=partial, plugin=plugin, status="succeeded", output_size=200)
+    ArchiveResult.objects.filter(snapshot=partial).update(modified_at=old, start_ts=old, end_ts=old)
+    Snapshot.objects.filter(pk=fresh.pk).update(modified_at=now - timedelta(days=3))
+    retry_rule = Rule.objects.get(signal="CAPTURE_COMPLETED")
+    Rule.objects.filter(pk=retry_rule.pk).update(enabled=False)
+    tick()
+    assert not Crawl.objects.filter(tags_str__contains="retry").exists()
+    Rule.objects.filter(pk=retry_rule.pk).update(enabled=True)
+    tick()
+    tick()
+    for item in (active, writing, stalled):
+        item.refresh_from_db()
+    assert active.status == writing.status == "started"
+    assert stalled.status == "sealed" and stalled.retry_at is None
+    retry = Crawl.objects.get(tags_str__contains="retry")
+    assert retry.urls == failed.url and retry.max_depth == 2
+    assert retry.persona_id == persona.pk and retry.created_by_id == admin_user.pk
+    assert retry.config == crawl.config
+    assert retry.snapshot_set.get().config["PERMISSIONS"] == "private"
+    assert stalled.tags.filter(name="stalled").exists()
+    assert set(retry_rule.matched_snapshots.all()) == {failed}
+    assert set(retry.snapshot_set.get().tags.values_list("name", flat=True)) == {"retry", "research"}
+    repeated = retry.snapshot_set.get()
+    ArchiveResult.objects.create(snapshot=repeated, plugin="singlefile", status="failed")
+    ArchiveResult.objects.filter(snapshot=repeated).update(modified_at=old, start_ts=old, end_ts=old)
+    Snapshot.objects.filter(pk=repeated.pk).update(status="sealed", retry_at=None, modified_at=old)
+    Snapshot.objects.filter(pk=stalled.pk).update(modified_at=old)
+    tick()
+    assert set(Crawl.objects.filter(tags_str__contains="retry").values_list("urls", flat=True)) == {failed.url, stalled.url}
+
+
+@pytest.mark.django_db(transaction=True)
+def test_search_and_delay_in_editor(admin_client, admin_user):
+    from archivebox.api.snapshot_rules import tick
+    from archivebox.tests.test_webhook_views import post, webhook_input
+
+    crawl = Crawl.objects.create(urls="https://www.sqlite.org/", created_by=admin_user)
+    first = Snapshot.objects.create(url=crawl.urls, crawl=crawl)
+    other = Snapshot.objects.create(url="https://sqlite.org/forum/", crawl=crawl)
+    payload = webhook_input(
+        name="SQLite articles",
+        signal="CAPTURE_COMPLETED",
+        enabled=True,
+        query="domain:sqlite.org ~url:forum",
+        inactive_days=1,
+        actions=[{"type": "add_tags", "add_tags": "read"}],
+    )
+    response = post(admin_client, "save/", payload)
+    assert response.status_code == 200, response.content
+    hook = Rule.objects.get(pk=response.json()["hook"]["id"])
+    payload["id"] = str(hook.pk)
+    assert first.seal() and other.seal()
+    assert not first.tags.filter(name="read").exists()
+    assert not post(admin_client, "preview/", payload).json()["objects"]
+    Snapshot.objects.filter(crawl=crawl).update(modified_at=timezone.now() - timedelta(days=2))
+    preview = post(admin_client, "preview/", payload)
+    assert [row["id"] for row in preview.json()["objects"]] == [str(first.pk)]
+    assert not hook.matched_snapshots.exists()
+    tick()
+    assert first.tags.filter(name="read").exists() and not other.tags.filter(name="read").exists()
+    assert list(hook.matched_snapshots.all()) == [first]
+    for invalid in (
+        {"inactive_days": -1},
+        {"signal": "TAGGED"},
+        {"query": "unknown:1"},
+        {"actions": [{"type": "new_crawl", "max_depth": 5}]},
+    ):
+        assert post(admin_client, "save/", {**payload, "id": str(hook.pk), **invalid}).status_code == 400
+
+
+def test_rollback_preserves_edited_rules(initialized_archive):
+    import sqlite3
+    from contextlib import closing
+
+    # Exercise the real historical migration graph including the older
+    # webhook-only endpoint constraint. Undoing a search must never turn
+    # an edited rule into an unconditional action.
+    run_archivebox_cmd(
+        [
+            "manage",
+            "shell",
+            "-c",
+            "from archivebox.api.models import Rule; Rule.objects.filter(signal='UPDATE').update(query='status:started tags:research')",
+        ],
+        cwd=initialized_archive,
+        check=True,
+    )
+    result = run_archivebox_cmd(["manage", "migrate", "api", "0007", "--noinput"], cwd=initialized_archive)
+    assert result.returncode != 0
+    assert "Cannot remove rule conditions" in result.stderr
+    with closing(sqlite3.connect(initialized_archive / "index.sqlite3")) as db:
+        # A rejected downgrade must leave even the untouched defaults intact.
+        rows = dict(db.execute("SELECT name,query FROM api_outboundwebhook"))
+        assert rows["🛑 Stalled-snapshot-cleanup"] == "status:started tags:research"
+        assert set(rows) == {"🛑 Stalled-snapshot-cleanup", "↻ Auto-retry-failed-snapshots", "🏷️ Set-depth-via-tags"}
+        assert db.execute("PRAGMA foreign_key_check").fetchall() == []

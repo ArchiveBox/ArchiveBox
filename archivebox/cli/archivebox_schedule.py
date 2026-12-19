@@ -154,7 +154,10 @@ def schedule(
         print(
             "[green]\\[*] Starting global crawl runner in foreground mode. It will materialize scheduled crawls and process queued work.[/green]",
         )
-        run_pending_crawls(daemon=True)
+        from archivebox.api.snapshot_rules import run_delayed_rules
+
+        with run_delayed_rules():
+            run_pending_crawls(daemon=True)
 
     if quiet:
         return result
