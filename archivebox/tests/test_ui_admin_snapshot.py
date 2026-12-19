@@ -392,7 +392,8 @@ def test_snapshot_grid_missing_preview_is_inside_snapshot_detail_link(admin_clie
 
 @pytest.mark.parametrize("plugin", ["screenshot", "chrome_extension_screenshot", "chrome_extension_viewport"])
 @pytest.mark.parametrize(
-    "filename,fixture,mime", [("screenshot.jpg", "pic.jpg", "image/jpeg"), ("screenshot-1.png", "work-1.png", "image/png")]
+    "filename,fixture,mime",
+    [("screenshot.jpg", "pic.jpg", "image/jpeg"), ("screenshot-1.png", "work-1.png", "image/png")],
 )
 def test_screenshot_fallbacks(admin_client, client, snapshot, plugin, filename, fixture, mime):
     from archivebox.core.models import ArchiveResult
@@ -408,7 +409,11 @@ def test_screenshot_fallbacks(admin_client, client, snapshot, plugin, filename, 
     shutil.copyfile(REPO_ROOT / "publicsite/assets/social-card.png", directory / "screenshot-2.png")
     files = {p.name: {"size": p.stat().st_size} for p in directory.glob("screenshot*")}
     result = ArchiveResult.objects.create(
-        snapshot=snapshot, plugin=plugin, status="succeeded", output_str=f"{plugin}/screenshot.png", output_files=files
+        snapshot=snapshot,
+        plugin=plugin,
+        status="succeeded",
+        output_str=f"{plugin}/screenshot.png",
+        output_files=files,
     )
     assert result.embed_path() == f"{plugin}/{filename}"
     assert snapshot.plugin_output_path("screenshot") == result.embed_path()
