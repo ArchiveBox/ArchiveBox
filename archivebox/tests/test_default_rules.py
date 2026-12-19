@@ -145,6 +145,7 @@ def test_snapshot_rules(initialized_archive):
     assert (retry_rule.pk, failed.pk) in seen
     assert set(retry.snapshot_set.get().tags.values_list("name", flat=True)) == {"retry", "research"}
     repeated = retry.snapshot_set.get()
+    assert set(failed.tags.values_list("name", flat=True)) == {"research", f"retried={timezone.localdate(repeated.created_at)}"}
     ArchiveResult.objects.create(snapshot=repeated, plugin="singlefile", status="failed")
     ArchiveResult.objects.filter(snapshot=repeated).update(modified_at=old, start_ts=old, end_ts=old)
     Snapshot.objects.filter(pk=repeated.pk).update(status="sealed", retry_at=None, modified_at=old)
@@ -153,12 +154,16 @@ def test_snapshot_rules(initialized_archive):
     assert set(Crawl.objects.filter(tags_str__contains="retry").values_list("urls", flat=True)) == {failed.url, stalled.url}
     assert retry_rule.actions[1]["type"] == "python"
     # The queue checks both dates independently. Neither may admit a job early.
+    previous = repeated
     for attempt, days in enumerate((16, 64, 180, 180, 180, 180, 180), 2):
         current = attempts.get(status="queued")
         assert current.retry_at == current.crawl.retry_at == old + timedelta(days=days)
         assert current.crawl.persona_id == persona.pk
         assert current.crawl.created_by_id == admin_user.pk
         assert current.tags.filter(name="retry").exists()
+        assert not current.tags.filter(name__startswith="retried=").exists()
+        assert previous.tags.get(name__startswith="retried=").name == f"retried={timezone.localdate(current.created_at)}"
+        previous = current
         assert attempts.count() == attempt + 1
         ArchiveResult.objects.create(snapshot=current, plugin="wget", status="failed")
         assert current.seal()
@@ -175,6 +180,10 @@ def test_snapshot_rules(initialized_archive):
     Snapshot.objects.filter(pk=fresh.pk).update(downloaded_at=now, modified_at=old)
     tick(set())
     assert attempts.count() == 9
+    assert attempts.filter(tags__name__startswith="retried=").count() == 8
+    assert not current.tags.filter(name__startswith="retried=").exists()
+    assert stalled.tags.get(name__startswith="retried=").name == f"retried={timezone.localdate(recovered.created_at)}"
+    assert not recovered.tags.filter(name__startswith="retried=").exists()
     assert Snapshot.objects.filter(url=stalled.url).count() == 2
     assert Snapshot.objects.filter(url=fresh.url).count() == 1
     retry_rule.refresh_from_db()

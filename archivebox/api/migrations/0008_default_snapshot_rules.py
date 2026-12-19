@@ -84,8 +84,9 @@ from archivebox.config.django import setup_django
 
 setup_django()
 from django.db import transaction
+from django.utils.timezone import localdate
 from archivebox.api.snapshot_rules import new_crawl
-from archivebox.core.models import Snapshot
+from archivebox.core.models import Snapshot, Tag
 from archivebox.crawls.models import Crawl
 from archivebox.misc.db import sqlite_immediate_transaction_mode
 
@@ -113,6 +114,11 @@ with sqlite_immediate_transaction_mode("default"), transaction.atomic():
     # Either queue can start work, so publish both dates atomically.
     Crawl.objects.filter(pk=job["crawl_id"]).update(retry_at=due)
     Snapshot.objects.filter(pk=job["snapshot_id"]).update(retry_at=due)
+    # Mark the source after its tags have been copied. The new snapshot
+    # can be created months before its scheduled capture.
+    created = Snapshot.objects.values_list("created_at", flat=True).get(pk=job["snapshot_id"])
+    tag, _ = Tag.get_or_create_by_name(f"retried={localdate(created)}", defaults={"created_by_id": source.crawl.created_by_id})
+    source.add_tag_ids([tag.pk])
     print(job, due)
 """
     create(
