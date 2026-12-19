@@ -6091,13 +6091,17 @@ class ArchiveResult(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithNotes):
 
         names = {}
         candidates = []
+        html_previews = []
         # Test suffixes in C instead of parsing and indexing every asset's
         # basename/extension. Most captures select HTML and never inspect the
         # image/media groups or their metadata.
         for path in output_file_paths:
             normalized = path.rstrip("/").lower()
-            # A capture with only a metadata sidecar cannot supply an image.
+            # Older manifests can contain only an HTML preview. Prefer real
+            # images when present and never return a metadata sidecar.
             if screenshot_filenames and not normalized.endswith((".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".ico")):
+                if normalized.endswith((".html", ".htm")):
+                    html_previews.append(path)
                 continue
             if normalized.endswith((".pid", ".log", ".sh")):
                 continue
@@ -6108,7 +6112,7 @@ class ArchiveResult(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithNotes):
                     return path
                 names.setdefault(name, path)
         if not candidates:
-            return None
+            return ArchiveResult._fallback_output_file_path(html_previews, output_file_map=output_file_map) if html_previews else None
         for name in preferred_names:
             if name in names:
                 return names[name]
@@ -6227,8 +6231,13 @@ class ArchiveResult(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithNotes):
                     # payload storage while rendering a live snapshot page.
                     return candidates[0] if ".." not in output_path.parts else None
 
-                # The first file in an extension upload can be any tile.
-                for relative_path in (*get_screenshot_filenames(plugin), *candidates):
+                # Only reorder the standard tiles and viewport. An explicit
+                # custom output remains the primary file even if a default
+                # screenshot is also present in the same manifest.
+                covers = get_screenshot_filenames(plugin)
+                if covers and (output_path.name in covers or re.fullmatch(r"screenshot-[0-9]+[.]png", output_path.name)):
+                    candidates[:0] = covers
+                for relative_path in candidates:
                     resolved_path = cls._resolve_output_file_path(plugin, relative_path, output_file_map)
                     if resolved_path:
                         return resolved_path

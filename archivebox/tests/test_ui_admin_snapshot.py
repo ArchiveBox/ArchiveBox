@@ -2912,6 +2912,9 @@ def test_mobile_selection_menu_preserves_django_scope(configured_snapshot_admin,
         menu.locator('[data-selection="reset"]').click()
         expect(page).to_have_url(f"{configured_snapshot_admin.url}{route}?o=-1&sidebar_sort=name")
         expect(page.locator(".action-summary")).to_have_attribute("data-page-count", "50")
+        # The server renders data-page-count before the deferred changelist
+        # script installs the selection handlers on the new document.
+        expect(page.locator(".action-summary")).to_have_attribute("data-summary-ready", "1")
         # Use the shipped function in Chrome with the server filter's exact
         # boundary cases, including rounding up from thousands to millions.
         assert page.evaluate("counts => counts.map(compactCount)", [value for value, _ in MOBILE_COUNTS]) == [
