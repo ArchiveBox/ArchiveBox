@@ -630,12 +630,14 @@ def trim_snapshot(storage, pk, checkpoint, excess, cutoff):
     completed = read_checkpoint(checkpoint)
     # Walk trusted catalog rows, never paths supplied by a cache file. Keep
     # manifests, crawl metadata, hardlinks and uncatalogued outputs local.
-    outputs = File.objects.filter(snapshot=snapshot, archiveresult__snapshot=snapshot).values_list("path", "size")
+    # Carry the primary key into the final check. Looking up each path by
+    # snapshot alone repeatedly scans thousands of sibling response files.
+    outputs = File.objects.filter(snapshot=snapshot, archiveresult__snapshot=snapshot).values_list("pk", "path", "size")
     prefix = root.relative_to(storage.location).as_posix() + "/"
     freed = 0
     # Within the oldest capture, reclaim the largest files first. A single
     # PDF can satisfy the excess without touching thousands of small assets.
-    for name, size in outputs.order_by("-size"):
+    for file_id, name, size in outputs.order_by("-size"):
         key = name.removeprefix(prefix)
         if not size or key not in completed:
             continue
@@ -661,7 +663,7 @@ def trim_snapshot(storage, pk, checkpoint, excess, cutoff):
         # Check both conditions in the same database snapshot. A separate
         # query per condition doubles network round trips to a remote index
         # and leaves a window for a rerun between the two checks.
-        if not outputs.filter(Exists(rows), path=name, size=size).exists():
+        if not outputs.filter(Exists(rows), pk=file_id, path=name, size=size).exists():
             if not rows.exists():
                 break
             continue

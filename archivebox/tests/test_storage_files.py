@@ -696,8 +696,10 @@ def test_eviction_rechecks_snapshot_and_catalog_together(snapshot, settings, tmp
     snapshot.save(update_fields=["config"])
     # Load the snapshot, its files and one final eligibility check for the
     # largest output. Reclaiming it alone satisfies this pass's excess.
-    with django_assert_num_queries(3):
+    with django_assert_num_queries(3) as queries:
         assert trim_snapshot(storage, snapshot.pk, checkpoint, len(image), time.time()) == len(image)
+    # Without the primary key, each output can scan every sibling again.
+    assert '"storage_file"."id" =' in queries[-1]["sql"].partition(" WHERE ")[2]
     assert not (root / "screenshot.png").exists()
     assert (root / "screenshot.json").read_bytes() == files["screenshot.json"]
     assert "screenshot/screenshot.png" not in read_checkpoint(checkpoint)
