@@ -1,0 +1,19 @@
+Setting-Up-Storage.md
+  s_48e77269b2c11f::t_fa2f8cb4c2b89e 9,187-188,191-193
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "fa965bd67bdb9eb0712917f602be3d9329edb940",
+  "prompts": {},
+  "sessions": {
+    "s_48e77269b2c11f": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a28e0b-f2da-78b2-b1cd-f64d5407dd7c",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
