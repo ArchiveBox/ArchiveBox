@@ -20,6 +20,7 @@ def test_move_destination_labels_match_refreshed_folder_paths(admin_client, view
     smart = Folder.objects.create(name="Smart", rules={"field": "url", "lookup": "icontains", "value": "example"}, position=2)
     limited = Folder.objects.create(name="Limited", rules={**CHILDREN_RULES, "sort": "-created_at", "limit": 2})
     expected = {
+        **{str(f.pk): f.name for f in Folder.objects.filter(name__in=["🗂️ Media Types", "Sizes", "Years"])},
         str(parent.pk): "2026",
         str(child.pk): "2026 / OneTab",
         str(nested.pk): "2026 / OneTab / Reading",
@@ -522,12 +523,11 @@ def test_inline_folder_save_rejects_cycles(admin_client):
 def test_inline_folder_save_validates_normalized_name(admin_client):
     from archivebox.core.models import Folder
 
+    before = list(Folder.objects.values_list("name", "rules"))
     response = admin_client.post("/admin/core/folder/save/", {"name": "<b></b>"}, HTTP_HOST=ADMIN_TEST_HOST)
     assert response.status_code == 400
     assert "name" in response.json()["error"].lower()
-    assert list(Folder.objects.values_list("name", "rules")) == [
-        ("📥 Inbox", {"op": "NOT", "rules": [{"field": "folder", "lookup": "in_folder", "value": "*"}]}),
-    ]
+    assert list(Folder.objects.values_list("name", "rules")) == before
     response = admin_client.post("/admin/core/folder/save/", {"name": "  <b>Reading list</b>  "}, HTTP_HOST=ADMIN_TEST_HOST)
     assert response.status_code == 200
     assert response.json()["name"] == "Reading list"
@@ -744,6 +744,7 @@ def test_browser_drag_single_and_checked_snapshots(live_server, admin_user, brow
 def test_folder_reparent_reorder_and_cycle_protection(admin_client):
     from archivebox.core.models import Folder
 
+    defaults = list(Folder.objects.filter(parent=None).values_list("pk", flat=True))
     first = Folder.objects.create(name="First")
     last = Folder.objects.create(name="Last")
     child = Folder.objects.create(name="Child", parent=first)
@@ -756,7 +757,7 @@ def test_folder_reparent_reorder_and_cycle_protection(admin_client):
     assert list(Folder.objects.filter(parent=None).values_list("pk", flat=True)) == [
         last.pk,
         first.pk,
-        Folder.objects.get(name="📥 Inbox").pk,
+        *defaults,
     ]
     response = admin_client.post("/admin/core/folder/move/", {"folder_id": first.pk, "target_id": child.pk}, HTTP_HOST=ADMIN_TEST_HOST)
     assert response.status_code == 400 and "cycle" in response.json()["error"]
@@ -770,12 +771,13 @@ def test_folder_tree_labels_without_snapshot_counts(admin_user):
     from archivebox.core.models import Folder, Snapshot
     from archivebox.crawls.models import Crawl
 
+    defaults = [folder.path_label for folder in Folder.tree()]
     parent = Folder.objects.create(name="Research")
     child = Folder.objects.create(name="Papers", parent=parent)
     crawl = Crawl.objects.create(urls="https://example.com", created_by=admin_user)
     Snapshot.objects.create(url="https://example.com/paper", folder=child, crawl=crawl)
     tree = Folder.tree()
-    assert [folder.path_label for folder in tree] == ["Research", "Research / Papers", "📥 Inbox"]
+    assert [folder.path_label for folder in tree] == ["Research", "Research / Papers", *defaults]
     assert all(not hasattr(folder, "snapshot_count") for folder in tree)
 
 
@@ -793,6 +795,8 @@ def test_browser_folder_reordering_and_nesting(live_server, admin_user, browser_
     machine = Machine.current()
     machine.config = {**machine.config, "BASE_URL": f"http://archivebox.localhost:{urlsplit(live_server.url).port}"}
     machine.save(update_fields=["config"])
+    # Exercise precise adjacent drag positions with only Inbox preceding the test rows.
+    Folder.objects.exclude(name="📥 Inbox").delete()
     first = Folder.objects.create(name="First", position=1)
     second = Folder.objects.create(name="Second", position=2)
     smart = Folder.objects.create(name="Smart", position=3, rules={"field": "url", "lookup": "icontains", "value": "news"})

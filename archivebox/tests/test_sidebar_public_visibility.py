@@ -38,7 +38,13 @@ def test_anonymous_sidebar_requires_public_listed_snapshots(client, admin_user, 
     response = client.get("/public/", {"sidebar": mode}, HTTP_HOST=WEB_TEST_HOST)
     assert response.status_code == 200
     if mode == "folders":
-        assert {item.pk for item in response.context["sidebar_folder_tree"]} == {parent.pk, folder.pk, smart.pk}
+        expected = {"🗂️ Media Types", "📰 News", "💬 Social Media", "Sizes", "<1mb", "Years", str(public.bookmarked_at.year)}
+        assert {item.pk for item in response.context["sidebar_folder_tree"]} == {
+            parent.pk,
+            folder.pk,
+            smart.pk,
+            *Folder.objects.filter(name__in=expected).values_list("pk", flat=True),
+        }
     else:
         names = {entry["name"] for entry in response.context["sidebar_entries"]}
         assert names == ({tag.name} if mode == "tags" else {"ycombinator.com"})
@@ -84,6 +90,8 @@ def test_anonymous_sidebar_hides_container_with_no_visible_selected_snapshots(cl
 
     settings.CONFIG = settings.CONFIG.model_copy(update={"PUBLIC_INDEX": True})
     crawl = Crawl.objects.create(urls="https://news.ycombinator.com/", created_by=admin_user)
+    # The public row should be visible only through the limited parent in this test.
+    Folder.objects.exclude(name="📥 Inbox").delete()
     parent = Folder.objects.create(name="Limited selection")
     child = Folder.objects.create(name="Captured pages", parent=parent)
     for title, url, visibility in [
