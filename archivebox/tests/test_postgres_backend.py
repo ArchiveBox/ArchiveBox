@@ -785,6 +785,86 @@ assert Process.objects.get(process_type="hook", env__icontains="False").pk == ho
     run_archivebox_cmd(["manage", "shell", "-c", verify], cwd=tmp_path, env=env, check=True)
 
 
+def test_storage_previews_publish_during_another_upload(pg_server, tmp_path):
+    env = pg_cli_env(pg_server, unique_dbname())
+    run_archivebox_cmd(["init", "--quick"], cwd=tmp_path, env=env, check=True, timeout=300)
+    common = f"""
+from archivebox.core.models import Snapshot
+from archivebox.storage.backends import archive_storage
+from django.conf import settings
+from django.test import override_settings
+from pathlib import Path
+bucket = Path({str(tmp_path / "bucket")!r})
+backend = dict(BACKEND="django.core.files.storage.FileSystemStorage", OPTIONS=dict(location=bucket))
+override_settings(ARCHIVE_STORAGE_UPLOAD=True, STORAGES=dict(settings.STORAGES, archive_remote=backend)).enable()
+"""
+    worker = run_archivebox_cmd(
+        ["manage", "shell", "-c", common + "\nfrom archivebox.storage.workers import run; run(previews=True)"],
+        cwd=tmp_path,
+        env=env,
+        wait=False,
+    )
+    try:
+        publication = (
+            common
+            + """
+import time
+from django.db import connection
+from archivebox import tests
+from archivebox.crawls.models import Crawl
+from archivebox.storage.workers import upload_claim, upload_capture, active_upload, checkpoint_path, read_checkpoint
+from archivebox.config.common import get_config
+from archivebox.workers.supervisord_util import build_server_worker_plan
+def storage_commands():
+    workers, logs, components = build_server_worker_plan(config=get_config(), host="127.0.0.1", port=8000, debug=False, reload=False, nothreading=False)
+    assert components.count("storage") == 1
+    return [worker["command"] for worker, _ in workers if "archivebox.storage.workers" in worker["command"]]
+commands = storage_commands()
+assert len(commands) == 2 and sum("--previews" in cmd for cmd in commands) == 1
+with override_settings(ARCHIVE_STORAGE_UPLOAD=False):
+    assert storage_commands() == [cmd for cmd in commands if "--previews" not in cmd]
+storage = archive_storage()
+# Wait for the actual listener rather than racing its process startup.
+deadline = time.monotonic() + 15
+with connection.cursor() as cur:
+    while True:
+        cur.execute("SELECT 1 FROM pg_stat_activity WHERE datname=current_database() AND query='LISTEN archivebox_snapshot_sealed'")
+        if cur.fetchone():
+            break
+        assert time.monotonic() < deadline, 'No seal listener'
+        time.sleep(0.05)
+crawl = Crawl.objects.create(urls="https://www.postgresql.org/docs/current/")
+first = Snapshot.objects.create(crawl=crawl, url=crawl.urls, status="sealed", retry_at=None)
+second = Snapshot.objects.create(crawl=crawl, url="https://www.postgresql.org/about/", status="started")
+image = (Path(tests.__file__).parent / "fixtures/redirected-image/image.png").read_bytes()
+root = second.output_dir
+dest = bucket / root.relative_to(storage.location)
+paths = ("screenshot/screenshot.png", "favicon/favicon.ico", "screenshot/screenshot-2.png", "responses/image.png")
+for name in paths:
+    (root / name).parent.mkdir(parents=True, exist_ok=True)
+    (root / name).write_bytes(image)
+with upload_claim(first):
+    assert second.seal()
+    deadline = time.monotonic() + 10
+    while not all((dest / name).is_file() for name in paths[:2]) or active_upload(f"core.snapshot:{second.pk}"):
+        assert time.monotonic() < deadline, "Previews queued behind bulk upload"
+        time.sleep(0.05)
+    assert active_upload(f"core.snapshot:{first.pk}")
+    assert all((dest / name).read_bytes() == image for name in paths[:2])
+    assert not any((dest / name).exists() for name in paths[2:])
+    assert set(read_checkpoint(checkpoint_path(storage, second))) == set(paths[:2])
+upload_capture(second, storage)
+assert all((dest / name).read_bytes() == image for name in paths)
+assert set(paths) <= set(read_checkpoint(checkpoint_path(storage, second)))
+"""
+        )
+        result = run_archivebox_cmd(["manage", "shell", "-c", publication], cwd=tmp_path, env=env)
+        assert result.returncode == 0, result.stderr
+    finally:
+        worker.terminate()
+        worker.communicate(timeout=15)
+
+
 def test_storage_worker_sees_seal_older_than_its_scan(pg_server, tmp_path):
     env = pg_cli_env(pg_server, unique_dbname())
     run_archivebox_cmd(["init", "--quick"], cwd=tmp_path, env=env, check=True, timeout=300)

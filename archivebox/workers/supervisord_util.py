@@ -1393,7 +1393,7 @@ def format_runtime_components(components: list[str] | tuple[str, ...]) -> str:
 
 
 def worker_runtime_component(worker_name: str) -> str | None:
-    if worker_name == "worker_storage":
+    if worker_name in {"worker_storage", "worker_storage_previews"}:
         return "storage"
     if worker_name in {"worker_runner", "worker_runner_watch"} or worker_name.startswith("worker_runner_"):
         return "orchestrator"
@@ -1449,9 +1449,13 @@ def build_server_worker_plan(*, config, host: str, port: str, debug: bool, reloa
 
     # Manual uploads still need a worker to remove deleted remote files.
     if "archive_remote" in settings.STORAGES:
+        from archivebox.misc.db import is_postgres
         from archivebox.storage.workers import storage_worker
 
         services = [*services, storage_worker()]
+        # Only PostgreSQL publishes seal notifications to remote peers.
+        if settings.ARCHIVE_STORAGE_UPLOAD and is_postgres():
+            services.append(storage_worker(previews=True))
     workers = [(server_worker, False), *((worker, False) for worker in services), *bg_workers]
     log_files.extend(str(worker["stdout_logfile"]) for worker in services)
     components = runtime_components_for_worker_names([worker["name"] for worker, _lazy in workers])

@@ -17,19 +17,23 @@ from pathlib import Path
 logger = logging.getLogger(__name__)
 
 
-def storage_worker():
+def storage_worker(*, previews=False):
     from archivebox.workers.supervisord_util import _shell_join, archivebox_worker_environment
 
     command = [sys.executable, "-m", "archivebox.storage.workers"]
+    name = "worker_storage"
+    if previews:
+        name += "_previews"
+        command.append("--previews")
     return {
-        "name": "worker_storage",
+        "name": name,
         "command": _shell_join(command),
         "environment": archivebox_worker_environment(command, PYTHONUNBUFFERED="1"),
         "autostart": "false",
         "autorestart": "true",
         "stopasgroup": "true",
         "killasgroup": "true",
-        "stdout_logfile": "logs/worker_storage.log",
+        "stdout_logfile": f"logs/{name}.log",
         "redirect_stderr": "true",
     }
 
@@ -39,7 +43,10 @@ def fingerprint(info):
     return [info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns]
 
 
-def local_outputs(root, base, *, since=0):
+_PREVIEWS = {"favicon": "favicon.ico", "screenshot": "screenshot.png"}
+
+
+def local_outputs(root, base, *, since=0, previews=False):
     from archivebox.storage.backends import valid_name
 
     if not root.resolve(strict=True).is_relative_to(base.resolve()):
@@ -58,6 +65,14 @@ def local_outputs(root, base, *, since=0):
         with os.scandir(directory) as entries:
             children = list(entries)
         for entry in children:
+            if previews:
+                # Only the two list images, never numbered screenshots,
+                # response trees, or a partially reconciled capture index.
+                if directory == root:
+                    if entry.name not in _PREVIEWS or not entry.is_dir(follow_symlinks=False):
+                        continue
+                elif entry.name != _PREVIEWS[os.path.basename(directory)] or not entry.is_file(follow_symlinks=False):
+                    continue
             if not valid_name(entry.name):
                 continue
             if entry.is_dir(follow_symlinks=False):
@@ -70,7 +85,7 @@ def local_outputs(root, base, *, since=0):
             # The list view requests these immediately after sealing. Send
             # them in the first batch, before large trees of response bodies
             # can leave both public nodes waiting on a single upload claim.
-            dirs.sort(key=lambda item: os.path.basename(item[0]) not in {"favicon", "screenshot"})
+            dirs.sort(key=lambda item: os.path.basename(item[0]) not in _PREVIEWS)
         pending.extend(reversed(dirs))
 
 
@@ -277,12 +292,12 @@ def upload_claim(capture):
         notify_storage_upload(capture.pk)
 
 
-def upload_capture(capture, storage, since=0, *, candidates=None):
+def upload_capture(capture, storage, since=0, *, candidates=None, previews=False):
     with ExitStack() as stack:
-        _upload_capture(capture, storage, since, candidates, stack)
+        _upload_capture(capture, storage, since, candidates, stack, previews)
 
 
-def _upload_capture(capture, storage, since, candidates, stack):
+def _upload_capture(capture, storage, since, candidates, stack, previews):
     from abx_dl.output_files import guess_mimetype
     from archivebox.core.models import ArchiveResult, Snapshot
     from archivebox.storage.cleanup import queue_peer_cleanup
@@ -293,26 +308,33 @@ def _upload_capture(capture, storage, since, candidates, stack):
     root = capture.output_dir
     if not root.is_dir():
         return
-    paths = local_outputs(root, Path(storage.location), since=since)
+    paths = local_outputs(root, Path(storage.location), since=since, previews=previews)
     first = next(paths, None)
     if first is None:
-        if not since:
+        if not since and not previews:
             checkpoint_path(storage, capture).unlink(missing_ok=True)
         return
     checkpoint = checkpoint_path(storage, capture)
     # A snapshot can contain thousands of keys with the same long prefix.
     # Only the suffix is needed because each checkpoint covers one root.
     prefix = root.relative_to(storage.location).as_posix() + "/"
+    marker = checkpoint.with_suffix(".rerun")
+    claim = None
+    if previews:
+        # The main worker may have won the race since the notification.
+        # Recheck under the same Process claim. Only a first publication
+        # can start here, never resume, prune or replace an earlier upload.
+        claim = stack.enter_context(upload_claim(capture))
+        if checkpoint.exists() or marker.exists():
+            return
     completed = read_checkpoint(checkpoint)
     # Only an unfiltered walk can establish that a previously uploaded file
     # disappeared. Do not prune on incremental, interrupted or failed walks.
     missing = set(completed) if not since else set()
     catalog = File.objects.using(capture._state.db)
     known = None
-    marker = checkpoint.with_suffix(".rerun")
     reruns = {}
     existing = None
-    claim = None
     new = False
     failure = None
     total = last_used = 0
@@ -674,7 +696,7 @@ def follow_personas():
         time.sleep(5)
 
 
-def run():
+def run(*, previews=False):
     from threading import Thread
     from archivebox.core.models import Snapshot
     from archivebox.misc.db import listen_for_snapshot_seals
@@ -688,6 +710,40 @@ def run():
         return
     register_storage_worker()
     storage = archive_storage()
+    if previews:
+        if not settings.ARCHIVE_STORAGE_UPLOAD:
+            return
+        # One Process can hold one upload claim. A separate listener can
+        # publish a newly sealed preview while an earlier snapshot is still
+        # transferring. The ordinary scan remains authoritative after a
+        # restart, missed notification, or conflict.
+        with listen_for_snapshot_seals() as wait:
+            while True:
+                ids = wait(2)
+                if not ids:
+                    continue
+                close_old_connections()
+                captures = (
+                    settled(Snapshot)
+                    .filter(pk__in=ids)
+                    .select_related("crawl__created_by")
+                    .only(
+                        "id",
+                        "url",
+                        "fs_version",
+                        "bookmarked_at",
+                        "timestamp",
+                        "created_at",
+                        "crawl__created_by__username",
+                    )
+                )
+                for capture in captures:
+                    try:
+                        upload_capture(capture, storage, previews=True)
+                    except UploadBusy:
+                        continue
+                    except Exception:
+                        logger.exception("Preview upload failed for Snapshot %s", capture.pk)
     # In-memory timestamps avoid opening checkpoints for unchanged captures.
     verified = {}
     retry = set()
@@ -732,6 +788,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("kind", nargs="?", choices=("snapshot", "crawl"))
     parser.add_argument("pk", nargs="?")
+    parser.add_argument("--previews", action="store_true")
     args = parser.parse_args()
     setup_django(check_db=True)
     if args.kind and args.pk:
@@ -739,4 +796,4 @@ if __name__ == "__main__":
     elif args.kind or args.pk:
         parser.error("Provide both capture type and ID")
     else:
-        run()
+        run(previews=args.previews)
