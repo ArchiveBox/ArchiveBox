@@ -1,0 +1,21 @@
+archivebox/templates/core/system_warnings_banner.html
+  s_ba09e5bb7f3802::t_fe4861ab264ad6 40
+archivebox/tests/test_ui_admin_config_widget.py
+  s_ba09e5bb7f3802::t_16c136c7a8d4ef 498-500,514-516
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "85fb72a2677d2fbca172abe2207310f946f3e41c",
+  "prompts": {},
+  "sessions": {
+    "s_ba09e5bb7f3802": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a28f8e-7652-7b20-9979-3a49ab14c2c6",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
