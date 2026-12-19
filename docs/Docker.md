@@ -144,7 +144,7 @@ PUID=1000 PGID=1000 docker compose up -d --wait
 
 Leave them unset for normal local bind mounts. When you do set them, match the effective numeric owner/group or ACL configured by the storage server; container root cannot override server-side permission enforcement such as NFS `root_squash`.
 
-To access a result directly via the filesystem, follow its backwards-compatible `./data/archive/<timestamp>` symlink, or browse the canonical `./data/archive/users/<user>/snapshots/<date>/<domain>/<uuid>/` tree.
+To access a current snapshot directly on disk, browse `./data/archive/users/<username>/snapshots/<YYYYMMDD>/<domain>/<snapshot UUID>/`. The snapshot UUID is written without hyphens. The top-level `./data/archive/<timestamp>` path belongs to the legacy layout.
 
 Alternatively, to use the web UI, start the server with:
 ```bash
