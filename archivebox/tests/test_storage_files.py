@@ -1061,3 +1061,42 @@ def test_local_outputs_keep_nested_names_and_current_metadata(tmp_path):
     rows = list(local_outputs(root, tmp_path, since=info.st_ctime_ns))
     assert [(name, fingerprint(item)) for name, item in rows] == [("archive/capture/responses/café/image.png", fingerprint(info))]
     assert not list(local_outputs(root, tmp_path, since=info.st_ctime_ns + 1))
+
+
+def test_storage_pages_past_pending_plugin_retries(crawl):
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+    from django.utils import timezone
+
+    from archivebox.core.models import Snapshot
+    from archivebox.storage.workers import sealed_captures, settled
+
+    pages = Snapshot.objects.bulk_create(
+        [
+            Snapshot(
+                crawl=crawl,
+                url=f"https://news.ycombinator.com/item?id={45700000 + i}",
+                timestamp=str(1923400000 + i),
+                status="sealed",
+                retry_at=None,
+            )
+            for i in range(259)
+        ],
+    )
+    ordered = sorted(pages, key=lambda page: page.pk)
+    Snapshot.objects.filter(pk__in=[page.pk for page in ordered[3:]]).update(config={"RETRY_PLUGINS": ["title"]})
+    Snapshot.objects.filter(pk=ordered[1].pk).update(config={"RETRY_PLUGINS": []})
+    Snapshot.objects.filter(pk=ordered[2].pk).update(retry_at=timezone.now())
+
+    # The first page contains only pending reruns. Pagination must advance
+    # using the last row read even when the worker can publish none of them.
+    expected = [ordered[1].pk, ordered[0].pk]
+    assert list(settled(Snapshot).order_by("-pk").values_list("pk", flat=True)) == expected
+    with CaptureQueriesContext(connection) as queries:
+        assert [row.pk for row in sealed_captures(None, set()) if isinstance(row, Snapshot)] == expected
+    # Applying the JSON lookup in WHERE causes a full scan and sort per
+    # page on PostgreSQL even with an index on the pagination key.
+    for query in queries:
+        assert "RETRY_PLUGINS" not in query["sql"].partition(" WHERE ")[2]
+    retry = {(Snapshot, page.pk) for page in ordered}
+    assert [row.pk for row in sealed_captures(timezone.now(), retry) if isinstance(row, Snapshot)] == expected

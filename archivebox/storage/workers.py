@@ -424,9 +424,17 @@ def _upload_capture(capture, storage, since, candidates, stack):
         candidates.append((last_used, capture.pk, total, checkpoint))
 
 
+def sealed_without_lease(model):
+    from django.db.models import Q
+
+    # Explicit plugin reruns can be pending on an already sealed snapshot.
+    return model.objects.filter(status=model.StatusChoices.SEALED, retry_at__isnull=True).annotate(
+        has_retry_plugins=Q(config__RETRY_PLUGINS__0__isnull=False),
+    )
+
+
 def settled(model):
-    # Explicit plugin reruns hold a lease on an already sealed snapshot.
-    return model.objects.filter(status=model.StatusChoices.SEALED, retry_at__isnull=True).exclude(config__RETRY_PLUGINS__0__isnull=False)
+    return sealed_without_lease(model).filter(has_retry_plugins=False)
 
 
 def upload(kind, pk):
@@ -461,7 +469,10 @@ def sealed_captures(since, retry):
     from archivebox.crawls.models import Crawl
 
     for model in (Snapshot, Crawl):
-        rows = settled(model)
+        # PostgreSQL drastically underestimates how many rows lack a JSON
+        # key. Filtering on it here can scan and sort the entire collection
+        # for every page. Project just the flag so the primary key drives LIMIT.
+        rows = sealed_without_lease(model)
         if since is not None:
             # Failed captures need another turn even without a model change.
             rows = rows.filter(Q(modified_at__gte=since) | Q(pk__in=[pk for cls, pk in retry if cls is model]))
@@ -482,7 +493,9 @@ def sealed_captures(since, retry):
         rows = rows.order_by("-pk")
         remaining = rows
         while page := list(remaining[:256]):
-            yield from page
+            # A whole page may be awaiting reruns. Advance past the last row
+            # read, even if no row on this page was eligible for upload.
+            yield from (capture for capture in page if not capture.has_retry_plugins)
             remaining = rows.filter(pk__lt=page[-1].pk)
 
 
