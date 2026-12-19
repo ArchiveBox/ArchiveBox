@@ -1,0 +1,14 @@
+archivebox/tests/test_frozen_crawl_config.py
+  h_923c208e183a7b 631,648,655,768,776,799
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "4ebe9898dfbdc5def9a6aed94b3d18b1f2602d4e",
+  "prompts": {},
+  "humans": {
+    "h_923c208e183a7b": {
+      "author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
