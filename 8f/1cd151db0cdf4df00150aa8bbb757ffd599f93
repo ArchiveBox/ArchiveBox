@@ -1,0 +1,45 @@
+archivebox/progressmonitor/views.py
+  s_7ff33905cbfb0d::t_19332175640e3a 154,182,187
+archivebox/services/archive_result_service.py
+  s_0639e646f52d3b::t_4a3f5cb55b1f10 359,398-399
+archivebox/services/snapshot_preview.py
+  s_0639e646f52d3b::t_0ce7d9626cb313 1-114
+archivebox/templates/static/library/layout.js
+  s_7ff33905cbfb0d::t_c4a594128f88b9 458
+archivebox/tests/test_plugin_apps.py
+  s_0639e646f52d3b::t_f18f6df6e2351a 12,18-19
+archivebox/workers/breadth_first.py
+  s_7ff33905cbfb0d::t_9ec15440a2e9b3 9,12,17,20,22,24,27-31,33-37,39-43,45-46,49,54-58,60,99-105,108-109,146,155,185,206-224,229-237,242-250,261-263,272-273,282,284,295-298,303-307
+archivebox/workers/runner.py
+  s_7ff33905cbfb0d::t_c8f690618a7a40 363,1558-1559,1561-1566,1863-1866,1961-1962
+etc/package.json
+  s_0639e646f52d3b::t_8c185a42acb019 3
+pyproject.toml
+  s_0639e646f52d3b::t_dc6fcbf295cd12 3,376
+uv.lock
+  s_0639e646f52d3b::t_b6095e542282f7 145
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "8f1cd151db0cdf4df00150aa8bbb757ffd599f93",
+  "prompts": {},
+  "sessions": {
+    "s_0639e646f52d3b": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a28d79-8d39-7e10-a28f-34f1529b0b61",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    },
+    "s_7ff33905cbfb0d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a28fb7-ed5d-7d83-b58b-31b3344b543f",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
