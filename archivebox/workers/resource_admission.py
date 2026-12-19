@@ -512,11 +512,27 @@ class ResourceAdmission:
         for child in processes:
             try:
                 if sys.platform.startswith("linux"):
+                    # Chrome forks renderers from a common zygote. psutil's
+                    # PSS shares resident pages, but its Swap charges every
+                    # child for every shared page that Linux paged out.
+                    # Read both proportional counts in one page-table walk.
+                    try:
+                        with open(f"/proc/{child.pid}/smaps_rollup", "rb") as rollup:
+                            pss = swap_pss = None
+                            for line in rollup:
+                                if line.startswith(b"Pss:"):
+                                    pss = int(line.split()[1]) * 1024
+                                elif line.startswith(b"SwapPss:"):
+                                    swap_pss = int(line.split()[1]) * 1024
+                        if pss is not None and swap_pss is not None:
+                            pss_bytes += pss
+                            swap_bytes += swap_pss
+                            continue
+                    except (FileNotFoundError, ProcessLookupError, PermissionError):
+                        # Some processes expose smaps without smaps_rollup.
+                        pass
                     try:
                         memory = child.memory_full_info()
-                        # Chrome's processes share substantial resident
-                        # memory. RSS charges those pages once per process
-                        # and can falsely serialize captures on an idle host.
                         pss_bytes += memory.pss
                         swap_bytes += memory.swap
                         continue

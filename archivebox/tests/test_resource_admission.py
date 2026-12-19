@@ -4,6 +4,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 from archivebox.machine.detect import cgroup_paths
 from archivebox.workers import resource_admission as resources
 from archivebox.workers.resource_admission import ResourceAdmission, disk_backed_swap_free_bytes
@@ -332,7 +334,8 @@ def test_active_memory_credit_preserves_remaining_peak_reservation():
     assert admission.slots_for_headroom(3, 2, 500, 1000, active_memory=None) == 0
 
 
-def test_memory_observation_counts_shared_pages_once_on_linux():
+@pytest.mark.parametrize("page_out", [False, True] if sys.platform.startswith("linux") else [False])
+def test_memory_observation_counts_shared_pages_once_on_linux(page_out):
     admission = ResourceAdmission()
     before = admission.process_tree_memory()
     assert before is not None
@@ -344,9 +347,19 @@ def test_memory_observation_counts_shared_pages_once_on_linux():
             "python",
             "-c",
             """
+import mmap
 import os
 import sys
-allocation = bytearray(128 * 1024 * 1024)
+size = 128 * 1024 * 1024
+if sys.argv[1] == "True":
+    # Ask Linux to page out this private allocation before fork. With
+    # swap disabled the same pages remain resident and still count once.
+    allocation = mmap.mmap(-1, size, flags=mmap.MAP_PRIVATE | mmap.MAP_ANONYMOUS)
+    for offset in range(0, size, mmap.PAGESIZE):
+        allocation[offset] = 1
+    allocation.madvise(21)  # Linux MADV_PAGEOUT
+else:
+    allocation = bytearray(size)
 children = []
 for _ in range(2):
     pid = os.fork()
@@ -359,6 +372,7 @@ sys.stdin.read()
 for pid in children:
     os.waitpid(pid, 0)
 """,
+            str(page_out),
         ],
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
