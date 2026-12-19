@@ -43,18 +43,16 @@ def fingerprint(info):
     return [info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns]
 
 
-# The card shows page one for tall captures and keeps the original viewport
-# as its fallback. Both URLs can be requested as soon as the snapshot seals.
-_PREVIEWS = {
-    "favicon": ("favicon.ico",),
-    "screenshot": ("screenshot.png", "screenshot-1.png"),
-    "chrome_extension_screenshot": ("screenshot.png", "screenshot-1.png"),
-}
-
-
 def local_outputs(root, base, *, since=0, previews=False):
+    from archivebox.plugins.discovery import get_archive_result_names, get_screenshot_filenames
     from archivebox.storage.backends import valid_name
 
+    # Cards can request any of these covers as soon as a snapshot seals.
+    # Use the same aliases and filenames as replay, leaving later tiles for bulk upload.
+    preview_files = {
+        "favicon": ("favicon.ico",),
+        **{name: get_screenshot_filenames(name) for name in get_archive_result_names("screenshot")},
+    }
     if not root.resolve(strict=True).is_relative_to(base.resolve()):
         raise ValueError(f"Invalid capture directory: {root}")
     # Validate the shared prefix once. Building a Path and recomputing its
@@ -73,9 +71,9 @@ def local_outputs(root, base, *, since=0, previews=False):
         for entry in children:
             if previews:
                 if directory == root:
-                    if entry.name not in _PREVIEWS or not entry.is_dir(follow_symlinks=False):
+                    if entry.name not in preview_files or not entry.is_dir(follow_symlinks=False):
                         continue
-                elif entry.name not in _PREVIEWS[os.path.basename(directory)] or not entry.is_file(follow_symlinks=False):
+                elif entry.name not in preview_files[os.path.basename(directory)] or not entry.is_file(follow_symlinks=False):
                     continue
             if not valid_name(entry.name):
                 continue
@@ -89,7 +87,7 @@ def local_outputs(root, base, *, since=0, previews=False):
             # The list view requests these immediately after sealing. Send
             # them in the first batch, before large trees of response bodies
             # can leave both public nodes waiting on a single upload claim.
-            dirs.sort(key=lambda item: os.path.basename(item[0]) not in _PREVIEWS)
+            dirs.sort(key=lambda item: os.path.basename(item[0]) not in preview_files)
         pending.extend(reversed(dirs))
 
 

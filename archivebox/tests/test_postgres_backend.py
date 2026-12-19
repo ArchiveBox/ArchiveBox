@@ -836,21 +836,26 @@ with connection.cursor() as cur:
 crawl = Crawl.objects.create(urls="https://www.postgresql.org/docs/current/")
 first = Snapshot.objects.create(crawl=crawl, url=crawl.urls, status="sealed", retry_at=None)
 second = Snapshot.objects.create(crawl=crawl, url="https://www.postgresql.org/about/", status="started")
-image = (Path(tests.__file__).parent / "fixtures/redirected-image/image.png").read_bytes()
+fixtures = Path(tests.__file__).parent / "fixtures"
+image = (fixtures / "redirected-image/image.png").read_bytes()
+jpeg = (fixtures / "bablosoft-lazy-image/pic.jpg").read_bytes()
 root = second.output_dir
 dest = bucket / root.relative_to(storage.location)
 previews = (
     "screenshot/screenshot.png",
+    "screenshot/screenshot.jpg",
     "favicon/favicon.ico",
     "screenshot/screenshot-1.png",
     "chrome_extension_screenshot/screenshot-1.png",
     "chrome_extension_screenshot/screenshot.png",
+    "chrome_extension_screenshot/screenshot.jpg",
+    "chrome_extension_viewport/screenshot.jpg",
 )
 other = ("screenshot/screenshot-2.png", "chrome_extension_screenshot/screenshot-2.png", "responses/image.png")
-paths = previews + other
+paths = {name: jpeg if name.endswith(".jpg") else image for name in previews + other}
 for name in paths:
     (root / name).parent.mkdir(parents=True, exist_ok=True)
-    (root / name).write_bytes(image)
+    (root / name).write_bytes(paths[name])
 with upload_claim(first):
     assert second.seal()
     deadline = time.monotonic() + 10
@@ -858,11 +863,11 @@ with upload_claim(first):
         assert time.monotonic() < deadline, "Previews queued behind bulk upload"
         time.sleep(0.05)
     assert active_upload(f"core.snapshot:{first.pk}")
-    assert all((dest / name).read_bytes() == image for name in previews)
+    assert all((dest / name).read_bytes() == paths[name] for name in previews)
     assert not any((dest / name).exists() for name in other)
     assert set(read_checkpoint(checkpoint_path(storage, second))) == set(previews)
 upload_capture(second, storage)
-assert all((dest / name).read_bytes() == image for name in paths)
+assert all((dest / name).read_bytes() == paths[name] for name in paths)
 assert set(paths) <= set(read_checkpoint(checkpoint_path(storage, second)))
 """
         )
