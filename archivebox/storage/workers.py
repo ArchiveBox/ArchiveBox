@@ -451,11 +451,9 @@ def _upload_capture(capture, storage, since, candidates, stack, previews, automa
             checkpoint_size = len(completed)
             checkpoint_changed = False
 
-    batch_size = 64
-    for batch in batched(chain((first,), paths), batch_size):
-        pending = {}
-        sources = {}
-        for source_name, info in batch:
+    def pending_files():
+        nonlocal total, last_used
+        for source_name, info in chain((first,), paths):
             signature = fingerprint(info)
             # Checkpoints describe the actual local directory entry, even
             # when the catalog needs a UTF-8 representation for that path.
@@ -491,10 +489,12 @@ def _upload_capture(capture, storage, since, candidates, stack, previews, automa
                             if hashlib.file_digest(saved, "sha256").digest() != hashlib.file_digest(source, "sha256").digest():
                                 raise FileExistsError(name)
                         continue
-                    sources[name] = source_name
-                pending[name] = signature
-        if not pending:
-            continue
+                yield name, signature, source_name
+
+    # Batch after checkpoint filtering so a few late files scattered among
+    # thousands of unchanged siblings share one lease check before transfer.
+    batch_size = 64
+    for batch in batched(pending_files(), batch_size):
         # A page can take time to drain. A plugin rerun may now hold the lease.
         if not settled(type(capture)).filter(pk=capture.pk).exists():
             finish_uploads()
@@ -528,7 +528,7 @@ def _upload_capture(capture, storage, since, candidates, stack, previews, automa
             prior = register_files(
                 [
                     dict(snapshot_id=capture.pk, archiveresult_id=None, path=name, size=signature[2], mimetype=guess_mimetype(name))
-                    for name, signature in pending.items()
+                    for name, signature, _ in batch
                     if name not in known
                 ],
                 File,
@@ -539,18 +539,22 @@ def _upload_capture(capture, storage, since, candidates, stack, previews, automa
         # Reuse the prefix inventory across batches, including the empty
         # inventory for a first upload.
         if existing is None and hasattr(storage.remote, "existing_outputs"):
-            existing = storage.remote.existing_outputs(prefix, new=new)
+            # A short first batch exhausted the walk. With one late file
+            # we only need its key and any stored link, even on a retry.
+            listing = prefix
+            if not new and len(batch) == 1 and isinstance(storage.remote, ArchiveS3Storage):
+                listing = storage.remote.listing_prefix(prefix, batch[0][0])
+            existing = storage.remote.existing_outputs(listing, new=new)
         if not jobs:
             # An exception while scanning the next page must still drain the
             # outstanding transfers before the Process releases its claim.
             stack.callback(wait, jobs)
-        for name, signature in pending.items():
+        for name, signature, source_name in batch:
             replacement = None
             result = reruns.get(name)
             if result and (result[0] is None or result[1] == signature[2]) and result[2] <= signature[4] / 1e9 <= result[3]:
                 replacement = result
             pool = _small_s3_uploads if signature[2] <= 256 * 1024 and isinstance(storage.remote, ArchiveS3Storage) else _uploads
-            source_name = sources.get(name, name)
             job = pool.submit(upload_file, storage, name, signature, existing, replacement, source_name)
             jobs[job] = (name, signature, replacement, source_name.removeprefix(prefix))
         # Refill while the last requests are still in flight. Keep a page

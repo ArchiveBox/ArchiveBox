@@ -946,6 +946,45 @@ def test_local_open_preserves_missing_file_error(snapshot, settings):
         storages["archive"].open(name, "r+b")
 
 
+def test_late_outputs_share_one_upload_batch_across_checkpointed_files(snapshot, settings, tmp_path):
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
+    from archivebox.storage.workers import local_outputs, upload_capture
+
+    bucket = tmp_path / "bucket"
+    settings.STORAGES = {
+        **settings.STORAGES,
+        "archive_remote": {"BACKEND": "django.core.files.storage.FileSystemStorage", "OPTIONS": {"location": bucket}},
+    }
+    storage = storages["archive"]
+    root = snapshot.output_dir
+    responses = root / "responses"
+    responses.mkdir(parents=True, exist_ok=True)
+    for i in range(160):
+        (responses / f"{i}.txt").write_text(f"{snapshot.url} {i}")
+    assert snapshot.seal()
+    assert upload_capture(snapshot, storage)
+    # Use the real filesystem's traversal order. Three changed files span
+    # three pages of entries, but only one page of outstanding transfers.
+    names = [name for name, _ in local_outputs(root, Path(storage.location)) if "/responses/" in name]
+
+    def publish(changed):
+        for name in changed:
+            (bucket / name).unlink()
+            with Path(storage.path(name)).open("a") as output:
+                output.write(snapshot.url)
+        with CaptureQueriesContext(connection) as queries:
+            assert upload_capture(snapshot, storage)
+        for name in changed:
+            assert (bucket / name).read_bytes() == Path(storage.path(name)).read_bytes()
+        return [q["sql"] for q in queries if 'FROM "core_snapshot"' in q["sql"] and "retry_at" in q["sql"]]
+
+    single = publish(names[:1])
+    assert single
+    assert len(publish([names[0], names[75], names[150]])) == len(single)
+
+
 def test_worker_retries_without_another_seal(snapshot, settings, tmp_path):
     import os
 
@@ -1100,6 +1139,12 @@ def test_b2_long_snapshot_keys_round_trip_without_changing_the_archive_path(snap
     assert key.startswith(prefix + ".abx-dl/")
     assert key != storage._normalize_name(root + long_path + "2")
     assert key != storage._normalize_name(root + long_path + storage.link_suffix)
+    # A single late output can use a narrow LIST only if the alias is
+    # visible under the same prefix. The 1024-byte key fits, its link does not.
+    assert storage.listing_prefix(root, root + "index.jsonl") == root + "index.jsonl"
+    assert storage.listing_prefix(root, root + path) == root
+    assert storage.listing_prefix(root, root + long_path) == root
+    assert storage.listing_prefix(root, root + "papersdl/title\nline.pdf") == root
 
 
 def test_concurrent_uploads_share_client_without_sharing_replacement_hooks():

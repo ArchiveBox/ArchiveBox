@@ -219,6 +219,15 @@ class ArchiveS3Storage(S3Storage):
         finally:
             del self._connections.upload_name
 
+    def listing_prefix(self, prefix, name):
+        # B2 can encode a long name and its .rclonelink as unrelated keys.
+        # Narrow LIST only if both retain their ordinary relative paths under
+        # the resolved root. Otherwise the full walk must decode both names.
+        key = self._normalize_name(prefix) + name.removeprefix(prefix)
+        if self._normalize_name(name) != key or self._normalize_name(name + self.link_suffix) != key + self.link_suffix:
+            return prefix
+        return name
+
     def existing_outputs(self, prefix, *, new=False):
         if new:
             # A new UUID has no historical alias. Seed the root before
@@ -323,7 +332,9 @@ class ArchiveS3Storage(S3Storage):
         for page in pages:
             for obj in page.get("Contents", ()):
                 suffix = obj["Key"].removeprefix(remote_prefix)
-                if self._b2 and re.fullmatch(r"\.abx-dl/[a-f0-9]{64}", suffix):
+                # A filename prefix can end partway through an ordinary
+                # sibling's name. Only directory walks start at a component.
+                if self._b2 and prefix.endswith("/") and re.fullmatch(r"\.abx-dl/[a-f0-9]{64}", suffix):
                     # Only the oversized keys need a HEAD. Never let malformed
                     # metadata silently remove a file from a rescan or redirect
                     # a read into a sibling snapshot.
