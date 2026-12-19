@@ -24,6 +24,7 @@ import subprocess
 import tempfile
 import time
 from pathlib import Path
+import psutil
 from archivebox.config.common import get_config
 from archivebox.core.recovery_util import recover_orchestrator_state
 
@@ -54,21 +55,33 @@ try:
     result = recover_orchestrator_state(include_plugins=True)
 finally:
     logger.removeHandler(handler)
-    # Chrome can still write to its private profile after the browser leader exits.
+    # This owned browser is only a fixture; no graceful shutdown is needed.
+    # Stop the entire group before removing the profile its children may own.
     deadline = time.monotonic() + 10
     try:
-        os.killpg(browser.pid, signal.SIGTERM)
+        children = psutil.Process(browser.pid).children(recursive=True)
+    except psutil.NoSuchProcess:
+        children = []
+    try:
+        os.killpg(browser.pid, signal.SIGKILL)
     except ProcessLookupError:
         pass
     browser.wait(timeout=max(0, deadline - time.monotonic()))
-    while True:
-        try:
-            os.killpg(browser.pid, 0)
-        except ProcessLookupError:
-            break
-        remaining = deadline - time.monotonic()
-        assert remaining > 0, "Chrome's private process group still owns the profile"
-        time.sleep(min(0.05, remaining))
+    # On macOS, probing a dead process group can return EPERM while its
+    # zombies are still listed. Only live children can touch the profile.
+    while children:
+        active = []
+        for child in children:
+            try:
+                if child.is_running() and child.status() != psutil.STATUS_ZOMBIE:
+                    active.append(child)
+            except psutil.NoSuchProcess:
+                continue
+        children = active
+        if children:
+            remaining = deadline - time.monotonic()
+            assert remaining > 0, "Chrome's private process group still owns the profile"
+            time.sleep(min(0.05, remaining))
     profile_dir.cleanup()
 assert result['plugin_processes_orphaned'] == 0, result
 assert len(records) == 1, [(record.name, record.getMessage()) for record in records]
