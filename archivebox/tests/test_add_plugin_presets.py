@@ -39,8 +39,7 @@ def test_add_preset_updates_plugin_settings_and_saves_once(live_server, browser_
         page.locator("#id_password").fill("testpassword")
         page.locator('input[type="submit"]').click()
         page.goto(f"{origin}/add/")
-        page.locator("#more-options > summary").click()
-        page.locator(".crawl-options > summary").filter(has_text="Crawl Plugins").click()
+        page.locator(".crawl-options > summary").filter(has_text="Crawl plugins").click()
         page.evaluate("""() => {
             document.addEventListener('click', event => {
                 if (event.target.closest('[data-preset]')) window.selectionStarted = performance.now();
@@ -95,7 +94,7 @@ def test_add_preset_updates_plugin_settings_and_saves_once(live_server, browser_
             plugins.remove("screenshot")
 
         page.locator('textarea[name="url"]').fill(f"https://example.com/{preset}")
-        page.locator(".advanced-section > summary").click()
+        page.locator("#more-options > summary").click()
         page.locator('input[name="start_paused"]').check()
         groups = sorted({key.split(":", 1)[0] for key, _checked in selected})
         submission = page.locator("#add-form").evaluate(

@@ -170,7 +170,7 @@ def test_add_view_admin_renders_plugin_settings(client, admin_user):
     assert form.plugin_groups
     assert any(card["config_fields"] for group in form.plugin_groups for card in group["plugins"])
     assert b"Index only dry run" not in response.content
-    assert b"Start paused" in response.content
+    assert b"Start Paused" in response.content
     assert "Source ↗</a>" in response.content.decode()
     assert 'href="https://plugins.archivebox.io/#screenshot"' in response.content.decode()
     assert "Docs ↗</a>" in response.content.decode()
@@ -690,8 +690,7 @@ def test_add_view_linked_persona_config_wins_over_saved_persona(public_add_enabl
         config = page.locator('input[name="config"]')
         assert json.loads(config.input_value())["TIMEOUT"] == 61
         assert "PLUGINS" not in json.loads(config.input_value())
-        page.locator("#more-options > summary").click()
-        page.locator(".crawl-options > summary").filter(has_text="Crawl Plugins").click()
+        page.locator(".crawl-options > summary").filter(has_text="Crawl plugins").click()
         wget = page.get_by_role("switch", name="Enable wget from sidebar", exact=True)
         expect(wget).to_be_checked()
         wget.uncheck()
@@ -878,8 +877,7 @@ def test_add_view_selection_wins_over_persona_enable_default(public_add_enabled,
         page.locator('[name="password"]').fill("testpassword")
         page.get_by_role("button", name="Log in", exact=True).click()
         page.goto(f"{host}/add/")
-        page.locator("#more-options > summary").click()
-        page.locator(".crawl-options > summary").filter(has_text="Crawl Plugins").click()
+        page.locator(".crawl-options > summary").filter(has_text="Crawl plugins").click()
         wget = page.get_by_role("switch", name="Enable wget from sidebar", exact=True)
         expect(wget).not_to_be_checked()
         page.locator('[data-preset="clear-all"]').click()

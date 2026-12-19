@@ -281,11 +281,9 @@
                     </div>
                 </details>
 
-                <details id="more-options" class="crawl-options">
-                    <summary><svg class="add-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></svg>More options<span class="crawl-summary" id="more-summary"></span></summary>
                 {% if can_override_crawl_config %}
                 <details class="form-section crawl-options"{% if form.main_plugins.errors or form.page_setup_plugins.errors or form.media_plugins.errors or form.text_plugins.errors or form.metadata_plugins.errors or form.postprocessing_plugins.errors or form.other_plugins.errors %} open{% endif %}>
-                    <summary><svg class="add-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3v5m8-5v5M5 8h14v3a7 7 0 0 1-14 0ZM12 18v3"/></svg>Crawl Plugins<span class="crawl-summary" id="plugin-summary"></span></summary>
+                    <summary><svg class="add-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3v5m8-5v5M5 8h14v3a7 7 0 0 1-14 0ZM12 18v3"/></svg>Crawl plugins<span class="crawl-summary" id="plugin-summary"></span></summary>
                     <p class="section-description">
                         Select which archiving methods to run for all snapshots in this crawl. Clear All uses your default capture plugins.
                         <a href="/admin/environment/plugins/" target="_blank">View plugin details →</a>
@@ -307,63 +305,47 @@
 
                     {% plugin_settings_grid form %}
                 </details>
-                {% endif %}
 
-                <details class="form-section crawl-options"{% if form.notes.errors %} open{% endif %}>
-                    <summary><svg class="add-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 3h16v13l-5 5H4Zm11 18v-5h5M8 8h8m-8 4h5"/></svg>Notes<span class="crawl-summary" id="notes-summary"></span></summary>
-                    <div class="form-field">
-                        {{ form.notes.label_tag }}
-                        {{ form.notes }}
-                        {% if form.notes.errors %}
-                            <div class="error">{{ form.notes.errors }}</div>
-                        {% endif %}
-                        <div class="help-text">Optional description for this crawl (visible in the admin interface).</div>
-                    </div>
-                </details>
-
-                {% if can_override_crawl_config %}
-                <details class="form-section crawl-options advanced-section"{% if form.config.errors or form.schedule.errors or form.start_paused.errors %} open{% endif %}>
-                    <summary><svg class="add-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="6" width="16" height="15" rx="2"/><path d="M8 3v6m8-6v6M4 11h16m-8 3v4h3"/></svg>Advanced Crawl Options<span class="crawl-summary" id="advanced-summary">Schedule, start paused, config</span></summary>
-                    <p class="section-description">Additional settings that control how this crawl processes URLs and creates snapshots.</p>
-
+                <details class="form-section crawl-options"{% if form.schedule.errors %} open{% endif %}>
+                    <summary><svg class="add-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="6" width="16" height="15" rx="2"/><path d="M8 3v6m8-6v6M4 11h16m-8 3v4h3"/></svg>Crawl schedule<span class="crawl-summary" id="schedule-summary"></span></summary>
                     <div class="form-field" id="schedule">
                         {{ form.schedule.label_tag }}
                         {{ form.schedule }}
-                        {% if form.schedule.errors %}
-                            <div class="error">{{ form.schedule.errors }}</div>
-                        {% endif %}
+                        {% if form.schedule.errors %}<div class="error">{{ form.schedule.errors }}</div>{% endif %}
                         <div class="help-text">
-                            Optional: Schedule this crawl to repeat automatically. Examples:<br/>
-                            <code>daily</code> - Run once per day<br/>
-                            <code>weekly</code> - Run once per week<br/>
-                            <code>0 */6 * * *</code> - Every 6 hours (cron format)<br/>
-                            <code>0 0 * * 0</code> - Every Sunday at midnight (cron format)<br/>
+                            <code>0 */6 * * *</code> runs every 6 hours.
                             <a href="https://crontab.guru/" target="_blank" rel="noopener">Cron Format Helper</a>
-                        </div>
-                    </div>
-
-                    <div class="form-field checkbox-field">
-                        {{ form.start_paused }}
-                        {{ form.start_paused.label_tag }}
-                        {% if form.start_paused.errors %}
-                            <div class="error">{{ form.start_paused.errors }}</div>
-                        {% endif %}
-                        <div class="help-text">Create the crawl in a paused state. No snapshots will be created until you resume it.</div>
-                    </div>
-
-                    <div class="form-field">
-                        {{ form.config.label_tag }}
-                        {{ form.config }}
-                        {% if form.config.errors %}
-                            <div class="error">{{ form.config.errors }}</div>
-                        {% endif %}
-                        <div class="help-text">
-                            Override crawl-scoped config options (e.g., TIMEOUT, USER_AGENT). <code>*_BINARY</code> paths are managed on Persona or Machine config.
                         </div>
                     </div>
                 </details>
                 {% endif %}
 
+                <details id="more-options" class="crawl-options"{% if form.config.errors or form.notes.errors or form.start_paused.errors %} open{% endif %}>
+                    <summary><svg class="add-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></svg>More options<span class="crawl-summary" id="more-summary"></span></summary>
+                    {% if can_override_crawl_config %}
+                    <label class="start-paused">
+                        <svg class="add-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="4" width="4" height="16" rx="1"/><rect x="15" y="4" width="4" height="16" rx="1"/></svg>
+                        {{ form.start_paused.label }}{{ form.start_paused }}
+                    </label>
+                    {% if form.start_paused.errors %}<div class="error">{{ form.start_paused.errors }}</div>{% endif %}
+                    {% endif %}
+                    <details class="crawl-options"{% if form.notes.errors %} open{% endif %}>
+                        <summary><svg class="add-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 3h16v13l-5 5H4Zm11 18v-5h5M8 8h8m-8 4h5"/></svg>Notes<span class="crawl-summary" id="notes-summary"></span></summary>
+                        <div class="form-field">
+                            {{ form.notes.label_tag }}
+                            {{ form.notes }}
+                            {% if form.notes.errors %}<div class="error">{{ form.notes.errors }}</div>{% endif %}
+                        </div>
+                    </details>
+                    {% if can_override_crawl_config %}
+                    <details class="crawl-options"{% if form.config.errors %} open{% endif %}>
+                        <summary><svg class="add-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 7-5 5 5 5m10-10 5 5-5 5M14 4l-4 16"/></svg>{{ form.config.label }}</summary>
+                        <div class="form-field">
+                            {{ form.config }}
+                            {% if form.config.errors %}<div class="error">{{ form.config.errors }}</div>{% endif %}
+                        </div>
+                    </details>
+                    {% endif %}
                 </details>
 
                 <div class="crawl-actions">

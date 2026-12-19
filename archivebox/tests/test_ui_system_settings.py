@@ -143,10 +143,10 @@ print(json.dumps({'timeout': baseline.WGET_TIMEOUT, 'machine_id': str(machine.pk
                 assert f"{surface}-secret" not in page.content()
                 search = page.get_by_role("searchbox", name="Search plugin settings")
                 for key, preset, zero_label, unit, amount in (
-                    ("CRAWL_MAX_URLS", "10000", "No limit", None, "10000"),
-                    ("CRAWL_MAX_SIZE", "100000000000", "No limit", "GB", "100"),
-                    ("SNAPSHOT_MAX_SIZE", "3000000000", "No limit", "GB", "3"),
-                    ("CRAWL_TIMEOUT", "86400", "No limit", "h", "24"),
+                    ("CRAWL_MAX_URLS", "1000", "No limit", None, "1000"),
+                    ("CRAWL_MAX_SIZE", "10000000000", "No limit", "GB", "10"),
+                    ("SNAPSHOT_MAX_SIZE", "786432000", "No limit", "MiB", "750"),
+                    ("CRAWL_TIMEOUT", "604800", "No limit", "d", "7"),
                     ("DELETE_AFTER", "1y", "Keep forever", "y", "1"),
                 ):
                     search.fill(key)

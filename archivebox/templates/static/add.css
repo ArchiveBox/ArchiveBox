@@ -106,9 +106,29 @@
 #more-options .crawl-options > summary { padding-left: 18px; }
 #more-options .crawl-options:not([open]) > summary { font-weight: 500; }
 #more-options[open] #more-summary { display: none; }
-.advanced-section .kv-inputs input { min-width: 0; }
-.advanced-section .kv-help { overflow-wrap: anywhere; }
-.advanced-section .form-field + .form-field { margin-top: 14px; }
+#more-options .kv-inputs input { min-width: 0; }
+#more-options .kv-help { overflow-wrap: anywhere; }
+#more-options .crawl-options > summary:not(:has(.crawl-summary))::after { margin-left: auto; }
+#more-options .crawl-options .form-field { padding: 0 6px 0 18px; }
+#more-options .form-field > label { position: absolute; clip-path: inset(50%); }
+#more-options .start-paused {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 48px;
+  border-top: 1px solid #e4e7ec;
+  padding: 0 10px 0 18px;
+  margin: 0;
+  font-size: 14px;
+  font-weight: 500;
+}
+.start-paused .add-icon { color: var(--abx-muted); }
+.start-paused:hover { background: var(--abx-soft); }
+#more-options[open] > summary::after { margin-left: auto; }
+#schedule { position: relative; }
+#schedule > label { position: absolute; top: 3px; }
+#schedule .schedule-presets { padding-top: 30px; }
+#schedule .schedule-presets-shortcuts button { font-size: 13px; color: var(--abx-accent); padding: 4px; }
 .crawl-options .help-text, .section-description, #add-persona-status, #url-upload-status {
   color: var(--abx-muted);
   font-size: 12px;
@@ -673,7 +693,7 @@
 .url-filters-toggle + .url-filters-toggle, .url-filters-column, .crawl-limit-field + .crawl-limit-field {
   border-top: 1px solid #e7ebf0;
 }
-#same-domain-toggle-slot input {
+:is(#same-domain-toggle-slot, .start-paused) input {
   appearance: none;
   margin: 0 0 0 auto;
   order: 1;
@@ -686,7 +706,7 @@
   background: #adb7c4;
   cursor: pointer;
 }
-#same-domain-toggle-slot input::before {
+:is(#same-domain-toggle-slot, .start-paused) input::before {
   content: "";
   display: block;
   width: 17px;
@@ -695,12 +715,12 @@
   background: white;
   box-shadow: 0 1px 3px #0002;
 }
-#same-domain-toggle-slot input:checked { background: var(--abx-accent); }
-#same-domain-toggle-slot input:checked::before { transform: translateX(15px); }
-#same-domain-toggle-slot input:focus-visible { outline: 2px solid var(--abx-accent); outline-offset: 2px; }
+:is(#same-domain-toggle-slot, .start-paused) input:checked { background: var(--abx-accent); }
+:is(#same-domain-toggle-slot, .start-paused) input:checked::before { transform: translateX(15px); }
+:is(#same-domain-toggle-slot, .start-paused) input:focus-visible { outline: 2px solid var(--abx-accent); outline-offset: 2px; }
 @media (forced-colors: active) {
-  #same-domain-toggle-slot input { appearance: auto; }
-  #same-domain-toggle-slot input::before { display: none; }
+  :is(#same-domain-toggle-slot, .start-paused) input { appearance: auto; }
+  :is(#same-domain-toggle-slot, .start-paused) input::before { display: none; }
 }
 .url-filters-grid { display: block; }
 .url-filters-column > summary::-webkit-details-marker, .crawl-limit-field > summary::-webkit-details-marker { display: none; }
@@ -937,8 +957,10 @@
   .crawl-options > summary { flex-wrap: wrap; position: relative; min-height: 44px; padding: 7px 24px 7px 2px; gap: 1px 8px; }
   .crawl-options > summary::after { position: absolute; right: 4px; top: calc(50% - 4px); }
   .crawl-summary:not(:empty) { flex: 1 0 100%; max-width: 100%; padding-left: 25px; white-space: normal; overflow-wrap: anywhere; }
-  #plugin-summary:not(:empty) { flex: 0 1 auto; }
-  #notes-summary:not(:empty) { white-space: nowrap; }
+  :is(#plugin-summary, #schedule-summary):not(:empty) { flex: 0 1 auto; }
+  #notes-summary:not(:empty), #more-summary:not(:empty) { white-space: nowrap; }
+  #more-options .start-paused { gap: 8px; min-height: 44px; }
+  #more-options .crawl-options .form-field { padding-inline: 0; }
   .crawl-actions { padding: 10px 0; }
   #submit { font-size: 13px; padding: 5px 10px; width: 100%; min-height: 44px; }
   .checkbox-field { display: grid; grid-template-columns: auto 1fr; }

@@ -115,8 +115,7 @@ def test_admin_controls_and_plugin_presets_on_mobile(live_server, browser_runtim
                     assert box["height"] >= 44
             page.screenshot(path=str(output / f"crawl-actions-{width}.png"))
         page.goto(base + "/add/")
-        page.locator("#more-options > summary").click()
-        page.locator(".crawl-options > summary").filter(has_text="Crawl Plugins").click()
+        page.locator(".crawl-options > summary").filter(has_text="Crawl plugins").click()
         search = page.get_by_role("searchbox", name="Search plugin settings")
         search.fill("SCREENSHOT_RESOLUTION")
         card = page.locator('.plugin-card[data-plugin-name="screenshot"]')

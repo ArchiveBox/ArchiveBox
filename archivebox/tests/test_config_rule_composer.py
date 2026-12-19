@@ -204,7 +204,6 @@ def test_add_rule_composer_and_concurrency_save_existing_values(initialized_arch
             expect(page.locator("#filter-summary")).to_have_text("Just these URLs")
             just_urls.click()
             expect(limits).to_have_js_property("open", False)
-            page.locator("#more-options > summary").click()
             expect(limits.locator(".crawl-limit-field[open]")).to_have_count(0)
             editors = page.locator(".url-filters-grid > details")
             expect(editors).to_have_count(2)
@@ -348,7 +347,7 @@ def test_add_rule_composer_and_concurrency_save_existing_values(initialized_arch
                 page.screenshot(path=str(artifacts / "add.png"), full_page=True)
             # Opening Add and editing its rules never opens the folder picker.
             assert not folder_requests, folder_requests
-            page.locator(".advanced-section > summary").click()
+            page.locator("#more-options > summary").click()
             page.locator('[name="start_paused"]').check()
             page.locator('#add-form button[type="submit"]').click()
             page.wait_for_url(re.compile(r"/admin/crawls/crawl/"))
