@@ -1439,7 +1439,7 @@ def _apply_archive_replay_headers(
     # Preserve native playback of nosniff media and strict JSON. Never
     # exempt arbitrary image/*, which includes SVG documents.
     passive = mime in {"application/json", "image/png", "image/jpeg", "image/gif", "image/webp", "image/avif"} or mime.startswith(
-        ("video/", "audio/")
+        ("video/", "audio/"),
     )
     if "Content-Security-Policy" not in response.headers and not passive:
         from archivebox.core.routes_util import get_public_viewer_origins, get_snapshot_base_url

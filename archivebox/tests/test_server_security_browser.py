@@ -1120,7 +1120,10 @@ def test_all_plugin_capture_replay_in_chrome(initialized_archive, browser_runtim
         documents = sorted(path.relative_to(directory) for path in directory.rglob("*.html") if path.is_file())
         assert {"dom", "readability", "singlefile", "responses", "wget"} <= {path.parts[0] for path in documents}
         private = Snapshot.objects.create(
-            crawl=snapshot.crawl, url=httpserver.url_for("/notes.html"), permissions="private", status="sealed"
+            crawl=snapshot.crawl,
+            url=httpserver.url_for("/notes.html"),
+            permissions="private",
+            status="sealed",
         )
         private.output_dir.mkdir(parents=True, exist_ok=True)
         other = private.output_dir / "notes.txt"
