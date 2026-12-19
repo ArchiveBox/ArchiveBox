@@ -330,11 +330,13 @@ def build_crawl_config_snapshot(
         if key in persona_config:
             frozen.pop(key, None)
 
-    # The web or CLI node accepting a URL may never run the crawl. Freeze an
-    # explicit ceiling, but leave capacity decisions to the claiming machine.
-    concurrency = "CRAWL_MAX_CONCURRENT_SNAPSHOTS"
-    if concurrency not in explicit_overrides and concurrency not in persona_config and uses_crawl_claims():
-        frozen.pop(concurrency, None)
+    # The accepting node may never run the crawl. Capacity and extra
+    # browser flags (e.g. a local Vulkan driver) belong to the capturing
+    # machine unless the crawl or persona explicitly chose them.
+    if uses_crawl_claims():
+        for key in ("CRAWL_MAX_CONCURRENT_SNAPSHOTS", "CHROME_ARGS_EXTRA"):
+            if key not in explicit_overrides and key not in persona_config:
+                frozen.pop(key, None)
     return frozen
 
 
@@ -1001,9 +1003,9 @@ def get_config(
         if crawl_config_base:
             # Shared crawls omit the submitting machine's default. Honor the
             # owner's DB setting even before its local config file catches up.
-            concurrency = "CRAWL_MAX_CONCURRENT_SNAPSHOTS"
-            if concurrency not in frozen_config and machine_config.get(concurrency) is not None:
-                scope_overrides[concurrency] = machine_config[concurrency]
+            for key in ("CRAWL_MAX_CONCURRENT_SNAPSHOTS", "CHROME_ARGS_EXTRA"):
+                if key not in frozen_config and machine_config.get(key) is not None:
+                    scope_overrides[key] = machine_config[key]
             # These stay live like execution settings but are solely Machine-owned.
             scope_overrides.update({key: machine_config[key] for key in machine_only_config_keys() if machine_config.get(key) is not None})
 

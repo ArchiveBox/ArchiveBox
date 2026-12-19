@@ -507,6 +507,7 @@ def test_shared_crawl_uses_capturing_machine_concurrency(request, tmp_path, engi
                 (data / "index.sqlite3").symlink_to(nodes[0][0] / "index.sqlite3")
         run_archivebox_cmd(["init", "--quick"], cwd=data, env=env, check=True, timeout=300)
         run_archivebox_cmd(["config", "--set", f"CRAWL_MAX_CONCURRENT_SNAPSHOTS={slots}"], cwd=data, env=env, check=True)
+        env["CHROME_ARGS_EXTRA"] = '["--use-angle=vulkan"]' if machine == "lime" else '["--disable-features=Translate"]'
         nodes.append((data, env))
 
     data, env = nodes[0]
@@ -523,6 +524,10 @@ def test_shared_crawl_uses_capturing_machine_concurrency(request, tmp_path, engi
 from archivebox.config.common import get_config
 from archivebox.crawls.models import Crawl
 default, explicit = Crawl.objects.order_by("created_at")
+assert "CHROME_ARGS_EXTRA" not in default.config
+assert get_config(crawl=default).CHROME_ARGS_EXTRA == get_config().CHROME_ARGS_EXTRA
+from archivebox.config.common import build_crawl_config_snapshot
+assert build_crawl_config_snapshot(overrides={"CHROME_ARGS_EXTRA": ["--use-angle=vulkan"]})["CHROME_ARGS_EXTRA"] == ["--use-angle=vulkan"]
 assert "CRAWL_MAX_CONCURRENT_SNAPSHOTS" not in default.config
 assert explicit.config["CRAWL_MAX_CONCURRENT_SNAPSHOTS"] == 4
 assert get_config(crawl=default).CRAWL_MAX_CONCURRENT_SNAPSHOTS == get_config().CRAWL_MAX_CONCURRENT_SNAPSHOTS
