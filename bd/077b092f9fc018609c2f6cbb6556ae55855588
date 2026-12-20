@@ -1,0 +1,16 @@
+archivebox/tests/test_replay_admission.py
+  h_923c208e183a7b 651,692-708
+archivebox/workers/resource_admission.py
+  h_923c208e183a7b 361,365
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "bd077b092f9fc018609c2f6cbb6556ae55855588",
+  "prompts": {},
+  "humans": {
+    "h_923c208e183a7b": {
+      "author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}

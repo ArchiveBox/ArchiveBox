@@ -1,0 +1,14 @@
+docs/codeblocks.toml
+  h_923c208e183a7b 36
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "65b2954a4b60d93aa1e64f72551931284dbaeca9",
+  "prompts": {},
+  "humans": {
+    "h_923c208e183a7b": {
+      "author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}

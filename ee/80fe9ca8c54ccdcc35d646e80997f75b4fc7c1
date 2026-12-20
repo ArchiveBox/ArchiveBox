@@ -1,0 +1,19 @@
+docs/Setting-up-Search.md
+  s_ae4f0f0a1fb4aa::t_f2c28d83330a12 71-75
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "ee80fe9ca8c54ccdcc35d646e80997f75b4fc7c1",
+  "prompts": {},
+  "sessions": {
+    "s_ae4f0f0a1fb4aa": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a290b0-56a6-7a10-ac74-20694e4e6301",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
