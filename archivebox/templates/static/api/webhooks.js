@@ -32,6 +32,8 @@
     move_folder: "Move to folder",
     visibility: "Set visibility",
     set_depth: "Set crawl depth",
+    seal_snapshot: "Seal snapshot",
+    new_crawl: "Start a new crawl",
     http_request: "Send HTTP request",
     python: "Run a Python snippet",
     shell: "Run a shell command",
@@ -56,9 +58,12 @@
   // Only presentation fields differ from stored actions. This conversion is the
   // inverse of outboundWebhookData; no UI preset or extra delivery type is stored.
   function editorWebhook(hook) {
+    const search = hook.actions[0]?.type === "search" ? hook.actions[0] : null;
     return {
       ...hook,
-      actions: hook.actions.flatMap((action) => {
+      query: search?.query || "",
+      periodic: !!search?.periodic,
+      actions: hook.actions.slice(search ? 1 : 0).flatMap((action) => {
         const { type } = action;
         if (type === "disable_plugins" || type === "enable_plugins")
           return action[type].map((value) => ({
@@ -76,6 +81,9 @@
                   : String(value),
             }),
           );
+        if (type === "seal_snapshot") return [{type}];
+        if (type === "new_crawl")
+          return [{type, value: action.tags || "", max_depth: action.max_depth ?? "", only_new: action.only_new ?? ""}];
         if (type === "max_depth")
           return [{ type: "set_depth", value: String(action.max_depth) }];
         if (type === "permissions")
@@ -170,7 +178,7 @@
               : esc(modelIcon(h.ref)) + " " + esc(modelName(h.ref))
         }</span></td><td class="event-cell">${esc(e.label)}<span>${esc(
           modelName(h.ref),
-        )}</span></td><td class="delivery-column delivery">${
+        )}${h.periodic ? " · Periodic" : ""}</span></td><td class="delivery-column delivery">${
           h.actions.length
         } action${h.actions.length === 1 ? "" : "s"}${
           h.actions.some((a) => a.type === "http_request") ? " · HTTP" : ""
@@ -203,8 +211,15 @@
       )
       .join("");
   }
+  function canSearch(hook) {
+    return modelName(hook.ref) === "Snapshot" && ["UPDATE", "CAPTURE_COMPLETED"].includes(hook.signal);
+  }
   function fillScope() {
     const e = eventOf(current);
+    $("match-fields").hidden = !canSearch(current);
+    $("match-query").setCustomValidity("");
+    $("match-query").value = current.query || "";
+    $("periodic").checked = !!current.periodic;
     const previous = window.jQuery($("scope"));
     if (previous.data("select2")) previous.select2("destroy");
     // Each event owns its control. A pending folder lookup from a previous
@@ -285,6 +300,12 @@
     return `<details class="http-auth"><summary>Authentication</summary><label>Authorization<input type="password" class="http-auth-token" autocomplete="new-password" aria-label="Authorization" placeholder="${current.has_auth_token ? "Saved token" : "Bearer …"}" value="${esc(current.auth_token || "")}"></label>${current.has_auth_token ? `<label><input type="checkbox" class="clear-auth-token" ${current.clear_auth_token ? "checked" : ""}>Clear saved token</label>` : ""}</details>`;
   }
   function actionFields(a) {
+    if (a.type === "seal_snapshot") return "";
+    if (a.type === "new_crawl")
+      return '<div style="display:grid;gap:7px;width:100%">' +
+        selectHTML([["", "Original depth"], ...[0, 1, 2, 3, 4].map(x => [x, "Depth " + x])], a.max_depth ?? "", "Maximum crawl depth", "crawl-depth") +
+        selectHTML([["", "Original URL settings"], ["true", "Only new URLs"], ["false", "All URLs"]], a.only_new ?? "", "URLs to crawl", "crawl-only-new") +
+        '<div data-tag-editor></div></div>';
     if (a.type === "python" || a.type === "shell") return snippetFields(a);
     if (a.preset === "archivebox") return apiFields(a) + authenticationFields();
     if (a.type === "http_request")
@@ -531,6 +552,16 @@
     $("enabled").setAttribute("aria-checked", current.enabled);
     setDirty();
   };
+  $("match-query").oninput = () => {
+    $("match-query").setCustomValidity("");
+    current.query = $("match-query").value;
+    setDirty();
+  };
+  $("periodic").onchange = () => {
+    $("match-query").setCustomValidity("");
+    current.periodic = $("periodic").checked;
+    setDirty();
+  };
   $("object-type").onchange = () => {
     current.ref = $("object-type").value;
     current.signal = "CREATE";
@@ -627,7 +658,9 @@
       setDirty();
       return;
     }
-    if (e.target.classList.contains("config-key")) a.key = e.target.value;
+    if (e.target.classList.contains("crawl-depth")) a.max_depth = e.target.value;
+    else if (e.target.classList.contains("crawl-only-new")) a.only_new = e.target.value;
+    else if (e.target.classList.contains("config-key")) a.key = e.target.value;
     else if (e.target.classList.contains("http-method"))
       a.method = e.target.value;
     else if (e.target.classList.contains("http-headers"))
@@ -690,7 +723,14 @@
     renderActions();
     setDirty();
   };
+  function validSearch() {
+    if (!canSearch(current) || !current.periodic || current.query?.trim()) return true;
+    const input = $("match-query");
+    input.setCustomValidity("Enter a snapshot search to check periodically.");
+    return input.reportValidity();
+  }
   $("save").onclick = async () => {
+    if (!validSearch()) return;
     try {
       const response = await post("save/", outboundWebhookData(current));
       const saved = editorWebhook(response.hook),
@@ -736,6 +776,7 @@
       );
   };
   $("preview-button").onclick = async () => {
+    if (!validSearch()) return;
     try {
       const response = await post("preview/", outboundWebhookData(current));
       const output = current.actions.map(actionSummary).join("\n");
@@ -810,6 +851,9 @@
   );
   function outboundWebhookData(webhook) {
     if (webhook === current) flushActionTags();
+    const search = canSearch(webhook) && (webhook.query?.trim() || webhook.periodic)
+      ? [{ type: "search", query: webhook.query?.trim() || "", periodic: !!webhook.periodic }]
+      : [];
     return {
       id: webhook.id,
       auth_token: webhook.auth_token || "",
@@ -824,7 +868,7 @@
       relationship: eventOf(webhook).relationship ? webhook.relationship || "*" : null,
       stop_processing: !!webhook.stop_processing,
       stop_on_failure: webhook.stop_on_failure !== false,
-      actions: webhook.actions.map((action) => {
+      actions: search.concat(webhook.actions.map((action) => {
         const { type, value } = action;
         if (type === "http_request") {
           const request = requestFor(action, true);
@@ -840,6 +884,14 @@
           };
         }
         // Persist native configuration and model fields, not the editor's value/key.
+        if (type === "seal_snapshot") return {type};
+        if (type === "new_crawl") {
+          const crawl = {type};
+          if (value) crawl.tags = value;
+          if ((action.max_depth ?? "") !== "") crawl.max_depth = Number(action.max_depth);
+          if ((action.only_new ?? "") !== "") crawl.only_new = String(action.only_new) === "true";
+          return crawl;
+        }
         if (type === "disable_plugin")
           return { type: "disable_plugins", disable_plugins: [value] };
         if (type === "enable_plugin")
@@ -858,7 +910,7 @@
         if (type === "python") return { type, code: value };
         if (type === "shell") return { type, command: value };
         return { type, [type]: value };
-      }),
+      })),
     };
   }
 
@@ -1170,6 +1222,10 @@
     };
   }
   function actionSummary(a) {
+    if (a.type === "seal_snapshot") return types[a.type];
+    if (a.type === "new_crawl")
+      return [types[a.type], (a.max_depth ?? "") !== "" && "Depth " + a.max_depth,
+        String(a.only_new) === "true" && "Only new URLs", a.value].filter(Boolean).join(" · ");
     if (["python", "shell"].includes(a.type))
       return types[a.type] + " · JSON stdin + UUID, type, event arguments";
     if (a.type !== "http_request")

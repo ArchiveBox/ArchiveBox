@@ -628,7 +628,7 @@ def test_host_config_does_not_follow_persona_crawl_or_snapshot(archivebox_db):
     client = Client(HTTP_HOST="machine.example")
     client.force_login(admin)
     for path in (f"/admin/personas/persona/{persona.pk}/change/", f"/admin/crawls/crawl/{crawl.pk}/change/"):
-        response = client.get(path)
+        response = client.get(path, secure=True)
         assert response.status_code == 200
         html = response.content.decode()
         for key in stale_values:
@@ -645,13 +645,14 @@ def test_host_config_does_not_follow_persona_crawl_or_snapshot(archivebox_db):
             "import_mode": "none",
             "_save": "Save",
         },
+        secure=True,
     )
     assert changed.status_code == 302
     persona.refresh_from_db()
     assert persona.config["TIMEOUT"] == 41
     assert {key: persona.config[key] for key in stale_values} == stale_values
 
-    details = client.get("/admin/environment/config/ANSI/")
+    details = client.get("/admin/environment/config/ANSI/", secure=True)
     assert details.status_code == 200
     assert "read-only, calculated at runtime" in details.content.decode()
     assert "Edit <code>ANSI</code> in Machine.config" not in details.content.decode()
@@ -764,7 +765,7 @@ def test_app_and_host_toolchain_settings_only_render_and_resolve_on_machine(arch
     client = Client(HTTP_HOST="machine.example")
     client.force_login(admin)
     persona_url = f"/admin/personas/persona/{persona.pk}/change/"
-    response = client.get(persona_url)
+    response = client.get(persona_url, secure=True)
     assert response.status_code == 200
     html = response.content.decode()
     assert all(f'data-plugin-name="{name}"' not in html for name in ("bandwidth", "networkgraph", "base"))
@@ -772,7 +773,7 @@ def test_app_and_host_toolchain_settings_only_render_and_resolve_on_machine(arch
     for key in ("TIMEOUT", "USER_AGENT", "MEMORY_LIMIT", "MEMORY_MIN_FREE"):
         assert f'name="plugin_config__archivebox__{key}"' in html
 
-    machine_response = client.get(f"/admin/machine/machine/{machine.pk}/change/")
+    machine_response = client.get(f"/admin/machine/machine/{machine.pk}/change/", secure=True)
     assert machine_response.status_code == 200
     machine_html = machine_response.content.decode()
     assert all(f'data-plugin-name="{name}"' in machine_html for name in ("bandwidth", "networkgraph", "base"))
@@ -795,6 +796,7 @@ def test_app_and_host_toolchain_settings_only_render_and_resolve_on_machine(arch
             "import_mode": "none",
             "_save": "Save",
         },
+        secure=True,
     )
     assert saved.status_code == 302
     persona.refresh_from_db()

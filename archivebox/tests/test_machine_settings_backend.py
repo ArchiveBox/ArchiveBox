@@ -55,7 +55,7 @@ from archivebox.config.constants import CONSTANTS
 from archivebox.machine.models import Machine
 
 machine = Machine.current()
-machine.config.update(TIMEOUT=137, UNRELATED_SETTING={'preserve': ['this']})
+machine.config.update(TIMEOUT=137, WGET_ENABLED=True, UNRELATED_SETTING={'preserve': ['this']})
 machine.save(update_fields=['config'])
 os.environ['TIMEOUT'] = '251'
 os.environ['SAVE_WGET'] = 'False'
@@ -64,10 +64,11 @@ with CONSTANTS.CONFIG_FILE.open('a') as file:
 before = CONSTANTS.CONFIG_FILE.read_bytes()
 stored = dict(machine.config)
 values = get_config_with_sources(machine=machine)
-assert values['TIMEOUT'] == {'value': 137, 'source': 'Machine'}
+assert values['TIMEOUT'] == {'value': 251, 'source': 'Environment'}
 assert values['WGET_ENABLED'] == {'value': False, 'source': 'Environment'}
-assert values['SCREENSHOT_TIMEOUT'] == {'value': 43, 'source': 'File'}
-assert values['WGET_TIMEOUT'] == {'value': 137, 'source': 'Machine'}
+assert values['SCREENSHOT_TIMEOUT'] == {'value': 251, 'source': 'Environment'}
+assert values['WGET_TIMEOUT'] == {'value': 251, 'source': 'Environment'}
+assert get_config(include_machine=False).SCREENSHOT_TIMEOUT == 43
 assert values['SCREENSHOT_WAIT_FOR_TEXT']['source'] == 'Plugin Default'
 baseline = get_config(include_file=False, include_machine=False)
 assert baseline.TIMEOUT == 251
@@ -85,6 +86,12 @@ assert {key: row['value'] for key, row in values.items()} == resolved
 machine.refresh_from_db()
 assert machine.config == stored
 assert CONSTANTS.CONFIG_FILE.read_bytes() == before
+del os.environ['TIMEOUT'], os.environ['SAVE_WGET']
+values = get_config_with_sources(machine=machine)
+assert values['TIMEOUT'] == {'value': 137, 'source': 'Machine'}
+assert values['WGET_ENABLED'] == {'value': True, 'source': 'Machine'}
+assert values['SCREENSHOT_TIMEOUT'] == {'value': 137, 'source': 'Machine'}
+assert values['WGET_TIMEOUT'] == {'value': 137, 'source': 'Machine'}
 """,
         cwd=initialized_archive,
     )

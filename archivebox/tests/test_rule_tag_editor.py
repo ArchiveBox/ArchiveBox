@@ -16,6 +16,7 @@ pytestmark = pytest.mark.django_db
 
 def test_rules_include_real_tag_editor_and_authenticated_suggestions(admin_client):
     assert reverse("rules:index") == "/admin/rules/"
+    before = set(Tag.objects.values_list("name", flat=True))
     Tag.objects.create(name="Existing tag")
     page = admin_client.get(reverse("rules:index"), HTTP_HOST=ADMIN_TEST_HOST)
     assert page.status_code == 200
@@ -28,10 +29,11 @@ def test_rules_include_real_tag_editor_and_authenticated_suggestions(admin_clien
     suggestions = admin_client.get("/api/v1/core/tags/autocomplete/", {"q": "Existing"}, HTTP_HOST=ADMIN_TEST_HOST)
     assert suggestions.status_code == 200
     assert "Existing tag" in [tag["name"] for tag in suggestions.json()["tags"]]
-    assert list(Tag.objects.values_list("name", flat=True)) == ["Existing tag"]
+    assert set(Tag.objects.values_list("name", flat=True)) == before | {"Existing tag"}
 
 
 def test_repeated_rule_tag_actions_preserve_csv_order_and_validation(admin_client):
+    before = set(Tag.objects.values_list("pk", "name"))
     actions = [
         {"type": "add_tags", "add_tags": "Existing tag,Fresh"},
         {"type": "remove_tags", "remove_tags": "Old tag"},
@@ -48,7 +50,7 @@ def test_repeated_rule_tag_actions_preserve_csv_order_and_validation(admin_clien
     assert response.status_code == 200, response.content
     hook = Rule.objects.get(pk=response.json()["hook"]["id"])
     assert hook.actions == actions
-    assert not Tag.objects.exists()  # Configuring a rule does not execute its tag actions.
+    assert set(Tag.objects.values_list("pk", "name")) == before  # Saving a rule must not execute its tag actions.
     payload["id"] = str(hook.pk)
     payload["actions"] = list(reversed(actions))
     response = admin_client.post(reverse("rules:save"), json.dumps(payload), content_type="application/json", HTTP_HOST=ADMIN_TEST_HOST)

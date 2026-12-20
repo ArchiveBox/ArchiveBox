@@ -1,0 +1,142 @@
+"""Evaluate saved searches in the daemon and run ordinary Rule actions."""
+
+import logging
+from datetime import datetime, timezone
+
+from django.db import transaction
+from django.db.models import Max
+from signal_webhooks.settings import webhook_settings
+
+from archivebox.api.models import Rule
+from archivebox.api.webhooks import deliver_webhooks
+from archivebox.core.models import Snapshot
+from archivebox.core.smart_folders import RuleQuery
+from archivebox.crawls.models import Crawl
+from archivebox.misc.util import validate_url
+
+logger = logging.getLogger(__name__)
+
+
+def matching_snapshots(rule, candidates, compiler=None):
+    if rule.signal == "CAPTURE_COMPLETED" and rule.ref == "archivebox.core.models.Snapshot":
+        candidates = candidates.filter(status=Snapshot.StatusChoices.SEALED, retry_at=None)
+    if rule.query:
+        if rule.actions[0].get("periodic"):
+            candidates = candidates.exclude(crawl__status="paused").exclude(status=Snapshot.DELETING_STATE)
+        return candidates.filter((compiler or RuleQuery()).compile({"query": rule.query}))
+    return candidates
+
+
+def outputs_idle(snapshot):
+    # A hook can be writing its first output without having reported a
+    # result. Inspect the filesystem only for candidates about to be sealed.
+    def unavailable(error):
+        raise error
+
+    try:
+        root = snapshot.output_dir
+        latest = snapshot.archiveresult_set.aggregate(last=Max("process__modified_at"))["last"] or snapshot.modified_at
+        try:
+            root.stat()
+        except FileNotFoundError:
+            from archivebox.config import CONSTANTS
+
+            CONSTANTS.ARCHIVE_DIR.stat()
+        else:
+            for directory, _, files in root.walk(on_error=unavailable):
+                latest = max(latest, datetime.fromtimestamp(directory.stat().st_mtime, timezone.utc))
+                for name in files:
+                    latest = max(latest, datetime.fromtimestamp((directory / name).lstat().st_mtime, timezone.utc))
+    except OSError:
+        logger.warning("Could not inspect outputs for snapshot %s", snapshot.pk, exc_info=True)
+        return False
+    if latest <= snapshot.modified_at:
+        return True
+    # Record observed activity once so the same date predicate governs
+    # eligibility on the next pass even if the hook never reports again.
+    Snapshot.objects.filter(pk=snapshot.pk, modified_at=snapshot.modified_at, retry_at=snapshot.retry_at).update(modified_at=latest)
+    return False
+
+
+def tick(seen, cursor=None, *, active_ids=None):
+    """Check one page on the scheduler's maintenance pass, or just its active tasks."""
+    rules = Rule.objects.filter(ref="archivebox.core.models.Snapshot", enabled=True, actions__0__periodic=True)
+    if active_ids is not None:
+        rules = rules.filter(signal="UPDATE")
+    if not (subscriptions := list(rules)):
+        return None
+    page = Snapshot.objects.order_by("pk")
+    if cursor:
+        page = page.filter(pk__gt=cursor)
+    ids = active_ids if active_ids is not None else list(page.values_list("pk", flat=True)[:1024])
+    if not ids:
+        return None
+    compiler = RuleQuery()
+    pending = {}
+    for rule in subscriptions:
+        matches = matching_snapshots(rule, Snapshot.objects.filter(pk__in=ids), compiler)
+        for pk in matches.order_by().values_list("pk", flat=True):
+            if (rule.pk, pk) not in seen:
+                pending.setdefault((pk, rule.signal), []).append(rule)
+    for (pk, signal), hooks in pending.items():
+        item = Snapshot.objects.select_related("crawl").defer("crawl__urls").filter(pk=pk).first()
+        if not item:
+            continue
+        if item.status == Snapshot.StatusChoices.STARTED and any(a["type"] == "seal_snapshot" for h in hooks for a in h.actions):
+            if not outputs_idle(item):
+                continue
+        # Recheck the lease and the search after filesystem work. Keep
+        # delivery state only for this runner, including stop_processing.
+        current = Snapshot.objects.filter(pk=pk, modified_at=item.modified_at, retry_at=item.retry_at)
+        selected = [
+            rule
+            for rule in hooks
+            if matching_snapshots(rule, current, compiler).exists()
+            # A delivery increments health stats and advances modified_at.
+            # WebhookBase.updated tracks saves by the editor independently.
+            and Rule.objects.filter(pk=rule.pk, enabled=True, updated=rule.updated).exists()
+        ]
+        if selected:
+            seen.update((rule.pk, pk) for rule in selected)
+            deliver_webhooks(item, webhook_settings.SERIALIZER(item), signal, subscriptions=selected)
+    return ids[-1] if len(ids) == 1024 else None
+
+
+def new_crawl(snapshot, action, payload):
+    original = snapshot.crawl
+    tags = original.parse_tag_names(original.tags_str or "")
+    if payload["event"] == "TAGGED" and snapshot.depth:
+        # Children inherit the crawl tags. Inheritance must not restart the
+        # traversal with a fresh depth budget at every discovered link.
+        if payload["tag_name"].casefold() in {name.casefold() for name in tags}:
+            return {}
+    url = validate_url(snapshot.url)
+    if (
+        snapshot.status == Snapshot.DELETING_STATE
+        or Snapshot.is_archivebox_internal_url(url)
+        or not original.url_passes_filters(url, snapshot=snapshot)
+    ):
+        raise ValueError("This URL cannot be archived.")
+    tags.extend(original.parse_tag_names(action.get("tags", "")))
+    config = dict(original.config or {})
+    overrides = dict(snapshot.config or {})
+    overrides.pop("RETRY_PLUGINS", None)
+    if "only_new" in action:
+        config["ONLY_NEW"] = action["only_new"]
+        overrides.pop("ONLY_NEW", None)
+    with transaction.atomic():
+        crawl = Crawl.objects.create(
+            urls=url,
+            created_by_id=original.created_by_id,
+            persona_id=original.persona_id,
+            folder_id=original.folder_id,
+            tags_str=",".join(dict.fromkeys(tags)),
+            config=config,
+            max_depth=action.get("max_depth", original.max_depth),
+            label=original.label,
+        )
+        # The chosen seed already exists. ONLY_NEW still applies to links
+        # discovered by this crawl, just as it does for scheduled discovery.
+        seed = Snapshot.objects.create(crawl=crawl, url=url, folder_id=snapshot.folder_id, config=overrides, notes=snapshot.notes)
+        seed.add_tag_ids(snapshot.tags.values_list("pk", flat=True))
+    return {"crawl_id": str(crawl.pk), "snapshot_id": str(seed.pk)}

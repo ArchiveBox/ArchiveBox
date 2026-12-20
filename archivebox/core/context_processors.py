@@ -26,14 +26,17 @@ def get_static_cache_key() -> str:
 
 def archivebox_globals(request):
     from archivebox.config.common import get_request_config
+    from archivebox.core.setup_wizard import is_setup_editor
 
     machine = None
+    setup_editor = False
     if getattr(getattr(request, "user", None), "is_superuser", False):
-        get_request_config(request)
+        setup_editor = is_setup_editor(request, get_request_config(request))
         machine = request._archivebox_config_machine
     return {
         "VERSION": VERSION,
         "STATIC_CACHE_KEY": get_static_cache_key(),
         "password_reset_enabled": settings.ALLAUTH_ENABLED and bool(settings.EMAIL_HOST),
         "current_machine": machine,
+        "setup_editor": setup_editor,
     }

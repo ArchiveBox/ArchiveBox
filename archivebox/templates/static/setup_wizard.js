@@ -1,12 +1,8 @@
-(function () {
+(async function () {
   var wizard = document.getElementById('archivebox-setup-wizard');
   if (!wizard) return;
 
-  var baseUrlInput = document.getElementById('archivebox-setup-base-url');
-  var securityModeInput = document.getElementById('archivebox-setup-security-mode');
-  var publicIndexInput = document.getElementById('archivebox-setup-public-index');
-  var publicAddInput = document.getElementById('archivebox-setup-public-add');
-  var permissionsInput = document.getElementById('archivebox-setup-permissions');
+  const publicIndex = wizard.dataset.publicIndex === 'true';
   var archivedotorgInput = document.getElementById('archivebox-setup-archivedotorg');
   var hostingInputs = document.querySelectorAll('input[name="archivebox-hosting-location"]');
   var dnsInputs = document.querySelectorAll('input[name="archivebox-dns-mode"]');
@@ -21,9 +17,105 @@
     wizard.remove();
     return;
   }
-  publicIndexInput.checked = wizard.dataset.publicIndex === 'true';
-  publicAddInput.checked = wizard.dataset.publicAddView === 'true';
-  permissionsInput.value = wizard.dataset.permissions || 'public';
+  wizard.showModal();
+  wizard.addEventListener('cancel', event => event.preventDefault());
+  const section = name => wizard.querySelector('[data-section="' + name + '"]');
+  const inputValue = input => input.type === 'checkbox' ? String(input.checked) : input.value;
+  const parse = async response => new DOMParser().parseFromString(await response.text(), 'text/html');
+  const machineUrl = machineAdminUrl.pathname + '?setup=1';
+  // Move the original System Settings controls, including their masked
+  // inputs, help and allowed choices. Keep only the rest of the admin form
+  // for submission so unrelated settings stay inherited.
+  let machineForm;
+  try {
+    const doc = await parse(await fetch(machineUrl));
+    machineForm = doc.querySelector('#machine_form');
+    const settings = machineForm.querySelector('#plugin-settings');
+    for (const slot of wizard.querySelectorAll('[data-setting]')) {
+      const input = settings.querySelector('.plugin-config-input[data-config-key="' + slot.dataset.setting + '"]');
+      slot.append(input.closest('.plugin-config-field'));
+    }
+    // Reuse the Machine plugin switch while retaining the first-run disclosure.
+    const wayback = settings.querySelector('input[type=checkbox][data-config-key=ARCHIVEDOTORG_ENABLED]');
+    wayback.id = archivedotorgInput.id;
+    archivedotorgInput.replaceWith(wayback);
+    const auth = settings.querySelector('[data-plugin-name="authentication"] .plugin-config-details');
+    wizard.querySelector('[data-auth]').append(auth);
+    settings.remove();
+  } catch {
+    validationStatus.textContent = 'Could not load System Settings. Reload to try again.';
+    return;
+  }
+  const field = key => wizard.querySelector('.plugin-config-input[data-config-key="' + key + '"]');
+  const baseUrlInput = field('BASE_URL');
+  const securityModeInput = field('SERVER_SECURITY_MODE');
+  const publicAddInput = field('PUBLIC_ADD_VIEW');
+  const permissionsInput = field('PERMISSIONS');
+  baseUrlInput.value = wizard.dataset.baseUrl;
+  permissionsInput.value = wizard.dataset.permissions;
+  const original = new Map([...wizard.querySelectorAll('.plugin-config-input')].map(input => [input, inputValue(input)]));
+
+  // Load the large editors only on demand. Keep them mounted when collapsed
+  // so switching sections preserves profile edits and OpenCode sign-in.
+  wizard.querySelectorAll('details[data-section]').forEach(row => {
+    const summary = row.querySelector('summary');
+    const status = document.createElement('span');
+    status.className = 'abx-setup-status';
+    status.setAttribute('role', 'img');
+    summary.prepend(status);
+    function updateStatus() {
+      status.setAttribute('aria-label', {ready: 'Ready', warning: 'Needs attention', pending: 'Checking'}[row.dataset.status]);
+    }
+    new MutationObserver(updateStatus).observe(row, {attributes: true, attributeFilter: ['data-status']});
+    updateStatus();
+    const frame = row.querySelector('iframe');
+    row.addEventListener('toggle', () => {
+      if (!row.open) return;
+      if (frame && !frame.src) frame.src = frame.dataset.src;
+      summary.scrollIntoView({block: 'start'});
+    });
+    if (!frame) return;
+    frame.addEventListener('load', () => {
+      const doc = frame.contentDocument;
+      if (row.dataset.section === 'persona') {
+        const panel = doc.querySelector('#plugin-panel-system-crawl_defaults');
+        if (!panel) { row.dataset.status = 'warning'; return; }
+        panel.focus({preventScroll: true});
+        doc.querySelector('#persona_form').addEventListener('submit', event => event.preventDefault());
+      } else if (row.dataset.section === 'storage') {
+        const choices = doc.querySelector('.storage .providers');
+        row.dataset.status = choices ? 'ready' : 'warning';
+        row.toggleAttribute('data-unsaved', !!doc.querySelector('.storage form[method=post]'));
+        choices?.addEventListener('change', () => {
+          const changed = !!choices.querySelector('input:checked:not(:default)');
+          row.toggleAttribute('data-unsaved', changed);
+          row.dataset.status = changed ? 'warning' : 'ready';
+        });
+      } else {
+        const form = doc.querySelector('#providers-form');
+        if (!form) { row.dataset.status = 'warning'; return; }
+        row.removeAttribute('data-unsaved');
+        form.addEventListener('input', () => {
+          const edited = [...form.querySelectorAll('input:not([type=checkbox])')].some(input => input.value !== input.defaultValue);
+          row.toggleAttribute('data-unsaved', edited);
+        });
+        // The editor knows which providers are connected through OpenCode.
+        // Machine keys are masked, so read their status from the saved page.
+        let machineReady = row.dataset.status === 'ready';
+        function providerStatus() {
+          row.dataset.status = machineReady || form.hasAttribute('data-connected') ? 'ready' : 'warning';
+        }
+        new MutationObserver(providerStatus).observe(form, {attributes:true, attributeFilter:['data-connected']});
+        new MutationObserver(async () => {
+          row.removeAttribute('data-unsaved');
+          const doc = await parse(await fetch(machineAdminUrl));
+          const current = doc.querySelector('[data-section="providers"]');
+          if (current) machineReady = current.dataset.status === 'ready';
+          providerStatus();
+        }).observe(form.querySelector('[data-fields]'), {childList: true});
+      }
+    });
+  });
 
   function selectedValue(inputs) {
     var selected = Array.prototype.find.call(inputs, function(input) { return input.checked; });
@@ -72,11 +164,10 @@
     selectValue(hostingInputs, 'localhost');
     selectValue(dnsInputs, 'localhost');
     selectValue(tlsInputs, 'localhost');
-    securityModeInput.value = 'auto';
   } else {
-    selectValue(dnsInputs, 'single');
-    selectValue(tlsInputs, detectedUrl.protocol === 'https:' ? 'single' : 'none');
-    securityModeInput.value = 'auto';
+    const remoteMode = securityModeInput.value === 'safe-subdomains-fullreplay' ? 'wildcard' : 'single';
+    selectValue(dnsInputs, remoteMode);
+    selectValue(tlsInputs, detectedUrl.protocol === 'https:' ? remoteMode : 'none');
   }
 
   function setPreviewValue(id, value) {
@@ -101,15 +192,15 @@
   }
 
   function updatePreview() {
+    section('permissions').dataset.status = publicAddInput.checked || permissionsInput.value !== 'private' ? 'warning' : 'ready';
     var parsed;
     try {
-      parsed = new URL(baseUrlInput.value.trim() || baseUrlInput.placeholder);
-      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') throw new Error('Unsupported URL scheme');
+      parsed = new URL(baseUrlInput.value.trim());
+      if (!['http:', 'https:'].includes(parsed.protocol) || parsed.username || parsed.password || parsed.pathname !== '/' || parsed.search || parsed.hash) throw new Error('Unsupported URL scheme');
     } catch (error) {
       currentPreview = null;
       updateUrlComparison(baseUrlInput.value.trim() || '(invalid BASE_URL)', '');
-      reviewButton.disabled = true;
-      validationStatus.textContent = 'Enter a valid http:// or https:// BASE_URL to continue.';
+      setInvalidSetup('Enter an http:// or https:// BASE_URL with only a hostname and optional port.');
       ['archivebox-preview-admin', 'archivebox-preview-api', 'archivebox-preview-index', 'archivebox-preview-snapshot', 'archivebox-preview-save', 'archivebox-preview-last'].forEach(function(id) { setPreviewValue(id, 'Enter a valid http:// or https:// BASE_URL'); });
       ['archivebox-preview-admin-status', 'archivebox-preview-api-status', 'archivebox-preview-index-status', 'archivebox-preview-snapshot-status', 'archivebox-preview-save-status', 'archivebox-preview-last-status'].forEach(function(id) { document.getElementById(id).textContent = '❌ Invalid BASE_URL'; });
       return;
@@ -165,7 +256,7 @@
     var routeSemantics = {
       admin: controlPlaneEnabled ? 'Admin login required' : 'Disabled in this mode',
       api: controlPlaneEnabled ? 'Available; access-controlled' : 'Disabled in this mode',
-      index: publicIndexInput.checked ? 'Anonymous index enabled' : 'Sign-in required',
+      index: publicIndex ? 'Anonymous index enabled' : 'Sign-in required',
       snapshot: permission === 'private' ? (controlPlaneEnabled ? 'Admin only by default' : 'Private content unavailable') : (permission === 'unlisted' ? 'Anyone with URL' : 'Anonymous and listed'),
       save: controlPlaneEnabled ? (publicAddInput.checked ? 'Anonymous submissions' : 'Admin only') : 'Submissions disabled',
       last: permission === 'private' ? (controlPlaneEnabled ? 'Admin only by default' : 'Private content unavailable') : 'Anonymous direct access',
@@ -196,7 +287,7 @@
     } else {
       risks.push('⚠️ UI, API, and archive replay share one origin. CSP disables risky archived scripts, but a CSP or content-type bypass could expose the archive index, other snapshots, saved headers, admin pages, API data, and canonical-host mutations.');
     }
-    if (!publicIndexInput.checked) {
+    if (!publicIndex) {
       risks.push('✅ Anonymous visitors cannot browse the snapshot index.');
     } else {
       risks.push('⚠️ Anonymous visitors can browse the public snapshot index; saved URLs may contain private share tokens or other secrets.');
@@ -237,7 +328,7 @@
     var exampleBaseUrl = desiredScheme + exampleBaseHost;
     var exampleWildcardUrl = desiredScheme + exampleWildcardHost;
     var exampleAdminUrl = desiredScheme + (dnsMode === 'wildcard' ? 'admin.' + exampleBaseHost : exampleBaseHost) + '/admin/';
-    var localhostAdminUrl = 'http://admin.archivebox.localhost:5797/admin/';
+    var localhostAdminUrl = 'http://admin.archivebox.localhost' + (detectedUrl.port ? ':' + detectedUrl.port : '') + '/admin/';
 
     document.getElementById('archivebox-setup-hosting-status').textContent = hosting === 'localhost'
       ? '❌ Visit ' + localhostAdminUrl + ' from the same machine to continue setup.'
@@ -293,6 +384,7 @@
   }
 
   function setValidationState(state, message) {
+    section('ingress').dataset.status = state === 'success' ? 'ready' : state === 'testing' ? 'pending' : 'warning';
     reviewButton.disabled = state !== 'success';
     validationStatus.className = state ? 'is-' + state : '';
     validationStatus.textContent = message;
@@ -415,12 +507,12 @@
       }
 
       setValidationState('success', results.original
-        ? '✅ Required ArchiveBox URLs are reachable. Review and save these settings.'
-        : '✅ Core ArchiveBox URLs are reachable. The optional last-save domain shortcut did not respond; review its warning before saving.');
+        ? 'Access checks passed.'
+        : 'Access checks passed. The last-save shortcut did not respond.');
     });
   }
 
-  [publicIndexInput, publicAddInput, permissionsInput].forEach(function(input) {
+  [publicAddInput, permissionsInput].forEach(function(input) {
     input.addEventListener('input', updatePreview);
   });
   baseUrlInput.addEventListener('input', updatePreview);
@@ -431,17 +523,86 @@
   document.getElementById('archivebox-setup-retry').addEventListener('click', function() { scheduleAccessChecks(); });
   document.getElementById('archivebox-setup-wildcard-help').hidden = detectedLocalhost;
   updatePreview();
-  document.getElementById('archivebox-setup-review').addEventListener('click', function () {
+  function showError(name, message) {
+    const row = section(name);
+    row.dataset.status = 'warning';
+    row.open = true;
+    row.querySelector('summary').scrollIntoView({block: 'start'});
+    reviewButton.disabled = false;
+    validationStatus.className = '';
+    validationStatus.textContent = message;
+  }
+
+  reviewButton.addEventListener('click', async () => {
     if (reviewButton.disabled) return;
-    machineAdminUrl.searchParams.set('BASE_URL', baseUrlInput.value.trim());
-    machineAdminUrl.searchParams.set('SERVER_SECURITY_MODE', securityModeInput.value);
-    machineAdminUrl.searchParams.set('PUBLIC_INDEX', publicIndexInput.checked ? 'True' : 'False');
-    machineAdminUrl.searchParams.set('PUBLIC_ADD_VIEW', publicAddInput.checked ? 'True' : 'False');
-    machineAdminUrl.searchParams.set('PERMISSIONS', permissionsInput.value);
-    if (archivedotorgInput && archivedotorgInput.checked !== archivedotorgInput.defaultChecked) {
-      machineAdminUrl.searchParams.set('ARCHIVEDOTORG_ENABLED', archivedotorgInput.checked ? 'True' : 'False');
+    const unsaved = wizard.querySelector('[data-unsaved]');
+    if (unsaved) {
+      showError(unsaved.dataset.section, 'Save your changes in this section before finishing setup.');
+      return;
     }
-    machineAdminUrl.hash = 'BASE_URL';
-    window.location.assign(machineAdminUrl.pathname + machineAdminUrl.search + machineAdminUrl.hash);
+    const body = new FormData(machineForm);
+    body.delete('config');
+    body.set('settings_editor', '1');
+    body.set('_continue', '1');
+    for (const [input, initial] of original) {
+      if (!input.checkValidity()) {
+        const advanced = input.closest('.plugin-advanced');
+        if (advanced) advanced.open = true;
+        showError(input.closest('[data-section]').dataset.section, input.validationMessage);
+        input.reportValidity();
+        return;
+      }
+      const key = input.dataset.configKey;
+      if (!['BASE_URL', 'SERVER_SECURITY_MODE', 'PUBLIC_ADD_VIEW', 'PERMISSIONS'].includes(key) && initial === inputValue(input)) continue;
+      body.append('settings_changed', key);
+      body.set(input.name, input === baseUrlInput ? currentPreview.parsed.origin : inputValue(input));
+    }
+    reviewButton.disabled = true;
+    validationStatus.textContent = 'Saving…';
+    let saving = 'persona';
+    try {
+      // Init creates the persona before setup. Its own visibility takes
+      // precedence over Machine defaults, including on the very first Add.
+      const persona = section('persona').querySelector('iframe');
+      const url = persona.dataset.src.split('#')[0];
+      const doc = persona.src ? persona.contentDocument : await parse(await fetch(url));
+      const form = doc.querySelector('#persona_form');
+      if (!form || (persona.src && !form.querySelector('[name=settings_editor]'))) {
+        showError('persona', 'Wait for the persona settings to load.');
+        return;
+      }
+      if (persona.src) {
+        if (!form.checkValidity()) {
+          showError('persona', 'Check the highlighted persona settings.');
+          form.reportValidity();
+          return;
+        }
+        // Let the Persona editor collect the keys changed by its widgets.
+        form.requestSubmit();
+      } else {
+        form.querySelector('#plugin-settings').remove();
+      }
+      const values = new FormData(form);
+      if (values.has('settings_changed') || values.get('permissions') !== permissionsInput.value) {
+        values.set('permissions', permissionsInput.value);
+        values.set('settings_editor', '1');
+        values.set('_continue', '1');
+        await saveForm(url, values, '#persona_form');
+      }
+      saving = 'auth';
+      await saveForm(machineUrl, body, '#machine_form');
+      window.location.assign('/admin/');
+    } catch (error) {
+      showError(saving, error.message);
+      reviewButton.disabled = false;
+    }
   });
+
+  async function saveForm(url, body, selector) {
+    const response = await fetch(url, {method: 'POST', body});
+    const doc = await parse(response);
+    if (!response.ok || !response.redirected || !doc.querySelector(selector)) {
+      throw Error(doc.querySelector('.errorlist')?.textContent.trim() || 'Could not save settings. Check the form and try again.');
+    }
+  }
 })();

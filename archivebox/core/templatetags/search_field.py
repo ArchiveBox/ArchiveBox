@@ -31,11 +31,17 @@ def search_field(context, value="", name="q", field_id="searchbar", placeholder=
     # installed plugins that have yet to produce their first successful output.
     if request and is_admin_user(request) and not any(key not in {"q", "p", "page", "search_mode", "o", "sidebar"} for key in request.GET):
         next(op for op in operators if op["key"] == "plugins")["choices"] = snapshot_plugin_choices()
+    # Public search restricts advanced fields. The admin search_form tag
+    # omits the request but explicitly enables plugin search.
+    examples = ["tags__name__istartswith:retried", "created_at__past_days:7", "output_size__gte:50MB"]
+    if plugin_search or (context.get("admin_target") and request and is_admin_user(request)):
+        examples.insert(0, "failed_plugins__gt:5")
     return {
         "placeholder": placeholder or "Search snapshots…",
         "value": value or "",
         "name": name,
         "field_id": field_id,
         "operators": json.dumps(operators),
+        "examples": json.dumps(examples),
         "assets_in_head": context.get("search_field_assets_in_head"),
     }

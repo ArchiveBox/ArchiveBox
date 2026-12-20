@@ -64,7 +64,8 @@ def test_replay_assets_revalidate_final_bytes_after_authorization(snapshot, admi
     if asset != "ui.js":
         original, _type, _headers = serve_replay_asset(f"replay/{asset}", get_config())
         assert hashlib.sha256(original).hexdigest() != hashlib.sha256(response.content).hexdigest()
-        assert response["Service-Worker-Allowed"] == "/"
+        # The shared origin must keep the worker within the snapshot viewer directory.
+        assert response["Service-Worker-Allowed"] == ("./" if mode == "safe-onedomain-nojsreplay" else "/")
         assert "no-cache" in response["Cache-Control"]
     head = client.head(route.path, HTTP_HOST=route.netloc)
     assert head.status_code == 200 and head.content == b""

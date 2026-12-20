@@ -649,7 +649,7 @@ def test_get_config_resolves_parent_scopes_for_snapshot_runtime(initialized_arch
         snapshot = Snapshot.objects.create(
             url='https://example.com',
             crawl=crawl,
-            config={'TIMEOUT': 55, 'CHROME_BINARY': 'snapshot-chrome'},
+            config={'TIMEOUT': 55, 'CHROME_BINARY': 'snapshot-chrome', 'PLUGINS': 'wget'},
         )
         result = ArchiveResult.objects.create(
             snapshot=snapshot,
@@ -662,10 +662,30 @@ def test_get_config_resolves_parent_scopes_for_snapshot_runtime(initialized_arch
         crawl_config = get_config(crawl=crawl)
         snapshot_config = get_config(snapshot=snapshot)
         override_config = get_config(snapshot=snapshot, overrides={'TIMEOUT': 77, 'CHROME_BINARY': 'override-chrome'})
-        runner = CrawlRunner(crawl, selected_plugins=['title'], show_progress=False)
+        os.environ['PLUGINS'] = 'title'
+        runner = CrawlRunner(crawl, show_progress=False)
         runner.load_run_state()
         from asgiref.sync import async_to_sync
-        runtime_config = async_to_sync(runner.load_snapshot_payload)(str(snapshot.id))['config']
+        payload = async_to_sync(runner.load_snapshot_payload)(str(snapshot.id))
+        assert runner.selected_plugins == payload['selected_plugins'] == ['title']
+        runtime_config = payload['config']
+
+        for resolved in (machine_config, persona_config, crawl_config, snapshot_config, override_config):
+            assert (resolved.TIMEOUT, resolved.CHROME_BINARY) == (22, 'env-chrome')
+        assert (runtime_config['TIMEOUT'], runtime_config['CHROME_BINARY']) == (22, 'env-chrome')
+        del os.environ['TIMEOUT'], os.environ['CHROME_BINARY'], os.environ['PLUGINS']
+        assert get_config(snapshot=snapshot).PLUGINS == 'wget'
+        os.environ['PERMISSIONS'] = 'private'
+        private = Crawl.objects.create(urls='https://archivebox.io/')
+        assert private.permissions == 'private'
+        os.environ['PERMISSIONS'] = 'public'
+        assert get_config(crawl=private).PERMISSIONS == 'private'
+        del os.environ['PERMISSIONS']
+        machine_config = get_config(machine=machine)
+        persona_config = get_config(persona=persona)
+        crawl_config = get_config(crawl=crawl)
+        snapshot_config = get_config(snapshot=snapshot)
+        override_config = get_config(snapshot=snapshot, overrides={'TIMEOUT': 77, 'CHROME_BINARY': 'override-chrome'})
 
         print(json.dumps({
             'env': [env_config.TIMEOUT, env_config.CHROME_BINARY],
@@ -690,7 +710,7 @@ def test_get_config_resolves_parent_scopes_for_snapshot_runtime(initialized_arch
 
     payload = json.loads(stdout.strip().splitlines()[-1])
     assert payload["env"] == [22, "env-chrome"]
-    assert payload["machine"] == [22, "machine-chrome"]
+    assert payload["machine"] == [600, "machine-chrome"]
     assert payload["persona"] == [99, "persona-chrome-updated"]
     assert payload["crawl"] == [44, "persona-chrome-updated"]
     assert payload["snapshot"] == [55, "persona-chrome-updated"]

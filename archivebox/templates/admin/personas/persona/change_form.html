@@ -9,6 +9,11 @@
 {% include 'plugins/config_assets.html' %}
 <link rel="stylesheet" href="{% static 'add.css' %}">
 <style>
+    {% if setup_editor %}
+    #container #content { margin:0; padding:0; }
+    #content .archivebox-toolbar, #content .ab-settings-save-footer, #content .object-tools,
+    #content .ab-section:not(:has(.persona-card-browser)), #content .crawl-diagram { display:none !important; }
+    {% endif %}
     .archivebox-toolbar.is-dirty {
         position: sticky;
         top: 0;

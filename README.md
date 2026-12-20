@@ -822,7 +822,6 @@ The on-disk layout is optimized to be easy to browse by hand and durable long-te
     index.sqlite3
     ArchiveBox.conf
     archive/
-        1617687755 -> users/admin/snapshots/20210406/example.com/SNAPSHOT_UUID/   # legacy style dirs have been moved to a new layout
         users/
             admin/
                 snapshots/

@@ -352,6 +352,15 @@ def test_single_domain_saved_html_keeps_source_and_viewer_separate(snapshot, cli
         frame = client.get(target.path, HTTP_HOST=target.netloc, HTTP_SEC_FETCH_DEST="iframe")
         assert frame.status_code == 200, path
         assert "sandbox;" in frame["Content-Security-Policy"]
+        # Resource URLs are scoped to this snapshot, even when replay,
+        # the index and the control plane share a host.
+        root = build_snapshot_url(str(snapshot.id)).rstrip("/") + "/"
+        directives = {d.split()[0]: d.split()[1:] for d in frame["Content-Security-Policy"].split(";") if d.strip()}
+        assert directives["default-src"] == ["'none'"]
+        assert directives["frame-src"] == [root]
+        for kind in ("style-src", "img-src", "media-src", "font-src"):
+            assert root in directives[kind]
+            assert "'self'" not in directives[kind]
         assert "script-src 'none'" in frame["Content-Security-Policy"]
         assert b"<h1>ArchiveBox consolelog preview fixture</h1>" in frame.content, path
         assert "Sec-Fetch-Dest" in frame["Vary"]
@@ -363,6 +372,95 @@ def test_single_domain_saved_html_keeps_source_and_viewer_separate(snapshot, cli
         assert b"&lt;h1&gt;ArchiveBox consolelog preview fixture&lt;/h1&gt;" in direct.content, path
         assert b"<h1>ArchiveBox consolelog preview fixture</h1>" not in direct.content
         assert b"<script>\n        console.log" not in direct.content
+
+
+def test_single_domain_installed_card_and_full_scripts(snapshot, client):
+    import re
+    from urllib.parse import urlsplit
+
+    from lxml.html import fromstring
+    from archivebox.core.routes_util import build_snapshot_url
+    from archivebox.plugins.discovery import (
+        get_file_preview_providers,
+        get_plugin_catalog,
+        get_plugin_template,
+        plugin_has_custom_full_response,
+    )
+
+    configure_hosts(mode="safe-onedomain-nojsreplay")
+    snapshot.permissions = "public"
+    snapshot.title = 'Title & "caption" <metadata-marker>'
+    snapshot.save(update_fields=["permissions", "title"])
+    seen = set()
+    for plugin in sorted(get_plugin_catalog()):
+        slots = [slot for slot in ("card", "full") if get_plugin_template(plugin, slot, fallback=False)]
+        if not slots:
+            continue
+        result = save_output(snapshot, plugin, filename='Notes & "draft" <filename-marker>.html')
+        for slot in slots:
+            # Custom format handlers generate their own documents, covered
+            # by the browser tests for the installed player and its worker.
+            if slot == "full" and plugin_has_custom_full_response(plugin):
+                continue
+            path = f"_card/{result.pk}" if slot == "card" else f"{plugin}/{result.output_str}"
+            target = urlsplit(build_snapshot_url(str(snapshot.id), path))
+            response = client.get(target.path + ("?preview=1" if slot == "full" else ""), HTTP_HOST=target.netloc)
+            assert response.status_code == 200, (plugin, slot)
+            document = fromstring(response.content.decode())
+            assert not document.xpath("//metadata-marker|//filename-marker"), (plugin, slot)
+            policy = response["Content-Security-Policy"]
+            directives = {v.split()[0]: v.split()[1:] for d in policy.split(";") if (v := d.strip())}
+            for directive in ("script-src", "script-src-attr", "script-src-elem"):
+                assert "'unsafe-inline'" not in directives.get(directive, []), (plugin, slot)
+                assert "'unsafe-eval'" not in directives.get(directive, []), (plugin, slot)
+            for script in document.xpath('//script[not(@type) or @type="module" or @type="text/javascript"]'):
+                nonce = script.get("nonce", "")
+                assert re.fullmatch(r"[a-zA-Z0-9_-]{22,}", nonce), (plugin, slot)
+                assert f"'nonce-{nonce}'" in directives["script-src"], (plugin, slot)
+            seen.add((plugin, slot))
+    assert {(name, "full") for name in ("git", "seo", "ytdlp", "readability", "telegram")} <= seen
+
+    # A standalone viewer can be selected by file extension even when a
+    # different plugin saved the file. Its scripts must be installed assets.
+    for extension, provider in get_file_preview_providers().items():
+        name = f'Notes & "draft" <filename-marker>{extension}'
+        (snapshot.output_dir / name).write_bytes(b"")
+        target = urlsplit(build_snapshot_url(str(snapshot.id), name))
+        response = client.get(target.path + "?preview=1", HTTP_HOST=target.netloc)
+        assert response.status_code == 200, (provider, extension)
+        document = fromstring(response.content.decode())
+        assert not document.xpath("//filename-marker")
+        assert document.xpath("//script/@src"), (provider, extension)
+        scripts = next(d.strip() for d in response["Content-Security-Policy"].split(";") if d.strip().startswith("script-src "))
+        assert scripts == "script-src 'self'", (provider, extension)
+
+
+def test_saved_document_policy_ignores_manifest_mime_and_parse_errors(snapshot, client):
+    from urllib.parse import urlsplit
+
+    from archivebox.core.routes_util import build_snapshot_url
+
+    configure_hosts(mode="safe-onedomain-nojsreplay")
+    snapshot.permissions = "public"
+    snapshot.save(update_fields=["permissions"])
+    # Interrupted captures may contain a fragment and stale MIME metadata.
+    # The policy must apply before any parsing or content detection.
+    names = [f'Notes & "draft" <v2>.{ext}' for ext in ("HTML", "htm", "xhtml", "svg", "xml", "mhtml", "data", "unknown")]
+    result = save_output(snapshot, "staticfile", filename=names[0], extra_files=names[1:])
+    fragment = b"<p>Unfinished paragraph"
+    result.output_files = {name: {"size": len(fragment), "mimetype": "text/plain"} for name in names}
+    result.save(update_fields=["output_files"])
+    for name in names:
+        (snapshot.output_dir / result.plugin / name).write_bytes(fragment)
+        target = urlsplit(build_snapshot_url(str(snapshot.id), f"{result.plugin}/{name}"))
+        for method in (client.head, client.get):
+            response = method(target.path + "?raw=1", HTTP_HOST=target.netloc)
+            assert response.status_code == 200
+            assert response["X-Content-Type-Options"] == "nosniff"
+            assert "sandbox;" in response["Content-Security-Policy"]
+            assert "script-src 'none'" in response["Content-Security-Policy"]
+            if method == client.get:
+                assert b"".join(response.streaming_content) == fragment
 
 
 @pytest.mark.parametrize("mode", ["safe-onedomain-nojsreplay", "auto", "safe-subdomains-fullreplay"])

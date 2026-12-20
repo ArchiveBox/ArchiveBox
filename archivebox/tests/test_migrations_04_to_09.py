@@ -121,7 +121,7 @@ def test_oldest_django_collection_migrates_end_to_end_without_data_loss(tmp_path
         assert migrated_plugins == set(LEGACY_OUTPUTS)
 
         expected_tags = {tag.strip() for tags in original["tags_str"] for tag in tags.split(",")}
-        assert {name for (name,) in connection.execute("SELECT name FROM core_tag")} == expected_tags
+        assert {name for (name,) in connection.execute("SELECT name FROM core_tag")} == expected_tags | {"depth=1"}
 
         migrated_snapshots = {
             url: title

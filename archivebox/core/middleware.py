@@ -157,7 +157,13 @@ def AdminCookieIsolationMiddleware(get_response):
         response = get_response(request)
 
         if request.path in {"/admin", "/accounts"} or request.path.startswith(("/admin/", "/accounts/")):
-            if not getattr(response, "xframe_options_exempt", False):
+            from archivebox.core.setup_wizard import is_setup_editor
+
+            # Machine controls are moved into the wizard, never framed.
+            if is_setup_editor(request, config) and request.resolver_match.view_name != "admin:machine_machine_change":
+                response.headers["X-Frame-Options"] = "SAMEORIGIN"
+                response.headers["Content-Security-Policy"] = "frame-ancestors 'self'"
+            elif not getattr(response, "xframe_options_exempt", False):
                 response.headers["X-Frame-Options"] = "DENY"
                 response.headers["Content-Security-Policy"] = "frame-ancestors 'none'"
 
@@ -337,7 +343,11 @@ def ServerSecurityModeMiddleware(get_response):
                     request.path == "/admin/login/"
                     or (
                         bool(getattr(request.user, "is_superuser", False))
-                        and re.fullmatch(r"/admin/machine/machine/[0-9a-f-]{32,36}/change/", request.path)
+                        and (
+                            request.path in {"/admin/storage/setup/configure/", "/admin/storage/setup/check/"}
+                            or re.fullmatch(r"/admin/machine/machine/[0-9a-f-]{32,36}/change/", request.path)
+                            or re.fullmatch(r"/admin/personas/persona/[0-9a-f-]{32,36}/(browser-state|change)/", request.path)
+                        )
                     )
                 )
                 if control_hosts and request_host not in control_hosts and not first_run_setup_request:

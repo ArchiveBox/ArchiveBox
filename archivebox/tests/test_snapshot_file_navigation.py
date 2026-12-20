@@ -243,4 +243,11 @@ def test_scoped_file_browser_keeps_originals_and_only_previews_saved_images(snap
         page.locator("#file-views").select_option(label="Files")
         expect(page.get_by_text("defuddle/", exact=True)).to_be_visible()
         assert page.locator("#entries .entry-name").filter(has_text="content.md").count() == 0
+
+        # A primary preview can also be in Gallery. Selecting its card must
+        # open the plugin's full viewer, including on a shared link.
+        page.goto(root + "index.html#screenshot")
+        capture = page.frame_locator("#main-frame").locator("img.screenshot-fullscreen")
+        expect(capture).to_be_visible()
+        assert capture.evaluate("async img => { await img.decode(); return img.naturalWidth > 0; }")
         browser.close()

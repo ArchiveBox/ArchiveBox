@@ -347,6 +347,8 @@ def get_host_stats() -> dict[str, Any]:
             swap_used_gb = 0.0
             swap_free_gb = 0.0
         return {
+            "sampled_at": time.time(),
+            "node": os.environ.get("ARCHIVEBOX_MACHINE_ID", "").strip(),
             "cpu_boot_time": datetime.fromtimestamp(psutil.boot_time()).isoformat(),
             "cpu_count": psutil.cpu_count(logical=False),
             "cpu_load": psutil.getloadavg(),

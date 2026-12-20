@@ -7,7 +7,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <title>{% if output_path or file_view %}{{ title }}{% else %}{% blocktranslate %}Index of {{ directory }}{% endblocktranslate %}{% endif %}</title>
-    {% if not static_export and not output_path %}<script src="{% static 'zip-download.js' %}" defer></script>{% endif %}
+    {% if not static_export and not output_path %}<script{% if request.archivebox_viewer_nonce %} nonce="{{ request.archivebox_viewer_nonce }}"{% endif %} src="{% static 'zip-download.js' %}" defer></script>{% endif %}
     <style>
       :root {
         color-scheme: light dark;
@@ -711,7 +711,7 @@
       </section>
     </main>
     {% include "static/highlight.html" %}
-    <script>
+    <script{% if request.archivebox_viewer_nonce %} nonce="{{ request.archivebox_viewer_nonce }}"{% endif %}>
       (() => {
         const byId = (id) => document.getElementById(id),
           el = (tag, text, cls) => {

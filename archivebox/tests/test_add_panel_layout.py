@@ -47,7 +47,7 @@ def test_add_filter_panel_tracks_native_textarea_resize(live_server, browser_run
         sections = page.locator("#crawl-fields > details > summary")
         expect(sections).to_have_count(4)
         expect(sections).to_contain_text(["Crawl limits", "Crawl plugins", "Crawl schedule", "More options"])
-        expect(limits.locator(".limit-value")).to_have_text(["1,000", "10 GB", "7 d", "2", "750 MiB", "10 min", "Keep forever"])
+        expect(limits.locator(".limit-value")).to_have_text(["1,000", "10 GB", "30 d", "2", "750 MiB", "10 min", "Keep forever"])
         expect(limits.locator(".url-filters-grid")).to_have_count(1)
         expect(limits.locator(".url-filters-toggle")).to_have_count(3)
         expect(limits.locator(".url-filters-toggle span")).to_have_text(["Only new URLs", "Same domain only", "Subpaths only"])

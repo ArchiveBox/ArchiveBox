@@ -1488,7 +1488,6 @@ class SnapshotAdmin(SearchResultsAdminMixin, ConfigEditorMixin, BaseModelAdmin):
         request = self.request
         return render_archiveresults_list(
             obj.archiveresult_set.all(),
-            limit=8,
             config=request.archivebox_config,
             can_delete=request.user.is_superuser,
         )

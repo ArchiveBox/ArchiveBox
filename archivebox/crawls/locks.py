@@ -179,6 +179,10 @@ def renew_queued_crawls(process) -> Iterator[None]:
     stop = threading.Event()
 
     def renew():
+        from archivebox.machine.detect import get_host_stats
+        from archivebox.machine.models import Machine
+
+        last_sample = None
         # A runner can be busy on a different crawl or waiting on storage.
         # Never renew an abandoned request after a peer could have taken it.
         try:
@@ -190,6 +194,12 @@ def renew_queued_crawls(process) -> Iterator[None]:
                     _queued_crawls().filter(machine_id=process.machine_id, retry_at__gt=Now()).update(
                         retry_at=Now() + timedelta(seconds=ACTIVE_STATE_LEASE_SECONDS),
                     )
+                    # Registration stats can be days old. Refresh on the shared runner's
+                    # existing cadence without touching the config sync timestamp.
+                    if last_sample is None or time.monotonic() - last_sample >= 60:
+                        last_sample = time.monotonic()
+                        if stats := get_host_stats():
+                            Machine.objects.filter(pk=process.machine_id).update(stats=stats)
                 except OperationalError:
                     # A database restart invalidates this thread's connection.
                     # Future claims still need heartbeats after it reconnects.

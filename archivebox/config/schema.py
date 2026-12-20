@@ -586,13 +586,8 @@ class ArchiveBoxBaseConfig(
         """Config payload safe to pass to crawl/snapshot hook execution."""
         config = self.for_crawl()
         config["DATA_DIR"] = str(CONSTANTS.DATA_DIR)
-        scope_by_key = type(self)._scope_by_key()
-        if persona is not None:
-            for key, value in persona.get_derived_config().items():
-                # The resolved selector already includes Persona defaults. Replaying
-                # individual flags here could undo a Crawl or Snapshot override.
-                if scope_by_key.get(key) == _SCOPE_CRAWL_EXECUTION and key not in _plugin_enabled_config_keys().values():
-                    config[key] = value
+        # get_config already resolved Persona values against the worker's
+        # environment. Only per-run paths and context belong in this projection.
 
         if crawl is not None:
             config["CRAWL_DIR"] = str(crawl_output_dir if crawl_output_dir is not None else crawl.output_dir)

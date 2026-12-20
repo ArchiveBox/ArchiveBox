@@ -144,6 +144,19 @@ class MachineModelAdmin(BaseModelAdmin):
 
 
 class MachineAdmin(ConfigEditorMixin, MachineModelAdmin):
+    def change_view(self, request, object_id, form_url="", extra_context=None):
+        if request.method == "GET" and self.has_change_permission(request):
+            from archivebox.config.collection import sync_machine_and_file
+
+            # A load-balanced request may edit a peer. Only reconcile the
+            # local row with this server's file, before loading the form.
+            local = Machine.current_readonly()
+            if local is not None and str(local.pk) == object_id:
+                sync_machine_and_file(local, startup=False)
+                request._archivebox_config_machine = local
+                request.__dict__.pop("archivebox_config", None)
+        return super().change_view(request, object_id, form_url, extra_context)
+
     config_includes_machine_settings = True
     reserve_sqlite_config_writer = True
     form = MachineAdminForm

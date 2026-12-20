@@ -1,16 +1,38 @@
-{% load static %}
-<div id="archivebox-setup-wizard" role="dialog" aria-modal="true" aria-labelledby="archivebox-setup-title"
-     data-machine-admin-url="{{ machine_admin_url }}"
-     data-public-index="{{ public_index|yesno:'true,false' }}" data-public-add-view="{{ public_add_view|yesno:'true,false' }}"
-     data-permissions="{{ permissions }}">
-  <link rel="stylesheet" href="{% static 'setup_wizard.css' %}">
+{% load static core_tags %}
+<link rel="stylesheet" href="{% static 'plugins/config.css' %}">
+<link rel="stylesheet" href="{% static 'setup_wizard.css' %}">
+<dialog id="archivebox-setup-wizard" aria-labelledby="archivebox-setup-title"
+        data-machine-admin-url="{{ machine_admin_url }}" data-public-index="{{ public_index|yesno:'true,false' }}"
+        data-base-url="{{ suggested_base_url }}" data-permissions="{{ permissions }}">
   <div class="abx-setup-panel">
-    <div>
+    <div class="abx-setup-heading">
       <div class="abx-setup-eyebrow">First-time server setup</div>
-      <h2 id="archivebox-setup-title">Setup access to your ArchiveBox Server: <code>{{ display_host|default:canonical_host }}</code></h2>
+      <h2 id="archivebox-setup-title">Set up ArchiveBox <code>{{ display_host|default:canonical_host }}</code></h2>
     </div>
+    <div class="abx-setup-sections">
+    <details data-section="ingress" data-status="pending">
+      <summary>Set up Ingress <small>BASE_URL, SSL, DNS and SERVER_SECURITY_MODE</small></summary>
+      <div class="abx-setup-body">
+        <p>Choose the address people use to open ArchiveBox. DNS directs browsers to your server, TLS protects the connection, and the security mode determines how archived pages replay.</p>
+        <div class="plugin-config-grid" data-setting="BASE_URL"></div>
+      <div class="abx-url-comparison">
+        <span>Browser-detected URL: <code id="archivebox-setup-browser-url"></code></span>
+        <span>Selected <code>BASE_URL</code>: <code id="archivebox-setup-configured-url"></code></span>
+        <strong id="archivebox-setup-url-match" class="abx-url-comparison-status"></strong>
+      </div>
+      <small class="abx-setup-help" id="archivebox-setup-wildcard-help">ArchiveBox uses this address for permalinks. For isolated replay, point <code id="archivebox-setup-wildcard-example"></code> at your server and enter <code id="archivebox-setup-base-url-example"></code> as BASE_URL.</small>
 
-    <fieldset class="abx-question" data-status-id="archivebox-setup-hosting-status">
+        <div class="plugin-config-grid" data-setting="SERVER_SECURITY_MODE"></div>
+      <div id="archivebox-setup-effective-mode"></div>
+      <details><summary>Compare security modes</summary>
+      <ol class="abx-mode-list">
+        <li><b>Auto:</b> chooses one-domain/script-disabled replay for normal NAS and VPS hostnames, and automatically unlocks isolated full replay on <code>*.localhost</code>.</li>
+        <li><b>One domain, scripts disabled:</b> the simplest self-hosted setup. It needs only one DNS record and one HTTPS certificate—or neither on a trusted local network. Risky HTML/XML/SVG scripts are blocked by CSP; trusted viewers and normal ArchiveBox UI/API JavaScript still work.</li>
+        <li><b>Isolated subdomains:</b> allows full replay, including untrusted archived JavaScript, while separating each snapshot from the admin UI, API, and other snapshots. Remote access needs wildcard DNS and normally wildcard HTTPS.</li>
+        <li><b>Replay-only one domain:</b> allows full archived JavaScript but disables login, admin UI, API, URL submission, and all state-changing requests. Every request is anonymous; private snapshots cannot be opened.</li>
+        <li><b>Dangerous shared domain:</b> keeps admin UI/API and full archived JavaScript on one origin. A malicious saved page can trivially read archive data and attempt admin/API changes with your browser session.</li>
+      </ol></details>
+        <fieldset class="abx-question" data-status-id="archivebox-setup-hosting-status">
       <legend>
         <button class="abx-question-toggle" type="button" aria-expanded="true" aria-controls="archivebox-setup-hosting-options">
           <span><b>Hosting Location:</b> What machine are you hosting this ArchiveBox server on?</span>
@@ -56,61 +78,6 @@
       <div class="abx-question-status" id="archivebox-setup-tls-status">Choose how HTTPS will reach ArchiveBox.</div>
     </fieldset>
 
-    <div class="abx-setup-row">
-      <label class="abx-setup-label" for="archivebox-setup-base-url">Choose the public <code>BASE_URL</code> you'll use to access this ArchiveBox instance:</label>
-      <input class="abx-setup-control" id="archivebox-setup-base-url" type="url" value="{{ suggested_base_url }}" placeholder="{{ suggested_base_url }}" spellcheck="false">
-      <div class="abx-url-comparison">
-        <span>Browser-detected URL: <code id="archivebox-setup-browser-url"></code></span>
-        <span>Selected <code>BASE_URL</code>: <code id="archivebox-setup-configured-url"></code></span>
-        <strong id="archivebox-setup-url-match" class="abx-url-comparison-status"></strong>
-      </div>
-      <small class="abx-setup-help" id="archivebox-setup-wildcard-help">This is the main canonical URL for this server that will be used in generated permalinks and some filesystem outputs. If you are able to setup wildcard DNS/TLS e.g. <code id="archivebox-setup-wildcard-example"></code> -&gt; this server that is ideal, input just <code id="archivebox-setup-base-url-example"></code> and select "isolated subdomains" below.</small>
-    </div>
-
-    <div class="abx-setup-row">
-      <label class="abx-setup-label" for="archivebox-setup-security-mode">Choose your <code>SERVER_SECURITY_MODE</code>:</label>
-      <select class="abx-setup-control" id="archivebox-setup-security-mode">
-        <option value="auto" selected>Auto (recommended; one-domain/no-JS on normal NAS and VPS hostnames)</option>
-        <option value="safe-onedomain-nojsreplay">One domain with archived JavaScript disabled (simplest self-hosted setup)</option>
-        <option value="safe-subdomains-fullreplay">Isolated subdomains with full replay</option>
-        <option value="unsafe-onedomain-noadmin">Replay-only one domain; admin and API disabled</option>
-        <option value="danger-onedomain-fullreplay">Danger: one domain with full replay and admin/API</option>
-      </select>
-      <div id="archivebox-setup-effective-mode"></div>
-      <ol class="abx-mode-list">
-        <li><b>Auto:</b> chooses one-domain/script-disabled replay for normal NAS and VPS hostnames, and automatically unlocks isolated full replay on <code>*.localhost</code>.</li>
-        <li><b>One domain, scripts disabled:</b> the simplest self-hosted setup. It needs only one DNS record and one HTTPS certificate—or neither on a trusted local network. Risky HTML/XML/SVG scripts are blocked by CSP; trusted viewers and normal ArchiveBox UI/API JavaScript still work.</li>
-        <li><b>Isolated subdomains:</b> allows full replay, including untrusted archived JavaScript, while separating each snapshot from the admin UI, API, and other snapshots. Remote access needs wildcard DNS and normally wildcard HTTPS.</li>
-        <li><b>Replay-only one domain:</b> allows full archived JavaScript but disables login, admin UI, API, URL submission, and all state-changing requests. Every request is anonymous; private snapshots cannot be opened.</li>
-        <li><b>Dangerous shared domain:</b> keeps admin UI/API and full archived JavaScript on one origin. A malicious saved page can trivially read archive data and attempt admin/API changes with your browser session.</li>
-      </ol>
-    </div>
-
-    <div class="abx-setup-row">
-      <span class="abx-setup-label">Choose your UI permissions:</span>
-      <div class="abx-permission-grid">
-        <label class="abx-check"><input id="archivebox-setup-public-index" type="checkbox"> <span><code>PUBLIC_INDEX</code><br><small>Allow anonymous visitors to browse the public snapshot list. Be careful archiving any secret URLs or private share URLs to avoid unintentionally sharing sensitive content.</small></span></label>
-        <label class="abx-check"><input id="archivebox-setup-public-add" type="checkbox"> <span><code>PUBLIC_ADD_VIEW</code><br><small>Allow anonymous visitors to submit URLs. Beware capturing / viewing archives of URLs that contain malicious JS can increase the risk of compromising the server.</small></span></label>
-        <label class="abx-permissions-field" for="archivebox-setup-permissions">
-          <span class="abx-permissions-label">Default <code>PERMISSIONS</code> for new snapshots:</span>
-          <select class="abx-setup-control" id="archivebox-setup-permissions">
-            <option value="public">Public — listed and readable without signing in</option>
-            <option value="unlisted">Unlisted — hidden from lists, readable by anyone with the URL</option>
-            <option value="private">Private — requires an ArchiveBox admin login</option>
-          </select>
-        </label>
-      </div>
-    </div>
-
-    <div class="abx-setup-row">
-      <span class="abx-setup-label">External archiving:</span>
-      <label class="abx-check">
-        <input id="archivebox-setup-archivedotorg" type="checkbox"{% if archivedotorg_enabled %} checked{% endif %}>
-        <span><b>Send public snapshots to the Wayback Machine</b><br>
-          <small>Only public snapshots are submitted to archive.org. Private and unlisted snapshots are never submitted. Turn this off for public URLs containing access tokens or other confidential information.</small></span>
-      </label>
-    </div>
-
     <section class="abx-preview" aria-labelledby="archivebox-setup-preview-title">
       <h3 id="archivebox-setup-preview-title">Live access preview</h3>
       <p class="abx-preview-copy">These examples update as you change the form. They show routing and anonymous exposure separately.</p>
@@ -133,13 +100,50 @@
       <p class="abx-exposure-note">The two lower-security modes are available for intentionally isolated deployments. Read every exposure warning before selecting one.</p>
     </section>
 
+
+        <button class="abx-button" type="button" id="archivebox-setup-retry">Retry access checks</button>
+      </div>
+    </details>
+    <details data-section="auth" data-status="ready">
+      <summary>Set up Auth <small>django-allauth and LDAP</small></summary>
+      <div class="abx-setup-body">
+        <p>Sign in with your admin account, connect a social provider or use your organization’s directory.</p>
+        <div data-auth></div>
+      </div>
+    </details>
+    <details data-section="permissions" data-status="ready">
+      <summary>Set up Permissions <small>Submissions and snapshot visibility</small></summary>
+      <div class="abx-setup-body">
+        <div class="plugin-config-grid">
+          <div data-setting="PUBLIC_ADD_VIEW"></div>
+          <div data-setting="PERMISSIONS"></div>
+        </div>
+        <div class="abx-setup-row">
+          <label class="abx-check">
+            <input id="archivebox-setup-archivedotorg" type="checkbox"{% if archivedotorg_enabled %} checked{% endif %}>
+            <span><b>Send public snapshots to the Wayback Machine</b><br>
+              <small>Only public snapshots are submitted to archive.org. Private and unlisted snapshots are never submitted. Turn this off for public URLs containing access tokens or other confidential information.</small></span>
+          </label>
+        </div>
+      </div>
+    </details>
+    <details data-section="storage" data-status="ready">
+      <summary>Set up Storage <small>Local filesystem or remote storage</small></summary>
+      <iframe title="Storage setup" data-src="{% url 'storage:index' %}?setup=1"></iframe>
+    </details>
+    <details data-section="providers" data-status="{% if has_provider %}ready{% else %}warning{% endif %}">
+      <summary>Set up LLM API Keys <small>Optional · Agent and browser importers</small></summary>
+      <iframe title="LLM Provider API Keys" data-src="{% url 'importers:index' %}?setup=1"></iframe>
+    </details>
+    <details data-section="persona" data-status="ready">
+      <summary>Set up your Archiving Persona (Login and Configuration Profile) <small>{{ persona_name }} · Crawl Defaults</small></summary>
+      <iframe title="Archiving Persona" data-src="{{ persona_url }}?setup=1#plugin-panel-system-crawl_defaults"></iframe>
+    </details>
+    </div>
     <div class="abx-setup-actions">
-      <div id="archivebox-setup-validation" role="status" aria-live="polite">Complete the access checks above to continue.</div>
-      <button class="abx-button" type="button" id="archivebox-setup-retry">Retry access checks</button>
-      <button class="abx-button abx-button-primary" type="button" id="archivebox-setup-review" disabled>
-        Review and save in Machine config →
-      </button>
+      <div id="archivebox-setup-validation" role="status" aria-live="polite">Checking access…</div>
+      <button class="abx-button abx-button-primary" type="button" id="archivebox-setup-review" disabled>Finish setup</button>
     </div>
   </div>
-</div>
+</dialog>
 <script src="{% static 'setup_wizard.js' %}" defer></script>

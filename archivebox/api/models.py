@@ -77,6 +77,12 @@ class Rule(WebhookBase, ModelWithHealthStats):
         ordering = ("position", "created_at", "pk")
         constraints = []
 
+    @property
+    def query(self):
+        if self.actions and self.actions[0]["type"] == "search":
+            return self.actions[0]["query"]
+        return ""
+
     def clean(self):
         super().clean()
         from django.core.exceptions import ValidationError

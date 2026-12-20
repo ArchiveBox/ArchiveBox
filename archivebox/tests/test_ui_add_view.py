@@ -731,10 +731,31 @@ def test_add_view_rejects_authenticated_post_without_csrf_token(admin_user):
 def test_public_add_view_allows_anonymous_post_without_csrf_cookie(public_add_enabled):
     client = Client(enforce_csrf_checks=True)
 
-    response = client.post(reverse("add"), data=_csrf_test_add_data("https://example.com/public-add"), HTTP_HOST=WEB_HOST)
+    reader = Persona.objects.create(name="Reader", config={"PERMISSIONS": "public", "TIMEOUT": 83})
+    private = Persona.objects.create(name="Private", config={"PERMISSIONS": "private"})
+    before = dict(Persona.objects.values_list("pk", "config"))
+    data = {
+        **_csrf_test_add_data("https://example.com/public-add"),
+        "tag": "reading,weekly",
+        "persona": reader.name,
+        "config": json.dumps({"DEFAULT_PERSONA": private.name, "WGET_TIMEOUT": 73}),
+        "plugin_config__wget__WGET_TIMEOUT": "73",
+    }
+    # Visibility must apply on submission too, even if selection changed
+    # after the user loaded the public form.
+    rejected = client.post(reverse("add"), data={**data, "persona": private.name}, HTTP_HOST=WEB_HOST)
+    assert rejected.status_code == 200
+    assert "persona" in rejected.context["form"].errors
+    assert not Crawl.objects.filter(urls__contains="example.com/public-add").exists()
 
+    response = client.post(reverse("add"), data=data, HTTP_HOST=WEB_HOST)
     assert response.status_code == 302
-    assert Crawl.objects.filter(urls__contains="example.com/public-add").exists()
+    crawl = Crawl.objects.get(urls__contains="example.com/public-add")
+    assert crawl.tags_str == "reading,weekly"
+    assert crawl.persona_id == reader.id
+    assert crawl.config["TIMEOUT"] == 83
+    assert crawl.config.get("WGET_TIMEOUT") != 73
+    assert dict(Persona.objects.values_list("pk", "config")) == before
 
 
 def test_add_view_sanitizes_crawl_notes_before_safe_update(client, admin_user):

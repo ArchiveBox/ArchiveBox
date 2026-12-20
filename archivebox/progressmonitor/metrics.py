@@ -2,6 +2,7 @@
 
 import json
 import logging
+from collections import Counter
 from contextvars import copy_context
 from datetime import timedelta
 from pathlib import Path
@@ -19,6 +20,42 @@ from archivebox.machine.detect import get_live_system_stats
 
 _refresh_lock = Lock()
 REFRESH_SECONDS = 60
+
+
+def recent_nodes(now):
+    from archivebox.core.templatetags.core_tags import machine_health_warning
+    from archivebox.machine.models import Machine, Process
+
+    # Count each machine once, including short-lived hooks between polls.
+    since = now - timedelta(minutes=5)
+    work = Process.objects.filter(created_at__range=(since, now), process_type__in=[Process.TypeChoices.HOOK, Process.TypeChoices.BINARY])
+    nodes = list(Machine.objects.filter(pk__in=work.values("machine_id")).order_by("hostname").values_list("hostname", "stats"))
+    if len(nodes) < 2:
+        return None
+    warnings = Counter()
+    lines = ["Capture activity in the last 5 minutes"]
+    for hostname, stats in nodes:
+        stats = stats if isinstance(stats, dict) else {}
+        name = f"{stats['node']} ({hostname})" if stats.get("node") else hostname
+        try:
+            if stats["sampled_at"] < since.timestamp():
+                warnings["stale stats"] += 1
+                lines.append(f"{name} · stale stats")
+                continue
+            load = stats["cpu_load"][2]
+            readings = (
+                f"15m load {load:.1f} / {stats['cpu_count']} CPUs · "
+                f"RAM {stats['mem_virt_used_pct']:.0f}% · {stats['disk_data_free_gb']:.2f} GiB free"
+            )
+            warning = machine_health_warning(stats)["mode"].replace("_", " ")
+        except (KeyError, TypeError, ValueError, IndexError):
+            warning, readings = "no stats", ""
+        if warning:
+            warnings[warning] += 1
+        lines.append(f"{name} · {warning or 'healthy'} · {readings}".rstrip(" ·"))
+    prefix = f"{len(nodes) - sum(warnings.values())}/" if warnings else ""
+    label = f"{prefix}{len(nodes)} nodes healthy" + "".join(f" | {count} {reason}" for reason, count in warnings.items())
+    return {"label": label, "title": "\n".join(lines), "warning": bool(warnings)}
 
 
 def system_metrics_path():
@@ -74,6 +111,7 @@ def progress_metrics(user, *, crawl_id=None, snapshot_id=None, system_only=False
                         last_hour=Count("downloaded_at"),
                         last_30_minutes=Count("downloaded_at", filter=Q(downloaded_at__gte=now - timedelta(minutes=30))),
                     )
+                    nodes = recent_nodes(now) if owner_id is None else None
                 system = cache.get("progress-system-metrics")
                 if system is None or time() - system["sampled_at"] >= REFRESH_SECONDS:
                     system = get_live_system_stats(CONSTANTS.DATA_DIR)
@@ -91,7 +129,7 @@ def progress_metrics(user, *, crawl_id=None, snapshot_id=None, system_only=False
                     return
                 cache.set(
                     key,
-                    {"sampled_at": time(), "throughput": throughput, "system": system},
+                    {"sampled_at": time(), "throughput": throughput, "system": system, "nodes": nodes},
                     timeout=3600,
                 )
             except Exception:

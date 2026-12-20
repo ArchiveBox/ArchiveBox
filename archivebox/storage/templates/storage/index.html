@@ -8,7 +8,7 @@
     --accent: var(--archivebox-accent, #962049);
     --line: color-mix(in srgb, var(--body-fg) 16%, var(--body-bg));
     --tint: color-mix(in srgb, var(--accent) 7%, var(--body-bg));
-    max-width: 780px; margin: 14px auto 72px; color: var(--body-fg);
+    max-width: 1170px; margin: 14px auto 72px; color: var(--body-fg);
 }
 .storage h1 {color: inherit; font-size: 26px; letter-spacing: -.035em; font-weight: 700; margin: 0 0 16px}
 .storage form {background: var(--body-bg); border: 1px solid var(--line); border-radius: 16px; box-shadow: 0 10px 28px -12px #20344825, 0 2px 5px #20344808; overflow: hidden}
@@ -127,11 +127,12 @@
 {% block breadcrumbs %}<div class="breadcrumbs"><a href="{% url 'admin:index' %}">Home</a> &rsaquo; Storage setup</div>{% endblock %}
 {% block content %}
 <main class="storage">
-  <h1>Storage setup</h1>
+  {% if not setup_editor %}<h1>Storage setup</h1>{% endif %}
   {% if provider %}
   <form method="post" autocomplete="off">{% csrf_token %}
   {% else %}
   <form method="get" action="{% url 'storage:configure' %}">
+    {% if setup_editor %}<input type="hidden" name="setup" value="1">{% endif %}
   {% endif %}
     {% firstof provider form.provider.value as destination %}
     {# Brand marks from github.com/gilbarbara/logos, served locally so setup never contacts a provider for artwork. #}
@@ -148,7 +149,7 @@
         <strong>{% firstof provider_name current %}</strong>
         {% if upload %}<span class="uploading">● Automatic uploads</span>{% endif %}
       </div>
-      {% if provider %}<a href="{% url 'storage:index' %}">Change</a>{% endif %}
+      {% if provider %}<a href="{% url 'storage:index' %}{% if setup_editor %}?setup=1{% endif %}">Change</a>{% endif %}
     </header>
     <section class="details">
     {% if not provider %}
@@ -207,7 +208,7 @@
       {% if not provider or provider == "s3" %}
       <span class="hosting">Self-host with <a href="https://www.min.io/" target="_blank" rel="noopener noreferrer">MinIO</a> or <a href="https://www.truenas.com/download/" target="_blank" rel="noopener noreferrer">TrueNAS</a></span>
       {% endif %}
-      {% if provider %}<a href="{% url 'storage:index' %}">Cancel</a><button type="submit">Save connection</button>
+      {% if provider %}<a href="{% url 'storage:index' %}{% if setup_editor %}?setup=1{% endif %}">Cancel</a><button type="submit">Save connection</button>
       {% else %}<button type="submit">Continue →</button>{% endif %}
     </footer>
   </form>

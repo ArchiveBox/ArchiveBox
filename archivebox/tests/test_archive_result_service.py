@@ -351,6 +351,47 @@ def test_archiveresult_duplicate_hook_rows_are_rejected():
         )
 
 
+def test_url_filter_on_rerun_does_not_reuse_previous_process(recursive_test_site, cached_abxpkg_lib_dir):
+    import asyncio
+
+    from archivebox.core.models import ArchiveResult, Snapshot
+    from archivebox.crawls.models import Crawl
+    from archivebox.machine.models import Process
+    from archivebox.workers.runner import CrawlRunner, run_install
+
+    plugins = ["chrome", "box"]
+    run_install(plugin_names=plugins)
+    url = recursive_test_site["root_url"]
+    crawl = Crawl.objects.create(urls=url, config={"ABXPKG_LIB_DIR": str(cached_abxpkg_lib_dir), "PLUGINS": ",".join(plugins)})
+    snapshot = Snapshot.objects.create(crawl=crawl, url=url)
+    # With an existing output directory the real Box hook must run to
+    # inspect prior outputs, even when the URL belongs to another site.
+    root = snapshot.output_dir / "box"
+    root.mkdir(parents=True, exist_ok=True)
+    asyncio.run(CrawlRunner(crawl, selected_plugins=plugins, show_progress=False).run())
+    result = ArchiveResult.objects.get(snapshot=snapshot, plugin="box")
+    assert result.status == ArchiveResult.StatusChoices.NORESULTS
+    assert result.process_id
+    previous = result.process_id
+
+    # Without that directory the next attempt reports the same noresults
+    # directly from the URL filter. The earlier process remains in history.
+    if root.exists():
+        root.rmdir()
+    snapshot.refresh_from_db()
+    assert snapshot.archive(overwrite=True)
+    crawl.refresh_from_db()
+    asyncio.run(CrawlRunner(crawl, selected_plugins=plugins, show_progress=False).run())
+    before = result.start_ts
+    result.refresh_from_db()
+    assert result.start_ts > before
+    assert result.status == ArchiveResult.StatusChoices.NORESULTS
+    assert result.start_ts == result.end_ts
+    assert result.process_id is None
+    assert Process.objects.filter(pk=previous).exists()
+    _cleanup_machine_process_rows()
+
+
 def test_archiveresult_event_create_uses_one_result_lookup():
     from abx_dl.events import ArchiveResultEvent
     from django.db import connection

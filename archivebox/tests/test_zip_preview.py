@@ -54,7 +54,14 @@ def test_zip64_browser_seeks_saved_output_from_any_plugin(snapshot, live_server,
         response = page.goto(listing)
         assert response.status == 200
         assert "script-src 'none'" not in response.headers.get("content-security-policy", "")
-        page.locator(".directory-link").filter(has_text="short.zip").click()
+        with page.expect_navigation() as opened:
+            page.locator(".directory-link").filter(has_text="short.zip").click()
+        if mode == "safe-onedomain-nojsreplay":
+            for document in (response, opened.value):
+                csp = document.headers["content-security-policy"]
+                assert "'nonce-" in csp
+                assert "'unsafe-inline'" not in csp.split("script-src ", 1)[1].split(";", 1)[0]
+            assert response.headers["content-security-policy"] != opened.value.headers["content-security-policy"]
         expect(page.locator("#entries")).to_contain_text("readme.txt")
         size = short.stat().st_size
         assert reads == [(206, f"bytes={size - 65557}-{size - 1}", "65557")]

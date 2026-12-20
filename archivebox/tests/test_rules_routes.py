@@ -128,7 +128,9 @@ def test_rule_rename_preserves_existing_rule_and_permission(admin_user):
         call_command("sqlmigrate", "api", current, stdout=sql)
         assert not any(statement in sql.getvalue().upper() for statement in ("ALTER TABLE", "CREATE TABLE", "DROP TABLE"))
     finally:
-        call_command("migrate", "api", current, stdout=StringIO())
+        # Restore the current schema before using the live Rule model. The
+        # rename's SQL above must still be checked at exactly migration 0007.
+        call_command("migrate", "api", stdout=StringIO())
     rule = Rule.objects.get(pk=existing_rule.pk)
     assert (rule.name, rule.ref, rule.endpoint, rule.created_by_id, rule.enabled) == (
         existing_rule.name,
@@ -137,7 +139,12 @@ def test_rule_rename_preserves_existing_rule_and_permission(admin_user):
         admin_user.pk,
         False,
     )
-    assert admin_user.rule_set.get() == rule
+    assert admin_user.rule_set.get(pk=existing_rule.pk) == rule
+    assert set(Rule.objects.exclude(pk=existing_rule.pk).values_list("name", flat=True)) == {
+        "🛑 Stalled-snapshot-cleanup",
+        "↻ Auto-retry-failed-snapshots",
+        "🏷️ Set-depth-via-tags",
+    }
     permission.refresh_from_db()
     assert permission.codename == "view_rule"
     assert permission.content_type.model == "rule"

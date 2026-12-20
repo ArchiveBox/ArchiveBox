@@ -221,6 +221,8 @@ def plugin_ui(context, plugin: str, slot: str | None = None):
             source = get_plugin_template(name, slot, fallback=False)
             if not source:
                 continue
+            if getattr(context.get("request"), "archivebox_viewer_nonce", None):
+                source = _viewer_template(source, context)
             values = context.flatten()
             module = get_plugin_presentation_module(name)
             prepare = getattr(module, "template_context", None)
@@ -750,9 +752,12 @@ def system_warnings_banner(context):
     if config.IS_LOWER_SECURITY_MODE:
         return {"mode": "unsafe"}
 
+    return machine_health_warning(_machine_health_stats())
+
+
+def machine_health_warning(stats):
     from archivebox.machine.detect import LOW_DISK_THRESHOLD_GB
 
-    stats = _machine_health_stats()
     free_gb = stats.get("disk_data_free_gb")
     if isinstance(free_gb, (int, float)) and free_gb < LOW_DISK_THRESHOLD_GB:
         return {"mode": "low_disk", "free_gb": f"{free_gb:.2f}"}
@@ -1348,6 +1353,22 @@ class PassiveCardFrames(HTMLParser):
         self.edits.append((start, start + len(self.get_starttag_text()), f"<iframe{attributes}>"))
 
 
+def _viewer_template(source, context):
+    """Authorize scripts declared in the installed template before substituting saved values."""
+    from archivebox.misc.serve_static import authorize_viewer_scripts
+
+    request = context.get("request")
+    config = getattr(request, "archivebox_config", None)
+    if context.get("STATIC_EXPORT") or not config or not config.SHOULD_NEUTER_RISKY_REPLAY:
+        return source
+
+    # Nonce the template, never the rendered HTML. Otherwise a script tag
+    # introduced by a filename or metadata would receive the same authority.
+    # Keep the nonce out of the compiled-template cache key.
+    authorize_viewer_scripts(request, source)
+    return re.sub(r"<script(?=[\s>])", '<script nonce="{{ request.archivebox_viewer_nonce }}"', source, flags=re.I)
+
+
 def render_plugin_full_document(snapshot, rel_path, result, *, output_url, snapshot_details_url, context=None, fallback=False):
     """Render the installed full template for either live or portable previews."""
     plugin = get_plugin_name(result.plugin) if result else Path(rel_path).parts[0]
@@ -1394,7 +1415,7 @@ def render_plugin_full_document(snapshot, rel_path, result, *, output_url, snaps
             dirs=[*plugin_dirs, *engine.dirs],
             libraries=engine.libraries,
         )
-        .from_string(source)
+        .from_string(_viewer_template(source, context))
         .render(
             template.Context(
                 {
@@ -1633,7 +1654,7 @@ def render_plugin_card_document(context, result) -> str:
     """Render one plugin card template for the trusted snapshot-origin frame."""
     plugin = get_plugin_name(result.plugin)
     has_card_template = bool(get_plugin_template(plugin, "card", fallback=False))
-    template_str = get_plugin_template(plugin, "card")
+    template_str = _viewer_template(get_plugin_template(plugin, "card"), context)
 
     # Use embed_path() for the display path
     raw_output_path = result.embed_path() or ""

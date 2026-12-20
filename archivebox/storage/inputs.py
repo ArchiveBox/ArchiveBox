@@ -183,8 +183,9 @@ def stage_persona(persona, runtime_root):
                 stream.write(data)
 
 
-def sync_sources():
+def sync_sources(previous=None):
     """Mirror immutable import originals. Queued crawls use Crawl.urls directly."""
+    import stat
     from collections import defaultdict
     from itertools import batched
     from pathlib import Path
@@ -194,7 +195,7 @@ def sync_sources():
     from .backends import valid_name
     from .maintenance import remote_files
     from .s3 import ArchiveS3Storage
-    from .workers import _small_s3_uploads
+    from .workers import _small_s3_uploads, fingerprint
 
     storage = archive_storage()
     root = CONSTANTS.SOURCES_DIR
@@ -209,6 +210,8 @@ def sync_sources():
         if prefix == "sources" and re.fullmatch("[a-f0-9]{64}", version) and valid_name(relative):
             versions[relative][version] = size
 
+    current = {}
+
     def sync(relative):
         path = root / relative
         if any(part.startswith(".") for part in Path(relative).parts) or path.resolve() != root.resolve() / relative or path.is_symlink():
@@ -216,13 +219,14 @@ def sync_sources():
         known = versions.get(relative, {})
         if path.is_file():
             key = f"sources/{relative}"
-            # Unchanged imports are checked on every scan. Reading a large export
+            # Stream the first check after a restart. Reading a large export
             # into bytes can leave an entire copy allocated on each pool thread.
-            if known and local.get(relative, 0) > 256 * 1024:
+            signature = local.get(relative)
+            if known and signature and signature[2] > 256 * 1024:
                 with path.open("rb") as source:
                     version = hashlib.file_digest(source, lambda: salted_hmac(key, b"", algorithm="sha256")).hexdigest()
                 if version in known:
-                    return
+                    return version
             # The path can change during the check. Always derive a new object's
             # version from the exact bytes that will be encrypted below.
             data = path.read_bytes()
@@ -231,6 +235,7 @@ def sync_sources():
                 name = f"sources/{version}/{relative}"
                 if storage.remote.save(name, ContentFile(_encode(name, data))) != name:
                     raise OSError("Storage changed the source object name")
+            return version
         elif not path.exists() and len(known) == 1:
             version = next(iter(known))
             data = _decode(f"sources/{version}/{relative}")
@@ -242,11 +247,22 @@ def sync_sources():
 
     def mirror(relative):
         try:
-            sync(relative)
+            version = sync(relative)
+            # An import can be replaced between enumeration and reading.
+            # Never associate its version with a different directory entry.
+            if version and relative in local and fingerprint((root / relative).lstat()) == local[relative]:
+                current[relative] = local[relative], version
         except Exception:
             logger.exception("Could not mirror source %s", relative)
 
-    local = {path.relative_to(root).as_posix(): path.stat().st_size for path in root.rglob("*") if not path.is_symlink() and path.is_file()}
+    local = {}
+    for path in root.rglob("*"):
+        try:
+            info = path.lstat()
+        except FileNotFoundError:
+            continue
+        if stat.S_ISREG(info.st_mode):
+            local[path.relative_to(root).as_posix()] = fingerprint(info)
     # Large encrypted imports require several buffers. Only parallelize small
     # files, sharing the existing S3 pool with snapshots in bounded batches.
     for group in batched(local.keys() | versions.keys(), 32):
@@ -254,10 +270,20 @@ def sync_sources():
         for relative in group:
             if not valid_name(relative):
                 continue
-            size = local.get(relative, max(versions.get(relative, {}).values(), default=0))
+            # Avoid reopening every import on each full scan. Reuse a digest
+            # only while the local fingerprint and the freshly listed remote
+            # version agree. Dropped keys and same-size edits need a real read.
+            signature = local.get(relative)
+            known = versions.get(relative, {})
+            prior = previous.get(relative) if previous else None
+            if prior and signature == prior[0] and prior[1] in known:
+                current[relative] = prior
+                continue
+            size = signature[2] if signature else max(known.values(), default=0)
             if isinstance(storage.remote, ArchiveS3Storage) and size <= 256 * 1024:
                 pending.append(_small_s3_uploads.submit(mirror, relative))
             else:
                 mirror(relative)
         for future in pending:
             future.result()
+    return current

@@ -549,7 +549,10 @@ class Tag(ModelWithUUID):
         try:
             # Preserve incoming spelling for Tag.save() so single-pass
             # sanitization/decoding matches stored_name without double-stripping.
-            return cls.objects.create(name=name, **(defaults or {})), True
+            # Roll back a concurrent duplicate to a savepoint before the
+            # lookup below, keeping the caller's PostgreSQL transaction usable.
+            with transaction.atomic() if transaction.get_connection().in_atomic_block else nullcontext():
+                return cls.objects.create(name=name, **(defaults or {})), True
         except IntegrityError:
             tag = cls.objects.filter(name__iexact=stored_name).first()
             if tag is None:

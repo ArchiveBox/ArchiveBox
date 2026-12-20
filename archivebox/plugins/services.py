@@ -75,7 +75,7 @@ def plugin_service_workers(config, *, context, supervisor=None, plugin_names=Non
     return workers
 
 
-def ensure_plugin_services(config, *, plugin_names=None, reason="", keep_running: Callable[[], bool] | None = None):
+def ensure_plugin_services(config, *, context="command", plugin_names=None, reason="", keep_running: Callable[[], bool] | None = None):
     from archivebox.workers.supervisord_util import (
         get_existing_supervisord_process,
         get_or_create_supervisord_process,
@@ -84,7 +84,7 @@ def ensure_plugin_services(config, *, plugin_names=None, reason="", keep_running
     )
 
     workers = []
-    for service in get_plugin_services(config, context="command", plugin_names=plugin_names).values():
+    for service in get_plugin_services(config, context=context, plugin_names=plugin_names).values():
         if keep_running is not None and not keep_running():
             return workers
         ready = service.get("ready")

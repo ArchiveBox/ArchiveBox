@@ -15,7 +15,7 @@ from django.views.decorators.http import require_GET, require_POST, require_safe
 from signal_webhooks.utils import model_from_reference
 
 from archivebox.core.admin_site import archivebox_admin
-from archivebox.core.models import Folder, Snapshot, Tag
+from archivebox.core.models import Folder, Tag
 from archivebox.core.widgets import TagEditorWidget
 from archivebox.plugins.discovery import get_plugin_catalog
 
@@ -223,10 +223,14 @@ def preview(request):
         hook = submitted_rule(request)
         model = model_from_reference(hook.ref)
         candidates = model._default_manager.all()
+        if hook.query or hook.signal == "CAPTURE_COMPLETED":
+            from archivebox.api.snapshot_rules import matching_snapshots
+
+            candidates = matching_snapshots(hook, candidates)
         if hook.folder_id:
             # Parent folders and predicate folders share precisely the sidebar's
             # selector. No second matcher or include-subfolders flag belongs here.
-            candidates = Folder.select_snapshots(Snapshot.objects.all(), hook.folder_id)
+            candidates = Folder.select_snapshots(candidates, hook.folder_id)
         metadata = {}
         if hook.folder_id:
             metadata["folder_id"] = str(hook.folder_id)

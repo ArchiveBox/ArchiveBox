@@ -2290,9 +2290,12 @@ class TestLiveProgressDisplayWindow:
     ):
         from datetime import timedelta
 
+        from django.core.cache import cache
+
         import archivebox.machine.models as machine_models
         from archivebox.crawls.models import Crawl
         from archivebox.machine.models import Process
+        from archivebox.tests.test_ui_admin_links import _create_machine
 
         process, result = real_snapshot_hook_projection
         machine_models._CURRENT_MACHINE = process.machine
@@ -2312,6 +2315,10 @@ class TestLiveProgressDisplayWindow:
         Crawl.objects.create(urls="https://example.com/queued", created_by=admin_user)
 
         client.force_login(admin_user)
+        cache.clear()
+        collapsed = client.get(reverse("live_progress"), {"poll": 1, "tree": 0}, HTTP_HOST=ADMIN_TEST_HOST).json()
+        assert collapsed["snapshots_active"] == 1
+        assert "active_crawls" not in collapsed
         full_response = client.get(reverse("live_progress"), HTTP_HOST=ADMIN_TEST_HOST)
         assert full_response.status_code == 200, full_response.content
         full = full_response.json()
@@ -2338,7 +2345,16 @@ class TestLiveProgressDisplayWindow:
             key: value for key, value in full.items() if key not in tree_keys
         }
 
+        # Both paths must also work when a different node serves the UI.
+        Process.objects.filter(pk=process.pk).update(machine=_create_machine())
+        cache.clear()
+        for tree in (0, 1):
+            payload = client.get(reverse("live_progress"), {"poll": 1, "tree": tree}, HTTP_HOST=ADMIN_TEST_HOST).json()
+            assert payload["snapshots_active"] == 1
+
         # Once the hook exits, both poll shapes drop the worker.
         Process.objects.filter(pk=process.pk).update(status=Process.StatusChoices.EXITED, ended_at=timezone.now())
+        cache.clear()
+        assert client.get(reverse("live_progress"), {"poll": 1, "tree": 0}, HTTP_HOST=ADMIN_TEST_HOST).json()["snapshots_active"] == 0
         assert client.get(reverse("live_progress"), {"tree": "0"}, HTTP_HOST=ADMIN_TEST_HOST).json()["total_workers"] == 0
         assert client.get(reverse("live_progress"), HTTP_HOST=ADMIN_TEST_HOST).json()["total_workers"] == 0

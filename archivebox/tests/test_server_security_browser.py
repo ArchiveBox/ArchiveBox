@@ -169,6 +169,8 @@ async function main() {
   });
   const page = await browser.newPage();
 
+  page.on("pageerror", error => console.error(error.message));
+  page.on("response", response => {if (response.status() >= 400) console.error(response.url(), response.status())});
   await page.goto(config.loginUrl, {waitUntil: "networkidle2", timeout: 15000});
   const firstAdminForm = await page.$("#first-admin-form");
   if (!firstAdminForm) throw new Error("First admin setup form was not shown");
@@ -188,6 +190,55 @@ async function main() {
   ]);
   await page.waitForSelector("#archivebox-setup-wizard", {timeout: 15000});
 
+  const sections = await page.$$eval("#archivebox-setup-wizard details[data-section]", rows =>
+    rows.map(row => [row.dataset.section, row.open]));
+  if (JSON.stringify(sections) !== JSON.stringify(["ingress","auth","permissions","storage","providers","persona"].map(name => [name,false]))) {
+    throw new Error("Expected six collapsed setup sections: " + JSON.stringify(sections));
+  }
+  if (await page.$("#archivebox-setup-wizard [data-config-key=PUBLIC_INDEX], #archivebox-setup-public-index")) {
+    throw new Error("Setup exposed the public index setting");
+  }
+  await page.waitForSelector('[data-section="providers"][data-status="warning"]');
+  await page.waitForSelector('[data-section="permissions"] select[data-config-key="PERMISSIONS"]');
+  const modes = await page.$$eval('[data-section="ingress"] select option', list => list.map(option => option.value));
+  if (JSON.stringify(modes) !== JSON.stringify(["auto", "safe-subdomains-fullreplay", "safe-onedomain-nojsreplay", "unsafe-onedomain-noadmin", "danger-onedomain-fullreplay"])) {
+    throw new Error("Missing Machine security modes: " + JSON.stringify(modes));
+  }
+  await page.click('[data-section="auth"] > summary');
+  const guides = await page.$$eval('[data-auth] .allauth-guides a', links => links.map(link => link.href));
+  for (const slug of ["google", "github", "microsoft", "okta", "oauth2", "auth0", "gitlab", "index"]) {
+    if (!guides.includes("https://docs.allauth.org/en/latest/socialaccount/providers/" + slug + ".html")) {
+      throw new Error("Missing django-allauth guide for " + slug);
+    }
+  }
+  await page.waitForSelector('[data-auth] input[data-config-key="LDAP_ENABLED"]');
+  await page.waitForSelector('[data-auth] input[data-config-key="ALLAUTH_ENABLED"]');
+  await page.select('[data-auth] select[data-config-key="REGISTRATION_MODE"]', 'open');
+  await page.click('[data-section="auth"] > summary');
+  for (const [section, selector] of [
+    ["storage", ".storage .providers input[value=local]:checked"],
+    ["providers", "#providers[open] [data-config-key=OPENCODE_ENABLED]"],
+    ["persona", "#plugin-panel-system-crawl_defaults [data-config-key=CRAWL_MAX_URLS]"],
+  ]) {
+    await page.click('[data-section="' + section + '"] > summary');
+    const frame = await (await page.$('[data-section="' + section + '"] iframe')).contentFrame();
+    await frame.waitForSelector(selector);
+    if (await frame.$("#archivebox-setup-wizard")) throw Error("Nested setup wizard in " + section);
+    if (section === "persona") {
+      await frame.waitForSelector('[data-plugin=crawl_defaults][aria-selected=true]');
+      const count = await frame.waitForSelector('#plugin-panel-system-crawl_defaults input[type=number]', {visible: true});
+      await count.focus();
+      await count.evaluate(input => input.select());
+      await count.type("371");
+      await page.keyboard.press("Tab");
+    }
+    await page.click('[data-section="' + section + '"] > summary');
+  }
+  await page.click('[data-section="permissions"] > summary');
+  if (await page.$eval('[data-section="permissions"] select', input => input.value !== 'private') ||
+      await page.$eval('[data-section="permissions"] input[type=checkbox]', input => input.checked)) {
+    throw new Error("Fresh setup should default to private snapshots and admin-only submissions");
+  }
   const originalViewport = page.viewport();
   await page.setViewport({width: 390, height: 844});
   const mobileLayout = await page.$eval("#archivebox-setup-archivedotorg", (input) => {
@@ -218,6 +269,16 @@ async function main() {
     throw new Error("Could not turn off Wayback submission in the setup wizard");
   }
 
+  await page.click('[data-section="ingress"] > summary');
+  const base = await page.waitForSelector('[data-section="ingress"] input[data-config-key="BASE_URL"]', {visible:true});
+  const origin = await base.evaluate(input => input.value);
+  await base.evaluate(input => input.select());
+  await base.type(origin + '/archive');
+  if (!await page.$('#archivebox-setup-review:disabled') || !await page.$('[data-section="ingress"][data-status="warning"]')) {
+    throw Error("A BASE_URL containing a path should block setup");
+  }
+  await base.evaluate(input => input.select());
+  await base.type(origin);
   await page.$eval(
     'input[name="archivebox-hosting-location"][value="private"]',
     (input) => input.click(),
@@ -229,7 +290,7 @@ async function main() {
   if (!privateHostingSelected) throw new Error("Private Server option was not selected");
   await page.$eval('input[name="archivebox-dns-mode"][value="single"]', (input) => input.click());
   await page.$eval('input[name="archivebox-tls-mode"][value="none"]', (input) => input.click());
-  await page.select("#archivebox-setup-security-mode", "safe-onedomain-nojsreplay");
+  await page.select('[data-section="ingress"] select', "safe-onedomain-nojsreplay");
   await page.waitForFunction(
     () => !document.querySelector("#archivebox-setup-review").disabled,
     {timeout: 30000},
@@ -239,17 +300,9 @@ async function main() {
     page.$eval("#archivebox-setup-review", (button) => button.click()),
   ]);
 
-  await page.waitForFunction(() => {
-    const value = document.querySelector('input[name="config"]')?.value || "{}";
-    const saved = JSON.parse(value);
-    const wayback = document.querySelector('#plugin-settings input[type="checkbox"][data-config-key="ARCHIVEDOTORG_ENABLED"]');
-    return saved.BASE_URL && saved.SERVER_SECURITY_MODE === "safe-onedomain-nojsreplay"
-      && wayback && !wayback.checked;
-  }, {timeout: 15000});
-  await Promise.all([
-    page.waitForNavigation({waitUntil: "networkidle2", timeout: 15000}),
-    page.$eval('button[name="_continue"][form="machine_form"]', (button) => button.click()),
-  ]);
+  if (await page.$("#machine_form, #archivebox-setup-wizard")) {
+    throw new Error("Finish setup should save directly and return to the admin");
+  }
   await page.reload({waitUntil: "networkidle2", timeout: 15000});
   if (await page.$("#archivebox-setup-wizard")) {
     throw new Error("Setup wizard remained visible after BASE_URL was saved");
@@ -260,7 +313,7 @@ async function main() {
 }
 
 main().catch((error) => {
-  console.error(String(error));
+  console.error(error.stack);
   process.exit(1);
 });
 """
@@ -861,10 +914,22 @@ def test_unconfigured_public_host_superuser_can_reach_setup_wizard(tmp_path: Pat
         ("BASE_URL", f"http://{public_host}"),
         ("SERVER_SECURITY_MODE", "safe-onedomain-nojsreplay"),
         ("ARCHIVEDOTORG_ENABLED", "false"),
+        ("PERMISSIONS", "private"),
+        ("PUBLIC_ADD_VIEW", "false"),
+        ("REGISTRATION_MODE", "open"),
     ):
         config_result = run_archivebox_cmd(["config", "--get", key], cwd=tmp_path, env=env, timeout=60)
         assert config_result.returncode == 0, config_result.stderr or config_result.stdout
         assert expected in config_result.stdout
+
+    import sqlite3
+
+    with sqlite3.connect(tmp_path / "index.sqlite3") as db:
+        row = db.execute("SELECT config FROM personas_persona WHERE name = 'Default'").fetchone()
+        assert row
+        persona = json.loads(row[0])
+        assert persona["PERMISSIONS"] == "private"
+        assert persona["CRAWL_MAX_URLS"] == 371
 
     compose_text = (Path(__file__).resolve().parents[2] / "docker-compose.yml").read_text()
     compose = yaml.safe_load(compose_text)
@@ -1053,6 +1118,195 @@ def test_server_security_modes_in_chrome(
         elif mode == "danger-onedomain-fullreplay":
             assert probe_results["admin"]["title"].endswith(" | ArchiveBox")
             assert "swagger" in probe_results["api"]["sample"].lower()
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.timeout(900)
+def test_all_plugin_capture_replay_in_chrome(initialized_archive, browser_runtime, httpserver):
+    """Run the Add page's capture selection once and replay the same bytes in every mode."""
+    import re
+    from urllib.parse import quote
+
+    from playwright.sync_api import expect, sync_playwright
+
+    from archivebox.core.forms import AddLinkForm
+    from archivebox.core.models import Snapshot
+    from archivebox.core.routes_util import get_snapshot_subdomain
+    from archivebox.tests.test_orm_helpers import use_archivebox_db
+
+    # A click must update text after capture. A saved post-load DOM, screenshot
+    # or active player around an inert document cannot satisfy this check.
+    fixture = (Path(__file__).parent / "fixtures/consolelog_preview.html").read_text()
+    article = "<article>" + "<p>Saved article with a local illustration and quoted metadata.</p>" * 16 + "</article>"
+    fixture = fixture.replace("</head>", '<meta name="description" content="Notes &amp; &quot;draft&quot; &lt;metadata-marker&gt;"></head>')
+    fixture = fixture.replace(
+        "</body>",
+        article + '<img src="figure.svg"><a href="notes.html">Notes</a>'
+        '<button id="caption">Change caption</button><script src="/caption.js"></script></body>',
+    )
+    httpserver.expect_request("/caption.js").respond_with_data(
+        """document.getElementById('caption').onclick = function () { this.textContent = 'Caption changed'; };""",
+        content_type="application/javascript",
+    )
+    httpserver.expect_request("/").respond_with_data(fixture, content_type="text/html")
+    httpserver.expect_request("/notes.html").respond_with_data("<p>Notes", content_type="text/html")
+    httpserver.expect_request("/figure.svg").respond_with_data(
+        '<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20"><circle r="10"/></svg>',
+        content_type="image/svg+xml",
+    )
+    httpserver.expect_request("/favicon.ico").respond_with_data(status=204)
+    httpserver.expect_request("/robots.txt").respond_with_data("User-agent: *\nAllow: /", content_type="text/plain")
+    # Discovery hooks also ask for optional site icons and platform-specific paths.
+    httpserver.expect_request(re.compile(r"/.*")).respond_with_data(status=404)
+    url = httpserver.url_for("/")
+    plugins = sorted({p.name for _, _, group in AddLinkForm.get_plugin_groups() for p in group if not p.config.hidden})
+    assert {"dom", "singlefile", "readability", "pdf", "screenshot", "archivewebpage", "responses", "wget"} <= set(plugins)
+    env = cli_env(
+        ABXPKG_LIB_DIR=str(browser_runtime["lib_dir"]),
+        CHROME_BINARY=str(browser_runtime["chrome_binary"]),
+        CHROME_HEADLESS="True",
+        CHROME_ISOLATION="snapshot",
+        NODE_PATH=str(browser_runtime["node_path"]),
+        NODE_MODULES_DIR=str(browser_runtime["node_modules_dir"]),
+        CHROMEWEBSTORE_EXTENSIONS_DIR=str(browser_runtime["lib_dir"] / "chromewebstore" / "extensions"),
+        PUBLIC_INDEX="True",
+        PERMISSIONS="public",
+        URL_ALLOWLIST="",
+        TIMEOUT="90",
+    )
+    capture = run_archivebox_cmd(
+        ["add", "--depth=0", "--max-urls=1", f"--plugins={','.join(plugins)}", url],
+        cwd=initialized_archive,
+        env=env,
+        timeout=600,
+    )
+    assert capture.returncode == 0, capture.stderr + capture.stdout
+    with use_archivebox_db(initialized_archive):
+        snapshot = Snapshot.objects.get(url=url)
+        assert snapshot.status == Snapshot.StatusChoices.SEALED
+        outputs = set(snapshot.archiveresult_set.filter(status="succeeded").values_list("plugin", flat=True))
+        assert {"dom", "singlefile", "readability", "pdf", "screenshot", "archivewebpage", "responses", "wget"} <= outputs, capture.stdout
+        detail = snapshot.get_absolute_url() + "/index.html"
+        subdomain = get_snapshot_subdomain(str(snapshot.id))
+        # An allowed link must work, so a 404 on every request cannot pass.
+        directory = Path(snapshot.output_dir)
+        documents = sorted(path.relative_to(directory) for path in directory.rglob("*.html") if path.is_file())
+        assert {"dom", "readability", "singlefile", "responses", "wget"} <= {path.parts[0] for path in documents}
+        private = Snapshot.objects.create(
+            crawl=snapshot.crawl,
+            url=httpserver.url_for("/notes.html"),
+            permissions="private",
+            status="sealed",
+        )
+        private.output_dir.mkdir(parents=True, exist_ok=True)
+        other = private.output_dir / "notes.txt"
+        other.write_text("Private notes")
+        (directory / "local.html").symlink_to("dom/output.html")
+        (directory / "outside.txt").symlink_to(os.path.relpath(other, directory))
+
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(executable_path=str(browser_runtime["chrome_binary"]), args=browser_runtime["chrome_args"])
+        for mode in (
+            "safe-onedomain-nojsreplay",
+            "safe-subdomains-fullreplay",
+            "auto",
+            "unsafe-onedomain-noadmin",
+            "danger-onedomain-fullreplay",
+        ):
+            port = get_free_port()
+            base = f"http://archivebox.localhost:{port}"
+            server = start_daemon_server(
+                initialized_archive,
+                port=port,
+                daemonize=False,
+                log_name=f"{mode}.log",
+                env={**env, "BASE_URL": base, "BIND_ADDR": f"127.0.0.1:{port}", "SERVER_SECURITY_MODE": mode},
+            )
+            try:
+                # A new context per mode keeps service workers and cookies independent.
+                page = browser.new_page()
+                messages = []
+                page.on("console", lambda message: messages.append(message.text))
+                index = page.goto(base + "/public/")
+                assert index.status == 200
+                assert page.locator("metadata-marker").count() == 0
+                web = urlsplit(page.url)
+                response = page.goto(f"{web.scheme}://{web.netloc}{detail}#dom")
+                isolated = mode in ("auto", "safe-subdomains-fullreplay")
+                scriptless = mode == "safe-onedomain-nojsreplay"
+                if mode == "unsafe-onedomain-noadmin":
+                    # /web/ belongs to the disabled control plane. This mode
+                    # only exposes the public index and direct snapshot replay.
+                    assert response.status == 403
+                    for path in ("/admin/login/", "/api/v1/docs", "/add/"):
+                        assert page.request.get(base + path).status == 403
+                    live = page.main_frame
+                    response = page.goto(f"{base}/snapshot/{snapshot.pk.hex}/dom/output.html")
+                    assert response.status == 200
+                else:
+                    assert response.status == 200
+                    main = page.frame_locator("#main-frame")
+                    if not scriptless:
+                        main = main.frame_locator("#document")
+                    live = main.locator("body").element_handle().owner_frame()
+                expect(live.locator("h1")).to_have_text("ArchiveBox consolelog preview fixture")
+                assert (urlsplit(live.url).hostname == f"{subdomain}.archivebox.localhost") == isolated
+                assert ("archivebox-consolelog-preview-fixture" in messages) == (not scriptless)
+                root = live.url.split("/dom/")[0] + "/"
+                # Exercise each actual HTML result in the viewer frame, including
+                # nested mirror paths. A blanket download or empty preview fails.
+                for document in documents:
+                    rendered = live.goto(root + quote(document.as_posix()))
+                    assert rendered.status == 200, (mode, document)
+                    expect(live.locator("body")).to_contain_text("Saved article")
+                    assert live.locator("metadata-marker").count() == 0
+                    if scriptless:
+                        assert "script-src 'none'" in rendered.headers["content-security-policy"]
+                        assert "archivebox-consolelog-preview-fixture" not in messages
+                    else:
+                        assert "script-src 'none'" not in rendered.headers.get("content-security-policy", "")
+                listing = page.goto(root + "?files=1")
+                assert listing.status == 200
+                expect(page.locator("body")).to_contain_text("dom")
+                expect(page.locator("body")).not_to_contain_text("outside.txt")
+                assert page.request.get(root + "outside.txt").status == 404
+                local = page.request.get(root + "local.html?raw=1")
+                assert local.status == 200
+                assert "ArchiveBox consolelog preview fixture" in local.text()
+                if scriptless:
+                    policy = local.headers["content-security-policy"]
+                    assert "sandbox;" in policy
+                    for directive in ("script-src", "object-src", "form-action", "worker-src", "connect-src"):
+                        assert f"{directive} 'none'" in policy
+                # ReplayWeb.page serves its documents inside the worker. Check
+                # that response too, not just the outer Django viewer or files.
+                with page.expect_response(
+                    lambda response: (
+                        "/replay/w/" in response.url and response.request.resource_type == "document" and not 300 <= response.status < 400
+                    ),
+                ) as replay:
+                    page.goto(root + "archivewebpage/archivewebpage.wacz?preview=1")
+                document = replay.value
+                assert document.from_service_worker and document.ok
+                recorded = document.frame
+                button = recorded.get_by_role("button", name="Change caption")
+                expect(button).to_be_visible()
+                if scriptless:
+                    policy = document.headers["content-security-policy"]
+                    assert "sandbox allow-same-origin;" in policy
+                    for directive in ("script-src", "object-src", "form-action", "worker-src", "connect-src"):
+                        assert f"{directive} 'none'" in policy
+                    # Only the isolated player can activate the recording. Its
+                    # origin and interaction are checked with this same capture
+                    # in the archivewebpage plugin browser suite.
+                    expect(recorded.locator("#caption")).to_have_text("Change caption")
+                else:
+                    button.click()
+                    expect(recorded.locator("#caption")).to_have_text("Caption changed")
+                page.close()
+            finally:
+                stop_archivebox_process(server)
+        browser.close()
 
 
 @pytest.fixture

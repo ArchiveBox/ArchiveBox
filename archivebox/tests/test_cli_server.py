@@ -721,8 +721,10 @@ def test_server_daemon_starts_real_plugin_owned_sonic_worker(initialized_archive
 
 @pytest.mark.timeout(300)
 @pytest.mark.django_db(transaction=True)
-def test_foreground_runner_starts_enabled_plugin_daemon_before_snapshot_hooks(initialized_archive, recursive_test_site):
+@pytest.mark.parametrize("queued", [False, True])
+def test_foreground_runner_starts_enabled_plugin_daemon_before_snapshot_hooks(initialized_archive, recursive_test_site, queued):
     from archivebox.core.models import ArchiveResult
+    from archivebox.crawls.models import Crawl
     from archivebox.tests.test_orm_helpers import use_archivebox_db
 
     env = cli_env(
@@ -732,13 +734,20 @@ def test_foreground_runner_starts_enabled_plugin_daemon_before_snapshot_hooks(in
         ABXPKG_LIB_DIR=str(initialized_archive / "lib"),
     )
     result = run_archivebox_cmd(
-        ["add", "--depth=0", "--plugins=wget,search_backend_sonic", recursive_test_site["root_url"]],
+        ["add", *(["--bg"] if queued else []), "--depth=0", "--plugins=wget,search_backend_sonic", recursive_test_site["root_url"]],
         cwd=initialized_archive,
         env=env,
         timeout=300,
     )
 
     assert result.returncode == 0, result.stderr or result.stdout
+    if queued:
+        # A standalone runner has no parent server to start the crawl's services.
+        with use_archivebox_db(initialized_archive):
+            crawl_id = Crawl.objects.get().pk
+        env.pop("PLUGINS")
+        result = run_archivebox_cmd(["run", f"--crawl-id={crawl_id}"], cwd=initialized_archive, env=env, timeout=300)
+        assert result.returncode == 0, result.stderr or result.stdout
     with use_archivebox_db(initialized_archive):
         sonic_result = ArchiveResult.objects.get(plugin="search_backend_sonic")
     assert sonic_result.status == ArchiveResult.StatusChoices.SUCCEEDED

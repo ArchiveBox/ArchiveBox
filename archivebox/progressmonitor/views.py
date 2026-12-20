@@ -1,5 +1,6 @@
 __package__ = "archivebox.progressmonitor"
 
+import re
 import time
 from datetime import datetime, timedelta
 from functools import lru_cache
@@ -228,7 +229,7 @@ def _poll_summary(request, scope, snapshot, is_admin, header_key, background):
 
     # An offscreen tab can read the latest header, but must never cause a count,
     # hook/process inventory, or output lookup just to keep that header warm.
-    machine_id, pid = _sampled_runner()
+    _, pid = _sampled_runner()
     header = cache.get(header_key)
     if header is None and not background:
         with _header_locks[hash(header_key) % len(_header_locks)]:
@@ -240,19 +241,27 @@ def _poll_summary(request, scope, snapshot, is_admin, header_key, background):
                 elif not request.user.is_superuser:
                     snapshots = snapshots.filter(crawl__created_by=request.user)
                 queued = snapshots.filter(status=Snapshot.StatusChoices.QUEUED).count()
-                # STARTED rows can outlive their workers. Only detail polling
-                # attributes individual processes to captures. Show an unknown
-                # active count when hooks might exist, rather than guessing.
-                possible_workers = snapshots.filter(status=Snapshot.StatusChoices.STARTED).exists()
-                if possible_workers and is_admin and request.user.is_superuser:
-                    possible_workers = Process.objects.filter(
-                        machine_id=machine_id,
+                # Multiple hooks can share a snapshot and STARTED can outlive
+                # a worker. Match the same directory IDs as the expanded tree
+                # across all nodes, reading only live paths and authorized IDs.
+                paths = (
+                    Process.objects.filter(
                         status=Process.StatusChoices.RUNNING,
                         process_type__in=(Process.TypeChoices.HOOK, Process.TypeChoices.BINARY),
-                    ).exists()
+                    )
+                    .order_by()
+                    .values_list("pwd", flat=True)
+                )
+                ids = {
+                    part.replace("-", "")
+                    for path in paths
+                    if path
+                    for part in Path(path).parts
+                    if re.fullmatch("[0-9a-f]{32}", part.replace("-", ""))
+                }
                 header = {
                     "snapshots_queued": queued,
-                    "snapshots_active": None if possible_workers else 0,
+                    "snapshots_active": snapshots.filter(pk__in=ids, status=Snapshot.StatusChoices.STARTED).count(),
                 }
                 cache.set(header_key, header, timeout=15)
     payload = {"is_admin": is_admin, "scope": scope, "server_time": timezone.now().isoformat(), **(header or {})}
@@ -709,7 +718,6 @@ def live_progress_view(request, *, authorized_snapshot=None):
                 return Process.objects.none()
             return Process.objects.filter(
                 pwd__regex="|".join(dict.fromkeys(ids)),
-                machine_id=machine_id,
                 process_type__in=[
                     Process.TypeChoices.HOOK,
                     Process.TypeChoices.BINARY,
@@ -719,11 +727,11 @@ def live_progress_view(request, *, authorized_snapshot=None):
         running_processes = (
             process_scope([*worker_crawl_ids, *worker_snapshot_crawls])
             .filter(status=Process.StatusChoices.RUNNING)
-            .values(*process_value_fields)
+            .values("machine_id", *process_value_fields)
         )
         recent_processes = (
             process_scope([*active_crawl_ids, *displayed_snapshot_ids])
-            .filter(modified_at__gte=now - timedelta(minutes=10))
+            .filter(machine_id=machine_id, modified_at__gte=now - timedelta(minutes=10))
             .values(*process_value_fields)
             .order_by("-modified_at")
         )
@@ -798,6 +806,10 @@ def live_progress_view(request, *, authorized_snapshot=None):
                         proc["started_at"],
                         attempt_started_at_by_snapshot.get(snapshot_id, proc["started_at"]),
                     )
+            # A peer contributes to the header, but its PID and local Chrome
+            # preview cannot be used on the node serving this request.
+            if proc["machine_id"] != machine_id:
+                continue
             _plugin, _label, phase, _hook_name = _process_label(proc["cmd"])
             if _plugin in preview_routes and snapshot_id and proc["started_at"]:
                 # CDP sends frames only when the page changes. Keep a still
