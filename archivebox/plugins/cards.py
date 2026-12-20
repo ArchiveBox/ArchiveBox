@@ -64,7 +64,7 @@ def file_views(files):
 
 def file_view_links(snapshot, outputs, context):
     """Keep specialized grids and direct links. Only replace the card's full preview."""
-    from archivebox.plugins.discovery import get_file_preview_providers, get_plugin_template
+    from archivebox.plugins.discovery import get_file_preview_providers, get_plugin_template, get_snapshot_role_names
     from archivebox.plugins.output_groups import output_group_for_plugin
 
     views = file_views(list(file_references(snapshot, outputs, context)))
@@ -72,15 +72,22 @@ def file_view_links(snapshot, outputs, context):
     providers = tuple(get_file_preview_providers())
     # A capture can itself be a browser with custom filtering, source URLs
     # or OCR comparisons. Its primary file is only a representative example.
-    own_grids = {
+    own_viewers = {
         plugin
         for plugin in {info.get("plugin") for info in outputs.values()}
-        if plugin and (output_group_for_plugin(plugin) == "html" or get_plugin_template(plugin, "directory_grid", fallback=False))
+        if plugin
+        and (
+            output_group_for_plugin(plugin) == "html"
+            or get_plugin_template(plugin, "directory_grid", fallback=False)
+            # Files can group a primary preview with unrelated images or
+            # individual pages. Its card needs the viewer that assembles it.
+            or (plugin in get_snapshot_role_names("primary_preview") and get_plugin_template(plugin, "full", fallback=False))
+        )
     }
     for key, view in views.items():
         layout = view["layout"]
         for file in view["files"]:
-            if file.get("plugin") in own_grids:
+            if file.get("plugin") in own_viewers:
                 continue
             # A single output has no siblings to switch between. Keep its
             # full viewer, including semantic markup, raw link and replay
