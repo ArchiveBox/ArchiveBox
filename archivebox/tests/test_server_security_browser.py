@@ -1134,12 +1134,20 @@ def test_all_plugin_capture_replay_in_chrome(initialized_archive, browser_runtim
     from archivebox.core.routes_util import get_snapshot_subdomain
     from archivebox.tests.test_orm_helpers import use_archivebox_db
 
-    # Reuse the existing console marker. The source only logs during capture
-    # and full replay. No archived code needs credentials or network access.
+    # A click must update text after capture. A saved post-load DOM, screenshot
+    # or active player around an inert document cannot satisfy this check.
     fixture = (Path(__file__).parent / "fixtures/consolelog_preview.html").read_text()
     article = "<article>" + "<p>Saved article with a local illustration and quoted metadata.</p>" * 16 + "</article>"
     fixture = fixture.replace("</head>", '<meta name="description" content="Notes &amp; &quot;draft&quot; &lt;metadata-marker&gt;"></head>')
-    fixture = fixture.replace("</body>", article + '<img src="figure.svg"><a href="notes.html">Notes</a></body>')
+    fixture = fixture.replace(
+        "</body>",
+        article + '<img src="figure.svg"><a href="notes.html">Notes</a>'
+        '<button id="caption">Change caption</button><script src="/caption.js"></script></body>',
+    )
+    httpserver.expect_request("/caption.js").respond_with_data(
+        """document.getElementById('caption').onclick = function () { this.textContent = 'Caption changed'; };""",
+        content_type="application/javascript",
+    )
     httpserver.expect_request("/").respond_with_data(fixture, content_type="text/html")
     httpserver.expect_request("/notes.html").respond_with_data("<p>Notes", content_type="text/html")
     httpserver.expect_request("/figure.svg").respond_with_data(
@@ -1270,6 +1278,31 @@ def test_all_plugin_capture_replay_in_chrome(initialized_archive, browser_runtim
                     assert "sandbox;" in policy
                     for directive in ("script-src", "object-src", "form-action", "worker-src", "connect-src"):
                         assert f"{directive} 'none'" in policy
+                # ReplayWeb.page serves its documents inside the worker. Check
+                # that response too, not just the outer Django viewer or files.
+                with page.expect_response(
+                    lambda response: (
+                        "/replay/w/" in response.url and response.request.resource_type == "document" and not 300 <= response.status < 400
+                    ),
+                ) as replay:
+                    page.goto(root + "archivewebpage/archivewebpage.wacz?preview=1")
+                document = replay.value
+                assert document.from_service_worker and document.ok
+                recorded = document.frame
+                button = recorded.get_by_role("button", name="Change caption")
+                expect(button).to_be_visible()
+                if scriptless:
+                    policy = document.headers["content-security-policy"]
+                    assert "sandbox allow-same-origin;" in policy
+                    for directive in ("script-src", "object-src", "form-action", "worker-src", "connect-src"):
+                        assert f"{directive} 'none'" in policy
+                    # Only the isolated player can activate the recording. Its
+                    # origin and interaction are checked with this same capture
+                    # in the archivewebpage plugin browser suite.
+                    expect(recorded.locator("#caption")).to_have_text("Change caption")
+                else:
+                    button.click()
+                    expect(recorded.locator("#caption")).to_have_text("Caption changed")
                 page.close()
             finally:
                 stop_archivebox_process(server)
