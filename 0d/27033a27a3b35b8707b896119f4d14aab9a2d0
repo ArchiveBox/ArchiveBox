@@ -1,0 +1,21 @@
+archivebox/cli/archivebox_add.py
+  s_cbdca2b452bda0::t_50c469683fece1 163-164,166
+archivebox/tests/test_cli_update.py
+  s_cbdca2b452bda0::t_643de2f20a8f47 531-534
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "0d27033a27a3b35b8707b896119f4d14aab9a2d0",
+  "prompts": {},
+  "sessions": {
+    "s_cbdca2b452bda0": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2833e-00e5-77a2-9dfc-27f323d09db5",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
