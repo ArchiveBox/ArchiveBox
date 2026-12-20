@@ -1,0 +1,66 @@
+archivebox/tests/test_server_security_browser.py
+  s_7ff33905cbfb0d::t_2456661544352e 1185-1186,1188-1191
+  s_7ff33905cbfb0d::t_1fa99aa29b5b2c 20-21,1134,1187,1210-1214,1216,1223,1227,1237,1261-1269,1287,1303-1308,1312,1315
+  s_7ff33905cbfb0d::t_aed3b3c3735319 1316,1369
+archivebox/tests/conftest.py
+  s_7ff33905cbfb0d::t_a9a17f1ec037c9 2322,2326,2334-2335
+  s_7ff33905cbfb0d::t_afe551893a5716 20,1908,2299-2321,2323-2325,2327-2333,2336-2389,2392-2395
+archivebox/core/routes_util.py
+  s_7ff33905cbfb0d::t_64a5511de2df5e 14,526,532-540
+archivebox/plugins/discovery.py
+  s_7ff33905cbfb0d::t_234d4a84f985b0 677,679,708-723
+  s_7ff33905cbfb0d::t_dde1bc48b820c8 691,703-705,735-741
+  s_7ff33905cbfb0d::t_ee948565583cfa 724,731,742,747
+archivebox/misc/serve_static.py
+  s_7ff33905cbfb0d::t_af0286e7c1c180 1402,1405-1409
+archivebox/core/admin_archiveresults.py
+  s_7ff33905cbfb0d::t_b36808fe42310e 212,709,735,824,834,915,1017
+archivebox/core/admin_snapshots.py
+  s_7ff33905cbfb0d::t_9ac4867770059f 1123
+archivebox/core/models.py
+  s_7ff33905cbfb0d::t_c0c27a4760aac3 4765
+archivebox/core/templatetags/core_tags.py
+  s_7ff33905cbfb0d::t_1d41295bf9ac47 822,826
+archivebox/core/views.py
+  s_7ff33905cbfb0d::t_3c3ef8daba58f5 534,594,640,654,714,735,1099,1450,2752,2792,2824
+archivebox/crawls/admin.py
+  s_7ff33905cbfb0d::t_80ff0dcbb92e64 304
+archivebox/domains/views.py
+  s_7ff33905cbfb0d::t_6e7d7344301d88 281,319-320
+archivebox/memento/views.py
+  s_7ff33905cbfb0d::t_910ed904c79ab3 41,57,144,191
+archivebox/tests/test_allowed_public_hosts.py
+  s_7ff33905cbfb0d::t_07861180e813bb 170,281-282,365,372-373,517,520,523,525
+archivebox/tests/test_browser_plugin_outputs.py
+  s_7ff33905cbfb0d::t_da5b2623fa1ea0 12,28
+archivebox/tests/test_serve_static.py
+  s_7ff33905cbfb0d::t_554f5b43d34bc6 7,841,869,1473
+archivebox/tests/test_snapshot_discovery_navigation.py
+  s_7ff33905cbfb0d::t_c7b274765c57f3 11,23,27,33,41
+archivebox/tests/test_snapshot_natural_preview_height.py
+  s_7ff33905cbfb0d::t_afa4c77aeb264f 14,28,77,104
+archivebox/tests/test_snapshot_output_stacks.py
+  s_7ff33905cbfb0d::t_46d1d2a8a30461 19,227,386,443,462,559,563,626-628,630-631,640,1164,1223,1235,1274,1887,1898,1905,1907,1913,1967,1972,1975,1980
+archivebox/tests/test_snapshot_reader_height.py
+  s_7ff33905cbfb0d::t_6c30eb17ee6e9b 16,31,60
+archivebox/tests/test_ui_progress_polling.py
+  s_7ff33905cbfb0d::t_9ebe5ad5fdffb0 393
+archivebox/tests/test_urls.py
+  s_7ff33905cbfb0d::t_0597a5d1ce7025 10,2180-2181,2192,2243,2288
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "6ba33d9b67fa4a7bf8273f3f53ee31be2b9f49ca",
+  "prompts": {},
+  "sessions": {
+    "s_7ff33905cbfb0d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a28fb7-ed5d-7d83-b58b-31b3344b543f",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
