@@ -1,0 +1,21 @@
+archivebox/config/collection.py
+  s_7ff33905cbfb0d::t_0dd951de895887 209-211
+archivebox/config/common.py
+  s_7ff33905cbfb0d::t_4c321649ce6ae6 1016-1018
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "cb6efbcbff834015cfe8d7c6056bf4cf8bc229c4",
+  "prompts": {},
+  "sessions": {
+    "s_7ff33905cbfb0d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a28fb7-ed5d-7d83-b58b-31b3344b543f",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}

@@ -1,0 +1,62 @@
+archivebox/tests/test_frozen_crawl_config.py
+  s_cbdca2b452bda0::t_612ce32778e5f0 604-606,610
+archivebox/tests/test_recursive_crawl_3.py
+  s_cbdca2b452bda0::t_612ce32778e5f0 153,158
+archivebox/tests/test_cli_status.py
+  s_cbdca2b452bda0::t_580b52cf1517c6 88
+archivebox/core/setup_wizard.py
+  s_cbdca2b452bda0::t_580b52cf1517c6 70-72,76,78,83
+  s_cbdca2b452bda0::t_3e878454f37bb9 84-85
+archivebox/config/common.py
+  s_cbdca2b452bda0::t_dddc4e895d515c 1041-1047
+archivebox/tests/test_ui_public_snapshot.py
+  s_cbdca2b452bda0::t_612ce32778e5f0 411,418
+  s_cbdca2b452bda0::t_c34682dec2615c 13
+archivebox/tests/test_runner_watch.py
+  s_cbdca2b452bda0::t_612ce32778e5f0 32-35
+archivebox/tests/test_runner_deletion.py
+  s_cbdca2b452bda0::t_580b52cf1517c6 35-36
+archivebox/tests/test_replay_admission.py
+  s_cbdca2b452bda0::t_580b52cf1517c6 1853,1863,1921-1924
+archivebox/tests/test_cli_server.py
+  s_cbdca2b452bda0::t_dddc4e895d515c 415-417,790
+archivebox/tests/test_importer_search_credential_scope.py
+  s_cbdca2b452bda0::t_580b52cf1517c6 7,13,17-21
+archivebox/tests/test_config_CRAWL_DISCOVERY_PLUGINS.py
+  s_cbdca2b452bda0::t_580b52cf1517c6 32-37
+  s_cbdca2b452bda0::t_c267c25156234a 38-40
+archivebox/tests/test_binary_service.py
+  s_cbdca2b452bda0::t_612ce32778e5f0 417
+archivebox/tests/conftest.py
+  s_cbdca2b452bda0::t_75ff024825cc6e 1461-1469
+archivebox/tests/test_folder_performance.py
+  s_cbdca2b452bda0::t_2b83ef54e1c001 8,15-16,67-68,91-92,165,168,283,289,536,539
+archivebox/tests/test_public_folders.py
+  s_cbdca2b452bda0::t_e31ee3e0a076f2 11,17-18
+archivebox/tests/test_public_page_ordering.py
+  s_cbdca2b452bda0::t_1a70028e962024 12,19-20
+archivebox/tests/test_public_url_search_pagination.py
+  s_cbdca2b452bda0::t_85a03e721589a1 9,16-17
+archivebox/tests/test_server_security_browser.py
+  s_cbdca2b452bda0::t_f8f88c2c39cf9e 1372
+archivebox/tests/test_snapshot_provenance_scopes.py
+  s_cbdca2b452bda0::t_248cf995cf99ac 15,179,181
+archivebox/tests/test_ui_admin_archiveresult.py
+  s_cbdca2b452bda0::t_761fa2268ac475 9,36,41,97,100,143,146,162,166
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "562e42f77a3bdaff9f6e57830fad9365854b1e35",
+  "prompts": {},
+  "sessions": {
+    "s_cbdca2b452bda0": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2833e-00e5-77a2-9dfc-27f323d09db5",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
