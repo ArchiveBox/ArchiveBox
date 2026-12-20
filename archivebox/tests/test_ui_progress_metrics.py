@@ -113,19 +113,47 @@ def test_progress_metrics_are_admin_only(client, admin_user, snapshot):
     assert "metrics" not in client.get("/progress.json", HTTP_HOST=ADMIN_TEST_HOST).json()
 
 
-def test_browser_reuses_telemetry_between_real_samples(admin_user, crawl, live_server, browser_runtime):
+def test_recent_capture_nodes(admin_user):
+    from archivebox.machine.models import Machine, Process
+    from archivebox.tests.test_ui_admin_links import _create_machine
+
+    cache.clear()
+    first, second, idle = (_create_machine() for _ in range(3))
+    Process.objects.create(machine=idle, process_type="hook", created_at=timezone.now() - timedelta(minutes=6))
+    Process.objects.create(machine=idle, process_type="server")
+    for _ in range(2):
+        Process.objects.create(machine=first, process_type="hook")
+    assert await_metrics(admin_user)["nodes"] is None
+    Process.objects.create(machine=second, process_type="binary")
+    Machine.objects.filter(pk__in=[first.pk, second.pk]).update(
+        stats={"sampled_at": time.time(), "cpu_count": 4, "cpu_load": [1, 2, 3], "mem_virt_used_pct": 50, "disk_data_free_gb": 25},
+    )
+    cache.clear()
+    assert await_metrics(admin_user)["nodes"]["label"] == "2 nodes healthy"
+    Machine.objects.filter(pk=second.pk).update(stats={"sampled_at": time.time() - 360})
+    cache.clear()
+    assert await_metrics(admin_user)["nodes"]["label"] == "1/2 nodes healthy | 1 stale stats"
+
+
+def test_browser_reuses_telemetry_between_real_samples(admin_user, crawl, live_server, browser_runtime, tmp_path):
     from concurrent.futures import ThreadPoolExecutor
     from urllib.parse import parse_qs, urlsplit
     from django.db import connections
     from playwright.sync_api import expect, sync_playwright
     from archivebox.core.models import Snapshot
-    from archivebox.machine.models import Machine
+    from archivebox.machine.models import Machine, Process
+    from archivebox.tests.test_ui_admin_links import _create_machine
 
     Snapshot.objects.create(crawl=crawl, url="https://example.com/metrics-cadence", status="sealed", downloaded_at=timezone.now())
     port = urlsplit(live_server.url).port
     machine = Machine.current()
     machine.config = {**machine.config, "BASE_URL": f"http://archivebox.localhost:{port}"}
     machine.save(update_fields=["config"])
+    peer = _create_machine()
+    stats = {"sampled_at": time.time(), "cpu_count": 4, "cpu_load": [1, 2, 3], "mem_virt_used_pct": 50}
+    for node, free in [(machine, 25), (peer, 0.5)]:
+        Machine.objects.filter(pk=node.pk).update(stats={**stats, "disk_data_free_gb": free})
+        Process.objects.create(machine=node, process_type="hook")
     cache.clear()
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(executable_path=str(browser_runtime["chrome_binary"]), args=browser_runtime["chrome_args"])
@@ -138,6 +166,11 @@ def test_browser_reuses_telemetry_between_real_samples(admin_user, crawl, live_s
             page.wait_for_url("**/admin/")
             resources = page.locator("#metric-resources .metric-text")
             expect(resources).not_to_have_text("— · RAM —")
+            nodes = page.locator("#metric-nodes")
+            expect(nodes).to_be_visible()
+            expect(nodes).to_have_text("1/2 nodes healthy | 1 low disk")
+            assert "test-host" in nodes.get_attribute("title")
+            page.locator("#progress-monitor .header-bar").screenshot(path=str(tmp_path / "nodes.png"))
             before = resources.text_content()
             page.evaluate("""() => {
                 window.telemetryMutations = 0;

@@ -752,9 +752,12 @@ def system_warnings_banner(context):
     if config.IS_LOWER_SECURITY_MODE:
         return {"mode": "unsafe"}
 
+    return machine_health_warning(_machine_health_stats())
+
+
+def machine_health_warning(stats):
     from archivebox.machine.detect import LOW_DISK_THRESHOLD_GB
 
-    stats = _machine_health_stats()
     free_gb = stats.get("disk_data_free_gb")
     if isinstance(free_gb, (int, float)) and free_gb < LOW_DISK_THRESHOLD_GB:
         return {"mode": "low_disk", "free_gb": f"{free_gb:.2f}"}

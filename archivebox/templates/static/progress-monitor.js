@@ -974,6 +974,9 @@
         document.getElementById('metric-throughput').hidden = !rate;
         metricBadge('throughput', rate ? `${rate.last_hour} URLs/hr${rate.last_hour ? ` ~${shortNumber(60 / rate.last_hour)}min/ea` : ''}` : 'URLs/hr —',
             rate ? `${rate.last_30_minutes} finished in the last 30 minutes. Rolling hour for this view; minutes/snapshot is the completion interval, not individual capture duration. Partial captures count; cancelled snapshots without a completion time do not. ${sampled(metrics.sampled_at)}` : sampled(null), stale, [metrics?.sampled_at]);
+        const nodes = !stale && metrics?.nodes;
+        document.getElementById('metric-nodes')?.toggleAttribute('hidden', !nodes);
+        if (nodes) metricBadge('nodes', nodes.label, nodes.title, nodes.warning);
         const available = system.container_memory_available_bytes == null ? system.memory_available_bytes : Math.min(system.memory_available_bytes, system.container_memory_available_bytes);
         metricBadge('resources', `${system.load_avg && system.cpu_count > 0 ? `${Math.round(100 * system.load_avg[0] / system.cpu_count)}%` : '—'} · RAM ${gb(available, true)}`,
             `${system.load_avg ? `Host load averages (1 / 5 / 15 minutes): ${system.load_avg.map(n => n.toFixed(2)).join(' / ')} across ${system.cpu_count} CPUs. Percentage is 1-minute load / core count, not CPU utilization; 100% means load equals the number of cores. ` : ''}Available host RAM: ${gb(system.memory_available_bytes)} / ${gb(system.memory_total_bytes)}.${system.container_memory_limit_bytes != null ? ` Container headroom: ${gb(system.container_memory_available_bytes)} / ${gb(system.container_memory_limit_bytes)} limit.` : ''} Swap: ${gb(system.swap_free_bytes)} free / ${gb(system.swap_total_bytes)} total. ${sampled(system.sampled_at)}`, systemStale, [system.sampled_at]);
