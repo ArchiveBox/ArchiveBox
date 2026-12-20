@@ -53,6 +53,9 @@ def _resolve_sonic_env(env: dict[str, str]) -> dict[str, str]:
 def _archive_pages_for_sqlite_reindexing(data_dir: Path, env: dict[str, str], root_url: str) -> None:
     add_env = dict(env)
     add_env["SEARCH_BACKEND_ENGINE"] = "sqlite"
+    # The live server fixture disables wget. The reindex step needs the
+    # captured HTML on disk, in addition to discovered snapshot rows.
+    add_env["SAVE_WGET"] = "True"
     _cmd_result = run_archivebox_cmd(
         [
             "add",
