@@ -528,7 +528,10 @@ def test_index_only_distinguishes_uncaptured_metadata_from_missing_archive(
     url = recursive_test_site["root_url"]
     env = cli_env(disable_extractors=True, SEARCH_BACKEND_SONIC_PORT=str(free_tcp_port_factory()))
     if captured:
-        result = run_archivebox_cmd(["add", "--plugins=wget", url], cwd=initialized_archive, env=env, timeout=120)
+        # The worker honors SAVE_WGET=False even when the crawl selects wget.
+        # Create a real capture before removing it, then run update with
+        # extraction disabled just as for the metadata-only case.
+        result = run_archivebox_cmd(["add", "--plugins=wget", url], cwd=initialized_archive, env={**env, "SAVE_WGET": "True"}, timeout=120)
         assert result.returncode == 0, result.stdout + result.stderr
     else:
         created = run_archivebox_cmd(["snapshot", "create", url], cwd=initialized_archive, env=env, check=True)
