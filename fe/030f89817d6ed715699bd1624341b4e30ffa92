@@ -1,0 +1,22 @@
+.github/workflows/provider-replay.yml
+  s_284127340c674a::t_7ee9c12be79836 112-114,131-132,193,200
+  s_284127340c674a::t_b53c8f45186271 104,108-109
+archivebox/tests/test_provider_plugin_replay.py
+  s_284127340c674a::t_7ee9c12be79836 78-85
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "fe030f89817d6ed715699bd1624341b4e30ffa92",
+  "prompts": {},
+  "sessions": {
+    "s_284127340c674a": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a29280-405a-70f1-82ae-10afe9da1b22",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
