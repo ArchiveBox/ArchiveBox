@@ -4,16 +4,21 @@ import pytest
 from abx_dl.models import PluginEnv
 
 from archivebox.config.common import build_crawl_config_snapshot, get_config
+from archivebox.machine.models import Machine
 from archivebox.personas.models import Persona
 
 pytestmark = pytest.mark.django_db
 
 
-def test_search_keys_reach_plugin_without_copying_into_crawl_config(monkeypatch):
+def test_search_keys_reach_plugin_without_copying_into_crawl_config():
     key = "KAGI_SEARCH_API_KEY"
     server_key = "dummy-machine-key"
     persona_key = "dummy-persona-key"
-    monkeypatch.setenv(key, server_key)
+    # The shared default belongs on Machine. An environment override
+    # would force the same value on every persona on this worker.
+    machine = Machine.current()
+    machine.config = {**machine.config, key: server_key}
+    machine.save(update_fields=["config"])
     persona = Persona.objects.create(name="Separate credentials", config={key: persona_key})
 
     # Use the same live config -> child environment transformation as the worker.

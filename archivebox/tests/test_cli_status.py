@@ -85,9 +85,7 @@ def test_status_detects_orphaned_directories(initialized_archive):
 
 def test_status_counts_new_snapshot_output_dirs_as_archived(initialized_archive, recursive_test_site):
     """Test status reads archived/present counts from the current snapshot output layout."""
-    env = cli_env(disable_extractors=True)
-    env = env.copy()
-    env["ARCHIVEBOX_ALLOW_NO_UNIX_SOCKETS"] = "true"
+    env = cli_env(wget=True, ARCHIVEBOX_ALLOW_NO_UNIX_SOCKETS="true")
 
     url = recursive_test_site["root_url"]
     captured = run_archivebox_cmd(["add", "--plugins=wget", url], cwd=initialized_archive, env=env, timeout=120)

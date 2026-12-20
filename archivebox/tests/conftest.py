@@ -1458,6 +1458,15 @@ def admin_user(request):
     )
 
 
+def set_machine_config(**values) -> None:
+    """Persist settings where the next request reads them, independently of Django startup."""
+    from archivebox.machine.models import Machine
+
+    machine = Machine.current()
+    machine.config = {**machine.config, **values}
+    machine.save(update_fields=["config"])
+
+
 @pytest.fixture
 def admin_client(client, admin_user):
     client.force_login(admin_user)

@@ -601,11 +601,13 @@ def test_host_config_does_not_follow_persona_crawl_or_snapshot(archivebox_db):
     crawl.refresh_from_db()
     assert crawl.config == old_crawl_config
     snapshot = Snapshot.objects.create(url="https://example.com/settings-scope", crawl=crawl, config={"TIMEOUT": 22, **stale_values})
-    current = get_config(machine=machine)
+    # Compare the saved Machine values independently of the runner's
+    # USE_COLOR environment override.
+    current = get_config(machine=machine, include_env=False)
     assert current.IS_TTY is sys.stdout.isatty()
     assert current.ANSI != stale_values["ANSI"]
 
-    effective = get_config(crawl=crawl, snapshot=snapshot, machine=machine)
+    effective = get_config(crawl=crawl, snapshot=snapshot, machine=machine, include_env=False)
     assert effective.TIMEOUT == 22 and effective.USER_AGENT == "Frozen UA"
     hook = effective.for_crawl_runtime(crawl=crawl, snapshot=snapshot, persona=persona, runtime_overrides=stale_values)
     assert {key: hook[key] for key in stale_values} == {key: current[key] for key in stale_values}

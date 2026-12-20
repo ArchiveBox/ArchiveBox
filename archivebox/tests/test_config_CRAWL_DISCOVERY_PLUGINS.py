@@ -29,7 +29,15 @@ def test_cli_extract_limits_discovery_without_disabling_parsers(initialized_arch
         ["snapshot", "create"],
         cwd=initialized_archive,
         env=env,
-        input=json.dumps({"type": "Crawl", "urls": root, "max_depth": 1, "config": {"URL_DENYLIST": r"/user\?", "ONLY_NEW": True}}) + "\n",
+        input=json.dumps(
+            {
+                "type": "Crawl",
+                "urls": root,
+                "max_depth": 1,
+                "config": {"URL_DENYLIST": r"/user\?", "ONLY_NEW": True, "CRAWL_DISCOVERY_PLUGINS": discovery_plugins},
+            },
+        )
+        + "\n",
     )
     assert submitted.returncode == 0, submitted.stderr
     parent_id = next(row["id"] for row in parse_jsonl_output(submitted.stdout) if row.get("type") == "Snapshot")

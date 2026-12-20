@@ -9,15 +9,15 @@ from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
 from archivebox.core.models import Snapshot
-from archivebox.tests.conftest import WEB_TEST_HOST
+from archivebox.tests.conftest import WEB_TEST_HOST, set_machine_config
 
 pytestmark = pytest.mark.django_db
 
 
 @override_settings(PUBLIC_INDEX=True)
 @pytest.mark.parametrize("public_count", [0, 12])
-def test_public_pages_preserve_timestamp_ties_and_sparse_visibility(client, crawl, settings, public_count):
-    settings.CONFIG = settings.CONFIG.model_copy(update={"SNAPSHOTS_PER_PAGE": 5})
+def test_public_pages_preserve_timestamp_ties_and_sparse_visibility(client, crawl, public_count):
+    set_machine_config(SNAPSHOTS_PER_PAGE=5)
     now = timezone.now()
     Snapshot.objects.bulk_create(
         [

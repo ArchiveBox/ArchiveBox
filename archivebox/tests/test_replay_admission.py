@@ -1850,11 +1850,9 @@ def test_replay_kernel_wait_only_reports_allowlisted_labels(monkeypatch, wchan, 
     assert replay_timing.replay_io_kernel_wait(123) == expected
 
 
-def test_installed_replay_asset_does_not_take_an_ordinary_slot_or_skip_snapshot_auth(snapshot, initialized_archive, tmp_path):
+def test_installed_replay_asset_does_not_take_an_ordinary_slot_or_skip_snapshot_auth(snapshot, initialized_archive, hermetic_lib_dir):
     import os
     from pathlib import Path
-
-    from django.test import override_settings
 
     from abx_plugins import get_plugins_dir
     from abx_plugins.plugins.base.testing import install_required_binary_from_config
@@ -1862,7 +1860,7 @@ def test_installed_replay_asset_does_not_take_an_ordinary_slot_or_skip_snapshot_
     from archivebox.plugins.discovery import get_plugin_catalog, prepare_installed_replay_assets
 
     scope = replay_scope(snapshot)
-    library = tmp_path / "library"
+    library = hermetic_lib_dir
     # Exercise the installed worker through the same provider discovery and
     # asset preparation as the runner, including its actual gzip validator.
     env = {
@@ -1920,11 +1918,10 @@ def test_installed_replay_asset_does_not_take_an_ordinary_slot_or_skip_snapshot_
             await busy.send_input({"type": "http.disconnect"})
             await busy.wait(timeout=5)
 
-    with override_settings(CONFIG=settings.CONFIG.model_copy(update={"ABXPKG_LIB_DIR": library})):
-        asyncio.run(check_visibility(200))
-        snapshot.config = {**snapshot.config, "PERMISSIONS": "private"}
-        snapshot.save(update_fields=["config"])
-        asyncio.run(check_visibility(302))
+    asyncio.run(check_visibility(200))
+    snapshot.config = {**snapshot.config, "PERMISSIONS": "private"}
+    snapshot.save(update_fields=["config"])
+    asyncio.run(check_visibility(302))
 
 
 def test_replay_slow_sample_distinguishes_cold_restore_stages(snapshot, settings, tmp_path, client):

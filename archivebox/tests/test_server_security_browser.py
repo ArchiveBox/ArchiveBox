@@ -1369,6 +1369,7 @@ def test_archivewebpage_wacz_preview_serves_real_capture_frame(
         CHROME_HEADLESS="True",
         CHROME_SANDBOX="False",
         CHROME_ISOLATION="snapshot",
+        SAVE_SCREENSHOT="True",
         ARCHIVEWEBPAGE_ENABLED="True",
         ARCHIVEWEBPAGE_TIMEOUT="90",
         TIMEOUT="90",

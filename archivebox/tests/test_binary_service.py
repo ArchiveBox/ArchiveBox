@@ -414,7 +414,7 @@ def test_hook_resolution_preserves_registered_binary_installations(
     result = run_archivebox_cmd(
         ["add", "--plugins=wget", url],
         cwd=initialized_archive,
-        env=cli_env(disable_extractors=True, ABXPKG_LIB_DIR=str(hermetic_lib_dir)),
+        env=cli_env(wget=True, ABXPKG_LIB_DIR=str(hermetic_lib_dir)),
         timeout=120,
     )
     assert result.returncode == 0, result.stdout + result.stderr

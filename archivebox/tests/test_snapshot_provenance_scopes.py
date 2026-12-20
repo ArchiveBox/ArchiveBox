@@ -12,7 +12,7 @@ from archivebox.core.models import Folder, Snapshot, Tag
 from archivebox.crawls.models import Crawl, CrawlSchedule
 from archivebox.importers.models import ImporterRun, ImporterSource
 from archivebox.personas.models import Persona
-from archivebox.tests.conftest import ADMIN_TEST_HOST, API_TEST_HOST
+from archivebox.tests.conftest import ADMIN_TEST_HOST, API_TEST_HOST, set_machine_config
 from archivebox.tests.test_snapshot_exports import exported_ids
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -176,9 +176,9 @@ def test_provenance_scopes_require_native_permissions(client, django_user_model,
     assert client.get(path, {"importer": str(scopes["importer"].pk)}, HTTP_HOST=ADMIN_TEST_HOST).status_code == 403
 
 
-def test_provenance_totals_on_first_page(admin_client, provenance_data, settings):
+def test_provenance_totals_on_first_page(admin_client, provenance_data):
     scopes, snapshots = provenance_data
-    settings.CONFIG = settings.CONFIG.model_copy(update={"SNAPSHOTS_PER_PAGE": 2})
+    set_machine_config(SNAPSHOTS_PER_PAGE=2)
     for i, snapshot in enumerate(snapshots[1:3]):
         Snapshot.objects.bulk_create(
             [Snapshot(crawl=snapshot.crawl, url=f"https://lobste.rs/s/{i}/{n}", timestamp=str(1910600000 + i * 10 + n)) for n in range(4)],

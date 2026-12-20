@@ -5,15 +5,15 @@ from django.test.utils import CaptureQueriesContext
 
 from archivebox.core.models import Folder, Snapshot, SnapshotTag, Tag
 from archivebox.crawls.models import Crawl
-from archivebox.tests.conftest import ADMIN_TEST_HOST
+from archivebox.tests.conftest import ADMIN_TEST_HOST, set_machine_config
 
 pytestmark = pytest.mark.django_db
 
 
 @pytest.mark.parametrize("ordering", ["4.-2", "-8.-2", "-5.-2", "-7.-2"])
 @pytest.mark.parametrize("filtered", [False, True])
-def test_admin_sort_pages_hydrate_only_displayed_snapshot_ids(admin_client, admin_user, settings, ordering, filtered):
-    settings.CONFIG = settings.CONFIG.model_copy(update={"SNAPSHOTS_PER_PAGE": 10})
+def test_admin_sort_pages_hydrate_only_displayed_snapshot_ids(admin_client, admin_user, ordering, filtered):
+    set_machine_config(SNAPSHOTS_PER_PAGE=10)
     crawl = Crawl.objects.create(urls="https://news.ycombinator.com/", created_by=admin_user)
     folder = Folder.objects.create(name="Paged news")
     tags = [Tag.objects.create(name=f"Page tag {index}") for index in range(3)]
@@ -64,8 +64,8 @@ def test_admin_sort_pages_hydrate_only_displayed_snapshot_ids(admin_client, admi
     assert len(crawl_reads) == 1
 
 
-def test_snapshot_page_does_not_count_all_matches(admin_client, admin_user, settings):
-    settings.CONFIG = settings.CONFIG.model_copy(update={"SNAPSHOTS_PER_PAGE": 10})
+def test_snapshot_page_does_not_count_all_matches(admin_client, admin_user):
+    set_machine_config(SNAPSHOTS_PER_PAGE=10)
     crawl = Crawl.objects.create(urls="https://news.ycombinator.com/", created_by=admin_user)
     folder = Folder.objects.create(name="News", rules={"field": "title", "lookup": "icontains", "value": "news"})
     snapshots = Snapshot.objects.bulk_create(
@@ -88,8 +88,8 @@ def test_snapshot_page_does_not_count_all_matches(admin_client, admin_user, sett
 
 
 @pytest.mark.parametrize("value", ["public", "private", "unlisted"])
-def test_permission_smart_folder_pages_keep_search_semantics(admin_client, admin_user, settings, value):
-    settings.CONFIG = settings.CONFIG.model_copy(update={"SNAPSHOTS_PER_PAGE": 3})
+def test_permission_smart_folder_pages_keep_search_semantics(admin_client, admin_user, value):
+    set_machine_config(SNAPSHOTS_PER_PAGE=3)
     crawl = Crawl.objects.create(urls="https://lobste.rs/", created_by=admin_user)
     folder = Folder.objects.create(name=value.title(), rules={"query": f"permissions:{value}"})
     rows = Snapshot.objects.bulk_create(
@@ -162,10 +162,10 @@ def test_indexed_smart_grid_has_exact_pages_on_first_request(admin_client, admin
     assert seen == [str(row.pk) for row in reversed(rows)]
 
 
-def test_tag_name_smart_folder_preserves_date_pages_and_empty_tag_semantics(admin_client, admin_user, settings):
+def test_tag_name_smart_folder_preserves_date_pages_and_empty_tag_semantics(admin_client, admin_user):
     from archivebox.core.smart_folders import RuleQuery
 
-    settings.CONFIG = settings.CONFIG.model_copy(update={"SNAPSHOTS_PER_PAGE": 2})
+    set_machine_config(SNAPSHOTS_PER_PAGE=2)
     crawl = Crawl.objects.create(urls="https://lobste.rs/", created_by=admin_user)
     rows = [Snapshot.objects.create(url=f"https://lobste.rs/s/{number}", crawl=crawl) for number in range(6)]
     rows[0].save_tags(["Research"])
@@ -280,13 +280,13 @@ def test_ordered_page_probe_preserves_sparse_filters_and_order(admin_user, inter
 
 @pytest.mark.parametrize("sort", ["title", "-title", "-downloaded_at"])
 @pytest.mark.parametrize("page", [2, 7])
-def test_nullable_smart_folder_sort_uses_bounded_order_index(admin_client, admin_user, settings, sort, page):
+def test_nullable_smart_folder_sort_uses_bounded_order_index(admin_client, admin_user, sort, page):
     from datetime import timedelta
 
     from django.utils import timezone
     from archivebox.core.smart_folders import RuleQuery
 
-    settings.CONFIG = settings.CONFIG.model_copy(update={"SNAPSHOTS_PER_PAGE": 10})
+    set_machine_config(SNAPSHOTS_PER_PAGE=10)
     crawl = Crawl.objects.create(urls="https://news.ycombinator.com/", created_by=admin_user)
     source = Folder.objects.create(name="Nullable source")
     folder = Folder.objects.create(
@@ -533,10 +533,10 @@ def test_snapshot_sidebar_switch_preserves_return_url_and_uncached_fallback(admi
     assert fromstring(response.content).xpath(link) == second.xpath(link)
 
 
-def test_sidebar_ordering_preserves_scope_and_uses_existing_indexes(admin_client, admin_user, settings):
+def test_sidebar_ordering_preserves_scope_and_uses_existing_indexes(admin_client, admin_user):
     from archivebox.core.models import ArchiveResult
 
-    settings.CONFIG = settings.CONFIG.model_copy(update={"SNAPSHOTS_PER_PAGE": 10})
+    set_machine_config(SNAPSHOTS_PER_PAGE=10)
     crawl = Crawl.objects.create(urls="https://news.ycombinator.com/", created_by=admin_user)
     folder = Folder.objects.create(name="Reading")
     rows = Snapshot.objects.bulk_create(

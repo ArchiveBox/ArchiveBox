@@ -412,7 +412,9 @@ def test_server_starts_with_legacy_ipv6_listen_host(initialized_archive):
     """IPv6 brackets in a legacy LISTEN_HOST must not break the startup banner."""
 
     port = get_free_port()
-    env = cli_env(live=True, BASE_URL="", LISTEN_HOST=f"[::]:{port}")
+    # An explicitly cleared BASE_URL selects setup. Legacy installs have
+    # only LISTEN_HOST and should retain its bracketed IPv6 address.
+    env = cli_env(live=True, LISTEN_HOST=f"[::]:{port}")
     server = None
     try:
         server = start_archivebox_server(
@@ -785,7 +787,7 @@ def test_server_automatically_finishes_interrupted_capture_and_next_url(archiveb
     from archivebox.core.models import ArchiveResult, Snapshot
     from archivebox.tests.test_orm_helpers import use_archivebox_db
 
-    server = archivebox_daemon_server(SEARCH_BACKEND_ENGINE="sqlite", PLUGINS="wget", CRAWL_MAX_CONCURRENT_SNAPSHOTS="1")
+    server = archivebox_daemon_server(SEARCH_BACKEND_ENGINE="sqlite", PLUGINS="wget", SAVE_WGET="True", CRAWL_MAX_CONCURRENT_SNAPSHOTS="1")
     state = server.wait_for_workers(("worker_uvicorn", "worker_runner"))
     old_runner_pid = state["worker_runner"]["pid"]
     urls = [blocking_http_server.url + "first", blocking_http_server.url + "second"]
