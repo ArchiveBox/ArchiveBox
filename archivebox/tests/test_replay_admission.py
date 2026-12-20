@@ -648,6 +648,7 @@ def test_cold_installed_assets_leave_the_ordinary_slot_free_at_the_ram_reserve(
 def test_static_admission_distinguishes_recovered_and_live_storage_stalls(
     snapshot,
     admin_client,
+    caplog,
     monkeypatch,
     tmp_path,
     current_io_stall_us,
@@ -687,6 +688,23 @@ def test_static_admission_distinguishes_recovered_and_live_storage_stalls(
     assert admission.http_limit(2, 0) == 2
     assert admission.http_sample["memory_headroom_bytes"] == 0
     assert bool(admission.io_stall_diagnostic) == bool(current_io_stall_us)
+
+    # The snapshot runner must log the same measured interval it used to
+    # defer another capture, without turning a recovered sample into a stall.
+    with caplog.at_level(logging.WARNING, logger=resources.__name__):
+        slots, reason = admission.snapshot_slot_decision(configured=2, active=1, observed_cost=1)
+    capture_warnings = [
+        record.getMessage()
+        for record in caplog.records
+        if record.name == resources.__name__ and record.getMessage().startswith("Capture admission deferred for crawl ")
+    ]
+    if current_io_stall_us:
+        assert (slots, reason) == (0, "io stalls")
+        assert len(capture_warnings) == 1
+        assert "io_psi_scope=nearest_cgroup io_full_avg10=11.43 io_full_delta_us=240000 io_full_interval_us=2000000" in capture_warnings[0]
+    else:
+        assert reason is None
+        assert not capture_warnings
 
     admin_base = get_admin_base_url()
     session_name = settings.SESSION_COOKIE_NAME
