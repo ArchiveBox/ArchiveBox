@@ -1232,6 +1232,18 @@ class CrawlRunner:
         # has no capture runtime to prepare; a large persona otherwise blocks
         # the collection scheduler just to be deleted during finalization.
         if snapshot_ids:
+            # Standalone `run` has no supervisor starting services alongside
+            # it. Wait for the selected plugins' services before firing hooks.
+            if current_process.process_type == Process.TypeChoices.ORCHESTRATOR and not os.environ.get("SUPERVISOR_PROCESS_NAME"):
+                from archivebox.plugins.services import ensure_plugin_services
+
+                ensure_plugin_services(
+                    self.base_config,
+                    context="runner",
+                    plugin_names=self.selected_plugins,
+                    reason="crawl",
+                    keep_running=self.keep_running,
+                )
             self.persisted_process_service.record_crawl_config(machine, self.persona, self.crawl)
             self.base_config.update(
                 self.runtime_persona.prepare_runtime_for_crawl(

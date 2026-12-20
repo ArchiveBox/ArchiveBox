@@ -488,12 +488,20 @@ def main(**kwargs):
         # must not register a process implicitly: HTTP add() shares that path.
         process = Process.current()
         exit_code = 0
+        # Let the foreground runner use this command's explicit selection
+        # for service startup and capture. A separate worker claiming queued
+        # work still applies its own environment.
+        inherited = None
+        if kwargs.get("plugins") and not (kwargs.get("bg") or kwargs.get("index_only")):
+            inherited = os.environ.pop("PLUGINS", None)
         try:
             add(urls=urls, **kwargs)
         except BaseException:
             exit_code = 1
             raise
         finally:
+            if inherited is not None:
+                os.environ["PLUGINS"] = inherited
             # --bg/--index-only return without the foreground runner's cleanup.
             # Leaving them RUNNING makes the active-process index accumulate
             # historical CLI commands forever, defeating bounded recovery.
