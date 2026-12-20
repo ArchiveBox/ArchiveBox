@@ -1905,7 +1905,6 @@ def create_admin_and_token(cwd: Path) -> str:
         """
         import os
         from datetime import timedelta
-from functools import cache
         from django.utils import timezone
 
         os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'archivebox.settings')
@@ -2323,7 +2322,8 @@ def capture_replay_page(data_dir: Path, httpserver: HTTPServer, browser_runtime)
         <h1>Reading a tide table</h1>
         <p>A tide table lists the time and height of each high and low tide at a particular harbour. Start with the date and check the time zone printed above the columns. Some ports publish the whole year in standard time.</p>
         <p>Find the two entries around the hour you plan to visit. When the later height is greater, the water is rising. The difference between the heights is the tidal range for that part of the day.</p>
-        <img src="figure.svg" alt="Moon"> <button id="caption">Change caption</button> <a href="notes.html">Notes</a>
+        <img src="figure.svg" alt="Moon"> <button id="caption">Change caption</button>
+        <button id="units" onclick="this.textContent = 'Feet'">Metres</button> <a href="notes.html">Notes</a>
     </article>
     <script>
         console.log("tide-table-loaded");

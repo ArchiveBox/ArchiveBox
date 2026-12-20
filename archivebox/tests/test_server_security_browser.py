@@ -1155,8 +1155,20 @@ def test_all_plugin_capture_replay_in_chrome(initialized_archive, browser_runtim
         (directory / "local.html").symlink_to("dom/output.html")
         (directory / "outside.txt").symlink_to(os.path.relpath(other, directory))
 
+    def check_units(frame, *, interactive):
+        # The handler is self-contained. A missing external script must not
+        # make an executable inline handler appear safely disabled.
+        units = frame.locator("#units")
+        expect(units).to_have_text("Metres")
+        units.click()
+        expect(units).to_have_text("Feet" if interactive else "Metres")
+
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(executable_path=str(browser_runtime["chrome_binary"]), args=browser_runtime["chrome_args"])
+        original = browser.new_page()
+        original.goto(url)
+        check_units(original, interactive=True)
+        original.close()
         for mode in (
             "safe-onedomain-nojsreplay",
             "safe-subdomains-fullreplay",
@@ -1214,6 +1226,7 @@ def test_all_plugin_capture_replay_in_chrome(initialized_archive, browser_runtim
                     expect(live.locator("h1")).to_have_css("color", "rgb(14, 77, 96)")
                 assert (urlsplit(live.url).hostname == f"{subdomain}.archivebox.localhost") == isolated
                 assert ("tide-table-loaded" in messages) == (not scriptless)
+                check_units(live, interactive=not scriptless)
                 root = live.url.split("/dom/")[0] + "/"
                 # Exercise each actual HTML result in the viewer frame, including
                 # nested mirror paths. A blanket download or empty preview fails.
@@ -1224,6 +1237,11 @@ def test_all_plugin_capture_replay_in_chrome(initialized_archive, browser_runtim
                     assert live.locator("metadata-marker").count() == 0
                     if scriptless:
                         assert "script-src 'none'" in rendered.headers["content-security-policy"]
+                        assert live.evaluate("self.origin") == "null"
+                        # Article extractors can remove controls. Exercise every
+                        # copy which kept one, including the raw HTTP response.
+                        if live.locator("#units").count():
+                            check_units(live, interactive=False)
                         assert "tide-table-loaded" not in messages
                     else:
                         assert "script-src 'none'" not in rendered.headers.get("content-security-policy", "")
@@ -1240,6 +1258,22 @@ def test_all_plugin_capture_replay_in_chrome(initialized_archive, browser_runtim
                     assert "sandbox;" in policy
                     for directive in ("script-src", "object-src", "form-action", "worker-src", "connect-src"):
                         assert f"{directive} 'none'" in policy
+                    # Direct tab navigation and the source viewer's Preview
+                    # button take different paths from the snapshot iframe.
+                    wget = next(path for path in documents if path.parts[0] == "wget")
+                    for query in ("", "?preview=1"):
+                        direct = page.goto(root + quote(wget.as_posix()) + query)
+                        assert direct.status == 200
+                        assert "script-src 'none'" in direct.headers["content-security-policy"]
+                        expect(page.locator("pre.archivebox-text-preview")).to_contain_text("onclick=")
+                        expect(page.locator("#units")).to_have_count(0)
+                        page.get_by_role("button", name="Preview", exact=True).click()
+                        frame = page.locator("iframe.document-preview")
+                        expect(frame).to_have_attribute("sandbox", "")
+                        preview = frame.element_handle().content_frame()
+                        assert preview.evaluate("self.origin") == "null"
+                        check_units(preview, interactive=False)
+                        assert "tide-table-loaded" not in messages
                 # ReplayWeb.page serves its documents inside the worker. Check
                 # that response too, not just the outer Django viewer or files.
                 with page.expect_response(

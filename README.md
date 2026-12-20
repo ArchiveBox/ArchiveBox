@@ -954,8 +954,8 @@ archivebox config --set SERVER_SECURITY_MODE=safe-onedomain-nojsreplay
 </code></pre>
 
 <blockquote>
-<p><em>NOTE: Only the <code>wget</code> &amp; <code>dom</code> extractor methods execute archived JS when viewing snapshots, all other archive methods produce static output that does not execute JS on viewing.</em><br/>
-<em>If you do not need JavaScript-capable replay at all, you can also disable those extractors with:<br/> <code>archivebox config --set WGET_ENABLED=False DOM_ENABLED=False</code>.</em></p>
+<p>Treat HTML from every extractor as untrusted. In <code>safe-onedomain-nojsreplay</code>, saved HTML previews block scripts and inline event handlers. Interactive WACZ replay can run captured JavaScript in a separate sandboxed frame with an opaque origin.</p>
+<p>For confidential collections, set <code>PERMISSIONS=private</code> for new snapshots and verify the permissions of existing snapshots. Hiding the public index alone still leaves public and unlisted snapshots accessible by direct link.</p>
 </blockquote>
 
 <h4>Learn More</h4>
