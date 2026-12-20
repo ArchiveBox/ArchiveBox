@@ -930,11 +930,40 @@
         return dot;
     }
 
+    const nodeBadge = document.getElementById('metric-nodes');
+    // The collapsed strip clips overflowing badges. Use the top layer so the
+    // host list stays visible even when the monitor docks at the bottom.
+    const nodeTooltip = nodeBadge && HTMLElement.prototype.showPopover ? document.createElement('div') : null;
+    if (nodeTooltip) {
+        nodeTooltip.id = 'metric-nodes-tooltip';
+        nodeTooltip.popover = 'manual';
+        nodeTooltip.setAttribute('role', 'tooltip');
+        monitor.append(nodeTooltip);
+        function showNodes() {
+            const rect = nodeBadge.getBoundingClientRect();
+            nodeTooltip.showPopover();
+            const left = Math.min(rect.left, innerWidth - nodeTooltip.offsetWidth - 8);
+            const top = rect.bottom + 6 + nodeTooltip.offsetHeight <= innerHeight
+                ? rect.bottom + 6 : rect.top - nodeTooltip.offsetHeight - 6;
+            nodeTooltip.style.left = Math.max(8, left) + 'px';
+            nodeTooltip.style.top = Math.max(8, top) + 'px';
+        }
+        const hideNodes = () => nodeTooltip.hidePopover();
+        nodeBadge.addEventListener('mouseenter', showNodes);
+        nodeBadge.addEventListener('mouseleave', hideNodes);
+        nodeBadge.addEventListener('focus', showNodes);
+        nodeBadge.addEventListener('blur', hideNodes);
+        document.addEventListener('keydown', event => { if (event.key === 'Escape') hideNodes(); });
+        window.addEventListener('scroll', hideNodes, true);
+        window.addEventListener('resize', hideNodes);
+    }
+
     function metricBadge(name, text, tooltip, stale = false, sampleTimes = []) {
         const el = document.getElementById(`metric-${name}`);
         if (!el) return;
         el.querySelector('.metric-text').textContent = text;
-        el.title = tooltip;
+        if (el === nodeBadge && nodeTooltip) nodeTooltip.textContent = tooltip;
+        else el.title = tooltip;
         el.setAttribute('aria-label', `${text}. ${tooltip}`);
         el.classList.toggle('stale', stale);
         if (sampleTimes.some(Boolean)) el.dataset.sampleTimes = JSON.stringify(sampleTimes.filter(Boolean));
@@ -954,7 +983,10 @@
     function updateMetrics(data) {
         const telemetry = document.getElementById('progress-telemetry');
         telemetry.hidden = !data.is_admin;
-        if (!data.is_admin) return;
+        if (!data.is_admin) {
+            nodeTooltip?.hidePopover();
+            return;
+        }
         const metrics = data.metrics;
         const age = ts => ts ? Math.max(0, Math.round(serverNowMs() / 1000 - ts)) : null;
         const stale = !metrics || age(metrics.sampled_at) > 180;
@@ -975,8 +1007,9 @@
         metricBadge('throughput', rate ? `${rate.last_hour} URLs/hr${rate.last_hour ? ` ~${shortNumber(60 / rate.last_hour)}min/ea` : ''}` : 'URLs/hr —',
             rate ? `${rate.last_30_minutes} finished in the last 30 minutes. Rolling hour for this view; minutes/snapshot is the completion interval, not individual capture duration. Partial captures count; cancelled snapshots without a completion time do not. ${sampled(metrics.sampled_at)}` : sampled(null), stale, [metrics?.sampled_at]);
         const nodes = !stale && metrics?.nodes;
-        document.getElementById('metric-nodes')?.toggleAttribute('hidden', !nodes);
+        nodeBadge?.toggleAttribute('hidden', !nodes);
         if (nodes) metricBadge('nodes', nodes.label, nodes.title, nodes.warning);
+        else nodeTooltip?.hidePopover();
         const available = system.container_memory_available_bytes == null ? system.memory_available_bytes : Math.min(system.memory_available_bytes, system.container_memory_available_bytes);
         metricBadge('resources', `${system.load_avg && system.cpu_count > 0 ? `${Math.round(100 * system.load_avg[0] / system.cpu_count)}%` : '—'} · RAM ${gb(available, true)}`,
             `${system.load_avg ? `Host load averages (1 / 5 / 15 minutes): ${system.load_avg.map(n => n.toFixed(2)).join(' / ')} across ${system.cpu_count} CPUs. Percentage is 1-minute load / core count, not CPU utilization; 100% means load equals the number of cores. ` : ''}Available host RAM: ${gb(system.memory_available_bytes)} / ${gb(system.memory_total_bytes)}.${system.container_memory_limit_bytes != null ? ` Container headroom: ${gb(system.container_memory_available_bytes)} / ${gb(system.container_memory_limit_bytes)} limit.` : ''} Swap: ${gb(system.swap_free_bytes)} free / ${gb(system.swap_total_bytes)} total. ${sampled(system.sampled_at)}`, systemStale, [system.sampled_at]);
