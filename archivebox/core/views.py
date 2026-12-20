@@ -531,7 +531,7 @@ class SnapshotView(View):
                     canonical_base = snapshot.url_path
                     if canonical_base != snapshot.legacy_archive_path:
                         target_path = (
-                            build_snapshot_detail_url(snapshot.archive_path_from_db, request=request)
+                            build_snapshot_detail_url(snapshot, request=request)
                             if not archivefile or archivefile == "index.html"
                             else build_snapshot_url(str(snapshot.id), archivefile, request=request)
                         )
@@ -591,7 +591,7 @@ class SnapshotView(View):
                     format_html(
                         '{} <a href="{}"><b><code>{}</code></b></a> {} <b>{}</b>',
                         snap.bookmarked_at.strftime("%Y-%m-%d %H:%M:%S"),
-                        build_snapshot_detail_url(snap.archive_path_from_db, request=request),
+                        build_snapshot_detail_url(snap, request=request),
                         snap.timestamp,
                         snap.url,
                         snap.title_stripped[:64] or "",
@@ -637,7 +637,7 @@ class SnapshotView(View):
                         </center>
                         </body></html>
                         """,
-                        build_snapshot_detail_url(snapshot.archive_path_from_db, request=request),
+                        build_snapshot_detail_url(snapshot, request=request),
                         snapshot.timestamp,
                         snapshot.url,
                         snapshot.url,
@@ -651,7 +651,7 @@ class SnapshotView(View):
                         str(snapshot.bookmarked_at).split(".")[0],
                         snapshot.timestamp,
                         build_snapshot_files_url(str(snapshot.id), request=request),
-                        build_snapshot_detail_url(snapshot.archive_path_from_db, request=request),
+                        build_snapshot_detail_url(snapshot, request=request),
                         snapshot.pk,
                         snapshot.id,
                     ),
@@ -711,7 +711,7 @@ class SnapshotView(View):
                     '{} <code style="font-size: 0.8em">{}</code> <a href="{}"><b><code>{}</code></b></a> {} <b>{}</b>',
                     snap.bookmarked_at.strftime("%Y-%m-%d %H:%M:%S"),
                     str(snap.id)[:8],
-                    build_snapshot_detail_url(snap.archive_path_from_db, request=request),
+                    build_snapshot_detail_url(snap, request=request),
                     snap.timestamp,
                     snap.url,
                     snap.title_stripped[:64] or "",
@@ -732,7 +732,7 @@ class SnapshotView(View):
                 status=404,
             )
 
-        target_path = build_snapshot_detail_url(snapshot.archive_path_from_db, request=request)
+        target_path = build_snapshot_detail_url(snapshot, request=request)
         query = request.META.get("QUERY_STRING")
         if query:
             target_path = f"{target_path}?{query}"
@@ -1096,7 +1096,7 @@ def _plugin_full_preview_response(
             rel_path,
             result,
             output_url=output_url,
-            snapshot_details_url=build_snapshot_detail_url(snapshot.archive_path_from_db, request=request),
+            snapshot_details_url=build_snapshot_detail_url(snapshot, request=request),
             context={"request": request},
         )
     if request.GET.get("titlebar") == "0":
@@ -1447,7 +1447,7 @@ def _build_snapshot_replay_response(request: HttpRequest, snapshot: Snapshot, pa
             # snap-* is for isolated saved outputs and plugin frames. Keep the
             # private replay-cookie path below: its grant is host-only and must
             # never be mistaken for an admin session on web.*.
-            target = build_snapshot_detail_url(snapshot.archive_path_from_db, request=request, config=request_config)
+            target = build_snapshot_detail_url(snapshot, request=request, config=request_config)
             if request.META.get("QUERY_STRING"):
                 target = f"{target}?{request.META['QUERY_STRING']}"
             return add_memento_headers(request, snapshot, redirect(target))
@@ -2749,7 +2749,7 @@ class WebAddView(AddView):
         if requested_url:
             snapshot = self._latest_snapshot_for_url(requested_url)
             if snapshot:
-                return redirect(build_snapshot_detail_url(snapshot.archive_path_from_db, request=request))
+                return redirect(build_snapshot_detail_url(snapshot, request=request))
 
         request_host = (request.get_host() or "").lower()
         request_config = get_request_config(request)
@@ -2789,7 +2789,7 @@ class WebAddView(AddView):
 
         snapshot = self._latest_snapshot_for_url(requested_url)
         if snapshot:
-            return redirect(build_snapshot_detail_url(snapshot.archive_path_from_db, request=request))
+            return redirect(build_snapshot_detail_url(snapshot, request=request))
 
         add_url = self._normalize_add_url(requested_url)
         assert self.form_class is not None
@@ -2821,7 +2821,7 @@ class WebAddView(AddView):
         crawl = self._create_crawl_from_form(form)
         snapshot = Snapshot.from_json({"url": add_url, "tags": form.cleaned_data.get("tag", "")}, overrides={"crawl": crawl})
         assert snapshot is not None
-        return redirect(build_snapshot_detail_url(snapshot.archive_path_from_db, request=request))
+        return redirect(build_snapshot_detail_url(snapshot, request=request))
 
 
 @render_with_table_view

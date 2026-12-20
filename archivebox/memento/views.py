@@ -38,7 +38,7 @@ def _links(request, snapshot, relation="timemap"):
     original = iri_to_uri(snapshot.url)
     # Encode nested query/fragment delimiters so the lookup keeps the original URL.
     gate = build_web_url("/archive/" + quote(snapshot.url, safe=":/"), request=request)
-    timemap = build_snapshot_detail_url(snapshot.archive_path_from_db, request=request) + "?format=link"
+    timemap = build_snapshot_detail_url(snapshot, request=request) + "?format=link"
     return [
         f'<{original}>; rel="original"',
         f'<{gate}>; rel="timegate"',
@@ -54,7 +54,7 @@ def _archive_type(path):
 def _enclosures(request, snapshot):
     # Containers hold many resources: use enclosures, not extra URI-M entries.
     # anchor binds each download to its capture in a TimeMap (RFC 8288 section 3.2).
-    anchor = build_snapshot_detail_url(snapshot.archive_path_from_db, request=request)
+    anchor = build_snapshot_detail_url(snapshot, request=request)
     results = snapshot.__dict__.get("_admin_archiveresults")
     if results is None:
         results = snapshot.__dict__.get("_prefetched_objects_cache", {}).get("archiveresult_set")
@@ -141,7 +141,7 @@ def timemap_response(request, snapshot):
         )
     )
     for capture in captures:
-        url = build_snapshot_detail_url(capture.archive_path_from_db, request=request)
+        url = build_snapshot_detail_url(capture, request=request)
         links.append(f'<{url}>; rel="memento"; datetime="{http_date(capture.downloaded_at.timestamp())}"')
         links.extend(_enclosures(request, capture))
     if len(links) == len(navigation):
@@ -188,7 +188,7 @@ def timegate_response(request, url):
     if selected is None:
         raise Http404
     # Pattern 2.1: the negotiation redirect itself is not a Memento (RFC 7089 4.2.1).
-    response = redirect(build_snapshot_detail_url(selected.archive_path_from_db, request=request))
+    response = redirect(build_snapshot_detail_url(selected, request=request))
     response["Link"] = ", ".join(_links(request, selected))
     patch_vary_headers(response, ("Accept-Datetime",))
     response["Cache-Control"] = "private, no-store"

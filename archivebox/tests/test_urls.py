@@ -2,15 +2,12 @@ import os
 import subprocess
 import sys
 import textwrap
-from functools import partial
-from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from threading import Thread
 
 import pytest
 from types import SimpleNamespace
 
-from archivebox.tests.conftest import run_archivebox_cmd
+from archivebox.tests.conftest import capture_replay_page, run_archivebox_cmd
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -299,20 +296,6 @@ def test_static_html_and_markdown_preview_images_rewrite_to_captured_responses(t
     assert b"width: min(100%, 72rem)" in response.content
     assert b"min-height: 100vh" in response.content
     assert b'src="../responses/all/20260722T061544__GET__https_3A_2F_2Fsweeting.me_2Fimages_2Ftwitter.png"' in response.content
-
-
-@pytest.fixture
-def checked_in_static_site():
-    handler = partial(SimpleHTTPRequestHandler, directory=str(REPO_ROOT))
-    server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
-    thread = Thread(target=server.serve_forever, daemon=True)
-    thread.start()
-    try:
-        yield f"http://127.0.0.1:{server.server_address[1]}"
-    finally:
-        server.shutdown()
-        server.server_close()
-        thread.join()
 
 
 def _merge_pythonpath(env: dict[str, str]) -> dict[str, str]:
@@ -2194,21 +2177,8 @@ class TestUrlRouting:
             """,
         )
 
-    def test_snapshot_pages_preview_filesystem_text_outputs(self, checked_in_static_site) -> None:
-        console_marker = "archivebox-consolelog-preview-fixture"
-        console_source_url = f"{checked_in_static_site}/archivebox/tests/fixtures/consolelog_preview.html"
-        capture = run_archivebox_cmd(
-            [
-                "add",
-                "--depth=0",
-                "--plugins=consolelog,screenshot,pdf,chrome_mhtml",
-                console_source_url,
-            ],
-            cwd=self.data_dir,
-            timeout=600,
-            env={"SHOW_PROGRESS": "False", "USE_COLOR": "False"},
-        )
-        assert capture.returncode == 0, capture.stderr or capture.stdout
+    def test_snapshot_pages_preview_filesystem_text_outputs(self, httpserver, browser_runtime) -> None:
+        capture_replay_page(self.data_dir, httpserver, browser_runtime)
         self._run(
             """
             from archivebox.core.context_processors import get_static_cache_key
@@ -2219,7 +2189,7 @@ class TestUrlRouting:
             consolelog_file = next(path for path in consolelog_dir.rglob("*.jsonl") if path.is_file())
             consolelog_text = consolelog_file.read_text(encoding="utf-8")
             assert consolelog_text.strip()
-            assert "__CONSOLE_MARKER__" in consolelog_text
+            assert "tide-table-loaded" in consolelog_text
             console_result = ArchiveResult.objects.get(snapshot=snapshot, plugin="consolelog")
             assert consolelog_file.name in console_result.output_files
             consolelog_rel = consolelog_file.relative_to(snapshot.output_dir)
@@ -2270,7 +2240,7 @@ class TestUrlRouting:
             import html, json
             first_console_record = json.loads(consolelog_text.splitlines()[0])
             assert html.escape(first_console_record["text"]) in preview_html
-            assert "__CONSOLE_MARKER__" in preview_html
+            assert "tide-table-loaded" in preview_html
 
             screenshot_dir = Path(snapshot.output_dir) / "screenshot"
             screenshot_file = next(path for path in screenshot_dir.rglob("*.png") if path.is_file())
@@ -2315,7 +2285,7 @@ class TestUrlRouting:
             assert "MHTML Preview" in preview_html
 
             print("OK")
-            """.replace("__CONSOLE_MARKER__", console_marker),
+            """,
         )
 
         # Exercise the same real captured files with each request-time posture,

@@ -1120,7 +1120,7 @@ class SnapshotAdmin(SearchResultsAdminMixin, ConfigEditorMixin, BaseModelAdmin):
         # Preview, title and every file pile point to the same request host.
         urls = self.request.__dict__.setdefault("_archivebox_snapshot_urls", {})
         if obj.archive_path_from_db not in urls:
-            urls[obj.archive_path_from_db] = build_snapshot_detail_url(obj.archive_path_from_db, request=self.request)
+            urls[obj.archive_path_from_db] = build_snapshot_detail_url(obj, request=self.request)
         return urls[obj.archive_path_from_db]
 
     def get_snapshot_files_url(self, obj: Snapshot) -> str:

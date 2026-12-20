@@ -4762,9 +4762,7 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
             "is_archived": self.is_archived,
             "archive_path": self.static_archive_path if static_export else self.archive_path_from_db,
             "archive_url": (
-                build_snapshot_index_path(self.static_archive_path, prefix="./")
-                if static_export
-                else build_snapshot_detail_url(self.archive_path_from_db)
+                build_snapshot_index_path(self.static_archive_path, prefix="./") if static_export else build_snapshot_detail_url(self)
             ),
             "output_dir": self.output_dir,
             "link_dir": self.output_dir,  # backwards compatibility alias

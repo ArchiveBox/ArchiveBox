@@ -390,9 +390,7 @@ def test_empty_snapshot_loads_finished_results_from_scoped_poll(
             page.get_by_role("button", name=re.compile("^Web, 1 outputs")).click()
             expect(page.locator('.stack-tray .thumb-card[data-plugin-name="singlefile"]')).to_be_visible()
             expect(
-                page.frame_locator("#main-frame")
-                .frame_locator("#document")
-                .get_by_role("heading", name="ArchiveBox consolelog preview fixture"),
+                page.frame_locator("#main-frame").frame_locator("#document").get_by_role("heading", name="Reading a tide table"),
             ).to_be_visible()
         else:
             expect(page.get_by_role("heading", name="No archive outputs", exact=True)).to_be_visible()

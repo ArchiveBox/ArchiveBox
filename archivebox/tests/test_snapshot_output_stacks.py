@@ -16,11 +16,10 @@ from archivebox.core.models import ArchiveResult
 from archivebox.core.context_processors import get_static_cache_key
 from archivebox.core.views import SnapshotView
 from archivebox.config.common import ServerConfig
-from archivebox.tests.conftest import ADMIN_TEST_HOST, localhost_session
+from archivebox.tests.conftest import ADMIN_TEST_HOST, captured_page, localhost_session
 
 pytestmark = pytest.mark.django_db
 IPHONE_USER_AGENT = "Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X) ArchiveBoxNative/iOS"
-FIXTURE = Path(__file__).parent / "fixtures" / "consolelog_preview.html"
 IMAGE_FIXTURE = Path(__file__).parents[2] / "publicsite" / "assets" / "social-card.png"
 
 
@@ -225,7 +224,7 @@ def save_output(snapshot, plugin, filename="content.html", *, hook="50", extra_f
     directory = Path(snapshot.output_dir) / plugin
     directory.mkdir(parents=True, exist_ok=True)
     for name in (filename, *extra_files):
-        shutil.copyfile(FIXTURE, directory / name)
+        shutil.copyfile(captured_page(), directory / name)
     files = {name: {"size": (directory / name).stat().st_size, "mimetype": "text/html"} for name in (filename, *extra_files)}
     return ArchiveResult.objects.create(
         snapshot=snapshot,
@@ -384,7 +383,7 @@ def test_extension_uploads_share_stacks_without_sharing_files(
     from archivebox.core.routes_util import get_snapshot_host
 
     image = mimetype == "image/png"
-    server_bytes = (IMAGE_FIXTURE if image else FIXTURE).read_bytes()
+    server_bytes = (IMAGE_FIXTURE if image else captured_page()).read_bytes()
     extension_bytes = (IMAGE_FIXTURE.parents[1] / "icon.png" if image else IMAGE_FIXTURE.parents[1] / "index.html").read_bytes()
     assert server_bytes != extension_bytes
     server_path = Path(snapshot.output_dir) / server_plugin / filename
@@ -441,7 +440,7 @@ def test_papersdl_is_above_responses_regardless_of_output_size(snapshot, larger_
 
     outputs = snapshot.get_html_details_context()["archiveresults"]
     media = [output for output in outputs if output["output_group"] == "embedded_media"]
-    assert next(output for output in media if output["name"] == larger_plugin)["size"] == 2 * FIXTURE.stat().st_size
+    assert next(output for output in media if output["name"] == larger_plugin)["size"] == 2 * captured_page().stat().st_size
     assert [output["name"] for output in media] == ["papersdl", "responses"]
 
 
@@ -460,7 +459,7 @@ def test_equal_outputs_sort_by_whole_output_size_without_double_counting_hooks(s
     assert [output["name"] for output in metadata] == ["dns", "headers"]
     # Both hooks retain the shared path, but the plugin owns only three files.
     assert set(first_dns.output_file_map()) & set(second_dns.output_file_map())
-    assert metadata[0]["size"] == 3 * FIXTURE.stat().st_size
+    assert metadata[0]["size"] == 3 * captured_page().stat().st_size
     assert len(metadata[0]["result_ids"].split(",")) == 2
 
 
@@ -557,11 +556,11 @@ def test_filesystem_fallback_uses_directory_size_for_equal_outputs(snapshot):
         directory = Path(snapshot.output_dir) / plugin
         directory.mkdir(parents=True)
         for index in range(count):
-            shutil.copyfile(FIXTURE, directory / f"page-{index}.html")
+            shutil.copyfile(captured_page(), directory / f"page-{index}.html")
     context = snapshot.get_html_details_context(static_export_dir=Path(snapshot.output_dir))
     media = [output for output in context["archiveresults"] if output["output_group"] == "embedded_media"]
     assert [output["name"] for output in media] == ["git", "gallerydl"]
-    assert media[0]["size"] == 3 * FIXTURE.stat().st_size
+    assert media[0]["size"] == 3 * captured_page().stat().st_size
 
 
 def test_responses_html_card_requires_saved_html_and_keeps_gallery(snapshot):
@@ -624,12 +623,12 @@ def test_responses_html_thumbnail_is_passive_until_selected(snapshot, live_serve
         page.goto(shell)
         main = page.frame_locator("#main-frame")
         card = page.locator('.output-stack-html iframe[title="responses_html preview"]')
-        expect(card.content_frame.locator("h1")).to_have_text("ArchiveBox consolelog preview fixture")
-        expect(main.locator("pre.archivebox-text-preview")).to_have_text(FIXTURE.read_text())
-        assert "archivebox-consolelog-preview-fixture" not in messages
+        expect(card.content_frame.locator("h1")).to_have_text("Reading a tide table")
+        expect(main.locator("pre.archivebox-text-preview")).to_have_text(captured_page().read_text())
+        assert "tide-table-loaded" not in messages
         page.get_by_role("link", name="Preview responses_html", exact=True).click(timeout=5000)
-        expect(page.locator("#main-frame").content_frame.locator("h1")).to_have_text("ArchiveBox consolelog preview fixture")
-        assert messages.count("archivebox-consolelog-preview-fixture") == 1
+        expect(page.locator("#main-frame").content_frame.locator("h1")).to_have_text("Reading a tide table")
+        assert messages.count("tide-table-loaded") == 1
         # The gallery must retain its own address after a click and reload.
         page.locator(".output-stack-embedded_media").click()
         expect(page).to_have_url(shell + "?preview=1")
@@ -638,7 +637,7 @@ def test_responses_html_thumbnail_is_passive_until_selected(snapshot, live_serve
         page.reload()
         expect(main.locator("#gallery")).to_be_attached()
         expect(main.get_by_role("button", name="Icon grid")).to_have_attribute("aria-pressed", "true")
-        assert messages.count("archivebox-consolelog-preview-fixture") == 1
+        assert messages.count("tide-table-loaded") == 1
         browser.close()
 
 
@@ -1162,7 +1161,7 @@ def test_archivewebpage_screenshot_fills_card_on_snapshot_origin(snapshot, live_
     snapshot.status = snapshot.StatusChoices.SEALED
     snapshot.save(update_fields=["permissions", "status"])
     for plugin, filename, source, mime in (
-        ("archivewebpage", "archivewebpage.wacz", FIXTURE.parent / "memento/iframetest.wacz", "application/wacz"),
+        ("archivewebpage", "archivewebpage.wacz", Path(__file__).parent / "fixtures/memento/iframetest.wacz", "application/wacz"),
         ("screenshot", "screenshot.png", IMAGE_FIXTURE, "image/png"),
     ):
         path = Path(snapshot.output_dir) / plugin / filename
@@ -1221,10 +1220,7 @@ def test_stack_cover_and_expanded_card_load_same_document(snapshot, live_server,
         cover_viewer = cover.content_frame.locator("iframe")
         cover_viewer.wait_for()
         cover_viewer.content_frame.locator("#reader").wait_for()
-        assert (
-            cover_viewer.content_frame.locator("#reader").content_frame.locator("h1").inner_text(timeout=5000)
-            == "ArchiveBox consolelog preview fixture"
-        )
+        assert cover_viewer.content_frame.locator("#reader").content_frame.locator("h1").inner_text(timeout=5000) == "Reading a tide table"
         assert cover.get_attribute("loading") == "lazy"
         assert cover.get_attribute("fetchpriority") == "low"
         source = cover.get_attribute("src")
@@ -1236,8 +1232,7 @@ def test_stack_cover_and_expanded_card_load_same_document(snapshot, live_server,
         expanded_viewer.wait_for()
         expanded_viewer.content_frame.locator("#reader").wait_for()
         assert (
-            expanded_viewer.content_frame.locator("#reader").content_frame.locator("h1").inner_text(timeout=5000)
-            == "ArchiveBox consolelog preview fixture"
+            expanded_viewer.content_frame.locator("#reader").content_frame.locator("h1").inner_text(timeout=5000) == "Reading a tide table"
         )
         assert expanded.get_attribute("loading") == "lazy"
         assert expanded.get_attribute("fetchpriority") == "low"
@@ -1276,7 +1271,7 @@ def test_extension_mhtml_uses_html_stack_and_mhtml_viewer(snapshot, live_server,
             args=[f"--host-resolver-rules=MAP {host} 127.0.0.1"],
         )
         page = browser.new_page()
-        page.goto(FIXTURE.as_uri())
+        page.goto(captured_page().as_uri())
         saved_text = page.locator("h1").inner_text()
         mhtml = page.context.new_cdp_session(page).send("Page.captureSnapshot", {"format": "mhtml"})["data"]
         browser.close()
@@ -1889,7 +1884,7 @@ def test_refreshed_output_replaces_warm_replay_without_disabling_cache(snapshot,
             page = browser.new_page()
             page.goto(target, wait_until="domcontentloaded")
             frame = page.frame_locator("#main-frame").frame_locator("#document")
-            assert frame.locator("h1").inner_text() == "ArchiveBox consolelog preview fixture"
+            assert frame.locator("h1").inner_text() == "Reading a tide table"
             first_src = page.locator("#main-frame").get_attribute("src")
             assert first_src
             revision = parse_qs(urlsplit(first_src).query)["_abx_rev"]
@@ -1900,22 +1895,22 @@ def test_refreshed_output_replaces_warm_replay_without_disabling_cache(snapshot,
             # cache version must agree even when the snapshot row changed later.
             card = page.locator('.stack-cover iframe[title="singlefile card"]')
             asset = card.content_frame.locator("iframe")
-            assert asset.content_frame.locator("h1").inner_text() == "ArchiveBox consolelog preview fixture"
+            assert asset.content_frame.locator("h1").inner_text() == "Reading a tide table"
             card_src = asset.get_attribute("src")
             assert card_src
             assert parse_qs(urlsplit(first_src).query)["_abx_rev"] == parse_qs(urlsplit(card_src).query)["_abx_rev"]
             # A normal revisit must keep the same cache key, not a random timestamp.
             page.goto("about:blank")
             page.goto(target, wait_until="domcontentloaded")
-            assert frame.locator("h1").inner_text() == "ArchiveBox consolelog preview fixture"
+            assert frame.locator("h1").inner_text() == "Reading a tide table"
             assert page.locator("#main-frame").get_attribute("src") == first_src
-            output.write_text(output.read_text().replace("consolelog preview fixture", "refreshed preview fixture"))
+            output.write_text(output.read_text().replace("Reading a tide table", "Updated tide table"))
             with ThreadPoolExecutor(max_workers=1) as executor:
                 executor.submit(record_bytes).result()
             page.goto("about:blank")
             # Obtain fresh detail HTML while retaining the cached archive in this browser.
             page.goto(target.replace("/index.html", "/index.html?view=refreshed"), wait_until="domcontentloaded")
-            assert frame.locator("h1").inner_text() == "ArchiveBox refreshed preview fixture"
+            assert frame.locator("h1").inner_text() == "Updated tide table"
             refreshed_src = page.locator("#main-frame").get_attribute("src")
             assert refreshed_src and refreshed_src != first_src
             if selection:
@@ -1969,20 +1964,20 @@ def test_refreshed_card_replaces_warm_nested_output(snapshot, live_server, brows
             leaf = nested.content_frame
             if plugin in {"readability", "mercury", "defuddle"}:
                 leaf = leaf.frame_locator("#reader")
-            assert leaf.locator("h1").inner_text() == "ArchiveBox consolelog preview fixture"
+            assert leaf.locator("h1").inner_text() == "Reading a tide table"
             original_card = card.get_attribute("src")
             original_output = nested.get_attribute("src")
             page.goto("about:blank")
             page.goto(target, wait_until="domcontentloaded")
-            assert leaf.locator("h1").inner_text() == "ArchiveBox consolelog preview fixture"
+            assert leaf.locator("h1").inner_text() == "Reading a tide table"
             assert card.get_attribute("src") == original_card
             assert nested.get_attribute("src") == original_output
-            output.write_text(output.read_text().replace("consolelog preview fixture", "refreshed preview fixture"))
+            output.write_text(output.read_text().replace("Reading a tide table", "Updated tide table"))
             with ThreadPoolExecutor(max_workers=1) as executor:
                 executor.submit(update_result).result()
             page.goto("about:blank")
             page.goto(target + "?view=refreshed", wait_until="domcontentloaded")
-            assert leaf.locator("h1").inner_text() == "ArchiveBox refreshed preview fixture"
+            assert leaf.locator("h1").inner_text() == "Updated tide table"
             assert card.get_attribute("src") != original_card
             assert nested.get_attribute("src") != original_output
             assert card.get_attribute("loading") == "lazy"

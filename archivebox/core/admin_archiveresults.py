@@ -209,7 +209,7 @@ def render_archiveresults_list(archiveresults_qs, config=None, can_delete=False)
         if embed_path and result.status == "succeeded":
             output_link = build_snapshot_url(snapshot_id, embed_path, config=config)
         else:
-            output_link = build_snapshot_detail_url(result.snapshot.archive_path_from_db, config=config)
+            output_link = build_snapshot_detail_url(result.snapshot, config=config)
         output_link_attr = html.escape(output_link, quote=True)
 
         # Get version - try cmd_version field
@@ -706,7 +706,7 @@ class ArchiveResultAdmin(BaseModelAdmin):
                 queryset = self.get_queryset(request).filter(pk__in=selected)
                 if not queryset.exists():
                     snapshot = Snapshot.objects.filter(pk=request.GET.get("snapshot")).first()
-                    return redirect(build_snapshot_detail_url(snapshot.archive_path_from_db, request=request) if snapshot else request.path)
+                    return redirect(build_snapshot_detail_url(snapshot, request=request) if snapshot else request.path)
             except (ValidationError, ValueError):
                 return redirect(request.path)
             return delete_selected(self, request, queryset)
@@ -732,7 +732,7 @@ class ArchiveResultAdmin(BaseModelAdmin):
                     pk__in=request.POST.getlist(ACTION_CHECKBOX_NAME),
                 ).exists()
             ):
-                return redirect(build_snapshot_detail_url(handoff_snapshot.archive_path_from_db, request=request))
+                return redirect(build_snapshot_detail_url(handoff_snapshot, request=request))
             return response
         finally:
             self.list_per_page = saved_list_per_page
@@ -821,7 +821,7 @@ class ArchiveResultAdmin(BaseModelAdmin):
     def get_snapshot_view_url(self, result: ArchiveResult, request=None) -> str:
         request = request if request is not None else self.request
         return build_snapshot_detail_url(
-            result.snapshot.archive_path_from_db,
+            result.snapshot,
             request=request,
             config=request.archivebox_config,
         )
@@ -831,7 +831,7 @@ class ArchiveResultAdmin(BaseModelAdmin):
         config = request.archivebox_config
         output_path = get_snapshot_output_anchor(result.plugin, result.embed_path() or "")
         return build_snapshot_detail_url(
-            result.snapshot.archive_path_from_db,
+            result.snapshot,
             output_path=output_path,
             request=request,
             config=config,
@@ -912,7 +912,7 @@ class ArchiveResultAdmin(BaseModelAdmin):
         return format_html(
             '<a href="{}"><b><code>[{}]</code></b> &nbsp; {} &nbsp; {}</a><br/>',
             build_snapshot_detail_url(
-                result.snapshot.archive_path_from_db,
+                result.snapshot,
                 request=request,
                 config=request.archivebox_config,
             ),
@@ -1014,7 +1014,7 @@ class ArchiveResultAdmin(BaseModelAdmin):
         output_url = (
             build_snapshot_url(str(result.snapshot_id), embed_path, request=request, config=config)
             if result.status == "succeeded" and embed_path
-            else build_snapshot_detail_url(result.snapshot.archive_path_from_db, request=request, config=config)
+            else build_snapshot_detail_url(result.snapshot, request=request, config=config)
         )
         return format_html(
             '<a href="{}" class="output-link">↗️</a><pre>{}</pre>',

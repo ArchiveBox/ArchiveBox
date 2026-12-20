@@ -4,7 +4,7 @@ import pytest
 from django.test import RequestFactory
 
 from archivebox.misc.serve_static import serve_static_with_byterange_support
-from archivebox.tests.conftest import localhost_session
+from archivebox.tests.conftest import captured_page, localhost_session
 
 
 @pytest.mark.django_db
@@ -838,7 +838,7 @@ def test_directory_preview_requests_content_fit_without_changing_saved_html(tmp_
     from archivebox.config.common import get_config
 
     factory = RequestFactory()
-    source = Path(__file__).parent / "fixtures" / "consolelog_preview.html"
+    source = captured_page()
     (tmp_path / "singlefile.html").write_bytes(source.read_bytes())
 
     directory = serve_static_with_byterange_support(
@@ -866,7 +866,7 @@ def test_directory_preview_requests_content_fit_without_changing_saved_html(tmp_
 
 
 def test_raw_html_preview_shows_escaped_source_in_text_viewer(tmp_path: Path):
-    source = Path(__file__).parent / "fixtures" / "consolelog_preview.html"
+    source = captured_page()
     (tmp_path / source.name).write_bytes(source.read_bytes())
     request = RequestFactory().get(f"/{source.name}?preview=1&raw=1")
 
@@ -1470,7 +1470,7 @@ def test_document_mode_keeps_replay_policy(snapshot, client, mode):
     folder = snapshot.output_dir / "staticfile"
     folder.mkdir(parents=True)
     for filename in ("content.html", "content.md"):
-        original = (Path(__file__).parent / "fixtures/consolelog_preview.html").read_bytes()
+        original = captured_page().read_bytes()
         (folder / filename).write_bytes(original)
         url = urlsplit(build_snapshot_url(str(snapshot.id), f"staticfile/{filename}"))
         for view in ("source", "preview"):
