@@ -73,11 +73,11 @@
 .plugin-config-default code { font-size: 10px; color: var(--settings-muted); background: transparent; padding: 0; }
 #plugin-settings .plugin-config-control input:not([type="checkbox"]):not([type="range"]), #plugin-settings .plugin-config-control select, #plugin-settings .plugin-config-control textarea { display: block; width: 100%; min-width: 0; max-width: 100%; min-height: 32px; margin: 0; padding: 6px 9px; border: 1px solid var(--border-color, #d0d5dd); border-radius: 6px; color: var(--settings-text); background: var(--body-bg, #fff); box-shadow: 0 1px 2px #00000005; font-size: 12px; }
 #plugin-settings .plugin-config-control textarea { height: auto !important; min-height: 70px; resize: vertical; font: 11px/1.5 ui-monospace, monospace; }
-#plugin-settings .plugin-config-control .plugin-config-toggle { display: flex; justify-content: flex-end; float: none; width: auto; margin: 0; padding: 0; }
-#plugin-settings input[type="checkbox"] { appearance: none; -webkit-appearance: none; position: relative; flex: none; width: 40px; height: 24px; min-height: 24px; margin: 0; padding: 0; border: 1px solid #ceced5; border-radius: 20px; background: #dedee3; cursor: pointer; transition: background .15s; }
-#plugin-settings input[type="checkbox"]::before { content: ''; display: block; position: absolute; width: 20px; height: 20px; top: 1px; left: 1px; border-radius: 50%; background: var(--body-bg, #fff); box-shadow: 0 1px 3px #0003; transition: transform .15s; }
-#plugin-settings input[type="checkbox"]:checked { background: var(--settings-blue); border-color: var(--settings-blue); }
-#plugin-settings input[type="checkbox"]:checked::before { transform: translateX(16px); }
+:is(#plugin-settings, #archivebox-setup-wizard) .plugin-config-control .plugin-config-toggle { display: flex; justify-content: flex-end; float: none; width: auto; margin: 0; padding: 0; }
+:is(#plugin-settings, #archivebox-setup-wizard) input[type="checkbox"] { appearance: none; -webkit-appearance: none; position: relative; flex: none; width: 40px; height: 24px; min-height: 24px; margin: 0; padding: 0; border: 1px solid #ceced5; border-radius: 20px; background: #dedee3; cursor: pointer; transition: background .15s; }
+:is(#plugin-settings, #archivebox-setup-wizard) input[type="checkbox"]::before { content: ''; display: block; position: absolute; width: 20px; height: 20px; top: 1px; left: 1px; border-radius: 50%; background: var(--body-bg, #fff); box-shadow: 0 1px 3px #0003; transition: transform .15s; }
+:is(#plugin-settings, #archivebox-setup-wizard) input[type="checkbox"]:checked { background: var(--settings-blue); border-color: var(--settings-blue); }
+:is(#plugin-settings, #archivebox-setup-wizard) input[type="checkbox"]:checked::before { transform: translateX(16px); }
 #plugin-settings input.plugin-title-toggle { width: 52px; height: 32px; min-height: 32px; border-radius: 32px; }
 #plugin-settings input.plugin-title-toggle::before { width: 26px; height: 26px; top: 2px; left: 2px; }
 #plugin-settings input.plugin-title-toggle:checked::before { transform: translateX(20px); }
@@ -170,3 +170,13 @@
 .config-plugin-preview { display: inline-block; margin-top: 12px; border: 1px solid #dce0e7; border-radius: 8px; overflow: hidden; vertical-align: top; background: white; }
 .config-plugin-preview[hidden] { display: none; }
 .config-plugin-preview img { display: block; width: 144px; height: 90px; object-fit: cover; object-position: top; }
+
+.allauth-guides { display:flex; flex-wrap:wrap; gap:8px; margin:12px 0 16px; }
+:is(#plugin-settings, #archivebox-setup-wizard) .allauth-guides a {
+    display:inline-flex; align-items:center; justify-content:center; gap:7px; padding:8px 11px;
+    border:1px solid #d7dee6; border-radius:8px; background:white; color:#263548;
+    font:600 13px/1.4 var(--font-family-primary); text-decoration:none;
+}
+:is(#plugin-settings, #archivebox-setup-wizard) .allauth-guides a:hover { background:#f6f8fb; border-color:#9aaaba; }
+.allauth-guides img { width:19px; height:19px; object-fit:contain; }
+@media (max-width:540px) { .allauth-guides { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); } }

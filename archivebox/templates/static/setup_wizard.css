@@ -1,7 +1,41 @@
-#archivebox-setup-wizard { position:fixed; inset:0; z-index:2147483647; display:flex; align-items:center; justify-content:center; padding:24px; background:rgba(15,23,42,.68); color:#0f172a; font:14px/1.5 var(--font-family-primary); }
-#archivebox-setup-wizard .abx-setup-panel { box-sizing:border-box; width:min(1040px,100%); max-height:calc(100vh - 48px); overflow:auto; background:#fff; border-radius:12px; box-shadow:0 24px 70px rgba(0,0,0,.38); padding:24px; }
+html:has(#archivebox-setup-wizard[open]) { overflow: hidden; }
+#archivebox-setup-wizard {
+  --settings-blue:#aa1e55; --settings-text:#263548; --settings-muted:#5d6b7e; --body-bg:#fff; --body-fg:#263548; --hairline-color:#e0e6ec;
+  color-scheme: light; padding:0; border:0; border-radius:16px; background:#fff; color:#182536;
+  width:min(810px,calc(100vw - 32px)); max-width:none; max-height:none; margin:auto;
+  box-shadow:0 24px 72px #10182b4d; font:14px/1.5 var(--font-family-primary,system-ui);
+}
+#archivebox-setup-wizard::backdrop { background:#0f172a99; }
+#archivebox-setup-wizard:has([data-section][open]) { width:min(1120px,calc(100vw - 32px)); }
+#archivebox-setup-wizard .abx-setup-panel { display:flex; flex-direction:column; max-height:calc(100dvh - 40px); }
+#archivebox-setup-wizard .abx-setup-heading { padding:24px 28px 18px; }
+#archivebox-setup-wizard .abx-setup-sections { overflow:auto; overscroll-behavior:contain; border-block:1px solid #e1e6ed; }
+#archivebox-setup-wizard [data-section] { margin:0; padding:0; }
+#archivebox-setup-wizard [data-section]+[data-section] { border-top:1px solid #e9edf2; }
+#archivebox-setup-wizard [data-section]>summary {
+  display:grid; grid-template-columns:22px minmax(0,1fr) 12px; align-items:center; column-gap:14px;
+  padding:14px 28px; cursor:pointer; color:#233246; font:600 16px/1.4 var(--font-family-primary,system-ui);
+}
+#archivebox-setup-wizard summary::-webkit-details-marker { display:none; }
+#archivebox-setup-wizard [data-section]>summary:hover, #archivebox-setup-wizard [data-section][open]>summary { background:#f6f8fb; }
+#archivebox-setup-wizard [data-section]>summary:focus-visible { outline:2px solid #aa1e55; outline-offset:-3px; }
+#archivebox-setup-wizard [data-section]>summary small { grid-column:2; font-size:13px; font-weight:400; color:#667588; }
+#archivebox-setup-wizard [data-section]>summary::after { content:""; grid-area:1/3/3/4; width:7px; height:7px; border:solid #8391a1; border-width:0 2px 2px 0; transform:rotate(-45deg); }
+#archivebox-setup-wizard [data-section][open]>summary::after { transform:rotate(45deg); }
+.abx-setup-status { grid-area:1/1/3/2; width:22px; height:22px; background:center/contain no-repeat; }
+[data-status="ready"] .abx-setup-status { background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='m4 12 5 5 11-11' fill='none' stroke='%237bae96' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"); }
+[data-status="warning"] .abx-setup-status { background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M10.3 4a2 2 0 0 1 3.4 0l9 15a1.5 1.5 0 0 1-1.4 2H2.7a1.5 1.5 0 0 1-1.4-2Z' fill='%23e9912d'/%3E%3Cpath d='M12 9v5m0 3v.2' stroke='white' stroke-width='2' stroke-linecap='round'/%3E%3C/svg%3E"); }
+[data-status="pending"] .abx-setup-status::before { content:"…"; color:#8191a3; }
+#archivebox-setup-wizard .abx-setup-body { padding:6px 28px 22px; overflow-wrap:anywhere; }
+#archivebox-setup-wizard .abx-setup-body p { line-height:1.55; color:#48596d; }
+#archivebox-setup-wizard .abx-setup-body h3 { color:#263548; }
+#archivebox-setup-wizard .plugin-config-grid { margin:12px 0; }
+#archivebox-setup-wizard .plugin-config-field>label { grid-column:1; color:inherit; font-weight:600; overflow-wrap:anywhere; }
+#archivebox-setup-wizard .plugin-config-control :is(input:not([type=checkbox]),select,textarea) { box-sizing:border-box; width:100%; min-height:38px; padding:8px; font-size:14px; background:white; color:#233246; border:1px solid #bcc8d6; border-radius:6px; }
+#archivebox-setup-wizard .plugin-config-meta summary { color:#637184; font-size:12px; }
+#archivebox-setup-wizard iframe { width:100%; height:min(680px,60dvh); display:block; border:none; }
 #archivebox-setup-wizard .abx-setup-eyebrow { color:#aa1e55; font-size:12px; font-weight:800; text-transform:uppercase; letter-spacing:.08em; }
-#archivebox-setup-title { margin:4px 0 6px; font-size:24px; line-height:1.2; }
+#archivebox-setup-title { display:flex; flex-wrap:wrap; align-items:center; gap:8px 16px; margin:5px 0 0; color:#172637; font-size:24px; line-height:1.2; }
 #archivebox-setup-wizard .abx-setup-row { margin-top:18px; padding:16px; border:1px solid #dbe3ee; border-radius:9px; background:#fff; }
 #archivebox-setup-wizard .abx-setup-label { display:block; margin-bottom:7px; font-size:15px; font-weight:800; }
 #archivebox-setup-wizard .abx-question { margin:18px 0 0; padding:16px; border:1px solid #dbe3ee; border-radius:9px; }
@@ -28,17 +62,10 @@
 #archivebox-setup-wizard .abx-question.is-invalid legend { background:#fffafa; }
 #archivebox-setup-wizard .abx-question.is-collapsed { padding:8px 12px 10px; }
 #archivebox-setup-wizard .abx-question.is-collapsed .abx-question-status { margin:0; padding:3px 6px 0; background:transparent; }
-#archivebox-setup-wizard .abx-setup-control { box-sizing:border-box; width:100%; height:44px !important; min-height:44px !important; margin:0; padding:0 12px !important; border:1px solid #b8c4d4 !important; border-radius:7px; background:#fff !important; color:#0f172a !important; font:14px/normal var(--font-family-primary) !important; opacity:1 !important; }
-#archivebox-setup-wizard select.abx-setup-control { appearance:auto !important; -webkit-appearance:menulist !important; }
-#archivebox-setup-wizard select.abx-setup-control option { color:#0f172a !important; background:#fff !important; }
 #archivebox-setup-wizard .abx-mode-list { margin:12px 0 0; padding-left:22px; color:#475569; }
 #archivebox-setup-wizard .abx-mode-list li { margin:7px 0; padding-left:3px; }
 #archivebox-setup-effective-mode { margin-top:10px; padding:11px 12px; border-radius:7px; background:#eef6ff; color:#1e3a5f; font-weight:700; }
-#archivebox-setup-wizard .abx-permission-grid { display:grid; grid-template-columns:1fr 1fr; gap:10px 24px; }
-#archivebox-setup-wizard .abx-permissions-field { grid-column:1/-1; }
-#archivebox-setup-wizard .abx-permissions-label { display:block; margin-bottom:6px; font-weight:700; }
 #archivebox-setup-wizard .abx-check { display:flex; align-items:flex-start; gap:9px; color:#334155; }
-#archivebox-setup-wizard .abx-check input { width:18px; height:18px; margin-top:2px; }
 #archivebox-setup-wizard .abx-preview { margin-top:22px; padding-top:20px; border-top:2px solid #e2e8f0; }
 #archivebox-setup-preview-title { margin:0 0 5px; font-size:18px; }
 #archivebox-setup-wizard .abx-preview-copy { margin:0 0 12px; color:#64748b; }
@@ -52,16 +79,25 @@
 #archivebox-setup-wizard .abx-risk-list { margin:12px 0 0; padding:0; list-style:none; }
 #archivebox-setup-wizard .abx-risk-list li { margin:7px 0; padding:10px 12px; border-radius:7px; background:#fff7ed; color:#7c2d12; }
 #archivebox-setup-wizard #archivebox-setup-review:disabled { cursor:not-allowed !important; background:#94a3b8 !important; opacity:.75; }
-#archivebox-setup-wizard .abx-setup-actions { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px; margin-top:22px; }
-#archivebox-setup-validation { flex:1; min-width:260px; padding:10px 12px; border-radius:7px; background:#fff7ed; color:#7c2d12; font-weight:700; }
+#archivebox-setup-wizard .abx-setup-actions { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px; padding:16px 28px; }
+#archivebox-setup-validation { flex:1; min-width:0; overflow-wrap:anywhere; padding:10px 12px; border-radius:7px; background:#fff7ed; color:#7c2d12; font-weight:700; }
 #archivebox-setup-validation.is-testing { background:#eef6ff; color:#1e3a5f; }
-#archivebox-setup-validation.is-success { background:#ecfdf5; color:#065f46; }
+#archivebox-setup-validation.is-success { background:transparent; color:#41715e; padding-left:0; }
 #archivebox-setup-wizard .abx-button { border:1px solid #94a3b8; border-radius:7px; padding:9px 14px; background:#fff; color:#334155; font-weight:700; cursor:pointer; }
-#archivebox-setup-wizard .abx-button-primary { border:0; padding:10px 16px; background:#aa1e55; color:#fff; font-weight:800; }
+#archivebox-setup-wizard .abx-button-primary { border:0; padding:12px 22px; font-size:15px; background:#aa1e55; color:#fff; font-weight:800; }
 #archivebox-setup-wizard code { padding:1px 4px; border-radius:4px; background:#eef2f7; color:#334155; }
+#archivebox-setup-wizard #archivebox-setup-title code { font:14px/1.5 ui-monospace,monospace; overflow-wrap:anywhere; }
 @media (max-width:760px) {
-  #archivebox-setup-wizard { padding:8px !important; }
-  #archivebox-setup-wizard .abx-setup-panel { max-height:calc(100vh - 16px); padding:16px; }
-  #archivebox-setup-wizard .abx-permission-grid { grid-template-columns:1fr; }
+  #archivebox-setup-wizard, #archivebox-setup-wizard:has([data-section][open]) { width:calc(100vw - 16px); }
+  #archivebox-setup-wizard .abx-setup-panel { max-height:calc(100dvh - 16px); }
+  #archivebox-setup-wizard [data-section]>summary { padding:12px 14px; column-gap:10px; font-size:15px; }
+  #archivebox-setup-wizard .abx-setup-heading, #archivebox-setup-wizard .abx-setup-actions { padding:12px 16px; }
+  #archivebox-setup-wizard .abx-setup-body { padding:4px 12px 14px; }
+  #archivebox-setup-wizard .plugin-config-field { display:flex; flex-direction:column; gap:6px; padding:12px; }
+  #archivebox-setup-wizard .plugin-config-control { align-self:stretch; }
+  #archivebox-setup-wizard #archivebox-setup-validation { padding:4px; font-size:12px; max-height:15dvh; overflow:auto; }
+  #archivebox-setup-wizard .abx-button-primary { padding:12px 14px; }
+  #archivebox-setup-title { font-size:20px; }
+  #archivebox-setup-wizard .abx-question { min-width:0; padding:10px; }
   #archivebox-setup-wizard .abx-preview-row { grid-template-columns:1fr; }
 }

@@ -1,9 +1,22 @@
-{% load core_tags %}
+{% load core_tags static %}
 {% regroup fields by section_label as sections %}
 {% for section in sections %}
 <div class="config-field-section">
     {% if plugin.is_core and plugin.name != 'crawl_defaults' and section.grouper != 'Server' %}
         <h3 class="config-section-heading">{{ section.grouper }}</h3>
+    {% endif %}
+    {% if section.list.0.key == "ALLAUTH_ENABLED" %}
+        {# Serve provider logos from github.com/gilbarbara/logos locally so opening settings stays private. #}
+        <nav class="allauth-guides" aria-label="django-allauth setup guides">
+            <a href="https://docs.allauth.org/en/latest/socialaccount/providers/google.html" target="_blank" rel="noopener noreferrer"><img src="{% static 'allauth/google.svg' %}" alt="" width="19" height="19">Google</a>
+            <a href="https://docs.allauth.org/en/latest/socialaccount/providers/github.html" target="_blank" rel="noopener noreferrer"><img src="{% static 'allauth/github.svg' %}" alt="" width="19" height="19">GitHub</a>
+            <a href="https://docs.allauth.org/en/latest/socialaccount/providers/microsoft.html" target="_blank" rel="noopener noreferrer"><img src="{% static 'allauth/microsoft.svg' %}" alt="" width="19" height="19">Azure AD</a>
+            <a href="https://docs.allauth.org/en/latest/socialaccount/providers/okta.html" target="_blank" rel="noopener noreferrer"><img src="{% static 'allauth/okta.svg' %}" alt="" width="19" height="19">Okta</a>
+            <a href="https://docs.allauth.org/en/latest/socialaccount/providers/auth0.html" target="_blank" rel="noopener noreferrer"><img src="{% static 'allauth/auth0.svg' %}" alt="" width="19" height="19">Auth0</a>
+            <a href="https://docs.allauth.org/en/latest/socialaccount/providers/gitlab.html" target="_blank" rel="noopener noreferrer"><img src="{% static 'allauth/gitlab.svg' %}" alt="" width="19" height="19">GitLab</a>
+            <a href="https://docs.allauth.org/en/latest/socialaccount/providers/oauth2.html" target="_blank" rel="noopener noreferrer"><img src="{% static 'allauth/oauth2.svg' %}" alt="" width="19" height="19">OAuth 2.0</a>
+            <a href="https://docs.allauth.org/en/latest/socialaccount/providers/index.html" target="_blank" rel="noopener noreferrer">All providers ↗</a>
+        </nav>
     {% endif %}
     <div class="plugin-config-grid">
         {% for field in section.list %}{% plugin_config_field plugin field %}{% endfor %}

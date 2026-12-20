@@ -169,6 +169,8 @@ async function main() {
   });
   const page = await browser.newPage();
 
+  page.on("pageerror", error => console.error(error.message));
+  page.on("response", response => {if (response.status() >= 400) console.error(response.url(), response.status())});
   await page.goto(config.loginUrl, {waitUntil: "networkidle2", timeout: 15000});
   const firstAdminForm = await page.$("#first-admin-form");
   if (!firstAdminForm) throw new Error("First admin setup form was not shown");
@@ -188,6 +190,55 @@ async function main() {
   ]);
   await page.waitForSelector("#archivebox-setup-wizard", {timeout: 15000});
 
+  const sections = await page.$$eval("#archivebox-setup-wizard details[data-section]", rows =>
+    rows.map(row => [row.dataset.section, row.open]));
+  if (JSON.stringify(sections) !== JSON.stringify(["ingress","auth","permissions","storage","providers","persona"].map(name => [name,false]))) {
+    throw new Error("Expected six collapsed setup sections: " + JSON.stringify(sections));
+  }
+  if (await page.$("#archivebox-setup-wizard [data-config-key=PUBLIC_INDEX], #archivebox-setup-public-index")) {
+    throw new Error("Setup exposed the public index setting");
+  }
+  await page.waitForSelector('[data-section="providers"][data-status="warning"]');
+  await page.waitForSelector('[data-section="permissions"] select[data-config-key="PERMISSIONS"]');
+  const modes = await page.$$eval('[data-section="ingress"] select option', list => list.map(option => option.value));
+  if (JSON.stringify(modes) !== JSON.stringify(["auto", "safe-subdomains-fullreplay", "safe-onedomain-nojsreplay", "unsafe-onedomain-noadmin", "danger-onedomain-fullreplay"])) {
+    throw new Error("Missing Machine security modes: " + JSON.stringify(modes));
+  }
+  await page.click('[data-section="auth"] > summary');
+  const guides = await page.$$eval('[data-auth] .allauth-guides a', links => links.map(link => link.href));
+  for (const slug of ["google", "github", "microsoft", "okta", "oauth2", "auth0", "gitlab", "index"]) {
+    if (!guides.includes("https://docs.allauth.org/en/latest/socialaccount/providers/" + slug + ".html")) {
+      throw new Error("Missing django-allauth guide for " + slug);
+    }
+  }
+  await page.waitForSelector('[data-auth] input[data-config-key="LDAP_ENABLED"]');
+  await page.waitForSelector('[data-auth] input[data-config-key="ALLAUTH_ENABLED"]');
+  await page.select('[data-auth] select[data-config-key="REGISTRATION_MODE"]', 'open');
+  await page.click('[data-section="auth"] > summary');
+  for (const [section, selector] of [
+    ["storage", ".storage .providers input[value=local]:checked"],
+    ["providers", "#providers[open] [data-config-key=OPENCODE_ENABLED]"],
+    ["persona", "#plugin-panel-system-crawl_defaults [data-config-key=CRAWL_MAX_URLS]"],
+  ]) {
+    await page.click('[data-section="' + section + '"] > summary');
+    const frame = await (await page.$('[data-section="' + section + '"] iframe')).contentFrame();
+    await frame.waitForSelector(selector);
+    if (await frame.$("#archivebox-setup-wizard")) throw Error("Nested setup wizard in " + section);
+    if (section === "persona") {
+      await frame.waitForSelector('[data-plugin=crawl_defaults][aria-selected=true]');
+      const count = await frame.waitForSelector('#plugin-panel-system-crawl_defaults input[type=number]', {visible: true});
+      await count.focus();
+      await count.evaluate(input => input.select());
+      await count.type("371");
+      await page.keyboard.press("Tab");
+    }
+    await page.click('[data-section="' + section + '"] > summary');
+  }
+  await page.click('[data-section="permissions"] > summary');
+  if (await page.$eval('[data-section="permissions"] select', input => input.value !== 'private') ||
+      await page.$eval('[data-section="permissions"] input[type=checkbox]', input => input.checked)) {
+    throw new Error("Fresh setup should default to private snapshots and admin-only submissions");
+  }
   const originalViewport = page.viewport();
   await page.setViewport({width: 390, height: 844});
   const mobileLayout = await page.$eval("#archivebox-setup-archivedotorg", (input) => {
@@ -218,6 +269,16 @@ async function main() {
     throw new Error("Could not turn off Wayback submission in the setup wizard");
   }
 
+  await page.click('[data-section="ingress"] > summary');
+  const base = await page.waitForSelector('[data-section="ingress"] input[data-config-key="BASE_URL"]', {visible:true});
+  const origin = await base.evaluate(input => input.value);
+  await base.evaluate(input => input.select());
+  await base.type(origin + '/archive');
+  if (!await page.$('#archivebox-setup-review:disabled') || !await page.$('[data-section="ingress"][data-status="warning"]')) {
+    throw Error("A BASE_URL containing a path should block setup");
+  }
+  await base.evaluate(input => input.select());
+  await base.type(origin);
   await page.$eval(
     'input[name="archivebox-hosting-location"][value="private"]',
     (input) => input.click(),
@@ -229,7 +290,7 @@ async function main() {
   if (!privateHostingSelected) throw new Error("Private Server option was not selected");
   await page.$eval('input[name="archivebox-dns-mode"][value="single"]', (input) => input.click());
   await page.$eval('input[name="archivebox-tls-mode"][value="none"]', (input) => input.click());
-  await page.select("#archivebox-setup-security-mode", "safe-onedomain-nojsreplay");
+  await page.select('[data-section="ingress"] select', "safe-onedomain-nojsreplay");
   await page.waitForFunction(
     () => !document.querySelector("#archivebox-setup-review").disabled,
     {timeout: 30000},
@@ -239,17 +300,9 @@ async function main() {
     page.$eval("#archivebox-setup-review", (button) => button.click()),
   ]);
 
-  await page.waitForFunction(() => {
-    const value = document.querySelector('input[name="config"]')?.value || "{}";
-    const saved = JSON.parse(value);
-    const wayback = document.querySelector('#plugin-settings input[type="checkbox"][data-config-key="ARCHIVEDOTORG_ENABLED"]');
-    return saved.BASE_URL && saved.SERVER_SECURITY_MODE === "safe-onedomain-nojsreplay"
-      && wayback && !wayback.checked;
-  }, {timeout: 15000});
-  await Promise.all([
-    page.waitForNavigation({waitUntil: "networkidle2", timeout: 15000}),
-    page.$eval('button[name="_continue"][form="machine_form"]', (button) => button.click()),
-  ]);
+  if (await page.$("#machine_form, #archivebox-setup-wizard")) {
+    throw new Error("Finish setup should save directly and return to the admin");
+  }
   await page.reload({waitUntil: "networkidle2", timeout: 15000});
   if (await page.$("#archivebox-setup-wizard")) {
     throw new Error("Setup wizard remained visible after BASE_URL was saved");
@@ -260,7 +313,7 @@ async function main() {
 }
 
 main().catch((error) => {
-  console.error(String(error));
+  console.error(error.stack);
   process.exit(1);
 });
 """
@@ -861,10 +914,22 @@ def test_unconfigured_public_host_superuser_can_reach_setup_wizard(tmp_path: Pat
         ("BASE_URL", f"http://{public_host}"),
         ("SERVER_SECURITY_MODE", "safe-onedomain-nojsreplay"),
         ("ARCHIVEDOTORG_ENABLED", "false"),
+        ("PERMISSIONS", "private"),
+        ("PUBLIC_ADD_VIEW", "false"),
+        ("REGISTRATION_MODE", "open"),
     ):
         config_result = run_archivebox_cmd(["config", "--get", key], cwd=tmp_path, env=env, timeout=60)
         assert config_result.returncode == 0, config_result.stderr or config_result.stdout
         assert expected in config_result.stdout
+
+    import sqlite3
+
+    with sqlite3.connect(tmp_path / "index.sqlite3") as db:
+        row = db.execute("SELECT config FROM personas_persona WHERE name = 'Default'").fetchone()
+        assert row
+        persona = json.loads(row[0])
+        assert persona["PERMISSIONS"] == "private"
+        assert persona["CRAWL_MAX_URLS"] == 371
 
     compose_text = (Path(__file__).resolve().parents[2] / "docker-compose.yml").read_text()
     compose = yaml.safe_load(compose_text)

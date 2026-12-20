@@ -1,8 +1,30 @@
 {% extends "admin/base.html" %}
 {% load core_tags %}
-{% block footer %}{{ block.super }}{% plugin_ui "importers/providers" %}{% endblock %}
+{% block footer %}
+{{ block.super }}
+{% plugin_ui "importers/providers" %}
+{% if setup_editor %}
+  <style>
+    /* The wizard supplies the title and disclosure. Keep the plugin's two panes
+       together in their own document so its form and Machine IDs stay local. */
+    #providers { width: 100%; height: 100%; max-height: 100%; border-radius: 0; box-shadow: none; }
+    #providers::backdrop { background: transparent; }
+    #providers header { display: none; }
+    #providers .panes { height: 100%; }
+    @media (max-width: 840px), (max-height: 500px) { #providers .panes { height: calc(100% - 60px); } }
+  </style>
+  <button hidden data-opencode-providers type="button"></button>
+  <script>
+    const providers = document.getElementById('providers');
+    if (providers) {
+      providers.addEventListener('cancel', event => event.preventDefault());
+      document.querySelector('[data-opencode-providers]').click();
+    }
+  </script>
+{% endif %}
+{% endblock %}
 {% block extrahead %}{{ block.super }}{{ form.media }}{% endblock %}
 {% block title %}{{ title }}{% endblock %}
 {% block extrastyle %}{{ block.super }}{% include "importers/style.html" %}{% endblock %}
 {% block breadcrumbs %}<div class="breadcrumbs"><a href="{% url 'admin:index' %}">Home</a> &rsaquo; <a href="{% url 'importers:index' %}">Importers</a>{% if source %} &rsaquo; {{ source.name }}{% endif %}</div>{% endblock %}
-{% block content %}<main class="importers">{% block importer_content %}{% endblock %}</main>{% endblock %}
+{% block content %}{% if not setup_editor %}<main class="importers">{% block importer_content %}{% endblock %}</main>{% endif %}{% endblock %}

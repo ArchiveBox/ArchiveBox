@@ -127,11 +127,12 @@
 {% block breadcrumbs %}<div class="breadcrumbs"><a href="{% url 'admin:index' %}">Home</a> &rsaquo; Storage setup</div>{% endblock %}
 {% block content %}
 <main class="storage">
-  <h1>Storage setup</h1>
+  {% if not setup_editor %}<h1>Storage setup</h1>{% endif %}
   {% if provider %}
   <form method="post" autocomplete="off">{% csrf_token %}
   {% else %}
   <form method="get" action="{% url 'storage:configure' %}">
+    {% if setup_editor %}<input type="hidden" name="setup" value="1">{% endif %}
   {% endif %}
     {% firstof provider form.provider.value as destination %}
     {# Brand marks from github.com/gilbarbara/logos, served locally so setup never contacts a provider for artwork. #}
@@ -148,7 +149,7 @@
         <strong>{% firstof provider_name current %}</strong>
         {% if upload %}<span class="uploading">● Automatic uploads</span>{% endif %}
       </div>
-      {% if provider %}<a href="{% url 'storage:index' %}">Change</a>{% endif %}
+      {% if provider %}<a href="{% url 'storage:index' %}{% if setup_editor %}?setup=1{% endif %}">Change</a>{% endif %}
     </header>
     <section class="details">
     {% if not provider %}
@@ -207,7 +208,7 @@
       {% if not provider or provider == "s3" %}
       <span class="hosting">Self-host with <a href="https://www.min.io/" target="_blank" rel="noopener noreferrer">MinIO</a> or <a href="https://www.truenas.com/download/" target="_blank" rel="noopener noreferrer">TrueNAS</a></span>
       {% endif %}
-      {% if provider %}<a href="{% url 'storage:index' %}">Cancel</a><button type="submit">Save connection</button>
+      {% if provider %}<a href="{% url 'storage:index' %}{% if setup_editor %}?setup=1{% endif %}">Cancel</a><button type="submit">Save connection</button>
       {% else %}<button type="submit">Continue →</button>{% endif %}
     </footer>
   </form>

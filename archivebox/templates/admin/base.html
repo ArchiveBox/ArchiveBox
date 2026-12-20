@@ -123,8 +123,8 @@
 
         <div id="container">
             {# On narrow screens the warning takes up space. Include it in the viewport height so it cannot push pagination offscreen. #}
-            {% system_warnings_banner %}
-            {% if not is_popup %}
+            {% if not setup_editor %}{% system_warnings_banner %}{% endif %}
+            {% if not is_popup and not setup_editor %}
                 <div id="header" role="banner">
                     <div id="branding">
                         <h1 id="site-name">

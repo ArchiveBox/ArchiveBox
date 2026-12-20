@@ -7,6 +7,7 @@ from django.contrib import messages
 from django.core.exceptions import PermissionDenied
 from django.http import JsonResponse
 from django.shortcuts import redirect, render
+from django.urls import reverse
 from django.views.decorators.debug import sensitive_post_parameters
 from django.views.decorators.http import require_http_methods, require_POST
 
@@ -44,13 +45,13 @@ def configure(request):
         raise PermissionDenied
     selection = DestinationForm(request.GET)
     if not selection.is_valid():
-        return redirect("storage:index")
+        return redirect(reverse("storage:index", query={"setup": "1"} if request.GET.get("setup") == "1" else None))
     provider = selection.cleaned_data["provider"]
     form = ConnectionForm(provider, request.POST if request.method == "POST" else None)
     if request.method == "POST" and form.is_valid():
         save_connection(form.connection())
         messages.success(request, "Storage saved. Restart each ArchiveBox server to apply the change.")
-        return redirect("storage:index")
+        return redirect(reverse("storage:index", query={"setup": "1"} if request.GET.get("setup") == "1" else None))
     return render(
         request,
         "storage/index.html",

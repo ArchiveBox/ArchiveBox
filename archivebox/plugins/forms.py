@@ -406,6 +406,16 @@ class PluginConfigFormMixin:
                 group = "crawl_defaults"
                 if getattr(self, "system_settings", False) and section != "ARCHIVING_CONFIG":
                     group = "authentication" if section in section_labels else "server"
+                # These server settings have a closed set of accepted values.
+                # Both System Settings and first-run setup use the same select.
+                if key == "SERVER_SECURITY_MODE":
+                    from archivebox.config.schema import ServerConfig
+
+                    schema = {**schema, "enum": list(ServerConfig.SERVER_SECURITY_MODES)}
+                elif key == "PERMISSIONS":
+                    from archivebox.core.permissions import PERMISSIONS_CHOICES
+
+                    schema = {**schema, "enum": [value for value, _label in PERMISSIONS_CHOICES]}
                 field = self._build_plugin_config_field("archivebox", key, schema, runtime_config)
                 field["section_label"] = (
                     "" if group == "crawl_defaults" else section_labels.get(section, _config_label(section.removesuffix("_CONFIG")))

@@ -10,6 +10,23 @@ def _request_scheme(request) -> str:
     return request.scheme or "http"
 
 
+def is_setup_editor(request, config):
+    """Keep first-run layout and same-origin framing limited to the editors."""
+    return (
+        request.GET.get("setup") == "1"
+        and not config.BASE_URL
+        and getattr(request.user, "is_superuser", False)
+        and getattr(request.resolver_match, "view_name", "")
+        in {
+            "storage:index",
+            "storage:configure",
+            "admin:personas_persona_change",
+            "importers:index",
+            "admin:machine_machine_change",
+        }
+    )
+
+
 def get_setup_wizard_context(request, config) -> dict[str, Any]:
     """Build the first-run setup context when ``BASE_URL`` is unset."""
     context = {
@@ -39,11 +56,35 @@ def get_setup_wizard_context(request, config) -> dict[str, Any]:
     machine_admin_url = ""
     if is_superuser:
         try:
-            from archivebox.config.common import get_request_config
+            from django.urls import reverse
+            from archivebox.config.common import find_config_source, get_request_config
+            from archivebox.core.models import Snapshot
+            from archivebox.personas.models import Persona
+            from archivebox.plugins.discovery import get_opencode_provider_keys
             from archivebox.machine.models import Machine
 
-            machine_admin_url = f"/admin/machine/machine/{Machine.current().id}/change/"
-            context["archivedotorg_enabled"] = get_request_config(request, resolve_plugins=True).ARCHIVEDOTORG_ENABLED
+            machine = Machine.current()
+            machine_admin_url = reverse("admin:machine_machine_change", args=[machine.pk])
+            current = get_request_config(request, resolve_plugins=True)
+            values = current.model_dump()
+            persona = Persona.get_or_create_named(current.DEFAULT_PERSONA)
+            # Init creates the default persona before first login. Only propose
+            # private for a fresh collection, preserving explicit visibility.
+            if find_config_source("PERMISSIONS", values, machine=machine) == "Default":
+                if persona.config != {"PERMISSIONS": "public"} or Snapshot.objects.exists():
+                    context["permissions"] = persona.permissions
+                else:
+                    context["permissions"] = "private"
+            context.update(
+                archivedotorg_enabled=current.ARCHIVEDOTORG_ENABLED,
+                persona_name=current.DEFAULT_PERSONA,
+                persona_url=reverse("admin:personas_persona_change", args=[persona.pk]),
+                has_provider=any(
+                    str(values.get(key) or "").strip()
+                    for key in get_opencode_provider_keys()
+                    if key.endswith("_API_KEY") or key == "OPENAI_COMPATIBLE_BASE_URL"
+                ),
+            )
         except (ImportError, RuntimeError, TypeError, ValueError):
             machine_admin_url = ""
 

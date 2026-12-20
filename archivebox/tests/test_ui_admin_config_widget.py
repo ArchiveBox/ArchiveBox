@@ -274,12 +274,21 @@ def test_unconfigured_superuser_banner_uses_browser_assisted_setup_wizard():
     assert html.count('id="archivebox-setup-wizard"') == 1
     assert 'id="archivebox-system-warning-banner"' not in html
     assert "⚠ base_url not set" not in html
-    assert "Setup access to your ArchiveBox Server: <code>archivebox.example.test:5797</code>" in html
-    assert 'id="archivebox-setup-base-url"' in html
-    assert 'id="archivebox-setup-security-mode"' in html
-    assert 'id="archivebox-setup-public-index"' in html
-    assert 'id="archivebox-setup-public-add"' in html
-    assert 'id="archivebox-setup-permissions"' in html
+    assert "Set up ArchiveBox <code>archivebox.example.test:5797</code>" in html
+    from lxml import html as html_parser
+
+    rows = html_parser.fromstring(html).xpath("//details[@data-section]")
+    assert [row.get("data-section") for row in rows] == ["ingress", "auth", "permissions", "storage", "providers", "persona"]
+    assert not any("open" in row.attrib for row in rows)
+    assert [row.get("data-status") for row in rows] == ["pending", "ready", "ready", "ready", "warning", "ready"]
+    assert "Set up your Archiving Persona (Login and Configuration Profile)" in html
+    for key in ("BASE_URL", "SERVER_SECURITY_MODE", "PUBLIC_ADD_VIEW", "PERMISSIONS"):
+        assert f'data-setting="{key}"' in html
+    assert "data-auth" in html
+    assert 'data-src="/admin/storage/setup/?setup=1"' in html
+    assert 'data-src="/admin/importers/?setup=1"' in html
+    assert "#plugin-panel-system-crawl_defaults" in html
+    assert 'id="archivebox-setup-public-index"' not in html
     assert 'id="archivebox-setup-archivedotorg" type="checkbox" checked' in html
     assert "Send public snapshots to the Wayback Machine" in html
     assert 'id="archivebox-setup-effective-mode"' in html
@@ -308,11 +317,11 @@ def test_unconfigured_superuser_banner_uses_browser_assisted_setup_wizard():
     assert 'id="archivebox-setup-review" disabled' in html
     assert "as BASE_URL below" not in html
     assert "Required:" not in html
-    assert "safe-onedomain-nojsreplay" in html
+    assert "safe-onedomain-nojsreplay" in SETUP_WIZARD_JS
     assert "simplest self-hosted setup" in html
-    assert "safe-subdomains-fullreplay" in html
-    assert "unsafe-onedomain-noadmin" in html
-    assert "danger-onedomain-fullreplay" in html
+    assert "safe-subdomains-fullreplay" in SETUP_WIZARD_JS
+    assert "unsafe-onedomain-noadmin" in SETUP_WIZARD_JS
+    assert "danger-onedomain-fullreplay" in SETUP_WIZARD_JS
     assert "Wildcard DNS" in html
     assert "Modern browsers support wildcard <code>*.archivebox.localhost</code> with no DNS or HTTPS setup required." in html
     assert "A archivebox.example.com" in html
@@ -329,10 +338,11 @@ def test_unconfigured_superuser_banner_uses_browser_assisted_setup_wizard():
     assert "In-browser WARC viewing will be disabled unless using <code>localhost</code> or HTTPS" in html
     assert "BASE_URL" in html
     assert "SERVER_SECURITY_MODE" in html
-    assert "PUBLIC_INDEX" in html
+    assert "PUBLIC_INDEX" not in html
+    assert "PUBLIC_SNAPSHOTS" not in html
     assert "PUBLIC_ADD_VIEW" in html
-    assert "Be careful archiving any secret URLs or private share URLs" in html
-    assert "Beware capturing / viewing archives of URLs that contain malicious JS" in html
+    assert "saved URLs may contain private share tokens or other secrets" in SETUP_WIZARD_JS
+    assert "Anonymous visitors can submit malicious or private/intranet URLs" in SETUP_WIZARD_JS
     assert "PERMISSIONS" in html
     assert "/admin/machine/machine/current/change/" in html
     assert "setup_wizard.css" in html
