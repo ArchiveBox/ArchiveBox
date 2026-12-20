@@ -2623,8 +2623,9 @@ class AddView(UserPassesTestMixin, FormView):
             for field, key in (("allowlist", "URL_ALLOWLIST"), ("denylist", "URL_DENYLIST")):
                 if form.add_prefix(f"url_filters_{field}") in form.data:
                     config[key] = url_filters.get(field, "")
-        if bool(url_filters.get("only_new")) != bool(effective_config.ONLY_NEW):
-            config["ONLY_NEW"] = bool(url_filters.get("only_new"))
+        # The checkbox is a submission choice. Workers freeze crawls without
+        # the web server's environment, even when it matches the posted value.
+        config["ONLY_NEW"] = bool(url_filters.get("only_new"))
         crawl, _snapshots = add(
             urls=urls,
             depth=depth,
