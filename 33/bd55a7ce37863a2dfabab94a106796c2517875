@@ -1,0 +1,72 @@
+archivebox/tests/test_server_security_browser.py
+  s_7ff33905cbfb0d::t_6febc094d835bb 172-173,193-241,272
+  s_7914a6170e56a3::t_e2370b6e4c19fb 273-281,293,303-305,316,917-919,925-933
+archivebox/core/context_processors.py
+  s_7ff33905cbfb0d::t_dc80a24988f989 29,32,34,41
+archivebox/core/middleware.py
+  s_7914a6170e56a3::t_a5fb540bbc882f 160-166,346-350
+archivebox/core/setup_wizard.py
+  s_7ff33905cbfb0d::t_5d81744c0450be 13-29,59-63,66-87
+archivebox/importers/templates/importers/base.html
+  s_7914a6170e56a3::t_45319e21deddc1 3-25,30
+archivebox/plugins/forms.py
+  s_7914a6170e56a3::t_7c41f03cb3553c 409-418
+archivebox/storage/templates/storage/index.html
+  s_7914a6170e56a3::t_87d868d79bc9b6 130,135,152,211
+archivebox/storage/views.py
+  s_7914a6170e56a3::t_af6d32ffc7ae7c 10,48,54
+archivebox/templates/admin/base.html
+  s_7914a6170e56a3::t_ef4a41f7aff6ab 126-127
+archivebox/templates/admin/personas/persona/change_form.html
+  s_7914a6170e56a3::t_8a3e75d8d3573f 12-16
+archivebox/templates/core/setup_wizard.html
+  s_7914a6170e56a3::t_ab31c10f1179c8 1-6,8,10,12-23,25-35,103-142,144-145,148
+archivebox/templates/plugins/config_field_sections.html
+  s_7914a6170e56a3::t_e83dbd3be5d35f 1,8-20
+archivebox/templates/static/allauth/auth0.svg
+  s_7914a6170e56a3::t_b4de041ff0ebeb 1-7
+archivebox/templates/static/allauth/github.svg
+  s_7914a6170e56a3::t_cee3f05a964e2a 1-6
+archivebox/templates/static/allauth/gitlab.svg
+  s_7914a6170e56a3::t_da2d83fe1b2cf8 1-10
+archivebox/templates/static/allauth/google.svg
+  s_7914a6170e56a3::t_6302a274259cf9 1-9
+archivebox/templates/static/allauth/microsoft.svg
+  s_7914a6170e56a3::t_ea18df98875a6a 1-10
+archivebox/templates/static/allauth/oauth2.svg
+  s_7914a6170e56a3::t_f9174c46713380 1-61
+archivebox/templates/static/allauth/okta.svg
+  s_7914a6170e56a3::t_115c0b124bca27 1-7
+archivebox/templates/static/plugins/config.css
+  s_7914a6170e56a3::t_ca6aa218ac1b44 76-80,173-182
+archivebox/templates/static/setup_wizard.css
+  s_7914a6170e56a3::t_b638ebc27bf6bc 1-36,38,82-83,85,87,89,91-101
+archivebox/templates/static/setup_wizard.js
+  s_7ff33905cbfb0d::t_25429d7e01a1f9 1,5,20-118,168-170,195,198-199,203,259,290,331,387,510-511,515,526-536,538-597,600-607
+archivebox/tests/test_ui_admin_config_widget.py
+  s_7ff33905cbfb0d::t_115842a86dd4c4 277-291,320,322-324,341-342,344-345
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "33bd55a7ce37863a2dfabab94a106796c2517875",
+  "prompts": {},
+  "sessions": {
+    "s_7914a6170e56a3": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a28ff6-b61d-7b93-8fee-2dd9e6820e9a",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    },
+    "s_7ff33905cbfb0d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a28fb7-ed5d-7d83-b58b-31b3344b543f",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
