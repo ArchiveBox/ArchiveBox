@@ -1013,7 +1013,9 @@ def get_config(
         legacy_permissions = permissions_from_legacy_public_flags(inputs)
         if legacy_permissions:
             inputs["PERMISSIONS"] = legacy_permissions
-        if not str(inputs.get("BASE_URL") or "").strip():
+        # An explicit empty BASE_URL selects first-run setup. Only legacy
+        # settings without that key can infer an origin from allowed hosts.
+        if "BASE_URL" not in inputs:
             legacy_base_url = base_url_from_legacy_server_config({**inputs, **os.environ} if include_env else inputs)
             if legacy_base_url:
                 inputs["BASE_URL"] = legacy_base_url

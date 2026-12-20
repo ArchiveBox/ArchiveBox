@@ -206,7 +206,9 @@ def _coerce_from_str_dict(file_config: dict[str, str]) -> dict[str, Any]:
     from archivebox.config.common import ArchiveBoxConfig
 
     decoded = decode_config_inputs(ArchiveBoxConfig, file_config, decode_unknown_json=True)
-    if not str(decoded.get("BASE_URL") or "").strip():
+    # An explicit empty BASE_URL selects first-run setup. Only legacy
+    # settings without that key can infer an origin from allowed hosts.
+    if "BASE_URL" not in decoded:
         from archivebox.config.common import base_url_from_legacy_server_config
 
         legacy_base_url = base_url_from_legacy_server_config(decoded)
