@@ -900,7 +900,7 @@ def reconcile(storage, verified, *, since=None, retry=None, max_bytes=0, min_age
     return started
 
 
-def follow_personas():
+def follow_personas(*, profiles=False):
     from django.db import close_old_connections
     from archivebox.storage.inputs import sync_personas
 
@@ -910,10 +910,15 @@ def follow_personas():
     while True:
         try:
             close_old_connections()
-            previous = sync_personas(previous)
+            if profiles:
+                from archivebox.storage.personas import sync_profiles
+
+                sync_profiles()
+            else:
+                previous = sync_personas(previous, profiles=False)
         except Exception:
             logger.exception("Could not check persona updates")
-        time.sleep(5)
+        time.sleep(60 if profiles else 5)
 
 
 def run(*, previews=False):
@@ -957,6 +962,8 @@ def run(*, previews=False):
     since = None
     if settings.ARCHIVE_STORAGE_UPLOAD:
         Thread(target=follow_personas, name="persona-sync", daemon=True).start()
+        # Keep large profile transfers independent of lightweight auth updates.
+        Thread(target=follow_personas, kwargs={"profiles": True}, name="profile-sync", daemon=True).start()
 
     sources = None
     next_scan = 0

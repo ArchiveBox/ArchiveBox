@@ -826,3 +826,154 @@ def test_extension_refreshes_stale_persona_copies(snapshot, bucket, settings, cl
         assert (runtime / "auth.json").read_text().strip() == "{}"
     finally:
         p.cleanup_runtime_for_crawl(crawl)
+
+
+@pytest.mark.django_db(transaction=True)
+def test_persona_directory_sync(snapshot, bucket, settings, tmp_path):
+    from archivebox.personas.models import Persona
+    from archivebox.storage.inputs import publish_persona, sync_personas
+
+    settings.ARCHIVE_STORAGE_UPLOAD = True
+    persona = Persona.objects.create(name=f"peer-{snapshot.pk}")
+    persona.ensure_dirs()
+    (persona.path / "auth.json").write_text("{}")
+    publish_persona(persona)
+    files = {
+        "chrome_profile/Default/Preferences": b'{"browser":{}}',
+        "chrome_downloads/large.bin": bytes(range(256)) * 34000,
+        "chrome_extensions/addon/manifest.json": b'{"manifest_version":3}',
+        "chrome_extension/icons/icon.png": (Path(__file__).resolve().parents[2] / "publicsite/assets/icon.png").read_bytes(),
+        "extra/.hidden": b"private persona contents",
+    }
+    for name, data in files.items():
+        path = persona.path / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+    (persona.path / ".browser").mkdir()
+    (persona.path / ".browser/owner").write_text("local")
+    (persona.path / "external").symlink_to(tmp_path, target_is_directory=True)
+    sync_personas()
+    persona.path.rename(tmp_path / "original")
+    crawl = snapshot.crawl
+    try:
+        persona.prepare_runtime_for_crawl(crawl)
+        runtime = persona.runtime_root_for_crawl(crawl)
+        for root in (persona.path, runtime):
+            for name, data in files.items():
+                assert (root / name).read_bytes() == data
+            assert not (root / ".browser").exists()
+            assert not (root / "external").is_symlink()
+        assert all(files["extra/.hidden"] not in obj.read_bytes() for obj in bucket.rglob("*") if obj.is_file())
+        previous = sync_personas()
+        (persona.path / "extra/.hidden").unlink()
+        (persona.path / "chrome_downloads/large.bin").write_bytes(b"updated")
+        sync_personas(previous)
+        persona.path.rename(tmp_path / "updated")
+        (tmp_path / "original").rename(persona.path)
+        sync_personas()
+        assert not (persona.path / "extra/.hidden").exists()
+        assert (persona.path / "chrome_downloads/large.bin").read_bytes() == b"updated"
+        assert (persona.path / ".browser/owner").read_text() == "local"
+        persona.prepare_runtime_for_snapshot(snapshot)
+        peer = persona.runtime_root_for_snapshot(snapshot)
+        assert (peer / "extra/.hidden").read_bytes() == files["extra/.hidden"]
+        assert (peer / "chrome_downloads/large.bin").read_bytes() == files["chrome_downloads/large.bin"]
+        persona.prepare_runtime_for_crawl(crawl, use_template=False)
+        assert not (runtime / "extra").exists()
+    finally:
+        persona.cleanup_runtime_for_crawl(crawl)
+
+
+@pytest.mark.django_db(transaction=True)
+def test_chrome_reopens_replicated_persona(snapshot, bucket, settings, tmp_path, browser_runtime, recursive_test_site):
+    from playwright.sync_api import sync_playwright
+    from archivebox.personas.models import Persona
+    from archivebox.storage.inputs import sync_personas
+
+    settings.ARCHIVE_STORAGE_UPLOAD = True
+    persona = Persona.objects.create(name=f"chrome-{snapshot.pk}")
+    persona.ensure_dirs()
+    launch = {"executable_path": str(browser_runtime["chrome_binary"]), "args": browser_runtime["chrome_args"]}
+    origin = recursive_test_site["root_url"]
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch_persistent_context(persona.CHROME_USER_DATA_DIR, **launch)
+        page = browser.new_page()
+        page.goto(origin)
+        page.evaluate("localStorage.setItem('replica', 'preserved')")
+        browser.close()
+    sync_personas()
+    persona.path.rename(tmp_path / "original-browser")
+    crawl = snapshot.crawl
+    try:
+        persona.prepare_runtime_for_crawl(crawl)
+        runtime_profile = persona.runtime_profile_dir_for_crawl(crawl)
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch_persistent_context(str(runtime_profile), **launch)
+            page = browser.new_page()
+            page.goto(origin)
+            assert page.evaluate("localStorage.getItem('replica')") == "preserved"
+            browser.close()
+    finally:
+        persona.cleanup_runtime_for_crawl(crawl)
+
+
+@pytest.mark.django_db(transaction=True)
+def test_import_publishes_profile_before_first_peer_crawl(snapshot, bucket, settings, tmp_path):
+    from archivebox.personas.importers import import_persona_from_source
+    from archivebox.personas.models import Persona
+    from archivebox.tests.test_ui_admin_persona import _make_profile_source
+
+    settings.ARCHIVE_STORAGE_UPLOAD = True
+    persona = Persona.objects.create(name=f"import-{snapshot.pk}")
+    source = _make_profile_source(tmp_path)
+    import_persona_from_source(persona, source, copy_profile=True, import_cookies=False)
+    persona.path.rename(tmp_path / "imported")
+    try:
+        persona.prepare_runtime_for_crawl(snapshot.crawl)
+        assert (persona.runtime_profile_dir_for_crawl(snapshot.crawl) / "Default/Preferences").read_text() == "{}"
+    finally:
+        persona.cleanup_runtime_for_crawl(snapshot.crawl)
+
+
+@pytest.mark.django_db
+def test_pinned_extension_build_restored_only_to_configured_collection_path(bucket, settings, tmp_path):
+    from archivebox.storage.personas import sync_extensions
+
+    settings.ARCHIVE_STORAGE_UPLOAD = True
+    path = CONSTANTS.DATA_DIR / "tlsnotary-extensions" / "beta1"
+    path.mkdir(parents=True)
+    (path / "archivebox-build.json").write_text('{"bundles":{}}')
+    (path / "manifest.json").write_text('{"manifest_version":3}')
+    env = {"TLSNOTARY_EXTENSION_DIR": str(path)}
+    sync_extensions(env, publish=True)
+    path.rename(tmp_path / "published")
+    sync_extensions({"TLSNOTARY_EXTENSION_DIR": str(tmp_path / "outside/tlsnotary-extensions/beta1")})
+    assert not (tmp_path / "outside/tlsnotary-extensions").exists()
+    sync_extensions(env)
+    for file in (tmp_path / "published").iterdir():
+        assert file.read_bytes() == (path / file.name).read_bytes()
+
+
+@pytest.mark.django_db(transaction=True)
+def test_failed_profile_restore_keeps_previous_template(snapshot, bucket, settings, tmp_path):
+    import shutil
+    from cryptography.fernet import InvalidToken
+    from archivebox.personas.models import Persona
+    from archivebox.storage.inputs import sync_personas
+
+    settings.ARCHIVE_STORAGE_UPLOAD = True
+    persona = Persona.objects.create(name=f"failed-{snapshot.pk}")
+    persona.ensure_dirs()
+    saved = persona.path / "chrome_downloads/file"
+    saved.write_text("original")
+    sync_personas()
+    shutil.copytree(persona.path, tmp_path / "previous")
+    saved.write_text("new")
+    sync_personas()
+    persona.path.rename(tmp_path / "new")
+    (tmp_path / "previous").rename(persona.path)
+    for part in bucket.rglob("part"):
+        part.write_bytes(part.read_bytes()[:-4])
+    with pytest.raises(InvalidToken):
+        persona.prepare_runtime_for_crawl(snapshot.crawl)
+    assert saved.read_text() == "original"
