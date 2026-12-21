@@ -1595,8 +1595,8 @@ for result in ArchiveResult.objects.filter(plugin='search_backend_sonic').select
 """
     before = dict(line.split() for line in _run_archivebox_manage_shell(peer, env, inspect).splitlines() if line.startswith("http"))
     assert set(before) == {url, other}
-    # Both postings are already present. Only the explicitly selected URL
-    # should pick up the new archived text, and only on the invoking node.
+    # An existing posting wins even when the archived text has changed.
+    supervisor("assert s.stopProcess('worker_sonic_sync', True)")
     _run_archivebox_manage_shell(
         peer,
         env,
@@ -1606,14 +1606,30 @@ for snapshot in Snapshot.objects.all():
     (snapshot.output_dir / 'wget' / 'notes.txt').write_text('Pomegranate')
 """,
     )
-    run_archivebox_cmd(["update", "--index-only", url], cwd=peer, env=env, check=True, timeout=120)
-    after = dict(line.split() for line in _run_archivebox_manage_shell(peer, env, inspect).splitlines() if line.startswith("http"))
-    assert after == before
-    wait_for_search("pomegranate", url, peer, env)
-    # Wait for a later capture to cross the same checkpoint before checking
-    # the negative assertion. The CLI backfill must not be broadcast.
+    from sonic import IngestClient
+
+    def update():
+        run_archivebox_cmd(["update", "--index-only", url], cwd=server.data_dir, env=server.env, check=True, timeout=120)
+        after = dict(line.split() for line in _run_archivebox_manage_shell(peer, env, inspect).splitlines() if line.startswith("http"))
+        assert before == after
+
+    update()
+    assert search("pomegranate", environ=server.env) == []
+    with IngestClient(
+        "127.0.0.1",
+        int(server.env["SEARCH_BACKEND_SONIC_PORT"]),
+        server.env.get("SEARCH_BACKEND_SONIC_PASSWORD", "SecretPassword"),
+    ) as client:
+        client.flush_bucket("archivebox", "snapshots")
+    assert search("semantic", environ=server.env) == []
+    update()
+    wait_for_search("pomegranate", url, server.data_dir, server.env)
+    assert search("discovery", environ=server.env) == []
+    assert not run_archivebox_cmd(["list", "--search=contents", "--csv=url", "pomegranate"], cwd=peer, env=env, check=True).stdout.strip()
+    supervisor("assert s.startProcess('worker_sonic_sync', True)")
+    wait_for_search("discovery", other, server.data_dir, server.env)
     contact = recursive_test_site["root_url"].rstrip("/") + "/contact"
     run_archivebox_cmd(["add", "--plugins=wget,search_backend_sonic", contact], cwd=peer, env=env, check=True, timeout=120)
     wait_for_search("preserving", contact, server.data_dir, server.env)
     assert len(search("preserving", environ=server.env)) == 1
-    assert search("pomegranate", environ=server.env) == []
+    assert len(search("pomegranate", environ=server.env)) == 2

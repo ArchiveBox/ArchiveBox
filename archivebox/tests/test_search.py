@@ -128,8 +128,8 @@ def index_text(snapshot, text, data_dir=None):
     run_hook(snapshot, "search_backend_sqlite", "--snapshot-id", str(snapshot.pk), SEARCH_BACKEND_SQLITE_ENABLED="true", **options)
 
 
-def test_search_backend_command_env_serializes_config_without_mutating_process_env(tmp_path):
-    from archivebox.search.backends import search_backend_command_env
+def test_plugin_command_env_serializes_config_without_mutating_process_env(tmp_path):
+    from archivebox.plugins.host import plugin_command_env
 
     old_env = os.environ.get("SEARCH_BACKEND_SONIC_HOST_NAME")
     os.environ["SEARCH_BACKEND_SONIC_HOST_NAME"] = "old-host"
@@ -146,7 +146,7 @@ def test_search_backend_command_env_serializes_config_without_mutating_process_e
     )
 
     try:
-        env = search_backend_command_env(config=config)
+        env = plugin_command_env(config=config)
         assert env["SEARCH_BACKEND_ENGINE"] == "sonic"
         assert env["SEARCH_BACKEND_SONIC_HOST_NAME"] == "sonic"
         assert env["SEARCH_BACKEND_SONIC_PORT"] == "1491"
@@ -188,10 +188,10 @@ import sys
 from pathlib import Path
 from abx_dl.execution import iter_plugin_command
 from archivebox.plugins.discovery import get_plugin_catalog
-from archivebox.search.backends import search_backend_command_env
+from archivebox.plugins.host import plugin_command_env
 
 data_dir, configured_bin = sys.argv[1:]
-env = search_backend_command_env(config={"PATH": configured_bin, "DATA_DIR": data_dir})
+env = plugin_command_env(config={"PATH": configured_bin, "DATA_DIR": data_dir})
 assert env["PATH"].split(os.pathsep)[0] == configured_bin
 command = get_plugin_catalog().command("search_backend_sqlite", "search")
 assert command is not None
@@ -483,7 +483,8 @@ class TestAdminSnapshotSearch:
 
         from archivebox.core.models import Snapshot
         from archivebox.plugins.discovery import get_plugin_catalog
-        from archivebox.search.backends import iter_backend_content_ids, search_backend_command_env
+        from archivebox.plugins.host import plugin_command_env
+        from archivebox.search.backends import iter_backend_content_ids
 
         configure_sqlite_search_backend()
         for path in ("fts5.html", "arch.html"):
@@ -496,7 +497,7 @@ class TestAdminSnapshotSearch:
 
         command = get_plugin_catalog().command("search_backend_sqlite", "search")
         assert command is not None
-        environ = search_backend_command_env()
+        environ = plugin_command_env()
         timeout = 2
         with closing(iter_backend_content_ids(command, "indexdeadline", environ=environ, timeout=timeout)) as ids:
             assert next(ids)
@@ -1255,6 +1256,8 @@ class TestSearchBackendsE2E:
             assert len(urls) == total_snapshot_count
             assert set(listed_urls) == set(urls)
 
+            with use_archivebox_db(initialized_archive):
+                capture_results = list(ArchiveResult.objects.order_by("pk").values())
             index_update = run_archivebox_cmd(
                 ["update", "--index-only", "--batch-size=10"],
                 cwd=initialized_archive,
@@ -1263,16 +1266,7 @@ class TestSearchBackendsE2E:
             )
             assert index_update.returncode == 0, index_update.stderr or index_update.stdout
             with use_archivebox_db(initialized_archive):
-                sonic_results = list(
-                    ArchiveResult.objects.filter(
-                        plugin="search_backend_sonic",
-                        snapshot__url__in=[*first_wget_urls[:3], *second_wget_urls[:2]],
-                    ).values_list("snapshot__url", "status", "output_str", "process__stderr"),
-                )
-            assert {url for url, status, _, _ in sonic_results if status == "succeeded"} == {
-                *first_wget_urls[:3],
-                *second_wget_urls[:2],
-            }, (sonic_results, index_update.stdout, index_update.stderr)
+                assert list(ArchiveResult.objects.order_by("pk").values()) == capture_results
 
             cli_backend_expectations = (
                 ("sqlite", first_batch_content_needle, first_wget_urls),

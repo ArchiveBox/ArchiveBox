@@ -52,7 +52,7 @@ def test_update_folder_filter_scopes_maintenance_and_search(initialized_archive,
     search_env = {**env, "PLUGINS": "search_backend_sqlite", "SEARCH_BACKEND_ENGINE": "sqlite"}
     index_args = [*args, "--index-only"] if command == "update" else [command, "--reindex", "--folder-id", folder_id]
     result = run_archivebox_cmd(index_args, env=search_env, check=True)
-    assert "Search Reindex Complete" in result.stdout
+    assert "Completed update jobs: 2" in result.stdout
     with sqlite3.connect(initialized_archive / "search.sqlite3") as conn:
         assert conn.execute("SELECT snapshot_id FROM search_index WHERE search_index MATCH 'foldermaintenanceuniquetext'").fetchall() == [
             (str(selected_id),),
@@ -66,22 +66,25 @@ def test_update_folder_filter_scopes_maintenance_and_search(initialized_archive,
         assert not ArchiveResult.objects.filter(snapshot_id=excluded_id).exists()
 
 
-def test_merged_capture_can_rebuild_destination_search_index(initialized_archive, tmp_path):
+def test_merged_capture_can_rebuild_destination_search_index(initialized_archive, tmp_path, recursive_test_site):
     """A source's successful search hook does not mean the destination is indexed (#1915)."""
-    env = cli_env(disable_extractors=True)
-    run_archivebox_cmd(["add", "--index-only", "https://example.com/portable-search"], env=env, check=True)
-    run_queued_crawls(initialized_archive, env)
+    env = cli_env(disable_extractors=True, SEARCH_BACKEND_SONIC_ENABLED="False")
+    search_env = {
+        **env,
+        "PLUGINS": "wget,search_backend_sqlite",
+        "SAVE_WGET": "True",
+        "SEARCH_BACKEND_ENGINE": "sqlite",
+        "SEARCH_BACKEND_SQLITE_ENABLED": "True",
+    }
+    url = recursive_test_site["root_url"].rstrip("/") + "/about"
+    run_archivebox_cmd(["add", "--plugins=wget,search_backend_sqlite", url], env=search_env, check=True)
     with use_archivebox_db(initialized_archive):
         snapshot = Snapshot.objects.get()
         snapshot_id = snapshot.pk
-        relative_path = snapshot.output_dir.relative_to(initialized_archive)
-        content = snapshot.output_dir / "dom" / "output.html"
-    content.parent.mkdir(parents=True, exist_ok=True)
-    content.write_text("<html><body>portablemergeuniquetext</body></html>")
-    search_env = {**env, "PLUGINS": "search_backend_sqlite", "SEARCH_BACKEND_ENGINE": "sqlite"}
-    run_archivebox_cmd(["update", "--index-only"], env=search_env, check=True)
+        content = next((snapshot.output_dir / "wget").rglob("*.html"))
+        relative_path = content.relative_to(initialized_archive)
     with sqlite3.connect(initialized_archive / "search.sqlite3") as conn:
-        assert conn.execute("SELECT snapshot_id FROM search_index WHERE search_index MATCH 'portablemergeuniquetext'").fetchall() == [
+        assert conn.execute("SELECT snapshot_id FROM search_index WHERE search_index MATCH 'semantic'").fetchall() == [
             (str(snapshot_id),),
         ]
     with use_archivebox_db(initialized_archive):
@@ -117,7 +120,7 @@ def test_merged_capture_can_rebuild_destination_search_index(initialized_archive
     run_archivebox_cmd(["update", "--index-only"], cwd=destination, env=search_env, check=True)
     assert (destination / "search.sqlite3").is_file()
     with sqlite3.connect(destination / "search.sqlite3") as conn:
-        assert conn.execute("SELECT snapshot_id FROM search_index WHERE search_index MATCH 'portablemergeuniquetext'").fetchall() == [
+        assert conn.execute("SELECT snapshot_id FROM search_index WHERE search_index MATCH 'semantic'").fetchall() == [
             (str(snapshot_id),),
         ]
     with use_archivebox_db(destination):
@@ -133,7 +136,7 @@ def test_merged_capture_can_rebuild_destination_search_index(initialized_archive
     run_archivebox_cmd(["update", "--rescan", "--index-only"], cwd=destination, env=search_env, check=True)
     with use_archivebox_db(destination):
         assert ArchiveResult.objects.get(pk=result_id).modified_at == indexed_at
-    assert (destination / relative_path / "dom" / "output.html").read_bytes() == content.read_bytes()
+    assert (destination / relative_path).read_bytes() == content.read_bytes()
 
 
 def test_rescan_recovers_already_migrated_idless_result(initialized_archive, tmp_path):

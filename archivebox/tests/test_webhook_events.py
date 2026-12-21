@@ -83,7 +83,7 @@ def test_result_failure_projection_emits_completion_once():
     )
     hook.full_clean()
     hook.save()
-    finalize_completed_snapshot(str(snapshot.pk), owned_retry_at=snapshot.retry_at, was_sealed=False, error="Capture worker exited")
+    finalize_completed_snapshot(str(snapshot.pk), owned_retry_at=snapshot.retry_at, error="Capture worker exited")
     result.refresh_from_db()
     assert result.status == "failed" and result.end_ts
     payload = json.loads(records(hook).get().stdout)

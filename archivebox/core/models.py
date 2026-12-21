@@ -2973,11 +2973,6 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
                 existing_result.save(update_fields=[*update_fields, "modified_at"])
             return
 
-        if plugin.startswith("search_backend_"):
-            # A source collection's search index is not part of the capture.
-            # Keep the hook pending until the destination runs --index-only.
-            status = ArchiveResult.StatusChoices.QUEUED
-
         # Machine.current() can probe the host and sanitize config. Do that before
         # atomic() so the transaction below only covers the two related row writes.
         machine = Machine.current() if (cmd or pwd) and not preserve_identity else None

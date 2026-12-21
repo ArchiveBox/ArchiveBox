@@ -22,6 +22,40 @@ def bucket(settings, tmp_path):
 
 
 @pytest.mark.django_db(transaction=True)
+def test_index_only_reads_remote_files_without_restoring_or_rewriting(snapshot, bucket, initialized_archive):
+    import json
+    import sqlite3
+
+    from archivebox.plugins.updates import run_jobs
+    from archivebox.storage.maintenance import rescan_snapshot
+    from archivebox.tests.conftest import _set_archivebox_config
+
+    _set_archivebox_config(
+        initialized_archive,
+        "SEARCH_BACKEND_ENGINE=sqlite",
+        "SEARCH_BACKEND_SQLITE_ENABLED=True",
+        "SEARCH_BACKEND_SONIC_ENABLED=False",
+    )
+    assert snapshot.seal()
+    remote = bucket / snapshot.output_dir.relative_to(CONSTANTS.ARCHIVE_DIR)
+    (remote / "readability").mkdir(parents=True)
+    (remote / "readability/article.txt").write_text("Clementine")
+    (remote / "index.jsonl").write_text(json.dumps(snapshot.to_json()) + "\n")
+    rescan_snapshot(snapshot, storages["archive"])
+    selected = type(snapshot).objects.filter(pk=snapshot.pk)
+    before = selected.values().get()
+    files = list(File.objects.filter(snapshot=snapshot).order_by("pk").values())
+    assert len(files) == 2
+    assert run_jobs(selected, ["--index-only"]) == 0
+    with sqlite3.connect(initialized_archive / "search.sqlite3") as db:
+        assert db.execute("SELECT snapshot_id FROM search_index WHERE search_index MATCH 'clementine'").fetchall() == [(snapshot.pk.hex,)]
+    assert selected.values().get() == before
+    assert list(File.objects.filter(snapshot=snapshot).order_by("pk").values()) == files
+    assert not snapshot.archiveresult_set.exists()
+    assert not (snapshot.output_dir / "readability/article.txt").exists()
+
+
+@pytest.mark.django_db(transaction=True)
 def test_rescan_commits_large_inventories_in_batches(snapshot, bucket):
     from django.db import connection
     from django.test.utils import CaptureQueriesContext

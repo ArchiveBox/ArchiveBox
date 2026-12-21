@@ -127,7 +127,7 @@ def test_behavior_update_yields_to_server_then_finishes_visible_indexing(tmp_pat
             wait=False,
         )
         update_log_handle.close()
-        wait_for_log(update_log, "[*] Reindexing", timeout=90)
+        wait_for_log(update_log, "[*] Running --index-only", timeout=90)
 
         server = start_archivebox_server(tmp_path, port=port, log_name="behavior-server-takes-update.log", env=env)
         assert get_http_response(port, host=f"archivebox.localhost:{port}").status_code < 500
@@ -220,7 +220,7 @@ def test_live_update_yields_to_server_then_reclaims_real_sqlite_indexing(tmp_pat
             wait=False,
         )
         update_log_handle.close()
-        wait_for_log(update_log, "[*] Reindexing", timeout=90)
+        wait_for_log(update_log, "[*] Running --index-only", timeout=90)
         update_supervisor_match = wait_for_log_pattern(update_log, r"Supervisord connected \(pid=(\d+)\)", timeout=90)
         update_supervisor_pid_before = int(update_supervisor_match.group(1))
         update_sonic_pid_before = wait_for_worker_pid_from_log(update_log, "worker_sonic", timeout=90)
@@ -266,13 +266,27 @@ def test_live_update_yields_to_server_then_reclaims_real_sqlite_indexing(tmp_pat
         with use_archivebox_db(tmp_path):
             snapshot_ids = set(Snapshot.objects.filter(status=Snapshot.StatusChoices.SEALED).values_list("id", flat=True))
             assert snapshot_ids
-            for backend in ("search_backend_sonic", "search_backend_sqlite"):
-                results = ArchiveResult.objects.filter(plugin=backend)
-                assert set(results.values_list("snapshot_id", flat=True)) == snapshot_ids
-                assert set(results.values_list("status", flat=True)) <= {
-                    ArchiveResult.StatusChoices.SUCCEEDED,
-                    ArchiveResult.StatusChoices.NORESULTS,
-                }
+            assert not ArchiveResult.objects.filter(plugin__in=["search_backend_sonic", "search_backend_sqlite"]).exists()
+        import sqlite3
+
+        with sqlite3.connect(tmp_path / "search.sqlite3") as db:
+            assert {row[0] for row in db.execute("SELECT snapshot_id FROM search_index")} == {pk.hex for pk in snapshot_ids}
+        # A peer may have filled some gaps during takeover. Check the actual
+        # local store after shutdown without running another reconciliation.
+        from abx_plugins.plugins.search_backend_sonic.daemon import is_port_listening, load_sonic_config
+        from abx_plugins.plugins.search_backend_sonic.update import missing_ids
+        import time
+
+        config = load_sonic_config(env)
+        with subprocess.Popen([env["SONIC_BINARY"], "-c", "config.cfg"], cwd=tmp_path / "sonic") as sonic:
+            try:
+                deadline = time.monotonic() + 10
+                while not is_port_listening(config.SEARCH_BACKEND_SONIC_HOST_NAME, config.SEARCH_BACKEND_SONIC_PORT):
+                    assert sonic.poll() is None and time.monotonic() < deadline
+                    time.sleep(0.05)
+                assert missing_ids(config, [pk.hex for pk in snapshot_ids], None)[0] == []
+            finally:
+                sonic.terminate()
         assert_no_processes_for_data_dir(tmp_path, timeout=12)
     finally:
         if update_proc is not None:

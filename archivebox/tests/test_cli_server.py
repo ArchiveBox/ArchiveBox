@@ -688,7 +688,7 @@ def test_server_worker_memory_preflight_fails_before_starting_supervisord(caplog
     assert err.value.code == 1
     output = caplog.text
     assert "Not enough available memory" in output
-    assert "No server, runner, or Sonic workers were started" in output
+    assert "No server, runner, or plugin workers were started" in output
 
 
 def test_reload_workers_use_active_archivebox_module():

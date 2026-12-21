@@ -389,7 +389,7 @@ def server(
         foreground_runner_owner,
         runtime_stack_owner,
         standby_until_runtime_stack_needed,
-        wait_for_foreground_extraction,
+        wait_for_foreground_update,
     )
     from archivebox.core.shutdown_util import (
         configured_stopwaitsecs,
@@ -454,7 +454,7 @@ def server(
                         "[yellow][*] Taking over "
                         f"{format_runtime_components(takeover_components)} from older existing archivebox process (pid={older_owner.pid}).[/yellow]",
                     )
-                wait_for_foreground_extraction(data_dir=CONSTANTS.DATA_DIR, timeout=configured_stopwaitsecs(()))
+                wait_for_foreground_update(data_dir=CONSTANTS.DATA_DIR, timeout=configured_stopwaitsecs(()))
                 if not still_owns_runtime_stack():
                     continue
                 with plugin_operation("stop_existing_supervisord_process", operation_config, attributes=operation_attributes):

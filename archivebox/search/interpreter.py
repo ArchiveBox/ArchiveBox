@@ -28,8 +28,9 @@ from django.db.models.sql.where import WhereNode
 from archivebox.config.common import get_config
 from archivebox.config.constants import CONSTANTS
 from archivebox.core.tag_util import tag_assignments_matching
-from archivebox.plugins.discovery import get_plugin_app, get_plugin_catalog
-from archivebox.search.backends import get_backend, iter_backend_content_ids, normalize_search_backend_name, search_backend_command_env
+from archivebox.plugins.discovery import get_plugin_app, get_plugin_catalog, get_search_backends
+from archivebox.plugins.host import plugin_command_env
+from archivebox.search.backends import get_backend, iter_backend_content_ids, normalize_search_backend_name
 from archivebox.search.language import (
     OPERATORS,
     Expr,
@@ -60,7 +61,7 @@ PAGE_SIZE = 64
 DISK_LIMITS = {"files": 96, "entries": 512, "bytes": 4 << 20}
 MAX_SECONDS = 8.0
 SCAN_SECONDS = 2.0
-SONIC_FALLBACK_CANDIDATES = 32
+SEARCH_FALLBACK_CANDIDATES = 32
 # Only external work competes for these slots. A missing or slow mounted drive
 # must not block ordinary metadata searches or multiply disk load per browser.
 EXTERNAL_SLOTS = threading.BoundedSemaphore(2)
@@ -419,7 +420,7 @@ class SnapshotSearch:
         stack=(),
         public=False,
         streaming=False,
-        allow_sonic_fallback=False,
+        allow_search_fallback=False,
         progress=None,
     ):
         self.progress = progress
@@ -497,10 +498,10 @@ class SnapshotSearch:
         self.exhausted_words = set()
         self.hinted_ids = {}
         self.scan_deadline = None
-        self.allow_sonic_fallback = allow_sonic_fallback and streaming and not public
-        self.sonic_handshake = None
-        self.sonic_started = None
-        self.fallback_candidates = SONIC_FALLBACK_CANDIDATES
+        self.allow_search_fallback = allow_search_fallback and streaming and not public
+        self.backend_handshake = None
+        self.backend_started = None
+        self.fallback_candidates = SEARCH_FALLBACK_CANDIDATES
         self.deadline = math.inf
         # Validate all supplied operators before eliminating dead branches.
         # Contradictions and tautologies need no provider coverage or scans.
@@ -521,7 +522,7 @@ class SnapshotSearch:
     @cached_property
     def env(self):
         self.config = self.config or get_config()
-        return search_backend_command_env(config=self.config)
+        return plugin_command_env(config=self.config)
 
     @cached_property
     def backend(self):
@@ -529,25 +530,28 @@ class SnapshotSearch:
         return get_backend(config=self.config)
 
     @cached_property
-    def sonic_fallback(self):
-        if not self.allow_sonic_fallback or self.backend is None or self.backend.name != "search_backend_sonic":
+    def search_fallback(self):
+        if not self.allow_search_fallback or self.backend is None or not self.backend.config.search_fallback:
             return None
-        if normalize_search_backend_name(self.config.get("SEARCH_BACKEND_ENGINE")) != "sonic":
+        config = self.config or get_config()
+        selected = normalize_search_backend_name(config.get("SEARCH_BACKEND_ENGINE"))
+        providers = get_search_backends()
+        if providers.get(selected) != self.backend:
             return None
-        scanner = get_plugin_catalog().get("search_backend_ripgrep")
-        if not scanner or not scanner.config.search_scan or not self.config.get(scanner.enabled_key, True):
-            return None
-        return scanner
+        return next((p for p in providers.values() if p.config.search_scan and config.get(p.enabled_key, True)), None)
 
-    def observe_sonic(self, connected):
-        if self.sonic_handshake is not None or self.sonic_started is None:
+    def observe_backend(self, connected):
+        if self.backend_handshake is not None or self.backend_started is None:
             return
         if connected:
-            self.sonic_handshake = True
-        elif shutil.which(self.env.get("RIPGREP_BINARY", "rg"), path=self.env.get("PATH")):
+            self.backend_handshake = True
+        elif self.search_fallback and all(
+            shutil.which(self.env.get(binary.name.strip("{}"), binary.name), path=self.env.get("PATH"))
+            for binary in self.search_fallback.config.required_binaries
+        ):
             # Do not enter the scanner's dependency resolver for a missing binary.
-            self.sonic_handshake = False
-            self.scan_deadline = self.sonic_started + SCAN_SECONDS
+            self.backend_handshake = False
+            self.scan_deadline = self.backend_started + SCAN_SECONDS
 
     def active(self):
         if self.stop_event and self.stop_event.is_set():
@@ -1458,7 +1462,7 @@ class SnapshotSearch:
             if (
                 not ordered
                 and self.scan_deadline is not None
-                and (not self.scan_available() or (self.sonic_handshake is False and not self.fallback_candidates))
+                and (not self.scan_available() or (self.backend_handshake is False and not self.fallback_candidates))
                 and not any(term.field in {"linksto", "linkedfrom"} for term in self.terms)
             ):
                 self.partial = True
@@ -1699,7 +1703,8 @@ class SnapshotSearch:
         def observed_handshake(connected):
             # The index worker only records its socket wait. Unrelated SQL
             # between prefetch and consumption must not use the fallback budget.
-            handshake.append((connected, time.monotonic() - self.sonic_started))
+            assert self.backend_started is not None
+            handshake.append((connected, time.monotonic() - self.backend_started))
 
         def start_word():
             word = next(remaining, None)
@@ -1708,11 +1713,11 @@ class SnapshotSearch:
             native = pages
             options = {"environ": self.env, "timeout": MAX_SECONDS}
             if (
-                self.sonic_started is None
-                and self.sonic_fallback
+                self.backend_started is None
+                and self.search_fallback
                 and (observed := getattr(app, "search_word_pages_with_availability", None))
             ):
-                self.sonic_started = time.monotonic()
+                self.backend_started = time.monotonic()
                 native = observed
                 options["observe"] = observed_handshake
             pending[word] = stack.enter_context(prefetch_pages(native(word.value, **options), ready_event))
@@ -1725,7 +1730,7 @@ class SnapshotSearch:
             start_word()
 
         def matches():
-            while pending and self.active() and self.sonic_handshake is not False:
+            while pending and self.active() and self.backend_handshake is not False:
                 ready = []
                 for word, iterator in tuple(pending.items()):
                     if not self.active():
@@ -1737,8 +1742,8 @@ class SnapshotSearch:
                             finally:
                                 if handshake:
                                     connected, elapsed = handshake.pop()
-                                    self.sonic_started = time.monotonic() - elapsed
-                                    self.observe_sonic(connected)
+                                    self.backend_started = time.monotonic() - elapsed
+                                    self.observe_backend(connected)
                     except (ImportError, OSError, ValueError, TypeError, KeyError, SubprocessError, RuntimeError):
                         logger.warning("Search postings unavailable", exc_info=True)
                     else:
@@ -1752,11 +1757,11 @@ class SnapshotSearch:
                             self.word_hits[word].update(ids)
                             ready.append((word, ids))
                             continue
-                        if self.sonic_handshake is not False:
+                        if self.backend_handshake is not False:
                             self.exhausted_words.add(word)
                     del pending[word]
                     del started[word]
-                    if self.sonic_handshake is not False:
+                    if self.backend_handshake is not False:
                         start_word()
                 for word, ids in ready:
                     for batch in batched((pk for pk in ids if pk not in confirmed), PAGE_SIZE):
@@ -1778,13 +1783,13 @@ class SnapshotSearch:
         app = get_plugin_app(self.backend.name)
         lookup = getattr(app, "search_word_hits", None)
         options = {"environ": self.env, "timeout": timeout}
-        if self.sonic_handshake is False:
+        if self.backend_handshake is False:
             return
         # Observe the existing first lookup, never a separate probe or a
         # substitute for complete pages. A subsequent error is not downtime.
-        if self.sonic_started is None and self.sonic_fallback and (observed := getattr(app, "search_word_hits_with_availability", None)):
-            self.sonic_started = time.monotonic()
-            options["observe"] = self.observe_sonic
+        if self.backend_started is None and self.search_fallback and (observed := getattr(app, "search_word_hits_with_availability", None)):
+            self.backend_started = time.monotonic()
+            options["observe"] = self.observe_backend
             lookup = observed
         postings = None
         if lookup:
@@ -1926,11 +1931,11 @@ class SnapshotSearch:
         ranked = []
         for terms, batch in groups.items():
             backend = self.backend
-            if self.sonic_handshake is False:
+            if self.backend_handshake is False:
                 self.partial = True
                 if index_only or not self.fallback_candidates or not self.scan_available():
                     continue
-                backend = self.sonic_fallback
+                backend = self.search_fallback
                 batch = dict(islice(batch.items(), self.fallback_candidates))
                 self.fallback_candidates -= len(batch)
             if not backend:

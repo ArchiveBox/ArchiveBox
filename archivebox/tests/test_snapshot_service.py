@@ -80,7 +80,7 @@ def test_crawl_size_stop_counts_each_output_path_once(admin_user, same_path):
         )
     current.refresh_from_db()
     assert current.output_size == 160
-    assert prepare_completed_snapshot(str(current.pk), owned_retry_at=lease, was_sealed=False) is not None
+    assert prepare_completed_snapshot(str(current.pk), owned_retry_at=lease) is not None
     pid = root / ".hooks" / "capture.pid"
     pid.parent.mkdir(exist_ok=True)
     pid.write_text("123")
@@ -169,7 +169,6 @@ def test_snapshot_completion_preserves_retry_scheduled_during_active_run(tmp_pat
         prepare_completed_snapshot(
             str(snapshot.id),
             owned_retry_at=owned_retry_at,
-            was_sealed=False,
             error="Old attempt failed",
         )
         is None
@@ -177,7 +176,6 @@ def test_snapshot_completion_preserves_retry_scheduled_during_active_run(tmp_pat
     finalize_completed_snapshot(
         str(snapshot.id),
         owned_retry_at=owned_retry_at,
-        was_sealed=False,
         consumed_retry_plugins=["title"],
         error="Old attempt failed",
     )
@@ -216,7 +214,6 @@ def test_sealed_completion_preserves_added_request_with_same_lease(admin_user):
     finalize_completed_snapshot(
         str(snapshot.id),
         owned_retry_at=owned_retry_at,
-        was_sealed=True,
         consumed_retry_plugins=["title"],
     )
 
@@ -226,9 +223,8 @@ def test_sealed_completion_preserves_added_request_with_same_lease(admin_user):
     assert snapshot.retry_at == owned_retry_at
 
 
-@pytest.mark.parametrize("maintenance", [False, True])
 @pytest.mark.parametrize("change", ["edit", "published-error", "new-error"])
-def test_completion_preserves_published_date_without_backdating_new_metadata(admin_user, maintenance, change):
+def test_completion_preserves_published_date_without_backdating_new_metadata(admin_user, change):
     from django.utils import timezone
 
     from archivebox.crawls.models import Crawl
@@ -238,9 +234,9 @@ def test_completion_preserves_published_date_without_backdating_new_metadata(adm
     snapshot = Snapshot.objects.create(
         url=crawl.urls,
         crawl=crawl,
-        status=Snapshot.StatusChoices.SEALED if maintenance else Snapshot.StatusChoices.STARTED,
+        status=Snapshot.StatusChoices.STARTED,
         retry_at=timezone.now(),
-        config={} if maintenance else {"RETRY_PLUGINS": ["title"]},
+        config={"RETRY_PLUGINS": ["title"]},
         notes="Capture failed" if change == "published-error" else "",
     )
     published_modified_at = snapshot.modified_at
@@ -252,8 +248,7 @@ def test_completion_preserves_published_date_without_backdating_new_metadata(adm
     finalize_completed_snapshot(
         str(snapshot.id),
         owned_retry_at=snapshot.retry_at,
-        was_sealed=maintenance,
-        consumed_retry_plugins=[] if maintenance else ["title"],
+        consumed_retry_plugins=["title"],
         published_modified_at=published_modified_at,
         error="Capture failed" if change != "edit" else "",
     )

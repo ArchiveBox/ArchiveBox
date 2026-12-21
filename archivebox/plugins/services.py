@@ -36,23 +36,13 @@ def get_plugin_services(config, *, context=None, plugin_names=None):
     if plugin_names is not None:
         plugin_names = {get_plugin_name(name) for name in plugin_names}
     from archivebox.plugins.host import host
-    from archivebox.misc.db import uses_crawl_claims
 
     services = {}
     for plugin, app in get_plugin_apps().items():
         if plugin_names is not None and plugin not in plugin_names:
             continue
         declarations = getattr(app, "get_services", None)
-        service_config = config
-        if declarations and plugin == "search_backend_sonic" and uses_crawl_claims():
-            from archivebox.search.sonic import sonic_directory
-
-            # Containers sharing /data still run independent RocksDB writers.
-            # An explicit store path remains under the operator's control.
-            service_config = dict(config) if isinstance(config, Mapping) else vars(config).copy()
-            if not service_config.get("SONIC_DIR"):
-                service_config["SONIC_DIR"] = str(sonic_directory())
-        for service in declarations(host, service_config) if declarations else ():
+        for service in declarations(host, config) if declarations else ():
             if not isinstance(service, Mapping):
                 raise ValueError(f"Invalid service declaration in {plugin}")
             if set(service) - {"name", "label", "prepare", "ready", "bind", "contexts", "process_name", "identity"}:

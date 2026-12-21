@@ -414,7 +414,7 @@ def snapshot_search_stream_response(
     list_request=None,
     ordered_page=False,
     report_work=False,
-    allow_sonic_fallback=False,
+    allow_search_fallback=False,
 ):
     """Stream Snapshot search progress and cache matching IDs for a list view."""
     if not query:
@@ -435,7 +435,7 @@ def snapshot_search_stream_response(
                 config=config,
                 public=public,
                 streaming=True,
-                allow_sonic_fallback=allow_sonic_fallback,
+                allow_search_fallback=allow_search_fallback,
                 progress=progress,
             )
         except (ValueError, ValidationError) as err:
@@ -862,7 +862,7 @@ def admin_snapshot_search_stream_view(model_admin, request):
         config=config,
         cache_key=get_admin_search_cache_key(request, search_url),
         thread_name="admin-snapshot-search-stream",
-        allow_sonic_fallback=request.user.is_authenticated and request.user.is_staff,
+        allow_search_fallback=request.user.is_authenticated and request.user.is_staff,
         list_request=(request, search_url),
         ordered_page=ordered,
         report_work=request.headers.get("X-ArchiveBox-Search-Progress"),

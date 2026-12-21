@@ -133,12 +133,7 @@ def _save_archiveresult_event_to_db(
 ) -> Snapshot | None:
     """Project one ArchiveResultEvent with a single thread-sensitive ORM hop.
 
-    Django's async ORM still delegates each query to sync Django work. The hot
-    search/index maintenance path was paying that handoff separately for
-    Snapshot lookup, Process lookup, ArchiveResult lookup, and update.
-    Keep the public ArchiveResultEvent path intact, but run the DB
-    projection as one short synchronous block so SQLite sees the same indexed
-    reads/writes without per-query asyncio/threadpool churn. Return the loaded
+    Avoid a separate thread-sensitive handoff per query. Return the loaded
     snapshot for subsequent output reads outside the shared DB executor.
     """
     from django.db.models import F, Subquery

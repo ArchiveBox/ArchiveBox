@@ -17,7 +17,7 @@ from abx_plugins.plugins.base.utils import build_config_model
 from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, TypeAdapter, create_model, field_validator, model_validator
 from pydantic_settings import SettingsConfigDict
 
-from archivebox.plugins.discovery import get_plugin_config_resolver
+from archivebox.plugins.discovery import get_plugin_config_resolver, get_search_backends
 from archivebox.plugins.selection import parse_plugin_selection
 
 from .allauth import AllauthConfig
@@ -422,7 +422,7 @@ class SearchBackendConfig(BaseConfigSet):
     toml_section_header: str = "SEARCH_BACKEND_CONFIG"
     _scope: str = PrivateAttr(default=_SCOPE_SERVER)
 
-    SEARCH_BACKEND_ENGINE: str = Field(default="sonic")
+    SEARCH_BACKEND_ENGINE: str = Field(default=next(iter(get_search_backends()), ""))
 
 
 class ArchiveBoxBaseConfig(

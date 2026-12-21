@@ -22,7 +22,6 @@ from archivebox.misc.progress import current_progress, migration_progress, track
 from archivebox.cli.archivebox_snapshot import snapshot_filter_options
 
 if TYPE_CHECKING:
-    from django.db.models import QuerySet
     from archivebox.core.models import Snapshot
     from archivebox.crawls.models import Crawl
 
@@ -36,23 +35,6 @@ def _get_snapshot_crawl(snapshot: Snapshot) -> Crawl | None:
         return None
 
 
-def _get_search_indexing_plugins() -> list[str]:
-    from archivebox.config.common import get_config
-    from archivebox.plugins.hooks import discover_hooks
-    from archivebox.plugins.discovery import get_search_backends
-
-    available_backends = set(get_search_backends())
-    return sorted(
-        plugin_name
-        for plugin_name in {
-            hook.parent.name
-            for hook in discover_hooks("Snapshot", config=get_config())
-            if hook.parent.name.startswith("search_backend_") and "index" in hook.name.lower()
-        }
-        if plugin_name.startswith("search_backend_") and plugin_name.removeprefix("search_backend_") in available_backends
-    )
-
-
 def _build_filtered_snapshots_queryset(
     **kwargs,
 ):
@@ -61,9 +43,12 @@ def _build_filtered_snapshots_queryset(
     limit = kwargs.pop("limit", None)
     reverse = kwargs.pop("reverse", False)
     snapshots = build_snapshot_queryset(**kwargs)
-    snapshots = snapshots.order_by(kwargs.get("sort") or "-created_at", "-id")
+    # Keyset paging reads the explicit ordering to choose range predicates.
+    # QuerySet.reverse() only flips SQL generation, skipping later pages.
+    order = [kwargs.get("sort") or "-created_at", "-id"]
     if reverse:
-        snapshots = snapshots.reverse()
+        order = [field[1:] if field.startswith("-") else f"-{field}" for field in order]
+    snapshots = snapshots.order_by(*order)
     if kwargs.get("resume"):
         snapshots = snapshots.filter(**{"timestamp__gte" if reverse else "timestamp__lte": kwargs["resume"]})
     # Share each Crawl object within the page instead of duplicating its
@@ -76,177 +61,12 @@ def _build_filtered_snapshots_queryset(
     return snapshots
 
 
-def reindex_snapshots(
-    snapshots: QuerySet[Snapshot, Snapshot],
-    *,
-    search_plugins: list[str],
-    batch_size: int,
-    collect_ids: bool = False,
-    reverse: bool = False,
-    wait_for_turn=None,
-    owner_process_id: UUID | None = None,
-    command=None,
-    refresh_local: bool = False,
-) -> dict[str, Any]:
-    from django.db.models import Exists, OuterRef, Q, Value
-    from django.utils import timezone
-
-    from archivebox.cli.archivebox_extract import run_plugins
-    from archivebox.config import CONSTANTS
-    from archivebox.config.common import get_config
-    from archivebox.core.models import ArchiveResult, Snapshot
-    from archivebox.core.takeover_util import command_owns_foreground_runner, foreground_extraction, runtime_stack_starting
-    from archivebox.plugins.services import ensure_plugin_services, get_plugin_services
-
-    # Search backfill is the one maintenance hook allowed to execute without
-    # reopening a Snapshot. Restrict that exception to already-sealed rows;
-    # every open lifecycle state remains owned by the normal runner lifecycle.
-    snapshots = snapshots.filter(status=Snapshot.StatusChoices.SEALED)
-
-    stats: dict[str, Any] = {"processed": 0, "requested": 0, "queued": 0, "reindexed": 0, "snapshot_ids": []}
-    print(f"[*] Reindexing with: {', '.join(search_plugins)}")
-
-    completed_statuses = [ArchiveResult.StatusChoices.SUCCEEDED, ArchiveResult.StatusChoices.NORESULTS]
-    if owner_process_id is not None:
-        stats["failed"] = 0
-    result_owner_id = command.id if command is not None else owner_process_id
-
-    for plugin_name in search_plugins:
-        service_backed = command is not None and bool(get_plugin_services(get_config(), context="command", plugin_names={plugin_name}))
-        results_for_snapshot = ArchiveResult.objects.filter(snapshot_id=OuterRef("pk"), plugin=plugin_name)
-        local_index = None
-        if refresh_local and service_backed and plugin_name == "search_backend_sonic":
-            from django.conf import settings
-            from archivebox.search.sonic import SonicIndex
-
-            # A local refresh must preserve even a failed capture's history.
-            # On remote storage avoid running the crawl machinery altogether,
-            # as a cold cache must never publish replacement manifests.
-            local_index = SonicIndex(get_config())
-            existing = Value(True) if "archive_remote" in settings.STORAGES else Exists(results_for_snapshot)
-            candidates = snapshots.annotate(refresh_index=existing)
-        else:
-            candidates = snapshots.exclude(Exists(results_for_snapshot.filter(status__in=completed_statuses)))
-        candidates = candidates.order_by("created_at", "id") if reverse else candidates.order_by("-created_at", "-id")
-        remaining = candidates.select_related(None).only("id", "timestamp", "created_at").paged_iterator(chunk_size=batch_size)
-        backend = plugin_name.removeprefix("search_backend_")
-        # Keep the same reporting clock when individual batches finish in
-        # less than one reporting interval but the full reindex takes hours.
-        with migration_progress(f"Queueing {backend}", unit="snapshots") as progress:
-            while True:
-                progress.reset(f"Queueing {backend}")
-                if wait_for_turn:
-                    wait_for_turn()
-                batch = []
-                for snapshot in islice(remaining, batch_size):
-                    batch.append(snapshot)
-                    progress.done = len(batch)
-                if not batch:
-                    break
-                snapshot_ids = {snapshot.id for snapshot in batch}
-                stats["processed"] += len(batch)
-                stats["requested"] += len(batch)
-                if collect_ids:
-                    stats["snapshot_ids"].extend(str(snapshot.id) for snapshot in batch)
-                completed = set()
-                failed = set()
-                pending = snapshot_ids
-                while pending:
-                    interrupted = False
-
-                    def keep_running() -> bool:
-                        nonlocal interrupted
-                        interrupted = (
-                            interrupted
-                            or not command_owns_foreground_runner(command, data_dir=CONSTANTS.DATA_DIR)
-                            or runtime_stack_starting(data_dir=CONSTANTS.DATA_DIR)
-                        )
-                        return not interrupted
-
-                    if service_backed and wait_for_turn is not None:
-                        wait_for_turn(services=True)
-                    # Share takeover handling with ordinary backfill but keep
-                    # completion local. A preexisting DB success cannot prove it.
-                    if local_index and (refresh := {s.pk for s in batch if s.pk in pending and s.refresh_index}):
-                        from archivebox.storage.workers import settled, with_snapshot_paths
-
-                        ensure_plugin_services(get_config(), plugin_names={plugin_name}, reason="reindex", keep_running=keep_running)
-                        with foreground_extraction(command):
-                            for snapshot in with_snapshot_paths(settled(Snapshot).filter(pk__in=refresh)):
-                                if not keep_running():
-                                    break
-                                try:
-                                    indexed = local_index.index(snapshot)
-                                except Exception as err:
-                                    click.echo(f"Failed to index {snapshot.pk}: {err}", err=True)
-                                    indexed = False
-                                (completed if indexed else failed).add(snapshot.pk)
-                        if not interrupted:
-                            failed.update(refresh - completed)
-                        pending = pending - completed - failed
-                        if interrupted or not pending:
-                            continue
-                    batch_started_at = timezone.now() if result_owner_id is not None else None
-                    # The candidate query changes as results are saved. Use the
-                    # bounded request we actually have, without rerunning it for COUNT.
-                    progress.reset(f"Indexing {backend} batch", len(pending))
-                    exit_code = run_plugins(
-                        args=(),
-                        records=[{"type": "Snapshot", "id": str(snapshot.id)} for snapshot in batch if snapshot.id in pending],
-                        plugins=plugin_name,
-                        reindex=True,
-                        wait=True,
-                        emit_results=False,
-                        show_progress=False,
-                        keep_running=keep_running if service_backed else None,
-                        service_scope=foreground_extraction(command) if service_backed else None,
-                    )
-                    if exit_code != 0:
-                        raise SystemExit(exit_code)
-
-                    # A takeover leaves only work without a terminal fact unfinished.
-                    # Count a real hook failure before yielding, even in a mixed batch.
-                    outcomes = Q(status__in=completed_statuses)
-                    if batch_started_at is not None:
-                        outcomes |= Q(
-                            status=ArchiveResult.StatusChoices.FAILED,
-                            process__parent_id=result_owner_id,
-                            process__started_at__gte=batch_started_at,
-                        )
-                    results = ArchiveResult.objects.filter(outcomes, snapshot_id__in=pending, plugin=plugin_name).values_list(
-                        "snapshot_id",
-                        "status",
-                    )
-                    for snapshot_id, result_status in results:
-                        (completed if result_status in completed_statuses else failed).add(snapshot_id)
-                    failed.difference_update(completed)
-                    if not interrupted:
-                        break
-                    pending = pending - completed - failed
-                stats["reindexed"] += len(completed)
-                if owner_process_id is not None:
-                    stats["failed"] += len(failed)
-                if not progress.live:
-                    print(f"    [{plugin_name}] completed {len(completed)} of {len(batch)} requested index runs")
-    return stats
-
-
-def run_scheduled_maintenance(*, batch_size: int = 500) -> dict[str, Any]:
-    """Queue stale filesystem rows and backfill missing search facts."""
+def run_scheduled_maintenance(*, batch_size: int = 500):
     from archivebox.core.models import Snapshot
+    from archivebox.plugins.updates import run_jobs
 
-    filesystem_stats = process_all_db_snapshots(batch_size=batch_size)
-    search_plugins = _get_search_indexing_plugins()
-    search_stats = (
-        reindex_snapshots(
-            Snapshot.objects.filter(fs_version=Snapshot._fs_current_version()),
-            search_plugins=search_plugins,
-            batch_size=batch_size,
-        )
-        if search_plugins
-        else {"processed": 0, "requested": 0, "queued": 0, "reindexed": 0, "snapshot_ids": []}
-    )
-    return {"filesystem": filesystem_stats, "search": search_stats}
+    process_all_db_snapshots(batch_size=batch_size)
+    run_jobs(Snapshot.objects.filter(fs_version=Snapshot._fs_current_version()), batch_size=batch_size)
 
 
 @enforce_types
@@ -267,20 +87,17 @@ def update(
     resume: str | None = None,
     batch_size: int = 500,
     continuous: bool = False,
-    index_only: bool = False,
     migrate_only: bool = False,
     rescan: bool = False,
     storage: str | None = None,
     reverse: bool = False,
     stop_daemon_stack: bool = True,
-    *,
-    _fail_on_index_error: bool = False,
+    **options,
 ) -> None:
     """
     Update the database without forcing a filesystem scan by default.
 
-    Use --migrate-only to migrate known snapshot directories or --index-only
-    to reconcile snapshot assets and metadata and backfill search.
+    Use --migrate-only to migrate known snapshot directories.
 
     Use --rescan to discover orphan directories and repair known snapshots.
     With filters, --rescan repairs only the selected snapshots.
@@ -300,6 +117,10 @@ def update(
     from rich import print
     from archivebox.config import CONSTANTS
     from archivebox.config.django import setup_django
+
+    jobs = tuple(flag for flag, key in job_flags.items() if options.pop(key, False))
+    if options:
+        raise click.UsageError(f"Unknown update options: {', '.join(options)}")
 
     setup_django()
     from archivebox.misc.checks import check_migrations
@@ -343,8 +164,8 @@ def update(
         )
 
     if storage:
-        if rescan or continuous or migrate_only or index_only:
-            raise click.UsageError("Run --storage separately from --rescan, --continuous, --migrate-only and --index-only.")
+        if rescan or continuous or migrate_only or jobs:
+            raise click.UsageError("Run --storage separately from --rescan, --continuous, --migrate-only and plugin jobs.")
 
     if rescan or migrate_only or storage == "migrate":
         from archivebox.core.takeover_util import runtime_stack_owner, live_runner_processes, remote_runner_active
@@ -451,7 +272,7 @@ def update(
 
                     if is_filtered_update:
                         snapshots = selected_snapshots()
-                        reconcile_known_snapshots(snapshots, wait_for_turn=wait_for_turn, repair_unattributed_size=True)
+                        reconcile_known_snapshots(snapshots, wait_for_turn=wait_for_turn)
                     else:
                         rescan_snapshots(
                             wait_for_turn=wait_for_turn,
@@ -460,11 +281,10 @@ def update(
                         )
                 # Filtered reconciliation already migrates these directories
                 # synchronously; a runner pass would touch sealed rows again.
-                do_migrate = not (rescan and is_filtered_update) and (migrate_only or is_filtered_update and not index_only)
-                do_index = index_only
-                if not do_migrate and not do_index and not rescan:
+                do_migrate = not (rescan and is_filtered_update) and (migrate_only or is_filtered_update and not jobs)
+                if not do_migrate and not jobs and not rescan:
                     print(
-                        "[*] Collection ready. Filesystem migrations remain lazy; use --migrate-only, --index-only, or --rescan for explicit scans.",
+                        "[*] Collection ready. Filesystem migrations remain lazy; use --migrate-only or --rescan for explicit scans.",
                     )
 
                 if do_migrate:
@@ -517,64 +337,14 @@ def update(
                         else:
                             run_scoped_runner()
 
-                if do_index:
-                    from archivebox.core.rescan import reconcile_known_snapshots
+                if jobs:
+                    from archivebox.plugins.updates import run_jobs
 
-                    snapshots = _build_filtered_snapshots_queryset(
-                        filter_patterns=filter_patterns,
-                        filter_type=filter_type,
-                        status=status,
-                        url__icontains=url__icontains,
-                        url__istartswith=url__istartswith,
-                        tag=tag,
-                        crawl_id=crawl_id,
-                        folder_id=folder_id,
-                        limit=limit,
-                        sort=sort,
-                        search=search,
-                        before=before,
-                        after=after,
-                        resume=resume,
-                        reverse=reverse,
-                    )
-                    reconcile_known_snapshots(snapshots, wait_for_turn=wait_for_turn)
-                    search_plugins = _get_search_indexing_plugins()
-                    if not search_plugins:
-                        print("[*] No search indexing plugins are available, nothing to backfill.")
-                    else:
-                        snapshots = _build_filtered_snapshots_queryset(
-                            filter_patterns=filter_patterns,
-                            filter_type=filter_type,
-                            status=status,
-                            url__icontains=url__icontains,
-                            url__istartswith=url__istartswith,
-                            tag=tag,
-                            crawl_id=crawl_id,
-                            folder_id=folder_id,
-                            limit=limit,
-                            sort=sort,
-                            search=search,
-                            before=before,
-                            after=after,
-                            resume=resume,
-                            reverse=reverse,
-                        )
-                        stats = reindex_snapshots(
-                            snapshots,
-                            search_plugins=search_plugins,
-                            batch_size=batch_size,
-                            collect_ids=is_filtered_update,
-                            reverse=reverse,
-                            wait_for_turn=wait_for_turn,
-                            owner_process_id=command.id if _fail_on_index_error else None,
-                            command=command,
-                            refresh_local=not continuous,
-                        )
-                        print_index_stats(stats)
-                        touched_snapshot_ids.update(stats.get("snapshot_ids", []))
-                        # Only an explicit finite CLI invocation fails on partial results.
-                        if stats.get("failed") and not continuous:
-                            raise SystemExit(1)
+                    if (
+                        run_jobs(selected_snapshots(), jobs, batch_size=batch_size, command=command, wait_for_turn=wait_for_turn)
+                        and not continuous
+                    ):
+                        raise SystemExit(1)
 
                 if not continuous:
                     break
@@ -592,8 +362,7 @@ def update(
             resume_cmd.append("--reverse")
         if migrate_only:
             resume_cmd.append("--migrate-only")
-        if index_only:
-            resume_cmd.append("--index-only")
+        resume_cmd.extend(jobs)
         if batch_size != 500:
             resume_cmd.extend(["--batch-size", str(batch_size)])
         if exact_resume or resume:
@@ -986,10 +755,7 @@ def process_filtered_snapshots(
             if update_values:
                 # update() is intentionally used instead of save(); save()
                 # runs output-dir hooks, which must not happen while SQLite
-                # is holding the write lock for this state change. Index-only
-                # maintenance goes through reindex_snapshots/run_plugins instead
-                # so paused snapshots keep status=paused while only their
-                # targeted search ArchiveResult rows run. Since this loop reads
+                # is holding the write lock for this state change. Since this loop reads
                 # with paged_iterator() and writes later, modified_at is the CAS
                 # guard that prevents stale CLI scans from overwriting a newer
                 # runner/admin update to the same snapshot.
@@ -1059,23 +825,6 @@ Phase 2 (Process DB):
 """)
 
 
-def print_index_stats(stats: dict[str, Any]) -> None:
-    from rich import print
-
-    completed = stats["reindexed"]
-    failed = stats.get("failed")
-    other = stats["requested"] - completed - (failed or 0)
-    heading = "[yellow]Search Reindex Incomplete[/yellow]" if failed or other else "[green]Search Reindex Complete[/green]"
-    print(f"""
-{heading}
-  Selected index runs:  {stats["processed"]}
-  Requested runs:       {stats["requested"]}
-  Completed index runs: {completed}
-  Failed index runs:    {failed if failed is not None else "not attributed"}
-  Skipped or unconfirmed: {other}
-""")
-
-
 @click.command()
 @click.option("--resume", type=str, help="Resume from timestamp")
 @click.option("--batch-size", type=click.IntRange(min=1), default=500, help="Read at most N database rows per maintenance page")
@@ -1085,7 +834,6 @@ def print_index_stats(stats: dict[str, Any]) -> None:
     type=click.Choice(["backfill", "rescan", "restore", "upload", "dedupe", "migrate"]),
     help="Maintain the file catalog and remote storage for selected sealed snapshots",
 )
-@click.option("--index-only", is_flag=True, help="Refresh local Sonic and backfill missing search indexes from archived content")
 @click.option("--migrate-only", is_flag=True, help="Migrate snapshot directories and, when unfiltered, saved process environments")
 @click.option("--reverse", is_flag=True, help="Process oldest first instead of newest first for explicit scans")
 @click.option(
@@ -1100,11 +848,27 @@ def main(**kwargs):
 
     try:
         with foreground_shutdown_signals(), foreground_parent_watchdog():
-            update(**kwargs, _fail_on_index_error=True)
+            update(**kwargs)
     except ValueError as err:
         raise click.BadParameter(str(err), param_hint="--status") from err
     except KeyboardInterrupt:
         raise SystemExit(130) from None
+
+
+def register_update_jobs():
+    from archivebox.plugins.updates import get_update_jobs
+
+    flags = {}
+    for flag, plugins in get_update_jobs().items():
+        option = click.Option([flag], is_flag=True, help=next(iter(plugins.values()))["help"])
+        if any(param.name == option.name or flag in param.opts for param in main.params):
+            raise ValueError(f"Duplicate update option {flag}")
+        main.params.append(option)
+        flags[flag] = option.name
+    return flags
+
+
+job_flags = register_update_jobs()
 
 
 if __name__ == "__main__":

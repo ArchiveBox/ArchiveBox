@@ -57,7 +57,6 @@ from archivebox.config.common import (
 from archivebox.base_models.models import PagedQuerySet
 from archivebox.misc.archive_ownership import same_archive_owner
 from archivebox.misc.db import run_db_optimize, uses_crawl_claims
-from archivebox.misc.progress import current_progress
 from archivebox.core.shutdown_util import foreground_shutdown_signals, raise_if_shutdown_requested
 from archivebox.plugins.discovery import current_process_attributes, get_plugin_catalog, plugin_operation, register_plugin_eventbus
 from archivebox.plugins.selection import parse_plugin_selection
@@ -288,7 +287,6 @@ class CrawlRunner:
         *,
         snapshot_ids: list[str] | None = None,
         selected_plugins: list[str] | None = None,
-        reindex: bool = False,
         process_discovered_snapshots_inline: bool = True,
         show_progress: bool = True,
         interactive_interrupts: bool = False,
@@ -297,7 +295,6 @@ class CrawlRunner:
         wait_for_resources: bool = True,
         claimed_snapshot: tuple[str, str, datetime] | None = None,
         on_admission: Callable[[], None] | None = None,
-        keep_running: Callable[[], bool] | None = None,
     ):
         from archivebox.services.binary_service import ArchiveBoxBinaryService
         from archivebox.services.archive_result_service import ArchiveResultService
@@ -338,7 +335,6 @@ class CrawlRunner:
         # takeover, cancellation and lease loss still interrupt admission.
         self._requeue_on_pressure = (not wait_for_resources or schedule_all_crawls) and not uses_crawl_claims()
         self.on_admission = on_admission
-        self.keep_running = keep_running
         self.claimed_snapshot = claimed_snapshot
         self._scheduler_yielded = False
         self.show_progress = show_progress
@@ -361,7 +357,6 @@ class CrawlRunner:
         if self.shared_files:
             self.process_service.shared_file = results.shared_file = _shared_download
         self.results = ArchiveResultService(self.bus)
-        self.reindex = reindex
         self.requested_plugins = selected_plugins
         self.selected_plugins = selected_plugins
         self.initial_snapshot_ids = snapshot_ids
@@ -529,20 +524,12 @@ class CrawlRunner:
         if self._run_task is not None and not self._run_task.done():
             self._run_task.cancel()
 
-    async def _execution_stop_requested(self) -> bool:
-        if self._signal_abort_requested or crawl_claim_lost():
-            return True
-        if self.keep_running is not None and not await sync_to_async(self.keep_running, thread_sensitive=True)():
-            self._execution_interrupted = True
-            return True
-        return False
-
     async def crawl_is_cancelled(self) -> bool:
         from archivebox.crawls.models import Crawl
 
-        if await self._execution_stop_requested():
+        if self._signal_abort_requested or crawl_claim_lost():
             return True
-        return not self.reindex and await Crawl.objects.filter(id=self.crawl.id, status=Crawl.StatusChoices.SEALED).aexists()
+        return await Crawl.objects.filter(id=self.crawl.id, status=Crawl.StatusChoices.SEALED).aexists()
 
     async def hook_abort_requested(self) -> bool:
         # One watcher already reads durable cancellation once per second for the
@@ -557,7 +544,7 @@ class CrawlRunner:
     async def admission_stopped(self, *, refresh_config: bool = False) -> bool:
         from archivebox.crawls.models import Crawl
 
-        if await self._execution_stop_requested():
+        if self._signal_abort_requested or crawl_claim_lost():
             return True
         # Pause only stops admission. Read it and cancellation from the same
         # row so a pause turning into a cancellation cannot slip between polls.
@@ -567,7 +554,7 @@ class CrawlRunner:
             crawl = self.crawl
         else:
             crawl = await Crawl.objects.only("status").aget(id=self.crawl.id)
-        return crawl.is_paused or (not self.reindex and crawl.status == Crawl.StatusChoices.SEALED)
+        return crawl.is_paused or crawl.status == Crawl.StatusChoices.SEALED
 
     def active_snapshot_ids(self) -> list[str]:
         return [
@@ -1143,7 +1130,7 @@ class CrawlRunner:
         # Validate saved binary paths at the execution boundary, including
         # config edited since this process first registered its Machine.
         machine = Machine._sanitize_config(Machine.current())
-        current_iface = NetworkInterface.current(refresh=not self.reindex)
+        current_iface = NetworkInterface.current(refresh=True)
         current_process = Process.current()
         if current_process.iface_id != current_iface.id or current_process.machine_id != current_iface.machine_id:
             current_process.iface = current_iface
@@ -1170,7 +1157,7 @@ class CrawlRunner:
         self.crawl.migrate_legacy_output_dir()
         # Crawl hooks also overwrite their own indexes. Only this machine's
         # existing upload checkpoint authorizes replacing those paths.
-        if "archive_remote" in settings.STORAGES and not self.reindex:
+        if "archive_remote" in settings.STORAGES:
             from archivebox.storage.backends import archive_storage
             from archivebox.storage.workers import checkpoint_path, prepare_rerun
 
@@ -1239,7 +1226,6 @@ class CrawlRunner:
                     context="runner",
                     plugin_names=self.selected_plugins,
                     reason="crawl",
-                    keep_running=self.keep_running,
                 )
             self.persisted_process_service.record_crawl_config(machine, self.persona, self.crawl)
             self.base_config.update(
@@ -1479,12 +1465,12 @@ class CrawlRunner:
 
                 # Restore the same inputs for every recapture. Each plugin
                 # owns how it uses and overwrites its previous files.
-                if "archive_remote" in settings.STORAGES and (has_results or self.reindex):
+                if "archive_remote" in settings.STORAGES and has_results:
                     from archivebox.storage.backends import restore_snapshot
                     from archivebox.storage.workers import prepare_rerun
 
                     restore_snapshot(snapshot)
-                    prepare_rerun(snapshot, overwrite=not self.reindex)
+                    prepare_rerun(snapshot, overwrite=True)
                 snapshot.crawl.migrate_legacy_output_dir()
             runtime_chrome_overrides = {}
             if create_outputs and str(base_config.get("CHROME_ISOLATION") or "crawl").lower() == "snapshot":
@@ -1787,9 +1773,7 @@ class CrawlRunner:
                     await sync_to_async(snapshot["_snapshot"].seal, thread_sensitive=True)()
                 logging.getLogger(__name__).warning("Refusing to archive invalid Snapshot URL %r: %s", snapshot["url"], err)
                 return
-            if self.reindex and snapshot["status"] != "sealed":
-                return
-            if snapshot["status"] == "sealed" and not self.reindex:
+            if snapshot["status"] == "sealed":
                 await sync_to_async(run_snapshot_maintenance, thread_sensitive=True)(snapshot_id)
                 return
             config = normalize_runtime_config(snapshot["config"])
@@ -1941,13 +1925,7 @@ class CrawlRunner:
                 if not completed_snapshot.error:
                     await emitted_snapshot_event.event_results_list()
                 projected = True
-                # Count terminal projections, including failed attempts. The
-                # reindex summary separately verifies which hooks succeeded.
-                if not self.show_progress and (progress := current_progress.get()):
-                    progress.done += 1
                 if self.execution_interrupted():
-                    return
-                if self.reindex:
                     return
                 if not completed_snapshot.error and config.get("HASHES_COLLECTION_DEDUP") is True:
                     from archivebox.core.collection_dedupe import deduplicate_sealed
@@ -1997,7 +1975,6 @@ def run_crawl(
     *,
     snapshot_ids: list[str] | None = None,
     selected_plugins: list[str] | None = None,
-    reindex: bool = False,
     process_discovered_snapshots_inline: bool = True,
     show_progress: bool = True,
     interactive_interrupts: bool = False,
@@ -2006,14 +1983,12 @@ def run_crawl(
     wait_for_resources: bool = True,
     claimed_snapshot: tuple[str, str, datetime] | None = None,
     on_admission: Callable[[], None] | None = None,
-    keep_running: Callable[[], bool] | None = None,
 ) -> None:
     with crawl_lifecycle_lock(crawl_id):
         _run_crawl_locked(
             crawl_id,
             snapshot_ids=snapshot_ids,
             selected_plugins=selected_plugins,
-            reindex=reindex,
             process_discovered_snapshots_inline=process_discovered_snapshots_inline,
             show_progress=show_progress,
             interactive_interrupts=interactive_interrupts,
@@ -2022,7 +1997,6 @@ def run_crawl(
             wait_for_resources=wait_for_resources,
             claimed_snapshot=claimed_snapshot,
             on_admission=on_admission,
-            keep_running=keep_running,
         )
 
 
@@ -2031,7 +2005,6 @@ def _run_crawl_locked(
     *,
     snapshot_ids: list[str] | None = None,
     selected_plugins: list[str] | None = None,
-    reindex: bool = False,
     process_discovered_snapshots_inline: bool = True,
     show_progress: bool = True,
     interactive_interrupts: bool = False,
@@ -2040,7 +2013,6 @@ def _run_crawl_locked(
     wait_for_resources: bool = True,
     claimed_snapshot: tuple[str, str, datetime] | None = None,
     on_admission: Callable[[], None] | None = None,
-    keep_running: Callable[[], bool] | None = None,
 ) -> None:
     from archivebox.crawls.models import Crawl
     from django.conf import settings
@@ -2062,7 +2034,6 @@ def _run_crawl_locked(
                     crawl,
                     snapshot_ids=snapshot_ids,
                     selected_plugins=selected_plugins,
-                    reindex=reindex,
                     process_discovered_snapshots_inline=process_discovered_snapshots_inline,
                     show_progress=show_progress,
                     interactive_interrupts=interactive_interrupts,
@@ -2071,7 +2042,6 @@ def _run_crawl_locked(
                     wait_for_resources=wait_for_resources,
                     claimed_snapshot=claimed_snapshot,
                     on_admission=on_admission,
-                    keep_running=keep_running,
                 )
                 asyncio.run(runner.run())
             if runner._resource_deferred and wait_for_resources and schedule_all_crawls:

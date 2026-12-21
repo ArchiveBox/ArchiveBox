@@ -270,7 +270,7 @@ def run_runner(
         Process.TypeChoices.UPDATE,
     ):
         # Server-owned daemon runners are persistent supervisor workers, but
-        # foreground add/update commands are allowed to borrow runner/sonic
+        # foreground add/update commands are allowed to borrow runner/plugin
         # leadership without taking down Daphne. Waiting here keeps the worker
         # on the normal runner path while preventing a server restart loop from
         # immediately stealing the single-runner gate back from the newer CLI.
@@ -404,7 +404,7 @@ def run_runner(
 @click.option("--crawl-id", help="Run the crawl runner for a specific crawl only")
 @click.option("--snapshot-id", help="Run one snapshot through its crawl")
 @click.option("--binary-id", help="Run one queued binary install directly on the bus")
-@click.option("--maintenance-only", is_flag=True, help="Only process sealed Snapshot maintenance and search-index backfills")
+@click.option("--maintenance-only", is_flag=True, help="Only process sealed Snapshot maintenance")
 @click.option("--no-stdin", is_flag=True, hidden=True, help="Run the scheduler even when stdin is not a TTY")
 def main(
     daemon: bool,

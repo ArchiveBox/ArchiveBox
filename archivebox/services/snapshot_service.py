@@ -78,20 +78,18 @@ def prepare_completed_snapshot(
     snapshot_id: str,
     *,
     owned_retry_at,
-    was_sealed: bool,
     error: str = "",
 ):
     from archivebox.core.models import Snapshot
 
     snapshot = Snapshot.objects.select_related("crawl", "crawl__created_by").filter(id=snapshot_id).first()
-    if snapshot is None or snapshot.retry_at != owned_retry_at:
+    if snapshot is None or snapshot.status != Snapshot.StatusChoices.STARTED or snapshot.retry_at != owned_retry_at:
         return None
 
     _project_snapshot_error(snapshot, error)
 
-    if not was_sealed:
-        snapshot.downloaded_at = timezone.now()
-        snapshot.save(update_fields=["downloaded_at", "modified_at"])
+    snapshot.downloaded_at = timezone.now()
+    snapshot.save(update_fields=["downloaded_at", "modified_at"])
 
     stop_reason = _crawl_limit_stop_reason(snapshot.crawl)
     if snapshot.crawl_id and stop_reason in ("crawl_max_size", "crawl_timeout"):
@@ -107,8 +105,7 @@ def prepare_completed_snapshot(
     # Materialize the intended final record while holding only the in-process
     # ownership lock. Archive IO happens after releasing it, so even a slow
     # mount cannot prevent the scheduler from renewing this attempt's lease.
-    should_seal = not was_sealed and snapshot.status == Snapshot.StatusChoices.STARTED and snapshot.retry_at == owned_retry_at
-    return snapshot, should_seal
+    return snapshot
 
 
 def _project_snapshot_error(snapshot, error: str) -> None:
@@ -141,16 +138,14 @@ def finalize_completed_snapshot(
     snapshot_id: str,
     *,
     owned_retry_at,
-    was_sealed: bool,
     consumed_retry_plugins: list[str] | None = None,
     published_modified_at: datetime | None = None,
     error: str = "",
 ) -> None:
     from archivebox.core.models import Snapshot
-    from django.db.models.functions import Greatest
 
     snapshot = Snapshot.objects.select_related("crawl", "crawl__created_by").filter(id=snapshot_id).first()
-    if snapshot is None or snapshot.retry_at != owned_retry_at:
+    if snapshot is None or snapshot.status != Snapshot.StatusChoices.STARTED or snapshot.retry_at != owned_retry_at:
         return
     # Completion means the attempt ended, including a handled failure. It is
     # never a claim that every extractor succeeded. No filesystem work belongs
@@ -161,27 +156,11 @@ def finalize_completed_snapshot(
     # Reuse its date so a copied capture round-trips exactly; a new terminal
     # error instead changes the metadata and must receive its own timestamp.
     completed_modified_at = None if new_error else published_modified_at
-    # A user may edit metadata while publication is in flight. Never move that
-    # newer DB revision backward to the older published record.
-    completion_date = Greatest("modified_at", completed_modified_at or timezone.now())
     # A concurrent request can add plugins without changing the scheduled
     # time. Only seal the exact selection that finished.
     if sorted(snapshot.config.get("RETRY_PLUGINS", [])) != sorted(consumed_retry_plugins or []):
         return
-    if not was_sealed and snapshot.status == Snapshot.StatusChoices.STARTED:
-        snapshot.seal(modified_at=completed_modified_at)
-    elif was_sealed and snapshot.status == Snapshot.StatusChoices.SEALED:
-        # Search backfill on a sealed snapshot still owns a lease until
-        # completion; releasing it earlier would discard a late storage error.
-        updated = Snapshot.objects.filter(
-            pk=snapshot.pk,
-            retry_at=owned_retry_at,
-            config__RETRY_PLUGINS__0__isnull=True,
-        ).update(retry_at=None, modified_at=completion_date)
-        if updated:
-            from archivebox.misc.db import notify_snapshot_sealed
-
-            notify_snapshot_sealed(snapshot.pk)
+    snapshot.seal(modified_at=completed_modified_at)
 
 
 def _crawl_limit_stop_reason(crawl) -> str:
@@ -197,7 +176,7 @@ class SnapshotService(BaseService):
     def __init__(self, bus, *, crawl_id: str, interrupted: Callable[[], bool] | None = None):
         self.crawl_id = crawl_id
         self.interrupted = interrupted
-        self._run_ownership: dict[str, tuple[str, object, bool, list[str], datetime | None]] = {}
+        self._run_ownership: dict[str, tuple[str, object, list[str], datetime | None]] = {}
         self._ownership_lock = asyncio.Lock()
         super().__init__(bus)
         self.bus.on(SnapshotEvent, self.on_SnapshotEvent)
@@ -211,15 +190,14 @@ class SnapshotService(BaseService):
         if snapshot is not None:
             if snapshot.is_paused:
                 return
-            was_sealed = snapshot.status == Snapshot.StatusChoices.SEALED
             if snapshot.status == Snapshot.StatusChoices.QUEUED:
                 await sync_to_async(snapshot.advance_lifecycle, thread_sensitive=True)()
                 await sync_to_async(snapshot.refresh_from_db, thread_sensitive=True)()
-            elif snapshot.status not in (Snapshot.StatusChoices.STARTED, Snapshot.StatusChoices.SEALED):
+            if snapshot.status != Snapshot.StatusChoices.STARTED:
                 return
             retry_plugins = [str(name).strip() for name in (snapshot.config or {}).get("RETRY_PLUGINS", []) if str(name).strip()]
             async with self._ownership_lock:
-                self._run_ownership[str(event.snapshot_id)] = (str(event.event_id), snapshot.retry_at, was_sealed, retry_plugins, None)
+                self._run_ownership[str(event.snapshot_id)] = (str(event.event_id), snapshot.retry_at, retry_plugins, None)
 
     async def on_SnapshotCleanupEvent(self, event: SnapshotCleanupEvent) -> None:
         if not event.finalize_snapshot or (self.interrupted is not None and self.interrupted()):
@@ -239,11 +217,10 @@ class SnapshotService(BaseService):
             ownership = self._run_ownership.get(str(event.snapshot_id))
             if ownership is None or ownership[0] != str(event.event_parent_id) or (self.interrupted is not None and self.interrupted()):
                 return
-            _, owned_retry_at, was_sealed, retry_plugins, published_modified_at = ownership
+            _, owned_retry_at, retry_plugins, published_modified_at = ownership
             prepared = await sync_to_async(prepare_completed_snapshot, thread_sensitive=True)(
                 event.snapshot_id,
                 owned_retry_at=owned_retry_at,
-                was_sealed=was_sealed,
                 error=event.error,
             )
         if prepared is None:
@@ -257,12 +234,11 @@ class SnapshotService(BaseService):
                 # stopped. Publish before the DB seal. A power loss here leaves
                 # the entire attempt restartable; a handled IO failure reaches
                 # the owner's terminal error through this cleanup consumer.
-                snapshot, should_seal = prepared
+                snapshot = prepared
                 snapshot.finalize_output_metadata()
                 snapshot.refresh_from_db()
                 record = snapshot.to_json()
-                if should_seal:
-                    record["status"] = snapshot.StatusChoices.SEALED
+                record["status"] = snapshot.StatusChoices.SEALED
                 if sorted((snapshot.config or {}).get("RETRY_PLUGINS", [])) == sorted(retry_plugins):
                     record["config"].pop("RETRY_PLUGINS", None)
                 snapshot.write_index_jsonl(snapshot_record=record)
@@ -277,16 +253,16 @@ class SnapshotService(BaseService):
                 # Keep the receipt with this attempt, not on disk or in a new
                 # lifecycle state. Renewal may have advanced the DB lease while
                 # publication waited on storage; it must not change this date.
-                self._run_ownership[str(event.snapshot_id)] = (*ownership[:4], published_modified_at)
+                self._run_ownership[str(event.snapshot_id)] = (*ownership[:3], published_modified_at)
 
     async def renew_lease(self, snapshot_id: str, lease_until) -> bool | None:
         from archivebox.core.models import Snapshot
 
         async with self._ownership_lock:
             ownership = self._run_ownership.get(str(snapshot_id))
-            if ownership is None or ownership[2]:
+            if ownership is None:
                 return None
-            event_id, owned_retry_at, was_sealed, retry_plugins, published_modified_at = ownership
+            event_id, owned_retry_at, retry_plugins, published_modified_at = ownership
             updated = await Snapshot.objects.filter(
                 id=snapshot_id,
                 status=Snapshot.StatusChoices.STARTED,
@@ -296,7 +272,7 @@ class SnapshotService(BaseService):
             # metadata. Advancing modified_at here would invalidate a canonical
             # record while its remote filesystem write was still in flight.
             if updated:
-                self._run_ownership[str(snapshot_id)] = (event_id, lease_until, was_sealed, retry_plugins, published_modified_at)
+                self._run_ownership[str(snapshot_id)] = (event_id, lease_until, retry_plugins, published_modified_at)
             return bool(updated)
 
     async def on_SnapshotCompletedEvent(self, event: SnapshotCompletedEvent) -> None:
@@ -316,11 +292,10 @@ class SnapshotService(BaseService):
         # attempt; there is no persisted hook-level resume state.
         if self.interrupted is not None and self.interrupted():
             return
-        _, owned_retry_at, was_sealed, retry_plugins, published_modified_at = ownership
+        _, owned_retry_at, retry_plugins, published_modified_at = ownership
         await sync_to_async(finalize_completed_snapshot, thread_sensitive=True)(
             event.snapshot_id,
             owned_retry_at=owned_retry_at,
-            was_sealed=was_sealed,
             consumed_retry_plugins=retry_plugins,
             published_modified_at=published_modified_at,
             error=event.error,

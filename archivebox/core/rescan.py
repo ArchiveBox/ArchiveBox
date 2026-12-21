@@ -82,7 +82,7 @@ def _reconcile_unattributed_output_size(snapshot: Snapshot, directory: Path) -> 
     return updated
 
 
-def _reconcile_directory(directory: Path, *, repair_unattributed_size: bool = False) -> str:
+def _reconcile_directory(directory: Path) -> str:
     snapshot_id = uuid.UUID(directory.name)
     snapshot = Snapshot.objects.select_related("crawl__created_by").filter(pk=snapshot_id).first()
     if (
@@ -106,8 +106,7 @@ def _reconcile_directory(directory: Path, *, repair_unattributed_size: bool = Fa
             raise ValueError("missing index.jsonl; cannot reconstruct an unknown or active snapshot")
         snapshot.write_index_jsonl(output_dir=directory)
         snapshot.reconcile_filesystem_links()
-        if repair_unattributed_size:
-            _reconcile_unattributed_output_size(snapshot, directory)
+        _reconcile_unattributed_output_size(snapshot, directory)
         return "Repaired"
 
     # JSONL records are delimited by LF, not Unicode separators inside strings.
@@ -242,7 +241,7 @@ def _reconcile_directory(directory: Path, *, repair_unattributed_size: bool = Fa
         snapshot.reconcile_filesystem_links()
     if snapshot.fs_migration_needed:
         snapshot.migrate_filesystem_to_current_version(source_dir=directory)
-    size_changed = repair_unattributed_size and _reconcile_unattributed_output_size(snapshot, directory)
+    size_changed = _reconcile_unattributed_output_size(snapshot, directory)
     if imported:
         _restore_dates(snapshot, record)
     if imported_crawl:
@@ -252,25 +251,15 @@ def _reconcile_directory(directory: Path, *, repair_unattributed_size: bool = Fa
     return "Imported" if imported else "Repaired" if pending or tags_changed or not links_ok or size_changed else "Unchanged"
 
 
-def reconcile_known_snapshots(snapshots, wait_for_turn=None, *, repair_unattributed_size=False):
+def reconcile_known_snapshots(snapshots, wait_for_turn=None):
     """Explicit metadata / asset repair; normal updates never call this scan."""
     import click
 
-    from django.conf import settings
-    from django.db.models import Exists, OuterRef
     from archivebox.crawls.locks import crawl_lifecycle_lock
-    from archivebox.storage.models import File
 
-    # An empty or partially evicted cache cannot establish what was archived.
-    # Search reads recorded outputs through storage, so do not replace the
-    # manifests with a local scan or require a directory on this node.
-    if not repair_unattributed_size and "archive_remote" in settings.STORAGES:
-        snapshots = snapshots.exclude(Exists(File.objects.filter(snapshot_id=OuterRef("pk"))))
     for snapshot in track(snapshots.filter(status="sealed").paged_iterator(), "Reconciling"):
         if wait_for_turn:
             wait_for_turn()
-        # --index-only can run online. Reconciliation also writes files, and
-        # the prefetched owner can have changed since this page was loaded.
         with crawl_lifecycle_lock(str(snapshot.crawl_id), blocking=False) as claimed:
             if not claimed:
                 raise click.ClickException(f"Crawl {snapshot.crawl_id} is busy. Retry after its current operation finishes.")
@@ -290,7 +279,7 @@ def reconcile_known_snapshots(snapshots, wait_for_turn=None, *, repair_unattribu
                 if snapshot.downloaded_at is None and not snapshot.archiveresult_set.exists():
                     continue
                 raise ValueError(f"Missing snapshot directory: {directory}")
-            _reconcile_directory(directory, repair_unattributed_size=repair_unattributed_size)
+            _reconcile_directory(directory)
             for result in snapshot.archiveresult_set.all():
                 result.update_output_metadata_from_filesystem(snapshot_dir=directory, full_scan=True)
 
@@ -322,7 +311,7 @@ def rescan_snapshots(wait_for_turn=None, reverse=False, scan_legacy=None):
             if wait_for_turn:
                 wait_for_turn()
             try:
-                outcome = _reconcile_directory(directory, repair_unattributed_size=True)
+                outcome = _reconcile_directory(directory)
                 if outcome != "Skipped" and directory.name.replace("-", "") in known:
                     for result in ArchiveResult.objects.filter(snapshot_id=uuid.UUID(directory.name)):
                         result.update_output_metadata_from_filesystem(snapshot_dir=directory, full_scan=True)
