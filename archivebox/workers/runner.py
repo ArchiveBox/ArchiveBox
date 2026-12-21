@@ -2977,6 +2977,7 @@ def run_pending_crawls(
     rule_cursor = None
     seen_rules = set()
     deletion_thread: threading.Thread | None = None
+    draining_deletions = threading.Event()
     last_deletion_started: datetime | None = None
     next_deletion_check = 0.0
     idle_seconds = 2.0
@@ -2989,8 +2990,11 @@ def run_pending_crawls(
         from archivebox.workers.archive_jobs import run_next_archive_job
 
         try:
-            with plugin_operation("Snapshot.delete_requested", operation_config, attributes=operation_attributes):
-                Snapshot.delete_requested(batch_size=100, drain=True, requested_after=requested_after)
+            try:
+                with plugin_operation("Snapshot.delete_requested", operation_config, attributes=operation_attributes):
+                    Snapshot.delete_requested(batch_size=100, drain=True, requested_after=requested_after)
+            finally:
+                draining_deletions.clear()
             run_next_archive_job()
         finally:
             connections.close_all()
@@ -3035,6 +3039,7 @@ def run_pending_crawls(
                             name="snapshot-delete",
                             daemon=True,
                         )
+                        draining_deletions.set()
                         deletion_thread.start()
             if retention_due:
                 if daemon and not maintenance_only:
@@ -3218,7 +3223,12 @@ def run_pending_crawls(
                 ):
                     continue
 
-            if not maintenance_only and not skip_sealed_snapshot_maintenance and has_due_snapshots:
+            # Both threads use the runner's Process claim. Sealed cleanup
+            # can take it between sibling deletions, causing the drain to
+            # skip rows until the next retention sweep. Only defer this idle
+            # cleanup, leaving live captures and archive jobs independent.
+            run_sealed_maintenance = not maintenance_only and not draining_deletions.is_set()
+            if run_sealed_maintenance and not skip_sealed_snapshot_maintenance and has_due_snapshots:
                 # Final snapshots can still have an explicit filesystem/index-json
                 # maintenance tick. Search extraction is invoked directly by the
                 # update path and never enters this scheduler through ArchiveResult.
@@ -3237,7 +3247,7 @@ def run_pending_crawls(
                 ):
                     continue
 
-            if not maintenance_only and has_due_crawls:
+            if run_sealed_maintenance and has_due_crawls:
                 if _run_due_crawl_status(
                     Crawl.StatusChoices.SEALED,
                     crawl_id=crawl_id,
