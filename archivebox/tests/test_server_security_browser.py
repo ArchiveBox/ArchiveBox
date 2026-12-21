@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# ci-workers: 2
+# Each replay case launches a server and Chromium. Leave CPU for the
+# all-plugin captures to finish within the same 120-second CLI deadline.
 """Browser-level security mode tests using the existing Node/Puppeteer runtime."""
 
 from __future__ import annotations
