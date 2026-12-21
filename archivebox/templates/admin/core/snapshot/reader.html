@@ -1,0 +1,60 @@
+{% extends "admin/base.html" %}
+{% load static core_tags %}
+{% block extrahead %}
+<link rel="stylesheet" href="{% static 'library/reader.css' %}">
+<script src="{% static 'library/reader.js' %}" defer></script>
+{% endblock %}
+{% block content %}
+<div class="reading" data-user="{{ user.pk }}">
+  <nav class="reading-bar" aria-label="Reader">
+    <a href="{% url 'admin:core_snapshot_review' %}">Review</a>
+    <a href="{% snapshot_detail_url snapshot %}">View Snapshot</a>
+    {% if editable %}
+      {% for name, label, enabled in reading_tags %}
+        <button type="button" data-tag="{{ name }}" aria-pressed="{{ enabled|yesno:'true,false' }}">{{ label }}</button>
+      {% endfor %}
+    {% endif %}
+    {% if article %}
+      <button id="listen" type="button" hidden>Listen</button>
+      <button id="smaller" type="button" aria-label="Decrease text size">A−</button>
+      <button id="larger" type="button" aria-label="Increase text size">A+</button>
+      <button id="focus-reader" type="button" aria-pressed="false">Focus</button>
+    {% endif %}
+    <button type="button" id="theme" aria-pressed="false">Dark</button>
+    <a href="#reader-notes" id="notes-link">Notes</a>
+    {% if editable and article %}<button type="button" id="highlight" disabled>Highlight</button>{% endif %}
+  </nav>
+  <div class="reading-layout" data-snapshot="{{ snapshot.pk }}">
+    <article>
+      <h1>{{ snapshot.title|default:snapshot.url }}</h1>
+      <div class="reading-source">{{ snapshot.url }}</div>
+      {% if sources %}
+        <select id="reading-source" aria-label="Saved text">
+          {% for path, label in sources.items %}
+            <option value="{{ path }}" {% if path == source %}selected{% endif %}>{{ label }}</option>
+          {% endfor %}
+        </select>
+      {% endif %}
+      {% if article %}
+      <div id="article" tabindex="0">{{ article }}</div>
+      {% else %}
+      <a href="{% snapshot_detail_url snapshot %}">Open saved files</a>
+      {% endif %}
+    </article>
+    <aside>
+      <form id="reader-notes">
+        {% csrf_token %}
+        <div class="reading-bar">
+          <label for="notes">Notes</label>
+          {% if editable %}<button type="submit" class="primary">Save</button>{% endif %}
+          <button type="button" id="download-notes">Markdown</button>
+        </div>
+        <textarea id="notes" name="notes" rows="10" {% if not editable %}readonly{% endif %}>
+{{ notes }}</textarea>
+        <output role="status" id="save-status"></output>
+        <div id="passages"></div>
+      </form>
+    </aside>
+  </div>
+</div>
+{% endblock %}

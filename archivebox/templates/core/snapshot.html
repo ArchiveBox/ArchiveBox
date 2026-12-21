@@ -1320,6 +1320,10 @@
                                     <svg viewBox="0 0 20 20" aria-hidden="true"><path d="m2 6 8-4 8 4H2Zm0 12h16M3 15h14M4 8v5m4-5v5m4-5v5m4-5v5"/></svg>
                                 </a>
                             {% if not STATIC_EXPORT %}
+                            {# The replay host has its own session. Reader checks permissions on the admin host, like Edit. #}
+                            <a class="header-url-action" href="{% admin_base_url %}{% url 'admin:core_snapshot_reader' snapshot_id|default:id %}" aria-label="Reader" title="Read and highlight">
+                                {% include "admin/action_icon.html" with action="book" %}
+                            </a>
                             <a class="header-url-action header-url-edit" href="{% admin_base_url %}/admin/core/snapshot/{{snapshot_id|default:id}}/change/" aria-label="Edit snapshot" title="Edit this snapshot">
                                 <svg viewBox="0 0 20 20" aria-hidden="true"><path d="m12 3 5 5M3 12 13 2a2 2 0 0 1 3 0l2 2a2 2 0 0 1 0 3L8 17l-6 1 1-6Z"/></svg>
                             </a>

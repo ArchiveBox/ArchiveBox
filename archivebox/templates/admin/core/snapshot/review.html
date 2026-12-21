@@ -1,0 +1,50 @@
+{% extends "admin/base.html" %}
+{% load static core_tags %}
+{% block extrahead %}
+<link rel="stylesheet" href="{% static 'library/reader.css' %}">
+<script src="{% static 'admin-snapshot-previews.js' %}" defer></script>
+<script src="{% static 'library/reader.js' %}" defer></script>
+{% endblock %}
+{% block content %}
+<div class="reading" data-user="{{ user.pk }}">
+  <form class="reading-bar" role="search">
+    {% for key, label in views.items %}
+      <a href="?view={{ key }}&amp;q={{ query|urlencode }}" {% if key == view %}aria-current="page"{% endif %}>{{ label }}</a>
+    {% endfor %}
+    <input type="hidden" name="view" value="{{ view }}">
+    <input type="search" name="q" placeholder="Search notes, titles, tags…" aria-label="Search review" value="{{ query }}">
+    <button type="submit">Search</button>
+    <button type="submit" name="shuffle" value="1">Shuffle</button>
+    {% if cards %}<button type="button" id="download-notes" title="Download this page as Markdown">Markdown</button>{% endif %}
+  </form>
+  {% if cards|length > 1 %}
+    <div class="review-colors" hidden>
+      <label>Sort page by color <input type="color" value="#155db0"></label>
+      <button type="button" disabled>Reset</button>
+    </div>
+  {% endif %}
+  <div class="review-grid">
+    {% for card in cards %}
+      <article data-snapshot="{{ card.pk }}">
+        <a href="{% url 'admin:core_snapshot_reader' card.pk %}">
+          {% snapshot_thumbnail card admin=True width="100%" height="145px" %}
+          <h2>{{ card.title|default:card.url }}</h2>
+        </a>
+        <div class="reading-source">{{ card.url }}</div>
+        {% if card.notes %}<div class="review-notes">{{ card.notes }}</div>{% endif %}
+        <footer>
+          <a href="{% snapshot_detail_url card %}">View Snapshot</a>
+          {% if cards|length > 1 %}<button type="button" hidden>Similar colors</button>{% endif %}
+          <span>{{ card.bookmarked_at|date:"M j, Y" }}</span>
+        </footer>
+      </article>
+    {% empty %}
+      <div>
+        {% if view == 'daily' or view == 'notes' %}<p>Open a snapshot in Reader to highlight text and save notes.</p>{% else %}<p>No matching snapshots.</p>{% endif %}
+        <a href="?view=all">All snapshots</a>
+      </div>
+    {% endfor %}
+  </div>
+  {% if before %}<a href="?view={{ view }}&amp;q={{ query|urlencode }}&amp;before={{ before }}">Next page →</a>{% endif %}
+</div>
+{% endblock %}

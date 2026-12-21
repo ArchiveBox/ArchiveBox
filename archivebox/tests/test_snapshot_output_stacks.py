@@ -1463,13 +1463,16 @@ def test_responsive_header_and_expanded_stack_scroll_with_page(
         assert page.locator(".status-count-success").evaluate("e => getComputedStyle(e).backgroundColor") == "rgb(172, 212, 182)"
         assert page.locator(".status-count-failed").evaluate("e => getComputedStyle(e).backgroundColor") == "rgb(181, 42, 66)"
         assert actions.locator(".header-download-size").inner_text() == expected_size
-        assert actions.locator(".header-url-action").count() == 4
+        assert actions.locator(".header-url-action").count() == 5
         assert actions.locator(".header-url-action").evaluate_all("nodes => nodes.map(e => e.getAttribute('aria-label'))") == [
             "Public",
             "Search Archive.org",
+            "Reader",
             "Edit snapshot",
             "Download snapshot ZIP",
         ]
+        reader = actions.get_by_role("link", name="Reader", exact=True)
+        assert reader.get_attribute("href") == f"http://admin.archivebox.localhost:{port}/admin/core/snapshot/{snapshot.pk}/reader/"
         assert actions.locator(".header-permission svg").count() == 1
         assert actions.locator(".header-permission").inner_text() == ""
         assert page.get_by_role("link", name="Search Archive.org", exact=True).count() == 1
