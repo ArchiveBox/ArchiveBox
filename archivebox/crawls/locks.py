@@ -3,6 +3,7 @@ from __future__ import annotations
 import fcntl
 import logging
 import os
+import sys
 import threading
 import time
 from datetime import timedelta
@@ -215,7 +216,9 @@ def renew_queued_crawls(process) -> Iterator[None]:
                                 Machine.objects.filter(pk=process.machine_id).update(stats=stats)
                     finally:
                         try:
-                            operation.close()
+                            # Record the real error, but never let telemetry
+                            # suppress the runner's connection recovery.
+                            operation.__exit__(*sys.exc_info())
                         except Exception:
                             logging.getLogger(__name__).exception("Could not finish runner heartbeat trace")
                 except OperationalError:
