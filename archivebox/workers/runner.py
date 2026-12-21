@@ -3223,7 +3223,12 @@ def run_pending_crawls(
                 ):
                     continue
 
-            if not maintenance_only and not skip_sealed_snapshot_maintenance and has_due_snapshots:
+            # Both threads use the runner's Process claim. Sealed cleanup
+            # can take it between sibling deletions, causing the drain to
+            # skip rows until the next retention sweep. Only defer this idle
+            # cleanup, leaving live captures and archive jobs independent.
+            run_sealed_maintenance = not maintenance_only and not draining_deletions.is_set()
+            if run_sealed_maintenance and not skip_sealed_snapshot_maintenance and has_due_snapshots:
                 # Final snapshots can still have an explicit filesystem/index-json
                 # maintenance tick. Search extraction is invoked directly by the
                 # update path and never enters this scheduler through ArchiveResult.
@@ -3242,11 +3247,7 @@ def run_pending_crawls(
                 ):
                     continue
 
-            # Both threads use the runner's Process claim. Sealed cleanup
-            # can take it between sibling deletions, causing the drain to
-            # skip rows until the next retention sweep. Only defer this idle
-            # cleanup, leaving live captures and archive jobs independent.
-            if not maintenance_only and has_due_crawls and not draining_deletions.is_set():
+            if run_sealed_maintenance and has_due_crawls:
                 if _run_due_crawl_status(
                     Crawl.StatusChoices.SEALED,
                     crawl_id=crawl_id,
