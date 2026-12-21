@@ -17,6 +17,8 @@ def test_cli_extract_limits_discovery_without_disabling_parsers(initialized_arch
     root = httpserver.url_for("/")
     article = httpserver.url_for("/article.pdf")
     discussion = httpserver.url_for("/item?id=123")
+    script = httpserver.url_for("/app.js?v=2")
+    image = httpserver.url_for("/cover.JPG")
     profile = httpserver.url_for("/user?id=example")
     citation = httpserver.url_for("/citation")
     existing = httpserver.url_for("/existing")
@@ -57,11 +59,12 @@ def test_cli_extract_limits_discovery_without_disabling_parsers(initialized_arch
     page = source_dir / "dom/output.html"
     page.parent.mkdir(parents=True, exist_ok=True)
     page.write_text(
-        f'<html><body><a href="{article}">Article PDF</a><a href="{discussion}">Discuss</a><a href="{profile}">User</a><a href="{existing}">Earlier article</a></body></html>',
+        f'<html><body><script src="{script}"></script><img src="{image}">'
+        f'<a href="{article}">Article PDF</a><a href="{discussion}">Discuss</a><a href="{profile}">User</a><a href="{existing}">Earlier article</a></body></html>',
     )
     document = source_dir / "liteparse/article.pdf.txt"
     document.parent.mkdir(parents=True)
-    document.write_text(f"Saved PDF text. References: {citation}\n")
+    document.write_text(f"Saved PDF text. References: {citation}\nCover: {image}\n")
     original_page = page.read_bytes()
     original_document = document.read_bytes()
     result = run_archivebox_cmd(
@@ -87,8 +90,8 @@ def test_cli_extract_limits_discovery_without_disabling_parsers(initialized_arch
         }
     html_records = [json.loads(line) for line in (source_dir / "parse_html_urls/urls.jsonl").read_text().splitlines()]
     text_records = [json.loads(line) for line in (source_dir / "parse_txt_urls/urls.jsonl").read_text().splitlines()]
-    assert {row["url"] for row in html_records} == {article, discussion, profile, existing}
-    assert {row["url"] for row in text_records} == {citation}
+    assert {row["url"] for row in html_records} == {article, discussion, profile, existing, script, image}
+    assert {row["url"] for row in text_records} == {citation, image}
     assert page.read_bytes() == original_page
     assert document.read_bytes() == original_document
     assert ArchiveBoxConfig.scope_for_key("CRAWL_DISCOVERY_PLUGINS") == "crawl_frozen"

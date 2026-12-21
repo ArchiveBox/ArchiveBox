@@ -8,6 +8,33 @@ from archivebox.crawls.models import Crawl
 pytestmark = pytest.mark.django_db
 
 
+def test_page_assets_are_only_snapshotted_when_submitted_directly(admin_user):
+    root = "https://www.thebeliever.net/the-other-epidemic/"
+    crawl = Crawl.objects.create(urls=root, max_depth=1, created_by=admin_user)
+    parent = crawl.create_snapshots_from_urls()[0]
+    assets = [
+        "https://cdn.viafoura.net/chunks/205.c859ee3ebfa1b7297d57.css?v=1",
+        "https://use.typekit.net/font.woff2",
+        root + "app.mjs#module",
+        root + "photo.webp?width=640",
+        root + "icon.svg#mark",
+    ]
+    article = root + "?cover=photo.jpg"
+    records = [{"url": url} for url in [*assets, article]]
+    records.extend(
+        [
+            {"url": root + "cover?w=640"},
+            {"url": root + "cover?w=640", "resourceType": "image"},
+            {"url": root + "bundle", "resourceType": "script"},
+            {"url": root + "bundle"},
+        ],
+    )
+    created = crawl.create_discovered_snapshots(parent, records, depth=1)
+    assert [snapshot.url for snapshot in created] == [article]
+    seeds = crawl.create_discovered_snapshots(None, [{"url": url} for url in assets], depth=0)
+    assert {snapshot.url for snapshot in seeds} == set(assets)
+
+
 def test_default_denylist_excludes_hn_actions_from_discovered_snapshots(admin_user):
     crawl = Crawl.objects.create(
         urls="https://news.ycombinator.com/",
