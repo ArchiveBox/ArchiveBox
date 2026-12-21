@@ -6,7 +6,7 @@ import os
 import threading
 import time
 from datetime import timedelta
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from contextvars import ContextVar
 from pathlib import Path
 from typing import IO
@@ -190,9 +190,14 @@ def renew_queued_crawls(process) -> Iterator[None]:
         try:
             while True:
                 try:
-                    # This thread outlives individual scheduler passes. Trace
-                    # the writes together, leaving the idle wait outside.
-                    with plugin_operation("renew_queued_crawls", config, attributes=attributes):
+                    # A monitoring plugin can fail entering or closing the
+                    # span. Neither may stop renewals or hide a DB failure.
+                    operation = ExitStack()
+                    try:
+                        operation.enter_context(plugin_operation("renew_queued_crawls", config, attributes=attributes))
+                    except Exception:
+                        logging.getLogger(__name__).exception("Could not trace runner heartbeat")
+                    try:
                         # Offline rescan must see even an idle runner. Use the
                         # database clock across machines, as for active claims.
                         type(process).objects.filter(pk=process.pk, status=process.StatusChoices.RUNNING).update(modified_at=Now())
@@ -208,6 +213,11 @@ def renew_queued_crawls(process) -> Iterator[None]:
                             last_sample = time.monotonic()
                             if stats := get_host_stats():
                                 Machine.objects.filter(pk=process.machine_id).update(stats=stats)
+                    finally:
+                        try:
+                            operation.close()
+                        except Exception:
+                            logging.getLogger(__name__).exception("Could not finish runner heartbeat trace")
                 except OperationalError:
                     # A database restart invalidates this thread's connection.
                     # Future claims still need heartbeats after it reconnects.
