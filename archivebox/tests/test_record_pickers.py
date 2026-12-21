@@ -11,6 +11,9 @@ pytestmark = pytest.mark.django_db(transaction=True)
 def test_folder_picker_search_is_bounded_and_respects_destination_rules(admin_client, django_user_model):
     root = Folder.objects.create(name="👩🏽‍💻 Archive")
     child = Folder.objects.create(name="🗂️ 2026", parent=root)
+    # Transactional tests can flush the migration-created Years branch.
+    # Always exercise a matching folder outside the subtree being excluded.
+    other = Folder.objects.create(name="2026", parent=Folder.objects.create(name="Reports"))
     smart = Folder.objects.create(name="Smart result", rules={"field": "url", "lookup": "icontains", "value": "example.com"})
     Folder.objects.bulk_create([Folder(name=f"Result {i:02}") for i in range(35)])
     endpoint = "/api/v1/core/folders/autocomplete/"
@@ -33,6 +36,7 @@ def test_folder_picker_search_is_bounded_and_respects_destination_rules(admin_cl
     # The one-time Years migration can also supply a 2026 smart folder.
     # Excluding Archive must preserve matches in every other branch.
     matches = lookup(q="2026")["choices"]
+    assert {"id": str(other.pk), "name": "Reports / 2026"} in matches
     assert {"id": str(child.pk), "name": "👩🏽‍💻 Archive / 🗂️ 2026"} in matches
     assert lookup(q="Archive / 2026")["choices"] == [{"id": str(child.pk), "name": "👩🏽‍💻 Archive / 🗂️ 2026"}]
     assert not lookup(q="Archive / 2026", exclude=str(root.pk))["choices"]
