@@ -931,6 +931,42 @@ def test_live_server_machine_search_engine_update_reaches_subsequent_snapshot_ru
     assert resolved == {"sqlite_enabled": True, "engine_in_runtime": False}
 
 
+def test_unavailable_external_sonic_does_not_start_a_local_index(archivebox_daemon_server):
+    # A cluster may start before its shared service or internal DNS. Never
+    # attempt to bind the remote address or take ownership of that service.
+    server = archivebox_daemon_server(
+        SEARCH_BACKEND_ENGINE="sonic",
+        SEARCH_BACKEND_SONIC_HOST_NAME="sonic.invalid",
+        PLUGINS="wget,search_backend_sonic",
+        ARCHIVEBOX_MACHINE_ID="lemon",
+    )
+    state = server.wait_for_workers(("worker_runner", "worker_uvicorn"))
+    assert state["worker_sonic"] is None
+    assert not (server.data_dir / "sonic" / "config.cfg").exists()
+
+
+def test_sonic_and_runner_restart_independently(initialized_archive, archivebox_daemon_server):
+    server = archivebox_daemon_server(
+        SEARCH_BACKEND_ENGINE="sonic",
+        ARCHIVEBOX_MACHINE_ID="lime",
+        **_resolve_sonic_env(initialized_archive),
+    )
+    names = ("worker_uvicorn", "worker_runner", "worker_sonic")
+    state = server.wait_for_workers(names)
+    log = server.data_dir / "logs" / "supervisord.log"
+    for victim in ("worker_sonic", "worker_runner"):
+        success = f"success: {victim} entered RUNNING state,"
+        count = log.read_text().count(success)
+        os.kill(state[victim]["pid"], signal.SIGKILL)
+        wait_for_log_count(log, success, count + 1, timeout=30)
+        replacement = server.wait_for_workers(names)
+        for name in names:
+            assert (replacement[name]["pid"] != state[name]["pid"]) == (name == victim)
+        result = run_archivebox_cmd(["list", "--search=contents", "--csv=url", "not-indexed"], cwd=server.data_dir, env=server.env)
+        assert result.returncode == 0 and result.stdout == "", result.stderr
+        state = replacement
+
+
 def test_sonic_worker_is_disabled_when_sonic_disabled(archivebox_daemon_server):
     server = archivebox_daemon_server(
         SEARCH_BACKEND_ENGINE="sonic",
