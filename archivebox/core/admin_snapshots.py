@@ -1132,14 +1132,8 @@ class SnapshotAdmin(SearchResultsAdminMixin, ConfigEditorMixin, BaseModelAdmin):
         return build_snapshot_zip_url(str(obj.id), request=request, config=request.archivebox_config)
 
     def get_urls(self):
-        from functools import partial
-
-        from archivebox.core.reader import reader_view, review_view
-
         urls = super().get_urls()
         custom_urls = [
-            path("review/", self.admin_site.admin_view(partial(review_view, self)), name="core_snapshot_review"),
-            path("<str:object_id>/reader/", self.admin_site.admin_view(partial(reader_view, self)), name="core_snapshot_reader"),
             path("export.<str:format>", self.export_view, name="core_snapshot_export"),
             path("export-jobs/<str:process_id>/", self.export_job_view, name="core_snapshot_export_job"),
             path(
