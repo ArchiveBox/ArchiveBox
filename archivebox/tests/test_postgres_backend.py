@@ -435,16 +435,30 @@ print("PROGRESS_COUNTS=" + json.dumps({"running": running, "sealed": counts()}))
     }
 
 
-def test_postgres_nodes_share_login_and_leave_remote_processes_running(pg_server, tmp_path):
+@pytest.mark.parametrize("engine", ["sqlite", "postgres"])
+def test_nodes_share_login_and_leave_remote_processes_running(request, tmp_path, engine):
     dbname = unique_dbname()
     nodes = []
     for name in ("lime", "lemon"):
         data = tmp_path / name
         data.mkdir()
-        env = pg_cli_env(pg_server, dbname, ARCHIVEBOX_MACHINE_ID=name)
+        if engine == "postgres":
+            env = pg_cli_env(request.getfixturevalue("pg_server"), dbname, ARCHIVEBOX_MACHINE_ID=name)
+        else:
+            env = cli_env(
+                ARCHIVEBOX_DATABASE_ENGINE="sqlite",
+                ARCHIVEBOX_MACHINE_ID=name,
+                ARCHIVEBOX_DATABASE_NAME=str(tmp_path / "shared.sqlite3"),
+            )
         result = run_archivebox_cmd(["init", "--quick"], cwd=data, env=env, timeout=300)
         assert result.returncode == 0, result.stderr
         nodes.append((data, env))
+
+    if engine == "sqlite":
+        assert (tmp_path / "migrate.lock").is_file()
+        assert not any((data / "index.sqlite3").exists() for data, _ in nodes)
+        result = run_archivebox_cmd(["status"], cwd=data, env=env, check=True)
+        assert "shared.sqlite3" in result.stdout
 
     login = """
 from django.contrib.auth import get_user_model
@@ -651,8 +665,11 @@ key = Crawl.objects.get(status='started').pk
 with crawl_lifecycle_lock(str(UUID(hex=key.hex)), blocking=False) as claimed:
     assert not claimed
 """
-        result = run_archivebox_cmd(["manage", "shell", "-c", contender], cwd=other, env=peer)
-        assert result.returncode == 0, result.stderr
+        # An ad hoc CLI can lack the service's machine ID. It still shares
+        # the collection and must respect the active runner's claim.
+        for config in (peer, {**peer, "ARCHIVEBOX_MACHINE_ID": ""}):
+            result = run_archivebox_cmd(["manage", "shell", "-c", contender], cwd=other, env=config)
+            assert result.returncode == 0, result.stderr
         result = run_archivebox_cmd(["run", "--no-stdin"], cwd=other, env=peer, timeout=90)
         assert result.returncode == 0, result.stderr
         assert snapshot_states() == [
@@ -673,6 +690,32 @@ with crawl_lifecycle_lock(str(UUID(hex=key.hex)), blocking=False) as claimed:
             ("https://docs.djangoproject.com/",),
             ("https://www.postgresql.org/docs/17/",),
         ]
+
+    # Sealed crawls can still have a live filesystem operation. A peer must
+    # not confuse that operation with a cancelled runner reservation.
+    maintenance = """
+from archivebox.crawls.locks import crawl_lifecycle_lock
+from archivebox.crawls.models import Crawl
+import sys
+with crawl_lifecycle_lock(str(Crawl.objects.order_by("pk").first().pk)) as claimed:
+    assert claimed
+    print("MAINTENANCE", flush=True)
+    sys.stdin.readline()
+"""
+    running = run_archivebox_cmd(
+        ["manage", "shell", "-c", maintenance],
+        cwd=tmp_path,
+        env={**env, "ARCHIVEBOX_MACHINE_ID": ""},
+        wait=False,
+        stdin=subprocess.PIPE,
+    )
+    try:
+        assert any(line.strip() == "MAINTENANCE" for line in running.stdout), running.stderr.read()
+        check = contender.replace("get(status='started')", "order_by('pk').first()")
+        run_archivebox_cmd(["manage", "shell", "-c", check], cwd=other, env=peer, check=True)
+    finally:
+        running.communicate(input="done\n", timeout=15)
+    assert running.returncode == 0, running.stderr
 
     # A local takeover replaces a PID. Even after the first process exits,
     # a peer must leave the resumed crawl for its original machine.
@@ -734,8 +777,10 @@ def test_postgres_daemon_reconnects_after_disconnect(pg_server, tmp_path):
         runner.wait(timeout=15)
 
 
-def test_postgres_schedule_rechecks_due_time_after_other_node_dispatches(pg_server, tmp_path):
-    env = pg_cli_env(pg_server, unique_dbname())
+@pytest.mark.parametrize("engine", ["sqlite", "postgres"])
+def test_schedule_rechecks_due_time_after_other_node_dispatches(request, tmp_path, engine):
+    env = pg_cli_env(request.getfixturevalue("pg_server"), unique_dbname()) if engine == "postgres" else cli_env()
+    env.pop("ARCHIVEBOX_MACHINE_ID", None)
     result = run_archivebox_cmd(["init", "--quick"], cwd=tmp_path, env=env, timeout=300)
     assert result.returncode == 0, result.stderr
     script = """
@@ -750,6 +795,8 @@ assert schedule.is_due(now) and peer.is_due(now)
 schedule.dispatch_if_due(now)
 peer.dispatch_if_due(now)
 assert schedule.crawl_set.exclude(pk=template.pk).count() == 1
+from archivebox.misc.db import uses_crawl_claims
+assert not uses_crawl_claims()
 """
     result = run_archivebox_cmd(["manage", "shell", "-c", script], cwd=tmp_path, env=env)
     assert result.returncode == 0, result.stderr
@@ -1442,12 +1489,17 @@ assert not checkpoint_path(storage, crawl).exists()
     run_archivebox_cmd(["manage", "shell", "-c", check_index], cwd=nodes[0][0], env=nodes[0][1], check=True)
 
 
-def test_unreachable_postgres_cannot_boot_with_local_storage(tmp_path):
+@pytest.mark.parametrize("engine", ["sqlite", "postgres"])
+def test_unreadable_db_cannot_boot_with_local_storage(tmp_path, engine):
     import sys
 
     # A missing Unix socket gives a real connection error without depending
     # on an unused TCP port or affecting the other PostgreSQL tests.
-    env = pg_cli_env({"host": str(tmp_path), "port": 5432, "user": PG_TEST_USER}, unique_dbname())
+    if engine == "postgres":
+        env = pg_cli_env({"host": str(tmp_path), "port": 5432, "user": PG_TEST_USER}, unique_dbname())
+    else:
+        env = cli_env(ARCHIVEBOX_DATABASE_ENGINE="sqlite")
+        (tmp_path / "index.sqlite3").write_bytes(b"not a SQLite database")
     result = subprocess.run(
         [sys.executable, "-c", "from archivebox.core.settings import STORAGES"],
         cwd=tmp_path,
@@ -1457,6 +1509,7 @@ def test_unreachable_postgres_cannot_boot_with_local_storage(tmp_path):
         timeout=60,
     )
     assert result.returncode != 0
-    assert "Cannot load collection settings from PostgreSQL" in result.stderr
+    backend = "PostgreSQL" if engine == "postgres" else "SQLite"
+    assert f"Cannot load collection settings from {backend}" in result.stderr
     config = tmp_path / "ArchiveBox.conf"
     assert not config.exists() or "SECRET_KEY" not in config.read_text()

@@ -23,7 +23,7 @@ from archivebox.plugins.discovery import BUILTIN_PLUGINS_DIR, get_plugin_apps, g
 
 # DATABASE_ENGINE config selects the backend (sqlite by default); the
 # sqlite-vs-postgres helpers live in archivebox.misc.db.
-from archivebox.misc.db import is_postgres, postgres_db_params
+from archivebox.misc.db import is_postgres, load_db_machine_configs, load_db_secret, postgres_db_params, uses_crawl_claims
 
 from .settings_logging import SETTINGS_LOGGING
 
@@ -427,18 +427,9 @@ CHANNEL_LAYERS = {"default": {"BACKEND": "channels.layers.InMemoryChannelLayer"}
 # Check the persisted stores explicitly: CONFIG.SECRET_KEY already contains
 # a random default when neither store has a key.
 SECRET_KEY = CONFIG.SECRET_KEY
-_secret_in_db = None
-_machines = []
-try:
-    from archivebox.misc.db import load_db_machine_configs, load_db_secret
-
-    _machines = load_db_machine_configs(CONFIG, required=True)
-    _secret_in_db = load_db_secret(CONFIG, configs=_machines)
-    SECRET_KEY = CONFIG.SECRET_KEY = _secret_in_db or SECRET_KEY
-except Exception as err:
-    if is_postgres(CONFIG):
-        raise
-    logger.warning("Unable to load DB secret; retaining file/env key (%s)", type(err).__name__)
+_machines = load_db_machine_configs(CONFIG, required=True)
+_secret_in_db = load_db_secret(CONFIG, configs=_machines)
+SECRET_KEY = CONFIG.SECRET_KEY = _secret_in_db or SECRET_KEY
 
 _storage = storage_settings(_machines, SECRET_KEY)
 del _machines
@@ -521,10 +512,12 @@ if BASE_URL_IS_HTTPS or not CONFIG.BASE_URL:
 CSRF_COOKIE_SECURE = BASE_URL_IS_HTTPS
 SESSION_COOKIE_SECURE = BASE_URL_IS_HTTPS
 SESSION_COOKIE_HTTPONLY = True
-if is_postgres(CONFIG):
-    # Each node has its own local .archivebox_id. Session, CSRF and replay
-    # cookies must follow the shared collection through a load balancer.
-    CONSTANTS.COLLECTION_ID = hashlib.sha256(f"archivebox:{DATABASES['default']['NAME']}:{SECRET_KEY}".encode()).hexdigest()[:8]
+# Keep existing PostgreSQL cookie names and standalone .archivebox_id files.
+# SQLite replicas may mount the same file under completely different names,
+# so only the collection signing key can distinguish their shared cookies.
+_cookie_db = DATABASES["default"]["NAME"] if is_postgres(CONFIG) else None
+if uses_crawl_claims() or _cookie_db is not None:
+    CONSTANTS.COLLECTION_ID = hashlib.sha256(f"archivebox:{_cookie_db or ''}:{SECRET_KEY}".encode()).hexdigest()[:8]
 SESSION_COOKIE_NAME = f"archivebox_sessionid_{CONSTANTS.COLLECTION_ID}"
 CSRF_COOKIE_NAME = f"archivebox_csrftoken_{CONSTANTS.COLLECTION_ID}"
 # Auth cookies are intentionally scoped to the exact host that set them so

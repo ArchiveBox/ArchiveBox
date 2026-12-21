@@ -162,12 +162,11 @@ def remote_runner_active() -> bool:
     from django.db.models.functions import Now
 
     from archivebox.machine.models import Machine, Process
-    from archivebox.misc.db import uses_crawl_claims
     from archivebox.workers.models import ACTIVE_STATE_LEASE_SECONDS
 
     # Only the owner can check its PID namespace. A crashed container may
     # leave RUNNING rows behind, so require a recent database heartbeat.
-    return uses_crawl_claims() and (
+    return (
         Process.objects.filter(
             process_type=Process.TypeChoices.ORCHESTRATOR,
             worker_type=RUNNER_ACTIVE_WORKER_TYPE,

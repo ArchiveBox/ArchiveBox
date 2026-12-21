@@ -132,7 +132,7 @@ def init(force: bool = False, quick: bool = False, install: bool = False) -> Non
     if is_postgres():
         print(f"    √ {database_display_location()}")
     else:
-        print(f"    √ {_display_data_path(CONSTANTS.DATABASE_FILE, CONSTANTS.DATA_DIR)}")
+        print(f"    √ {_display_data_path(Path(config.DATABASE_NAME), CONSTANTS.DATA_DIR)}")
 
     print()
     print("[dodger_blue3][*] Checking links from indexes and archive folders (safe to Ctrl+C)...[/dodger_blue3]")

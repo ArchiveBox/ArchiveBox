@@ -362,11 +362,12 @@ def _sql_index_location(config: "ArchiveBoxConfig") -> dict:
             "is_valid": database_exists(),
             "is_mount": False,
         }
+    path = Path(config.DATABASE_NAME).resolve()
     return {
-        "path": DATABASE_FILE.resolve(),
+        "path": path,
         "enabled": True,
-        "is_valid": os.path.isfile(DATABASE_FILE) and os.access(DATABASE_FILE, os.R_OK) and os.access(DATABASE_FILE, os.W_OK),
-        "is_mount": os.path.ismount(DATABASE_FILE.resolve()),
+        "is_valid": path.is_file() and os.access(path, os.R_OK | os.W_OK),
+        "is_mount": path.is_mount(),
     }
 
 

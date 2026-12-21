@@ -12,7 +12,6 @@ def recover_orchestrator_state(*, include_plugins: bool = False, crawl_id: str |
     from archivebox.crawls.models import Crawl
     from archivebox.core.models import ArchiveResult, Snapshot
     from archivebox.machine.models import Process
-    from archivebox.misc.db import uses_crawl_claims
     from archivebox.crawls.locks import owned_crawl_ids, recover_expired_crawl_processes
     from django.db.models import Exists, OuterRef, Q, Subquery, Value
     from django.db.models.functions import Coalesce
@@ -23,12 +22,9 @@ def recover_orchestrator_state(*, include_plugins: bool = False, crawl_id: str |
     snapshot_filter = {"crawl_id": crawl_id} if crawl_id else {}
     # A new local runner proves nothing about live owners on other nodes.
     # Keep the exclusion in SQL so each repair checks current ownership.
-    crawls = Crawl.objects.all()
-    snapshots = Snapshot.objects.all()
-    if uses_crawl_claims():
-        recover_expired_crawl_processes()
-        crawls = crawls.exclude(pk__in=owned_crawl_ids())
-        snapshots = snapshots.exclude(crawl_id__in=owned_crawl_ids())
+    recover_expired_crawl_processes()
+    crawls = Crawl.objects.exclude(pk__in=owned_crawl_ids())
+    snapshots = Snapshot.objects.exclude(crawl_id__in=owned_crawl_ids())
     cleaned = {
         "processes_stale_running": 0 if crawl_id else Process.cleanup_stale_running(),
         "processes_orphaned_workers": 0 if crawl_id else Process.cleanup_orphaned_workers(),

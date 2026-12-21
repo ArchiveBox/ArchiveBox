@@ -285,12 +285,10 @@ def run_runner(
         from django.utils import timezone
         from archivebox.crawls.models import Crawl
 
-        from archivebox.misc.db import uses_crawl_claims
         from archivebox.crawls.locks import owned_crawl_ids
 
         requested = Crawl.objects.filter(id=crawl_id, status__in=Crawl.RUNNABLE_STATES)
-        if uses_crawl_claims():
-            requested = requested.exclude(pk__in=owned_crawl_ids())
+        requested = requested.exclude(pk__in=owned_crawl_ids())
         now = timezone.now()
         # Local takeover cannot displace a process on another machine.
         crawl = requested.only("retry_at").first()

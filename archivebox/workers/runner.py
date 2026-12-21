@@ -2753,18 +2753,17 @@ def run_install(*, plugin_names: list[str] | None = None) -> None:
 # Accepted tradeoff: a continuous stream of new submissions can delay older
 # queued crawls indefinitely.
 def _first_due_id(queryset, *, newest_first: bool = False):
+    from archivebox.core.models import Snapshot
+    from archivebox.crawls.models import Crawl
+
     ordering = ("-retry_at", "-created_at") if newest_first else ("retry_at", "created_at")
     due = queryset.model.objects.filter(retry_at__lte=timezone.now())
-    if uses_crawl_claims():
-        from archivebox.core.models import Snapshot
-        from archivebox.crawls.models import Crawl
-
-        # Skip a busy crawl before LIMIT even when it owns thousands of due
-        # siblings. The short claim transaction rechecks after selection.
-        if queryset.model is Snapshot:
-            due = due.exclude(crawl_id__in=owned_crawl_ids())
-        elif queryset.model is Crawl:
-            due = due.exclude(pk__in=owned_crawl_ids())
+    # Skip a busy crawl before LIMIT even when it owns thousands of due
+    # siblings. The short claim transaction rechecks after selection.
+    if queryset.model is Snapshot:
+        due = due.exclude(crawl_id__in=owned_crawl_ids())
+    elif queryset.model is Crawl:
+        due = due.exclude(pk__in=owned_crawl_ids())
     # Queue membership comes from retry_at, not status: almost the entire
     # archive can be sealed while only a handful of rows need maintenance.
     # Combining both predicates lets SQLite choose the broad status index and
@@ -2897,7 +2896,7 @@ def _run_due_crawl_status(
     )
     # Simultaneous runners may all select the same row. A peer's successful
     # claim changes the next selection, so keep draining instead of exiting.
-    return processed or (uses_crawl_claims() and owned_crawl_ids().filter(crawl_id=due_crawl_id).exists())
+    return processed or owned_crawl_ids().filter(crawl_id=due_crawl_id).exists()
 
 
 def _run_due_snapshot_query(
@@ -2946,7 +2945,7 @@ def _run_due_snapshot_id(
         wait_for_resources=wait_for_resources,
     )
     # Only repeat if the next selection will exclude this entire crawl.
-    return processed or (uses_crawl_claims() and owned_crawl_ids().filter(crawl_id=due_snapshot.crawl_id).exists())
+    return processed or owned_crawl_ids().filter(crawl_id=due_snapshot.crawl_id).exists()
 
 
 def _run_due_binary() -> bool:
@@ -3096,8 +3095,7 @@ def run_pending_crawls(
                     .filter(Q(status=Snapshot.StatusChoices.SEALED) | ~Q(fs_version=Snapshot._fs_current_version()))
                     .order_by("retry_at", "created_at")
                 )
-                if uses_crawl_claims():
-                    maintenance = maintenance.exclude(crawl_id__in=owned_crawl_ids())
+                maintenance = maintenance.exclude(crawl_id__in=owned_crawl_ids())
                 filesystem_snapshot = maintenance.first()
                 if filesystem_snapshot:
                     with crawl_lifecycle_lock(str(filesystem_snapshot.crawl_id), blocking=False) as claimed:

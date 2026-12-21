@@ -130,11 +130,13 @@ def owned_crawl_ids():
 
     from archivebox.machine.models import Machine, Process
 
-    owners = _crawl_owners() | _queued_crawls().exclude(machine_id=Machine.current().pk)
+    # Only a machine reservation can be resumed by another local PID.
+    # Temporary requests belong to a live operation, including on this host.
+    owners = _crawl_owners() | _queued_crawls().exclude(machine_id=Machine.current().pk, parent_id__isnull=True)
     owners = owners.filter(retry_at__gt=Now(), env__CRAWL_ID__regex=r"^[a-f0-9]{32}$")
     # API deletion settles the cancelled children from inside its own claim.
     if lifecycle_locks_held() and (current := Process.current_readonly()):
-        owners = owners.exclude(pk=current.pk)
+        owners = owners.exclude(pk=current.pk).exclude(parent_id=current.pk, status=Process.StatusChoices.QUEUED)
     return owners.annotate(crawl_id=Cast(KT("env__CRAWL_ID"), UUIDField())).values("crawl_id")
 
 
@@ -172,10 +174,6 @@ def renew_queued_crawls(process) -> Iterator[None]:
     from django.db.models.functions import Now
     from archivebox.workers.models import ACTIVE_STATE_LEASE_SECONDS
 
-    if not uses_crawl_claims():
-        yield
-        return
-
     stop = threading.Event()
 
     def renew():
@@ -191,9 +189,12 @@ def renew_queued_crawls(process) -> Iterator[None]:
                     # Offline rescan must see even an idle runner. Use the
                     # database clock across machines, as for active claims.
                     type(process).objects.filter(pk=process.pk, status=process.StatusChoices.RUNNING).update(modified_at=Now())
-                    _queued_crawls().filter(machine_id=process.machine_id, retry_at__gt=Now()).update(
-                        retry_at=Now() + timedelta(seconds=ACTIVE_STATE_LEASE_SECONDS),
-                    )
+                    # Without an explicit runner identity a request belongs
+                    # only to its live operation and has its own heartbeat.
+                    if uses_crawl_claims():
+                        _queued_crawls().filter(machine_id=process.machine_id, parent_id__isnull=True, retry_at__gt=Now()).update(
+                            retry_at=Now() + timedelta(seconds=ACTIVE_STATE_LEASE_SECONDS),
+                        )
                     # Registration stats can be days old. Refresh on the shared runner's
                     # existing cadence without touching the config sync timestamp.
                     if last_sample is None or time.monotonic() - last_sample >= 60:
@@ -219,7 +220,7 @@ def renew_queued_crawls(process) -> Iterator[None]:
         thread.join()
 
 
-def queue_crawl_on_machine(key, machine_id):
+def queue_crawl_on_machine(key, machine_id, *, parent_id=None):
     """Called while inserting the crawl or holding its row for a runner claim."""
     from django.db.models.functions import Now
 
@@ -228,9 +229,10 @@ def queue_crawl_on_machine(key, machine_id):
     from archivebox.workers.models import ACTIVE_STATE_LEASE_SECONDS
 
     deadline = Now() + timedelta(seconds=ACTIVE_STATE_LEASE_SECONDS)
-    if not _queued_crawls().filter(env__CRAWL_ID=key).update(machine_id=machine_id, retry_at=deadline):
+    if not _queued_crawls().filter(env__CRAWL_ID=key).update(machine_id=machine_id, retry_at=deadline, parent_id=parent_id):
         Process.objects.create(
             machine_id=machine_id,
+            parent_id=parent_id,
             process_type=Process.TypeChoices.ORCHESTRATOR,
             worker_type=RUNNER_ACTIVE_WORKER_TYPE,
             cmd=["run", "--crawl-id", key],
@@ -239,7 +241,7 @@ def queue_crawl_on_machine(key, machine_id):
         )
 
 
-def _claim_crawl(key, process):
+def _claim_crawl(key, process, *, temporary):
     from django.db import transaction
     from django.db.models.functions import Now
 
@@ -257,27 +259,35 @@ def _claim_crawl(key, process):
         if owners.select_for_update().exists() and owners.filter(retry_at__gt=Now()).exists():
             return None
         queued = _queued_crawls().filter(env__CRAWL_ID=key)
-        if not uses_crawl_claims():
-            # A single SQLite server can service several crawls in one PID.
+        # Lock before reading deadlines so a concurrent heartbeat is seen.
+        # Sealing cancels a queued run, never another live filesystem operation.
+        if queued.select_for_update().exists():
+            live = queued.filter(retry_at__gt=Now())
+            if crawl.status == Crawl.StatusChoices.SEALED:
+                live = live.filter(parent_id__isnull=False)
+            elif not temporary:
+                live = live.exclude(machine_id=process.machine_id, parent_id__isnull=True)
+            if live.exists():
+                return None
+        if temporary:
+            # A single server can service several crawls in one PID.
             # Use one existing run request per crawl instead of overwriting
             # the server Process.env. Expired requests get a fresh identity
             # so their former owner cannot renew or release a later claim.
-            if queued.filter(retry_at__gt=Now()).exists():
-                return None
             queued.delete()
-            queue_crawl_on_machine(key, process.machine_id)
+            queue_crawl_on_machine(key, process.machine_id, parent_id=process.pk)
             return queued.filter(pk=queued.values_list("pk", flat=True).get())
-        # Lock before checking the deadline so a concurrent heartbeat is
-        # observed. Cancellation seals the crawl before API cleanup runs.
-        if queued.select_for_update().exists() and crawl.status != Crawl.StatusChoices.SEALED:
-            if queued.filter(retry_at__gt=Now()).exclude(machine_id=process.machine_id).exists():
-                return None
         claimed = bool(
             Process.objects.filter(pk=process.pk, status=Process.StatusChoices.RUNNING)
             .exclude(env__has_key="CRAWL_ID")
             .update(env={**process.env, "CRAWL_ID": key}, retry_at=Now() + timedelta(seconds=ACTIVE_STATE_LEASE_SECONDS)),
         )
-        if claimed and crawl.status != Crawl.StatusChoices.SEALED and process.process_type == Process.TypeChoices.ORCHESTRATOR:
+        if (
+            claimed
+            and uses_crawl_claims()
+            and crawl.status != Crawl.StatusChoices.SEALED
+            and process.process_type == Process.TypeChoices.ORCHESTRATOR
+        ):
             # Publish both claims together. Even a hard local process kill
             # leaves the machine time to resume via the replacement runner.
             queue_crawl_on_machine(key, process.machine_id)
@@ -352,15 +362,11 @@ def crawl_claim_lost() -> bool:
 
 @contextmanager
 def crawl_lifecycle_lock(crawl_id: str, *, blocking: bool = True) -> Iterator[bool]:
-    from django.conf import settings
     from archivebox.uuid_compat import compact_uuid
 
-    if not uses_crawl_claims() and "archive_remote" not in settings.STORAGES:
-        with _lifecycle_lock(f"crawl:{crawl_id}", crawl_lifecycle_lock_path(crawl_id)):
-            yield True
-        return
-
-    # A renewable Process claim already serializes admission. Keep the
+    # Even an ad hoc CLI without a machine ID can share the database with
+    # a named runner. A lock in its private temp directory cannot see that
+    # runner. A renewable Process claim serializes admission. Keep the
     # callback scope for nested runners, without pinning a thread or file
     # lock while a cold snapshot is materialized.
     key = str(compact_uuid(crawl_id))
@@ -377,10 +383,13 @@ def crawl_lifecycle_lock(crawl_id: str, *, blocking: bool = True) -> Iterator[bo
         from archivebox.core.shutdown_util import raise_if_shutdown_requested
 
         process = Process.current()
+        # A local takeover retires the previous runner Process immediately.
+        # A separate queued row would survive its PID and block the successor.
+        temporary = not uses_crawl_claims() and process.process_type != Process.TypeChoices.ORCHESTRATOR
         previous_env, previous_retry = process.env, process.retry_at
         while True:
             try:
-                owner = _claim_crawl(key, process)
+                owner = _claim_crawl(key, process, temporary=temporary)
                 if owner is not None:
                     break
             except Crawl.DoesNotExist:
@@ -406,7 +415,7 @@ def crawl_lifecycle_lock(crawl_id: str, *, blocking: bool = True) -> Iterator[bo
         finally:
             from django.db import transaction
 
-            if not uses_crawl_claims():
+            if temporary:
                 with sqlite_immediate_transaction_mode("default"):
                     owner.delete()
             else:

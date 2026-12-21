@@ -119,11 +119,8 @@ class CrawlSchedule(ModelWithUUID, ModelWithNotes):
         return str((self.config or {}).get("SCHEDULE_KIND") or "crawl")
 
     def dispatch_if_due(self, now) -> None:
-        from archivebox.misc.db import sqlite_immediate_transaction_mode, uses_crawl_claims
+        from archivebox.misc.db import sqlite_immediate_transaction_mode
 
-        if not uses_crawl_claims():
-            self.dispatch(queued_at=now)
-            return
         # Two nodes may have read the same annotated last_run_at. Recheck
         # under a short row lock and commit the new run before releasing it.
         with sqlite_immediate_transaction_mode("default"), transaction.atomic():
