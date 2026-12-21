@@ -1,0 +1,83 @@
+archivebox/cli/archivebox_extract.py
+  s_3edee46b0f31d6::t_95ac265dbfab0f 10,91-92,94,99,108,110-111,139-140
+archivebox/cli/archivebox_remove.py
+  s_3edee46b0f31d6::t_776a9cd47aefe3 83
+archivebox/cli/archivebox_run.py
+  s_3edee46b0f31d6::t_da7c555ff482bd 273,407
+archivebox/cli/archivebox_server.py
+  s_3edee46b0f31d6::t_69ae28b9c0a7fa 392,457
+archivebox/cli/archivebox_update.py
+  s_3edee46b0f31d6::t_3f1a5f1b82b482 46-48,50-51,64,66,68-69,95,100,121-124,167-168,275,284-285,287,340-347,365,758,851,858-873
+archivebox/config/schema.py
+  s_3edee46b0f31d6::t_c7d0c5e8012707 20,425
+archivebox/core/rescan.py
+  s_3edee46b0f31d6::t_23d995e554759f 85,109,244,254,282,314
+archivebox/core/takeover_util.py
+  s_3edee46b0f31d6::t_728f8701f0ef9c 117-118,127,129,131,140,148,155
+archivebox/plugins/host.py
+  s_3edee46b0f31d6::t_39a7d6aff05608 3-4,8-31,63-69
+archivebox/plugins/services.py
+  s_cbdca2b452bda0::t_9e04cae4e0ecc7 45
+archivebox/plugins/updates.py
+  s_3edee46b0f31d6::t_76f5d145db1af9 1,4,6,8,10-11,15-17,19-30,33,41-55,59-63,65,67-71,75-96,98-99,101,103-107,110-198,205
+archivebox/search/interpreter.py
+  s_3edee46b0f31d6::t_e34e54fff2df33 31-33,64,423,501-504,525,533-534,536-539,541,543-544,547-551,553-554,1465,1706-1707,1716-1717,1720,1733,1745-1746,1760,1764,1786,1790-1792,1934,1938
+archivebox/search/query.py
+  s_3edee46b0f31d6::t_0131b612aff5ef 17-18,465,518
+archivebox/search/views.py
+  s_3edee46b0f31d6::t_4cf554e4dd724c 417,438,865
+archivebox/services/archive_result_service.py
+  s_3edee46b0f31d6::t_056ae2ebd90bea 136
+archivebox/services/snapshot_service.py
+  s_3edee46b0f31d6::t_09a10ea6d868dd 86,91-92,108,148,163,179,196,200,220,237,241,256,263,265,275,295
+archivebox/tests/test_archive_result_service.py
+  s_3edee46b0f31d6::t_eaccd1a514d045 250
+archivebox/tests/test_cli_server.py
+  s_3edee46b0f31d6::t_32b441753f4956 691
+archivebox/tests/test_cli_update.py
+  s_3edee46b0f31d6::t_b1c9897b3145c7 55,69,71-80,84-85,87,123,139
+archivebox/tests/test_cli_update_reindex_snapshots.py
+  s_3edee46b0f31d6::t_0c9f82f85f44a6 256-257,260-264,266-285,345-349,677-678,681-683
+archivebox/tests/test_postgres_backend.py
+  s_3edee46b0f31d6::t_ce7a2658d15529 1598-1599,1609-1630,1635
+archivebox/tests/test_search.py
+  s_3edee46b0f31d6::t_3685d7934a2cca 131-132,149,191,194,486-487,500,1259-1260,1269
+archivebox/tests/test_snapshot_service.py
+  s_3edee46b0f31d6::t_708a4ca1044f8a 83,227,237,239,251
+archivebox/tests/test_storage_update.py
+  s_3edee46b0f31d6::t_8e10c04b21d6cc 24-57
+archivebox/tests/test_takeover_util_3.py
+  s_3edee46b0f31d6::t_a837069da06d7f 153-158
+archivebox/tests/test_takeover_util_4.py
+  s_3edee46b0f31d6::t_4ddd513811de41 130,223,269-289
+archivebox/tests/test_webhook_events.py
+  s_3edee46b0f31d6::t_6e7f0b7e968033 86
+archivebox/workers/runner.py
+  s_3edee46b0f31d6::t_f5d2583285520a 530,532,547,557,1133,1160,1468,1473,1776
+archivebox/workers/supervisord_util.py
+  s_3edee46b0f31d6::t_b9e8cea2836645 133,304,1450-1468
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "9a80e3902639f37884ad7152bc3622cd044d8f13",
+  "prompts": {},
+  "sessions": {
+    "s_3edee46b0f31d6": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a28380-f9c0-78b0-892c-7fe6b1158a07",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    },
+    "s_cbdca2b452bda0": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2833e-00e5-77a2-9dfc-27f323d09db5",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
