@@ -30,9 +30,13 @@ def test_folder_picker_search_is_bounded_and_respects_destination_rules(admin_cl
     assert len({item["id"] for item in first["choices"] + next_page["choices"]}) == 36
     assert {item["id"] for item in lookup(q="smart")["choices"]} == {str(smart.pk)}
     assert not lookup(q="smart", destination="true")["choices"]
-    assert {"id": str(child.pk), "name": "👩🏽‍💻 Archive / 🗂️ 2026"} in lookup(q="2026")["choices"]
+    # The one-time Years migration can also supply a 2026 smart folder.
+    # Excluding Archive must preserve matches in every other branch.
+    matches = lookup(q="2026")["choices"]
+    assert {"id": str(child.pk), "name": "👩🏽‍💻 Archive / 🗂️ 2026"} in matches
     assert lookup(q="Archive / 2026")["choices"] == [{"id": str(child.pk), "name": "👩🏽‍💻 Archive / 🗂️ 2026"}]
-    assert not lookup(q="2026", exclude=str(root.pk))["choices"]
+    assert not lookup(q="Archive / 2026", exclude=str(root.pk))["choices"]
+    assert lookup(q="2026", exclude=str(root.pk))["choices"] == [item for item in matches if item["id"] != str(child.pk)]
 
 
 def test_rules_and_add_only_render_saved_folder_options(admin_client):
