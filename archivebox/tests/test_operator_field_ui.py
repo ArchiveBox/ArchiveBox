@@ -1,3 +1,6 @@
+# ci-workers: 1
+# Each view runs a real server, Chromium and SQLite indexer. Running
+# them together can starve the server while the browser waits for progress.
 """Exercise the actual mobile editor, including remounts after a streamed search."""
 
 import re
