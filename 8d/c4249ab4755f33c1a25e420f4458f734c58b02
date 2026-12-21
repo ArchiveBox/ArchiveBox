@@ -1,0 +1,21 @@
+archivebox/tests/test_sentry_plugin.py
+  s_cbdca2b452bda0::t_4e7d58d71e74e8 1117
+archivebox/crawls/locks.py
+  s_cbdca2b452bda0::t_6d78284931773b 175-176,179-180,193-210
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "8dc4249ab4755f33c1a25e420f4458f734c58b02",
+  "prompts": {},
+  "sessions": {
+    "s_cbdca2b452bda0": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2833e-00e5-77a2-9dfc-27f323d09db5",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
