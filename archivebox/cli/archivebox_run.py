@@ -45,6 +45,7 @@ import logging
 import os
 import signal
 import sys
+import time
 from collections import defaultdict
 
 import rich_click as click
@@ -247,6 +248,8 @@ def run_runner(
 
     Returns exit code (0 = success, 1 = error).
     """
+    from django.db import OperationalError, connection, connections
+
     from archivebox.config import CONSTANTS
     from archivebox.core.shutdown_util import foreground_parent_watchdog, foreground_shutdown_signals
     from archivebox.machine.models import Machine, Process
@@ -316,8 +319,18 @@ def run_runner(
             renew_queued_crawls(current),
         ):
             exit_code = 0
+            reconnecting = False
             while True:
                 try:
+                    if reconnecting:
+                        # The previous attempt has unwound. Its release may have
+                        # failed too, or a peer may have retired our expired claim.
+                        # Only clear this PID's claim and re-enter normal election.
+                        Process.objects.filter(pk=current.pk).update(env=current.env, retry_at=None, ended_at=None, exit_code=None)
+                        if not enter_single_runner_gate(current, data_dir=CONSTANTS.DATA_DIR):
+                            break
+                        recover_orchestrator_state(crawl_id=crawl_id)
+                        reconnecting = False
                     run_pending_crawls(
                         daemon=daemon,
                         crawl_id=crawl_id,
@@ -326,6 +339,24 @@ def run_runner(
                         foreground_runner_command=foreground_runner_command,
                     )
                     break
+                except OperationalError as error:
+                    # libpq selects a writable host on connect. Return to queue
+                    # selection after failover, never replay an interrupted SQL
+                    # statement or hide errors on a working connection.
+                    from asgiref.sync import sync_to_async
+
+                    # A broken socket may have no SQLSTATE. Server-side query
+                    # failures (timeouts, deadlocks, etc.) must still propagate.
+                    code = getattr(error.__cause__, "sqlstate", None)
+                    if not daemon or connection.vendor != "postgresql" or (code and not code.startswith(("08", "57P0"))):
+                        raise
+                    if not reconnecting:
+                        logger.exception("PostgreSQL disconnected, reconnecting the runner")
+                    connections.close_all()
+                    # Django's async ORM reuses a separate thread across crawls.
+                    asyncio.run(sync_to_async(connections.close_all, thread_sensitive=True)())
+                    reconnecting = True
+                    time.sleep(2)
                 except Exception as e:
                     # Resolve the capture exception only after work has failed;
                     # importing its service eagerly builds the capture event bus

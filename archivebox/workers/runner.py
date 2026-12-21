@@ -2743,13 +2743,11 @@ def run_install(*, plugin_names: list[str] | None = None) -> None:
 # content goes down or expires.
 # - New submissions are admitted newest-first, so something a user just added
 #   shows progress immediately instead of waiting behind a huge older import.
-# - Everything else drains oldest-first, so the longest-waiting URLs are
-#   captured before they disappear.
-# - Captures are never resumed: recovery requeues every interrupted STARTED
-#   Snapshot as a fresh capture that reruns all hooks (plugins overwrite in
-#   place), so it simply takes its FIFO place below. STARTED rows that are due
-#   without a restart (an owner lost its lease) still run oldest-first ahead
-#   of untouched backlog, and that run is likewise a full capture.
+# - Shared queues also admit unowned started crawls by their newest due
+#   child. Recovery requeues an interrupted snapshot at the current time,
+#   so it can compete with new submissions without reopening its parent.
+# - The remaining passes drain oldest-first. An interrupted snapshot always
+#   runs from scratch and plugins overwrite their own outputs in place.
 # - Within one crawl, snapshots run FIFO breadth-first by (depth, created_at,
 #   pk) so seeds finish before discovered links and ties stay deterministic.
 # Accepted tradeoff: a continuous stream of new submissions can delay older
@@ -2785,20 +2783,39 @@ def _first_due_id(queryset, *, newest_first: bool = False):
 def _next_queued_crawl_snapshot_id(active_snapshots):
     from archivebox.crawls.models import Crawl
 
-    # Avoid paging the entire due snapshot backlog when no new submission
-    # exists. A queued parent's lease may be future while its children are due.
-    if not Crawl.objects.filter(status=Crawl.StatusChoices.QUEUED).exists():
-        return None
+    # Recovery requeues interrupted snapshots at "now" but leaves their crawl
+    # STARTED. On shared queues the live owner exclusion in _first_due_id is
+    # what distinguishes busy crawls from work another node can pick up.
+    admissions = active_snapshots
+    if not uses_crawl_claims():
+        if not Crawl.objects.filter(status=Crawl.StatusChoices.QUEUED).exists():
+            return None
+        admissions = admissions.filter(crawl__status=Crawl.StatusChoices.QUEUED)
 
     # Newest-first chooses which submission goes next, not its URL order:
     # without crawl isolation the admitted snapshot runs alone, so taking it
     # newest-first would capture an imported list's last line first.
-    newest_id = _first_due_id(active_snapshots.filter(crawl__status=Crawl.StatusChoices.QUEUED), newest_first=True)
+    newest_id = _first_due_id(admissions, newest_first=True)
     if newest_id is None:
         return None
-    newest_crawl_id = active_snapshots.filter(id=newest_id).values_list("crawl_id", flat=True).first()
+    newest = active_snapshots.filter(id=newest_id).values("crawl_id", "crawl__status", "retry_at").first()
+    if newest is None:
+        return None
+    if newest["crawl__status"] == Crawl.StatusChoices.STARTED:
+        # A fresh add may still need its input parsed. Do not hide it behind
+        # older siblings just because it has no Snapshot to compare yet.
+        if (
+            Crawl.objects.filter(
+                status=Crawl.StatusChoices.QUEUED,
+                retry_at__gt=newest["retry_at"],
+                retry_at__lte=timezone.now(),
+            )
+            .exclude(pk__in=owned_crawl_ids())
+            .exists()
+        ):
+            return None
     # Same within-crawl order as CrawlRunner; see _first_due_id.
-    return active_snapshots.filter(crawl_id=newest_crawl_id).order_by("depth", "created_at", "pk").values_list("id", flat=True).first()
+    return active_snapshots.filter(crawl_id=newest["crawl_id"]).order_by("depth", "created_at", "pk").values_list("id", flat=True).first()
 
 
 def _higher_priority_crawl_waiting(crawl_id: str, active_snapshot_ids: list[str]) -> bool:
@@ -2871,13 +2888,16 @@ def _run_due_crawl_status(
         # before the newer command's one-shot worker enters the runner gate.
         if not command_owns_foreground_runner(foreground_runner_command, data_dir=CONSTANTS.DATA_DIR):
             return False
-    return run_due_crawl(
+    processed = run_due_crawl(
         due_crawl,
         lock_seconds=lock_seconds,
         interactive_interrupts=interactive_interrupts,
         schedule_all_crawls=crawl_id is None,
         wait_for_resources=wait_for_resources,
     )
+    # Simultaneous runners may all select the same row. A peer's successful
+    # claim changes the next selection, so keep draining instead of exiting.
+    return processed or (uses_crawl_claims() and owned_crawl_ids().filter(crawl_id=due_crawl_id).exists())
 
 
 def _run_due_snapshot_query(
@@ -2917,9 +2937,7 @@ def _run_due_snapshot_id(
     due_snapshot = Snapshot.objects.filter(id=due_snapshot_id).first()
     if due_snapshot is None:
         return True
-    # A lost/busy claim is not progress. Let the scheduler try other work and
-    # reach its idle wait instead of spinning on the same due child forever.
-    return run_due_snapshot(
+    processed = run_due_snapshot(
         due_snapshot,
         lock_seconds=lock_seconds,
         interactive_interrupts=interactive_interrupts,
@@ -2927,6 +2945,8 @@ def _run_due_snapshot_id(
         schedule_all_crawls=schedule_all_crawls,
         wait_for_resources=wait_for_resources,
     )
+    # Only repeat if the next selection will exclude this entire crawl.
+    return processed or (uses_crawl_claims() and owned_crawl_ids().filter(crawl_id=due_snapshot.crawl_id).exists())
 
 
 def _run_due_binary() -> bool:
@@ -2963,7 +2983,7 @@ def run_pending_crawls(
     operation_attributes = current_process_attributes()
     if crawl_id is not None:
         operation_attributes["crawl.id"] = str(crawl_id)
-    last_recovery_at = 0.0
+    last_recovery_at = time.monotonic()
     # Poll on startup even when the machine has been up for less than one interval.
     last_retention_at = float("-inf")
     last_retention_repair_at = 0.0
@@ -2995,6 +3015,13 @@ def run_pending_crawls(
         with plugin_operation("run_pending_crawls", operation_config, attributes=operation_attributes):
             raise_if_shutdown_requested()
             now_monotonic = time.monotonic()
+            # A busy queue may never reach the idle pass. Retire expired
+            # owners before selecting work, on the existing recovery cadence.
+            if daemon and now_monotonic - last_recovery_at >= 30.0:
+                from archivebox.core.recovery_util import recover_orchestrator_state
+
+                recover_orchestrator_state(crawl_id=crawl_id)
+                last_recovery_at = now_monotonic
             if crawl_id is None and (daemon or not maintenance_only):
                 from archivebox.importers.service import tick as tick_importers
 
@@ -3253,11 +3280,6 @@ def run_pending_crawls(
 
             if daemon:
                 now_monotonic = time.monotonic()
-                if now_monotonic - last_recovery_at >= 30.0:
-                    from archivebox.core.recovery_util import recover_orchestrator_state
-
-                    recover_orchestrator_state()
-                    last_recovery_at = now_monotonic
                 # Consider planner statistics at most daily, after an hour of uptime
                 # and only while idle. SQLite decides which tables need refreshing;
                 # unchanged history must not pay for repeated full index-page counts.

@@ -630,12 +630,15 @@ import sys
 Process.current()
 other = Crawl.objects.create(urls='https://www.postgresql.org/docs/current/')
 Snapshot.objects.create(crawl=other, url=other.urls)
-first = Crawl.objects.create(urls='https://www.djangoproject.com/\nhttps://docs.djangoproject.com/', status='started')
+first = Crawl.objects.create(urls='https://www.djangoproject.com/\nhttps://docs.djangoproject.com/', status='started', config={'CRAWL_MAX_CONCURRENT_SNAPSHOTS': 1})
 with crawl_lifecycle_lock(str(first.id)):
     Snapshot.objects.create(crawl=first, url=first.urls.splitlines()[0], status='started', retry_at=timezone.now()+timedelta(minutes=1))
     Snapshot.objects.create(crawl=first, url=first.urls.splitlines()[1])
     print('OWNED', flush=True)
     sys.stdin.readline()
+    # The next runner will have both a backlog and an interrupted capture.
+    backlog = Crawl.objects.create(urls='https://www.postgresql.org/docs/17/')
+    Snapshot.objects.create(crawl=backlog, url=backlog.urls)
 """
     running = run_archivebox_cmd(["manage", "shell", "-c", owner], cwd=tmp_path, env=env, wait=False, stdin=subprocess.PIPE)
     try:
@@ -662,7 +665,14 @@ with crawl_lifecycle_lock(str(UUID(hex=key.hex)), blocking=False) as claimed:
     assert running.returncode == 0, running.stderr
     result = run_archivebox_cmd(["run", "--no-stdin"], cwd=other, env=peer, timeout=90)
     assert result.returncode == 0, result.stderr
-    assert snapshot_states() == [("sealed",)] * 3
+    assert snapshot_states() == [("sealed",)] * 4
+    if engine == "postgres":
+        assert pg_query(pg_server, dbname, "SELECT url FROM core_snapshot ORDER BY downloaded_at") == [
+            ("https://www.postgresql.org/docs/current/",),
+            ("https://www.djangoproject.com/",),
+            ("https://docs.djangoproject.com/",),
+            ("https://www.postgresql.org/docs/17/",),
+        ]
 
     # A local takeover replaces a PID. Even after the first process exits,
     # a peer must leave the resumed crawl for its original machine.
@@ -687,10 +697,41 @@ assert crawl.resume()
     assert result.returncode == 0, result.stderr
     result = run_archivebox_cmd(["run", "--no-stdin"], cwd=other, env=peer, timeout=90)
     assert result.returncode == 0, result.stderr
-    assert snapshot_states() == [("sealed",)] * 3 + [("queued",)]
+    assert snapshot_states() == [("sealed",)] * 4 + [("queued",)]
     result = run_archivebox_cmd(["run", "--no-stdin"], cwd=tmp_path, env=env, timeout=90)
     assert result.returncode == 0, result.stderr
-    assert snapshot_states() == [("sealed",)] * 4
+    assert snapshot_states() == [("sealed",)] * 5
+
+
+def test_postgres_daemon_reconnects_after_disconnect(pg_server, tmp_path):
+    import time
+
+    dbname = unique_dbname()
+    env = pg_cli_env(pg_server, dbname, disable_extractors=True)
+    run_archivebox_cmd(["init", "--quick"], cwd=tmp_path, env=env, check=True)
+    log = tmp_path / "daemon.log"
+    with log.open("w") as output:
+        runner = run_archivebox_cmd(["run", "--daemon"], cwd=tmp_path, env=env, stdout=output, stderr=subprocess.STDOUT, wait=False)
+    try:
+        for count, url in enumerate(("https://www.postgresql.org/", "https://www.djangoproject.com/"), start=1):
+            run_archivebox_cmd(["add", "--bg", url], cwd=tmp_path, env=env, check=True)
+            deadline = time.monotonic() + 30
+            while pg_query(pg_server, dbname, "SELECT count(*) FROM crawls_crawl WHERE status='sealed'") != [(count,)]:
+                assert runner.poll() is None and time.monotonic() < deadline, log.read_text()
+                time.sleep(0.1)
+            if count == 1:
+                # Drop the daemon's scheduler and async ORM connections in this
+                # disposable database. The same PID must handle the next add.
+                dropped = pg_query(
+                    pg_server,
+                    dbname,
+                    "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname=current_database() AND pid<>pg_backend_pid()",
+                )
+                assert dropped and all(row[0] for row in dropped)
+        assert pg_query(pg_server, dbname, "SELECT status FROM core_snapshot") == [("sealed",), ("sealed",)]
+    finally:
+        runner.terminate()
+        runner.wait(timeout=15)
 
 
 def test_postgres_schedule_rechecks_due_time_after_other_node_dispatches(pg_server, tmp_path):
