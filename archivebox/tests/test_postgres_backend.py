@@ -1513,3 +1513,107 @@ def test_unreadable_db_cannot_boot_with_local_storage(tmp_path, engine):
     assert f"Cannot load collection settings from {backend}" in result.stderr
     config = tmp_path / "ArchiveBox.conf"
     assert not config.exists() or "SECRET_KEY" not in config.read_text()
+
+
+@pytest.mark.parametrize("engine", ["sqlite", "postgres"])
+def test_independent_sonic_indexes_follow_the_same_collection(
+    request,
+    engine,
+    initialized_archive,
+    archivebox_daemon_server,
+    recursive_test_site,
+    tmp_path,
+):
+    import time
+
+    from abx_plugins.plugins.search_backend_sonic.search import search
+    from .conftest import _run_archivebox_manage_shell, get_free_port
+    from .test_cli_server import _resolve_sonic_env
+
+    sonic_env = _resolve_sonic_env(initialized_archive)
+    if engine == "postgres":
+        db_env = pg_cli_env(request.getfixturevalue("pg_server"), unique_dbname())
+        sonic_env.update({key: value for key, value in db_env.items() if key.startswith("ARCHIVEBOX_DATABASE_")})
+        run_archivebox_cmd(["init", "--quick", "--force"], cwd=initialized_archive, env=db_env, check=True)
+    else:
+        sonic_env["ARCHIVEBOX_DATABASE_NAME"] = str(initialized_archive / "index.sqlite3")
+    server = archivebox_daemon_server(
+        ARCHIVEBOX_MACHINE_ID="reader",
+        SEARCH_BACKEND_ENGINE="sonic",
+        PLUGINS="wget,search_backend_sonic",
+        **sonic_env,
+    )
+    server.wait_for_workers(("worker_sonic", "worker_runner"))
+    peer = tmp_path / "writer"
+    peer.mkdir()
+    for folder in ("archive", "sonic"):
+        (peer / folder).symlink_to(initialized_archive / folder, target_is_directory=True)
+
+    def supervisor(action):
+        _run_archivebox_manage_shell(
+            server.data_dir,
+            server.env,
+            "from archivebox.workers.supervisord_util import get_existing_supervisord_process;"
+            "s = get_existing_supervisord_process();" + action,
+        )
+
+    supervisor("assert s.stopProcess('worker_sonic', True)")
+    env = cli_env(
+        ARCHIVEBOX_MACHINE_ID="writer",
+        PLUGINS="wget,search_backend_sonic",
+        SEARCH_BACKEND_SONIC_PORT=str(get_free_port()),
+        SEARCH_BACKEND_ENGINE="sonic",
+    )
+    env.update(sonic_env)
+    run_archivebox_cmd(["init", "--quick", "--force"], cwd=peer, env=env, check=True)
+    url = recursive_test_site["root_url"].rstrip("/") + "/about"
+    other = recursive_test_site["root_url"].rstrip("/") + "/blog"
+    run_archivebox_cmd(["add", "--plugins=wget,search_backend_sonic", url, other], cwd=peer, env=env, check=True, timeout=120)
+    assert len(list((peer / "sonic").glob("*/config.cfg"))) == 2
+    supervisor(
+        "assert s.stopProcess('worker_sonic_sync', True); assert s.startProcess('worker_sonic', True); assert s.startProcess('worker_sonic_sync', True)",
+    )
+
+    # A URL/metadata match would hide a missing full-text posting.
+    def wait_for_search(word, expected, cwd, source):
+        deadline = time.monotonic() + 20
+        while True:
+            result = run_archivebox_cmd(["list", "--search=contents", "--csv=url", word], cwd=cwd, env=source, check=True)
+            if result.stdout.strip() == expected:
+                break
+            assert time.monotonic() < deadline, result.stdout
+            time.sleep(0.5)
+
+    wait_for_search("semantic", url, server.data_dir, server.env)
+    wait_for_search("discovery", other, server.data_dir, server.env)
+    inspect = """
+from archivebox.core.models import ArchiveResult
+from archivebox.machine.models import Machine
+for result in ArchiveResult.objects.filter(plugin='search_backend_sonic').select_related('snapshot', 'process__machine'):
+    assert result.status == 'succeeded' and result.process.machine == Machine.current()
+    print(result.snapshot.url, result.process_id)
+"""
+    before = dict(line.split() for line in _run_archivebox_manage_shell(peer, env, inspect).splitlines() if line.startswith("http"))
+    assert set(before) == {url, other}
+    # Both postings are already present. Only the explicitly selected URL
+    # should pick up the new archived text, and only on the invoking node.
+    _run_archivebox_manage_shell(
+        peer,
+        env,
+        """
+from archivebox.core.models import Snapshot
+for snapshot in Snapshot.objects.all():
+    (snapshot.output_dir / 'wget' / 'notes.txt').write_text('Pomegranate')
+""",
+    )
+    run_archivebox_cmd(["update", "--index-only", url], cwd=peer, env=env, check=True, timeout=120)
+    after = dict(line.split() for line in _run_archivebox_manage_shell(peer, env, inspect).splitlines() if line.startswith("http"))
+    assert after == before
+    wait_for_search("pomegranate", url, peer, env)
+    # Wait for a later capture to cross the same checkpoint before checking
+    # the negative assertion. The CLI backfill must not be broadcast.
+    contact = recursive_test_site["root_url"].rstrip("/") + "/contact"
+    run_archivebox_cmd(["add", "--plugins=wget,search_backend_sonic", contact], cwd=peer, env=env, check=True, timeout=120)
+    wait_for_search("preserving", contact, server.data_dir, server.env)
+    assert len(search("preserving", environ=server.env)) == 1
+    assert search("pomegranate", environ=server.env) == []

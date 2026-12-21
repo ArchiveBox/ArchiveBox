@@ -86,8 +86,9 @@ def reindex_snapshots(
     wait_for_turn=None,
     owner_process_id: UUID | None = None,
     command=None,
+    refresh_local: bool = False,
 ) -> dict[str, Any]:
-    from django.db.models import Exists, OuterRef, Q
+    from django.db.models import Exists, OuterRef, Q, Value
     from django.utils import timezone
 
     from archivebox.cli.archivebox_extract import run_plugins
@@ -95,7 +96,7 @@ def reindex_snapshots(
     from archivebox.config.common import get_config
     from archivebox.core.models import ArchiveResult, Snapshot
     from archivebox.core.takeover_util import command_owns_foreground_runner, foreground_extraction, runtime_stack_starting
-    from archivebox.plugins.services import get_plugin_services
+    from archivebox.plugins.services import ensure_plugin_services, get_plugin_services
 
     # Search backfill is the one maintenance hook allowed to execute without
     # reopening a Snapshot. Restrict that exception to already-sealed rows;
@@ -103,7 +104,7 @@ def reindex_snapshots(
     snapshots = snapshots.filter(status=Snapshot.StatusChoices.SEALED)
 
     stats: dict[str, Any] = {"processed": 0, "requested": 0, "queued": 0, "reindexed": 0, "snapshot_ids": []}
-    print(f"[*] Reindexing missing search indexes with: {', '.join(search_plugins)}")
+    print(f"[*] Reindexing with: {', '.join(search_plugins)}")
 
     completed_statuses = [ArchiveResult.StatusChoices.SUCCEEDED, ArchiveResult.StatusChoices.NORESULTS]
     if owner_process_id is not None:
@@ -112,12 +113,20 @@ def reindex_snapshots(
 
     for plugin_name in search_plugins:
         service_backed = command is not None and bool(get_plugin_services(get_config(), context="command", plugin_names={plugin_name}))
-        completed_result = ArchiveResult.objects.filter(
-            snapshot_id=OuterRef("pk"),
-            plugin=plugin_name,
-            status__in=completed_statuses,
-        )
-        candidates = snapshots.annotate(has_completed_index=Exists(completed_result)).filter(has_completed_index=False)
+        results_for_snapshot = ArchiveResult.objects.filter(snapshot_id=OuterRef("pk"), plugin=plugin_name)
+        local_index = None
+        if refresh_local and service_backed and plugin_name == "search_backend_sonic":
+            from django.conf import settings
+            from archivebox.search.sonic import SonicIndex
+
+            # A local refresh must preserve even a failed capture's history.
+            # On remote storage avoid running the crawl machinery altogether,
+            # as a cold cache must never publish replacement manifests.
+            local_index = SonicIndex(get_config())
+            existing = Value(True) if "archive_remote" in settings.STORAGES else Exists(results_for_snapshot)
+            candidates = snapshots.annotate(refresh_index=existing)
+        else:
+            candidates = snapshots.exclude(Exists(results_for_snapshot.filter(status__in=completed_statuses)))
         candidates = candidates.order_by("created_at", "id") if reverse else candidates.order_by("-created_at", "-id")
         remaining = candidates.select_related(None).only("id", "timestamp", "created_at").paged_iterator(chunk_size=batch_size)
         backend = plugin_name.removeprefix("search_backend_")
@@ -156,6 +165,27 @@ def reindex_snapshots(
 
                     if service_backed and wait_for_turn is not None:
                         wait_for_turn(services=True)
+                    # Share takeover handling with ordinary backfill but keep
+                    # completion local. A preexisting DB success cannot prove it.
+                    if local_index and (refresh := {s.pk for s in batch if s.pk in pending and s.refresh_index}):
+                        from archivebox.storage.workers import settled, with_snapshot_paths
+
+                        ensure_plugin_services(get_config(), plugin_names={plugin_name}, reason="reindex", keep_running=keep_running)
+                        with foreground_extraction(command):
+                            for snapshot in with_snapshot_paths(settled(Snapshot).filter(pk__in=refresh)):
+                                if not keep_running():
+                                    break
+                                try:
+                                    indexed = local_index.index(snapshot)
+                                except Exception as err:
+                                    click.echo(f"Failed to index {snapshot.pk}: {err}", err=True)
+                                    indexed = False
+                                (completed if indexed else failed).add(snapshot.pk)
+                        if not interrupted:
+                            failed.update(refresh - completed)
+                        pending = pending - completed - failed
+                        if interrupted or not pending:
+                            continue
                     batch_started_at = timezone.now() if result_owner_id is not None else None
                     # The candidate query changes as results are saved. Use the
                     # bounded request we actually have, without rerunning it for COUNT.
@@ -538,6 +568,7 @@ def update(
                             wait_for_turn=wait_for_turn,
                             owner_process_id=command.id if _fail_on_index_error else None,
                             command=command,
+                            refresh_local=not continuous,
                         )
                         print_index_stats(stats)
                         touched_snapshot_ids.update(stats.get("snapshot_ids", []))
@@ -1037,7 +1068,7 @@ def print_index_stats(stats: dict[str, Any]) -> None:
     heading = "[yellow]Search Reindex Incomplete[/yellow]" if failed or other else "[green]Search Reindex Complete[/green]"
     print(f"""
 {heading}
-  Missing index runs:   {stats["processed"]}
+  Selected index runs:  {stats["processed"]}
   Requested runs:       {stats["requested"]}
   Completed index runs: {completed}
   Failed index runs:    {failed if failed is not None else "not attributed"}
@@ -1054,7 +1085,7 @@ def print_index_stats(stats: dict[str, Any]) -> None:
     type=click.Choice(["backfill", "rescan", "restore", "upload", "dedupe", "migrate"]),
     help="Maintain the file catalog and remote storage for selected sealed snapshots",
 )
-@click.option("--index-only", is_flag=True, help="Backfill available search indexes from existing archived content")
+@click.option("--index-only", is_flag=True, help="Refresh local Sonic and backfill missing search indexes from archived content")
 @click.option("--migrate-only", is_flag=True, help="Migrate snapshot directories and, when unfiltered, saved process environments")
 @click.option("--reverse", is_flag=True, help="Process oldest first instead of newest first for explicit scans")
 @click.option(

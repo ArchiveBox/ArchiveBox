@@ -256,8 +256,16 @@ def reconcile_known_snapshots(snapshots, wait_for_turn=None, *, repair_unattribu
     """Explicit metadata / asset repair; normal updates never call this scan."""
     import click
 
+    from django.conf import settings
+    from django.db.models import Exists, OuterRef
     from archivebox.crawls.locks import crawl_lifecycle_lock
+    from archivebox.storage.models import File
 
+    # An empty or partially evicted cache cannot establish what was archived.
+    # Search reads recorded outputs through storage, so do not replace the
+    # manifests with a local scan or require a directory on this node.
+    if not repair_unattributed_size and "archive_remote" in settings.STORAGES:
+        snapshots = snapshots.exclude(Exists(File.objects.filter(snapshot_id=OuterRef("pk"))))
     for snapshot in track(snapshots.filter(status="sealed").paged_iterator(), "Reconciling"):
         if wait_for_turn:
             wait_for_turn()

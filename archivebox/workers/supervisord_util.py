@@ -1447,6 +1447,20 @@ def build_server_worker_plan(*, config, host: str, port: str, debug: bool, reloa
     services = plugin_service_workers(config, context="server", supervisor=supervisor)
     from django.conf import settings
 
+    # Only the supervisor that owns the local index follows peer captures.
+    # A shared external service already receives every node's writes.
+    if sonic := next((service for service in services if service["name"] == "worker_sonic"), None):
+        command = [sys.executable, "-m", "archivebox.search.sonic"]
+        services.append(
+            {
+                **RUNNER_WORKER(),
+                "name": "worker_sonic_sync",
+                "command": _shell_join(command),
+                "environment": archivebox_worker_environment(command, PYTHONUNBUFFERED="1", SONIC_DIR=sonic["directory"]),
+                "stdout_logfile": "logs/worker_sonic_sync.log",
+            },
+        )
+
     # Manual uploads still need a worker to remove deleted remote files.
     if "archive_remote" in settings.STORAGES:
         from archivebox.misc.db import is_postgres
