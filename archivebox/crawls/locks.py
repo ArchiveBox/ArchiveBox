@@ -3,10 +3,11 @@ from __future__ import annotations
 import fcntl
 import logging
 import os
+import sys
 import threading
 import time
 from datetime import timedelta
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from contextvars import ContextVar
 from pathlib import Path
 from typing import IO
@@ -172,8 +173,12 @@ def renew_queued_crawls(process) -> Iterator[None]:
     """Keep unfinished crawls local across pauses, delayed retries and local takeover."""
     from django.db import OperationalError, connections
     from django.db.models.functions import Now
+    from archivebox.config.common import get_config, normalize_runtime_config
+    from archivebox.plugins.discovery import current_process_attributes, plugin_operation
     from archivebox.workers.models import ACTIVE_STATE_LEASE_SECONDS
 
+    config = normalize_runtime_config(get_config())
+    attributes = current_process_attributes()
     stop = threading.Event()
 
     def renew():
@@ -186,21 +191,36 @@ def renew_queued_crawls(process) -> Iterator[None]:
         try:
             while True:
                 try:
-                    # Offline rescan must see even an idle runner. Use the
-                    # database clock across machines, as for active claims.
-                    type(process).objects.filter(pk=process.pk, status=process.StatusChoices.RUNNING).update(modified_at=Now())
-                    # Without an explicit runner identity a request belongs
-                    # only to its live operation and has its own heartbeat.
-                    if uses_crawl_claims():
-                        _queued_crawls().filter(machine_id=process.machine_id, parent_id__isnull=True, retry_at__gt=Now()).update(
-                            retry_at=Now() + timedelta(seconds=ACTIVE_STATE_LEASE_SECONDS),
-                        )
-                    # Registration stats can be days old. Refresh on the shared runner's
-                    # existing cadence without touching the config sync timestamp.
-                    if last_sample is None or time.monotonic() - last_sample >= 60:
-                        last_sample = time.monotonic()
-                        if stats := get_host_stats():
-                            Machine.objects.filter(pk=process.machine_id).update(stats=stats)
+                    # A monitoring plugin can fail entering or closing the
+                    # span. Neither may stop renewals or hide a DB failure.
+                    operation = ExitStack()
+                    try:
+                        operation.enter_context(plugin_operation("renew_queued_crawls", config, attributes=attributes))
+                    except Exception:
+                        logging.getLogger(__name__).exception("Could not trace runner heartbeat")
+                    try:
+                        # Offline rescan must see even an idle runner. Use the
+                        # database clock across machines, as for active claims.
+                        type(process).objects.filter(pk=process.pk, status=process.StatusChoices.RUNNING).update(modified_at=Now())
+                        # Without an explicit runner identity a request belongs
+                        # only to its live operation and has its own heartbeat.
+                        if uses_crawl_claims():
+                            _queued_crawls().filter(machine_id=process.machine_id, parent_id__isnull=True, retry_at__gt=Now()).update(
+                                retry_at=Now() + timedelta(seconds=ACTIVE_STATE_LEASE_SECONDS),
+                            )
+                        # Registration stats can be days old. Refresh on the shared runner's
+                        # existing cadence without touching the config sync timestamp.
+                        if last_sample is None or time.monotonic() - last_sample >= 60:
+                            last_sample = time.monotonic()
+                            if stats := get_host_stats():
+                                Machine.objects.filter(pk=process.machine_id).update(stats=stats)
+                    finally:
+                        try:
+                            # Record the real error, but never let telemetry
+                            # suppress the runner's connection recovery.
+                            operation.__exit__(*sys.exc_info())
+                        except Exception:
+                            logging.getLogger(__name__).exception("Could not finish runner heartbeat trace")
                 except OperationalError:
                     # A database restart invalidates this thread's connection.
                     # Future claims still need heartbeats after it reconnects.
