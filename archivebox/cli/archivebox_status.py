@@ -55,7 +55,8 @@ def status(out_dir: Path = CONSTANTS.DATA_DIR) -> None:
             entry for entry in archive_dir.iterdir() if entry.is_dir() and not entry.is_symlink() and Snapshot.is_legacy_archive_dir(entry)
         ]
     index_location = database_display_location()
-    print(f"    > SQL Main Index: {num_sql_links} links".ljust(36), f"(found in {index_location})")
+    # Keep the configured path intact even when it exceeds the terminal width.
+    click.echo(f"    > SQL Main Index: {num_sql_links} links".ljust(36) + f" (found in {index_location})")
     print(f"    > JSON Link Details: {len(legacy_snapshot_dirs)} links".ljust(36), f"(found in {archive_dir.name}/*/index.json)")
     print()
     print("[green]\\[*] Scanning archive data directories...[/green]")

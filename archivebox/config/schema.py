@@ -256,7 +256,8 @@ class DatabaseConfig(BaseConfigSet):
         alias="ARCHIVEBOX_DATABASE_ENGINE",
         pattern=r"(?i)^(sqlite|postgres|postgresql)$",
     )
-    DATABASE_NAME: str = Field(default=str(CONSTANTS.DATABASE_FILE), alias="ARCHIVEBOX_DATABASE_NAME")
+    # A process can select a collection after importing this schema.
+    DATABASE_NAME: str = Field(default_factory=lambda: str(CONSTANTS.DATABASE_FILE), alias="ARCHIVEBOX_DATABASE_NAME")
     DATABASE_HOST: str = Field(default="127.0.0.1", alias="ARCHIVEBOX_DATABASE_HOST")
     DATABASE_PORT: int = Field(default=5432, alias="ARCHIVEBOX_DATABASE_PORT", ge=1, le=65535)
     DATABASE_USER: str = Field(default="archivebox", alias="ARCHIVEBOX_DATABASE_USER")

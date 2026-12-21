@@ -248,10 +248,12 @@ fi
 ensure_file_owner "$DATA_DIR/index.sqlite3"
 # SQLite may have committed pages in journals left by the previous UID, including
 # files inherited from the image. Preserve those files and change only their owner.
-for journal_file in "$DATA_DIR/index.sqlite3"{-wal,-shm,-journal}; do
+# The migration lock now lives next to SQLite and survives PUID changes.
+# Preserve its inode so an existing lock continues to protect this database.
+for journal_file in "$DATA_DIR/index.sqlite3"{-wal,-shm,-journal} "$DATA_DIR/migrate.lock"; do
     [[ -e "$journal_file" || -L "$journal_file" ]] || continue
     if [[ -L "$journal_file" || ! -f "$journal_file" ]]; then
-        printf '[X] Error: SQLite journal must be a regular file, not a symlink: %s\n' "$journal_file" >&2
+        printf '[X] Error: SQLite journal or migration lock must be a regular file: %s\n' "$journal_file" >&2
         exit 3
     fi
     if ! paths_are_accessible file "$journal_file"; then
