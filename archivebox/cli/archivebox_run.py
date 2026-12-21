@@ -149,7 +149,9 @@ def process_stdin_records() -> int:
                     snapshot = Snapshot.from_json(record, overrides={"created_by_id": created_by_id})
 
                 if snapshot:
-                    snapshot.queue_for_extraction()
+                    # A Snapshot requests the full capture. Clear the old seal
+                    # time so the uploader can publish this attempt's rewrites.
+                    snapshot.archive(overwrite=True)
                     crawl_id = str(snapshot.crawl_id)
                     snapshot_ids_by_crawl[crawl_id].add(str(snapshot.id))
                     run_all_plugins_for_crawl.add(crawl_id)

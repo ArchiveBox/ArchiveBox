@@ -173,6 +173,23 @@ def test_cli_run_seals_snapshot_after_filesystem_failure_without_retrying_it(ini
     assert manifest_path.read_bytes() == manifest_bytes
     assert not broken_directory.exists()
 
+    # A Snapshot piped to run explicitly requests a full overwrite. The
+    # uploader uses this timestamp to distinguish new files from stale copies.
+    explicit = run_archivebox_cmd(
+        ["run"],
+        stdin=json.dumps({"type": "Snapshot", "id": snapshot_id}) + "\n",
+        cwd=initialized_archive,
+        env=env,
+        timeout=60,
+    )
+    assert explicit.returncode == 0, explicit.stdout + explicit.stderr
+    with use_archivebox_db(initialized_archive):
+        snapshot = Snapshot.objects.get(pk=snapshot_id)
+        assert snapshot.status == Snapshot.StatusChoices.SEALED
+        hashes = ArchiveResult.objects.get(snapshot=snapshot, plugin="hashes")
+        assert hashes.status == "succeeded"
+        assert sealed_at < hashes.start_ts < snapshot.downloaded_at
+
 
 @pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize("precreate_snapshot", [False, True])
