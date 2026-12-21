@@ -1,0 +1,25 @@
+compare/Raindrop-vs-ArchiveBox.md
+  s_0a5527d2fcf50c::t_65d9d489ab5d8d 1-19
+compare/Mymind-vs-ArchiveBox.md
+  s_0a5527d2fcf50c::t_65d9d489ab5d8d 1-20
+compare/Karakeep-vs-ArchiveBox.md
+  s_0a5527d2fcf50c::t_65d9d489ab5d8d 1-21
+compare/Readwise-vs-ArchiveBox.md
+  s_0a5527d2fcf50c::t_65d9d489ab5d8d 1-20
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "f5f8e2a7654bdadb120eecc924ee1e9fc023a805",
+  "prompts": {},
+  "sessions": {
+    "s_0a5527d2fcf50c": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a299a3-84b0-7d41-8a9f-5423dd475249",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
