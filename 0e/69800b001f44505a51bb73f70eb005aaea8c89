@@ -1,0 +1,25 @@
+archivebox/config/schema.py
+  s_cbdca2b452bda0::t_246fd3976d08d7 259-260
+bin/docker_entrypoint.sh
+  s_cbdca2b452bda0::t_246fd3976d08d7 251-253,256
+archivebox/core/recovery_util.py
+  s_cbdca2b452bda0::t_246fd3976d08d7 100-103,189-190
+archivebox/cli/archivebox_status.py
+  s_cbdca2b452bda0::t_246fd3976d08d7 58-59
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "0e69800b001f44505a51bb73f70eb005aaea8c89",
+  "prompts": {},
+  "sessions": {
+    "s_cbdca2b452bda0": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2833e-00e5-77a2-9dfc-27f323d09db5",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
