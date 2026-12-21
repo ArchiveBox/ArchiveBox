@@ -1,9 +1,11 @@
 """Collection-wide Django storage configuration, shared by SQLite and PostgreSQL."""
 
 import base64
+import ftplib
 import hashlib
 import json
 import logging
+from contextlib import suppress
 
 from cryptography.fernet import Fernet, InvalidToken
 from storages.backends.ftp import FTPStorage, FTPStorageException
@@ -75,9 +77,43 @@ def google_storage(credentials, **options):
 
 
 class ArchiveFTPStorage(FTPStorage):
+    def sha256(self, name):
+        # FTPStorageFile.readinto bypasses its lazy read() and hashes an
+        # empty BytesIO. Stream the remote file directly into the digest.
+        self._start_connection()
+        assert self._connection is not None
+        digest = hashlib.sha256()
+        self._connection.retrbinary("RETR " + name, digest.update)
+        return digest.digest()
+
+    def _mkremdirs(self, path):
+        # Parallel uploads frequently create the same prefix. Verify each
+        # component after MKD so an existing directory is safe but a denied
+        # write or a conflicting file still fails.
+        ftp = self._connection
+        assert ftp is not None
+        root = ftp.pwd()
+        try:
+            for part in path.split("/"):
+                if not part:
+                    continue
+                try:
+                    ftp.cwd(part)
+                except ftplib.error_perm:
+                    with suppress(ftplib.error_perm):
+                        ftp.mkd(part)
+                    ftp.cwd(part)
+        finally:
+            ftp.cwd(root)
+
     def _start_connection(self):
         try:
+            previous = self._connection
             super()._start_connection()
-        except FTPStorageException:
+            if previous is not None and previous is self._connection:
+                # django-storages leaves the session inside a snapshot after a
+                # failed RETR or MKD. The next key is relative to the root.
+                previous.cwd(self._config["path"])
+        except (FTPStorageException, *ftplib.all_errors):
             # django-storages includes the plaintext password in this error.
             raise OSError("FTP connection failed") from None
