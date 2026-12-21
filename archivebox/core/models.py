@@ -1716,7 +1716,6 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
             current = type(self).objects.select_related("crawl").get(pk=self.pk)
             pending_plugins = {str(name).strip() for name in (current.config or {}).get("RETRY_PLUGINS", []) if str(name).strip()}
             config = {**(current.config or {}), "RETRY_PLUGINS": sorted(pending_plugins | set(plugin_names))}
-            status = current.status if current.status == self.StatusChoices.SEALED else self.StatusChoices.QUEUED
             updated = (
                 type(self)
                 .objects.filter(
@@ -1727,7 +1726,8 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
                 )
                 .update(
                     config=config,
-                    status=status,
+                    status=self.StatusChoices.QUEUED,
+                    downloaded_at=None,
                     retry_at=retry_at,
                     modified_at=timezone.now(),
                 )
@@ -1739,7 +1739,7 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
             raise RuntimeError(f"Snapshot {self.pk} changed repeatedly while scheduling plugins")
 
         self.refresh_from_db()
-        if status in self.RUNNABLE_STATES and self.crawl_id:
+        if self.crawl_id:
             crawl_status = crawl.StatusChoices.STARTED if crawl.status == crawl.StatusChoices.STARTED else crawl.StatusChoices.QUEUED
             crawl.update_and_requeue(status=crawl_status, retry_at=retry_at)
         return True
@@ -1861,11 +1861,14 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
         if self.status == self.StatusChoices.SEALED:
             return True
         now = modified_at or timezone.now()
-        updated = (
-            type(self)
-            .objects.filter(pk=self.pk, retry_at=self.retry_at, status__in=self.OPEN_STATES)
-            .update(status=self.StatusChoices.SEALED, retry_at=None, modified_at=Greatest("modified_at", now))
-        )
+        # Consume the plugin selection in the same write as the seal. A crash
+        # before it must leave the entire request available to the next owner.
+        owned = type(self).objects.filter(pk=self.pk, retry_at=self.retry_at, status=self.status, status__in=self.OPEN_STATES)
+        updates = {}
+        if "RETRY_PLUGINS" in self.config:
+            owned = owned.filter(config=self.config)
+            updates["config"] = {key: value for key, value in self.config.items() if key != "RETRY_PLUGINS"}
+        updated = owned.update(status=self.StatusChoices.SEALED, retry_at=None, modified_at=Greatest("modified_at", now), **updates)
         self.refresh_from_db()
         if updated == 1:
             from archivebox.misc.db import notify_snapshot_sealed

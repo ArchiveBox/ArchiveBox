@@ -221,7 +221,7 @@ def test_sealed_completion_preserves_added_request_with_same_lease(admin_user):
     )
 
     snapshot.refresh_from_db()
-    assert snapshot.status == Snapshot.StatusChoices.SEALED
+    assert snapshot.status == Snapshot.StatusChoices.QUEUED
     assert snapshot.config["RETRY_PLUGINS"] == ["hashes", "title"]
     assert snapshot.retry_at == owned_retry_at
 
@@ -240,7 +240,7 @@ def test_completion_preserves_published_date_without_backdating_new_metadata(adm
         crawl=crawl,
         status=Snapshot.StatusChoices.SEALED if maintenance else Snapshot.StatusChoices.STARTED,
         retry_at=timezone.now(),
-        config={"RETRY_PLUGINS": ["title"]} if maintenance else {},
+        config={} if maintenance else {"RETRY_PLUGINS": ["title"]},
         notes="Capture failed" if change == "published-error" else "",
     )
     published_modified_at = snapshot.modified_at
@@ -253,7 +253,7 @@ def test_completion_preserves_published_date_without_backdating_new_metadata(adm
         str(snapshot.id),
         owned_retry_at=snapshot.retry_at,
         was_sealed=maintenance,
-        consumed_retry_plugins=["title"] if maintenance else [],
+        consumed_retry_plugins=[] if maintenance else ["title"],
         published_modified_at=published_modified_at,
         error="Capture failed" if change != "edit" else "",
     )

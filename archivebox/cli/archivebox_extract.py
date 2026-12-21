@@ -72,8 +72,8 @@ def _run_snapshot_requests(
     show_progress: bool,
     keep_running: Callable[[], bool] | None = None,
     service_scope: AbstractContextManager[None] | None = None,
+    reindex: bool = False,
 ) -> int:
-    from django.utils import timezone
     from rich import print as rprint
 
     from archivebox.core.models import Snapshot
@@ -105,39 +105,25 @@ def _run_snapshot_requests(
         with redirect_stdout(sys.stderr):
             ensure_plugin_services(config, plugin_names=plugin_names, reason="snapshot extraction", keep_running=keep_running)
 
-    # Explicit extraction resumes open/paused snapshots at the snapshot level.
-    # Sealed snapshots stay sealed during targeted maintenance backfills.
-    if wait:
-        for snapshot in snapshots.values():
+    grouped: dict[tuple[str, tuple[str, ...]], list[str]] = defaultdict(list)
+    for snapshot_id, snapshot in snapshots.items():
+        plugin_names = requested[snapshot_id]
+        if reindex:
+            # Only the search backfill can run against an existing seal.
             if snapshot.status != Snapshot.StatusChoices.SEALED:
-                snapshot.update_and_requeue(
-                    status=Snapshot.StatusChoices.QUEUED,
-                    retry_at=timezone.now(),
-                )
+                continue
+        elif plugin_names:
+            # A replacement runner needs the selection even when the caller waits.
+            snapshot.schedule_plugin_run(plugin_names)
+            plugin_names = snapshot.config["RETRY_PLUGINS"]
+        else:
+            snapshot.archive(overwrite=True)
+        grouped[(str(snapshot.crawl_id), tuple(sorted(plugin_names)))].append(snapshot_id)
 
     if not wait:
-        for snapshot_id, plugin_names in requested.items():
-            snapshot = snapshots.get(snapshot_id)
-            if snapshot is None:
-                continue
-            if plugin_names:
-                snapshot.schedule_plugin_run(plugin_names, when=timezone.now())
-            elif snapshot.status == Snapshot.StatusChoices.SEALED:
-                snapshot.update_and_requeue(retry_at=timezone.now())
-            else:
-                snapshot.update_and_requeue(
-                    status=Snapshot.StatusChoices.QUEUED,
-                    retry_at=timezone.now(),
-                )
         if show_progress:
             rprint(f"[blue]Queued {len(snapshots)} snapshots for extraction[/blue]", file=sys.stderr)
         return 0
-
-    grouped: dict[tuple[str, tuple[str, ...]], list[str]] = defaultdict(list)
-    for snapshot_id, plugin_names in requested.items():
-        snapshot = snapshots.get(snapshot_id)
-        if snapshot is not None:
-            grouped[(str(snapshot.crawl_id), tuple(sorted(plugin_names)))].append(snapshot_id)
 
     # A cold binprovider or Supervisor start must not delay a server taking
     # ownership. Claim only the already-prepared services the hooks will use.
@@ -155,6 +141,7 @@ def _run_snapshot_requests(
                 crawl_id,
                 snapshot_ids=sorted(snapshot_ids),
                 selected_plugins=list(plugin_names) or None,
+                reindex=reindex,
                 show_progress=show_progress,
                 keep_running=keep_running,
             )
@@ -170,6 +157,7 @@ def run_plugins(
     show_progress: bool = True,
     keep_running: Callable[[], bool] | None = None,
     service_scope: AbstractContextManager[None] | None = None,
+    reindex: bool = False,
 ) -> int:
     """Execute selected plugins through the snapshot-level runner."""
     from rich import print as rprint
@@ -195,6 +183,7 @@ def run_plugins(
         show_progress=show_progress,
         keep_running=keep_running,
         service_scope=service_scope,
+        reindex=reindex,
     )
     if exit_code or not emit_results:
         return exit_code

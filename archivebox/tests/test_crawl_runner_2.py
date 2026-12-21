@@ -565,7 +565,7 @@ def test_running_crawl_consumes_explicit_sealed_plugin_requests(cached_abxpkg_li
     requested.refresh_from_db()
     queued.refresh_from_db()
     assert requested.status == Snapshot.StatusChoices.SEALED
-    assert requested.downloaded_at == downloaded_at
+    assert requested.downloaded_at > downloaded_at
     assert requested.retry_at is None
     assert "RETRY_PLUGINS" not in requested.config
     assert preserved.read_text() == "Already archived bytes must survive the requested hash run.\n"

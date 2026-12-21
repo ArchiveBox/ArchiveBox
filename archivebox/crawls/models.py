@@ -1507,22 +1507,7 @@ class Crawl(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelWith
         """Check if crawl is finished (all snapshots sealed or no snapshots exist)."""
         from archivebox.core.models import Snapshot
 
-        # Check if any snapshots exist for this crawl
-        snapshots = Snapshot.objects.filter(crawl=self)
-
-        # If no snapshots exist, allow finishing (e.g., system crawls that only run setup hooks)
-        if not snapshots.exists():
-            return True
-
-        # A seal preserves captured content; it does not finish an explicitly
-        # requested plugin run. Match the live completion projector so startup
-        # queue retirement cannot hide that still-pending maintenance.
-        if snapshots.filter(
-            Q(status__in=Snapshot.OPEN_STATES) | Q(status=Snapshot.StatusChoices.SEALED, config__RETRY_PLUGINS__0__isnull=False),
-        ).exists():
-            return False
-
-        return True
+        return not self.snapshot_set.filter(status__in=Snapshot.OPEN_STATES).exists()
 
     def can_start(self) -> bool:
         return bool(self.urls and self.get_urls_list())
@@ -1531,11 +1516,7 @@ class Crawl(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelWith
         from archivebox.core.models import Snapshot
 
         snapshots = self.snapshot_set.all()
-        return (
-            snapshots.exists()
-            and not snapshots.exclude(status=Snapshot.StatusChoices.SEALED).exists()
-            and not snapshots.filter(config__RETRY_PLUGINS__0__isnull=False).exists()
-        )
+        return snapshots.exists() and not snapshots.exclude(status=Snapshot.StatusChoices.SEALED).exists()
 
     def mark_started(self) -> bool:
         now = timezone.now()

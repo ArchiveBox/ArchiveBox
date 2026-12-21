@@ -295,6 +295,7 @@ def test_reindex_snapshots_runs_only_missing_sealed_search_indexes():
         crawl=crawl,
         status=Snapshot.StatusChoices.SEALED,
     )
+    original_downloaded_at = missing_snapshot.downloaded_at
     missing_output_dir = missing_snapshot.output_dir
     (missing_output_dir / "title").mkdir(parents=True, exist_ok=True)
     (missing_output_dir / "title" / "title.txt").write_text("Missing Search Index")
@@ -326,6 +327,9 @@ def test_reindex_snapshots_runs_only_missing_sealed_search_indexes():
     assert result.output_json == {"indexed": True}
     assert snapshot.status == Snapshot.StatusChoices.SEALED
     assert missing_snapshot.status == Snapshot.StatusChoices.SEALED
+    assert missing_snapshot.downloaded_at == original_downloaded_at
+    crawl.refresh_from_db()
+    assert crawl.status == Crawl.StatusChoices.SEALED
     assert missing_snapshot.archiveresult_set.filter(
         plugin="search_backend_sqlite",
         status__in=[ArchiveResult.StatusChoices.SUCCEEDED, ArchiveResult.StatusChoices.NORESULTS],

@@ -164,6 +164,7 @@ def reindex_snapshots(
                         args=(),
                         records=[{"type": "Snapshot", "id": str(snapshot.id)} for snapshot in batch if snapshot.id in pending],
                         plugins=plugin_name,
+                        reindex=True,
                         wait=True,
                         emit_results=False,
                         show_progress=False,

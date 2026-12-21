@@ -120,7 +120,7 @@ def test_killed_manifest_writer_restarts_entire_snapshot(initialized_archive, ca
         wait_for_pid_to_disappear(runner.pid)
         with use_archivebox_db(initialized_archive):
             snapshot = Snapshot.objects.get(crawl_id=crawl_id)
-            assert snapshot.status == (Snapshot.StatusChoices.SEALED if maintenance else Snapshot.StatusChoices.STARTED)
+            assert snapshot.status == Snapshot.StatusChoices.STARTED
             assert snapshot.retry_at is not None
             if maintenance:
                 # The requested run is still durable until its final write
@@ -136,14 +136,6 @@ def test_killed_manifest_writer_restarts_entire_snapshot(initialized_archive, ca
         cleanup_process_group(runner.pid, hook_pid)
         pipe.unlink(missing_ok=True)
 
-    if maintenance:
-        # A sealed snapshot's retry_at can also be a deliberate future plugin
-        # schedule. Startup must not guess that every future timestamp was a
-        # dead owner's lease and start those requests early. Let this real
-        # lease expire, then prove the ordinary queue reruns the durable request.
-        from django.utils import timezone
-
-        time.sleep(max(0, (snapshot.retry_at - timezone.now()).total_seconds()))
     restarted = run_archivebox_cmd(["run", f"--crawl-id={crawl_id}"], cwd=initialized_archive, env=cli_env(wget=True), timeout=120)
     assert restarted.returncode == 0, restarted.stdout + restarted.stderr
     with use_archivebox_db(initialized_archive):

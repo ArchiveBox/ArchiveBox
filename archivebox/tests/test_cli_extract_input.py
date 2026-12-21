@@ -111,15 +111,20 @@ def test_extract_archiveresult_record_queues_parent_snapshot_plugin(initialized_
 
 
 @pytest.mark.usefixtures("browser_runtime")
-def test_extract_no_wait_keeps_sealed_snapshot_sealed(initialized_archive):
-    env = cli_env(PLUGINS="title")
+@pytest.mark.parametrize(("configured", "plugins"), [("title", "title"), ("title", "title,hashes"), ("hashes", "title,hashes")])
+def test_extract_no_wait_requeues_snapshot_and_crawl(initialized_archive, configured, plugins):
+    from django.utils import timezone
+    from archivebox.machine.models import Process
+
+    env = cli_env(PLUGINS=configured)
     create_extract_snapshot(initialized_archive, env)
 
     with use_archivebox_db(initialized_archive):
         snapshot = Snapshot.objects.get()
         snapshot.status = Snapshot.StatusChoices.SEALED
+        previous = snapshot.downloaded_at = timezone.now()
         snapshot.retry_at = None
-        snapshot.save(update_fields=["status", "retry_at", "modified_at"])
+        snapshot.save(update_fields=["status", "downloaded_at", "retry_at", "modified_at"])
         snapshot_id = snapshot.id
         crawl_id = snapshot.crawl_id
         snapshot.crawl.status = snapshot.crawl.StatusChoices.SEALED
@@ -135,9 +140,9 @@ def test_extract_no_wait_keeps_sealed_snapshot_sealed(initialized_archive):
         },
     )
     result = run_archivebox_cmd(
-        ["extract", "--no-wait"],
+        ["extract", "--no-wait", *([f"--plugins={plugins}", str(snapshot_id)] if plugins != "title" else [])],
         cwd=initialized_archive,
-        input=f"{request}\n",
+        input=f"{request}\n" if plugins == "title" else None,
         env=env,
         timeout=30,
     )
@@ -145,9 +150,11 @@ def test_extract_no_wait_keeps_sealed_snapshot_sealed(initialized_archive):
     assert result.returncode == 0, result.stderr or result.stdout
     with use_archivebox_db(initialized_archive):
         snapshot.refresh_from_db()
-        assert snapshot.status == Snapshot.StatusChoices.SEALED
+        assert snapshot.status == Snapshot.StatusChoices.QUEUED
+        assert snapshot.crawl.status == snapshot.crawl.StatusChoices.QUEUED
+        assert snapshot.downloaded_at is None
         assert snapshot.retry_at is not None
-        assert snapshot.config["RETRY_PLUGINS"] == ["title"]
+        assert snapshot.config["RETRY_PLUGINS"] == sorted(plugins.split(","))
         assert not ArchiveResult.objects.filter(snapshot=snapshot).exists()
 
     run_result = run_archivebox_cmd(
@@ -162,6 +169,14 @@ def test_extract_no_wait_keeps_sealed_snapshot_sealed(initialized_archive):
         snapshot.refresh_from_db()
         result = ArchiveResult.objects.get(snapshot=snapshot, plugin="title")
         assert snapshot.status == Snapshot.StatusChoices.SEALED
+        assert snapshot.crawl.status == snapshot.crawl.StatusChoices.SEALED
+        assert snapshot.downloaded_at > previous
+        assert Snapshot.objects.filter(crawl_id=crawl_id).count() == 1
+        for plugin in plugins.split(","):
+            saved = ArchiveResult.objects.get(snapshot=snapshot, plugin=plugin)
+            assert saved.status == ArchiveResult.StatusChoices.SUCCEEDED
+            # Reusing an ArchiveResult row could hide a duplicate execution.
+            assert Process.objects.filter(process_type=Process.TypeChoices.HOOK, cmd__0=saved.process.cmd[0]).count() == 1
         assert snapshot.retry_at is None
         assert "RETRY_PLUGINS" not in snapshot.config
         assert result.status == ArchiveResult.StatusChoices.SUCCEEDED

@@ -89,7 +89,7 @@ def prepare_completed_snapshot(
 
     _project_snapshot_error(snapshot, error)
 
-    if snapshot.downloaded_at is None:
+    if not was_sealed:
         snapshot.downloaded_at = timezone.now()
         snapshot.save(update_fields=["downloaded_at", "modified_at"])
 
@@ -164,32 +164,14 @@ def finalize_completed_snapshot(
     # A user may edit metadata while publication is in flight. Never move that
     # newer DB revision backward to the older published record.
     completion_date = Greatest("modified_at", completed_modified_at or timezone.now())
-    consumed_plugins = sorted({str(name).strip() for name in (consumed_retry_plugins or []) if str(name).strip()})
-    if consumed_plugins:
-        # Consume explicit maintenance only at completion. Clearing this before
-        # the canonical write would lose the request if the process died during
-        # that write: the next owner would see a sealed row with nothing to run.
-        for _attempt in range(3):
-            current = Snapshot.objects.only("status", "retry_at", "config").get(pk=snapshot.pk)
-            pending_plugins = sorted({str(name).strip() for name in (current.config or {}).get("RETRY_PLUGINS", []) if str(name).strip()})
-            if pending_plugins != consumed_plugins or current.status != snapshot.status or current.retry_at != owned_retry_at:
-                # A request may add plugins without changing its scheduled
-                # time. Only consuming the exact request permits releasing
-                # its lease; otherwise the additional work becomes invisible.
-                return
-            updated = Snapshot.objects.filter(pk=current.pk, status=current.status, config=current.config, retry_at=owned_retry_at).update(
-                config={key: value for key, value in current.config.items() if key != "RETRY_PLUGINS"},
-                modified_at=completion_date,
-            )
-            if updated:
-                snapshot.refresh_from_db()
-                break
-        else:
-            return
+    # A concurrent request can add plugins without changing the scheduled
+    # time. Only seal the exact selection that finished.
+    if sorted(snapshot.config.get("RETRY_PLUGINS", [])) != sorted(consumed_retry_plugins or []):
+        return
     if not was_sealed and snapshot.status == Snapshot.StatusChoices.STARTED:
         snapshot.seal(modified_at=completed_modified_at)
     elif was_sealed and snapshot.status == Snapshot.StatusChoices.SEALED:
-        # Explicit maintenance of a sealed snapshot still owns a lease until
+        # Search backfill on a sealed snapshot still owns a lease until
         # completion; releasing it earlier would discard a late storage error.
         updated = Snapshot.objects.filter(
             pk=snapshot.pk,
