@@ -1,0 +1,45 @@
+compare/Karakeep-vs-ArchiveBox.md
+  s_0a5527d2fcf50c::t_5e47a9310206e5 13,42-43,52-54
+  s_0a5527d2fcf50c::t_83f17a4dbcf178 19
+  s_0a5527d2fcf50c::t_8f2ec04574fd6e 16-18
+  s_0a5527d2fcf50c::t_1a1f369edb9ae0 55,59,61,72,74,97,102
+  s_0a5527d2fcf50c::t_8d912fe11dbe46 57
+  s_0a5527d2fcf50c::t_b327e1dd18323f 56,58,60,62-71,73,75-96,98-101,103-104
+compare/Mymind-vs-ArchiveBox.md
+  s_0a5527d2fcf50c::t_dbbb0560641eb5 14-16
+  s_0a5527d2fcf50c::t_8894926c1f30a2 40,51,55,57,68,70,93,98
+  s_0a5527d2fcf50c::t_cb4d1effe443ad 52,54,56,58-67,69,71-92,94-97,99-100
+  s_0a5527d2fcf50c::t_3b40b172fceff2 17
+  s_0a5527d2fcf50c::t_3c6bbda190433a 11,37-39,48-50
+  s_0a5527d2fcf50c::t_c1719a6b9c870f 53
+compare/Raindrop-vs-ArchiveBox.md
+  s_0a5527d2fcf50c::t_ae08e58a8eae81 18
+  s_0a5527d2fcf50c::t_c97d31d3552efc 43,54,58,60,71,73,96,101
+  s_0a5527d2fcf50c::t_e44abdcc21d323 52,55,57,59,61-70,72,74-95,97-100,102-104
+  s_0a5527d2fcf50c::t_cc61596823248e 11,28,40-42,51,53
+  s_0a5527d2fcf50c::t_5a54f4ca39c560 56
+  s_0a5527d2fcf50c::t_13ed1e0c231bc0 15-17,26
+compare/Readwise-vs-ArchiveBox.md
+  s_0a5527d2fcf50c::t_acabc0f09f7923 10,24,34-36,45-47
+  s_0a5527d2fcf50c::t_fbefa780b40a4f 13-15
+  s_0a5527d2fcf50c::t_f9489f3fcfef75 37,48,52,54,65,67,90,95
+  s_0a5527d2fcf50c::t_41200340b61d61 49,51,53,55-64,66,68-89,91-94,96-100
+  s_0a5527d2fcf50c::t_92f7cadea8ec67 50
+  s_0a5527d2fcf50c::t_e13c01028949f7 16
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "5e4927269ba4bb3970c02ae8c8ae3a5deafdf357",
+  "prompts": {},
+  "sessions": {
+    "s_0a5527d2fcf50c": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a299a3-84b0-7d41-8a9f-5423dd475249",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
