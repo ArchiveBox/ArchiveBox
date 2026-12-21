@@ -1114,7 +1114,7 @@ for enabled in [False, True]:
         assert operation["name"] == "CrawlRunner.run"
         assert operation["trace_id"] == crawl_span["trace_id"]
         assert operation["attributes"]["crawl.id"] == crawl_span["attributes"]["crawl.id"]
-    for operation_name in ("run_pending_crawls", "archivebox.importers.service._background_run"):
+    for operation_name in ("run_pending_crawls", "renew_queued_crawls", "archivebox.importers.service._background_run"):
         operations = [span for span in spans if span["name"] == operation_name]
         assert operations, operation_name
         for operation in operations:

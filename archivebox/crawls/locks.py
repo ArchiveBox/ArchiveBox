@@ -172,8 +172,12 @@ def renew_queued_crawls(process) -> Iterator[None]:
     """Keep unfinished crawls local across pauses, delayed retries and local takeover."""
     from django.db import OperationalError, connections
     from django.db.models.functions import Now
+    from archivebox.config.common import get_config, normalize_runtime_config
+    from archivebox.plugins.discovery import current_process_attributes, plugin_operation
     from archivebox.workers.models import ACTIVE_STATE_LEASE_SECONDS
 
+    config = normalize_runtime_config(get_config())
+    attributes = current_process_attributes()
     stop = threading.Event()
 
     def renew():
@@ -186,21 +190,24 @@ def renew_queued_crawls(process) -> Iterator[None]:
         try:
             while True:
                 try:
-                    # Offline rescan must see even an idle runner. Use the
-                    # database clock across machines, as for active claims.
-                    type(process).objects.filter(pk=process.pk, status=process.StatusChoices.RUNNING).update(modified_at=Now())
-                    # Without an explicit runner identity a request belongs
-                    # only to its live operation and has its own heartbeat.
-                    if uses_crawl_claims():
-                        _queued_crawls().filter(machine_id=process.machine_id, parent_id__isnull=True, retry_at__gt=Now()).update(
-                            retry_at=Now() + timedelta(seconds=ACTIVE_STATE_LEASE_SECONDS),
-                        )
-                    # Registration stats can be days old. Refresh on the shared runner's
-                    # existing cadence without touching the config sync timestamp.
-                    if last_sample is None or time.monotonic() - last_sample >= 60:
-                        last_sample = time.monotonic()
-                        if stats := get_host_stats():
-                            Machine.objects.filter(pk=process.machine_id).update(stats=stats)
+                    # This thread outlives individual scheduler passes. Trace
+                    # the writes together, leaving the idle wait outside.
+                    with plugin_operation("renew_queued_crawls", config, attributes=attributes):
+                        # Offline rescan must see even an idle runner. Use the
+                        # database clock across machines, as for active claims.
+                        type(process).objects.filter(pk=process.pk, status=process.StatusChoices.RUNNING).update(modified_at=Now())
+                        # Without an explicit runner identity a request belongs
+                        # only to its live operation and has its own heartbeat.
+                        if uses_crawl_claims():
+                            _queued_crawls().filter(machine_id=process.machine_id, parent_id__isnull=True, retry_at__gt=Now()).update(
+                                retry_at=Now() + timedelta(seconds=ACTIVE_STATE_LEASE_SECONDS),
+                            )
+                        # Registration stats can be days old. Refresh on the shared runner's
+                        # existing cadence without touching the config sync timestamp.
+                        if last_sample is None or time.monotonic() - last_sample >= 60:
+                            last_sample = time.monotonic()
+                            if stats := get_host_stats():
+                                Machine.objects.filter(pk=process.machine_id).update(stats=stats)
                 except OperationalError:
                     # A database restart invalidates this thread's connection.
                     # Future claims still need heartbeats after it reconnects.
