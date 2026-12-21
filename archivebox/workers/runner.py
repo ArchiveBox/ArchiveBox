@@ -7,6 +7,7 @@ import json
 import logging
 import os
 import signal
+import subprocess
 import shutil
 import sys
 import threading
@@ -377,6 +378,8 @@ class CrawlRunner:
         self._resource_deferred = False
         self._initial_snapshot_admitted = False
         self.persona = None
+        self._cookie_lock = asyncio.Lock()
+        self._cookie_version = None
         self.runtime_persona = None
         self.base_config: ArchiveBoxBaseConfig | dict[str, Any] = {}
         self.derived_config: dict[str, Any] = {}
@@ -1168,6 +1171,7 @@ class CrawlRunner:
 
         self.persona = self.crawl.resolve_persona()
         self.runtime_persona = self.persona or Persona(name="Default")
+        self._cookie_version = (self.runtime_persona.config or {}).get("BROWSER_EXTENSION_COOKIES_HASH")
         self.base_config = get_config(crawl=self.crawl, overrides=self.config_overrides)
         # The merged user payload owns auth paths and binary selections. The
         # install phase publishes resolved binaries; stale machine paths must
@@ -1413,6 +1417,23 @@ class CrawlRunner:
         )
         return live_ui
 
+    async def refresh_cookies(self, persona, root, shared_browser):
+        from abx_dl.config import get_plugin_env
+        from abx_dl.services.binary_service import build_plugin_process_env
+        from archivebox.storage.inputs import refresh_cookies
+
+        await asyncio.to_thread(refresh_cookies, persona, root)
+        # Snapshot-isolated browsers import the new pair on launch.
+        directory = Path(self.crawl_output_dir)
+        if not shared_browser or self.base_config.get("CHROME_CDP_URL") or not (directory / "chrome/cdp_url.txt").is_file():
+            return
+        plugin = self.catalog["chrome"]
+        runtime = await get_plugin_env(self.bus, plugin=plugin, run_output_dir=directory)
+        env = await build_plugin_process_env(self.bus, catalog=self.catalog, plugin=plugin, runtime_env=runtime.to_env())
+        script = Path(__file__).with_name("refresh_cookies.js")
+        command = [env["NODE_BINARY"], script, plugin.path, directory / "chrome", root]
+        await asyncio.to_thread(subprocess.run, command, env=env, check=True, timeout=runtime.TIMEOUT)
+
     async def load_snapshot_payload(self, snapshot_id: str, *, prepare: bool = True) -> dict[str, Any]:
         from django.conf import settings
         from archivebox.config.common import get_config
@@ -1444,10 +1465,15 @@ class CrawlRunner:
                 local_root = crawl_local_root.parent.parent / "snapshots" / str(snapshot.id) / ".persona" / runtime_persona.name
             return snapshot, persona, runtime_persona, base_config, snapshot.tags_str(), local_root, crawl_local_root, has_results
 
-        snapshot, persona, runtime_persona, base_config, tags, local_root, crawl_local_root, has_results = await sync_to_async(
-            load_context,
-            thread_sensitive=True,
-        )()
+        # Serialize admission through the version check so a delayed sibling
+        # cannot roll the shared jar back after a newer snapshot refreshed it.
+        async with self._cookie_lock:
+            context = await sync_to_async(load_context, thread_sensitive=True)()
+            snapshot, persona, runtime_persona, base_config, tags, local_root, crawl_local_root, has_results = context
+            version = (runtime_persona.config or {}).get("BROWSER_EXTENSION_COOKIES_HASH")
+            if persona and persona == self.persona and version and version != self._cookie_version:
+                await self.refresh_cookies(persona, crawl_local_root, local_root is None)
+                self._cookie_version = version
 
         def prepare_payload(*, create_outputs: bool = True):
             # Persona copies and remote archive metadata must not occupy the one

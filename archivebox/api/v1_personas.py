@@ -214,9 +214,17 @@ def sync_persona(request: HttpRequest, payload: PersonaSyncSchema):
     if auth_written:
         exports["auth.json"] = (json.dumps(auth, indent=2, sort_keys=True) + "\n").encode()
 
+    changes = browser_settings_to_config(payload.extension_persona_id, payload.settings)
+    if cookies_written or (auth_written and (not payload.auth_json or "cookies" in payload.auth_json)):
+        from django.utils.crypto import salted_hmac
+
+        # captured_at changes on every sync, even if the browser kept all its cookies.
+        data = json.dumps([payload.cookies_txt, payload.auth_json.get("cookies")], sort_keys=True)
+        changes["BROWSER_EXTENSION_COOKIES_HASH"] = salted_hmac(persona.pk.hex, data, algorithm="sha256").hexdigest()
+
     # Never reread request bytes from a path another worker can overwrite.
     try:
-        publish_persona(persona, exports=exports, changes=browser_settings_to_config(payload.extension_persona_id, payload.settings))
+        publish_persona(persona, exports=exports, changes=changes)
     except PersonaChanged as err:
         raise HttpError(409, str(err)) from err
     return {

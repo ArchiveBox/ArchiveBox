@@ -789,6 +789,9 @@ def test_sources_mirror_without_exposing_raw_urls(snapshot, bucket, settings):
 
 @pytest.mark.django_db(transaction=True)
 def test_extension_refreshes_stale_persona_copies(snapshot, bucket, settings, client, api_headers):
+    import json
+    from asgiref.sync import async_to_sync
+    from archivebox.workers.runner import CrawlRunner
     from archivebox.personas.models import Persona
     from archivebox.storage.inputs import sync_personas
     from archivebox.tests.conftest import api_client_request
@@ -824,6 +827,23 @@ def test_extension_refreshes_stale_persona_copies(snapshot, bucket, settings, cl
         p.prepare_runtime_for_crawl(crawl)
         assert (runtime / "cookies.txt").read_bytes() == b""
         assert (runtime / "auth.json").read_text().strip() == "{}"
+
+        crawl.persona = sync(auth_json={"cookies": [], "origins": []})
+        crawl.save(update_fields=["persona"])
+        runner = CrawlRunner(crawl)
+        runner.load_run_state()
+        admit = async_to_sync(runner.load_snapshot_payload)
+        jar = "example.com\tFALSE\t/\tTRUE\t0\tcolor\tblue\n"
+        update = {"SOURCE": "archivebox-browser-extension", "cookies": [{"domain": "example.com", "name": "color", "value": "blue"}]}
+        sync(cookies_txt=jar, auth_json=dict(update, origins=[{"origin": "https://example.com"}]))
+        admit(str(snapshot.pk))
+        assert (runtime / "cookies.txt").read_text() == jar
+        state = json.loads((runtime / "auth.json").read_bytes())
+        assert state["cookies"] == update["cookies"] and state["origins"] == []
+        before = (runtime / "cookies.txt").stat().st_mtime_ns
+        sync(cookies_txt=jar, auth_json=dict(update, captured_at="2026-12-21"))
+        admit(str(snapshot.pk))
+        assert (runtime / "cookies.txt").stat().st_mtime_ns == before
     finally:
         p.cleanup_runtime_for_crawl(crawl)
 

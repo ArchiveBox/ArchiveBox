@@ -2,6 +2,7 @@
 
 import gzip
 import hashlib
+import json
 import logging
 import re
 
@@ -210,6 +211,25 @@ def stage_persona(persona, runtime_root):
         if data is not None:
             with atomic_write(runtime_root / filename, mode="wb", overwrite=True) as stream:
                 stream.write(data)
+
+
+def refresh_cookies(persona, root):
+    # Both exports refer to the same versioned DB read. Leave the working
+    # profile's origins, IndexedDB and other non-cookie state pinned.
+    jar = persona_file(persona, "cookies.txt")
+    auth = persona_file(persona, "auth.json")
+    if auth is not None:
+        path = root / "auth.json"
+        pinned = json.loads(path.read_bytes()) if path.exists() else {}
+        latest = json.loads(auth)
+        pinned["cookies"] = latest.get("cookies", [])
+        if "SOURCE" in latest:
+            pinned["SOURCE"] = latest["SOURCE"]
+        with atomic_write(path, overwrite=True) as stream:
+            json.dump(pinned, stream)
+    if jar is not None:
+        with atomic_write(root / "cookies.txt", mode="wb", overwrite=True) as stream:
+            stream.write(jar)
 
 
 def sync_sources(previous=None):
