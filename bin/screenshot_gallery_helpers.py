@@ -671,6 +671,27 @@ def native_library_source(crawl, snapshots, urls, evidence):
     }
 
 
+def prepare_snapshot_list_view(plan_path, name):
+    """Capture the saved outputs required by a library view, even in an empty gallery."""
+    from archivebox.config import CONSTANTS
+    from archivebox.personas.models import Persona
+
+    plan = json.loads(Path(plan_path).read_text())
+    page = next(page for page in plan["app_pages"] if page["name"] == name)
+    if not page.get("urls"):
+        return
+
+    # The active supervisor uses its persona, not the add process's environment.
+    # Keep playlist and feed limits local to this view's real capture.
+    plugins = ",".join(page["plugins"])
+    with gallery_persona_config(Persona.get_or_create_named("Default"), page.get("config_overrides", {})):
+        subprocess.run(
+            [sys.executable, "-m", "archivebox", "add", "--no-only-new", "--tag=screenshot-library", f"--plugins={plugins}", *page["urls"]],
+            cwd=CONSTANTS.DATA_DIR,
+            check=True,
+        )
+
+
 def prepare_library(evidence_dir, *, model=""):
     from django.utils import timezone
 

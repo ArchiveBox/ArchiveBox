@@ -596,6 +596,15 @@ capture_index=0
 while [[ "$capture_index" -lt "${#VIEWS[@]}" ]]; do
     view="${VIEWS[$capture_index]}"
     IFS='|' read -r name url expected_path source capture_mode <<<"$view"
+    # A targeted gallery run can start with an empty collection. Seed only
+    # the requested view, once for all three viewport sizes.
+    if [[ "$source" == */templates/snapshot_list/*/index.html ]]; then
+        (
+            cd "$DATA_DIR"
+            UI_SCREENSHOT_NAME="$name" PLUGIN_SCREENSHOT_PLAN="$PLUGIN_SCREENSHOT_PLAN" uv run --no-cache --project "$REPO_DIR" archivebox manage shell --no-imports -c \
+                'import os; from screenshot_gallery_helpers import prepare_snapshot_list_view; prepare_snapshot_list_view(os.environ["PLUGIN_SCREENSHOT_PLAN"], os.environ["UI_SCREENSHOT_NAME"])'
+        )
+    fi
     if [[ "$capture_mode" == "live-progress" ]]; then
         EXAMPLE_CAPTURE_STARTED_AT="$( (
             cd "$DATA_DIR"

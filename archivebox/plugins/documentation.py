@@ -20,7 +20,7 @@ def get_plugin_documentation(plugin_name: str) -> dict[str, str]:
     links = {"docs_url": "", "screenshot_url": "", "screenshot_page_url": "", "screenshot_label": ""}
     if not re.fullmatch(r"[a-zA-Z0-9_-]+", plugin_name):
         return links
-    # The gallery includes packaged views like vidgrid without a config.json.
+    # Only packaged plugins have a public marketplace entry.
     # Collection-only plugins still have no directory in the packaged gallery.
     if not (BUILTIN_PLUGINS_DIR / plugin_name).is_dir():
         return links

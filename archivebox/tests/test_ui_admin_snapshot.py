@@ -2920,6 +2920,61 @@ def test_snapshot_folder_action_is_one_native_button_menu(admin_client, snapshot
     assert choices.json()["choices"] == [{"id": str(folder.pk), "name": "Research"}]
 
 
+def test_album_selection_submits_only_the_selected_snapshot(configured_snapshot_admin, browser_runtime, admin_user, crawl):
+    import wave
+
+    from playwright.sync_api import expect, sync_playwright
+
+    from archivebox.core.models import ArchiveResult, Snapshot
+    from archivebox.plugins.discovery import get_snapshot_list_views
+
+    # The same track appears both in an album capture and as a separate
+    # snapshot. Grouping them visually must never change action ownership.
+    snapshots = []
+    for path, tracks in (("album/aerial-drift", ("Wanderer", "Lifted")), ("track/lifted-3", ("Lifted",))):
+        snapshot = Snapshot.objects.create(crawl=crawl, url=f"https://lofigirl.bandcamp.com/{path}", title="Aerial drift")
+        snapshots.append(snapshot)
+        output = snapshot.output_dir / "ytdlp"
+        output.mkdir(parents=True)
+        for title in tracks:
+            with wave.open(str(output / f"{title}.wav"), "wb") as audio:
+                audio.setparams((1, 2, 44100, 0, "NONE", "not compressed"))
+                audio.writeframes(bytes(176400))
+            (output / f"{title}.info.json").write_text(json.dumps({"album": "Aerial drift", "artist": "MEGAS", "track": title}))
+        files = {file.name: {"size": file.stat().st_size} for file in output.iterdir()}
+        ArchiveResult.objects.create(snapshot=snapshot, plugin="ytdlp", status="succeeded", output_files=files)
+
+    origin = configured_snapshot_admin.url
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(executable_path=str(browser_runtime["chrome_binary"]), args=browser_runtime["chrome_args"])
+        page = browser.new_page()
+        page.goto(f"{origin}/admin/login/")
+        page.locator("#id_username").fill(admin_user.username)
+        page.locator("#id_password").fill("testpassword")
+        page.locator('input[type="submit"]').click()
+        for mode in get_snapshot_list_views().keys() & {"grid", "musiclist"}:
+            route = reverse("admin:grid") if mode == "grid" else reverse("admin:core_snapshot_changelist") + f"?view={mode}"
+            page.goto(origin + route)
+            if mode == "musiclist":
+                expect(page.locator(".music-album")).to_have_count(1)
+                boxes = page.locator(".music-tracks input[type=checkbox]")
+                expect(boxes).to_have_count(3)
+                page.locator(".music-tracks .music-row").filter(has_text="Wanderer").locator("input").check()
+            else:
+                boxes = page.locator(".card input.action-select")
+                page.locator(f'input.action-select[value="{snapshots[0].pk}"]').check()
+            checked = boxes.and_(page.locator(":checked"))
+            expect(checked).to_have_count(2 if mode == "musiclist" else 1)
+            expect(page.locator(".action-selected-current")).to_have_text("1")
+            expect(page.locator(".action-buttons")).to_be_visible()
+            posted = page.locator("#changelist-form").evaluate("form => new FormData(form).getAll('_selected_action')")
+            assert posted == [str(snapshots[0].pk)]
+            checked.first.uncheck()
+            expect(checked).to_have_count(0)
+            expect(page.locator(".action-buttons")).to_be_hidden()
+        browser.close()
+
+
 @pytest.mark.parametrize("grid", [False, True])
 def test_mobile_selection_menu_preserves_django_scope(configured_snapshot_admin, browser_runtime, admin_user, crawl, grid):
     from playwright.sync_api import sync_playwright, expect

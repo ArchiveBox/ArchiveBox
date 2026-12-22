@@ -542,8 +542,25 @@ function setupChangelistFormHandlers() {
         form.dataset.archiveboxActionsReady = '1'
         form.addEventListener('change', function(event) {
             const input = event.target
-            if (input.matches('.card input[type="checkbox"]')) {
-                input.closest('.card').classList.toggle('selected-card', input.checked)
+            // Split tracks and papers share a single Django action input.
+            // Keep their visible checkboxes out of counts and form submissions.
+            if (input.matches('[data-snapshot-select]')) {
+                const owner = document.getElementById(input.dataset.snapshotSelect)
+                if (owner?.form === form && owner.checked !== input.checked) owner.click()
+                return
+            }
+            if (input === form || input.matches('input.action-select')) {
+                // Search refreshes dispatch a change on the form itself after
+                // restoring the selected snapshot IDs, including select-across.
+                const selector = input === form ? '[data-snapshot-select]' :
+                    input.id ? `[data-snapshot-select="${CSS.escape(input.id)}"]` : null
+                if (selector) form.querySelectorAll(selector).forEach(box => {
+                    box.checked = document.getElementById(box.dataset.snapshotSelect)?.checked || false
+                    box.closest('.card')?.classList.toggle('selected-card', box.checked)
+                })
+            }
+            if (input.matches('.card input.action-select, [data-snapshot-rows] input.action-select')) {
+                input.closest('.card')?.classList.toggle('selected-card', input.checked)
                 if (!input.checked) {
                     const selectAcross = form.querySelector('div.actions input.select-across')
                     if (selectAcross) selectAcross.value = '0'

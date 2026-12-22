@@ -2572,7 +2572,7 @@ tbody .output-link:hover {opacity: 1;}
     white-space: nowrap;
 }
 
-.model-snapshot.change-list .cards .action-select {
+.model-snapshot.change-list .cards :is(.action-select, [data-snapshot-select]) {
     display: block;
     width: 14px;
     height: 14px;
