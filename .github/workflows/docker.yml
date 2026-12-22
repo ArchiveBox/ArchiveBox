@@ -393,7 +393,6 @@ jobs:
           cache-to: |
             ${{ inputs.push_digests && 'type=inline' || '' }}
           outputs: |
-            ${{ inputs.full_tests && format('type=oci,dest={0}/archivebox-image.tar,compression=zstd,compression-level=10,force-compression=true', runner.temp) || '' }}
             ${{ inputs.push_digests && format('type=image,"name={0},{1}",push-by-digest=true,name-canonical=true,push=true,compression=zstd,compression-level=10,force-compression=true', env.DOCKERHUB_IMAGE, env.GHCR_IMAGE) || '' }}
 
       - name: Build pull request image
@@ -459,6 +458,47 @@ jobs:
         env:
           DOCKERHUB_OIDC_CONNECTIONID: ${{ vars.DOCKERHUB_OIDC_CONNECTIONID }}
 
+      - name: Resolve real Docker CLI test dependencies through abxpkg
+        id: mount_dependencies
+        if: inputs.full_tests && matrix.platform == 'linux/amd64'
+        shell: bash
+        env:
+          DIGEST: ${{ steps.docker_build.outputs.digest }}
+        run: |
+          set -Eeuo pipefail
+          # The first test would otherwise block on this same registry pull.
+          # PRs already have a local image, built without a registry push.
+          if [[ -n "$DIGEST" ]]; then
+            "$DOCKER_BINARY" pull --platform linux/amd64 "$DOCKERHUB_IMAGE@$DIGEST" &
+            pull_pid=$!
+          fi
+          mount_env="$(
+            uv run --no-cache --no-project --with "$ABXPKG_SPEC" abxpkg env \
+              --install \
+              --json \
+              --lib="$ABXPKG_LIB_DIR" \
+              --deps-from="$GITHUB_WORKSPACE/.github/configs/ci-tooling.json:docs_binaries" \
+              --deps-from="$GITHUB_WORKSPACE/.github/configs/ci-tooling.json:mount_validation_binaries"
+          )"
+          "$JQ_BINARY" -r 'to_entries[] | "\(.key)=\(.value)"' \
+            <<< "$mount_env" >> "$GITHUB_ENV"
+
+          for binary_name in bash chmod curl exportfs mkdir mount.cifs mount.nfs smbd sudo systemctl umount; do
+            binary="$ABXPKG_LIB_DIR/env/bin/$binary_name"
+            test -L "$binary"
+            test -x "$binary"
+          done
+          if [[ -n "$DIGEST" ]]; then wait "$pull_pid"; fi
+
+      - name: Diagnose failed mount dependency installation
+        if: failure() && steps.mount_dependencies.conclusion == 'failure'
+        shell: bash
+        run: |
+          sudo tail -n 120 /var/log/apt/term.log /var/log/dpkg.log
+          sudo journalctl --since '-10 minutes' --no-pager \
+            -u smbd -u nmbd -u samba-ad-dc -u nfs-server
+          ps -eo pid,ppid,stat,etimes,wchan:32,comm
+
       - name: Verify optional agent install with a read-only browser profile
         shell: bash
         env:
@@ -485,7 +525,9 @@ jobs:
           SHORT_SHA="${{ (inputs.source_ref || github.sha) }}"
           SHORT_SHA="${SHORT_SHA::7}"
 
-          DATA_DIR="$(mktemp -d)"
+          # Reuse this initialized collection for the Compose upgrade check.
+          DATA_DIR="$GITHUB_WORKSPACE/data"
+          mkdir "$DATA_DIR"
           "$DOCKER_BINARY" run --rm --platform '${{ matrix.platform }}' -v "$DATA_DIR":/data "$IMAGE" archivebox init
           ARCHIVEBOX_VERSION_OUTPUT="$("$DOCKER_BINARY" run --rm --platform '${{ matrix.platform }}' -v "$DATA_DIR":/data "$IMAGE" archivebox version)"
           printf '%s\n' "$ARCHIVEBOX_VERSION_OUTPUT"
@@ -538,38 +580,6 @@ jobs:
           LIMIT=$((1100 * 1024 * 1024))
           echo "${DIGEST} compressed_size=$((COMPRESSED_SIZE / 1024 / 1024)) MiB limit=1100 MiB"
           (( COMPRESSED_SIZE < LIMIT ))
-
-      - name: Resolve real Docker CLI test dependencies through abxpkg
-        id: mount_dependencies
-        if: inputs.full_tests && matrix.platform == 'linux/amd64'
-        shell: bash
-        run: |
-          set -Eeuo pipefail
-          mount_env="$(
-            uv run --no-cache --no-project --with "$ABXPKG_SPEC" abxpkg env \
-              --install \
-              --json \
-              --lib="$ABXPKG_LIB_DIR" \
-              --deps-from="$GITHUB_WORKSPACE/.github/configs/ci-tooling.json:docs_binaries" \
-              --deps-from="$GITHUB_WORKSPACE/.github/configs/ci-tooling.json:mount_validation_binaries"
-          )"
-          "$JQ_BINARY" -r 'to_entries[] | "\(.key)=\(.value)"' \
-            <<< "$mount_env" >> "$GITHUB_ENV"
-
-          for binary_name in bash chmod curl exportfs mkdir mount.cifs mount.nfs smbd sudo systemctl umount; do
-            binary="$ABXPKG_LIB_DIR/env/bin/$binary_name"
-            test -L "$binary"
-            test -x "$binary"
-          done
-
-      - name: Diagnose failed mount dependency installation
-        if: failure() && steps.mount_dependencies.conclusion == 'failure'
-        shell: bash
-        run: |
-          sudo tail -n 120 /var/log/apt/term.log /var/log/dpkg.log
-          sudo journalctl --since '-10 minutes' --no-pager \
-            -u smbd -u nmbd -u samba-ad-dc -u nfs-server
-          ps -eo pid,ppid,stat,etimes,wchan:32,comm
 
       - name: Validate Docker mounts, ports, CLI and compose concurrently
         if: inputs.full_tests && matrix.platform == 'linux/amd64'
@@ -637,21 +647,21 @@ jobs:
           )
           validate_cli() (
             set -Eeuo pipefail
-            "$MKDIR_BINARY" "${{ github.workspace }}/data"
-            "$DOCKER_BINARY" run -v "${{ github.workspace }}/data":/data "$ARCHIVEBOX_IMAGE" init
-
-            "$SUDO_BINARY" "$BASH_BINARY" -c 'echo "127.0.0.1  www.test-nginx-1.local www.test-nginx-2.local" >> /etc/hosts'
-            "$DOCKER_BINARY" run --name www-nginx -p 80:80 -d nginx:1.29.5@sha256:0236ee02dcbce00b9bd83e0f5fbc51069e7e1161bd59d99885b3ae1734f3392e
-
-            "$DOCKER_BINARY" run -v "$PWD"/data:/data --network host "$ARCHIVEBOX_IMAGE" add http://www.test-nginx-1.local
+            cli_data="$(mktemp -d)"
+            "$DOCKER_BINARY" run -v "$cli_data":/data "$ARCHIVEBOX_IMAGE" init
+            "$DOCKER_BINARY" run -v "$cli_data":/data --network host "$ARCHIVEBOX_IMAGE" add http://www.test-nginx-1.local
             # The argument form above exercises the complete default pipeline.
             # Keep a real capture for stdin parsing without repeating every plugin.
-            echo "http://www.test-nginx-2.local" | "$DOCKER_BINARY" run -i --network host -v "$PWD"/data:/data "$ARCHIVEBOX_IMAGE" add --plugins=wget,hashes
+            echo "http://www.test-nginx-2.local" | "$DOCKER_BINARY" run -i --network host -v "$cli_data":/data "$ARCHIVEBOX_IMAGE" add --plugins=wget,hashes
 
-            archive_list="$("$DOCKER_BINARY" run -v "$PWD"/data:/data "$ARCHIVEBOX_IMAGE" list)"
+            archive_list="$("$DOCKER_BINARY" run -v "$cli_data":/data "$ARCHIVEBOX_IMAGE" list)"
             [[ "$archive_list" == *"www.test-nginx-1.local"* ]] || { echo "The site 1 isn't in the list"; exit 1; }
             [[ "$archive_list" == *"www.test-nginx-2.local"* ]] || { echo "The site 2 isn't in the list"; exit 1; }
-
+          )
+          validate_compose() (
+            set -Eeuo pipefail
+            # Exercise Compose against an existing docker-run collection,
+            # without sharing the CLI capture's live SQLite database.
             "$DOCKER_BINARY" compose run --rm archivebox init
             "$DOCKER_BINARY" compose up -d --wait
             "$DOCKER_BINARY" network connect archivebox_default www-nginx
@@ -669,6 +679,7 @@ jobs:
             index_html="$("$CURL_BINARY" --silent --location 'http://127.0.0.1:5797/public/')"
             [[ "$index_html" == *'https://www.djangoproject.com/start/#test_docker'* ]]
             [[ "$index_html" != *'http://www-nginx/#test_docker'* ]]
+            "$DOCKER_BINARY" network disconnect archivebox_default www-nginx
             "$DOCKER_BINARY" compose down
           )
           validate_ports() (
@@ -676,13 +687,20 @@ jobs:
             IMAGE="$ARCHIVEBOX_IMAGE" "$BASH_BINARY" bin/validate_docker_ipv6.sh
           )
 
-          checks=(mounts ports cli)
+          # Both clients use the same nginx server, one via the published
+          # host port and the other via Docker DNS in the Compose network.
+          "$SUDO_BINARY" "$BASH_BINARY" -c 'echo "127.0.0.1  www.test-nginx-1.local www.test-nginx-2.local" >> /etc/hosts'
+          "$DOCKER_BINARY" run --name www-nginx -p 80:80 -d nginx:1.29.5@sha256:0236ee02dcbce00b9bd83e0f5fbc51069e7e1161bd59d99885b3ae1734f3392e
+
+          checks=(mounts ports cli compose)
           pids=()
           validate_mounts > "$RUNNER_TEMP/docker-mounts.log" 2>&1 &
           pids+=("$!")
           validate_ports > "$RUNNER_TEMP/docker-ports.log" 2>&1 &
           pids+=("$!")
           validate_cli > "$RUNNER_TEMP/docker-cli.log" 2>&1 &
+          pids+=("$!")
+          validate_compose > "$RUNNER_TEMP/docker-compose.log" 2>&1 &
           pids+=("$!")
           status=0
           for index in "${!checks[@]}"; do
