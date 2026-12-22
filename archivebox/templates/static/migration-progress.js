@@ -72,8 +72,22 @@ for (const stage of document.querySelectorAll('#archivebox-migrations .abx-stage
     if (fs && !document.getElementById('archivebox-system-warning-banner')?.matches('[role=status]')) {
         // Consume the existing progress feed, including the first sample
         // that can arrive after the initial HTML on a cold page.
-        document.addEventListener('archivebox:collection', ({detail}) => {
+        document.addEventListener('archivebox:collection', function updateLayout({detail}) {
             const sample = detail.migration;
+            // Missing metrics and a projected 100% cannot confirm completion.
+            if (sample === null && detail.sampled_at > at) {
+                clearInterval(timer);
+                document.removeEventListener('archivebox:collection', updateLayout);
+                const details = stage.closest('details');
+                stage.remove();
+                if (details?.childElementCount === 1) {
+                    const row = document.createElement('div');
+                    row.className = 'abx-row';
+                    row.append(...details.firstElementChild.children);
+                    details.replaceWith(row);
+                }
+                return;
+            }
             if (!sample || sample.at <= at) return;
             at = sample.at;
             clearInterval(timer);

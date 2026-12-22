@@ -1,7 +1,7 @@
 {% load static l10n %}
 {% localize off %}
-<details id="archivebox-migrations" {% if m.pending %}open{% endif %}>
-    <summary class="abx-row">
+<div id="archivebox-migrations">
+    {% if m.stages or m.action %}<details open><summary class="abx-row">{% else %}<div class="abx-row">{% endif %}
         <b>{% if m.updating %}Site is updating{% else %}Server{% endif %}</b>
         <div class="abx-versions" data-node="{{ m.node }}" data-owner="{{ m.owner }}" data-release="{{ m.release }}">
             <div class="abx-server">
@@ -10,7 +10,7 @@
             </div>
             <div class="abx-others"><div id="abx-peers"></div>{% if m.date %}<time>{{ m.date }}</time>{% endif %}</div>
         </div>
-    </summary>
+    {% if m.stages or m.action %}</summary>{% else %}</div>{% endif %}
     {% for row in m.stages %}
         {% with s=row.sample %}
         <div class="abx-row{% if row.meter %} abx-stage{% endif %} {% if row.filesystem %}abx-fs{% else %}abx-db{% endif %}"
@@ -20,11 +20,11 @@
             <b{% if row.running %} class="running"{% endif %}>{{ row.label }}</b>
             <div class="abx-state">
                 {% if row.filesystem %}
-                    {% if row.source %}<span>v{{ row.source }}</span> → {% endif %}<span class="abx-chip target">{% if not row.source and not row.source_known %}Target {% endif %}v{{ row.value }}</span>
+                    <span>v{{ row.source }}</span> → <span class="abx-chip target">v{{ row.value }}</span>
                 {% elif row.running %}
                     {% if s.owner %}on {{ s.owner }}{% endif %}{% if s.steps > 1 and s.unit != 'migrations' %} · Step {{ s.step }}/{{ s.steps }}{% endif %}
                 {% else %}
-                    {{ row.value }} {% if row.current %}<span class="abx-chip target">✓ Current</span>{% endif %}
+                    {{ row.value }}
                 {% endif %}
             </div>
             {% if row.meter or row.detail %}<div class="abx-info">
@@ -39,7 +39,8 @@
     {% if m.action %}
         <div class="abx-row"><b>Upgrade</b><div class="abx-action">{{ m.action }}{% if m.command %}<code>{{ m.command }}</code>{% endif %}</div></div>
     {% endif %}
-</details>
+    {% if m.stages or m.action %}</details>{% endif %}
+</div>
 <style>
     #archivebox-migrations {padding:4px 14px 6px;background:var(--darkened-bg);color:var(--body-quiet-color);font:400 12px/1.5 system-ui;text-align:left;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
     #archivebox-migrations .abx-row {display:grid;grid-template-columns:132px 185px minmax(0,1fr);gap:2px 12px;align-items:center;min-height:25px}
@@ -48,7 +49,7 @@
     #archivebox-migrations b {color:var(--body-fg);font-weight:600}
     #archivebox-migrations b::before {content:"";display:inline-block;box-sizing:border-box;width:12px;margin-right:7px;text-align:center}
     #archivebox-migrations summary b::before {content:"▸"}
-    #archivebox-migrations[open] summary b::before {content:"▾"}
+    #archivebox-migrations details[open] summary b::before {content:"▾"}
     #archivebox-migrations .abx-db b::before {height:12px;border:1.5px solid #64748b;border-radius:50% / 25%;background:linear-gradient(transparent 40%,#64748b 40% 55%,transparent 55%);vertical-align:-1px}
     #archivebox-migrations .abx-fs b::before {height:10px;clip-path:polygon(0 0,40% 0,55% 20%,100% 20%,100% 100%,0 100%);background:#cb8a25;border-radius:2px}
     #archivebox-migrations div.abx-row b.running::before {clip-path:none;background:none;height:12px;border:2px solid #9babb766;border-top-color:#219888;border-radius:50%;vertical-align:-1px}

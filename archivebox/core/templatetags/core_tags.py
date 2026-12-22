@@ -722,34 +722,32 @@ def admin_migration_notice(request):
             summary = (collection_summary(request.user, refresh=not read_only) or {}) if request.user.is_superuser else {}
             status["nodes"] = summary.get("nodes", {})
             fs = summary.get("migration") or {}
-            pending = bool(status.get("schema") and status["pending"])
-            if not pending and not read_only:
-                fs = {}
-            if read_only and fs:
-                fs = {**fs, "rate": None}
-
-            database = dict(label="Database", value=status["db"], current=bool(status.get("schema")))
+            stages = []
             if status.get("updating"):
-                database.update(label="DB is migrating", running=True, meter="Database migration", sample=status.copy())
+                stages.append(dict(label="DB is migrating", running=True, meter="Database migration", sample=status.copy()))
+            elif read_only and not status.get("schema"):
+                stages.append(dict(label="Database", value=status["db"]))
 
+            # The indexed endpoints supersede a cached sample from before
+            # completion. During DDL only cached endpoints are safe to read.
             versions = status.get("versions") or fs.get("layouts")
             target = status["target"]
-            source = ""
-            if versions and versions != "empty":
-                source = versions.removesuffix("–" + target) if versions != target else ""
-            filesystem = dict(
-                label="Filesystem",
-                source=source,
-                source_known=versions == target,
-                value=target,
-                detail=status["layouts"],
-                filesystem=True,
-            )
-            if pending or fs:
-                filesystem.update(label="FS is migrating" if fs.get("rate") else "FS pending", running=bool(fs.get("rate")))
-                if fs or request.user.is_superuser:
-                    filesystem.update(meter="Filesystem migration", sample=fs)
-            status["stages"] = [database, filesystem]
+            if versions and versions not in ("empty", target):
+                filesystem = dict(
+                    label="Filesystem",
+                    source=versions.removesuffix("–" + target),
+                    value=target,
+                    detail=status["layouts"],
+                    filesystem=True,
+                )
+                if read_only and fs:
+                    fs = {**fs, "rate": None}
+                if status.get("schema") or fs:
+                    filesystem.update(label="FS is migrating" if fs.get("rate") else "FS pending", running=bool(fs.get("rate")))
+                    if fs or request.user.is_superuser:
+                        filesystem.update(meter="Filesystem migration", sample=fs)
+                stages.append(filesystem)
+            status["stages"] = stages
             return status
         except (DatabaseError, OSError):
             # A concurrent schema change can interrupt the version lookup.

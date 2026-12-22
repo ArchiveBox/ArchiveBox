@@ -95,7 +95,8 @@ def test_pending_layout_uses_the_first_collection_sample(admin_client, paginated
         # A cold page must have somewhere to put the first background result.
         html = page.content.decode().split('id="archivebox-migrations"', 1)[1].split("</details>", 1)[0]
         assert 'aria-label="Filesystem migration"' in html and "FS pending" in html
-        assert "0.9.0" in html and "0.9.5" in html and "core." in html
+        assert "0.9.0" in html and "0.9.5" in html
+        assert "abx-db" not in html and "core." not in html
         assert "archivebox update" not in html and "Stop servers" not in html
         poll = admin_client.get(reverse("live_progress"), {"metrics": "1", "poll": "1"}, HTTP_HOST=ADMIN_TEST_HOST)
         name = machine.stats.get("node") or machine.hostname
@@ -104,6 +105,12 @@ def test_pending_layout_uses_the_first_collection_sample(admin_client, paginated
         assert (sample["done"], sample["total"]) == (122, 123)
         assert not sample.get("rate")
         assert b'data-done="122"' in admin_client.get(url, HTTP_HOST=ADMIN_TEST_HOST).content
+        # The live version index wins over a cached, unfinished progress sample.
+        Snapshot.objects.filter(title="Capture 0").update(fs_version=Snapshot._fs_current_version())
+        page = admin_client.get(url, HTTP_HOST=ADMIN_TEST_HOST)
+        assert page.status_code == 200
+        assert b"abx-chip serving" in page.content
+        assert b'class="abx-state"' not in page.content and b"FS pending" not in page.content
     finally:
         caches["progress"].clear()
 

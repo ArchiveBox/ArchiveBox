@@ -598,7 +598,8 @@ def read_only(instruction):
         # This node has never observed any snapshot directories.
         assert b'Snapshot layouts last observed' not in page.content
         assert 'Disk —' not in page.content.decode()
-        assert b'No snapshots in DB' in page.content and b'Target v' in page.content
+        assert b'No snapshots in DB' not in page.content and b'Target v' not in page.content
+        assert b'Filesystem migration' not in page.content and b'FS pending' not in page.content
         assert b'on this server' in page.content and b'0:00:' in page.content, page.content[:400]
     public = Client().get('/admin/login/').content
     assert instruction.encode() not in public and message.encode() in public

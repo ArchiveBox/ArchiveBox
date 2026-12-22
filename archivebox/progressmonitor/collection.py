@@ -171,6 +171,9 @@ def collection_summary(user, *, public=False, refresh=True):
                             # The initial HTML and the next live progress response
                             # must use the same sample, even on a cold page load.
                             totals["migration"] = sample
+                        elif not oldest or oldest == target == layouts.last():
+                            # Only a fresh collection sample can confirm completion.
+                            totals["migration"] = None
                 totals["bytes"] = totals.get("bytes") or 0
                 totals["sampled_at"] = time()
                 # Retain old totals longer than the 60s refresh interval so a
