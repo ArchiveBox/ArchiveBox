@@ -14,19 +14,20 @@ from abx_dl.execution import iter_plugin_command
 from abx_dl.models import Hook, Plugin
 from abx_dl.services.snapshot_service import SnapshotService
 
-from archivebox.plugins.discovery import get_plugin_app
+from archivebox.plugins.discovery import get_plugin_app, get_plugin_apps, get_plugin_catalog
 from archivebox.plugins.url_outputs import parse_url_output
 from archivebox.services.snapshot_preview import primary_html
 
 
 class PluginQueues:
     def __init__(self, plugins, depth: int, window: int):
-        # Only selected plugins that advertise capacity participate.
-        limits = {
-            name: app.MAX_CONCURRENT_SNAPSHOTS for name in plugins if hasattr(app := get_plugin_app(name), "MAX_CONCURRENT_SNAPSHOTS")
-        }
-        self.shared = {name for name in limits if len(plugins[name].filter_hooks("Snapshot")) > 1}
-        self.initial = max(1, sum(max((limits[n] for n in names), default=0) for names in (limits.keys() - self.shared, self.shared)))
+        # A snapshot can override PLUGINS. Reserve capacity by installed
+        # plugin, but size the initial burst only for this crawl's selection.
+        catalog = get_plugin_catalog()
+        limits = {name: app.MAX_CONCURRENT_SNAPSHOTS for name, app in get_plugin_apps().items() if hasattr(app, "MAX_CONCURRENT_SNAPSHOTS")}
+        self.shared = {name for name in limits if len(catalog[name].filter_hooks("Snapshot")) > 1}
+        selected = plugins.keys() & limits.keys()
+        self.initial = max(1, sum(max((limits[n] for n in names), default=0) for names in (selected - self.shared, selected & self.shared)))
         self.slots = {name: asyncio.BoundedSemaphore(limit) for name, limit in limits.items()}
         self.waiting: dict[str, dict[BreadthFirstSnapshotService, asyncio.Event]] = {name: {} for name in limits}
         self.depth, self.window, self.full = depth, window, False
@@ -98,6 +99,11 @@ class BreadthFirstSnapshotService(SnapshotService):
                 # may have no ProcessCompletedEvent to release their slot.
                 for name in self.held | self.locks.keys():
                     self.release(name)
+                # Cancelling to_thread only cancels the waiter. Signal the
+                # command iterator and join it before detaching this attempt.
+                if self.early_tasks:
+                    self._abort_signal.set()
+                    await asyncio.gather(*self.early_tasks, return_exceptions=True)
 
     def release(self, name: str) -> None:
         if lock := self.locks.pop(name, None):
@@ -120,13 +126,13 @@ class BreadthFirstSnapshotService(SnapshotService):
         @sync_to_async
         def project():
             context = _load_discovery_context(self.snapshot.id)
-            if not context:
+            if not context or self._abort_signal.is_set():
                 return []
             created = _project_discovered_snapshots(context, _read_discovery_outputs(context, records=records))
             self.queues.full = not context[0].crawl.has_remaining_snapshot_capacity()
             return created
 
-        if not self.queues.full and self.snapshot.depth < self.queues.depth and await project():
+        if not self.queues.full and not self._abort_signal.is_set() and self.snapshot.depth < self.queues.depth and await project():
             self.queues.refill.set()
 
     async def parse(self, command, path: str) -> None:
@@ -137,7 +143,9 @@ class BreadthFirstSnapshotService(SnapshotService):
         def read():
             args = {"url": self.url, "source": self.output_dir / path, "depth": self.snapshot.depth}
             env = {**os.environ, "SNAP_DIR": str(self.output_dir)}
-            with closing(iter_plugin_command(command, arguments=args, env=env, cwd=self.output_dir)) as lines:
+            with closing(
+                iter_plugin_command(command, arguments=args, env=env, cwd=self.output_dir, stop_event=self._abort_signal),
+            ) as lines:
                 for line in lines:
                     if self.queues.full:
                         break
@@ -185,7 +193,9 @@ class BreadthFirstSnapshotService(SnapshotService):
         await super().on_SnapshotCleanupEvent(event)
         for name in tuple(self.held):
             self.release(name)
-        await asyncio.gather(*self.early_tasks)
+        # Keep the actual worker awaitable if cleanup itself is cancelled.
+        await asyncio.gather(*(asyncio.shield(task) for task in self.early_tasks))
+        self.early_tasks.clear()
         # If a launch already failed, cancellation above cannot undo it.
         # Report the failure after the other processes have been drained.
         for outcome in outcomes:

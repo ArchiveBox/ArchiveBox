@@ -307,6 +307,8 @@ class ResourceAdmission:
             # until a fresh PSI sample clears, without restarting the growth
             # clock on each poll. A recent hard backoff still takes precedence.
             self._concurrency = 1
+            if self._last_growth == float("-inf"):
+                self._last_growth = now
         elif pressure:
             self._concurrency = max(1, self._concurrency // 2)
             self._last_growth = now

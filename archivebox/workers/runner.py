@@ -1602,8 +1602,8 @@ class CrawlRunner:
         plugins = self.catalog.select(self.selected_plugins)
         if (
             (queues := self.plugin_queues)
-            and queues.shared
-            and queues.slots.keys() - queues.shared
+            and queues.shared & plugins.keys()
+            and (queues.slots.keys() - queues.shared) & plugins.keys()
             and self._observed_snapshot_cost is None
         ):
             # Include the runner's footprint before admitting parallel producers.
