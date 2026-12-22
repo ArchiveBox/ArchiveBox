@@ -1,0 +1,19 @@
+archivebox/storage/maintenance.py
+  s_3edee46b0f31d6::t_c9d3fb67ee74bc 207-208,214-219,259
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "c2f2a06bb761cbefe0cafc423fc55862163166ed",
+  "prompts": {},
+  "sessions": {
+    "s_3edee46b0f31d6": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a28380-f9c0-78b0-892c-7fe6b1158a07",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
