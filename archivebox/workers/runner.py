@@ -1079,9 +1079,11 @@ class CrawlRunner:
         # still leave room in a larger, explicitly configured window.
         window = int(config["CRAWL_MAX_CONCURRENT_SNAPSHOTS"]) or self.max_concurrent_snapshots
         active, room = self.algorithm.capacity(len(active_snapshot_ids), window)
-        if active < len(active_snapshot_ids):
-            # Memory still held by other work cannot be credited to captures.
-            active_memory = None
+        if active_memory is not None and active < len(active_snapshot_ids):
+            # Use the same per-URL average as the peak estimate. Once a tab
+            # closes, keep its share out of the credit while it indexes, but
+            # don't reserve the other tabs' resident pages a second time.
+            active_memory = active_memory * active // len(active_snapshot_ids)
         available_slots, pressure = resource_admission.snapshot_slot_decision(
             self.max_concurrent_snapshots,
             active,
