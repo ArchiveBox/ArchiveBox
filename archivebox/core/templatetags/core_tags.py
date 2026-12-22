@@ -238,11 +238,22 @@ def plugin_ui(context, plugin: str, slot: str | None = None):
 def snapshot_list(context, page):
     """Render only the selected mode. Streamed pages supply just the new rows."""
     cl = context["cl"]
+    if page is cl and cl.snapshot_view_plugin and cl.snapshot_cached_rows is not None:
+        if defer := context.get("defer_snapshot_rows"):
+            # One snapshot can expand into hundreds of cards. Insert the
+            # finished HTML once, outside the nested admin template joins.
+            return mark_safe(defer(lambda: cl.snapshot_cached_rows))
+        return mark_safe(cl.snapshot_cached_rows)
     mode = cl.snapshot_views[cl.snapshot_view]
     source = mode["template"].read_text()
     compiled = _compiled_plugin_template(template.Engine.get_default(), source)
     with context.push(page=page, streaming=page is not cl):
-        return mark_safe(compiled.render(context))
+        html = compiled.render(context)
+    if page is cl and cl.snapshot_view_plugin and cl.snapshot_page_key and len(html) <= 2 * 1024 * 1024:
+        from archivebox.core.snapshot_list_cache import save_snapshot_list
+
+        save_snapshot_list(cl.snapshot_page_key, (cl.snapshot_page_ids, html, [obj.modified_at for obj in cl.result_list]))
+    return mark_safe(html)
 
 
 @register.simple_tag(takes_context=True)

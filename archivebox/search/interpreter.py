@@ -32,6 +32,7 @@ from archivebox.plugins.discovery import get_plugin_app, get_plugin_catalog, get
 from archivebox.plugins.host import plugin_command_env
 from archivebox.search.backends import get_backend, iter_backend_content_ids, normalize_search_backend_name
 from archivebox.search.language import (
+    COLLECTION_FILETYPES,
     OPERATORS,
     Expr,
     Term,
@@ -713,7 +714,17 @@ class SnapshotSearch:
                 waves = [When(q, then=Value(i)) for i, (_, q) in enumerate(self.sql_priorities)]
                 return matches.alias(search_rank=Case(*waves, default=Value(len(waves)))).order_by("search_rank", *self.sql_ordering)
             return matches.order_by(*self.sql_ordering)
-        return self.scope.filter(self.complete_sql_predicate)
+        matches = self.scope.filter(self.complete_sql_predicate)
+        if (
+            isinstance(self.tree, Term)
+            and self.tree.field == "filetype"
+            and self.tree.value in COLLECTION_FILETYPES | {"article", "video"}
+            and connections[self.scope.db].vendor == "postgresql"
+        ):
+            # The file predicate already chooses between one producer scan and
+            # an ordered index walk. Re-probing slices repeats that same work.
+            matches.query._archivebox_direct_page = True
+        return matches
 
     def disk_budget_available(self):
         return self.streaming or all(self.usage[name] < maximum for name, maximum in DISK_LIMITS.items())

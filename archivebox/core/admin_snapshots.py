@@ -9,7 +9,7 @@ from urllib.parse import urlsplit
 from django.contrib import admin, messages
 from django.core.exceptions import EmptyResultSet, PermissionDenied, ValidationError
 from django.core.paginator import InvalidPage
-from django.urls import path, reverse
+from django.urls import path, re_path, reverse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.http import JsonResponse, HttpResponseBadRequest, HttpResponseNotAllowed, Http404
 from django.utils import timezone
@@ -70,7 +70,7 @@ from archivebox.core.models import Tag, Snapshot, ArchiveResult, Folder
 from archivebox.core.list_results_util import favicon_results, load_snapshot_list_results, snapshot_favicon_data
 from archivebox.crawls.models import Crawl
 from archivebox.core.admin_timing import timed_admin_view
-from archivebox.core.snapshot_list_cache import read_snapshot_list, snapshot_list_key
+from archivebox.core.snapshot_list_cache import read_snapshot_list, save_snapshot_list, snapshot_list_key
 from archivebox.core.admin_archiveresults import render_archiveresults_list
 from archivebox.progressmonitor.views import progress_endpoint
 from archivebox.core.permissions import (
@@ -529,11 +529,43 @@ class SnapshotChangeList(SearchResultsChangeList):
 
         self.snapshot_page_key = None
         self.snapshot_cached_rows = None
+        # Only the unedited preset has a fixed scope. A user search, a stream
+        # cursor or a folder may change membership independently of the files.
+        preset = (
+            request.method == "GET"
+            and self.snapshot_view_plugin
+            and self.query == self.snapshot_views[self.snapshot_view_plugin]["query"]
+            and getattr(queryset_ids.query, "_archivebox_direct_page", False)
+            and self.snapshot_views[self.snapshot_view_plugin]["template"].is_relative_to(BUILTIN_PLUGINS_DIR)
+            and set(request.GET) <= {"view", "q", "p", "o"}
+            and not (pending or sql_search or search_ranks or streamed_ids is not None)
+            and request.headers.get("X-ArchiveBox-Search-Rows") in (None, "0")
+            and request.headers.get("X-ArchiveBox-Search-Fragment") in (None, "rows")
+        )
+        audio_key = None
         if not self.snapshot_view_plugin and not self.query and not self.show_all and not self.is_popup and size <= 100:
             self.snapshot_page_key = snapshot_list_key(request, queryset_ids.db, start, size, self.list_display, query=queryset_ids.query)
+        elif preset and not self.show_all and not self.is_popup and size <= 100:
+            key = snapshot_list_key(request, queryset_ids.db, size, query=queryset_ids.query, plugin=self.snapshot_view_plugin)
+            if key:
+                self.snapshot_page_key = f"{key}:{start}"
+                if self.query in ("filetype:music", "filetype:podcast"):
+                    audio_key = key
         cached = read_snapshot_list(self.snapshot_page_key)
 
         def read_page(offset, limit):
+            if audio_key:
+                # The producer scan already sorted all matching snapshots.
+                # Keep a bounded window of IDs so scrolling doesn't repeat
+                # that scan for every page. Only hydrate the requested rows.
+                window = size * 10
+                first = offset // window * window
+                key = f"{audio_key}:ids:{first}"
+                ids = read_snapshot_list(key)
+                if ids is None:
+                    ids = list(queryset_ids[first : first + window + 1])
+                    save_snapshot_list(key, ids)
+                return ids[offset - first : offset - first + limit]
             if streamed_ids is not None:
                 return streamed_ids[offset : offset + limit]
             if sql_search:
@@ -612,7 +644,16 @@ class SnapshotChangeList(SearchResultsChangeList):
         # Cached-search page IDs were already intersected with the changelist
         # scope. Recheck that scope on fetch, without binding every cached ID
         # again just to read the displayed rows.
-        rank_scope = getattr(request, "_archivebox_search_rank_scope", self.queryset)
+        # The preset's only extra condition is the file predicate we just
+        # evaluated. The plugin fetches matching outputs again for display.
+        # Retain the live, authorized base scope on cache hits as well.
+        rank_scope = (
+            self.root_queryset if preset and request.user.is_superuser else getattr(request, "_archivebox_search_rank_scope", self.queryset)
+        )
+        if preset and cached:
+            # No tag widgets or detail URLs are rebuilt on a hit. Read the
+            # current snapshot versions through the authorized queryset.
+            rank_scope = rank_scope.prefetch_related(None)
         page_ids = page_ids[:1] if preview else page_ids
         hydration = rank_scope.filter(pk__in=page_ids[:size]).order_by()
         # Membership must still be checked, but the PKs are already bounded.
@@ -659,7 +700,11 @@ class SnapshotChangeList(SearchResultsChangeList):
         # can remove rows between looking up the page and reading its objects.
         if len(self.result_list) == len(page_ids[:size]):
             self.snapshot_page_ids = page_ids
-            if cached:
+            if cached and self.snapshot_view_plugin:
+                if cached[2] == [obj.modified_at for obj in self.result_list]:
+                    self.snapshot_cached_rows = cached[1]
+                    return
+            elif cached:
                 self.snapshot_cached_rows, self.snapshot_cached_filters = cached[1:]
                 return
         else:
@@ -1065,6 +1110,20 @@ class SnapshotAdmin(SearchResultsAdminMixin, ConfigEditorMixin, BaseModelAdmin):
                     ),
                 )
                 cl = (getattr(response, "context_data", None) or {}).get("cl")
+                if (
+                    cl
+                    and cl.snapshot_view_plugin
+                    and search_fragment
+                    and cl.page_num > 1
+                    and request.headers.get("X-ArchiveBox-Search-Rows") == "0"
+                    and request.headers.get("X-ArchiveBox-Search-Fragment") == "rows"
+                ):
+                    # Infinite scroll consumes only the row container and next
+                    # link. Keep the current form, filters and playing audio.
+                    response.context_data["additions"] = cl
+                    response.template_name = "admin/core/snapshot/search_rows.html"
+                    response["X-ArchiveBox-Search-Rows"] = cl.row_cursor
+                    return response
                 if cl and not embedded_changelist and not getattr(cl, "retained_rows", 0):
                     from archivebox.core.sidebar import sidebar_search_placeholder
 
@@ -1147,8 +1206,10 @@ class SnapshotAdmin(SearchResultsAdminMixin, ConfigEditorMixin, BaseModelAdmin):
             path("grid/", self.admin_site.admin_view(self.grid_view), name="grid"),
             path("search-stream/", self.admin_site.admin_view(self.search_stream_view), name="core_snapshot_search_stream"),
             path("<str:object_id>/preview/", self.admin_site.admin_view(self.preview_view), name="core_snapshot_preview"),
-            path(
-                "<path:object_id>/preview/<str:plugin>/<path:filename>",
+            # Paper titles can contain literal line breaks. Django's path
+            # converter uses .+ and cannot reverse those saved filenames.
+            re_path(
+                r"^(?P<object_id>[^/]+)/preview/(?P<plugin>[^/]+)/(?P<filename>[\s\S]+)\Z",
                 self.admin_site.admin_view(self.preview_view, cacheable=True),
                 name="core_snapshot_preview",
             ),

@@ -410,6 +410,74 @@ print("TAG_FILTERS_VERIFIED")
     print(f"Verified tag membership and pagination on PostgreSQL {version}")
 
 
+def test_postgres_filetype_pages(pg_server, tmp_path):
+    env = pg_cli_env(pg_server, unique_dbname(), disable_extractors=True, SNAPSHOTS_PER_PAGE="1")
+    result = run_archivebox_cmd(["init", "--quick"], cwd=tmp_path, env=env, timeout=300)
+    assert result.returncode == 0, result.stderr
+    script = """
+from django.contrib.auth import get_user_model
+from django.db import connection
+from django.test import Client
+from django.test.utils import CaptureQueriesContext
+from django.utils import timezone
+from archivebox.core.models import ArchiveResult, Snapshot
+from archivebox.crawls.models import Crawl
+from archivebox.misc.paginators import snapshot_page
+from archivebox.search.interpreter import SnapshotSearch
+
+owner = get_user_model().objects.create_superuser("listener", "", None)
+crawl = Crawl.objects.create(urls="https://feeds.npr.org/510289/podcast.xml", created_by=owner)
+scope = Snapshot.objects.order_by("-created_at", "-pk").values_list("pk", flat=True)
+def saved(url, plugin, files):
+    row = Snapshot.objects.create(crawl=crawl, url=url)
+    ArchiveResult.objects.create(snapshot=row, plugin=plugin, output_files=files, status="succeeded")
+    return row.pk
+
+audio = {"size": 300000, "mimetype": "audio/mpeg"}
+song = saved("https://open.spotify.com/track/5CQ30WqJwcep0pYcV4AMNc", "ytdlp", {"Podcast.mp3": audio})
+episode = saved("https://open.spotify.com/episode/0t3NFoql3jFVlFW5iTWfIN", "ytdlp", {"stream": audio})
+feed = saved(crawl.urls, "podcast_archiver", {"short.mp3": {"size": 12345}})
+mix = saved("https://music.youtube.com/", "ytdlp", {"episode-9.m4a": audio, "song.flac": audio})
+paper = saved("https://arxiv.org/abs/1706.03762", "staticfile", {"Paper.PDF": {"size": 150}})
+video = saved("https://archive.org/details/BigBuckBunny_328", "responses", {"clip": {"mimetype": "video/mp4"}})
+article = saved("https://www.w3.org/", "defuddle", {"content.html": {"size": 1234}, "content.txt": {"size": 500}})
+saved("https://www.npr.org/", "pdf", {"print.pdf": {"size": 2345}})
+for kind, expected in (("music", [mix, song]), ("podcast", [mix, feed, episode]), ("paper", [paper]), ("video", [video]), ("article", [article])):
+    query = SnapshotSearch(scope, "filetype:" + kind).sql_queryset(ranked=True)
+    # A sparse result must not repeat the manifest search for a succession
+    # of overlapping speculative windows before reading the ordered page.
+    with CaptureQueriesContext(connection) as queries:
+        assert snapshot_page(query, base_queryset=scope, start=0, size=51) == expected, kind
+    assert len(queries) == 1, (kind, len(queries))
+    assert snapshot_page(query, base_queryset=scope, start=1, size=1) == expected[1:2]
+    bounded = query.filter(pk__in=[paper, episode, song, video, article])
+    bounded.query._archivebox_candidate_row = True
+    assert list(bounded) == [pk for pk in expected if pk not in (feed, mix)]
+
+client = Client(HTTP_HOST="admin.archivebox.localhost:8000")
+client.force_login(owner)
+url = "/admin/core/snapshot/"
+params = {"view": "musiclist", "q": "filetype:music"}
+first = client.get(url, params)
+assert first.status_code == 200, first.status_code
+assert [row.pk for row in first.context_data["cl"].result_list] == [mix]
+second = client.get(url, dict(params, p=2), headers={"X-ArchiveBox-Search-Rows": "0", "X-ArchiveBox-Search-Fragment": "rows"})
+assert second.status_code == 200, second.status_code
+assert b'data-snapshot-rows' in second.content and b'id="changelist-form"' not in second.content
+assert [row.pk for row in second.context_data["cl"].result_list] == [song]
+assert b'aria-current="page">2<' in second.content
+Snapshot.objects.filter(pk=mix).update(title="New playlist title", modified_at=timezone.now())
+assert b"New playlist title" in client.get(url, params).content
+searched = client.get(url, dict(params, q="filetype:music domain:open.spotify.com"))
+assert [row.pk for row in searched.context_data["cl"].result_list] == [song]
+assert searched.context_data["cl"].snapshot_page_key is None
+print("FILETYPE_PAGES_VERIFIED")
+"""
+    result = run_archivebox_cmd(["manage", "shell", "-c", script], cwd=tmp_path, env=env, timeout=120)
+    assert result.returncode == 0, f"{result.stderr}\n{result.stdout}"
+    assert "FILETYPE_PAGES_VERIFIED" in result.stdout
+
+
 def test_live_progress_counts_open_downloads_on_postgres(pg_server, tmp_path):
     """The live progress view's grouped open-result counts run on postgres and
     count a queued download only while its snapshot and crawl can still run."""

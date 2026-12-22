@@ -205,6 +205,10 @@ def snapshot_output_files(snapshots, *, filetype=None, plugins=None, succeeded_o
     manifest = MatchingOutputFiles(filetype) if filetype else "output_files"
     results = ArchiveResult.objects.filter(snapshot_id__in=files).order_by()
     results = filter_output_plugins(results, filetype)
+    if connection.vendor == "postgresql":
+        # A left-over empty manifest has no files to project. Avoid running
+        # jsonb_each or transferring a null aggregate per attempted plugin.
+        results = results.exclude(output_files={})
     if plugins is not None:
         results = results.filter(plugin__in=plugins)
     if succeeded_only:

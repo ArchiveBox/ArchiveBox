@@ -27,7 +27,13 @@
         // Album grouping runs on the next frame. Measure after the plugin
         // has rendered those tracks, not while only the hidden inputs exist.
         requestAnimationFrame(() => {
-          if (form.isConnected && !controller.signal.aborted) observer.observe(footer);
+          if (!form.isConnected || controller.signal.aborted) return;
+          // A partially filled grid row can be visible while the library
+          // pane still clips the footer. Observe the final card in that row,
+          // including the last paper in a multi-PDF snapshot.
+          const last = rows.lastElementChild;
+          const card = last?.matches('.card') ? last : last?.querySelector(':scope > .card:last-child');
+          observer.observe(card || footer);
         });
       }
       const observer = new IntersectionObserver(async entries => {

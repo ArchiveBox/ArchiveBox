@@ -86,6 +86,11 @@ def iter_snapshot_page(queryset, *, base_queryset, start, size, count=None, chun
     if queryset._result_cache is not None:
         yield from queryset[start : start + size]
         return
+    if getattr(queryset.query, "_archivebox_direct_page", False):
+        # A page is already bounded. Don't open a server-side cursor and
+        # pay a PostgreSQL round trip per row when streaming one ID at a time.
+        yield from queryset[start : start + size]
+        return
     if count is not None and count <= 8000:
         yield from queryset[start : start + size].iterator(chunk_size=chunk_size)
         return

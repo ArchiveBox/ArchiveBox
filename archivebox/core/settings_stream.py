@@ -106,7 +106,10 @@ def _stream_ui_response(request, response):
         cl = context.get("cl")
         if (
             not cl
-            or cl.query
+            # A cached plugin page already contains all its rendered rows.
+            # Keep searches and uncached plugin templates on the normal path.
+            or (cl.query and not (cl.snapshot_view_plugin and cl.snapshot_cached_rows is not None))
+            or context.get("search_fragment")
             or cl.formset
             or context.get("embedded_changelist")
             or "tags_inline" not in cl.list_display

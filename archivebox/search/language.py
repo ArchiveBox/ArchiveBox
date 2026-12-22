@@ -10,7 +10,21 @@ from functools import lru_cache, reduce
 from operator import and_, or_
 
 from django.db import connections
-from django.db.models import BinaryField, BooleanField, Case, Exists, Func, JSONField, OuterRef, Q, QuerySet, TextField, Value, When
+from django.db.models import (
+    BinaryField,
+    BooleanField,
+    Case,
+    Exists,
+    Func,
+    JSONField,
+    OuterRef,
+    Q,
+    QuerySet,
+    Subquery,
+    TextField,
+    Value,
+    When,
+)
 from django.db.models.expressions import RawSQL
 from django.db.models.functions import Cast, Coalesce, Length, Lower, StrIndex
 from django.db.models.fields.json import HasKeyLookup
@@ -706,10 +720,17 @@ class MatchingOutputFiles(Func):
         # only filenames. Keep absent sizes distinct from known empty files.
         kind = {"music": "audio", "podcast": "audio", "paper": "pdf"}.get(self.filetype, self.filetype)
         extensions = FILETYPE_EXTENSIONS.get(kind, (f".{kind}",))
-        pattern = "|".join(map(re.escape, sorted(extensions)))
         mime_pattern = "application/pdf" if kind == "pdf" else f"{kind}/%"
-        params = (*params, mime_pattern, rf"(?i)(?:{pattern})\Z")
-        conditions = [f"COALESCE(CAST({size} AS TEXT), '1') <> '0'", f"(lower({mime}) LIKE %s OR {match})"]
+        if connection.vendor == "postgresql":
+            # Paths in response manifests can be very long. Only compare the
+            # final extension, without running a regex over the whole path.
+            suffix = "(strpos(f.key, '.') > 0 AND lower(split_part(f.key, '.', -1)) = ANY(%s))"
+            params = (*params, mime_pattern, sorted(ext[1:] for ext in extensions))
+        else:
+            suffix = match
+            pattern = "|".join(map(re.escape, sorted(extensions)))
+            params = (*params, mime_pattern, rf"(?i)(?:{pattern})\Z")
+        conditions = [f"COALESCE(CAST({size} AS TEXT), '1') <> '0'", f"(lower({mime}) LIKE %s OR {suffix})"]
         if self.filetype in COLLECTION_FILETYPES:
             conditions.append(f"COALESCE(lower({mime}), '') NOT LIKE 'text/%%'")
         if self.filetype in ("music", "podcast"):
@@ -804,6 +825,29 @@ def snapshots_with_matching_tags(names):
             Q(Exists(assignments.filter(snapshot_id=OuterRef("pk")))),
         ),
     )
+
+
+def filetype_predicate(filetype, db):
+    results = article_results() if filetype == "article" else filter_output_plugins(ArchiveResult.objects.all(), filetype)
+    if filetype != "article":
+        results = results.filter(MatchingOutputFiles(filetype, exists=True))
+    if connections[db].vendor != "postgresql":
+        return Q(Exists(results.filter(snapshot_id=OuterRef("pk"))))
+
+    # Most results are empty. Avoid running a set-returning function for
+    # each one, even when a snapshot has dozens of attempted plugins.
+    results = results.order_by().exclude(output_files={})
+    # A scalar LIMIT keeps PostgreSQL on the per-snapshot index instead of
+    # hashing every matching manifest before reading the first ordered row.
+    hits = results.filter(snapshot_id=OuterRef("pk")).annotate(hit=Value(True))
+    point = Q(Coalesce(Subquery(hits.values("hit")[:1]), False))
+    if filetype not in ("music", "podcast"):
+        return point
+
+    # Audio is sparse. Start at the producer index once, rather than probing
+    # every snapshot for a missing episode. Hydration only needs point reads.
+    indexed = Q(pk__in=results.values("snapshot_id").distinct())
+    return Q(_CandidateRowPredicate(indexed, point))
 
 
 def tags_predicate(term, *, exact=False):
@@ -924,13 +968,9 @@ def sql_leaf(term, db, *, rules=None, stack=(), public=False):
                 ),
             )
         grouped = Q()
-        if "article" in parts:
-            grouped |= Q(Exists(article_results().filter(snapshot_id=OuterRef("pk"))))
-            parts = [part for part in parts if part != "article"]
-        manifest_types = FILETYPE_EXTENSIONS.keys() | COLLECTION_FILETYPES
+        manifest_types = FILETYPE_EXTENSIONS.keys() | COLLECTION_FILETYPES | {"article"}
         for filetype in manifest_types & set(parts):
-            matching = filter_output_plugins(results, filetype)
-            grouped |= Q(Exists(matching.filter(MatchingOutputFiles(filetype, exists=True))))
+            grouped |= filetype_predicate(filetype, db)
         parts = [part for part in parts if part not in manifest_types]
         # Recorded paths include directories and compound filenames. Anchor
         # the match to the last extension so e.g. report.pdf.html is HTML.

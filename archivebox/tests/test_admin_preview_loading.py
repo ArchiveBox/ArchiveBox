@@ -273,6 +273,27 @@ def test_admin_previews_load_without_scrolling_and_after_panel_navigation(snapsh
         browser.close()
 
 
+def test_pdf_grid_thumbnail_with_multiline_title(admin_client, snapshot):
+    from archivebox.core.list_results_util import snapshot_related_files
+    from archivebox.core.models import ArchiveResult
+
+    name = "papersdl/Ring-opening metathesis polymerization of\n  N\n  -methylpyridinium.pdf.png"
+    path = snapshot.output_dir / "pdftoppm" / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(Path(__file__).parents[2] / "publicsite/assets/social-card.png", path)
+    ArchiveResult.objects.create(
+        snapshot=snapshot,
+        plugin="pdftoppm",
+        status="succeeded",
+        output_files={name: {"size": path.stat().st_size, "mimetype": "image/png"}},
+    )
+    url = snapshot_related_files([snapshot], ["pdftoppm"], {})[snapshot.pk]["pdftoppm/" + name]
+    assert "%0A" in url
+    response = admin_client.get(url, HTTP_HOST=ADMIN_TEST_HOST)
+    assert response.status_code == 200
+    assert response["Content-Type"] == "image/jpeg"
+
+
 @pytest.mark.parametrize(("asset", "dimensions"), [("social-card.png", (400, 210)), ("share-iphone.png", (400, 400))])
 def test_admin_thumbnail_preserves_original_and_requires_login(admin_client, snapshot, asset, dimensions):
     import json
