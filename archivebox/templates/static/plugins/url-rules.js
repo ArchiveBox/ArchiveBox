@@ -19,7 +19,7 @@
         const raw = widget.querySelector('.config-rule-raw');
         setupEditor(widget, raw);
         const form = widget.closest('form');
-        const link = widget.querySelector('.config-rule-defaults');
+        const link = widget.querySelector('.config-rule-defaults a');
         const persona = form?.querySelector('[name="persona"]');
         if (link) {
             const base = link.href;

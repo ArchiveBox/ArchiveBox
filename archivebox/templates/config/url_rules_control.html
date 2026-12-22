@@ -24,7 +24,10 @@
         </details>
         <div class="config-rule-message" role="status"></div>
         {% if field.key == "URL_ALLOWLIST" or field.key == "URL_DENYLIST" %}
-        <a class="config-rule-defaults" href="{% if field.persona_id %}{% url 'admin:personas_persona_change' field.persona_id %}#id_plugin_config__archivebox__DISCOVERED_URL_DENYLIST{% else %}{% url 'config-persona-exclusions' %}{% endif %}" target="_blank" rel="noopener">Edit Persona exclusions (CSS, JS, fonts…) ↗</a>
+        <div class="config-rule-defaults">
+            Some URLs like (CSS, JS, fonts, etc.) are always automatically excluded,
+            <a href="{% if field.persona_id %}{% url 'admin:personas_persona_change' field.persona_id %}#id_plugin_config__archivebox__DISCOVERED_URL_DENYLIST{% else %}{% url 'config-persona-exclusions' %}{% endif %}" target="_blank" rel="noopener">edit the default list in your Persona config</a>
+        </div>
         {% endif %}
     </div>
     <div class="config-rule-presets" data-catalog="{% static 'url-presets.json' %}" role="group" aria-label="Presets for {{ field.label }}">

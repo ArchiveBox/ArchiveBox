@@ -277,8 +277,12 @@ def test_add_rule_composer_and_concurrency_save_existing_values(initialized_arch
             expect(page.locator(".detected-url-allowlisted .detected-url-value")).to_have_text("https://github.com/ArchiveBox/ArchiveBox")
             expect(page.locator(".detected-url-denied .detected-url-value")).to_have_text("https://mail.google.com/mail/u/0/")
             expect(page.locator(".detected-url-filtered .detected-url-value")).to_have_text("https://arxiv.org/")
+            for editor in (allow, deny):
+                expect(editor.locator(".config-rule-defaults")).to_have_text(
+                    "Some URLs like (CSS, JS, fonts, etc.) are always automatically excluded, edit the default list in your Persona config",
+                )
             with page.expect_popup() as popup:
-                deny.locator(".config-rule-defaults").click()
+                deny.get_by_role("link", name="edit the default list in your Persona config", exact=True).click()
             exclusions = popup.value.locator('.config-url-rules:has([data-config-key="DISCOVERED_URL_DENYLIST"]) [data-rule-regex]')
             expect(exclusions).to_be_in_viewport()
             expect(exclusions).to_have_value(re.compile("woff"))

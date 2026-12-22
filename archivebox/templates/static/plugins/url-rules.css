@@ -45,7 +45,8 @@
 .config-rule-results strong { display: inline-block; min-width: 67px; color: #247449; }
 .config-rule-results [data-allowed="false"] strong, .config-rule-message { color: #ab3037; }
 .config-rule-message:empty { display: none; }
-.config-url-rules .config-rule-defaults { display: block; width: fit-content; margin: 10px 0 0; font-size: 12px; color: var(--abx-accent, #0665bc); }
+.config-url-rules .config-rule-defaults { margin-top: 10px; font-size: 12px; line-height: 1.5; color: var(--abx-muted, #565964); }
+.config-url-rules .config-rule-defaults a { color: var(--abx-accent, #0665bc); text-decoration: underline; }
 .config-rule-presets {
     --preset-accent: #15704b;
     --preset-tint: #eef8f3;
