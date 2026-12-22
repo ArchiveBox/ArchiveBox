@@ -2,15 +2,17 @@
 
 ## Web UI Permissions
 
-```bash
-archivebox config --set PUBLIC_INDEX=False      # require login to access the list of Snapshots
-archivebox config --set PUBLIC_ADD_VIEW=False   # require log-in to submit new URLs for archiving
-archivebox config --set PERMISSIONS=private     # default new snapshots to login-required (was: PUBLIC_SNAPSHOTS=False)
+| Account | Library and replay | Add URLs | Administration |
+| --- | --- | --- | --- |
+| Visitor | Public index when `PUBLIC_INDEX=True`, public and unlisted links | `PUBLIC_ADD_VIEW=True` | None |
+| Active user | Public Snapshots and unlisted links | `crawls.add_crawl` with a public Persona | None |
+| Active user with `core.view_snapshot` | Also sees their own private and unlisted Snapshots | `crawls.add_crawl` with a public Persona | None |
+| Staff | All Snapshots | `crawls.add_crawl` with a public Persona | Assigned Django permissions |
+| Superuser | All Snapshots | All Personas and capture settings | Full collection access |
 
-archivebox manage [createsuperuser|changepassword] # create/modify admin UI users
-```
+Set `PERMISSIONS` to choose the default for new Snapshots. Public Snapshots appear in the index. Unlisted Snapshots open by direct link. Private Snapshots require owner access or staff status.
 
-See [Setting Up Authentication](https://github.com/ArchiveBox/ArchiveBox/wiki/Setting-up-Authentication) for more...
+Assign permissions in **Admin → Users → User permissions**. [Set up authentication](https://github.com/ArchiveBox/ArchiveBox/wiki/Setting-up-Authentication).
 
 <br/>
 

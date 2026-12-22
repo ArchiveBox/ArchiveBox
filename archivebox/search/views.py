@@ -117,7 +117,10 @@ def get_admin_search_cache_key(request, url: str | None = None) -> str:
 
 
 def get_public_search_cache_key(request, url: str | None = None) -> str:
-    """Share public membership across pages, retaining route, mode and scope."""
+    """Keep streamed IDs, counts and pagination local to the viewer."""
+    from archivebox.core.permissions import can_read_owned_snapshots
+
+    viewer = request.user.pk if can_read_owned_snapshots(request.user) or request.user.is_staff else None
     target = urlsplit(url or request.get_full_path())
     params = QueryDict(target.query, mutable=True)
     for key in ("page", "sidebar"):
@@ -126,6 +129,7 @@ def get_public_search_cache_key(request, url: str | None = None) -> str:
         params.pop("search_mode")
     payload = json.dumps(
         {
+            "viewer": viewer,
             "path": target.path,
             "params": sorted((key, params.getlist(key)) for key in params),
             "mode": get_search_mode(params.get("search_mode") or "query", config=request.archivebox_config),

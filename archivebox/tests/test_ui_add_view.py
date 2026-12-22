@@ -211,8 +211,11 @@ def test_add_view_staff_user_cannot_override_raw_or_plugin_config(client):
         is_staff=True,
         is_superuser=False,
     )
-    client.force_login(staff_user)
+    from django.contrib.auth.models import Permission
 
+    client.force_login(staff_user)
+    assert client.get(reverse("add"), HTTP_HOST=ADMIN_HOST).status_code == 403
+    staff_user.user_permissions.add(Permission.objects.get(content_type__app_label="crawls", codename="add_crawl"))
     response = client.get(reverse("add"), HTTP_HOST=ADMIN_HOST)
     assert response.status_code == 200
     assert response.context["can_override_crawl_config"] is False

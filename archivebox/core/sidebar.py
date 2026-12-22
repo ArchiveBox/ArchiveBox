@@ -444,7 +444,7 @@ def sidebar_page(request, *, mode, public=False, folder_tree=None, adapters=None
 @require_GET
 def sidebar_view(request, *, public=False):
     if public:
-        if not get_request_config(request).PUBLIC_INDEX:
+        if not request.user.is_authenticated and not get_request_config(request).PUBLIC_INDEX:
             raise PermissionDenied
     elif not request.user.has_perm("core.view_snapshot"):
         raise PermissionDenied

@@ -1,16 +1,20 @@
 {% load i18n static core_tags %}
 <nav id="user-tools" aria-label="Main navigation">
+    {% if not user.is_authenticated or perms.crawls.add_crawl %}
     <a href="{% url 'add' %}" class="navbar-item navbar-add-link" aria-label="Add">
         <svg aria-hidden="true" width="20" height="20" viewBox="0 0 20 20" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M10 3v14M3 10h14"/></svg>
         <span class="navbar-add-label">Add</span>
     </a>
+    {% endif %}
     <a href="{% url 'Home' %}" class="navbar-item navbar-snapshots">Library</a>
-    {% if user.is_authenticated %}
+    {% if user.is_staff %}
         <span class="navbar-separator" aria-hidden="true">|</span>
         {% include "core/library_navigation.html" %}
     {% endif %}
+    {% if not user.is_authenticated or user.is_staff %}
     <span class="navbar-separator navbar-admin-separator" aria-hidden="true">|</span>
     <a href="/admin/" class="navbar-item navbar-admin">Admin</a>
+    {% endif %}
     <span class="navbar-spacer"></span>
     {% plugin_ui "navigation" %}
     {% if user.is_authenticated %}
@@ -21,6 +25,7 @@
                 <svg class="navbar-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
             </summary>
             <div class="navbar-menu">
+                {% if user.is_staff %}
                 {% if user.has_usable_password %}<a href="{% url 'admin:password_change' %}"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 1 1 8 0v4m-4 4v2"/></svg>Reset password</a>{% endif %}
                 <a href="{% url 'admin:auth_user_change' user.pk %}"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21v-2a5 5 0 0 1 5-5h6a5 5 0 0 1 5 5v2"/></svg>Profile</a>
                 {% if user.is_active and user.is_staff %}
@@ -36,7 +41,8 @@
                     <a href="https://github.com/ArchiveBox/ArchiveBox/issues/new/choose" target="_blank" rel="noopener noreferrer"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="6" width="10" height="14" rx="5"/><path d="m9 7-2-4m8 4 2-4M3 8l4 3m10 0 4-3M3 14h4m10 0h4M4 20l4-3m8 0 4 3m-8-8v8"/></svg>Report a Bug</a>
                 </div>
                 <hr>
-                <form method="post" action="{% url 'admin:logout' %}">{% csrf_token %}<button type="submit"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 4H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h5m4-12 4 4-4 4m-6-4h10"/></svg>{% trans 'Log Out' %}</button></form>
+                {% endif %}
+                <form method="post" action="{% if user.is_staff %}{% url 'admin:logout' %}{% else %}/accounts/logout/{% endif %}">{% csrf_token %}<button type="submit"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 4H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h5m4-12 4 4-4 4m-6-4h10"/></svg>{% trans 'Log Out' %}</button></form>
             </div>
         </details>
     {% elif request.COOKIES.archivebox_admin_logged_in == "1" %}

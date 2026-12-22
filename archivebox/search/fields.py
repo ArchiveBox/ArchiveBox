@@ -28,7 +28,7 @@ def snapshot_plugin_choices():
 @never_cache
 @require_GET
 def field_page(request):
-    if not is_admin_user(request) and not get_request_config(request, resolve_plugins=False).PUBLIC_INDEX:
+    if not request.user.is_authenticated and not get_request_config(request, resolve_plugins=False).PUBLIC_INDEX:
         return HttpResponseForbidden()
     return render(request, "search/standalone.html", {"admin_target": request.GET.get("target") == "admin"})
 
@@ -36,7 +36,7 @@ def field_page(request):
 @never_cache
 @require_GET
 def suggestions(request):
-    if not is_admin_user(request) and not get_request_config(request, resolve_plugins=False).PUBLIC_INDEX:
+    if not request.user.is_authenticated and not get_request_config(request, resolve_plugins=False).PUBLIC_INDEX:
         return HttpResponseForbidden()
     scope = discoverable_snapshots_queryset(request, Snapshot.objects.all()).order_by()
     list_url = request.GET.get("search_url", "")
