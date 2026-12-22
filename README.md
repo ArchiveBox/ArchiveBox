@@ -377,6 +377,7 @@ See <a href="#cli-usage">below</a> for usage examples using the CLI, Web UI, or 
 <details>
 <summary><img src="https://user-images.githubusercontent.com/511499/117448723-1663b180-af0d-11eb-837f-d43959227810.png" alt="paid" height="27px" align="top"/> Third-party paid hosting options (cloud VPS)</summary>
 <br/>
+<a href="https://donate.archivebox.io/"><img src="https://raw.githubusercontent.com/ArchiveBox/ArchiveBox/dev/docs/images/tip-your-host.gif" width="644" alt="You charge to host ArchiveBox. We host your ad for free. Tip your host."/></a>
 <ul>
 <li><a href="https://elest.io/open-source/archivebox"><img src="https://img.shields.io/badge/Managed_Hosting-Elest.io-%23193f7e.svg?style=flat" height="22px"/></a></li>
 <li><a href="https://www.stellarhosted.com/archivebox/"><img src="https://img.shields.io/badge/Semi_Managed_Hosting-StellarHosted.com-%23193f7e.svg?style=flat" height="22px"/></a> (USD $29-250/mo, <a href="https://www.stellarhosted.com/archivebox/#pricing">pricing</a>)</li>
