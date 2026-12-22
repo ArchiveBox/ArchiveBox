@@ -198,11 +198,14 @@ def host_config_keys() -> frozenset[str]:
 def _plugin_sensitive_config_keys() -> frozenset[str]:
     from .schema import PLUGIN_CONFIG_SCHEMAS
 
-    sensitive_keys: set[str] = set()
-    for prop_key, prop_schema in _plugin_config_properties(PLUGIN_CONFIG_SCHEMAS).items():
-        if isinstance(prop_schema, Mapping) and prop_schema.get("x-sensitive"):
-            sensitive_keys.add(str(prop_key))
-    return frozenset(sensitive_keys)
+    # Any plugin may mark a shared setting sensitive. Flattening a second
+    # time here would also discard all but the last declaration of the key.
+    return frozenset(
+        str(key)
+        for schema in PLUGIN_CONFIG_SCHEMAS.values()
+        for key, prop in schema.get("properties", {}).items()
+        if isinstance(prop, Mapping) and prop.get("x-sensitive")
+    )
 
 
 def is_sensitive_config_key(key: str) -> bool:
