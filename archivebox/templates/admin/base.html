@@ -123,8 +123,8 @@
 
         <div id="container">
             {# On narrow screens the warning takes up space. Include it in the viewport height so it cannot push pagination offscreen. #}
-            {% if not setup_editor or request.migration_warning %}{% system_warnings_banner %}{% endif %}
             {% admin_migration_notice request as migration_notice %}
+            {% if not setup_editor or request.migration_warning %}{% system_warnings_banner %}{% endif %}
             {% if migration_notice %}{% include "admin/migration_notice.html" with m=migration_notice only %}{% endif %}
             {% if not is_popup and not setup_editor %}
                 <div id="header" role="banner">

@@ -752,7 +752,19 @@ def system_warnings_banner(context):
     populates the Machine admin page), cached for 30s.
     """
     if warning := getattr(context.get("request"), "migration_warning", ""):
-        return {"mode": "read_only", "warning": warning}
+        from django.db import DatabaseError
+        from archivebox.misc.checks import migration_counters
+        from archivebox.misc.db import migration_in_progress
+
+        # Reuse the admin bar's sample. Public pages only need the ETA,
+        # never migration names, hostnames, row counts or snapshot queries.
+        status = context.get("migration_notice")
+        if not status:
+            try:
+                status = migration_counters(migration_in_progress(details=True))
+            except (DatabaseError, OSError):
+                status = {}
+        return {"mode": "read_only", "warning": warning, "eta": status.get("eta")}
     if context.get("first_admin_setup"):
         return {"mode": ""}
 

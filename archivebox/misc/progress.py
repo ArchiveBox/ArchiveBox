@@ -18,6 +18,13 @@ from rich.table import Column
 current_progress: ContextVar["MigrationProgress | None"] = ContextVar("current_progress", default=None)
 
 
+def migration_remaining(done, total, elapsed):
+    """A missing or exhausted estimate cannot predict completion."""
+    if total and 0 < done < total and elapsed > 0:
+        return max(1, round(elapsed * (total - done) / done))
+    return None
+
+
 class MigrationProgress:
     def __init__(self, label: str, total: int | None = None, unit: str = ""):
         self.live: Live | None = None
@@ -100,9 +107,8 @@ class MigrationProgress:
             text = f"~{int(percent):2}%" if self.estimated else f"{int(percent):3}%"
             if not self.live:
                 label += f" ({text.replace(' ', '')})"
-            if 250 <= done < total:
-                remaining = elapsed * (total - done) / done
-                eta = str(timedelta(seconds=max(1, round(remaining)))).removeprefix("0:")
+            if done >= 250 and (remaining := migration_remaining(done, total, elapsed)):
+                eta = str(timedelta(seconds=remaining)).removeprefix("0:")
                 label += f"  ETA {eta}"
         else:
             if unit:

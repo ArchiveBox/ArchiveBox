@@ -1,11 +1,15 @@
 // Advance the last server sample locally. Only a fresh page can confirm completion.
-for (const stage of document.querySelectorAll('#archivebox-migrations .abx-stage')) {
+for (const stage of document.querySelectorAll('#archivebox-migrations .abx-stage, #archivebox-migration-eta')) {
     const data = stage.dataset, done = Number(data.done), total = Number(data.total);
     const elapsed = data.start ? data.at - data.start : Number(data.elapsed);
     const rate = data.start ? Number(data.rate) : elapsed > 0 ? done / elapsed : 0;
+    // The public badge receives only the CLI's estimate. Use that same
+    // rounded value on the DB row so the two countdowns agree.
+    const eta = data.start && rate ? (total - done) / rate : Number(document.getElementById('archivebox-migration-eta')?.dataset.eta);
     const bar = stage.querySelector('progress'), now = performance.now();
-    function duration(seconds) {
+    function duration(seconds, compact = false) {
         const s = Math.floor(seconds);
+        if (compact) return s >= 3600 ? Math.round(s / 3600) + 'h' : s >= 60 ? Math.round(s / 60) + 'm' : s + 's';
         if (s >= 3600) return Math.floor(s / 3600) + 'h ' + Math.floor(s / 60) % 60 + 'm';
         return (s >= 60 ? Math.floor(s / 60) + 'm ' : '') + s % 60 + 's';
     }
@@ -15,6 +19,11 @@ for (const stage of document.querySelectorAll('#archivebox-migrations .abx-stage
     }
     function render() {
         const t = (performance.now() - now) / 1000;
+        const remaining = Math.ceil(eta - t);
+        if (!bar) {
+            stage.textContent = remaining > 0 ? 'ETA: ~' + duration(remaining, true) : '';
+            return;
+        }
         const count = total ? Math.max(done, Math.min(total - 1, Math.floor(done + t * rate))) : done;
         const info = [];
         if (total > 0) {
@@ -25,7 +34,7 @@ for (const stage of document.querySelectorAll('#archivebox-migrations .abx-stage
             if (+data.size) info.push('~' + bytes(data.size * bar.value) + '/' + bytes(+data.size));
         } else if (done) info.push(done.toLocaleString() + ' ' + data.unit);
         if (elapsed >= 0 && (!data.start || rate)) info.push(duration(elapsed + t));
-        if (rate && t * rate < total - done) info.push('ETA ~' + duration((total - done) / rate - t));
+        if (rate && remaining > 0) info.push('ETA ~' + duration(remaining));
         stage.querySelector('span').textContent = info.join(' · ');
     }
     render();

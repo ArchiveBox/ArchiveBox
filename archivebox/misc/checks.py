@@ -105,6 +105,24 @@ def check_data_folder(config=None, **config_kwargs) -> None:
     check_data_dir_permissions(config=config, tmp_dir=tmp_dir, lib_dir=lib_dir)
 
 
+def migration_counters(owner):
+    from archivebox.misc.progress import migration_remaining
+
+    # A refresh can race the next sample. Discard incomplete metadata.
+    sample = str(owner).partition("\n")[2].strip()
+    if not (counters := re.fullmatch(r"(\d+) (\d+) (\d+) (\w+) ([\w.]+)", sample)):
+        return {}
+    elapsed, done, total = map(int, counters.groups()[:3])
+    return dict(
+        name=counters[5],
+        elapsed=elapsed,
+        done=done,
+        total=total,
+        unit=counters[4].replace("_", " "),
+        eta=migration_remaining(done, total, elapsed),
+    )
+
+
 def migration_notice(*, read_only=False, admin=False):
     """Describe the current upgrade step without walking files or contacting peers."""
     from datetime import UTC, datetime, timedelta
@@ -147,7 +165,7 @@ def migration_notice(*, read_only=False, admin=False):
         # During DDL even a SELECT on Snapshot can block behind a table lock.
         owner = migration_in_progress(details=True)
         if owner:
-            label, _, sample = str(owner).partition("\n")
+            label = str(owner).partition("\n")[0]
             stage = {"updating": True}
             if match := re.fullmatch(r"abx (\d{1,10}) (\S+) (.+)", label):
                 started, release, host = match.groups()
@@ -157,10 +175,7 @@ def migration_notice(*, read_only=False, admin=False):
                     date=datetime.fromtimestamp(int(started), UTC).date().isoformat(),
                     elapsed=max(0, int(time.time()) - int(started)),
                 )
-            # A refresh can race the next sample. Discard incomplete metadata.
-            if counters := re.fullmatch(r"(\d+) (\d+) (\d+) (\w+) ([\w.]+)", sample.strip()):
-                elapsed, done, total, unit, name = counters.groups()
-                stage.update(name=name, elapsed=int(elapsed), done=int(done), total=int(total), unit=unit.replace("_", " "))
+            stage.update(migration_counters(owner))
             stage["duration"] = str(timedelta(seconds=stage.get("elapsed", 0)))
             return notice("DB", **stage)
         pending, newer, _ = migration_state(serving=True)

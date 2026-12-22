@@ -1,3 +1,4 @@
+{% load static l10n %}
 {% comment %}
   Render exactly one system warning. Configuration/security warnings take
   precedence over host-health warnings; superusers get the full setup wizard
@@ -7,11 +8,25 @@
   {% include "setup_wizard.html" %}
 {% elif mode == "read_only" %}
   <div id="archivebox-system-warning-banner" role="status"
-       style="display:flex;align-items:center;gap:6px;text-align:left;padding:5px 14px;
-              background:var(--darkened-bg,#f7f8fa);color:var(--body-quiet-color,#475569);font:400 clamp(11px,3vw,12px)/1.4 system-ui;">
+       style="display:flex;container-type:inline-size;align-items:center;gap:6px;text-align:left;padding:5px 14px;
+              background:var(--darkened-bg,#f7f8fa);color:var(--body-quiet-color,#475569);font:400 12px/1.4 system-ui;">
     <b style="background:#ffb454;color:#532500;border-radius:4px;padding:2px 6px;
               font:650 10px/1.4 system-ui;letter-spacing:.04em;white-space:nowrap;">READ-ONLY</b>
-    {{ warning }}
+    <span class="maintenance-message">{{ warning }}</span>
+    <span class="maintenance-short">Some actions disabled.</span>
+    {% if eta %}
+      <span id="archivebox-migration-eta" data-eta="{{ eta|unlocalize }}" aria-live="off" style="white-space:nowrap;font-weight:600"></span>
+      <script src="{% static 'migration-progress.js' %}" defer></script>
+    {% endif %}
+    <style>
+      /* The login form is narrow even on a wide screen. */
+      .maintenance-short {display:none}
+      @container (max-width:405px) { #archivebox-system-warning-banner span {font-size:11px} }
+      @container (max-width:{% if eta %}370{% else %}305{% endif %}px) {
+        .maintenance-message {display:none}
+        .maintenance-short {display:inline}
+      }
+    </style>
   </div>
 {% elif mode %}
   <div id="archivebox-system-warning-banner" role="alert" aria-live="polite"

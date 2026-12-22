@@ -51,5 +51,5 @@
         #archivebox-migrations .abx-stage {grid-template-columns:10em 1fr 3.5em}
     }
 </style>
-{% if m.updating or m.fs and m.pending %}<script src="{% static 'migration-progress.js' %}" defer></script>{% endif %}
+{% if m.updating and not m.eta or m.fs and m.pending and not m.eta %}<script src="{% static 'migration-progress.js' %}" defer></script>{% endif %}
 {% endlocalize %}

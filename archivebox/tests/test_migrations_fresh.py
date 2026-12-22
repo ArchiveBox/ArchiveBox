@@ -37,6 +37,20 @@ def test_squashed_migration_preserves_historical_model_state(app, last_migration
     assert MigrationAutodetector(before, after)._detect_changes().get(app, []) == []
 
 
+def test_migration_eta_requires_measured_progress():
+    from archivebox.misc.checks import migration_counters
+    from archivebox.misc.progress import migration_remaining
+
+    # Sample from crawls.0018 while migrating 4,500 existing crawl configs.
+    sample = migration_counters("\n1 642 4500 rows crawls.0018_freeze_crawl_config_snapshots")
+    assert sample["eta"] == 6
+    assert migration_remaining(100, 2400, 60) == 23 * 60
+    assert migration_remaining(0, 4500, 1) is None
+    assert migration_remaining(642, 4500, 0) is None
+    assert migration_remaining(642, None, 1) is None
+    assert migration_remaining(4501, 4500, 15) is None
+
+
 def test_redirected_progress_during_one_sql_statement(initialized_archive):
     # Keep SQLite inside execute() for multiple reporting intervals, without
     # inserting millions of records or relying on a row loop to emit updates.
