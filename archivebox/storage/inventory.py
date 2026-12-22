@@ -310,7 +310,7 @@ def move_file_rows(snapshot, verified, *, claim=None):
                 if not settled(type(snapshot)).select_for_update().filter(
                     pk=snapshot.pk,
                     modified_at=snapshot.modified_at,
-                    fs_version=snapshot._fs_current_version(),
+                    fs_version=snapshot.fs_version,
                 ).exists() or (claim is not None and claim.is_set()):
                     raise OSError(f"Snapshot {snapshot.pk} changed during migration")
                 present = set(rows.filter(path__in=[name for _, name in batch]).values_list("path", flat=True))

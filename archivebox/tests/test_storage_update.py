@@ -1073,7 +1073,8 @@ def test_reconcile_missing_snapshot_index(snapshot, bucket, tmp_path, version, l
     (remote / "notes.txt").write_text(snapshot.url)
     rows = File.objects.filter(snapshot=snapshot)
     key = (remote / "responses/index.jsonl").relative_to(bucket).as_posix()
-    (entry,) = rows.bulk_create([File(snapshot=snapshot, archiveresult=result, path=key, size=len(snapshot.url))])
+    # Old imports recorded the size at hook completion, before the final write.
+    (entry,) = rows.bulk_create([File(snapshot=snapshot, archiveresult=result, path=key, size=1)])
     storage = archive_storage()
     # A plugin's index cannot stand in for the root. Do not import
     # other outputs from a partial listing while the root is absent.
@@ -1091,6 +1092,7 @@ def test_reconcile_missing_snapshot_index(snapshot, bucket, tmp_path, version, l
     remote = bucket / snapshot.output_dir.relative_to(CONSTANTS.ARCHIVE_DIR)
     assert rows.count() == 3
     assert rows.get(pk=entry.pk).archiveresult == result
+    assert rows.get(pk=entry.pk).size == (remote / "responses/index.jsonl").stat().st_size
     assert rows.get(pk=entry.pk).path.name == (remote / "responses/index.jsonl").relative_to(bucket).as_posix()
     assert rows.get(path=str((remote / "index.jsonl").relative_to(bucket))).archiveresult is None
     assert not snapshot.output_dir.exists()
@@ -1104,6 +1106,38 @@ def test_reconcile_missing_snapshot_index(snapshot, bucket, tmp_path, version, l
     assert rows.count() == 3
     after = type(snapshot).objects.values().get(pk=snapshot.pk)
     assert before | {"fs_version": snapshot._fs_current_version(), "modified_at": snapshot.modified_at} == after
+
+
+@pytest.mark.django_db(transaction=True)
+def test_incomplete_restore_keeps_catalog_migration_discoverable(snapshot, bucket, settings):
+    from archivebox.storage.maintenance import missing_indexes, reconcile_snapshot
+
+    settings.ARCHIVE_STORAGE_UPLOAD = True
+    assert snapshot.seal()
+    current = snapshot.output_dir
+    snapshot.fs_version = "0.9.4"
+    snapshot.save(update_fields=["fs_version"])
+    remote = bucket / current.relative_to(CONSTANTS.ARCHIVE_DIR)
+    (remote / "title").mkdir(parents=True)
+    (remote / "title/title.txt").write_text(snapshot.url)
+    (remote / "index.jsonl").write_text(snapshot.url)
+    # A file blocking a directory interrupts restore after catalog writes.
+    current.mkdir(parents=True, exist_ok=True)
+    (current / "title").write_text("occupied")
+    storage = archive_storage()
+    with pytest.raises(FileExistsError):
+        reconcile_snapshot(snapshot, storage, migrate=True)
+    snapshot.refresh_from_db()
+    rows = File.objects.filter(snapshot=snapshot)
+    assert rows.count() == 2 and rows.filter(path__endswith="/index.jsonl").exists()
+    assert snapshot.fs_version == "0.9.4"
+    assert snapshot.pk in {row.pk for row in missing_indexes()}
+    (current / "title").unlink()
+    assert reconcile_snapshot(snapshot, storage, migrate=True)
+    snapshot.refresh_from_db()
+    assert not snapshot.fs_migration_needed
+    assert (current / "title/title.txt").read_text() == snapshot.url
+    assert rows.count() == 2
 
 
 @pytest.mark.django_db(transaction=True)

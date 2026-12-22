@@ -114,15 +114,15 @@ def reconcile_snapshot(snapshot, storage, *, migrate=False):
         if not sizes.get(index) and not (migrate and sizes and not snapshot.downloaded_at):
             return False
         check()
+        # A compact root may already be registered on an older snapshot.
+        # Publish the version last so an interrupted batch stays discoverable.
+        rescan_snapshot(snapshot, storage, restore=migrate, inventory=(prefix, sizes, links), claim=lost)
         if snapshot.fs_migration_needed:
             now = timezone.now()
-            if not live.update(fs_version=snapshot._fs_current_version(), modified_at=now):
+            if lost.is_set() or not live.update(fs_version=snapshot._fs_current_version(), modified_at=now):
                 raise OSError(f"Snapshot {snapshot.pk} changed during migration")
             snapshot.fs_version = snapshot._fs_current_version()
             snapshot.modified_at = now
-        # The explicit migration restores from the same verified listing.
-        # Listing again after releasing the claim can see a different tree.
-        rescan_snapshot(snapshot, storage, restore=migrate, inventory=(prefix, sizes, links), claim=lost)
         return True
 
 
@@ -133,7 +133,7 @@ def rescan_snapshot(snapshot, storage, *, restore=False, inventory=None, claim=N
     repair = inventory is not None
     prefix, sizes, links = inventory or snapshot_inventory(snapshot, storage)
     if sizes:
-        observe_layout("Storage", snapshot.fs_version)
+        observe_layout("Storage", snapshot._fs_current_version())
     # Finish reading before writing. Django wraps even a batched bulk_update
     # in a single transaction, so commit each group independently.
     rows = File.objects.filter(snapshot=snapshot)
@@ -142,11 +142,13 @@ def rescan_snapshot(snapshot, storage, *, restore=False, inventory=None, claim=N
     if repair:
         from .inventory import move_file_rows
 
-        move_file_rows(snapshot, sizes, claim=claim)
+        # A moved link verifies its logical path, but its body only contains
+        # a relative target. Preserve the recorded size for those rows.
+        move_file_rows(snapshot, sizes.keys() | links, claim=claim)
     for pk, name, previous in rows.values_list("pk", "path", "size").iterator():
         if name in sizes:
             seen.add(name)
-            if not repair and sizes[name] != previous:
+            if sizes[name] != previous:
                 changes.append((pk, name, sizes[name]))
     changes.extend((None, name, size) for name, size in sizes.items() if name not in seen)
     owners = {}
@@ -155,7 +157,7 @@ def rescan_snapshot(snapshot, storage, *, restore=False, inventory=None, claim=N
         # last batch leaves the missing root discoverable on the next pass.
         index = prefix + CONSTANTS.JSONL_INDEX_FILENAME
         changes.sort(key=lambda change: change[1] == index)
-        plugins = {name[len(prefix) :].split("/", 1)[0] for _, name, _ in changes if "/" in name[len(prefix) :]}
+        plugins = {name[len(prefix) :].split("/", 1)[0] for pk, name, _ in changes if pk is None and "/" in name[len(prefix) :]}
         if plugins:
             results = snapshot.archiveresult_set.filter(plugin__in=plugins).order_by(F("end_ts").desc(nulls_last=True), "-pk")
             owners = manifest_files(results.values_list("pk", "plugin", "output_files"))
@@ -178,9 +180,9 @@ def rescan_snapshot(snapshot, storage, *, restore=False, inventory=None, claim=N
             if pk is None
         }
         with sqlite_immediate_transaction_mode(using), transaction.atomic(using=using):
-            live = settled(type(snapshot)).filter(pk=snapshot.pk, fs_version=snapshot._fs_current_version())
+            live = settled(type(snapshot)).filter(pk=snapshot.pk, fs_version=snapshot.fs_version)
             if repair:
-                live = live.filter(modified_at=snapshot.modified_at, fs_version=snapshot.fs_version, crawl_id=snapshot.crawl_id)
+                live = live.filter(modified_at=snapshot.modified_at, crawl_id=snapshot.crawl_id)
             if not live.select_for_update().exists() or (
                 claim.is_set() if claim is not None else active_upload(f"core.snapshot:{snapshot.pk}")
             ):
