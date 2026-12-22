@@ -412,7 +412,7 @@ class ArchivingConfig(BaseConfigSet):
             r"|^https?://[^?#]+/\?(?:like_comment=[0-9]+&_wpnonce=\w+|"
             r"share=(?:twitter|facebook|reddit|telegram|jetpack-whatsapp|linkedin|pinterest|mastodon|bluesky|pocket|tumblr|email|print|x)(?:&nb=1)?)$"
             r"|^https?://(?:avatars\.githubusercontent\.com/(?:u|in)/|(?:[\w-]+\.)?gravatar\.com/avatar/|yt3\.ggpht\.com/|"
-            r"pbs\.twimg\.com/(?:profile_images|card_img|media)/|sponsored-ads\.amazon\.com/clk/|www\.googleadservices\.com/pagead/).+"
+            r"pbs\.twimg\.com/(?:profile_images|card_img|media)/|www\.googleadservices\.com/pagead/).+"
         ),
         description="Base URL exclusions inherited from the machine or persona. URL_DENYLIST adds crawl-specific exclusions.",
         json_schema_extra={"x-append": True},
@@ -476,12 +476,16 @@ class ArchivingConfig(BaseConfigSet):
 
     @property
     def URL_ALLOWLIST_PTN(self) -> re.Pattern | None:
-        return re.compile(self.URL_ALLOWLIST, CONSTANTS.ALLOWDENYLIST_REGEX_FLAGS) if self.URL_ALLOWLIST else None
+        return self._compile_url_patterns(self.URL_ALLOWLIST) if self.URL_ALLOWLIST else None
 
     @property
     def URL_DENYLIST_PTN(self) -> re.Pattern:
+        return self._compile_url_patterns(self.DEFAULT_URL_DENYLIST + "\n" + self.URL_DENYLIST)
+
+    @staticmethod
+    def _compile_url_patterns(value: str) -> re.Pattern:
         patterns = []
-        for line in (self.DEFAULT_URL_DENYLIST + "\n" + self.URL_DENYLIST).splitlines():
+        for line in value.splitlines():
             pattern = line.strip()
             if not pattern:
                 continue

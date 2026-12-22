@@ -10,7 +10,7 @@ from django.db import migrations
 RULES = {
     "GitHub-Actions-job-logs": r"^https?://github\.com/[^/?#]+/[^/?#]+/actions/runs/[0-9]+/job/[0-9]+\b",
     "GitHub-comparisons": r"^https?://github\.com/[^/?#]+/[^/?#]+/compare/[^?#]+\.\.\.[^?#]+",
-    "Amazon-ads": r"^https?://(?:(?:www\.)?amazon\.com/sspa/click(?:[?#]|$)|aax-[\w-]+\.amazon\.com/x/c/|sponsored-ads\.amazon\.com/clk\?)",
+    "Amazon-ads": r"^https?://(?:(?:www\.)?amazon\.com/sspa/click(?:[?#]|$)|aax-[\w-]+\.amazon\.com/x/c/|sponsored-ads\.amazon\.com/clk[/?])",
     "Amazon-recommendations": (
         r"^https?://(?:www\.)?amazon\.com/(?:[^/?#]+/)?(?:dp|gp/product)/[A-Z0-9]{10}"
         r"(?:/ref=(?:pd_|emc_)|(?:/ref=[^/?#]*)?/?\?(?:[^#]*&)?(?:pd_rd_[a-z]+|pf_rd_[a-z]+)=)"
@@ -43,6 +43,14 @@ def create_rules(apps, schema_editor, *, reverse=False):
                 auth_token="",
                 headers={},
                 keep_last_response=False,
+                num_uses_succeeded=0,
+                num_uses_failed=0,
+                last_response="",
+                last_success=None,
+                last_failure=None,
+                folder_id=None,
+                any_folder=False,
+                relationship="",
                 **defaults,
             ).delete()
         elif not rules.filter(pk=pk).exists():

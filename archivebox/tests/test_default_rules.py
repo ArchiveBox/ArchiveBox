@@ -407,6 +407,8 @@ def test_discovery_rules_filter_children_and_can_be_disabled_individually(initia
     assert crawl.snapshot_set.count() == len(pages) + 1
     assert all(crawl.url_passes_filters(url, depth=0) for url in samples.values())
     assert not any(crawl.url_passes_filters(url, depth=1) for url in samples.values())
+    ad = "https://sponsored-ads.amazon.com/clk/123"
+    assert crawl.url_passes_filters(ad, depth=0) and not crawl.url_passes_filters(ad, depth=1)
 
     for name, url in samples.items():
         rule = Rule.objects.get(name="🚫 Exclude-" + name, enabled=True)
@@ -416,6 +418,7 @@ def test_discovery_rules_filter_children_and_can_be_disabled_individually(initia
         assert response.status_code == 200, response.content
         following = start()
         assert [link for link in samples.values() if following.url_passes_filters(link, depth=1)] == [url]
+        assert following.url_passes_filters(ad, depth=1) == (name == "Amazon-ads")
         assert not crawl.url_passes_filters(url, depth=1)
         rule.enabled = True
         rule.save()

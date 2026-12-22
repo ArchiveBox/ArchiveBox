@@ -325,7 +325,9 @@ def execute_actions(hook, instance, signal, payload) -> bool:
         process = Process(
             machine=Machine.current(),
             parent=Process.current_readonly(),
-            process_type=Process.TypeChoices.HOOK,
+            # Native rule actions run in this worker. Only script actions
+            # launch a hook process with its own environment and timeout.
+            process_type=Process.TypeChoices.HOOK if kind in {"python", "shell"} else Process.TypeChoices.WORKER,
             worker_type="rule",
             timeout=int(webhook_settings.TIMEOUT),
             started_at=timezone.now(),

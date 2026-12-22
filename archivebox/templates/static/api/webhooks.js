@@ -664,9 +664,11 @@
     else if (e.target.classList.contains("config-key")) {
       const changeInput = initial.append_fields.includes(a.key) !== initial.append_fields.includes(e.target.value);
       a.key = e.target.value;
-      if (changeInput) renderActions();
-    }
-    else if (e.target.classList.contains("http-method"))
+      if (changeInput) {
+        if (!initial.append_fields.includes(a.key)) a.value = a.value.replace(/\r?\n/g, " ");
+        renderActions();
+      }
+    } else if (e.target.classList.contains("http-method"))
       a.method = e.target.value;
     else if (e.target.classList.contains("http-headers"))
       a.headers = e.target.value;
