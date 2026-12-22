@@ -138,10 +138,5 @@ def new_crawl(snapshot, action, payload):
         # The chosen seed already exists. ONLY_NEW still applies to links
         # discovered by this crawl, just as it does for scheduled discovery.
         seed = Snapshot.objects.create(crawl=crawl, url=url, folder_id=snapshot.folder_id, config=overrides, notes=snapshot.notes)
-        inherited = snapshot.tags.all()
-        # Auto-retry copies the source tags before the next attempt runs.
-        # Only the new document can tell us whether that attempt was blocked.
-        if payload["event"] == "CAPTURE_COMPLETED" and action.get("tags") == "retry":
-            inherited = inherited.exclude(name__iexact="blocked")
-        seed.add_tag_ids(inherited.values_list("pk", flat=True))
+        seed.add_tag_ids(snapshot.tags.values_list("pk", flat=True))
     return {"crawl_id": str(crawl.pk), "snapshot_id": str(seed.pk)}

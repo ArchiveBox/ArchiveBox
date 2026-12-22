@@ -123,62 +123,6 @@ def plugin_count(name):
     return Coalesce(models.Subquery(counts.values("total")), 0)
 
 
-# Match page headings, not articles that mention a WAF, CAPTCHA or HTTP code.
-# Some challenges (including Akamai denials and OpenReview) return HTTP 200.
-BLOCKED_TITLE = (
-    r"^\s*(?:just a moment|attention required!?\s*\|\s*cloudflare|vercel security checkpoint|"
-    r"checking your (?:browser(?: before accessing)?|connection)|verifying your browser|human verification|security check|"
-    r"making sure you['’]re not a bot|are you a human\??|are you human\??|bot verification|"
-    r"you have been blocked|sorry, you have been blocked|the request could not be satisfied|"
-    r"incapsula incident id(?:: [0-9-]+)?|sucuri website firewall|datadome captcha|captcha delivery|"
-    r"security check required|aws waf captcha|captcha required|please complete the security check|"
-    r"please enable (?:js|javascript) and disable any ad blocker|enable javascript and cookies to continue|"
-    r"(?:please )?verify (?:that )?you(?:'re| are) (?:a )?(?:human|real user)|let['’]s confirm you are human|"
-    r"(?:bloomberg - )?are you a robot\??|captcha (?:check|challenge)|robot check|pardon our interruption|"
-    r"access (?:denied|blocked)|access to this page has been denied|request (?:blocked|rejected)|blocked|"
-    r"forbidden|too many requests|service unavailable|bad gateway|gateway time-?out|internal server error|"
-    r"(?:page |site |post |file )?not found|page (?:unavailable|not available)|error: doi not found|"
-    r"error (?:400 \(bad request\)|404 \(not found\))!!1?|"
-    r"(?:error )?[45][0-9]{2}(?::? (?:page not found|not found|forbidden|access denied|too many requests|internal server error))?|"
-    r"log ?in|log into facebook|log in or sign up to view|sign in(?: to (?:continue|cern|your account))?|"
-    r"sign in or create an account|authentication required|login required)"
-    r"[.…!]*(?:\s*$|\s+[|•・·–—-]\s+)"
-)
-# Only match path segments in the settled URL. The initial request, an OAuth
-# round trip, and a return URL in the query string are not landing pages.
-AUTH_URL = r"https?://[^?#\s]+/(?:log[-_]?in|sign[-_]?in|signing|auth|authenticate|oauth2?|sso)(?:[/;?#\s]|$)"
-
-
-def blocked_snapshots() -> Q:
-    from archivebox.core.models import ArchiveResult
-
-    results = ArchiveResult.objects.filter(snapshot_id=OuterRef("pk"))
-    # A saved bookmark title can outlive a shorter rendered title. Prefer the
-    # title hook's final result, including when a challenge has cleared.
-    titles = results.filter(plugin="title", status="succeeded").exclude(output_str="")
-
-    # Only the navigation hook reports the main document. Other plugins can
-    # fail on assets or third-party services even for a successful capture.
-    # Retries update the unique (snapshot, plugin, hook_name) row in place.
-    navigation = results.filter(plugin="chrome", hook_name="on_Snapshot__30_chrome_navigate")
-    error = navigation.filter(status="failed").filter(
-        Q(output_str__regex=r"^HTTP [45][0-9]{2}(:| |$)")
-        | Q(output_str__contains="net::ERR_HTTP_RESPONSE_CODE_FAILURE")
-        | Q(output_json__status__gte=400, output_json__status__lt=600),
-    )
-    # Chrome records the settled URL on the Page loaded line. Ignore progress
-    # messages about earlier attempts and the CAPTCHA solver's success count.
-    loaded = navigation.filter(status="succeeded")
-    login = loaded.filter(process__stdout__iregex=rf"(?:^|\n)Page loaded: {AUTH_URL}")
-    challenge = loaded.filter(output_str__endswith="(Cloudflare challenge unsolved)")
-    return (
-        Q(Exists(error))
-        | Q(Exists(titles.filter(output_str__iregex=BLOCKED_TITLE)))
-        | (~Q(Exists(titles)) & (Q(title__iregex=BLOCKED_TITLE) | Q(Exists(challenge))))
-        | (~Q(url__iregex="^" + AUTH_URL) & Q(Exists(login)))
-    )
-
-
 class RuleQuery:
     def __init__(self, folders=None, *, validate=False, freeze_limits=False):
         self._folders = folders
@@ -306,7 +250,6 @@ class RuleQuery:
                 "units": [],
             },
         ]
-        result.append(dict(name="blocked", label="Blocked", type="boolean", operators=["exact", "not_exact"], choices=[], units=[]))
         return result
 
     def folder(self, folder_id, stack=()):
@@ -433,10 +376,6 @@ class RuleQuery:
             spec = self.specs.get(name)
             if not spec or lookup not in spec["operators"]:
                 raise ValidationError("Choose a supported model field and comparison.")
-            if name == "blocked":
-                expected = models.BooleanField().clean(value, None)
-                blocked = blocked_snapshots()
-                return blocked if expected == (lookup == "exact") else ~blocked
             if name in PLUGIN_COUNTS:
                 if isinstance(value, str) and value in PLUGIN_COUNTS:
                     rhs = plugin_count(value)
