@@ -1498,52 +1498,6 @@ assert not checkpoint_path(storage, crawl).exists()
     )
     run_archivebox_cmd(["manage", "shell", "-c", check_index], cwd=nodes[0][0], env=nodes[0][1], check=True)
 
-    # Reproduce an upgrade with a plugin-only catalog. Both peers start
-    # with the same incomplete database, one with an abandoned local copy.
-    gap = (
-        capture
-        + """
-assert not index.exists()
-assert (remote / "index.jsonl").is_file()
-assert File.objects.filter(snapshot=snapshot, path__endswith="/index.jsonl").delete()[0] == 1
-assert File.objects.filter(snapshot=snapshot, archiveresult__isnull=False).exists()
-"""
-    )
-    run_archivebox_cmd(["manage", "shell", "-c", gap], cwd=nodes[1][0], env=nodes[1][1], check=True)
-    start = (
-        common
-        + """
-from archivebox.storage.workers import run
-with override_settings(ARCHIVE_STORAGE_UPLOAD=False):
-    run()
-"""
-    )
-    workers = []
-    try:
-        for data, env in nodes[:2]:
-            workers.append(run_archivebox_cmd(["manage", "shell", "-c", start], cwd=data, env=env, wait=False))
-        verify = (
-            capture
-            + """
-import time
-deadline = time.monotonic() + 15
-rows = File.objects.filter(snapshot=snapshot, path__endswith="/index.jsonl")
-while not rows.exists():
-    assert time.monotonic() < deadline, "storage worker missed the remote manifest"
-    time.sleep(0.05)
-entry = rows.get()
-assert entry.archiveresult_id is None and entry.size == (remote / "index.jsonl").stat().st_size
-assert not index.exists()
-assert (remote / "screenshot/screenshot.png").read_bytes() == b"second attempt"
-"""
-        )
-        run_archivebox_cmd(["manage", "shell", "-c", verify], cwd=nodes[1][0], env=nodes[1][1], check=True)
-        assert all(worker.poll() is None for worker in workers)
-    finally:
-        for worker in workers:
-            worker.terminate()
-            worker.communicate(timeout=15)
-
 
 @pytest.mark.parametrize("engine", ["sqlite", "postgres"])
 def test_unreadable_db_cannot_boot_with_local_storage(tmp_path, engine):

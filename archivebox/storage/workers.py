@@ -957,23 +957,6 @@ def run(*, previews=False):
                         continue
                     except Exception:
                         logger.exception("Preview upload failed for Snapshot %s", capture.pk)
-
-    # Remote-only captures never reach the local upload walk. Check their
-    # catalog separately so a slow LIST cannot delay new seals or deletions.
-    def follow_catalog():
-        from django.db import connections
-        from .maintenance import reconcile_catalog
-
-        while True:
-            try:
-                reconcile_catalog(storage)
-            except Exception:
-                logger.exception("Unable to check the storage catalog")
-            finally:
-                connections.close_all()
-            time.sleep(timedelta(days=1).total_seconds())
-
-    Thread(target=follow_catalog, name="storage-catalog", daemon=True).start()
     # In-memory timestamps avoid opening checkpoints for unchanged captures.
     verified = {}
     retry = set()

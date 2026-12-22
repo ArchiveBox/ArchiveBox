@@ -1,19 +1,17 @@
-"""Catalog reconciliation and explicit storage operations for archivebox update."""
+"""Explicit storage operations for archivebox update."""
 
 import logging
-from concurrent.futures import ThreadPoolExecutor
 from itertools import batched
 
 import click
 from abx_dl.output_files import guess_mimetype
 from django.db import connections, transaction
-from django.db.models import Exists, F, OuterRef
 
 from archivebox.config.constants import CONSTANTS
 from archivebox.misc.db import sqlite_immediate_transaction_mode
 
-from .backends import DOWNLOAD_WORKERS, archive_storage, valid_name
-from .inventory import insert_files, manifest_files
+from .backends import archive_storage, valid_name
+from .inventory import insert_files
 from .models import File
 
 logger = logging.getLogger(__name__)
@@ -45,35 +43,26 @@ def remote_files(remote, prefix, *, links=None):
                 yield directory + child, remote.size(directory + child)
 
 
-def snapshot_inventory(snapshot, storage, *, require_index=False):
-    # A cold node cannot choose a legacy spelling from its local disk.
-    # Keep the layouts separate, even when one contains a partial upload.
-    roots = snapshot.storage_path_candidates()
-    if not require_index:
-        roots = (snapshot.output_dir, *roots)
-    for root in dict.fromkeys(roots):
-        prefix = root.relative_to(CONSTANTS.ARCHIVE_DIR).as_posix() + "/"
-        if not valid_name(prefix[:-1]):
-            raise ValueError(prefix)
-        links = set()
-        sizes = dict(remote_files(storage.remote, prefix, links=links))
-        if require_index:
-            if sizes.get(prefix + CONSTANTS.JSONL_INDEX_FILENAME):
-                return prefix, sizes, links
-        elif sizes or links:
-            return prefix, sizes, links
-    if not require_index:
-        return roots[0].relative_to(CONSTANTS.ARCHIVE_DIR).as_posix() + "/", {}, set()
-    return None
-
-
-def rescan_snapshot(snapshot, storage, *, restore=False, inventory=None):
+def rescan_snapshot(snapshot, storage, *, restore=False):
     from .workers import active_upload, settled
 
-    repair = inventory is not None
-    listing = inventory or snapshot_inventory(snapshot, storage)
-    assert listing is not None
-    prefix, sizes, links = listing
+    prefix = snapshot.output_dir.relative_to(CONSTANTS.ARCHIVE_DIR).as_posix() + "/"
+    if not valid_name(prefix[:-1]):
+        raise ValueError(prefix)
+    # Finish listing before taking any database locks. A partial listing must
+    # never remove records belonging to a different machine's pending upload.
+    links = set()
+    sizes = dict(remote_files(storage.remote, prefix, links=links))
+    if not sizes and not links and snapshot.fs_migration_needed:
+        # A cold node has no local directory to select a legacy spelling.
+        # Preserve the current layout's precedence and never mix two roots.
+        for root in snapshot.storage_path_candidates():
+            candidate = root.relative_to(CONSTANTS.ARCHIVE_DIR).as_posix() + "/"
+            if candidate != prefix:
+                sizes = dict(remote_files(storage.remote, candidate, links=links))
+                if sizes or links:
+                    prefix = candidate
+                    break
     # Finish reading before writing. Django wraps even a batched bulk_update
     # in a single transaction, so commit each group independently.
     rows = File.objects.filter(snapshot=snapshot)
@@ -82,20 +71,9 @@ def rescan_snapshot(snapshot, storage, *, restore=False, inventory=None):
     for pk, name, previous in rows.values_list("pk", "path", "size").iterator():
         if name in sizes:
             seen.add(name)
-            if not repair and sizes[name] != previous:
+            if sizes[name] != previous:
                 changes.append((pk, name, sizes[name]))
     changes.extend((None, name, size) for name, size in sizes.items() if name not in seen)
-    owners = {}
-    if repair:
-        # Only attach owners to objects actually present. A crash before the
-        # last batch leaves the missing root discoverable on the next pass.
-        index = prefix + CONSTANTS.JSONL_INDEX_FILENAME
-        changes.sort(key=lambda change: change[1] == index)
-        plugins = {name[len(prefix) :].split("/", 1)[0] for _, name, _ in changes if "/" in name[len(prefix) :]}
-        if plugins:
-            results = snapshot.archiveresult_set.filter(plugin__in=plugins).order_by(F("end_ts").desc(nulls_last=True), "-pk")
-            owners = manifest_files(results.values_list("pk", "plugin", "output_files"))
-            owners.pop(CONSTANTS.JSONL_INDEX_FILENAME, None)
 
     using = rows.db
     connection = connections[using]
@@ -103,21 +81,14 @@ def rescan_snapshot(snapshot, storage, *, restore=False, inventory=None):
     for batch in batched(changes, 500) if changes else [()]:
         updates = [(size, pk) for pk, name, size in batch if pk is not None]
         missing = {
-            name: dict(
-                snapshot_id=snapshot.pk,
-                archiveresult_id=owners.get(name[len(prefix) :], (None,))[0],
-                path=name,
-                size=size,
-                mimetype=guess_mimetype(name),
-            )
+            name: dict(snapshot_id=snapshot.pk, archiveresult_id=None, path=name, size=size, mimetype=guess_mimetype(name))
             for pk, name, size in batch
             if pk is None
         }
         with sqlite_immediate_transaction_mode(using), transaction.atomic(using=using):
-            live = settled(type(snapshot)).filter(pk=snapshot.pk)
-            if repair:
-                live = live.filter(modified_at=snapshot.modified_at, fs_version=snapshot.fs_version, crawl_id=snapshot.crawl_id)
-            if not live.select_for_update().exists() or active_upload(f"core.snapshot:{snapshot.pk}"):
+            if not settled(type(snapshot)).select_for_update().filter(pk=snapshot.pk).exists() or active_upload(
+                f"core.snapshot:{snapshot.pk}",
+            ):
                 raise OSError(f"Snapshot {snapshot.pk} is busy")
             if missing:
                 # A backfill may have registered these names during the listing.
@@ -149,90 +120,9 @@ def rescan_snapshot(snapshot, storage, *, restore=False, inventory=None):
     return prefix.rstrip("/")
 
 
-def pending_deletions():
-    from django.core import signing
-    from archivebox.machine.models import Process
-    from .cleanup import destination
-
-    # Result deletion removes the File rows before the remote objects. Don't
-    # import those objects again while the signed cleanup job is outstanding.
-    jobs = Process.objects.filter(process_type="worker", worker_type="storage-delete", status="queued")
-    target = destination()
-    pending = set()
-    for cmd in jobs.values_list("cmd", flat=True).iterator():
-        owner, model, pk, _, _ = signing.loads(cmd[0], salt="storage-delete")
-        if owner == target and model == "core.snapshot":
-            pending.add(pk)
-    return pending
-
-
-def missing_indexes():
-    from random import randrange
-    from django.db.models import Q, Subquery
-    from archivebox.core.models import Snapshot
-    from .workers import sealed_without_lease, with_snapshot_paths
-
-    # Start peers at different points, then wrap. No node owns a permanent
-    # partition, so offline nodes never strand work. Concurrent discoveries
-    # converge under the same short snapshot locks as an explicit rescan.
-    rows = with_snapshot_paths(sealed_without_lease(Snapshot)).order_by("pk")
-    files = File.objects.filter(snapshot_id=OuterRef("pk"))
-    # New uploads register the root first. Let the FK lookup stop there
-    # instead of checking every key of every healthy capture on every node.
-    indexes = files.filter(path__endswith="/" + CONSTANTS.JSONL_INDEX_FILENAME)
-    rows = rows.annotate(has_files=Q(output_size__gt=0) | Exists(files), manifest=Subquery(indexes.values("path")[:1]))
-    offset = randrange(rows.count() or 1)
-    start = rows.values_list("pk", flat=True)[offset : offset + 1].first()
-    if start is None:
-        return
-    for selection in (rows.filter(pk__gte=start), rows.filter(pk__lt=start)):
-        for page in batched(selection.paged_iterator(chunk_size=256), 256):
-            candidates = {}
-            ambiguous = []
-            for snapshot in page:
-                if snapshot.has_retry_plugins or not (snapshot.downloaded_at or snapshot.has_files):
-                    continue
-                if snapshot.manifest:
-                    if (CONSTANTS.ARCHIVE_DIR / snapshot.manifest).parent in snapshot.storage_path_candidates():
-                        continue
-                    # A plugin may have registered its own
-                    # index.jsonl before the snapshot root.
-                    ambiguous.append(snapshot.pk)
-                candidates[snapshot.pk] = snapshot
-            roots = File.objects.filter(snapshot_id__in=ambiguous, path__endswith="/" + CONSTANTS.JSONL_INDEX_FILENAME)
-            for pk, name in roots.values_list("snapshot_id", "path"):
-                if pk in candidates and (CONSTANTS.ARCHIVE_DIR / name).parent in candidates[pk].storage_path_candidates():
-                    del candidates[pk]
-            if candidates:
-                pending = pending_deletions()
-                yield from (s for s in candidates.values() if str(s.pk) not in pending)
-
-
-def reconcile_catalog(storage):
-    # Only LISTs run concurrently. Bound the number of inventories in memory
-    # and keep database writes on a single connection.
-    repaired = missing = 0
-    with ThreadPoolExecutor(max_workers=DOWNLOAD_WORKERS) as pool:
-        for batch in batched(missing_indexes(), DOWNLOAD_WORKERS):
-            pending = {s: pool.submit(snapshot_inventory, s, storage, require_index=True) for s in batch}
-            for snapshot, future in pending.items():
-                try:
-                    listing = future.result()
-                    if listing is None:
-                        missing += 1
-                        continue
-                    rescan_snapshot(snapshot, storage, inventory=listing)
-                    repaired += 1
-                    if repaired % 100 == 0:
-                        logger.info("Storage catalog reconciled %d snapshots", repaired)
-                except Exception:
-                    logger.exception("Unable to reconcile snapshot %s", snapshot.pk)
-    logger.info("Storage catalog reconciled %d snapshots, %d missing index.jsonl", repaired, missing)
-
-
 def update_storage(snapshots, action, *, batch_size):
     from archivebox.core.collection_dedupe import deduplicate_sealed
-    from .workers import settled, upload_capture, with_snapshot_paths
+    from .workers import settled, upload_capture
 
     selected = snapshots.filter(pk__in=settled(snapshots.model).values("pk"))
     if action == "backfill":
@@ -241,32 +131,33 @@ def update_storage(snapshots, action, *, batch_size):
 
         # Fetch only the fields needed to resolve historical directory layouts.
         # A single crawl's URL list can otherwise dwarf the entire page.
-        selected = with_snapshot_paths(selected.prefetch_related(None))
-        storage = archive_storage()
+        selected = (
+            selected.prefetch_related(None)
+            .select_related("crawl__created_by")
+            .only(
+                "id",
+                "fs_version",
+                "timestamp",
+                "url",
+                "bookmarked_at",
+                "created_at",
+                "downloaded_at",
+                "crawl__created_by__username",
+            )
+        )
         batch_size = min(64, max(1, batch_size))
         completed = failed = 0
         for page in batched(selected.paged_iterator(chunk_size=batch_size), batch_size):
             missing = []
             register_snapshots(page, ArchiveResult, File, selected.db, missing_indexes=missing)
-            deleting = pending_deletions() if missing and storage.remote else set()
-            for snapshot in page:
-                if snapshot.pk in missing:
-                    try:
-                        if str(snapshot.pk) in deleting:
-                            raise OSError("Pending storage deletion")
-                        listing = snapshot_inventory(snapshot, storage, require_index=True) if storage.remote else None
-                        if listing is None:
-                            raise FileNotFoundError("Missing index.jsonl")
-                        rescan_snapshot(snapshot, storage, inventory=listing)
-                    except Exception as error:
-                        click.echo(f"Snapshot {snapshot.pk}: {error}", err=True)
-                        failed += 1
-                        continue
-                completed += 1
+            for pk in missing:
+                click.echo(f"Snapshot {pk} has no registered or local index.jsonl", err=True)
+            completed += len(page) - len(missing)
+            failed += len(missing)
             click.echo(f"Registered {completed} snapshots through {page[-1].timestamp}")
         if failed:
             raise click.ClickException(
-                f"Storage backfill failed for {failed} snapshots. Check index.jsonl on the capture node or in remote storage.",
+                f"Missing index.jsonl for {failed} snapshots. Run backfill on the capture node or use --storage rescan for remote files.",
             )
         click.echo(f"Storage backfill completed for {completed} snapshots")
         return

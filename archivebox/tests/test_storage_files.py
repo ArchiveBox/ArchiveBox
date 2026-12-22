@@ -65,8 +65,7 @@ def test_upload_reads_one_snapshot_catalog_without_server_cursors(snapshot):
 
 
 @pytest.mark.django_db(transaction=True)
-@pytest.mark.parametrize("version", ["0.9.0", "0.9.4", "0.9.5"])
-def test_backfill_requires_the_snapshot_manifest_before_registering_plugin_outputs(snapshot, tmp_path, version):
+def test_backfill_requires_the_snapshot_manifest_before_registering_plugin_outputs(snapshot, tmp_path):
     import click
     from django.utils import timezone
     from archivebox.storage.maintenance import update_storage
@@ -77,9 +76,8 @@ def test_backfill_requires_the_snapshot_manifest_before_registering_plugin_outpu
         status="succeeded",
         output_files={"index.jsonl": {"size": 3}},
     )
-    snapshot.fs_version = version
     snapshot.downloaded_at = timezone.now()
-    snapshot.save(update_fields=["downloaded_at", "fs_version"])
+    snapshot.save(update_fields=["downloaded_at"])
     assert snapshot.seal()
     snapshot.write_index_jsonl()
     root = snapshot.output_dir

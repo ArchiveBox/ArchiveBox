@@ -56,17 +56,6 @@ def snapshot_inputs(snapshot, scratch, accepts):
     storage = archive_storage()
     prefix = root.relative_to(CONSTANTS.ARCHIVE_DIR).as_posix()
     files = dict(storage.children(prefix))
-    if "index.jsonl" not in files and snapshot.fs_migration_needed:
-        # A cold peer has no local directory to select a legacy spelling.
-        # Only a registered root can select another prefix for this job.
-        for candidate in snapshot.storage_path_candidates():
-            if candidate == root:
-                continue
-            alternate = candidate.relative_to(CONSTANTS.ARCHIVE_DIR).as_posix()
-            recorded = dict(storage.children(alternate))
-            if "index.jsonl" in recorded:
-                prefix, files = alternate, recorded
-                break
     if not files:
         if not settings.ARCHIVE_STORAGE_UPLOAD and root.is_dir():
             return root
