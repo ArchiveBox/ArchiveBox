@@ -565,6 +565,9 @@ def read_only(instruction):
     assert browser.get('/admin/login/').status_code == 200
     logged_in = submit('/admin/login/', username=admin.username, password='test-login', next='/admin/core/snapshot/')
     assert logged_in.status_code == 302 and logged_in.url == '/admin/core/snapshot/', logged_in.status_code
+    # The redirect may hit a different worker with its own cached readiness.
+    redirected = peer.get(logged_in.url)
+    assert redirected.status_code == 200 and redirected.wsgi_request.user.pk == admin.pk, redirected.status_code
     page = browser.get(logged_in.url)
     assert page.wsgi_request.user.pk == admin.pk and instruction.encode() in page.content
     admin.refresh_from_db()
@@ -598,6 +601,9 @@ def read_only(instruction):
     assert not Tag.objects.filter(name='migration-test').exists()
     assert not APIToken.objects.filter(created_by=admin).exists()
 
+peer = Client(HTTP_HOST='admin.archivebox.localhost:8000')
+peer.cookies = browser.cookies
+assert peer.get('/ready/').status_code == 200
 with migration_lock():
     read_only("DB is migrating")
 # Keep serving from the same worker after the migrating process exits.

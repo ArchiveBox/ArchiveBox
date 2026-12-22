@@ -77,6 +77,12 @@ def HealthCheckMiddleware(get_response):
     return middleware
 
 
+def _has_signed_session(request):
+    # Django's DB keys are alphanumeric. This only selects the backend.
+    # Django still verifies the signature before loading any session data.
+    return ":" in request.COOKIES.get(settings.SESSION_COOKIE_NAME, "")
+
+
 class MigrationMiddleware:
     message = "Some actions disabled during maintenance."
     session_paths = {
@@ -102,7 +108,15 @@ class MigrationMiddleware:
         checked, read_only = self.cached
         now = monotonic()
         ready = request.path_info == "/ready/" and request.method in ("GET", "HEAD")
-        if ready or not read or request.path_info.startswith(("/web/", "/admin/core/snapshot/replay-auth/")) or now - checked >= 1:
+        # A peer may have issued a maintenance login since our last check.
+        # Recheck before discarding its cookie on the first redirect.
+        if (
+            ready
+            or not read
+            or request.path_info.startswith(("/web/", "/admin/core/snapshot/replay-auth/"))
+            or now - checked >= 1
+            or (not read_only and _has_signed_session(request))
+        ):
             try:
                 read_only = collection_read_only()
             except (DatabaseError, OSError):
@@ -151,7 +165,7 @@ class ArchiveBoxSessionMiddleware(SessionMiddleware):
         # SQLite read snapshot. Keep existing DB sessions readable, but use
         # Django's signed cookies for new logins only while read-only. A
         # writable node must never accept these as a normal login.
-        signed = ":" in key
+        signed = _has_signed_session(request)
         if getattr(request, "migration_warning", "") and (signed or not key or request.method == "POST"):
             request.session = SignedCookieSession(key if signed else None)
         elif signed:
