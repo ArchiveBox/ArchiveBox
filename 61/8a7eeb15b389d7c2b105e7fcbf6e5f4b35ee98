@@ -1,0 +1,35 @@
+archivebox/plugins/updates.py
+  s_3edee46b0f31d6::t_ce0ea487f8b533 36,65,120,193-196
+archivebox/tests/test_postgres_backend.py
+  s_3edee46b0f31d6::t_5f9923a356d5cb 1683,1691-1692,1695-1699,1705,1710,1799-1808
+  s_3edee46b0f31d6::t_1378106fece37f 1752-1765
+  s_3edee46b0f31d6::t_34cb4010a97371 1680,1684-1690,1809-1815
+archivebox/tests/test_storage_update.py
+  s_3edee46b0f31d6::t_e5c16c068c84b8 79-110,113-117,119-132
+  s_3edee46b0f31d6::t_0a51ef228ad3da 111-112,118
+  s_3edee46b0f31d6::t_c129aa4db13f1b 78
+archivebox/storage/inventory.py
+  s_3edee46b0f31d6::t_51d65ea4a28dc2 130-131,134-135
+archivebox/storage/workers.py
+  s_3edee46b0f31d6::t_30fc7df85ef1d1 471
+  s_3edee46b0f31d6::t_10f7ca52ea78ea 356-357,375,377,996-997
+  s_3edee46b0f31d6::t_3b99ad5ebd7c2c 473,475,477,503-512,704,1002
+  s_3edee46b0f31d6::t_fb2b322f18ea4b 358-360,363,365-374,376,659
+  s_3edee46b0f31d6::t_7318d526e19321 378-381,441,472,513-516,595-599,610,623-625,640,660-664,675,705-709,718,998,1000-1001
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "618a7eeb15b389d7c2b105e7fcbf6e5f4b35ee98",
+  "prompts": {},
+  "sessions": {
+    "s_3edee46b0f31d6": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a28380-f9c0-78b0-892c-7fe6b1158a07",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
