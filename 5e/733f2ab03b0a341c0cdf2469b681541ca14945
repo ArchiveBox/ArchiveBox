@@ -1,0 +1,21 @@
+archivebox/tests/test_replay_admission.py
+  s_d23419ef57a14f::t_6fe89ea5e5f15f 656,676-678
+archivebox/workers/resource_admission.py
+  s_d23419ef57a14f::t_9037c272eb45e9 656-658
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "5e733f2ab03b0a341c0cdf2469b681541ca14945",
+  "prompts": {},
+  "sessions": {
+    "s_d23419ef57a14f": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a29f44-3f42-7ae2-8727-b615b7cef8c3",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
