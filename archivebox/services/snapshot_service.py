@@ -166,6 +166,7 @@ def finalize_completed_snapshot(
     *,
     owned_retry_at,
     consumed_retry_plugins: list[str] | None = None,
+    retry_at: datetime | None = None,
     published_modified_at: datetime | None = None,
     error: str = "",
 ) -> None:
@@ -185,6 +186,22 @@ def finalize_completed_snapshot(
     # time. Only seal the exact selection that finished.
     if sorted(snapshot.config.get("RETRY_PLUGINS", [])) != sorted(consumed_retry_plugins or []):
         return
+    # Release the lease only at completion, after every writer has stopped.
+    # A cancellation or user reschedule wins over an upstream retry.
+    if (
+        retry_at
+        and not error
+        and snapshot.status == snapshot.StatusChoices.STARTED
+        and snapshot.crawl.status in snapshot.crawl.RUNNABLE_STATES
+        and _crawl_limit_stop_reason(snapshot.crawl) not in ("crawl_max_size", "crawl_timeout")
+    ):
+        type(snapshot).objects.filter(pk=snapshot.pk, status=snapshot.status, retry_at=owned_retry_at, config=snapshot.config).update(
+            status=snapshot.StatusChoices.QUEUED,
+            retry_at=retry_at,
+            downloaded_at=None,
+            modified_at=timezone.now(),
+        )
+        return
     snapshot.seal(modified_at=completed_modified_at)
 
 
@@ -202,6 +219,7 @@ class SnapshotService(BaseService):
         self.crawl_id = crawl_id
         self.interrupted = interrupted
         self._run_ownership: dict[str, tuple[str, object, list[str], datetime | None]] = {}
+        self.retries: dict[str, datetime] = {}
         self._ownership_lock = asyncio.Lock()
         super().__init__(bus)
         self.bus.on(SnapshotEvent, self.on_SnapshotEvent)
@@ -373,10 +391,12 @@ class SnapshotService(BaseService):
         if self.interrupted is not None and self.interrupted():
             return
         _, owned_retry_at, retry_plugins, published_modified_at = ownership
+        retry_at = self.retries.pop(snapshot_id, None)
         await sync_to_async(finalize_completed_snapshot, thread_sensitive=True)(
             event.snapshot_id,
             owned_retry_at=owned_retry_at,
             consumed_retry_plugins=retry_plugins,
+            retry_at=None if snapshot_id in self.stopping else retry_at,
             published_modified_at=published_modified_at,
             error=event.error,
         )

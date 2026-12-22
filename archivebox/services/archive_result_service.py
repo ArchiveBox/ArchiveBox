@@ -130,6 +130,7 @@ def _with_hook_result(snapshots, plugin, hook_name):
 def _save_archiveresult_event_to_db(
     event: ArchiveResultEvent,
     process_started: ProcessStartedEvent | ProcessCompletedEvent | None,
+    retries=None,
 ) -> Snapshot | None:
     """Project one ArchiveResultEvent with a single thread-sensitive ORM hop.
 
@@ -239,6 +240,18 @@ def _save_archiveresult_event_to_db(
 
     with _perf_span("archivebox.ArchiveResultService.on_ArchiveResultEvent.result_get_or_create"):
         result = getattr(snapshot, "hook_result", None)
+        # Preserve Chrome's single retry across process and runner restarts.
+        # The same failure can arrive twice (stdout and exit reconciliation).
+        # The first stored deadline also identifies the subsequent attempt.
+        hint = (event.output_json or {}).get("retry_at")
+        if event.status == "failed" and isinstance(hint, str):
+            deadline = parse_event_datetime(hint)
+            if deadline and timezone.is_aware(deadline):
+                defaults["retry_at"] = deadline
+                if retries is not None and not (result and result.retry_at):
+                    retries[str(event.snapshot_id)] = deadline
+        elif result and result.retry_at:
+            defaults["retry_at"] = None
         subscribed = snapshot.hook_subscribed
         if result is None:
             result, _created = ArchiveResult.create_by_hook(
@@ -354,7 +367,8 @@ class ArchiveResultService(BaseService):
     LISTENS_TO = [ArchiveResultEvent]
     EMITS = []
 
-    def __init__(self, bus):
+    def __init__(self, bus, *, retries=None):
+        self.retries = retries
         # A crawl can project hundreds of thousands of hook results. Completed
         # keys must not retain one lock forever; holders and waiters keep their
         # local strong reference until projection ends, preserving serialization.
@@ -389,7 +403,9 @@ class ArchiveResultService(BaseService):
             # Django write. Finish this hook's reported outcome under its lock
             # before propagating cancellation, or snapshot cleanup will see
             # STARTED and mark a completed capture as failed.
-            write = asyncio.create_task(sync_to_async(_save_archiveresult_event_to_db, thread_sensitive=True)(event, process_started))
+            write = asyncio.create_task(
+                sync_to_async(_save_archiveresult_event_to_db, thread_sensitive=True)(event, process_started, self.retries),
+            )
             try:
                 snapshot = await asyncio.shield(write)
             except asyncio.CancelledError:

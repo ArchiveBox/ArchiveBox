@@ -1050,6 +1050,11 @@ def get_config(
                 for key, value in persona_config.items()
                 if scope_by_key.get(key) == _SCOPE_CRAWL_EXECUTION or key not in crawl_keys
             }
+        # A Persona can override one domain without discarding Machine defaults.
+        limits = persona_config.get("BANDWIDTH_RATE_LIMITS")
+        machine_limits = scope_overrides.get("BANDWIDTH_RATE_LIMITS", config_data.get("BANDWIDTH_RATE_LIMITS"))
+        if isinstance(limits, dict) and isinstance(machine_limits, dict):
+            persona_config["BANDWIDTH_RATE_LIMITS"] = {**machine_limits, **limits}
         scope_overrides.update(persona_config)
 
     if crawl is not None and crawl.config and not crawl_config_base:

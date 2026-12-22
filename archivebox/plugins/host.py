@@ -635,6 +635,31 @@ class ArchiveBoxHost:
         self._require_collection_admin(request)
         return {url: domain_label_from_key(key) for url in urls[:256] if (key := domain_key_from_url(url))}
 
+    @staticmethod
+    def recent_snapshot_starts(*, display=False):
+        """Read at most 512 recent hook rows before joining their network identity."""
+        from archivebox.core.domain_grouping import domain_label_from_key
+        from archivebox.core.models import ArchiveResult
+
+        recent = ArchiveResult.objects.filter(start_ts__isnull=False).order_by("-start_ts", "-id").values("pk")[:512]
+        # A capture launches several processes. Count it once, at its first
+        # observed start, even when a later renderer or parser finishes much later.
+        fields = ["snapshot_id", "snapshot__reversed_domain", "process__iface__ip_public", "start_ts", "retry_at"]
+        if display:
+            fields += ["snapshot__crawl__persona__name", "snapshot__crawl__persona__config__BANDWIDTH_RATE_LIMITS"]
+        starts = {}
+        for pk, key, ip, start, retry, *persona in ArchiveResult.objects.filter(pk__in=recent).order_by().values_list(*fields):
+            if not ip or ip == "127.0.0.1" or not key:
+                continue
+            item = starts.get((pk, ip))
+            if item is None:
+                item = starts[pk, ip] = [ip, domain_label_from_key(key), start.timestamp(), 0, *persona]
+            else:
+                item[2] = min(item[2], start.timestamp())
+            if retry:
+                item[3] = max(item[3], retry.timestamp())
+        return starts.values()
+
     def process_records(self, request, *, after=None, ids=(), limit=128):
         """Bounded current-machine processes plus newly created lifecycle rows."""
         from archivebox.machine.models import Machine, Process

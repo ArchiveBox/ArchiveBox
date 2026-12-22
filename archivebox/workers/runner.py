@@ -339,6 +339,7 @@ class CrawlRunner:
         self._requeue_on_pressure = (not wait_for_resources or schedule_all_crawls) and not uses_crawl_claims()
         self.on_admission = on_admission
         self.claimed_snapshot = claimed_snapshot
+        self.admit_snapshot = None
         self._scheduler_yielded = False
         self.show_progress = show_progress
         self.interactive_interrupts = interactive_interrupts
@@ -359,7 +360,7 @@ class CrawlRunner:
         self.shared_files = hasattr(self.process_service, "shared_file") and hasattr(results, "shared_file")
         if self.shared_files:
             self.process_service.shared_file = results.shared_file = _shared_download
-        self.results = ArchiveResultService(self.bus)
+        self.results = ArchiveResultService(self.bus, retries=self.snapshot_service.retries)
         self.requested_plugins = selected_plugins
         self.selected_plugins = selected_plugins
         self.initial_snapshot_ids = snapshot_ids
@@ -1101,6 +1102,10 @@ class CrawlRunner:
             .exclude(id__in=active_snapshot_ids)
             .order_by("depth", "created_at", "pk")
         )
+        if self.admit_snapshot:
+            from archivebox.crawls.base_algorithm import ready_snapshots
+
+            return ready_snapshots(pending, slots, self.admit_snapshot, self.crawl.pk)
         return self.algorithm.pending_snapshot_ids(pending, snapshots.filter(pk__in=active_snapshot_ids), slots)
 
     async def enqueue_pending_snapshots_from_projection(self) -> None:
@@ -1268,6 +1273,9 @@ class CrawlRunner:
                 "urls-all-at-once": AlgorithmURLsAllAtOnce,
                 "auto": AlgorithmURLsAllAtOnce,
             }
+            from archivebox.crawls.base_algorithm import snapshot_admission
+
+            self.admit_snapshot = snapshot_admission(self.base_config, current_iface)
             algorithm = algorithms[self.base_config["CRAWL_ALGORITHM"]]
             self.max_concurrent_snapshots = resource_admission.snapshot_limit(int(self.base_config["CRAWL_MAX_CONCURRENT_SNAPSHOTS"]))
             self.algorithm = algorithm(
@@ -1771,7 +1779,10 @@ class CrawlRunner:
                     )
                     if self._initial_snapshot_admitted:
                         slots = max(1, slots)
-                    batch = await self.algorithm.first_batch(snapshot_ids, slots, sync_to_async(self.pending_snapshot_ids))
+                    if self.admit_snapshot:
+                        batch = await sync_to_async(self.pending_snapshot_ids)([], slots)
+                    else:
+                        batch = await self.algorithm.first_batch(snapshot_ids, slots, sync_to_async(self.pending_snapshot_ids))
                     for snapshot_id in batch:
                         if await self.admission_stopped():
                             break
@@ -2549,7 +2560,13 @@ def _run_due_snapshot_locked(
     # The effective catalog includes required dependencies, unlike the raw
     # selector. Plan shared-browser lifecycle from the same flags as hooks.
     chrome_selected = "chrome" in get_enabled_plugins(config=config)
-    if uses_crawl_claims() or (chrome_selected and str(config.get("CHROME_ISOLATION") or "crawl").lower() == "crawl"):
+    from archivebox.crawls.base_algorithm import snapshot_admission
+
+    if (
+        uses_crawl_claims()
+        or snapshot_admission(config)
+        or (chrome_selected and str(config.get("CHROME_ISOLATION") or "crawl").lower() == "crawl")
+    ):
         # The due Snapshot is only the scheduler's admission signal. Running
         # it as an explicit one-snapshot CrawlRunner tears down CrawlSetup after
         # every URL, even though crawl isolation owns one browser for the whole
@@ -2822,8 +2839,17 @@ def _first_due_id(queryset, *, newest_first: bool = False):
     from archivebox.core.models import Snapshot
     from archivebox.crawls.models import Crawl
 
+    from archivebox.crawls.base_algorithm import deferred_crawls
+
     ordering = ("-retry_at", "-created_at") if newest_first else ("retry_at", "created_at")
     due = queryset.model.objects.filter(retry_at__lte=timezone.now())
+    if deferred_crawls and queryset.model in (Snapshot, Crawl):
+        now = time.time()
+        for pk, until in list(deferred_crawls.items()):
+            if until <= now:
+                deferred_crawls.pop(pk, None)
+        if deferred_crawls:
+            due = due.exclude(crawl_id__in=deferred_crawls) if queryset.model is Snapshot else due.exclude(pk__in=deferred_crawls)
     # Skip a busy crawl before LIMIT even when it owns thousands of due
     # siblings. The short claim transaction rechecks after selection.
     if queryset.model is Snapshot:
@@ -3368,6 +3394,24 @@ def run_pending_crawls(
                 if now_monotonic - orchestrator_started_at >= 3600.0 and now_monotonic - last_optimize_at >= 86400.0:
                     run_db_optimize()
                     last_optimize_at = now_monotonic
+            elif crawl_id and Process.current().root.process_type == Process.TypeChoices.ADD:
+                # Foreground add waits for its crawl. Exiting here would make
+                # the parent respawn a fresh runner for every idle pass.
+                from archivebox.crawls.base_algorithm import deferred_crawls
+
+                next_due = (
+                    Snapshot.objects.filter(crawl_id=crawl_id, status=Snapshot.StatusChoices.QUEUED)
+                    .order_by("retry_at")
+                    .values_list("retry_at", flat=True)
+                    .first()
+                )
+                if not next_due:
+                    return 0
+                delay = max(next_due.timestamp(), deferred_crawls.get(compact_uuid(crawl_id), 0)) - time.time()
+                if delay <= 0:
+                    return 0
+                time.sleep(min(idle_seconds, delay))
+                continue
             else:
                 return 0
         from archivebox.misc.db import wait_for_db_change
