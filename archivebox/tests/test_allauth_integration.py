@@ -38,7 +38,7 @@ assert r.headers.get('X-Frame-Options') == 'DENY'
 assert r.headers.get('Content-Security-Policy') == "frame-ancestors 'none'"
 assert b'Forgot your password?' in r.content
 reset = fromstring(r.content).xpath('//a[contains(text(), "Forgot your password?")]')[0]
-if settings.EMAIL_HOST:
+if settings.CONFIG.EMAIL_HOST:
     assert reset.get('href') == '/accounts/password/reset/' and reset.get('onclick') is None
 else:
     assert reset.get('href') == '#password-reset-help'

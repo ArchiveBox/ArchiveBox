@@ -9,6 +9,10 @@
 {% block extrastyle %}{{ block.super }}<link rel="stylesheet" type="text/css" href="{% static "admin/css/login.css" %}">
 <style>
 .login .form-row #id_password1, .login .form-row #id_password2 { padding: 8px; width: 100%; box-sizing: border-box; }
+.login .password-reset-link { margin-top: 1em; }
+.login .login-help { margin-top: 1em; padding-top: 1em; border-top: 1px solid var(--hairline-color); }
+.login .login-help summary { cursor: pointer; text-align: center; color: var(--link-fg); }
+.login .login-help pre { white-space: pre-wrap; overflow-wrap: anywhere; text-align: left; }
 </style>
 {{ form.media }}
 {% endblock %}
@@ -103,13 +107,15 @@
 {% endif %}
 
 {% if not first_admin_setup %}
-<center>
-  <br/><br/>
-  <hr/>
-  <br/>
-  To create a new admin user or reset a password, run:<br/>
-<pre>
-# Docker Compose
+  {% if request.archivebox_config.EMAIL_HOST %}
+  <div class="password-reset-link">
+    <a href="{% url 'password_reset' %}">{% trans "Forgot your password?" %}</a>
+  </div>
+  {% endif %}
+<details class="login-help">
+  <summary>{% trans "Troubleshooting" %}</summary>
+  <p>To create a new admin user or reset a password, run:</p>
+<pre># Docker Compose
 docker compose exec archivebox archivebox manage createsuperuser --username &lt;username&gt;
 docker compose exec archivebox archivebox manage changepassword &lt;username&gt;
 
@@ -118,11 +124,7 @@ cd data/
 archivebox manage createsuperuser --username &lt;username&gt;
 archivebox manage changepassword &lt;username&gt;
 </pre>
-<pre>
-
-</pre>
-  <br/>
-</center>
+</details>
 {% endif %}
 
 

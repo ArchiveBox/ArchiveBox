@@ -64,7 +64,7 @@
 {% endif %}
 
 <nav class="auth-links" aria-label="{% trans 'Account help' %}">
-  {% if password_reset_enabled %}
+  {% if request.archivebox_config.EMAIL_HOST %}
   <a href="{% url 'account_reset_password' %}">{% trans "Forgot your password?" %}</a>
   {% else %}
   {% blocktrans asvar smtp_help %}Email password reset is not configured.

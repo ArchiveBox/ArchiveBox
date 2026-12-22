@@ -45,10 +45,20 @@ def mailpit():
     "mode,admin_host",
     [("auto", "admin.archivebox.localhost"), ("safe-onedomain-nojsreplay", "archivebox.localhost")],
 )
-def test_password_reset_from_machine_settings(initialized_archive, browser_runtime, mailpit, mode, admin_host):
+@pytest.mark.parametrize(
+    "allauth_at_start,restart",
+    [(False, True), (True, False), (False, False)],
+    ids=["restart", "allauth", "django"],
+)
+def test_password_reset_from_machine_settings(initialized_archive, browser_runtime, mailpit, mode, admin_host, allauth_at_start, restart):
     smtp_port, smtp_password, inbox_url = mailpit
     port = get_free_port()
     env = {"BASE_URL": f"http://archivebox.localhost:{port}", "SERVER_SECURITY_MODE": mode}
+    if allauth_at_start:
+        env["ALLAUTH_ENABLED"] = "true"
+    # The optional allauth URL patterns load at startup. SMTP must also
+    # work through Django's built-in reset views before that first restart.
+    allauth = allauth_at_start or restart
     base = f"http://{admin_host}:{port}"
     username = "librarian"
     email = "librarian@archivebox.test"
@@ -56,9 +66,15 @@ def test_password_reset_from_machine_settings(initialized_archive, browser_runti
     original, scrambled, replacement = (secrets.token_urlsafe(24) for _ in range(3))
 
     def submit_login(page: Page, password: str) -> None:
-        page.locator("#id_login").fill(username)
+        page.locator("#id_login" if allauth else "#id_username").fill(username)
         page.locator("#id_password").fill(password)
         page.get_by_role("button", name="Log in").click()
+
+    def expect_invalid_password(page: Page) -> None:
+        if allauth:
+            expect(page.locator(".errorlist.nonfield")).to_contain_text("The username and/or password you specified are not correct.")
+        else:
+            expect(page.locator(".errornote")).to_contain_text("Please enter the correct username and password")
 
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(executable_path=str(browser_runtime["chrome_binary"]), args=browser_runtime["chrome_args"])
@@ -75,6 +91,18 @@ def test_password_reset_from_machine_settings(initialized_archive, browser_runti
             page.locator("#id_email").fill(email)
             page.locator('button[name="_continue"]').click()
             expect(page.locator(".success")).to_be_visible()
+
+            # Check the anonymous login screen before saving so a preconfigured
+            # SMTP server can't mask a failure to pick up the UI changes.
+            anonymous = browser.new_page()
+            anonymous.goto(base + "/admin/login/")
+            help_link = anonymous.get_by_role("link", name="Forgot your password?")
+            if allauth_at_start:
+                expect(help_link).to_have_attribute("href", "#password-reset-help")
+            else:
+                expect(anonymous.locator("#login-form")).to_be_visible()
+                expect(help_link).to_have_count(0)
+            anonymous.close()
 
             page.locator(".library-tools summary").click()
             page.get_by_role("link", name="System Settings", exact=True).click()
@@ -99,41 +127,59 @@ def test_password_reset_from_machine_settings(initialized_archive, browser_runti
             page.get_by_role("button", name="Change my password").click()
             expect(page).to_have_url(base + "/admin/password_change/done/")
             page.close()
-        finally:
-            stop_archivebox_process(server)
 
-        # Django loads the mail backend and optional allauth apps at startup.
-        server = start_archivebox_server(initialized_archive, port=port, env=env, log_name="reset.log")
-        try:
+            if restart:
+                stop_archivebox_process(server)
+                server = start_archivebox_server(initialized_archive, port=port, env=env, log_name="reset.log")
             page = browser.new_page()
             page.goto(base + "/admin/login/")
+            if not allauth:
+                summary = page.get_by_text("Troubleshooting", exact=True)
+                commands = page.locator("details.login-help pre")
+                expect(commands).to_be_hidden()
+                for width in (1280, 390):
+                    page.set_viewport_size({"width": width, "height": 844})
+                    summary.click()
+                    expect(commands).to_be_visible()
+                    expect(commands).to_contain_text("docker compose exec archivebox archivebox manage createsuperuser")
+                    expect(commands).to_contain_text("archivebox manage changepassword <username>")
+                    assert commands.evaluate("el => el.scrollWidth <= el.clientWidth")
+                    summary.click()
+                    expect(commands).to_be_hidden()
             submit_login(page, original)
-            expect(page.locator(".errorlist.nonfield")).to_contain_text("The username and/or password you specified are not correct.")
+            expect_invalid_password(page)
+            expect(page.get_by_role("link", name="Forgot your password?")).to_have_attribute(
+                "href",
+                "/accounts/password/reset/" if allauth else "/accounts/password_reset/",
+            )
             page.get_by_role("link", name="Forgot your password?").click()
             page.locator("#id_email").fill(email)
             page.get_by_role("button", name="Reset My Password").click()
-            expect(page.get_by_text("We have sent you an email", exact=False)).to_be_visible()
+            expect(
+                page.get_by_text("We have sent you an email" if allauth else "We’ve emailed you instructions", exact=False),
+            ).to_be_visible()
 
             # Click the link as delivered so a wrong scheme, hostname, port or
             # token fails the test even when the reset request returned success.
             page.goto(inbox_url)
-            page.get_by_text("Password Reset Email", exact=False).click()
+            page.get_by_text("Password Reset Email" if allauth else "Password reset on", exact=False).click()
             expect(page.get_by_role("link", name=email, exact=True)).to_be_visible()
             expect(page.get_by_role("link", name=sender, exact=True)).to_be_visible()
-            link = page.locator(f'a[href^="{base}/accounts/password/reset/key/"]')
+            reset_path = "/accounts/password/reset/key/" if allauth else "/accounts/reset/"
+            link = page.locator(f'a[href^="{base}{reset_path}"]')
             with page.expect_popup() as popup:
                 link.click()
             reset = popup.value
-            reset.locator("#id_password1").fill(replacement)
-            reset.locator("#id_password2").fill(replacement)
-            reset.get_by_role("button", name="Change Password").click()
-            expect(reset.get_by_text("Your password is now changed.")).to_be_visible()
+            reset.locator("#id_password1" if allauth else "#id_new_password1").fill(replacement)
+            reset.locator("#id_password2" if allauth else "#id_new_password2").fill(replacement)
+            reset.get_by_role("button", name="Change Password" if allauth else "Change my password").click()
+            expect(reset.get_by_text("Your password is now changed." if allauth else "Your password has been set.")).to_be_visible()
 
             # A new context can't inherit the admin or reset session.
             login = browser.new_page()
             login.goto(base + "/admin/")
             submit_login(login, scrambled)
-            expect(login.locator(".errorlist.nonfield")).to_contain_text("The username and/or password you specified are not correct.")
+            expect_invalid_password(login)
             submit_login(login, replacement)
             expect(login.locator(".navbar-username")).to_have_text(username)
             expect(login).to_have_url(base + "/admin/")

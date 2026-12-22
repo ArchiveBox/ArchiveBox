@@ -36,7 +36,6 @@ def archivebox_globals(request):
     return {
         "VERSION": VERSION,
         "STATIC_CACHE_KEY": get_static_cache_key(),
-        "password_reset_enabled": settings.ALLAUTH_ENABLED and bool(settings.EMAIL_HOST),
         "current_machine": machine,
         "setup_editor": setup_editor,
     }
