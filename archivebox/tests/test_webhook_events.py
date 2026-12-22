@@ -115,7 +115,29 @@ def test_explicit_m2m_signal_and_stop_processing():
     tag = Tag.objects.create(name="top stories")
     snapshot.tags.add(tag)
     assert records(hook).get().stdout.strip() == "first"
-    assert not records(later).exists()
+    assert records(later).get().stdout.strip() == "later"
+
+    # A failed step can stop this sequence, later rules, or both. Each
+    # membership change starts fresh, even if the previous delivery failed.
+    hook.actions = [{"type": "shell", "command": "exit 4"}, {"type": "add_tags", "add_tags": "review"}]
+    hook.save()
+    snapshot.tags.add(Tag.objects.create(name="front page"))
+    assert records(hook).last().exit_code == 4
+    assert not snapshot.tags.filter(name="review").exists()
+    assert records(later).count() == 1
+
+    hook.stop_on_failure = False
+    hook.save()
+    snapshot.tags.add(Tag.objects.create(name="engineering"))
+    assert snapshot.tags.filter(name="review").exists()
+    assert records(later).count() == 1
+
+    hook.stop_processing = False
+    hook.stop_on_failure = True
+    hook.save()
+    snapshot.tags.add(Tag.objects.create(name="articles"))
+    assert records(hook).last().exit_code == 4
+    assert records(later).count() == 2
 
 
 def test_blocking_preparation_changes_native_config_and_failure_stops_capture():

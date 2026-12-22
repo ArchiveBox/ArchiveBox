@@ -192,7 +192,7 @@ def deliver_webhooks(instance, data, method, *, metadata=None, subscriptions=Non
                 )
             subscription.increment_health_stats(success)
             succeeded = succeeded and success
-            if success and subscription.stop_processing:
+            if not success and subscription.stop_processing:
                 break
     finally:
         executing_webhook.reset(token)

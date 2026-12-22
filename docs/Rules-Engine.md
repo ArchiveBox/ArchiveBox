@@ -86,4 +86,9 @@ New events and existing records pass the same fields to the same actions. Expand
 - **Send HTTP request** fills in fields like `{{url}}`, `{{tag_name}}` and `{{event}}` in the URL, headers and JSON body. Send `{"paper": "{{url}}", "topic": "{{tag_name}}"}` to your reading list.
 - **Run a Python snippet** and **Run a shell command** receive the full JSON on stdin. The first three arguments are `id`, `object_type` and `event`. Folder events add `folder_id` as the fourth.
 
-If an action fails or times out, **Stop the sequence if any fail** skips the remaining actions for that match. The next match still runs. **Stop processing other rules** ends the list of rules for that event after a successful match.
+If an action fails or times out, two settings control what happens next.
+
+- **Stop the actions in this rule if any step fails** skips the remaining actions for that match.
+- **Stop processing other rules if this one fails** skips later rules for that event.
+
+The next match still runs.

@@ -19,6 +19,7 @@ def test_rules_canonical_page_and_native_model_labels(admin_client):
     body = response.content.decode()
     for label in ("<h1>Rules</h1>", "New rule", "Save rule", "Rule editor", "Stop processing other rules", 'href="/admin/rules/"'):
         assert label in body
+    assert body.index("Stop the actions in this rule if any step fails") < body.index("Stop processing other rules if this one fails")
     assert "New webhook" not in body
     assert Rule._meta.verbose_name == "Rule"
     assert Rule._meta.verbose_name_plural == "Rules"
