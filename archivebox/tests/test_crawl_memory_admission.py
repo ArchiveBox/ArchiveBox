@@ -265,6 +265,9 @@ def test_sealed_plugin_request_survives_resource_deferral(cached_abxpkg_lib_dir)
 @pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize("explicit_snapshots", [False, True], ids=["projected", "explicit"])
 def test_runner_can_capture_with_a_previous_peak_larger_than_available_memory(explicit_snapshots, fresh_memory_history):
+    import gc
+    import mmap
+
     import psutil
 
     from archivebox.workers.resource_admission import resource_admission
@@ -290,14 +293,18 @@ def test_runner_can_capture_with_a_previous_peak_larger_than_available_memory(ex
         wait_for_resources=False,
     )
 
-    # A short parser can exit between samples. Keep resident pages through
-    # the runner's completion sample so this exercises a measured smaller
-    # peak. Zero measured growth deliberately preserves the old estimate.
+    # Collect earlier captures before the baseline. A bytearray can reuse
+    # resident heap pages, so fault in a fresh mapping to ensure the short
+    # parser has measurable growth at the runner's completion sample.
+    gc.collect()
     buffers = []
 
     def hold_capture_memory(event: SnapshotCompletedEvent):
         if event.snapshot_id == str(snapshot.pk):
-            buffers.append(bytearray(b"x") * (32 * 1024 * 1024))
+            pages = mmap.mmap(-1, 32 * 1024 * 1024)
+            for offset in range(0, len(pages), mmap.PAGESIZE):
+                pages[offset] = 1
+            buffers.append(pages)
 
     runner.bus.on(SnapshotCompletedEvent, hold_capture_memory)
     asyncio.run(runner.run())
