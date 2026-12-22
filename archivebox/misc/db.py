@@ -115,9 +115,15 @@ def listen_for_snapshot_seals():
 
         def wait(timeout):
             ids = set()
-            for event in listener.notifies(timeout=timeout, stop_after=1):
-                with suppress(ValueError):
-                    ids.add(UUID(hex=event.payload))
+            # Only block for the first packet. TLS can deliver one seal per
+            # packet, and many seals can commit during a single upload. Drain
+            # the rest before scanning so older index timestamps aren't lost
+            # behind an ever-growing queue of already published snapshots.
+            while events := list(listener.notifies(timeout=timeout, stop_after=1)):
+                timeout = 0
+                for event in events:
+                    with suppress(ValueError):
+                        ids.add(UUID(hex=event.payload))
             return ids
 
         yield wait

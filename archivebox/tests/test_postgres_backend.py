@@ -1292,6 +1292,32 @@ assert set(paths) <= set(read_checkpoint(checkpoint_path(storage, second)))
         worker.communicate(timeout=15)
 
 
+def test_storage_listener_drains_pending_seals(pg_server, tmp_path):
+    env = pg_cli_env(pg_server, unique_dbname())
+    run_archivebox_cmd(["init", "--quick"], cwd=tmp_path, env=env, check=True, timeout=300)
+    probe = """
+from archivebox.core.models import Snapshot
+from archivebox.crawls.models import Crawl
+from archivebox.misc.db import listen_for_snapshot_seals
+from django.test import override_settings
+
+crawl = Crawl.objects.create(urls="https://www.postgresql.org/docs/current/")
+with override_settings(ARCHIVE_STORAGE_UPLOAD=True), listen_for_snapshot_seals() as wait:
+    # A slow upload can span many commits. Exceed one libpq receive buffer
+    # even on a Unix socket, where notifications are coalesced more than on TLS.
+    ids = set()
+    for i in range(350):
+        snapshot = Snapshot.objects.create(crawl=crawl, url=f"{crawl.urls}?page={i}", status="started")
+        ids.add(snapshot.pk)
+        assert snapshot.seal()
+    received = wait(0)
+    assert received == ids, f"Got {len(received)} of {len(ids)} pending seals"
+    assert not wait(0)
+"""
+    result = run_archivebox_cmd(["manage", "shell", "-c", probe], cwd=tmp_path, env=env)
+    assert result.returncode == 0, result.stderr
+
+
 def test_storage_worker_sees_seal_older_than_its_scan(pg_server, tmp_path):
     env = pg_cli_env(pg_server, unique_dbname())
     run_archivebox_cmd(["init", "--quick"], cwd=tmp_path, env=env, check=True, timeout=300)
