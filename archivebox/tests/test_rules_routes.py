@@ -144,6 +144,12 @@ def test_rule_rename_preserves_existing_rule_and_permission(admin_user):
         "🛑 Stalled-snapshot-cleanup",
         "↻ Auto-retry-failed-snapshots",
         "🏷️ Set-depth-via-tags",
+        "🚫 Exclude-GitHub-Actions-job-logs",
+        "🚫 Exclude-GitHub-comparisons",
+        "🚫 Exclude-Amazon-ads",
+        "🚫 Exclude-Amazon-recommendations",
+        "🚫 Exclude-citation-redirects",
+        "🚫 Exclude-Google-Scholar-lookups",
     }
     permission.refresh_from_db()
     assert permission.codename == "view_rule"
