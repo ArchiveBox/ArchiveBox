@@ -1,0 +1,32 @@
+archivebox/auth/templates/account/login.html
+  s_12ffbf1434a2b3::t_f9ae4f26245553 67
+archivebox/tests/test_allauth_password_reset.py
+  s_12ffbf1434a2b3::t_f9ae4f26245553 48-53,57-61,69,73-78,95-106,131-133,136-148,150-154,158-160,165,168-169,173-176,182
+archivebox/core/settings.py
+  s_12ffbf1434a2b3::t_c82f801dee9fe0 381
+archivebox/templates/admin/login.html
+  s_12ffbf1434a2b3::t_c82f801dee9fe0 114
+  s_12ffbf1434a2b3::t_750652055d5338 12-15,111-113,115-118,127
+  s_12ffbf1434a2b3::t_f9ae4f26245553 110
+archivebox/auth/mail.py
+  s_12ffbf1434a2b3::t_b39a07602ca5dc 4,15-19,25,28,30,32,35,42
+  s_12ffbf1434a2b3::t_c82f801dee9fe0 1-3,5-14,20-24,26-27,29,31,33-34,36-41
+archivebox/tests/test_allauth_integration.py
+  s_12ffbf1434a2b3::t_c82f801dee9fe0 41
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "def85d5520456af66773ac453a154ae4e92602dd",
+  "prompts": {},
+  "sessions": {
+    "s_12ffbf1434a2b3": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a29d19-cefe-77a1-aa41-bc957033b805",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
