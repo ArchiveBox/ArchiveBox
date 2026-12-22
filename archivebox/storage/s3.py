@@ -22,6 +22,7 @@ from boto3.s3.transfer import create_transfer_manager
 from botocore.config import Config
 from botocore.exceptions import ClientError
 from botocore.utils import parse_timestamp
+from django.conf import settings
 from django.core.exceptions import SuspiciousFileOperation
 from django.core.files import File
 from storages.backends.s3 import S3Storage
@@ -133,7 +134,10 @@ class ArchiveS3Storage(S3Storage):
         session._session.get_component("response_parser_factory").set_parser_defaults(timestamp_parser=parse_s3_timestamp)
         # Low-level copy/delete and multipart completion bypass Storage.save.
         # Check again at publication, including transfers queued before an upgrade.
-        session.events.register("before-call.s3", self._check_write)
+        # The standalone connection check has no collection or Django apps.
+        # It only writes a disposable probe under a unique prefix.
+        if settings.DATABASES:
+            session.events.register("before-call.s3", self._check_write)
         if not self.if_none_match:
             return session
 

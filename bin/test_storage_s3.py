@@ -1,8 +1,10 @@
 """Test an existing S3 test bucket using AWS_ENDPOINT_URL_S3 and AWS credentials."""
 
 import hashlib
+import json
 import os
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 from uuid import uuid4
@@ -10,6 +12,31 @@ from uuid import uuid4
 
 def main(root: Path, bucket: str):
     os.chdir(root)
+    # Keep init isolated even if the caller normally uses an external DB.
+    os.environ.update(DATA_DIR=str(root), ARCHIVEBOX_DATABASE_ENGINE="sqlite", ARCHIVEBOX_DATABASE_NAME=str(root / "index.sqlite3"))
+
+    # The admin tests draft credentials in a fresh process without a collection.
+    # Calling measure() only after setup_django() misses dependencies on the DB.
+    options = {
+        "bucket_name": bucket,
+        "endpoint_url": os.environ["AWS_ENDPOINT_URL_S3"],
+        "region_name": os.environ.get("AWS_DEFAULT_REGION", "us-east-1"),
+        "location": f"test-{uuid4().hex}",
+    }
+    check = subprocess.run(
+        [sys.executable, "-m", "archivebox.storage.check"],
+        input=json.dumps({"provider": "s3", "options": options}),
+        text=True,
+        capture_output=True,
+        check=True,
+    )
+    result = json.loads(check.stdout)
+    assert "error" not in result, result
+    assert all(result[key] > 0 for key in ("list_ms", "upload_bytes_per_second", "download_bytes_per_second")), result
+    assert not (root / "index.sqlite3").exists()
+
+    # Real collection uploads check the migration state before publishing.
+    subprocess.run([sys.executable, "-m", "archivebox", "init"], check=True)
     from archivebox.config.django import setup_django
 
     setup_django()
@@ -21,12 +48,6 @@ def main(root: Path, bucket: str):
     from archivebox.storage.s3 import ArchiveS3Storage
 
     # Scope all writes, including the transfer check, to one disposable prefix.
-    options = {
-        "bucket_name": bucket,
-        "endpoint_url": os.environ["AWS_ENDPOINT_URL_S3"],
-        "region_name": os.environ.get("AWS_DEFAULT_REGION", "us-east-1"),
-        "location": f"test-{uuid4().hex}",
-    }
     remote = ArchiveS3Storage(**options)
     prefix = "1700000000/wget"
     data = (Path(__file__).resolve().parents[1] / "archivebox/tests/fixtures/responsive-images/google-drive.wacz").read_bytes()
@@ -92,14 +113,15 @@ def main(root: Path, bucket: str):
             assert calls == ["GetObject"], calls
             assert storage.restore(f"{prefix}/alias.wacz", recorded=False).read_bytes() == data
 
-            # Reconcile a conflicting local edit twice. The second inventory
-            # must still reject it, without another GET. Restoring the local
-            # bytes must immediately verify them against the remote object.
             from archivebox.storage.workers import fingerprint, upload_file
 
-            restored.write_bytes(b"replacement")
+            # LIST already proves a size mismatch. A same-size edit must
+            # fetch the remote bytes once, then reuse the rejected version.
             calls.clear()
-            for _ in range(2):
+            changed = bytes([payload[0] ^ 1]) + payload[1:]
+            for edit, expected_gets in ((b"replacement", 0), (changed, 1), (None, 1)):
+                if edit is not None:
+                    restored.write_bytes(edit)
                 listing = storage.remote.existing_outputs(prefix)
                 try:
                     upload_file(storage, name, fingerprint(restored.stat()), listing)
@@ -107,7 +129,7 @@ def main(root: Path, bucket: str):
                     pass
                 else:
                     raise AssertionError("Accepted conflicting bytes")
-            assert calls.count("GetObject") == 1, calls
+                assert calls.count("GetObject") == expected_gets, calls
             restored.write_bytes(payload)
             assert upload_file(storage, name, fingerprint(restored.stat()), listing) == hashlib.sha256(payload).hexdigest()
             assert calls.count("GetObject") == 2, calls
