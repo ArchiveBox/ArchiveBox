@@ -8,7 +8,7 @@ from django import forms
 from django.contrib import admin, messages
 from django.contrib.admin.options import IncorrectLookupParameters
 from django.contrib.admin.views.main import ChangeList
-from django.db import DatabaseError
+from django.db import DatabaseError, transaction
 from django.db.models import DurationField, ExpressionWrapper, F, Prefetch
 from django.db.models.functions import Coalesce, Now
 from django.shortcuts import redirect
@@ -209,6 +209,14 @@ class MachineAdmin(ConfigEditorMixin, MachineModelAdmin):
     )
 
     def response_change(self, request, obj):
+        local = getattr(request, "_archivebox_config_machine", None)
+        if local and obj == local and not (local.config or {}).get("ALLAUTH_ENABLED") and (obj.config or {}).get("ALLAUTH_ENABLED") is True:
+            from threading import Thread
+            from archivebox.workers.supervisord_util import enable_allauth
+
+            # The new workers need the committed config. Let the save redirect finish during setup.
+            transaction.on_commit(Thread(target=enable_allauth).start, robust=True)
+
         # The wizard stages access settings in the Machine form. Only leave
         # the review screen after Django validates and saves those changes.
         if "_storage" in request.POST and request.user.is_superuser:

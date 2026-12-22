@@ -8,7 +8,7 @@ import subprocess
 import pytest
 from playwright.sync_api import Page, expect, sync_playwright
 
-from archivebox.tests.conftest import get_free_port, start_archivebox_server, stop_archivebox_process
+from archivebox.tests.conftest import get_free_port, start_archivebox_server, stop_archivebox_process, wait_for_log_count
 
 
 @pytest.fixture
@@ -53,11 +53,11 @@ def mailpit():
 def test_password_reset_from_machine_settings(initialized_archive, browser_runtime, mailpit, mode, admin_host, allauth_at_start, restart):
     smtp_port, smtp_password, inbox_url = mailpit
     port = get_free_port()
-    env = {"BASE_URL": f"http://archivebox.localhost:{port}", "SERVER_SECURITY_MODE": mode}
+    workers = 1 if mode == "auto" else 2
+    env = {"BASE_URL": f"http://archivebox.localhost:{port}", "SERVER_SECURITY_MODE": mode, "WEB_CONCURRENCY": str(workers)}
     if allauth_at_start:
         env["ALLAUTH_ENABLED"] = "true"
-    # The optional allauth URL patterns load at startup. SMTP must also
-    # work through Django's built-in reset views before that first restart.
+    # Only enabling allauth needs new workers. SMTP also works with Django alone.
     allauth = allauth_at_start or restart
     base = f"http://{admin_host}:{port}"
     username = "librarian"
@@ -107,7 +107,7 @@ def test_password_reset_from_machine_settings(initialized_archive, browser_runti
             page.locator(".library-tools summary").click()
             page.get_by_role("link", name="System Settings", exact=True).click()
             page.get_by_role("tab", name="Authentication", exact=True).click()
-            page.locator('input[data-config-key="ALLAUTH_ENABLED"]').check()
+            page.locator('input[data-config-key="ALLAUTH_ENABLED"]').set_checked(allauth)
             page.get_by_role("tabpanel", name="Authentication").locator(".plugin-advanced > summary").click()
             page.locator('input[data-config-key="EMAIL_HOST"]').fill("127.0.0.1")
             page.locator('input[data-config-key="EMAIL_PORT"]').fill(str(smtp_port))
@@ -118,9 +118,16 @@ def test_password_reset_from_machine_settings(initialized_archive, browser_runti
             page.locator('button[name="_continue"]').click()
             expect(page.locator(".success")).to_be_visible()
             assert smtp_password not in page.content()
+            log = initialized_archive / "logs/worker_uvicorn.log"
+            if restart:
+                wait_for_log_count(log, "Application shutdown complete.", workers)
+                wait_for_log_count(log, "Application startup complete.", 2 * workers)
 
             page.locator(".navbar-username").click()
             page.get_by_role("link", name="Reset password", exact=True).click()
+            if restart:
+                # Switching authentication backends invalidates the original Django session.
+                submit_login(page, original)
             page.locator("#id_old_password").fill(original)
             page.locator("#id_new_password1").fill(scrambled)
             page.locator("#id_new_password2").fill(scrambled)
@@ -128,9 +135,6 @@ def test_password_reset_from_machine_settings(initialized_archive, browser_runti
             expect(page).to_have_url(base + "/admin/password_change/done/")
             page.close()
 
-            if restart:
-                stop_archivebox_process(server)
-                server = start_archivebox_server(initialized_archive, port=port, env=env, log_name="reset.log")
             page = browser.new_page()
             page.goto(base + "/admin/login/")
             if not allauth:
@@ -183,6 +187,7 @@ def test_password_reset_from_machine_settings(initialized_archive, browser_runti
             submit_login(login, replacement)
             expect(login.locator(".navbar-username")).to_have_text(username)
             expect(login).to_have_url(base + "/admin/")
+            assert log.read_text().count("Application shutdown complete.") == (workers if restart else 0)
             browser.close()
         finally:
             stop_archivebox_process(server)

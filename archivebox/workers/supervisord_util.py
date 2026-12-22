@@ -777,6 +777,14 @@ def get_existing_supervisord_process(*, quiet: bool = False, waiting_for_startup
         return None
 
 
+def enable_allauth() -> None:
+    # Web workers skip the CLI's startup migrations. Keep serving if setup fails.
+    if supervisor := get_existing_supervisord_process(quiet=True):
+        subprocess.run(archivebox_cmd("manage", "migrate", "--noinput"), check=True, timeout=60)
+        # Only the multiprocess manager handles HUP. Supervisor replaces a single worker on exit.
+        supervisor.signalProcess("worker_uvicorn", "SIGTERM" if os.environ.get("WEB_CONCURRENCY") == "1" else "SIGHUP")
+
+
 class SupervisordConnectionCache:
     """Reuse one XML-RPC proxy until it fails, avoiding hot-loop reconnects."""
 
