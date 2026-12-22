@@ -707,14 +707,14 @@ def _machine_health_stats() -> dict:
 
 
 @register.simple_tag
-def admin_migration_notice(request):
+def admin_migration_notice(request, defer_layout=False):
     from django.db import DatabaseError
     from archivebox.misc.checks import migration_notice
 
     if request.user.is_staff:
         try:
             read_only = bool(getattr(request, "migration_warning", ""))
-            status = migration_notice(read_only=read_only, admin=True)
+            status = migration_notice(read_only=read_only, admin=True, defer_layout=defer_layout)
             from archivebox.progressmonitor.collection import collection_summary
 
             # Reuse the live header's totals. Never start an aggregate while

@@ -136,7 +136,7 @@ def migration_counters(owner):
     )
 
 
-def migration_notice(*, read_only=False, admin=False):
+def migration_notice(*, read_only=False, admin=False, defer_layout=False):
     """Describe the current upgrade step without walking files or contacting peers."""
     from datetime import UTC, datetime, timedelta
     from django.conf import settings
@@ -153,7 +153,7 @@ def migration_notice(*, read_only=False, admin=False):
     sources = {}
     cache = caches["progress"] if admin else None
     if cache is not None:
-        if read_only and (recorded := cache.get("layout:DB")):
+        if (read_only or defer_layout) and (recorded := cache.get("layout:DB")):
             sources["DB"] = recorded
         for source in ("Disk", "Storage") if remote else ("Disk",):
             if versions := cache.get(f"layout:{source}"):
@@ -211,6 +211,10 @@ def migration_notice(*, read_only=False, admin=False):
     with connection.cursor() as cursor:
         cursor.execute("SELECT MAX(name) FROM django_migrations WHERE app = 'core'")
         revision = cursor.fetchone()[0].split("_")[0]
+    if admin and defer_layout:
+        # A loading shell must not touch the snapshot table until its async
+        # request. Keep node and schema status, using the last layout sample.
+        return notice(f"core.{revision}", schema=revision)
     layouts = Snapshot.objects.order_by("fs_version").values_list("fs_version", flat=True)
     oldest, newest = layouts.first(), layouts.last()
     sources = {"DB": "–".join(dict.fromkeys(filter(None, (oldest, newest)))) or "empty", **sources}
