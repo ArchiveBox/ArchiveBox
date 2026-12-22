@@ -1,0 +1,42 @@
+archivebox/misc/progress.py
+  s_3edee46b0f31d6::t_d12afd1f818bb4 197,311,322-327
+  s_3edee46b0f31d6::t_a56af1fbe7a9d9 296,304-310,312-321,329,360,363,366-367
+archivebox/progressmonitor/collection.py
+  s_3edee46b0f31d6::t_c3841fc139bf3d 132-136,140-143,145-151
+  s_3edee46b0f31d6::t_ad12d37d238f9a 137-139,144
+archivebox/templates/admin/migration_notice.html
+  s_3edee46b0f31d6::t_0ae87e90c3a95a 25
+  s_3edee46b0f31d6::t_d12afd1f818bb4 4,20
+  s_3edee46b0f31d6::t_ad12d37d238f9a 1-3,5-19,21-24,26-39
+archivebox/misc/checks.py
+  s_3edee46b0f31d6::t_d12afd1f818bb4 126,152,165
+  s_3edee46b0f31d6::t_ad12d37d238f9a 110,123,125,127,131,136-137,141-144,150-151,154-164,195
+archivebox/core/management/commands/migrate.py
+  s_3edee46b0f31d6::t_a56af1fbe7a9d9 26
+archivebox/templates/static/migration-progress.js
+  s_3edee46b0f31d6::t_d12afd1f818bb4 1-33
+archivebox/misc/db.py
+  s_3edee46b0f31d6::t_197bbcfd58a5da 582-592,600,724-725,741,743,749
+archivebox/tests/test_postgres_backend.py
+  s_3edee46b0f31d6::t_9ac93521e68c86 562-564,571
+archivebox/core/templatetags/core_tags.py
+  s_3edee46b0f31d6::t_0ce17a37371ff6 716-721
+archivebox/templates/admin/base.html
+  s_3edee46b0f31d6::t_f00360b50c391c 128
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "8fb0fe545f4b1d759c08c3555a9397cad1c3075a",
+  "prompts": {},
+  "sessions": {
+    "s_3edee46b0f31d6": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a28380-f9c0-78b0-892c-7fe6b1158a07",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
