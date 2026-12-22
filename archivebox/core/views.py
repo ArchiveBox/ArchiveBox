@@ -2403,6 +2403,16 @@ class AddView(UserPassesTestMixin, FormView):
             return HttpResponseForbidden()
         if not anonymous and defaults_form.default_persona.name.casefold() != name.casefold():
             return HttpResponseForbidden()
+        # Save Page Now creates a Snapshot directly, bypassing the worker's
+        # seed filter. Check Anonymous before persisting even the source URL.
+        if anonymous:
+            config = defaults_form.default_config
+            if not Crawl.url_passes_compiled_filters(
+                add_url,
+                allowlist=Crawl.split_filter_patterns(config.URL_ALLOWLIST),
+                denylist=Crawl.effective_url_denylist(config),
+            ):
+                return HttpResponseForbidden()
         form_data = QueryDict(mutable=True)
         form_data["url"] = add_url
         form_data["persona"] = defaults_form.default_persona.name

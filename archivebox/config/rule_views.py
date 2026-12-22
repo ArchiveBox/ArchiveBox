@@ -57,7 +57,7 @@ def url_rule_errors(allowlist, denylist) -> list[dict[str, str]]:
     for field, value in (("allowlist", allowlist), ("denylist", denylist)):
         for pattern in Crawl.split_filter_patterns(value):
             if pattern.startswith("preset:"):
-                if pattern.removeprefix("preset:") not in url_presets()[0]:
+                if pattern.removeprefix("preset:") not in url_presets()["urlPresets"]:
                     errors.append({"field": field, "pattern": pattern, "message": "Unknown URL preset."})
                 continue
             # Bare domains and *.domain have their own branch in Crawl's matcher.

@@ -10,18 +10,20 @@ from urllib.parse import urlsplit
 
 @cache
 def url_presets():
-    # Load the shared catalog once, only for crawls that opt into a preset.
+    # Share one catalog between initialization, validation and crawl matching.
     data = json.loads((Path(__file__).parent.parent / "templates/static/url-presets.json").read_text(encoding="utf-8"))
     for preset in data["urlPresets"].values():
         for rule in preset["rules"]:
             rule["hosts"] = frozenset(rule["hosts"])
             if route := rule.get("route"):
                 rule["route"] = re.compile(route["source"], re.ASCII | (re.I if "i" in route["flags"] else 0))
-    return data["urlPresets"], frozenset(data["google"])
+    data["google"] = frozenset(data["google"])
+    return data
 
 
 def matches_url_preset(url: str, key: str) -> bool:
-    presets, google = url_presets()
+    catalog = url_presets()
+    presets = catalog["urlPresets"]
     if key not in presets:
         return False
     try:
@@ -33,7 +35,7 @@ def matches_url_preset(url: str, key: str) -> bool:
         return False
     # Only normalize known regional Google sites, never a lookalike suffix.
     service, _, base = host.partition(".")
-    if base in google:
+    if base in catalog["google"]:
         host = f"{service}.google.com"
     route = (parts.path or "/") + ("?" + parts.query if parts.query else "") + ("#" + parts.fragment if parts.fragment else "")
     for rule in presets[key]["rules"]:

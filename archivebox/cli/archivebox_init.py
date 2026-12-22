@@ -125,6 +125,16 @@ def init(force: bool = False, quick: bool = False, install: bool = False) -> Non
 
     # Initialize here, not when /add/ is rendered: a GET must not create profiles.
     Persona.get_or_create_default().ensure_dirs()
+    if not existing_index:
+        from archivebox.config.url_presets import url_presets
+
+        # The public Anonymous profile is seeded during initialization. Store
+        # the extension's choices once so removing a switch (even the last
+        # one) survives later init runs and catalog changes.
+        anonymous = Persona.find_named("Anonymous")
+        if anonymous and "URL_DENYLIST" not in anonymous.config:
+            anonymous.config["URL_DENYLIST"] = "\n".join(f"preset:{key}" for key in url_presets()["defaultExclusions"])
+            anonymous.save(update_fields=["config"])
 
     from archivebox.misc.db import database_display_location, is_postgres
 

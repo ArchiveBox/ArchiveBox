@@ -749,13 +749,14 @@ class Crawl(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelWith
         denylist = self.effective_url_denylist(config, depth=depth)
         return self.url_passes_compiled_filters(url, depth=depth, allowlist=allowlist, denylist=denylist)
 
-    def url_passes_compiled_filters(self, url: str, *, depth: int = 0, allowlist: list[str], denylist: list[str]) -> bool:
+    @classmethod
+    def url_passes_compiled_filters(cls, url: str, *, depth: int = 0, allowlist: list[str], denylist: list[str]) -> bool:
         for pattern in denylist:
-            if self._pattern_matches_url(url, pattern):
+            if cls._pattern_matches_url(url, pattern):
                 return False
 
         if allowlist:
-            return any(self._pattern_matches_url(url, pattern) for pattern in allowlist)
+            return any(cls._pattern_matches_url(url, pattern) for pattern in allowlist)
 
         return True
 

@@ -48,6 +48,30 @@ def test_init_creates_default_and_anonymous_personas(initialized_archive):
             ("Anonymous", "public"),
             ("Default", "public"),
         ]
+        configs = {name: json.loads(value) for name, value in db.execute("SELECT name, config FROM personas_persona")}
+        assert "URL_DENYLIST" not in configs["Default"]
+        assert "URL_ALLOWLIST" not in configs["Anonymous"]
+        assert configs["Anonymous"]["URL_DENYLIST"].splitlines() == [
+            f"preset:{key}"
+            for key in (
+                "login",
+                "passwords",
+                "gmail",
+                "email",
+                "messages",
+                "banking",
+                "checkout",
+                "nsfw",
+                "accounts",
+                "health",
+                "personal",
+                "payroll",
+                "documents",
+                "cloud",
+                "calendar",
+                "ai",
+            )
+        ]
     assert (initialized_archive / "personas" / "Default" / "chrome_profile").is_dir()
 
 

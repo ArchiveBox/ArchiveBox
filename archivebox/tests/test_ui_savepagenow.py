@@ -38,6 +38,16 @@ def _run_savepagenow_script(
             user = get_user_model().objects.create_user(username='tester', password='pw')
             client.force_login(user)
 
+        if {public_add_view!r} and not {login!r}:
+            from archivebox.crawls.models import Crawl
+
+            # Automatic /web/ submits directly without opening the Add editor.
+            for blocked in ("https://github.com/login", "https://mail.google.com/mail/u/0/"):
+                denied = client.get('/web/' + blocked, HTTP_HOST={host!r}, secure=False,
+                    HTTP_SEC_FETCH_SITE='none', HTTP_SEC_FETCH_MODE='navigate', HTTP_SEC_FETCH_DEST='document', HTTP_SEC_FETCH_USER='?1')
+                assert denied.status_code == 403, (blocked, denied.status_code)
+            assert not Crawl.objects.exists() and not Snapshot.objects.exists()
+
         target_url = {request_url!r}
 
         resp = client.get('/web/' + target_url, HTTP_HOST={host!r}, secure=False,
@@ -50,6 +60,12 @@ def _run_savepagenow_script(
             form = fromstring(resp.content).forms[0]
             assert form.action == '/add/'
             assert form.fields['savepagenow'] == {expected_url!r}
+            # The former success fixture ends in "-auth", which is intentionally
+            # excluded by Login & logout even for signed-in Anonymous captures.
+            blocked = dict(form.form_values())
+            blocked['savepagenow'] = 'https://example.com/savepagenow-auth'
+            assert client.post(form.action, blocked, HTTP_HOST={host!r}, secure=False).status_code == 403
+            assert not Crawl.objects.exists() and not Snapshot.objects.exists()
             resp = client.post(form.action, dict(form.form_values()), HTTP_HOST={host!r}, secure=False)
         assert resp.status_code == 302, resp.status_code
 
@@ -338,7 +354,7 @@ def _run_savepagenow_existing_snapshot_script(initialized_archive: Path, request
 
 def test_web_add_creates_and_reuses_snapshot_logged_in(initialized_archive):
     """/web/https://... should work for authenticated users even when public add is off."""
-    url = create_test_url(domain="example.com", path="savepagenow-auth")
+    url = create_test_url(domain="example.com", path="savepagenow-article")
     request_url = url.replace("https://", "")
     result = _run_savepagenow_script(initialized_archive, request_url, url, login=True, public_add_view=False, host=ADMIN_HOST)
     assert result.returncode == 0, f"SavePageNow shortcut (logged-in) test failed.\nstdout:\n{result.stdout}\nstderr:\n{result.stderr}"
