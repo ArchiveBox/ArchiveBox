@@ -1,0 +1,35 @@
+archivebox/api/webhooks.py
+  s_d23419ef57a14f::t_6508dceb9c45fd 195
+archivebox/templates/api/webhooks.html
+  s_d23419ef57a14f::t_55c44665f3fdee 29
+archivebox/tests/test_rules_routes.py
+  s_37f0b048a8ac91::t_74564c2fa0275a 22
+archivebox/tests/test_webhook_events.py
+  s_37f0b048a8ac91::t_de9bf03cfff12f 118-140
+docs/Rules-Engine.md
+  s_d23419ef57a14f::t_a3416d3d2001b3 89-94
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "bd2e496c6c831504d90da249e36662a0a06b4bc5",
+  "prompts": {},
+  "sessions": {
+    "s_37f0b048a8ac91": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a29f04-cdc5-7cd0-82eb-0fa2a9ee325c",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    },
+    "s_d23419ef57a14f": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a29f44-3f42-7ae2-8727-b615b7cef8c3",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
