@@ -1132,6 +1132,8 @@ As long as you A. don't try to profit off pirating copyrighted content and B. ha
 > - [Readwise vs ArchiveBox](https://github.com/ArchiveBox/ArchiveBox/wiki/Readwise-vs-ArchiveBox)
 > - [mymind vs ArchiveBox](https://github.com/ArchiveBox/ArchiveBox/wiki/Mymind-vs-ArchiveBox)
 > - [Karakeep vs ArchiveBox](https://github.com/ArchiveBox/ArchiveBox/wiki/Karakeep-vs-ArchiveBox)
+> - [Browsertrix vs ArchiveBox](https://github.com/ArchiveBox/ArchiveBox/wiki/Browsertrix-vs-ArchiveBox)
+> - [Linkwarden vs ArchiveBox](https://github.com/ArchiveBox/ArchiveBox/wiki/Linkwarden-vs-ArchiveBox)
 
 ArchiveBox gained momentum in the internet archiving industry because it uniquely combines 3 things:
 
