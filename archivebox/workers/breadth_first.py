@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import os
-from contextlib import closing, nullcontext
+from contextlib import closing
 from urllib.parse import urlsplit
 from weakref import WeakValueDictionary
 
@@ -62,16 +62,19 @@ class PluginQueues:
             waiting[min(waiting, key=priority)].set()
 
     async def acquire(self, name: str, service: BreadthFirstSnapshotService) -> None:
-        if self.depth:
+        if self.depth or not name:
             lock = self.hosts.setdefault((service.host, name), asyncio.Lock())
             await lock.acquire()
             service.locks[name] = lock
+            if not name:
+                return
         waiting = self.waiting[name]
         ready = waiting[service] = asyncio.Event()
         self.wake(name)
         try:
             await ready.wait()
             await self.slots[name].acquire()
+            service.held.add(name)
         finally:
             # A cancelled waiter must pass its turn to the next snapshot.
             del waiting[service]
@@ -117,20 +120,39 @@ class BreadthFirstSnapshotService(SnapshotService):
         self.early_tasks: list[asyncio.Task[None]] = []
         self.launches: dict[str, asyncio.Task[None]] = {}
 
+    async def wait_for_turn(self, event: events.SnapshotEvent, pending) -> bool:
+        # A parked URL has no process to kill. Wake its wait directly so X
+        # frees the lease without waiting for another URL on the same host.
+        # acquire records ownership before returning, even if both finish
+        # together. The normal cleanup below releases exactly those slots.
+        stopped = asyncio.create_task(event._force_stop_signal.wait())
+        turn = asyncio.ensure_future(pending)
+        try:
+            await asyncio.wait((turn, stopped), return_when=asyncio.FIRST_COMPLETED)
+            if turn.done():
+                turn.result()
+            return not event._force_stop_signal.is_set()
+        finally:
+            stopped.cancel()
+            turn.cancel()
+            await asyncio.gather(stopped, turn, return_exceptions=True)
+
     async def on_SnapshotEvent(self, event: events.SnapshotEvent) -> None:
-        async with nullcontext() if self.queues.depth else self.queues.hosts.setdefault((self.host, ""), asyncio.Lock()):
-            try:
-                await super().on_SnapshotEvent(event)
-            finally:
-                # Disabled hooks, pre-spawn failures and interrupted attempts
-                # may have no ProcessCompletedEvent to release their slot.
-                for name in self.held | self.locks.keys():
-                    self.release(name)
-                # Cancelling to_thread only cancels the waiter. Signal the
-                # command iterator and join it before detaching this attempt.
-                if self.early_tasks:
-                    self._abort_signal.set()
-                    await asyncio.gather(*self.early_tasks, return_exceptions=True)
+        try:
+            if not self.queues.depth:
+                await self.wait_for_turn(event, self.queues.acquire("", self))
+            # Even stopped URLs need abx-dl's cleanup and completion events.
+            await super().on_SnapshotEvent(event)
+        finally:
+            # Disabled hooks, pre-spawn failures and interrupted attempts
+            # may have no ProcessCompletedEvent to release their slot.
+            for name in self.held | self.locks.keys():
+                self.release(name)
+            # Cancelling to_thread only cancels the waiter. Signal the
+            # command iterator and join it before detaching this attempt.
+            if self.early_tasks:
+                self._abort_signal.set()
+                await asyncio.gather(*self.early_tasks, return_exceptions=True)
 
     def release(self, name: str) -> None:
         if lock := self.locks.pop(name, None):
@@ -251,8 +273,8 @@ class BreadthFirstSnapshotService(SnapshotService):
                 # A disabled hook emits no completion to wake the next URL.
                 if await self._runnable_hook_config(owner, command) is None:
                     return
-                await self.queues.acquire(name, self)
-                self.held.add(name)
+                if not await self.wait_for_turn(event, self.queues.acquire(name, self)):
+                    return
                 if command is self.hooks[0][1] and name in self.queues.shared:
                     start_downloads(event, producers=False)
             await handler(owner, command, patterns, stop)(event)
@@ -263,8 +285,7 @@ class BreadthFirstSnapshotService(SnapshotService):
                 # is occupied. Gate unrelated downloads on its admission.
                 start_downloads(event, producers=True)
                 if self.queues.setup:
-                    await asyncio.shield(self.queues.setup)
-                    if await self.should_abort():
+                    if not await self.wait_for_turn(event, asyncio.shield(self.queues.setup)) or await self.should_abort():
                         return
                 if plugin.name not in self.queues.shared:
                     start_downloads(event, producers=False)
