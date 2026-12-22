@@ -39,6 +39,15 @@ if TYPE_CHECKING:
     from django.urls import URLPattern, URLResolver
 
 
+class FirstAdminForm(UserCreationForm):
+    class Meta(UserCreationForm.Meta):
+        fields = ("username", "email")
+        labels = {"email": _("Recovery email (optional)")}
+        help_texts = {
+            "email": _("Required for password reset emails. Without it, contact an admin or use the terminal to reset your password."),
+        }
+
+
 class ArchiveBoxLoginView(LoginView):
     def get_redirect_url(self, request: "HttpRequest | None" = None) -> str:
         request = request or self.request
@@ -139,7 +148,7 @@ class ArchiveBoxAdmin(admin.AdminSite):
                 from archivebox.core.middleware import MigrationMiddleware
 
                 return MigrationMiddleware.unavailable(request)
-            form = UserCreationForm(request.POST or None)
+            form = FirstAdminForm(request.POST or None)
             if request.method == "POST" and form.is_valid():
                 # Hash the password before taking the write lock. SQLite ignores
                 # select_for_update(), so reserve its writer before the recheck

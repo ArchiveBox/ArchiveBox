@@ -8,7 +8,7 @@
 
 {% block extrastyle %}{{ block.super }}<link rel="stylesheet" type="text/css" href="{% static "admin/css/login.css" %}">
 <style>
-.login .form-row #id_password1, .login .form-row #id_password2 { padding: 8px; width: 100%; box-sizing: border-box; }
+.login .form-row :is(#id_email, #id_password1, #id_password2) { padding: 8px; width: 100%; box-sizing: border-box; }
 .login .password-reset-link { margin-top: 1em; }
 .login .login-help { margin-top: 1em; padding-top: 1em; border-top: 1px solid var(--hairline-color); }
 .login .login-help summary { cursor: pointer; text-align: center; color: var(--link-fg); }
@@ -64,6 +64,11 @@
   <div class="form-row" style="gap: 0;">
     {{ form.username.errors }}
     {{ form.username.label_tag }} {{ form.username }}
+  </div>
+  <div class="form-row" style="gap: 0;">
+    {{ form.email.errors }}
+    {{ form.email.label_tag }} {{ form.email }}
+    <div class="help" id="{{ form.email.id_for_label }}_helptext">{{ form.email.help_text }}</div>
   </div>
   <div class="form-row" style="gap: 0;">
     {{ form.password1.errors }}

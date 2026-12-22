@@ -200,7 +200,7 @@ async function main() {
   if (await page.$("#archivebox-setup-wizard [data-config-key=PUBLIC_INDEX], #archivebox-setup-public-index")) {
     throw new Error("Setup exposed the public index setting");
   }
-  await page.waitForSelector('[data-section="providers"][data-status="warning"]');
+  await page.waitForSelector('[data-section="providers"][data-status="optional"] .abx-setup-status[aria-label="Optional"]');
   await page.waitForSelector('[data-section="permissions"] select[data-config-key="PERMISSIONS"]');
   const modes = await page.$$eval('[data-section="ingress"] select option', list => list.map(option => option.value));
   if (JSON.stringify(modes) !== JSON.stringify(["auto", "safe-subdomains-fullreplay", "safe-onedomain-nojsreplay", "unsafe-onedomain-noadmin", "danger-onedomain-fullreplay"])) {

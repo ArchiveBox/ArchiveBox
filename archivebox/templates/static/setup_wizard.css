@@ -9,6 +9,7 @@ html:has(#archivebox-setup-wizard[open]) { overflow: hidden; }
 #archivebox-setup-wizard:has([data-section][open]) { width:min(1120px,calc(100vw - 32px)); }
 #archivebox-setup-wizard .abx-setup-panel { display:flex; flex-direction:column; max-height:calc(100dvh - 40px); }
 #archivebox-setup-wizard .abx-setup-heading { padding:24px 28px 18px; }
+#archivebox-setup-wizard .abx-setup-heading p { margin:6px 0 0; color:#48596d; }
 #archivebox-setup-wizard .abx-setup-sections { overflow:auto; overscroll-behavior:contain; border-block:1px solid #e1e6ed; }
 #archivebox-setup-wizard [data-section] { margin:0; padding:0; }
 #archivebox-setup-wizard [data-section]+[data-section] { border-top:1px solid #e9edf2; }
@@ -23,6 +24,7 @@ html:has(#archivebox-setup-wizard[open]) { overflow: hidden; }
 #archivebox-setup-wizard [data-section]>summary::after { content:""; grid-area:1/3/3/4; width:7px; height:7px; border:solid #8391a1; border-width:0 2px 2px 0; transform:rotate(-45deg); }
 #archivebox-setup-wizard [data-section][open]>summary::after { transform:rotate(45deg); }
 .abx-setup-status { grid-area:1/1/3/2; width:22px; height:22px; background:center/contain no-repeat; }
+[data-status="optional"] .abx-setup-status::before { content:""; display:block; margin:10px 4px; height:2px; background:#98a6b8; }
 [data-status="ready"] .abx-setup-status { background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='m4 12 5 5 11-11' fill='none' stroke='%237bae96' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"); }
 [data-status="warning"] .abx-setup-status { background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M10.3 4a2 2 0 0 1 3.4 0l9 15a1.5 1.5 0 0 1-1.4 2H2.7a1.5 1.5 0 0 1-1.4-2Z' fill='%23e9912d'/%3E%3Cpath d='M12 9v5m0 3v.2' stroke='white' stroke-width='2' stroke-linecap='round'/%3E%3C/svg%3E"); }
 [data-status="pending"] .abx-setup-status::before { content:"…"; color:#8191a3; }
@@ -31,7 +33,7 @@ html:has(#archivebox-setup-wizard[open]) { overflow: hidden; }
 #archivebox-setup-wizard .abx-setup-body h3 { color:#263548; }
 #archivebox-setup-wizard .plugin-config-grid { margin:12px 0; }
 #archivebox-setup-wizard .plugin-config-field>label { grid-column:1; color:inherit; font-weight:600; overflow-wrap:anywhere; }
-#archivebox-setup-wizard .plugin-config-control :is(input:not([type=checkbox]),select,textarea) { box-sizing:border-box; width:100%; min-height:38px; padding:8px; font-size:14px; background:white; color:#233246; border:1px solid #bcc8d6; border-radius:6px; }
+#archivebox-setup-wizard :is(.plugin-config-control,[data-smtp]) :is(input:not([type=checkbox]),select,textarea) { box-sizing:border-box; width:100%; min-width:0; min-height:38px; padding:8px; font-size:14px; background:white; color:#233246; border:1px solid #bcc8d6; border-radius:6px; }
 #archivebox-setup-wizard .plugin-config-meta summary { color:#637184; font-size:12px; }
 #archivebox-setup-wizard iframe { width:100%; height:min(680px,60dvh); display:block; border:none; }
 #archivebox-setup-wizard .abx-setup-eyebrow { color:#aa1e55; font-size:12px; font-weight:800; text-transform:uppercase; letter-spacing:.08em; }
@@ -39,6 +41,8 @@ html:has(#archivebox-setup-wizard[open]) { overflow: hidden; }
 #archivebox-setup-wizard .abx-setup-row { margin-top:18px; padding:16px; border:1px solid #dbe3ee; border-radius:9px; background:#fff; }
 #archivebox-setup-wizard .abx-setup-label { display:block; margin-bottom:7px; font-size:15px; font-weight:800; }
 #archivebox-setup-wizard .abx-question { margin:18px 0 0; padding:16px; border:1px solid #dbe3ee; border-radius:9px; }
+#archivebox-setup-wizard [data-smtp] { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,310px),1fr)); gap:14px 20px; margin-bottom:16px; }
+#archivebox-setup-wizard [data-smtp] label { display:grid; gap:5px; color:inherit; font-weight:600; }
 #archivebox-setup-wizard .abx-question legend { box-sizing:border-box; width:100%; padding:0 6px; font-size:15px; font-weight:800; }
 #archivebox-setup-wizard .abx-question-toggle { display:flex; width:100%; align-items:center; justify-content:space-between; gap:12px; padding:0; border:0; background:transparent; color:inherit; font:inherit; text-align:left; cursor:pointer; }
 #archivebox-setup-wizard .abx-question-toggle-icon { display:inline-flex; flex:0 0 22px; align-items:center; justify-content:center; color:#166534; font-size:20px; font-weight:900; line-height:1; }

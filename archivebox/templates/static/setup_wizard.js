@@ -33,13 +33,23 @@
     const settings = machineForm.querySelector('#plugin-settings');
     for (const slot of wizard.querySelectorAll('[data-setting]')) {
       const input = settings.querySelector('.plugin-config-input[data-config-key="' + slot.dataset.setting + '"]');
-      slot.append(input.closest('.plugin-config-field'));
+      const row = input.closest('.plugin-config-field');
+      if (slot.closest('[data-smtp]')) {
+        row.remove();
+        slot.append(input);
+      } else slot.append(row);
     }
     // Reuse the Machine plugin switch while retaining the first-run disclosure.
     const wayback = settings.querySelector('input[type=checkbox][data-config-key=ARCHIVEDOTORG_ENABLED]');
     wayback.id = archivedotorgInput.id;
     archivedotorgInput.replaceWith(wayback);
     const auth = settings.querySelector('[data-plugin-name="authentication"] .plugin-config-details');
+    // The SMTP fields were split between the main panel and Advanced.
+    for (const group of auth.querySelectorAll('.config-field-section, .plugin-advanced')) {
+      if (!group.querySelector('.plugin-config-input')) group.remove();
+    }
+    const advanced = auth.querySelector('.plugin-advanced > summary');
+    if (advanced) advanced.textContent = 'Advanced';
     wizard.querySelector('[data-auth]').append(auth);
     settings.remove();
   } catch {
@@ -55,6 +65,18 @@
   permissionsInput.value = wizard.dataset.permissions;
   const original = new Map([...wizard.querySelectorAll('.plugin-config-input')].map(input => [input, inputValue(input)]));
 
+  // Django accepts only one encryption mode. Preserve a custom SMTP port.
+  const encryption = document.getElementById('archivebox-setup-encryption');
+  const tls = field('EMAIL_USE_TLS'), ssl = field('EMAIL_USE_SSL'), port = field('EMAIL_PORT');
+  const ports = {tls: '587', ssl: '465', none: '25'};
+  encryption.value = ssl.checked ? 'ssl' : tls.checked ? 'tls' : 'none';
+  encryption.addEventListener('change', () => {
+    const previous = ssl.checked ? 'ssl' : tls.checked ? 'tls' : 'none';
+    if (port.value === ports[previous]) port.value = ports[encryption.value];
+    tls.checked = encryption.value === 'tls';
+    ssl.checked = encryption.value === 'ssl';
+  });
+
   // Load the large editors only on demand. Keep them mounted when collapsed
   // so switching sections preserves profile edits and OpenCode sign-in.
   wizard.querySelectorAll('details[data-section]').forEach(row => {
@@ -64,7 +86,7 @@
     status.setAttribute('role', 'img');
     summary.prepend(status);
     function updateStatus() {
-      status.setAttribute('aria-label', {ready: 'Ready', warning: 'Needs attention', pending: 'Checking'}[row.dataset.status]);
+      status.setAttribute('aria-label', {ready: 'Ready', warning: 'Needs attention', pending: 'Checking', optional: 'Optional'}[row.dataset.status]);
     }
     new MutationObserver(updateStatus).observe(row, {attributes: true, attributeFilter: ['data-status']});
     updateStatus();
@@ -103,7 +125,7 @@
         // Machine keys are masked, so read their status from the saved page.
         let machineReady = row.dataset.status === 'ready';
         function providerStatus() {
-          row.dataset.status = machineReady || form.hasAttribute('data-connected') ? 'ready' : 'warning';
+          row.dataset.status = machineReady || form.hasAttribute('data-connected') ? 'ready' : 'optional';
         }
         new MutationObserver(providerStatus).observe(form, {attributes:true, attributeFilter:['data-connected']});
         new MutationObserver(async () => {
@@ -400,7 +422,7 @@
 
   function scheduleAccessChecks() {
     window.clearTimeout(probeTimer);
-    setValidationState('testing', 'Testing the generated ArchiveBox URLs from this browser…');
+    setValidationState('testing', 'Checking that your browser can reach ArchiveBox…');
     probeTimer = window.setTimeout(runAccessChecks, 450);
   }
 
@@ -502,13 +524,13 @@
         document.getElementById('archivebox-setup-tls-status').textContent = coreReachable ? '✅ Direct HTTP access reached every configured ArchiveBox URL.' : tlsGuidance + ' Direct HTTP access is still unreachable.';
       }
       if (!coreReachable) {
-        setInvalidSetup('Setup is not reachable yet. Fix the failed URLs above and retry the access checks.');
+        setInvalidSetup('Check the address in “How you open ArchiveBox” and try again.');
         return;
       }
 
       setValidationState('success', results.original
-        ? 'Access checks passed.'
-        : 'Access checks passed. The last-save shortcut did not respond.');
+        ? 'Address check passed.'
+        : 'Address check passed. The last-save shortcut did not respond.');
     });
   }
 

@@ -280,8 +280,17 @@ def test_unconfigured_superuser_banner_uses_browser_assisted_setup_wizard():
     rows = html_parser.fromstring(html).xpath("//details[@data-section]")
     assert [row.get("data-section") for row in rows] == ["ingress", "auth", "permissions", "storage", "providers", "persona"]
     assert not any("open" in row.attrib for row in rows)
-    assert [row.get("data-status") for row in rows] == ["pending", "ready", "ready", "ready", "warning", "ready"]
-    assert "Set up your Archiving Persona (Login and Configuration Profile)" in html
+    assert [row.get("data-status") for row in rows] == ["pending", "ready", "ready", "ready", "optional", "ready"]
+    assert [row.find("summary").text.strip() for row in rows] == [
+        "How you open ArchiveBox",
+        "Sign-in and password resets",
+        "Who can see and save pages",
+        "Where your pages are stored",
+        "AI tools (optional)",
+        "How ArchiveBox saves pages",
+    ]
+    assert all(row.findtext("summary/small") for row in rows)
+    assert "pages that need a login" in rows[-1].findtext("summary/small")
     for key in ("BASE_URL", "SERVER_SECURITY_MODE", "PUBLIC_ADD_VIEW", "PERMISSIONS"):
         assert f'data-setting="{key}"' in html
     assert "data-auth" in html

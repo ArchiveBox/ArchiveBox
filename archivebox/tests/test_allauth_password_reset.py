@@ -42,23 +42,25 @@ def mailpit():
 
 
 @pytest.mark.parametrize(
-    "mode,admin_host",
-    [("auto", "admin.archivebox.localhost"), ("safe-onedomain-nojsreplay", "archivebox.localhost")],
+    "mode,setup",
+    [(mode, setup) for mode in ("auto", "safe-onedomain-nojsreplay") for setup in ("restart", "allauth", "django")]
+    # Explicit single-domain configuration bypasses the first-run wizard.
+    + [("auto", "wizard"), ("auto", "wizard-allauth")],
 )
-@pytest.mark.parametrize(
-    "allauth_at_start,restart",
-    [(False, True), (True, False), (False, False)],
-    ids=["restart", "allauth", "django"],
-)
-def test_password_reset_from_machine_settings(initialized_archive, browser_runtime, mailpit, mode, admin_host, allauth_at_start, restart):
+def test_password_reset_from_machine_settings(initialized_archive, browser_runtime, mailpit, mode, setup):
     smtp_port, smtp_password, inbox_url = mailpit
     port = get_free_port()
     workers = 1 if mode == "auto" else 2
+    admin_host = "admin.archivebox.localhost" if mode == "auto" else "archivebox.localhost"
     env = {"BASE_URL": f"http://archivebox.localhost:{port}", "SERVER_SECURITY_MODE": mode, "WEB_CONCURRENCY": str(workers)}
-    if allauth_at_start:
+    restart = setup in ("restart", "wizard-allauth")
+    wizard = setup.startswith("wizard")
+    if wizard:
+        env.pop("BASE_URL")
+    if setup == "allauth":
         env["ALLAUTH_ENABLED"] = "true"
     # Only enabling allauth needs new workers. SMTP also works with Django alone.
-    allauth = allauth_at_start or restart
+    allauth = setup == "allauth" or restart
     base = f"http://{admin_host}:{port}"
     username = "librarian"
     email = "librarian@archivebox.test"
@@ -83,40 +85,64 @@ def test_password_reset_from_machine_settings(initialized_archive, browser_runti
             page = browser.new_page()
             page.goto(base + "/admin/login/")
             page.locator("#id_username").fill(username)
+            if wizard:
+                expect(page.locator("#id_email_helptext")).to_contain_text("Required for password reset emails")
+                expect(page.locator("#id_email_helptext")).to_contain_text("contact an admin or use the terminal")
+                page.get_by_label("Recovery email (optional)").fill(email)
             page.locator("#id_password1").fill(original)
             page.locator("#id_password2").fill(original)
             page.get_by_role("button", name="Create admin and continue").click()
-            page.locator(".navbar-username").click()
-            page.get_by_role("link", name="Profile", exact=True).click()
-            page.locator("#id_email").fill(email)
-            page.locator('button[name="_continue"]').click()
-            expect(page.locator(".success")).to_be_visible()
+            if not wizard:
+                page.locator(".navbar-username").click()
+                page.get_by_role("link", name="Profile", exact=True).click()
+                page.locator("#id_email").fill(email)
+                page.locator('button[name="_continue"]').click()
+                expect(page.locator(".success")).to_be_visible()
 
             # Check the anonymous login screen before saving so a preconfigured
             # SMTP server can't mask a failure to pick up the UI changes.
             anonymous = browser.new_page()
             anonymous.goto(base + "/admin/login/")
             help_link = anonymous.get_by_role("link", name="Forgot your password?")
-            if allauth_at_start:
+            if setup == "allauth":
                 expect(help_link).to_have_attribute("href", "#password-reset-help")
             else:
                 expect(anonymous.locator("#login-form")).to_be_visible()
                 expect(help_link).to_have_count(0)
             anonymous.close()
 
-            page.locator(".library-tools summary").click()
-            page.get_by_role("link", name="System Settings", exact=True).click()
-            page.get_by_role("tab", name="Authentication", exact=True).click()
+            encryption = page.get_by_role("combobox", name="Encryption", exact=True)
+            if wizard:
+                auth = page.locator('[data-section="auth"] > summary')
+                expect(auth).to_contain_text("SMTP")
+                auth.click()
+                expect(page.get_by_label("SMTP host", exact=True)).to_be_visible()
+                for width in (390, 1280):
+                    page.set_viewport_size({"width": width, "height": 844})
+                    assert page.locator("[data-smtp]").evaluate("el => el.scrollWidth <= el.clientWidth")
+                expect(encryption).to_have_value("tls")
+                encryption.select_option("ssl")
+                expect(page.locator('input[data-config-key="EMAIL_PORT"]')).to_have_value("465")
+            else:
+                page.locator(".library-tools summary").click()
+                page.get_by_role("link", name="System Settings", exact=True).click()
+                page.get_by_role("tab", name="Authentication", exact=True).click()
+                page.get_by_role("tabpanel", name="Authentication").locator(".plugin-advanced > summary").click()
             page.locator('input[data-config-key="ALLAUTH_ENABLED"]').set_checked(allauth)
-            page.get_by_role("tabpanel", name="Authentication").locator(".plugin-advanced > summary").click()
             page.locator('input[data-config-key="EMAIL_HOST"]').fill("127.0.0.1")
             page.locator('input[data-config-key="EMAIL_PORT"]').fill(str(smtp_port))
             page.locator('input[data-config-key="EMAIL_HOST_USER"]').fill("archivebox")
             page.locator('input[data-config-key="EMAIL_HOST_PASSWORD"]').fill(smtp_password)
-            page.locator('input[data-config-key="EMAIL_USE_TLS"]').uncheck()
             page.locator('input[data-config-key="DEFAULT_FROM_EMAIL"]').fill(sender)
-            page.locator('button[name="_continue"]').click()
-            expect(page.locator(".success")).to_be_visible()
+            if wizard:
+                encryption.select_option("none")
+                expect(page.locator('input[data-config-key="EMAIL_PORT"]')).to_have_value(str(smtp_port))
+                page.locator("#archivebox-setup-review").click()
+                expect(page.locator("#archivebox-setup-wizard")).to_have_count(0)
+            else:
+                page.locator('input[data-config-key="EMAIL_USE_TLS"]').uncheck()
+                page.locator('button[name="_continue"]').click()
+                expect(page.locator(".success")).to_be_visible()
             assert smtp_password not in page.content()
             log = initialized_archive / "logs/worker_uvicorn.log"
             if restart:
