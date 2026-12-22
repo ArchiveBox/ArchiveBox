@@ -549,8 +549,18 @@ def test_public_add_view_import_text_formats_preserve_metadata_and_resume_withou
             timeout=10,
         )
         assert public_index.status_code == 200
+        # All six formats point at the loopback fixture. A public Add
+        # request cannot publish those destinations to anonymous viewers.
+        session, _, _ = _login_to_add_view(port)
+        library = session.get(
+            f"http://127.0.0.1:{port}/admin/core/snapshot/",
+            headers={"Host": f"admin.archivebox.localhost:{port}"},
+            timeout=10,
+        )
+        assert library.status_code == 200
         for expected_url in expected_urls:
-            assert expected_url in public_index.text
+            assert expected_url not in public_index.text
+            assert expected_url in library.text
     finally:
         stop_server(tmp_path)
 
@@ -803,7 +813,7 @@ def test_add_view_depth_two_crawl_renders_outputs_over_server(tmp_path, recursiv
             timeout=10,
         )
         assert index_page.status_code == 200
-        assert recursive_test_site["root_url"] in index_page.text
+        assert recursive_test_site["root_url"] not in index_page.text
 
         snapshot_admin = session.get(
             f"http://127.0.0.1:{port}/admin/core/snapshot/",

@@ -235,7 +235,7 @@ def test_paused_snapshot_explains_restart_after_an_earlier_attempt(client, admin
     from archivebox.core.models import ArchiveResult, Snapshot
     from archivebox.crawls.models import Crawl
 
-    url = "https://paused-capture.example/page"
+    url = "https://news.ycombinator.com/paused-capture/page"
     crawl = Crawl.objects.create(urls=url, created_by=admin_user, config={"PERMISSIONS": "public"})
     snapshot = Snapshot.objects.create(url=url, crawl=crawl)
     ArchiveResult.objects.create(
@@ -261,7 +261,7 @@ def test_archive_url_with_multiple_snapshots_redirects_to_latest_snapshot(client
     from archivebox.core.models import ArchiveResult, Snapshot
     from archivebox.crawls.models import Crawl
 
-    url = "https://multiple-public-snapshots.example/page"
+    url = "https://news.ycombinator.com/multiple-public-snapshots/page"
     first_crawl = Crawl.objects.create(urls=url, created_by=admin_user, config={"PERMISSIONS": "public"})
     second_crawl = Crawl.objects.create(urls=url, created_by=admin_user, config={"PERMISSIONS": "public"})
     first = Snapshot.objects.create(
@@ -388,7 +388,7 @@ class TestPublicIndex:
         from archivebox.core.models import Snapshot
         from archivebox.tests.test_snapshot_output_stacks import save_output
 
-        snapshots = [Snapshot.objects.create(url=f"https://icon-metadata.example/{index}", crawl=crawl) for index in range(2)]
+        snapshots = [Snapshot.objects.create(url=f"https://news.ycombinator.com/icon-metadata/{index}", crawl=crawl) for index in range(2)]
         for snapshot in snapshots:
             for plugin in ("readability", "screenshot", "dns"):
                 save_output(snapshot, plugin)
@@ -426,7 +426,7 @@ class TestPublicIndex:
             rows = Snapshot.objects.bulk_create(
                 [
                     Snapshot(
-                        url=f"https://folder-page.example/{permissions}/{index}",
+                        url=f"https://1.1.1.1/folder-page/{permissions}/{index}",
                         title="folder-match",
                         timestamp=str(1900900000 + index * 3 + offset),
                         crawl=crawl,
@@ -494,11 +494,11 @@ class TestPublicIndex:
         from archivebox.core.models import Snapshot
         from archivebox.crawls.models import Crawl
 
-        crawl = Crawl.objects.create(urls="https://pagination.example", created_by=admin_user, config={"PERMISSIONS": "public"})
+        crawl = Crawl.objects.create(urls="https://1.1.1.1/pagination", created_by=admin_user, config={"PERMISSIONS": "public"})
         Snapshot.objects.bulk_create(
             [
                 Snapshot(
-                    url=f"https://pagination.example/{index}",
+                    url=f"https://1.1.1.1/pagination/{index}",
                     title=f"Pagination {index}",
                     timestamp=str(1800000000 + index),
                     crawl=crawl,
@@ -533,23 +533,23 @@ class TestPublicIndex:
         from archivebox.core.models import Snapshot
         from archivebox.crawls.models import Crawl
 
-        public_crawl = Crawl.objects.create(urls="https://public.example", created_by=admin_user, config={"PERMISSIONS": "public"})
-        unlisted_crawl = Crawl.objects.create(urls="https://unlisted.example", created_by=admin_user, config={"PERMISSIONS": "unlisted"})
-        private_crawl = Crawl.objects.create(urls="https://private.example", created_by=admin_user, config={"PERMISSIONS": "private"})
+        public_crawl = Crawl.objects.create(urls="https://news.ycombinator.com", created_by=admin_user, config={"PERMISSIONS": "public"})
+        unlisted_crawl = Crawl.objects.create(urls="https://www.freebsd.org", created_by=admin_user, config={"PERMISSIONS": "unlisted"})
+        private_crawl = Crawl.objects.create(urls="https://www.python.org", created_by=admin_user, config={"PERMISSIONS": "private"})
         Snapshot.objects.create(
-            url="https://public.example",
+            url="https://news.ycombinator.com",
             title="Public Snapshot",
             crawl=public_crawl,
             status=Snapshot.StatusChoices.SEALED,
         )
         Snapshot.objects.create(
-            url="https://unlisted.example",
+            url="https://www.freebsd.org",
             title="Unlisted Snapshot",
             crawl=unlisted_crawl,
             status=Snapshot.StatusChoices.SEALED,
         )
         Snapshot.objects.create(
-            url="https://private.example",
+            url="https://www.python.org",
             title="Private Snapshot",
             crawl=private_crawl,
             status=Snapshot.StatusChoices.SEALED,
@@ -569,9 +569,13 @@ class TestPublicIndex:
         from archivebox.core.models import ArchiveResult, Snapshot
         from archivebox.crawls.models import Crawl
 
-        crawl = Crawl.objects.create(urls="https://public-results.example", created_by=admin_user, config={"PERMISSIONS": "public"})
+        crawl = Crawl.objects.create(
+            urls="https://news.ycombinator.com/public-results",
+            created_by=admin_user,
+            config={"PERMISSIONS": "public"},
+        )
         snapshot = Snapshot.objects.create(
-            url="https://public-results.example",
+            url="https://news.ycombinator.com/public-results",
             title="Public result loading",
             crawl=crawl,
             status=Snapshot.StatusChoices.SEALED,
@@ -651,19 +655,20 @@ class TestPublicIndex:
 
         crawls = {
             permissions: Crawl.objects.create(
-                urls=f"https://{permissions}.example",
+                urls=f"https://1.1.1.1/{permissions}",
                 created_by=admin_user,
                 config={"PERMISSIONS": permissions},
             )
             for permissions in ("public", "private")
         }
         newest = timezone.now()
+        # A public IP keeps the permission check real without DNS per row.
         # Interleave private rows so walking the chronological order in Python
         # would have to read and discard them before reaching a deep page.
         Snapshot.objects.bulk_create(
             [
                 Snapshot(
-                    url=f"https://{permissions}.example/{index}",
+                    url=f"https://1.1.1.1/{permissions}/{index}",
                     title=f"{permissions} {index}",
                     timestamp=str(1800000000 + index * 2 + offset),
                     bookmarked_at=newest - timedelta(minutes=index),
@@ -726,11 +731,11 @@ class TestPublicIndex:
 
         # Observe the same shared backend used by the background count and HTTP workers.
         cache = caches["progress"]
-        crawl = Crawl.objects.create(urls="https://public-count.example", created_by=admin_user, config={"PERMISSIONS": "public"})
+        crawl = Crawl.objects.create(urls="https://1.1.1.1/public-count", created_by=admin_user, config={"PERMISSIONS": "public"})
         Snapshot.objects.bulk_create(
             [
                 Snapshot(
-                    url=f"https://public-count.example/{index}",
+                    url=f"https://1.1.1.1/public-count/{index}",
                     timestamp=str(1800000000 + index),
                     crawl=crawl,
                     config={"PERMISSIONS": "public"},
@@ -802,7 +807,7 @@ class TestPublicIndex:
             Snapshot.objects.bulk_create(
                 [
                     Snapshot(
-                        url=f"https://public-count.example/{index}",
+                        url=f"https://1.1.1.1/public-count/{index}",
                         timestamp=str(1800000000 + index),
                         crawl=crawl,
                         config={"PERMISSIONS": "public"},
@@ -834,9 +839,13 @@ class TestPublicIndex:
         from archivebox.core.routes_util import get_snapshot_host
         from archivebox.crawls.models import Crawl
 
-        crawl = Crawl.objects.create(urls="https://upgraded-07.example", created_by=admin_user, config={"PERMISSIONS": "public"})
+        crawl = Crawl.objects.create(
+            urls="https://news.ycombinator.com/upgraded-07",
+            created_by=admin_user,
+            config={"PERMISSIONS": "public"},
+        )
         snapshot = Snapshot.objects.create(
-            url="https://upgraded-07.example",
+            url="https://news.ycombinator.com/upgraded-07",
             title="Upgraded 0.7 snapshot",
             crawl=crawl,
             fs_version="0.7.0",
@@ -885,12 +894,12 @@ class TestPublicIndex:
         from archivebox.crawls.models import Crawl
 
         crawl = Crawl.objects.create(
-            urls="https://title-entities.example",
+            urls="https://news.ycombinator.com/title-entities",
             created_by=admin_user,
             config={"PERMISSIONS": "public"},
         )
         snapshot = Snapshot.objects.create(
-            url="https://title-entities.example",
+            url="https://news.ycombinator.com/title-entities",
             title="Nick Sweeting: Blog &amp; Projects - HedgeDoc",
             crawl=crawl,
             status=Snapshot.StatusChoices.SEALED,
@@ -913,9 +922,13 @@ class TestPublicIndex:
         from archivebox.core.models import ArchiveResult, Snapshot, Tag
         from archivebox.crawls.models import Crawl
 
-        crawl = Crawl.objects.create(urls="https://public-xss.example", created_by=admin_user, config={"PERMISSIONS": "public"})
+        crawl = Crawl.objects.create(
+            urls="https://news.ycombinator.com/public-xss",
+            created_by=admin_user,
+            config={"PERMISSIONS": "public"},
+        )
         snapshot = Snapshot.objects.create(
-            url="https://public-xss.example",
+            url="https://news.ycombinator.com/public-xss",
             title="Safe title before raw SQL",
             crawl=crawl,
             status=Snapshot.StatusChoices.SEALED,
@@ -926,7 +939,9 @@ class TestPublicIndex:
 
         title_payload = "Legacy title 1 < 2 & 3 </script><script id=public-title-xss>window.__archivebox_public_title_xss__=1</script>"
         tag_payload = "</script><script id=public-tag-xss>window.__archivebox_public_tag_xss__=1</script>"
-        url_payload = "https://public-xss.example/</script><script id=public-url-xss>window.__archivebox_public_url_xss__=1</script>"
+        url_payload = (
+            "https://news.ycombinator.com/public-xss/</script><script id=public-url-xss>window.__archivebox_public_url_xss__=1</script>"
+        )
         filename_payload = 'evil"><script id=public-file-xss>window.__archivebox_public_file_xss__=1</script>.txt'
         Snapshot.objects.filter(pk=snapshot.pk).update(title=title_payload, url=url_payload)
         Tag.objects.filter(pk=tag.pk).update(name=tag_payload)
@@ -959,14 +974,14 @@ class TestPublicIndex:
         from archivebox.core.models import Snapshot
         from archivebox.crawls.models import Crawl
 
-        unlisted_crawl = Crawl.objects.create(urls="https://unlisted.example", created_by=admin_user, config={"PERMISSIONS": "unlisted"})
-        private_crawl = Crawl.objects.create(urls="https://private.example", created_by=admin_user, config={"PERMISSIONS": "private"})
+        unlisted_crawl = Crawl.objects.create(urls="https://www.freebsd.org", created_by=admin_user, config={"PERMISSIONS": "unlisted"})
+        private_crawl = Crawl.objects.create(urls="https://www.python.org", created_by=admin_user, config={"PERMISSIONS": "private"})
         unlisted_snapshot = Snapshot.objects.create(
-            url="https://unlisted.example",
+            url="https://www.freebsd.org",
             crawl=unlisted_crawl,
             status=Snapshot.StatusChoices.SEALED,
         )
-        private_snapshot = Snapshot.objects.create(url="https://private.example", crawl=private_crawl, status=Snapshot.StatusChoices.SEALED)
+        private_snapshot = Snapshot.objects.create(url="https://www.python.org", crawl=private_crawl, status=Snapshot.StatusChoices.SEALED)
 
         unlisted_response = client.get(f"/snapshot/{unlisted_snapshot.id}/", HTTP_HOST=WEB_TEST_HOST)
         private_response = client.get(f"/snapshot/{private_snapshot.id}/", HTTP_HOST=WEB_TEST_HOST)
@@ -1239,7 +1254,7 @@ class TestPublicIndex:
 def test_public_web_routing_and_auth_cookie_behavior_over_real_server_in_all_security_modes(tmp_path, mode):
     init_archive(tmp_path)
     _create_admin_user_with_cli(tmp_path)
-    public_url = f"https://public-mode-{mode}.example"
+    public_url = f"https://news.ycombinator.com/public-mode-{mode}"
     _create_public_snapshot_with_cli(tmp_path, public_url)
 
     port = get_free_port()

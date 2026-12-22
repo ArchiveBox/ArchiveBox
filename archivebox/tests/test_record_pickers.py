@@ -245,7 +245,7 @@ def test_folder_picker_large_hierarchy_in_browser(live_server, browser_runtime, 
     from archivebox.core.models import Snapshot
     from archivebox.tests.conftest import WEB_TEST_HOST
 
-    Snapshot.objects.create(crawl=crawl, url="https://research.example.org", title="Research", config={"PERMISSIONS": "public"})
+    Snapshot.objects.create(crawl=crawl, url="https://www.python.org", title="Research", config={"PERMISSIONS": "public"})
     Machine.from_json({"config": {"PUBLIC_INDEX": True}})
     started = perf_counter()
     response = client.get(

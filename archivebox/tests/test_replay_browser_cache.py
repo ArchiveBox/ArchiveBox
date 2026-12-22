@@ -113,7 +113,7 @@ def test_replay_cache_policy_uses_hash_result_without_manifest_reads(snapshot, c
 
 @pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize("hash_state", ["missing", "failed", "malformed", "complete", "broken_manifest"])
-def test_repeat_replay_reuses_archived_payloads(snapshot, live_server, browser_runtime, hash_state, monkeypatch):
+def test_repeat_replay_reuses_archived_payloads(snapshot, admin_user, live_server, browser_runtime, hash_state, monkeypatch):
     resolve_abxpkg_binary_env(browser_runtime["lib_dir"], deps_from=Path(get_plugins_dir()) / "archivewebpage/config.json")
     port = urlsplit(live_server.url).port
     machine = Machine.current()
@@ -124,7 +124,7 @@ def test_repeat_replay_reuses_archived_payloads(snapshot, live_server, browser_r
     }
     machine.save(update_fields=["config"])
     snapshot.url = "http://localhost:20000/"
-    snapshot.permissions = "public"
+    snapshot.permissions = "private"
     snapshot.status = "sealed"
     snapshot.save(update_fields=["url", "permissions", "status"])
     output = snapshot.output_dir / "archivewebpage/archivewebpage.wacz"
@@ -184,6 +184,12 @@ def test_repeat_replay_reuses_archived_payloads(snapshot, live_server, browser_r
                 lambda request: ranges.append(request.url) if ".wacz" in request.url and request.headers.get("range") else None,
             )
             page = context.new_page()
+            # The saved iframe test records localhost, so replay it in a
+            # signed-in browser without changing the original capture URL.
+            page.goto(f"http://admin.archivebox.localhost:{port}/admin/login/")
+            page.locator("#id_username").fill(admin_user.username)
+            page.locator("#id_password").fill("testpassword")
+            page.locator('input[type="submit"]').click()
             for attempt in range(2):
                 ranges.clear()
                 worker_responses.clear()

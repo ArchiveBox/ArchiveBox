@@ -76,7 +76,7 @@ def test_add_filter_panel_tracks_native_textarea_resize(live_server, browser_run
         # matching line so the user can decide how to change its scope.
         editor.fill("https://news.ycombinator.com/private")
         panel.get_by_role("button", name="Edit exclusion", exact=True).click()
-        raw = limits.locator("#id_url_filters_denylist")
+        raw = limits.locator("#id_url_filters_denylist + [data-rule-regex]")
         expect(raw).to_be_focused()
         expect(raw).to_be_in_viewport(ratio=0.95)
         assert raw.evaluate("el => el.value.slice(el.selectionStart, el.selectionEnd)") == "/private"

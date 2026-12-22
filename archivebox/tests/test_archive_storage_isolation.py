@@ -152,7 +152,7 @@ def real_collection(admin_user, cached_abxpkg_lib_dir):
     from archivebox.personas.models import Persona
 
     public_crawl = Crawl.objects.create(
-        urls="https://public.example.com/article\nhttps://public.example.com/other",
+        urls="https://news.ycombinator.com/article\nhttps://news.ycombinator.com/other",
         tags_str="isolation",
         label="Public isolation crawl",
         created_by=admin_user,
@@ -165,7 +165,7 @@ def real_collection(admin_user, cached_abxpkg_lib_dir):
         config={"PERMISSIONS": "private"},
     )
     public_snapshot = Snapshot.objects.create(
-        url="https://public.example.com/article",
+        url="https://news.ycombinator.com/article",
         title="Public Isolation Article",
         crawl=public_crawl,
         status=Snapshot.StatusChoices.STARTED,
@@ -177,7 +177,7 @@ def real_collection(admin_user, cached_abxpkg_lib_dir):
         status=Snapshot.StatusChoices.STARTED,
     )
     active_snapshot = Snapshot.objects.create(
-        url="https://public.example.com/other",
+        url="https://news.ycombinator.com/other",
         title="Active Isolation Capture",
         crawl=public_crawl,
         status=Snapshot.StatusChoices.STARTED,
@@ -220,7 +220,7 @@ def real_collection(admin_user, cached_abxpkg_lib_dir):
     # their files are not (yet) in the latest layout: a queued row that has
     # never been captured, and an un-migrated 0.8.x row in archive/<timestamp>.
     queued_snapshot = Snapshot.objects.create(
-        url="https://public.example.com/queued",
+        url="https://news.ycombinator.com/queued",
         title="Queued Isolation Row",
         crawl=public_crawl,
     )

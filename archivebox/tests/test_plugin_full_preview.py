@@ -1,7 +1,9 @@
 """Plugin previews use the same registered template tags as detail cards."""
 
+import json
 import shutil
 from pathlib import Path
+from zipfile import ZipFile
 
 import pytest
 
@@ -29,9 +31,13 @@ def test_wacz_preview_uses_served_mount_and_portable_replay_base(snapshot, clien
     machine.config = {**machine.config, "BASE_URL": "http://archivebox.localhost:8000", "SERVER_SECURITY_MODE": mode}
     machine.save(update_fields=["config"])
     snapshot.permissions = "public"
-    snapshot.url = "http://localhost:20000/"
+    # Public previews need a public URL. Use the original page recorded
+    # in the saved WACZ instead of publishing a loopback capture.
+    fixture = Path(__file__).parent / "fixtures/responsive-images/google-drive.wacz"
+
+    with ZipFile(fixture) as archive:
+        snapshot.url = json.loads(archive.read("pages/pages.jsonl").splitlines()[1])["url"]
     snapshot.save(update_fields=["permissions", "url"])
-    fixture = Path(__file__).parent / "fixtures/memento/iframetest.wacz"
     output = snapshot.output_dir / "legacy-capture.wacz"
     output.parent.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(fixture, output)
@@ -63,7 +69,6 @@ def test_wacz_preview_uses_served_mount_and_portable_replay_base(snapshot, clien
 
 @pytest.mark.django_db(transaction=True)
 def test_html_export_matches_loose_recordings_during_copy(snapshot, browser_runtime, tmp_path):
-    from zipfile import ZipFile
     from lxml import html
     from abx_plugins import get_plugins_dir
     from django.core.management import call_command

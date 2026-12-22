@@ -18,7 +18,13 @@ def test_export_subprocess_continues_request_trace(initialized_archive, httpserv
         b"",
         content_type="application/x-protobuf",
     )
-    run_archivebox_cmd(["install", "sentry"], cwd=initialized_archive, env={"SENTRY_ENABLED": "false"}, check=True, timeout=120)
+    run_archivebox_cmd(
+        ["install", "sentry", "archivewebpage"],
+        cwd=initialized_archive,
+        env={"SENTRY_ENABLED": "false"},
+        check=True,
+        timeout=120,
+    )
     token = create_admin_and_token(initialized_archive)
     fixture = Path(__file__).parent / "fixtures/original-domain-replay/front.html.gz"
     run_archivebox_cmd(

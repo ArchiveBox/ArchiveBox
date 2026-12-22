@@ -574,7 +574,7 @@ def test_timegate_bounded_projection_preserves_ties_and_permissions(admin_user, 
     from archivebox.memento.views import _links, timegate_response
     from django.http import Http404
 
-    url = "https://memento.example.invalid/ties"
+    url = "https://www.freebsd.org/ties"
     dt = datetime(2026, 1, 1, tzinfo=UTC)
     crawls = [Crawl(created_by=admin_user, urls=url, config={"HEAVY": "x" * 10000}) for _ in range(8)]
     Crawl.objects.bulk_create(crawls)
