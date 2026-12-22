@@ -1,0 +1,27 @@
+archivebox/machine/admin.py
+  s_12ffbf1434a2b3::t_e00ec19db5e876 213
+  s_12ffbf1434a2b3::t_3e520368bc97c1 11,212
+  s_12ffbf1434a2b3::t_c82dc21f63d6ce 214-219
+archivebox/tests/test_allauth_password_reset.py
+  s_12ffbf1434a2b3::t_bee3037456b6b5 11,60,110,122
+  s_12ffbf1434a2b3::t_0b5cd543eb556b 121,190
+  s_12ffbf1434a2b3::t_8c6a5b354bdabf 56-57,123-124,128-130
+archivebox/workers/supervisord_util.py
+  s_12ffbf1434a2b3::t_e4c30311ea8146 780-787
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "4a3e7a21847f7395c387395acf74a85430ed97d6",
+  "prompts": {},
+  "sessions": {
+    "s_12ffbf1434a2b3": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a29d19-cefe-77a1-aa41-bc957033b805",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
