@@ -94,6 +94,7 @@ def notify_snapshot_sealed(pk) -> None:
 
 @contextmanager
 def listen_for_snapshot_seals():
+    from selectors import DefaultSelector, EVENT_READ
     from django.conf import settings
     from django.db import connection
     from uuid import UUID
@@ -109,22 +110,28 @@ def listen_for_snapshot_seals():
 
     # LISTEN needs a stable session across the worker's close_old_connections
     # calls. Never keep a transaction open while uploading to the bucket.
-    with _psycopg_connect() as listener:
+    with _psycopg_connect() as listener, DefaultSelector() as selector:
         listener.autocommit = True
         listener.execute("LISTEN archivebox_snapshot_sealed")
+        selector.register(listener, EVENT_READ)
+        ids: set[UUID] = set()
+
+        def receive(event):
+            with suppress(ValueError):
+                ids.add(UUID(hex=event.payload))
+
+        listener.add_notify_handler(receive)
 
         def wait(timeout):
-            ids = set()
-            # Only block for the first packet. TLS can deliver one seal per
-            # packet, and many seals can commit during a single upload. Drain
-            # the rest before scanning so older index timestamps aren't lost
-            # behind an ever-growing queue of already published snapshots.
-            while events := list(listener.notifies(timeout=timeout, stop_after=1)):
-                timeout = 0
-                for event in events:
-                    with suppress(ValueError):
-                        ids.add(UUID(hex=event.payload))
-            return ids
+            nonlocal ids
+            if selector.select(timeout):
+                # A full socket can block PostgreSQL halfway through sending a
+                # burst. Polling until the socket is momentarily empty races
+                # the sender. Consume through a reply on the same connection
+                # so psycopg delivers the queued notifications as one batch.
+                listener.execute("SELECT 1")
+            batch, ids = ids, set()
+            return batch
 
         yield wait
 
