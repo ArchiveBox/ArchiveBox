@@ -651,11 +651,14 @@ class ArchiveBoxHost:
     def recent_hook_starts(seconds, *, persona_setting=None):
         """Read recent hook counts and any outstanding server deadlines."""
         from datetime import timedelta
+        from django.conf import settings
         from django.db import DatabaseError, connections
         from django.db.models import Count, Min, Max, Q
         from django.utils import timezone
+        from archivebox.config.common import normalize_runtime_config
         from archivebox.core.domain_grouping import domain_label_from_key
         from archivebox.core.models import ArchiveResult
+        from archivebox.plugins.discovery import current_process_attributes, plugin_operation
 
         now = timezone.now()
         recent = Q(start_ts__gt=now - timedelta(seconds=seconds))
@@ -668,7 +671,14 @@ class ArchiveBoxHost:
         # The bandwidth reader runs outside Django's request lifecycle. Close
         # its own connection after materializing the batch, never the UI's.
         try:
-            rows = list(query.annotate(total=Count("id", filter=recent), first=Min("start_ts", filter=recent), until=Max("retry_at")))
+            # A background sample can outlive the scheduling pass that requested
+            # it. Give the aggregate query its own operation in the reader thread.
+            with plugin_operation(
+                "ArchiveBoxHost.recent_hook_starts",
+                normalize_runtime_config(settings.CONFIG),
+                attributes=current_process_attributes(),
+            ):
+                rows = list(query.annotate(total=Count("id", filter=recent), first=Min("start_ts", filter=recent), until=Max("retry_at")))
         except DatabaseError:
             if persona_setting:
                 raise
