@@ -227,3 +227,47 @@ def test_editor_saves_folder_and_relationship_scopes(admin_client):
         assert response.json()["hook"]["relationship"] == scope
     assert post(admin_client, "save/", webhook_input(signal="M2M_ADD", relationship="folder")).status_code == 400
     assert post(admin_client, "save/", webhook_input(relationship="tags")).status_code == 400
+
+
+def test_rule_search_string_fields_and_plugin_scope(admin_client):
+    from django.core.exceptions import ValidationError
+
+    from archivebox.core.models import ArchiveResult, Snapshot
+    from archivebox.core.smart_folders import RuleQuery
+    from archivebox.crawls.models import Crawl
+    from archivebox.machine.models import Machine, Process
+
+    crawl = Crawl.objects.create(urls="https://news.ycombinator.com/", label="Daily News", tags_str="reading,read")
+    snapshot = Snapshot.objects.create(url=crawl.urls, crawl=crawl, notes="Top stories")
+    process = Process.objects.create(machine=Machine.current(), stderr="Saving to: index.html")
+    ArchiveResult.objects.create(snapshot=snapshot, plugin="wget", status="succeeded", process=process, notes="Saved locally")
+    ArchiveResult.objects.create(snapshot=snapshot, plugin="ytdlp", status="failed", notes="No videos")
+
+    def preview(query):
+        return post(
+            admin_client,
+            "preview/",
+            webhook_input(signal="UPDATE", actions=[{"type": "search", "query": query}, {"type": "add_tags", "add_tags": "Read"}]),
+        )
+
+    for term in (
+        'notes__iregex:"^top (stories|links)$"',
+        'crawl__label__regex:"^Daily"',
+        'tags__name__iregex:"^read"',
+        'archiveresult__notes__iregex:"^saved"',
+        'archiveresult__wget__notes__iregex:"locally$"',
+        'archiveresult__wget__succeeded__process__stderr__iregex:"^saving to:"',
+    ):
+        response = preview(term)
+        assert response.status_code == 200, response.content
+        assert [item["id"] for item in response.json()["objects"]] == [str(snapshot.pk)], term
+    for term in (
+        'notes__regex:"^top"',
+        'archiveresult__wget__failed__notes__iregex:"saved"',
+        'archiveresult__ytdlp__notes__iregex:"saved"',
+    ):
+        assert preview(term).json()["objects"] == []
+    for term in ('notes__iregex:"["', "depth__iregex:0", "crawl__created_by__password__iregex:x", "archiveresult__wget__unknown__iregex:x"):
+        assert preview(term).status_code == 400, term
+    with pytest.raises(ValidationError):
+        RuleQuery().compile({"query": "notes__iregex:news"})

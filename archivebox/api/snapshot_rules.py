@@ -1,20 +1,102 @@
 """Evaluate saved searches in the daemon and run ordinary Rule actions."""
 
 import logging
+import re
 from datetime import datetime, timezone
+from functools import lru_cache
 
-from django.db import transaction
-from django.db.models import Max
+from django.core.exceptions import ValidationError
+from django.db import DataError, connection, models, transaction
+from django.db.models import Exists, Max, OuterRef, Q, Subquery, TextField, Value
+from django.db.models.fields.json import KT
+from django.db.models.functions import Cast, Coalesce
 from signal_webhooks.settings import webhook_settings
 
 from archivebox.api.models import Rule
 from archivebox.api.webhooks import deliver_webhooks
-from archivebox.core.models import Snapshot
-from archivebox.core.smart_folders import RuleQuery
+from archivebox.core.models import ArchiveResult, Snapshot
+from archivebox.core.smart_folders import RuleQuery, model_fields
 from archivebox.crawls.models import Crawl
+from archivebox.machine.models import Process
 from archivebox.misc.util import validate_url
 
 logger = logging.getLogger(__name__)
+
+
+class SnapshotRuleQuery(RuleQuery):
+    """Restrict process log and regular expression searches to admin rules."""
+
+    def advanced_term(self, field, lookup, text, stack):
+        if lookup not in {"regex", "iregex"}:
+            return super().advanced_term(field, lookup, text, stack)
+        return self.regex_term(field, lookup, text, connection.vendor)
+
+    @staticmethod
+    @lru_cache(maxsize=1)
+    def string_fields():
+        # Keep the normal search allowlist. Process text is available only to
+        # rule administrators, without following links to the machine or user.
+        fields = dict(model_fields())
+        for field in Process._meta.concrete_fields:
+            if isinstance(field, (models.CharField, models.TextField)):
+                fields[f"archiveresult__process__{field.name}"] = (field, True)
+        return fields
+
+    # Reuse the unbound predicate across deliveries. OuterRef binds it to
+    # each snapshot at execution and edits naturally use a different key.
+    @staticmethod
+    @lru_cache(maxsize=128)
+    def regex_term(field, lookup, text, vendor):
+        fields = SnapshotRuleQuery.string_fields()
+        filters = {}
+        # Prefer real field paths. For plugin-scoped searches, resolve the
+        # remaining path against exactly the same fields as unscoped searches.
+        if field.startswith("archiveresult__") and field not in fields:
+            _, plugin, *parts = field.split("__")
+            if parts and not isinstance(fields.get(f"archiveresult__{plugin}", (None,))[0], models.JSONField):
+                filters["plugin"] = plugin
+                if parts[0] in ArchiveResult.StatusChoices.values:
+                    filters["status"] = parts.pop(0)
+                field = "archiveresult__" + "__".join(parts)
+
+        parent, _, key = field.rpartition("__")
+        descriptor, multi = fields.get(field, (None, False))
+        json_key = descriptor is None and key and isinstance(fields.get(parent, (None,))[0], models.JSONField)
+        if json_key:
+            multi = fields[parent][1]
+        elif not isinstance(descriptor, (models.CharField, models.TextField)):
+            raise ValidationError("Choose a text field or a JSON key.")
+        try:
+            # The two databases use different regex dialects. Check the
+            # selected engine before a rule can be saved and break delivery.
+            if vendor == "postgresql":
+                with transaction.atomic(), connection.cursor() as cursor:
+                    cursor.execute("SELECT '' ~ %s", [text])
+            else:
+                re.compile(text)
+        except (re.error, OverflowError, DataError) as error:
+            raise ValidationError(f"Invalid regular expression: {error}") from error
+
+        if not multi and not json_key:
+            return Q(**{f"{field}__{lookup}": text})
+        # Independent relation filters can match different rows. Keep the plugin,
+        # optional status and comparison together in one correlated subquery.
+        if field.startswith("archiveresult__"):
+            matches = ArchiveResult.objects.filter(snapshot_id=OuterRef("pk"), **filters)
+            field = field.removeprefix("archiveresult__")
+        else:
+            matches = Snapshot.objects.filter(pk=OuterRef("pk"))
+        if json_key:
+            # SQLite may return an integer for a JSON key. REGEXP needs text.
+            matches = matches.alias(_value=Cast(KT(field), TextField()))
+            field = "_value"
+        matches = matches.filter(**{f"{field}__{lookup}": text})
+        if vendor != "postgresql":
+            return Q(Exists(matches))
+        # Under OR, PostgreSQL can turn EXISTS into a hash of every matching
+        # result in the collection. A scalar LIMIT keeps the lookup per snapshot.
+        hits = matches.order_by().annotate(hit=Value(True))
+        return Q(Coalesce(Subquery(hits.values("hit")[:1]), False))
 
 
 def matching_snapshots(rule, candidates, compiler=None):
@@ -23,7 +105,7 @@ def matching_snapshots(rule, candidates, compiler=None):
     if rule.query:
         if rule.actions[0].get("periodic"):
             candidates = candidates.exclude(crawl__status="paused").exclude(status=Snapshot.DELETING_STATE)
-        return candidates.filter((compiler or RuleQuery()).compile({"query": rule.query}))
+        return candidates.filter((compiler or SnapshotRuleQuery()).compile({"query": rule.query}))
     return candidates
 
 
@@ -71,7 +153,7 @@ def tick(seen, cursor=None, *, active_ids=None):
     ids = active_ids if active_ids is not None else list(page.values_list("pk", flat=True)[:1024])
     if not ids:
         return None
-    compiler = RuleQuery()
+    compiler = SnapshotRuleQuery()
     pending = {}
     for rule in subscriptions:
         matches = matching_snapshots(rule, Snapshot.objects.filter(pk__in=ids), compiler)

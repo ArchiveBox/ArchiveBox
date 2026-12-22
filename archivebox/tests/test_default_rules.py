@@ -15,7 +15,10 @@ def test_initial_rules_survive_reinitialization(initialized_archive):
 
     check = "from archivebox.api.models import Rule; print(list(Rule.objects.filter(enabled=True).values_list('name', flat=True)))"
     initial = run("manage", "shell", "-c", check)
-    assert all(name in initial for name in ("Stalled-snapshot-cleanup", "Auto-retry-failed-snapshots", "Set-depth-via-tags"))
+    assert all(
+        name in initial
+        for name in ("Stalled-snapshot-cleanup", "Auto-retry-failed-snapshots", "Tag-blocked-snapshots", "Set-depth-via-tags")
+    )
     tags = run("manage", "shell", "-c", "from archivebox.core.models import Tag; print(list(Tag.objects.values_list('name', flat=True)))")
     assert "['depth=1']" in tags
     run(
@@ -24,6 +27,7 @@ def test_initial_rules_survive_reinitialization(initialized_archive):
         "-c",
         "from archivebox.api.models import Rule; from archivebox.core.models import Tag; "
         "Rule.objects.filter(signal__in=['UPDATE', 'BEFORE_QUEUE']).delete(); "
+        "Rule.objects.filter(name='🏷️ Tag-blocked-snapshots').delete(); "
         "Rule.objects.filter(signal='CAPTURE_COMPLETED').update(name='Retry articles', enabled=False); "
         "Tag.objects.filter(name='depth=1').delete()",
     )
@@ -58,7 +62,7 @@ def test_snapshot_rules(initialized_archive):
     admin_user = get_user_model().objects.create_superuser(username="collector", password="testpassword")
     assert set(Rule.objects.values_list("signal", flat=True)) == {"UPDATE", "CAPTURE_COMPLETED", "TAGGED", "BEFORE_QUEUE"}
     assert "~modified_at__past_days:2" in Rule.objects.get(signal="UPDATE").query
-    assert "~modified_at__past_days:4" in Rule.objects.get(signal="CAPTURE_COMPLETED").query
+    assert "~modified_at__past_days:4" in Rule.objects.get(name="↻ Auto-retry-failed-snapshots", signal="CAPTURE_COMPLETED").query
     seen = set()
     now = timezone.now()
     old = now - timedelta(days=5)
@@ -124,7 +128,7 @@ def test_snapshot_rules(initialized_archive):
         separate = Crawl.objects.create(urls=failed.url, created_by=owner, persona=profile)
         Snapshot.objects.create(crawl=separate, url=failed.url)
     attempts = Snapshot.objects.filter(url=failed.url, crawl__persona=persona, crawl__created_by=admin_user)
-    retry_rule = Rule.objects.get(signal="CAPTURE_COMPLETED")
+    retry_rule = Rule.objects.get(name="↻ Auto-retry-failed-snapshots", signal="CAPTURE_COMPLETED")
     # Preview the installed rule through the same editor that saves Python actions.
     from django.test import Client
     client = Client(HTTP_HOST="admin.archivebox.localhost:5797")
@@ -355,7 +359,7 @@ def test_rollback_preserves_edited_rules(initialized_archive, edit):
         run_archivebox_cmd(["manage", "migrate", "api", "--noinput"], cwd=initialized_archive, check=True)
         assert schema(db) == before
         assert db.execute(fields + " WHERE signal='UPDATE'").fetchall() == [edited]
-        assert db.execute("SELECT count(*) FROM api_outboundwebhook").fetchone() == (9,)
+        assert db.execute("SELECT count(*) FROM api_outboundwebhook").fetchone() == (10,)
         assert db.execute("PRAGMA foreign_key_check").fetchall() == []
 
 
@@ -424,3 +428,108 @@ def test_discovery_rules_filter_children_and_can_be_disabled_individually(initia
         rule.save()
     """)
     run_archivebox_cmd(["manage", "shell", "-c", script], cwd=initialized_archive, check=True)
+
+
+def test_blocked_snapshots(initialized_archive):
+    from textwrap import dedent
+
+    script = dedent(r"""
+    from archivebox.api.models import Rule
+    from datetime import timedelta
+    from django.utils import timezone
+    from archivebox.api.snapshot_rules import matching_snapshots, tick
+    from archivebox.core.models import ArchiveResult, Snapshot
+    from archivebox.crawls.models import Crawl
+    from archivebox.machine.models import Machine, Process
+
+    rule = Rule.objects.get(name="🏷️ Tag-blocked-snapshots", signal="CAPTURE_COMPLETED", enabled=True)
+    rule.full_clean()
+    search, action = rule.actions
+    assert search["type"] == "search" and search["periodic"] is False
+    assert action == {"type": "add_tags", "add_tags": "blocked"}
+    crawl = Crawl.objects.create(urls="https://doi.org/10.1016/S1045-926X(05)80012-6", tags_str="research")
+    old = Snapshot.objects.create(crawl=crawl, url=crawl.urls, title="Just a moment...", status="sealed", retry_at=None)
+    tick(set())
+    assert not old.tags.filter(name="blocked").exists()
+
+    def capture(url, expected, *, title="", output="", final="", plugin="chrome", rendered="", progress="", metadata=None):
+        snapshot = Snapshot.objects.create(crawl=Crawl.objects.create(urls=url, tags_str="research"), url=url, title=title)
+        if rendered:
+            ArchiveResult.objects.create(snapshot=snapshot, plugin="title", status="succeeded", output_str=rendered)
+        if output or final:
+            process = None
+            if final:
+                process = Process.objects.create(machine=Machine.current(), stdout=progress + f"Page loaded: {final} (HTTP 200) in 88ms (waitUntil: load)\n")
+            status = "succeeded" if final or output == "1 captcha solved" else "failed"
+            ArchiveResult.objects.create(
+                snapshot=snapshot, plugin=plugin, hook_name="on_Snapshot__30_chrome_navigate" if plugin == "chrome" else plugin,
+                process=process, status=status, output_str=output or "page loaded http=200", output_json=metadata,
+            )
+        assert snapshot.seal()
+        tags = set(snapshot.tags.values_list("name", flat=True))
+        assert tags == ({"blocked", "research"} if expected else {"research"}), (url, tags)
+        return snapshot
+
+    doi = capture(crawl.urls, True, title="Just a moment...", output="HTTP 403: document request failed")
+    # The editable Auto-retry action drops only the previous attempt’s label.
+    Snapshot.objects.filter(pk=doi.pk).update(modified_at=timezone.now() - timedelta(days=5))
+    tick(set())
+    recovered = Snapshot.objects.get(url=crawl.urls, status="queued")
+    assert set(recovered.tags.values_list("name", flat=True)) == {"research", "retry", "retries=1"}
+    # A failed attempt may be replaced before this snapshot is sealed.
+    navigation = ArchiveResult.objects.create(snapshot=recovered, plugin="chrome", hook_name="on_Snapshot__30_chrome_navigate",
+        status="failed", output_str="HTTP 403: document request failed")
+    navigation.status, navigation.output_str = "succeeded", "page loaded http=200"
+    navigation.save()
+    ArchiveResult.objects.create(snapshot=recovered, plugin="title", status="succeeded", output_str="ScienceDirect")
+    assert recovered.seal()
+    assert set(recovered.tags.values_list("name", flat=True)) == {"research", "retry", "retries=1"}
+    assert doi.tags.filter(name="blocked").exists()
+    for code in (400, 403, 429, 451, 499, 500, 503, 599):
+        capture(f"https://httpbin.org/status/{code}", True, output=f"HTTP {code}: document request failed")
+    for title in ("Just a moment...", "Error: DOI Not Found", "HTTP 403 Forbidden", "Security Verification", "DataDome CAPTCHA",
+                  "Attention Required! | Cloudflare", "Error 404 (Not Found)!!1", "Verifying your browser | OpenReview",
+                  "Checking your browser - reCAPTCHA", "Bloomberg - Are you a robot?", "Login • Instagram",
+                  "Log in or sign up to view", "Sign in to CERN", "Page not found – Home | CERN"):
+        capture(crawl.urls, True, title=title)
+    for path in ("login", "log-in", "sign-in", "signin", "signing", "auth/realms/cern/login-actions/authenticate"):
+        capture("https://home.cern/news", True, final=f"https://auth.cern.ch/{path}?next=/news")
+    for path in ("author", "articles/login-security", "search?q=/auth", "docs#examples/login"):
+        capture("https://archivebox.io/", False, final=f"https://docs.archivebox.io/{path}")
+    capture("https://github.com/login", False, final="https://github.com/login")
+    capture("https://news.ycombinator.com/", False, title="Cloudflare is free of CAPTCHAs; Turnstile is free for everyone",
+            plugin="archivedotorg", output="Archive.org returned HTTP 520")
+    capture("https://www.youtube.com/", False, title="YouTube", plugin="ytdlp", output="HTTP 403: document request failed")
+    capture("https://news.sky.com/", True, rendered="Access Denied", final="https://news.sky.com/")
+    capture("https://www.reuters.com/", True, title="reuters.com", output="HTTP 401: document request failed")
+    capture("https://observablehq.com/", True, title="Vercel Security Checkpoint")
+    capture("https://httpbin.org/status/503", True, output="Service unavailable", metadata={"status": 503})
+    capture("https://httpbin.org/status/403", True, output="Error: net::ERR_HTTP_RESPONSE_CODE_FAILURE")
+    capture(crawl.urls, True, output="Error: Current document did not settle during challenge")
+    capture(crawl.urls, True, final=crawl.urls, output="page loaded http=200 (Cloudflare challenge unsolved)")
+    # CAPTCHA and navigation retries can succeed after an earlier failure.
+    # A solver success can also leave a verification page on screen.
+    capture(crawl.urls, False, title="Just a moment...", rendered="ScienceDirect", final=crawl.urls,
+            progress="HTTP 429: waiting 1000ms before one retry\nCloudflare challenge cleared after 1500ms\n")
+    capture(crawl.urls, False, title="Just a moment...", rendered="ScienceDirect", final=crawl.urls,
+            output="page loaded http=200 (Cloudflare challenge unsolved)")
+    capture("https://openreview.net/", True, plugin="twocaptcha", output="1 captcha solved", rendered="Verifying your browser | OpenReview")
+    capture("https://openreview.net/", False, plugin="twocaptcha", output="0 captchas solved", rendered="OpenReview")
+    rule.refresh_from_db()
+    # Only matches should incur the cost of a native tag action. Nonmatches
+    # and retries must not launch an interpreter for classification.
+    assert rule.num_uses_succeeded == 37 and rule.num_uses_failed == 0, (rule.num_uses_succeeded, rule.last_response)
+    actions = Process.objects.filter(worker_type="rule", env__ARCHIVEBOX_RULE_ID=str(rule.pk))
+    assert actions.count() == 37 and not actions.exclude(cmd__3="add_tags").exists()
+    assert matching_snapshots(rule, Snapshot.objects.filter(pk=old.pk)).exists()
+    rule.actions[0]["query"] = rule.query.replace("human verification", "custom verification")
+    rule.full_clean()
+    rule.save()
+    capture("https://openreview.net/", False, title="Human Verification")
+    capture("https://openreview.net/", True, title="Custom Verification")
+    rule.enabled = False
+    rule.save()
+    capture("https://openreview.net/", False, title="Custom Verification")
+    """)
+    result = run_archivebox_cmd(["manage", "shell", "-c", script], cwd=initialized_archive)
+    assert result.returncode == 0, f"{result.stdout}{result.stderr}"
