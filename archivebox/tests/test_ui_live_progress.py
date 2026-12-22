@@ -1773,6 +1773,19 @@ class TestLiveProgressView:
         assert str(snapshot.id) in running_process_sql
         assert str(unrelated.pk) not in running_process_sql
 
+        # Breadth-first admission can park more URLs than fit in the tree.
+        # Newer leases must not evict the page that is actually capturing.
+        from archivebox.core.models import Snapshot
+
+        for i in range(24):
+            Snapshot.objects.create(crawl=snapshot.crawl, url=f"https://archivebox.io/{i}", status="started")
+        expanded = client.get(reverse("live_progress"), {"expanded_crawl": str(snapshot.crawl_id)}, HTTP_HOST=ADMIN_TEST_HOST).json()
+        active_crawl = next(item for item in expanded["active_crawls"] if item["id"] == str(snapshot.crawl_id))
+        assert active_crawl["active_snapshots_count"] == 1
+        assert len(active_crawl["active_snapshots"]) == 20
+        assert active_crawl["active_snapshots"][0]["id"] == str(snapshot.pk)
+        assert active_crawl["active_snapshots"][0]["worker_state"] == "running"
+
     def test_live_progress_keeps_started_snapshots_in_a_stable_order_while_heartbeats_move_modified_at(
         self,
         client,

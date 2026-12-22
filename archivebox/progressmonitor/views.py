@@ -687,67 +687,45 @@ def live_progress_view(request, *, authorized_snapshot=None):
             "bookmarked_at",
             "created_at",
         )
-        # One snapshot budget across displayed crawls: started rows first, then
-        # queued. Each (crawl, status) query is a LIMITed walk of the existing
-        # (crawl, status, modified_at) index.
-        snapshots = []
+        # Reserve space for started URLs first. Fetch the queued tail now
+        # because hooks can spawn before their snapshot leaves QUEUED.
+        started_windows = []
+        queued_snapshots = []
         remaining_snapshots = max_displayed_snapshots
-        for status, fields, order in (
-            (Snapshot.StatusChoices.STARTED, started_snapshot_fields, "-modified_at"),
-            (Snapshot.StatusChoices.QUEUED, queued_snapshot_fields, "modified_at"),
-        ):
+        for status in (Snapshot.StatusChoices.STARTED, Snapshot.StatusChoices.QUEUED):
             for crawl_id in detailed_crawl_ids:
-                status_total = snapshot_counts_by_crawl[str(crawl_id)].get(status, 0)
-                bucket = f"{str(crawl_id).replace('-', '')}:{status}"
-                expanded = expanded_snapshot_bucket == bucket
-                row_limit = remaining_snapshots + (max_displayed_snapshots if expanded else 0)
-                rows = (
-                    list(
-                        active_snapshot_scope.filter(crawl_id=crawl_id, status=status)
-                        .annotate(id_str=Cast("id", CharField()), crawl_id_str=Cast("crawl_id", CharField()))
-                        .values(*fields)
-                        .order_by(order)[:row_limit],
-                    )
-                    if row_limit and status_total
-                    else []
-                )
-                # modified_at only picks the window: the runner heartbeats it on
-                # every live capture, so displaying in that order swapped them
-                # (and all their hook badges) between polls. Ids are time-ordered.
-                rows.sort(key=lambda row: row["id_str"])
-                remaining_snapshots = max(0, remaining_snapshots - len(rows))
-                snapshots.extend(rows)
-                if status_total > len(rows):
-                    hidden_snapshots_by_crawl[str(crawl_id)].append(
+                total = snapshot_counts_by_crawl[crawl_id].get(status, 0)
+                expanded = expanded_snapshot_bucket == f"{crawl_id}:{status}"
+                limit = min(total, remaining_snapshots + (max_displayed_snapshots if expanded else 0))
+                remaining_snapshots = max(0, remaining_snapshots - limit)
+                if total > limit:
+                    hidden_snapshots_by_crawl[crawl_id].append(
                         {
                             "status": status,
-                            "count": status_total - len(rows),
-                            "url": f"/admin/core/snapshot/?crawl_id__exact={str(crawl_id).replace('-', '')}&snapshot_status={status}",
+                            "count": total - limit,
+                            "url": f"/admin/core/snapshot/?crawl_id__exact={crawl_id}&snapshot_status={status}",
                         },
                     )
+                if not limit:
+                    continue
+                rows = active_snapshot_scope.filter(crawl_id=crawl_id, status=status).annotate(
+                    id_str=Cast("id", CharField()),
+                    crawl_id_str=Cast("crawl_id", CharField()),
+                )
+                if status == Snapshot.StatusChoices.STARTED:
+                    started_windows.append((rows, limit, total))
+                else:
+                    queued_snapshots.extend(
+                        sorted(rows.values(*queued_snapshot_fields).order_by("modified_at")[:limit], key=lambda row: row["id_str"]),
+                    )
 
-        for snapshot in snapshots:
-            # Process.pwd points at Snapshot.output_dir, which uses CompactUUID
-            # hex path components. Keep progress IDs compact too so process rows
-            # can be matched without carrying dashed/undashed variants.
-            snapshot["id"] = str(snapshot.pop("id_str")).replace("-", "")
-            snapshot["crawl_id"] = str(snapshot.pop("crawl_id_str")).replace("-", "")
-        snapshots_by_id = {str(snapshot["id"]): snapshot for snapshot in snapshots}
-        displayed_snapshots_by_crawl: dict[str, list[Snapshot]] = {str(crawl_id): [] for crawl_id in active_crawl_ids}
-        for snapshot in snapshots:
-            crawl_snapshots = displayed_snapshots_by_crawl.setdefault(str(snapshot["crawl_id"]), [])
-            crawl_snapshots.append(snapshot)
-        displayed_snapshot_ids = [
-            snapshot["id"] for crawl_snapshots in displayed_snapshots_by_crawl.values() for snapshot in crawl_snapshots
-        ]
-        detailed_snapshot_ids = [snapshot["id"] for snapshot in snapshots if snapshot["status"] != Snapshot.StatusChoices.QUEUED]
         # Worker counts and screencasts cover every started crawl/snapshot, not
         # just the displayed window (and still work when the tree is skipped).
         worker_snapshot_crawls = {
             str(snapshot_id).replace("-", ""): str(crawl_id).replace("-", "")
             for snapshot_id, crawl_id in header_snapshot_scope.filter(status=Snapshot.StatusChoices.STARTED).values_list("id", "crawl_id")
         }
-        worker_snapshot_crawls.update({snapshot_id: snapshot["crawl_id"] for snapshot_id, snapshot in snapshots_by_id.items()})
+        worker_snapshot_crawls.update((row["id_str"].replace("-", ""), row["crawl_id_str"].replace("-", "")) for row in queued_snapshots)
         # The running crawl heartbeats modified_at, so it is always among the
         # displayed started crawls; no separate started-crawl query needed.
         worker_crawl_ids = set(worker_snapshot_crawls.values()) | set(crawls_by_id)
@@ -769,56 +747,6 @@ def live_progress_view(request, *, authorized_snapshot=None):
             .filter(status=Process.StatusChoices.RUNNING)
             .values("machine_id", "machine__guid", "machine__hostname", *process_value_fields)
         )
-        recent_processes = (
-            process_scope([*detailed_crawl_ids, *displayed_snapshot_ids])
-            .filter(machine_id=machine_id, modified_at__gte=now - timedelta(minutes=10))
-            .values(*process_value_fields)
-            .order_by("-modified_at")
-        )
-
-        archiveresults_by_snapshot: dict[str, list[ArchiveResult]] = {str(snapshot_id): [] for snapshot_id in detailed_snapshot_ids}
-        if detailed_snapshot_ids:
-            displayed_archiveresults = (
-                archiveresult_scope.filter(snapshot_id__in=detailed_snapshot_ids)
-                .select_related("process")
-                .only(
-                    "id",
-                    "snapshot_id",
-                    "plugin",
-                    "hook_name",
-                    "status",
-                    "output_str",
-                    "output_files",
-                    "output_size",
-                    "start_ts",
-                    "end_ts",
-                    "created_at",
-                    "modified_at",
-                    "process_id",
-                    "process__id",
-                    "process__pid",
-                    "process__started_at",
-                    "process__timeout",
-                )
-                .order_by("snapshot_id", "start_ts", "created_at")
-            )
-            for archiveresult in displayed_archiveresults:
-                archiveresults_by_snapshot.setdefault(str(archiveresult.snapshot_id), []).append(archiveresult)
-
-        def find_snapshot_for_process(proc_pwd: Path) -> Snapshot | None:
-            for path_part in reversed(proc_pwd.parts):
-                snapshot = snapshots_by_id.get(path_part.replace("-", ""))
-                if snapshot:
-                    return snapshot
-            return None
-
-        def find_crawl_for_process(proc_pwd: Path) -> Crawl | None:
-            for path_part in reversed(proc_pwd.parts):
-                crawl = crawls_by_id.get(path_part.replace("-", ""))
-                if crawl:
-                    return crawl
-            return None
-
         running_worker_ids: set[str] = set()
         running_snapshot_ids: set[str] = set()
         running_crawls: dict[str, str] = {}
@@ -868,6 +796,83 @@ def live_progress_view(request, *, authorized_snapshot=None):
                 crawl_process_pids.setdefault(crawl_id, proc["pid"])
             if phase == "snapshot" and snapshot_id and proc["pid"]:
                 snapshot_process_pids.setdefault(snapshot_id, proc["pid"])
+
+        # Use the same live processes as the header. In a breadth-first
+        # crawl, newer URLs waiting for a tab can fill the entire window.
+        # Only rank when the window overflows. Heartbeats must never
+        # reorder visible rows under the pointer.
+        snapshots = []
+        for rows, limit, total in started_windows:
+            if total > limit and running_snapshot_ids:
+                rows = rows.alias(live=Q(pk__in=running_snapshot_ids)).order_by("-live", "-modified_at")
+            else:
+                rows = rows.order_by("-modified_at")
+            snapshots.extend(sorted(rows.values(*started_snapshot_fields)[:limit], key=lambda row: row["id_str"]))
+        snapshots.extend(queued_snapshots)
+        for snapshot in snapshots:
+            # Process.pwd points at Snapshot.output_dir, which uses CompactUUID
+            # hex path components. Keep progress IDs compact too so process rows
+            # can be matched without carrying dashed/undashed variants.
+            snapshot["id"] = str(snapshot.pop("id_str")).replace("-", "")
+            snapshot["crawl_id"] = str(snapshot.pop("crawl_id_str")).replace("-", "")
+        snapshots_by_id = {str(snapshot["id"]): snapshot for snapshot in snapshots}
+        displayed_snapshots_by_crawl: dict[str, list[Snapshot]] = {str(crawl_id): [] for crawl_id in active_crawl_ids}
+        for snapshot in snapshots:
+            crawl_snapshots = displayed_snapshots_by_crawl.setdefault(str(snapshot["crawl_id"]), [])
+            crawl_snapshots.append(snapshot)
+        displayed_snapshot_ids = [
+            snapshot["id"] for crawl_snapshots in displayed_snapshots_by_crawl.values() for snapshot in crawl_snapshots
+        ]
+        detailed_snapshot_ids = [snapshot["id"] for snapshot in snapshots if snapshot["status"] != Snapshot.StatusChoices.QUEUED]
+        recent_processes = (
+            process_scope([*detailed_crawl_ids, *displayed_snapshot_ids])
+            .filter(machine_id=machine_id, modified_at__gte=now - timedelta(minutes=10))
+            .values(*process_value_fields)
+            .order_by("-modified_at")
+        )
+
+        archiveresults_by_snapshot: dict[str, list[ArchiveResult]] = {str(snapshot_id): [] for snapshot_id in detailed_snapshot_ids}
+        if detailed_snapshot_ids:
+            displayed_archiveresults = (
+                archiveresult_scope.filter(snapshot_id__in=detailed_snapshot_ids)
+                .select_related("process")
+                .only(
+                    "id",
+                    "snapshot_id",
+                    "plugin",
+                    "hook_name",
+                    "status",
+                    "output_str",
+                    "output_files",
+                    "output_size",
+                    "start_ts",
+                    "end_ts",
+                    "created_at",
+                    "modified_at",
+                    "process_id",
+                    "process__id",
+                    "process__pid",
+                    "process__started_at",
+                    "process__timeout",
+                )
+                .order_by("snapshot_id", "start_ts", "created_at")
+            )
+            for archiveresult in displayed_archiveresults:
+                archiveresults_by_snapshot.setdefault(str(archiveresult.snapshot_id), []).append(archiveresult)
+
+        def find_snapshot_for_process(proc_pwd: Path) -> Snapshot | None:
+            for path_part in reversed(proc_pwd.parts):
+                snapshot = snapshots_by_id.get(path_part.replace("-", ""))
+                if snapshot:
+                    return snapshot
+            return None
+
+        def find_crawl_for_process(proc_pwd: Path) -> Crawl | None:
+            for path_part in reversed(proc_pwd.parts):
+                crawl = crawls_by_id.get(path_part.replace("-", ""))
+                if crawl:
+                    return crawl
+            return None
 
         for proc in recent_processes.iterator(chunk_size=64):
             # The event catalog builds capture schemas. A server with no
