@@ -728,6 +728,27 @@ def test_add_view_rejects_authenticated_post_without_csrf_token(admin_user):
     assert not Crawl.objects.filter(urls__contains="example.com/csrf").exists()
 
 
+def test_web_add_redirects_authenticated_user_to_csrf_protected_form(admin_user):
+    from urllib.parse import quote
+
+    client = Client(enforce_csrf_checks=True)
+    client.force_login(admin_user)
+    target_url = "https://example.com/web-csrf?x=1&y=2"
+
+    response = client.get(f"/web/{target_url}", HTTP_HOST=ADMIN_HOST)
+
+    # The GET itself must not create anything for a signed-in user, or a
+    # cross-site navigation could archive an attacker-chosen URL (CSRF).
+    assert response.status_code == 302
+    assert response["Location"] == f"/add/?url={quote(target_url, safe='')}"
+    assert not Crawl.objects.filter(urls__contains="example.com/web-csrf").exists()
+    assert not Snapshot.objects.filter(url=target_url).exists()
+
+    form_response = client.get(response["Location"], HTTP_HOST=ADMIN_HOST)
+    assert form_response.status_code == 200
+    assert form_response.context["form"]["url"].value() == target_url
+
+
 def test_public_add_view_allows_anonymous_post_without_csrf_cookie(public_add_enabled):
     client = Client(enforce_csrf_checks=True)
 

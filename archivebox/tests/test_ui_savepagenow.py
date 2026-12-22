@@ -43,6 +43,14 @@ def _run_savepagenow_script(
         resp = client.get('/web/' + target_url, HTTP_HOST={host!r})
         assert resp.status_code == 302, resp.status_code
 
+        if {login!r}:
+            # Signed-in users get the prefilled, CSRF-protected add form;
+            # the GET itself must not create a snapshot (CSRF).
+            from urllib.parse import quote
+            assert resp['Location'] == '/add/?url=' + quote({expected_url!r}, safe=''), resp['Location']
+            assert Snapshot.objects.filter(url={expected_url!r}).count() == 0
+            raise SystemExit(0)
+
         snapshot = Snapshot.objects.filter(url={expected_url!r}).order_by('-created_at').first()
         if snapshot is None:
             raise AssertionError(
@@ -183,9 +191,10 @@ def _run_onedomain_api_archive_script(initialized_archive: Path, request_url: st
         client.force_login(user)
         auth_resp = client.get('/web/' + target_url, HTTP_HOST='digestbox.io', secure=True)
         assert auth_resp.status_code == 302, auth_resp.status_code
-        snapshot = Snapshot.objects.filter(url=target_url).order_by('-created_at').first()
-        assert snapshot is not None
-        assert auth_resp['Location'] == f"https://digestbox.io/{{snapshot.url_path}}", auth_resp['Location']
+        # Signed-in: redirect to the prefilled add form, create nothing yet.
+        from urllib.parse import quote
+        assert auth_resp['Location'] == '/add/?url=' + quote(target_url, safe=''), auth_resp['Location']
+        assert Snapshot.objects.filter(url=target_url).count() == 0
         """,
     )
 
@@ -233,10 +242,10 @@ def _run_savepagenow_via_web_host_redirect_script(initialized_archive: Path, req
         resp2 = client.get('/web/' + target_url, HTTP_HOST={ADMIN_HOST!r})
         assert resp2.status_code == 302, resp2.status_code
 
-        snapshot = Snapshot.objects.filter(url={expected_url!r}).order_by('-created_at').first()
-        assert snapshot is not None
-        assert resp2['Location'] == f"http://web.archivebox.localhost:5797/{{snapshot.url_path}}", resp2['Location']
-        assert Snapshot.objects.filter(url={expected_url!r}).count() == 1
+        # Signed-in on the admin host: prefilled add form, no creation yet.
+        from urllib.parse import quote
+        assert resp2['Location'] == '/add/?url=' + quote({expected_url!r}, safe=''), resp2['Location']
+        assert Snapshot.objects.filter(url={expected_url!r}).count() == 0
         """,
     )
 
@@ -292,8 +301,8 @@ def _run_savepagenow_existing_snapshot_script(initialized_archive: Path, request
     )
 
 
-def test_web_add_creates_and_reuses_snapshot_logged_in(initialized_archive):
-    """/web/https://... should work for authenticated users even when public add is off."""
+def test_web_add_redirects_authenticated_user_to_add_form(initialized_archive):
+    """/web/https://... must not create on GET for authenticated users (CSRF); it redirects to the prefilled add form."""
     url = create_test_url(domain="example.com", path="savepagenow-auth")
     request_url = url.replace("https://", "")
     result = _run_savepagenow_script(initialized_archive, request_url, url, login=True, public_add_view=False, host=ADMIN_HOST)
@@ -332,8 +341,8 @@ def test_onedomain_api_archive_requires_login_without_redirect_loop(initialized_
     )
 
 
-def test_web_add_redirects_to_admin_and_creates_when_logged_in(initialized_archive):
-    """/web/https://... on web host should redirect to admin host and create when the user is logged in there."""
+def test_web_add_redirects_to_admin_then_add_form_when_logged_in(initialized_archive):
+    """/web/https://... on web host should redirect to the admin host, then to the prefilled add form, when logged in."""
     url = create_test_url(domain="example.com", path="savepagenow-web-admin")
     result = _run_savepagenow_via_web_host_redirect_script(initialized_archive, url, url)
     assert result.returncode == 0, (

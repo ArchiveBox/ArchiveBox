@@ -2805,6 +2805,16 @@ class WebAddView(AddView):
             return redirect(build_snapshot_detail_url(snapshot, request=request))
 
         add_url = self._normalize_add_url(requested_url)
+        if request.user.is_authenticated:
+            # A GET must not create a crawl for a signed-in user: this view is
+            # CSRF-exempt, so a cross-site top-level navigation (which still
+            # carries the SameSite=Lax session cookie) could otherwise make
+            # the server fetch an attacker-chosen URL. Send the user to the
+            # prefilled add form instead; creating the crawl then goes
+            # through the CSRF-protected POST in AddView.post(). Anonymous
+            # requests only reach here when PUBLIC_ADD_VIEW is enabled, where
+            # creating without a session is the operator's explicit choice.
+            return redirect(f"/add/?url={quote(add_url, safe='')}")
         assert self.form_class is not None
         defaults_form = self.form_class()
         form_data = QueryDict(mutable=True)
