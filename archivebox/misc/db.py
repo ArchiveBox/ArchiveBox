@@ -692,20 +692,15 @@ def _guard_write(execute, sql, params, many, context):
         scope = Path(db.settings_dict["NAME"]).resolve().with_name("migrate.lock").open("a+")
 
     with db.wrap_database_errors, scope as lock:
-        if postgres:
-            with db.connection.cursor() as cursor:
-                if wait:
-                    cursor.execute("SELECT pg_advisory_xact_lock_shared(hashtext('archivebox.migrate'))")
-                elif not cursor.execute("SELECT pg_try_advisory_xact_lock_shared(hashtext('archivebox.migrate'))").fetchone()[0]:
-                    raise DatabaseError("Database migration in progress")
-        else:
+        if not postgres:
             try:
                 fcntl.flock(lock, fcntl.LOCK_SH if wait else fcntl.LOCK_SH | fcntl.LOCK_NB)
             except BlockingIOError as error:
                 raise DatabaseError("Database migration in progress") from error
+        state = migration_state(serving=True, guard_write=True, wait=wait)
         if wait and crawl_claim_lost():
             raise DatabaseError("Crawl claim expired during database maintenance")
-        if any(migration_state(serving=True)[:2]):
+        if any(state[:2]):
             raise DatabaseError("Database migrations do not match this ArchiveBox version")
         return execute(sql, params, many, context)
 
@@ -961,10 +956,12 @@ def migration_state(
     *,
     record_replacements: bool = False,
     serving: bool = False,
+    guard_write: bool = False,
+    wait: bool = False,
 ) -> tuple[list[str], list[str], dict[str, str]]:
     """Cheaply compare migration files to django_migrations without invoking migrate."""
     from django.apps import apps
-    from django.db import connection
+    from django.db import DatabaseError, connection
     from django.db.migrations.loader import MigrationLoader
     from django.db.migrations.recorder import MigrationRecorder
 
@@ -979,7 +976,18 @@ def migration_state(
             info = path.stat()
             reader = _migration_reader(path, os.getpid(), info.st_dev, info.st_ino)
         with connection.wrap_database_errors, closing(reader.cursor()) as cursor:
-            cursor.execute("SELECT app, name FROM django_migrations")
+            # Send both statements in one round trip per write. They must
+            # remain separate statements so READ COMMITTED sees migrations
+            # that finished while the first statement waited for the lock.
+            history = "SELECT app, name FROM django_migrations"
+            if guard_write and connection.vendor == "postgresql":
+                lock = "pg_advisory_xact_lock_shared" if wait else "pg_try_advisory_xact_lock_shared"
+                cursor.execute(f"SELECT {lock}(hashtext('archivebox.migrate')); " + history, prepare=False)
+                if not wait and not cursor.fetchone()[0]:
+                    raise DatabaseError("Database migration in progress")
+                cursor.nextset()
+            else:
+                cursor.execute(history)
             recorded = set(cursor.fetchall())
     else:
         recorded = retry_sqlite_locks(
