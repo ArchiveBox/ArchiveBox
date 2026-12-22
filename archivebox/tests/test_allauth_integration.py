@@ -10,6 +10,7 @@ def test_allauth_registration_and_login(initialized_archive, mode, enabled, smtp
     env = {
         "ALLAUTH_ENABLED": "true",
         "REGISTRATION_ENABLED": str(enabled),
+        "ACCOUNT_SIGNUP_ENABLED": str(enabled),
         "REGISTRATION_MODE": mode,
         "EMAIL_HOST": smtp,
         "SERVER_SECURITY_MODE": "safe-onedomain-nojsreplay",
@@ -46,7 +47,7 @@ else:
     assert 'configure SMTP (EMAIL_HOST)' in reset.get('data-message')
     assert 'archivebox manage changepassword YOUR_USERNAME' in reset.get('data-message')
     assert 'docker compose exec archivebox archivebox manage changepassword YOUR_USERNAME' in reset.get('data-message')
-assert b'Create an account' not in r.content
+assert (b'Create an account' in r.content) == settings.ACCOUNT_SIGNUP_ENABLED
 # A stale login form must return to a fresh GET without authenticating the POST.
 r = c.post('/accounts/login/', {'login': 'legacy', 'next': '/admin/'})
 assert r.status_code == 302 and r.url == '/accounts/login/?next=/admin/', (r.status_code, r.content)
@@ -56,8 +57,18 @@ assert r.status_code == 200 and b'name="login"' in r.content
 csrf = c.cookies[settings.CSRF_COOKIE_NAME].value
 r = c.post('/accounts/signup/', {'email': 'new@example.com', 'username': 'newuser', 'password1': 'Sufficient-Test-Pass123!', 'password2': 'Sufficient-Test-Pass123!', 'csrfmiddlewaretoken': csrf})
 user = User.objects.filter(username='newuser').first()
-assert r.status_code == 200 and b'Sign Up Closed' in r.content, (r.status_code, r.content)
-assert user is None
+if settings.ACCOUNT_SIGNUP_ENABLED:
+    assert user and not user.is_staff and not user.is_superuser and not user.get_all_permissions(), r.content
+    assert user.is_active == (settings.CONFIG.REGISTRATION_MODE == 'open')
+    assert ('_auth_user_id' in c.session) == user.is_active
+    if not user.is_active:
+        user.is_active = True
+        user.save(update_fields=['is_active'])
+        assert c.login(username='newuser', password='Sufficient-Test-Pass123!')
+    assert c.get('/public/').status_code == 200
+else:
+    assert r.status_code == 200 and b'Sign Up Closed' in r.content, (r.status_code, r.content)
+    assert user is None
 # Existing username/password users retain access even with no EmailAddress migration.
 legacy = User.objects.create_superuser('legacy', 'legacy@example.com', 'Sufficient-Test-Pass123!')
 c = Client(enforce_csrf_checks=True)

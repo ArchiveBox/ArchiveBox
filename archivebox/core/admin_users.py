@@ -6,6 +6,7 @@ from django.contrib.admin.exceptions import DisallowedModelAdminToField
 from django.contrib.admin.options import TO_FIELD_VAR
 from django.contrib.admin.utils import unquote
 from django.contrib.auth.admin import UserAdmin
+from django.utils.http import urlsafe_base64_encode
 from django.contrib.auth import get_user_model
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.shortcuts import redirect
@@ -33,7 +34,25 @@ class CustomUserAdmin(UserAdmin):
     # Extend fieldsets for change form only (not user creation)
     fieldsets = [*(UserAdmin.fieldsets or ()), ("Data", {"fields": readonly_fields})]
 
-    actions = ("delete_selected",)
+    actions = ("delete_selected", "invite")
+
+    def has_invite_permission(self, request):
+        return request.user.is_superuser
+
+    @admin.action(permissions=["invite"], description="Create invitation links")
+    def invite(self, request, queryset):
+        from django.template.response import TemplateResponse
+        from archivebox.auth.views import InvitationView
+
+        links = []
+        for user in queryset:
+            if InvitationView.eligible(user):
+                uid = urlsafe_base64_encode(str(user.pk).encode())
+                token = InvitationView.token_generator.make_token(user)
+                url = request.build_absolute_uri(reverse("invitation", args=[uid, token]))
+                links.append((user, url))
+        return TemplateResponse(request, "registration/invitation.html", {"links": links, "inviting": True})
+
     delete_confirmation_template = "admin/auth/user/queue_deletion_confirmation.html"
     delete_selected_confirmation_template = "admin/auth/user/queue_bulk_deletion_confirmation.html"
 

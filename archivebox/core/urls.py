@@ -10,6 +10,7 @@ from django.http import HttpRequest, HttpResponseRedirect
 from archivebox.misc.serve_static import serve_static
 
 from archivebox.core.admin_site import archivebox_admin
+from archivebox.auth.views import InvitationView
 from archivebox.api.webhook_views import legacy_model_redirect
 from archivebox.core.sidebar import sidebar_view
 from archivebox.core.staticfiles import admin_js_catalog, plugin_icon
@@ -41,6 +42,7 @@ def legacy_rules_redirect(request, suffix=""):
 
 
 urlpatterns = [
+    path("accounts/invite/<uidb64>/<token>/", InvitationView.as_view(), name="invitation"),
     path("admin/storage/setup/", include("archivebox.storage.urls")),
     path("admin/core/snapshot/sidebar/", archivebox_admin.admin_view(sidebar_view), name="admin-sidebar"),
     path("public/sidebar/", sidebar_view, {"public": True}, name="public-sidebar"),

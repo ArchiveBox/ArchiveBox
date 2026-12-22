@@ -96,3 +96,25 @@ def test_member_snapshot_edits_require_ownership_and_each_grant(member, library,
     other.refresh_from_db()
     assert own.status == Snapshot.DELETING_STATE
     assert other.status != Snapshot.DELETING_STATE and other.permissions == "public"
+
+
+def test_invitation_is_single_use_and_limited_to_passwordless_members(admin_client, member, admin_user):
+    invited = User.objects.create_user("alex")
+    page = admin_client.post(
+        "/admin/auth/user/",
+        {"action": "invite", "_selected_action": [invited.pk, member.pk, admin_user.pk]},
+        HTTP_HOST=ADMIN_TEST_HOST,
+    )
+    assert len(page.context["links"]) == 1
+    account, url = page.context["links"][0]
+    assert account == invited
+    visitor = Client(HTTP_HOST=ADMIN_TEST_HOST)
+    confirm = visitor.get(url)
+    assert confirm.status_code == 302
+    password = "reading-AF2437-collection"
+    response = visitor.post(confirm.url, {"new_password1": password, "new_password2": password})
+    assert response.status_code == 302
+    assert not visitor.get(url).context["validlink"]
+    assert visitor.login(username="alex", password=password)
+    invited.refresh_from_db()
+    assert not invited.is_superuser and not invited.is_staff and not invited.get_all_permissions()

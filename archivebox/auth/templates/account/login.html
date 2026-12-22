@@ -64,6 +64,9 @@
 {% endif %}
 
 <nav class="auth-links" aria-label="{% trans 'Account help' %}">
+  {% if request.archivebox_config.REGISTRATION_ENABLED and request.archivebox_config.ACCOUNT_SIGNUP_ENABLED %}
+  <a href="{% url 'account_signup' %}">{% trans "Create an account" %}</a>
+  {% endif %}
   {% if request.archivebox_config.EMAIL_HOST %}
   <a href="{% url 'account_reset_password' %}">{% trans "Forgot your password?" %}</a>
   {% else %}

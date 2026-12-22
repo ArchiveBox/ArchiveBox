@@ -288,8 +288,9 @@ def test_real_provider_login(keycloak, initialized_archive, browser_runtime, pro
                 assert urlsplit(page.url).path == ("/admin/login/" if mode == "closed" else "/accounts/login/")
             else:
                 private_replay_url = None
-                page.goto(f"{origin}/admin/")
-                assert urlsplit(page.url).path == "/admin/", page.content()
+                page.goto(f"{origin}/")
+                assert urlsplit(page.url).path == "/public/", page.content()
+                assert context.request.get(f"{origin}/admin/login/").status == 403
                 cookies = context.cookies()
                 session = next(c for c in cookies if c.get("name", "").startswith("archivebox_sessionid_"))
                 assert session.get("domain") == admin_host and session.get("httpOnly")
@@ -317,7 +318,10 @@ from django.contrib.auth import get_user_model
 from archivebox.crawls.models import Crawl
 from archivebox.core.models import Snapshot
 from archivebox.core.routes_util import get_snapshot_host
+from django.contrib.auth.models import Permission
 user = get_user_model().objects.get(email='sso@example.com')
+assert not user.is_staff and not user.is_superuser and not user.has_perm('core.view_snapshot')
+user.user_permissions.add(Permission.objects.get(content_type__app_label='core', codename='view_snapshot'))
 crawl = Crawl.objects.create(urls='https://private.example/', created_by=user, status=Crawl.StatusChoices.SEALED)
 snapshot = Snapshot.objects.create(url='https://private.example/', crawl=crawl, config={'PERMISSIONS': 'private'}, status=Snapshot.StatusChoices.SEALED)
 output = snapshot.output_dir / 'responses/private.example/index.html'
@@ -403,7 +407,7 @@ from allauth.socialaccount.models import SocialAccount
 from django.contrib.auth import get_user_model
 u = get_user_model().objects.get(email='sso@example.com')
 assert u.is_active == {mode == "open"!r}
-assert u.is_staff and u.is_superuser
+assert not u.is_staff and not u.is_superuser
 assert u.first_name == 'SSO' and u.last_name == 'User'
 assert not u.has_usable_password()
 assert SocialAccount.objects.filter(user=u).count() == 1

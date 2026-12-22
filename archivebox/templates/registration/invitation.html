@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% block body %}
+<section class="container py-4" style="max-width:42rem">
+    {% if inviting %}
+        <h1>Invitation links</h1>
+        {% for account, url in links %}
+            <label for="invite-{{ account.pk }}">{{ account.username }}</label>
+            <input class="form-control mb-3" id="invite-{{ account.pk }}" readonly value="{{ url }}" onclick="this.select()">
+        {% empty %}
+            <p>Select active non-staff users with password authentication disabled.</p>
+        {% endfor %}
+    {% elif validlink %}
+        <h1>Set your password</h1>
+        <form method="post">
+            {% csrf_token %}
+            {{ form.as_p }}
+            <button class="btn btn-primary" type="submit">Set password</button>
+        </form>
+    {% else %}
+        <p>This invitation has expired or has already been used.</p>
+    {% endif %}
+</section>
+{% endblock %}

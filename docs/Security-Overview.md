@@ -14,6 +14,10 @@ Set `PERMISSIONS` to choose the default for new Snapshots. Public Snapshots appe
 
 Owners with `core.view_snapshot` use **Manage** to edit the title and visibility with `core.change_snapshot` or delete the Snapshot and files with `core.delete_snapshot`.
 
+With `ALLAUTH_ENABLED=True`, enable SSO registration with `REGISTRATION_ENABLED=True`. Also set `ACCOUNT_SIGNUP_ENABLED=True` for password signup. New users start without grants. `REGISTRATION_MODE=open` activates them immediately. For `approval`, filter **Users** by **Active → No** and enable **Active** to approve each account.
+
+To invite someone, create an active user with password authentication disabled. In **Users**, select the account and choose **Create invitation links**. Send the one-time link to the user.
+
 Assign permissions in **Admin → Users → User permissions**. [Set up authentication](https://github.com/ArchiveBox/ArchiveBox/wiki/Setting-up-Authentication).
 
 <br/>

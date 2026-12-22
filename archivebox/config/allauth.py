@@ -13,6 +13,8 @@ class AllauthConfig(BaseConfigSet):
 
     ALLAUTH_ENABLED: bool = False
     REGISTRATION_ENABLED: bool = False
+    # SSO installations may limit registration to an identity provider.
+    ACCOUNT_SIGNUP_ENABLED: bool = False
     REGISTRATION_MODE: Literal["open", "approval"] = "approval"
     EMAIL_VERIFICATION: Literal["none", "optional", "mandatory"] = "none"
     SOCIALACCOUNT_PROVIDERS: dict = Field(default_factory=dict)
