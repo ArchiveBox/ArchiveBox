@@ -278,11 +278,11 @@
 }
 #progress-monitor .screencast-panel.visible { display: block; }
 #progress-monitor .screencast-panel [hidden] { display: none; }
-#progress-monitor .chrome-top { background: #dee1e6; border-color: #d6d9dd; }
+#progress-monitor .chrome-top { background: #e6e9ee; border-color: #d6d9dd; }
 #progress-monitor .tab-strip {
     display: flex;
     align-items: center;
-    padding: 8px 8px 0 0;
+    padding: 4px 8px 0 0;
 }
 #progress-monitor .tabs {
     position: relative;

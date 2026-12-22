@@ -340,8 +340,6 @@
 
     const tabs = screencastPanel.querySelector('.tabs');
     const picker = screencastPanel.querySelector('.open-preview select');
-    const previousTab = screencastPanel.querySelector('.previous-tab');
-    const nextTab = screencastPanel.querySelector('.next-tab');
     const refreshFrame = screencastPanel.querySelector('.refresh-frame');
     let openTabs = [];
     const omnibox = screencastPanel.querySelector('.omnibox');
@@ -476,9 +474,6 @@
         }
         selectedTab = openTabs.find(tab => tab.id === (preferredId || previous?.id))
             || openTabs.find(tab => tab.crawl_id === expandedCrawl) || openTabs[0];
-        const index = openTabs.indexOf(selectedTab);
-        previousTab.disabled = index <= 0;
-        nextTab.disabled = index < 0 || index === openTabs.length - 1;
         refreshFrame.disabled = !selectedTab;
         for (const button of tabs.querySelectorAll('.tab')) {
             const active = button.dataset.targetId === selectedTab?.id;
@@ -552,20 +547,15 @@
         picker.selectedIndex = 0;
         if (tab) selectCrawl(tab.crawl_id, tab.id);
     });
-    function moveTab(offset) {
-        const tab = openTabs[openTabs.indexOf(selectedTab) + offset];
-        if (tab) selectCrawl(tab.crawl_id, tab.id);
-    }
-    previousTab.addEventListener('click', () => moveTab(-1));
-    nextTab.addEventListener('click', () => moveTab(1));
     refreshFrame.addEventListener('click', () => loadScreencastFrame());
     tabs.addEventListener('click', event => {
         const close = event.target.closest('.close-preview');
         if (close) {
             close.parentElement.hidden = true;
             if (close.previousElementSibling.dataset.targetId === selectedTab?.id) {
-                if (openTabs.length === 1) selectCrawl('');
-                else moveTab(nextTab.disabled ? -1 : 1);
+                const index = openTabs.indexOf(selectedTab);
+                const adjacent = openTabs[index + 1] || openTabs[index - 1];
+                selectCrawl(adjacent?.crawl_id || '', adjacent?.id);
             } else updateScreencastPanel(latestTree);
             return;
         }
