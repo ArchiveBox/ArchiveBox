@@ -64,7 +64,6 @@
     return {
       ...hook,
       query: search?.query || "",
-      periodic: !!search?.periodic,
       actions: hook.actions.slice(search ? 1 : 0).flatMap((action) => {
         const { type } = action;
         if (type === "disable_plugins" || type === "enable_plugins")
@@ -180,7 +179,7 @@
               : esc(modelIcon(h.ref)) + " " + esc(modelName(h.ref))
         }</span></td><td class="event-cell">${esc(e.label)}<span>${esc(
           modelName(h.ref),
-        )}${h.periodic ? " · Periodic" : ""}</span></td><td class="delivery-column delivery">${
+        )}</span></td><td class="delivery-column delivery">${
           h.actions.length
         } action${h.actions.length === 1 ? "" : "s"}${
           h.actions.some((a) => a.type === "http_request") ? " · HTTP" : ""
@@ -214,14 +213,13 @@
       .join("");
   }
   function canSearch(hook) {
-    return modelName(hook.ref) === "Snapshot" && ["UPDATE", "CAPTURE_COMPLETED"].includes(hook.signal);
+    return modelName(hook.ref) === "Snapshot" && ["UPDATE", "CAPTURE_COMPLETED", "PERIODIC"].includes(hook.signal);
   }
   function fillScope() {
     const e = eventOf(current);
     $("match-fields").hidden = !canSearch(current);
     $("match-query").value = current.query || "";
     $("match-query").dispatchEvent(new Event("archivebox:load"));
-    $("periodic").checked = !!current.periodic;
     const previous = window.jQuery($("scope"));
     if (previous.data("select2")) previous.select2("destroy");
     // Each event owns its control. A pending folder lookup from a previous
@@ -513,7 +511,7 @@
           `<tr><td>${icons(e.icon)} ${
             esc(e.label)
           }</td><td>${esc(emoji)} ${esc(model)}</td><td>${
-            e.blocking
+            e.key === "PERIODIC" ? "Periodic" : e.blocking
               ? "Blocking"
               : e.membership || e.tag
                 ? "On membership change"
@@ -559,11 +557,6 @@
   };
   $("match-query").oninput = () => {
     current.query = $("match-query").value;
-    setDirty();
-  };
-  $("periodic").onchange = () => {
-    $("match-fields").querySelector(".feedback").textContent = "";
-    current.periodic = $("periodic").checked;
     setDirty();
   };
   $("object-type").onchange = () => {
@@ -734,10 +727,10 @@
     setDirty();
   };
   function validSearch() {
-    if (!canSearch(current) || !current.periodic || current.query?.trim()) return true;
+    if (current.signal !== "PERIODIC" || current.query?.trim()) return true;
     const field = $("match-fields");
     field.querySelector(".query").focus();
-    field.querySelector(".feedback").textContent = "Enter a snapshot search to check periodically.";
+    field.querySelector(".feedback").textContent = "Enter a snapshot search.";
     return false;
   }
   $("save").onclick = () => saveRule(false);
@@ -947,8 +940,8 @@
   );
   function outboundWebhookData(webhook) {
     if (webhook === current) flushActionTags();
-    const search = canSearch(webhook) && (webhook.query?.trim() || webhook.periodic)
-      ? [{ type: "search", query: webhook.query?.trim() || "", periodic: !!webhook.periodic }]
+    const search = canSearch(webhook) && webhook.query?.trim()
+      ? [{ type: "search", query: webhook.query.trim() }]
       : [];
     return {
       id: webhook.id,

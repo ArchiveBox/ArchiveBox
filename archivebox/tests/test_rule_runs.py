@@ -87,6 +87,32 @@ def test_preview_backfill_and_future_captures(editor, captures):
     assert done["matched"] == done["succeeded"] == 4 and done["failed"] == 0
     assert set(Snapshot.objects.filter(tags__name="blocked").values_list("url", flat=True)) == expected
     assert not records(Rule.objects.get(pk=hook["id"])).exists()
+    # A plugin can capture a complete HTTP exchange even when the page
+    # returns an error. Other plugins' status fields belong to their own result.
+    for snapshot, code in zip(captures[1:4], (429, 200, 200)):
+        ArchiveResult.objects.create(
+            snapshot=snapshot,
+            plugin="headers",
+            status="succeeded",
+            output_str="headers/headers.json",
+            output_json={"status": code},
+        )
+    ArchiveResult.objects.create(snapshot=captures[3], plugin="wget", status="failed", output_json={"status": 429})
+    for query, expected_id in [
+        ("headers__status:429", captures[1].pk),
+        ('headers__status__regex:"^[45][0-9]{2}$"', captures[1].pk),
+        ("wget__status:429", captures[3].pk),
+    ]:
+        response = post(
+            editor,
+            "preview/",
+            webhook_input(
+                signal="CAPTURE_COMPLETED",
+                actions=[{"type": "search", "query": query}, {"type": "add_tags", "add_tags": "blocked"}],
+            ),
+        )
+        assert response.status_code == 200, response.content
+        assert [item["id"] for item in response.json()["objects"]] == [str(expected_id)]
     fresh = Snapshot.objects.create(crawl=Crawl.objects.create(urls=captures[1].url), url=captures[1].url, title=captures[1].title)
     assert fresh.seal() and fresh.tags.get().name == "blocked"
     # A second search can exclude previously processed records, including the new one.
@@ -317,14 +343,17 @@ def test_slow_and_invalid_search_do_not_apply_actions(editor, captures):
 def test_periodic_and_manual_tag_batches(editor, captures):
     hook = save_rule(
         editor,
-        signal="CAPTURE_COMPLETED",
+        signal="PERIODIC",
         enabled=True,
         actions=[
-            {"type": "search", "query": "domain:doi.org", "periodic": True},
+            {"type": "search", "query": "domain:doi.org"},
             {"type": "add_tags", "add_tags": "research, review"},
         ],
     )
     rule = Rule.objects.get(pk=hook["id"])
+    preview = post(editor, "preview/", {"id": hook["id"]}).json()
+    assert preview["count"] == 2 and {row["payload"]["event"] for row in preview["objects"]} == {"PERIODIC"}
+    assert not Snapshot.objects.filter(tags__name="review").exists()
     seen = set()
     tick(seen)
     tick(seen)

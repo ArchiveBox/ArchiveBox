@@ -10,11 +10,12 @@ from django.db import DataError, connections, models, transaction
 from django.db.models import Exists, OuterRef, Q, Subquery, Value
 from django.db.models.fields.json import KT
 from django.db.models.functions import Cast, Coalesce
-from django.db.models.lookups import IRegex, Regex
+from django.db.models.lookups import Exact, IRegex, Regex
 
 from archivebox.core.models import ArchiveResult, Snapshot
 from archivebox.core.smart_folders import NEGATIVE_LOOKUPS, OPERATORS, RuleQuery, clean_field_value, model_fields
 from archivebox.machine.models import Process
+from archivebox.plugins.discovery import get_plugin_catalog
 from archivebox.search.language import PUBLIC_ADVANCED_FIELDS, _CandidateRowPredicate
 
 REGEX_LOOKUPS = {"regex": "matches regular expression", "iregex": "matches regular expression ignoring case"}
@@ -34,8 +35,6 @@ def regex_fields():
 @lru_cache(maxsize=2)
 def search_lookups(admin):
     """Share lookup sets and expand plugin paths only as the user types."""
-    from archivebox.plugins.discovery import get_plugin_catalog
-
     fields = {}
     for spec in RuleQuery.schema():
         if admin or spec["name"] in PUBLIC_ADVANCED_FIELDS:
@@ -150,6 +149,15 @@ def regex_term(field, lookup, text, db):
 
 
 def advanced_term(rules, field, lookup, text, stack, db):
+    # A plugin's top-level output_json key can be searched directly, e.g.
+    # headers__status:429. Keep real Snapshot fields and their lookups first.
+    plugin, _, key = field.partition("__")
+    if plugin not in model_fields() and plugin in get_plugin_catalog():
+        if not key:
+            column = Cast(KT(f"output_json__{lookup}"), models.TextField())
+            return result_predicate({"plugin": plugin}, Exact(column, Value(text)), db)
+        if lookup in REGEX_LOOKUPS and "__" not in key:
+            field = f"archiveresult__{plugin}__output_json__{key}"
     if lookup in REGEX_LOOKUPS:
         return regex_term(field, lookup, text, db)
     field, filters = result_scope(field)

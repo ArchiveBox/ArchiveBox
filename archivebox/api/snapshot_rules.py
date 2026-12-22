@@ -45,7 +45,7 @@ def matching_snapshots(rule, candidates, compiler=None):
     if rule.signal == "CAPTURE_COMPLETED" and rule.ref == "archivebox.core.models.Snapshot":
         candidates = candidates.filter(status=Snapshot.StatusChoices.SEALED, retry_at=None)
     if rule.query:
-        if rule.actions[0].get("periodic"):
+        if rule.signal == "PERIODIC":
             candidates = candidates.exclude(crawl__status="paused").exclude(status=Snapshot.DELETING_STATE)
         candidates = candidates.filter((compiler or RuleQuery()).compile({"query": rule.query}))
         # Look up a candidate's own tags instead of rebuilding a growing list
@@ -87,9 +87,7 @@ def outputs_idle(snapshot):
 
 def tick(seen, cursor=None, *, active_ids=None):
     """Check one page on the scheduler's maintenance pass, or just its active tasks."""
-    rules = Rule.objects.filter(ref="archivebox.core.models.Snapshot", enabled=True, actions__0__periodic=True)
-    if active_ids is not None:
-        rules = rules.filter(signal="UPDATE")
+    rules = Rule.objects.filter(ref="archivebox.core.models.Snapshot", enabled=True, signal="PERIODIC")
     if not (subscriptions := list(rules)):
         return None
     page = Snapshot.objects.order_by("pk")
@@ -105,13 +103,13 @@ def tick(seen, cursor=None, *, active_ids=None):
             matches = matching_snapshots(rule, Snapshot.objects.filter(pk__in=ids), compiler)
             for pk in matches.order_by().values_list("pk", flat=True):
                 if (rule.pk, pk) not in seen:
-                    pending.setdefault((pk, rule.signal), []).append(rule)
+                    pending.setdefault(pk, []).append(rule)
     # Only independent tag writes commute. When rules overlap, preserve the
     # ordered per-event delivery below, including stop_processing.
     if pending:
         single = next(iter(pending.values()))[0]
         if (action := bulk_tag_action(single)) and all(hooks == [single] for hooks in pending.values()):
-            keys = [pk for pk, _ in pending]
+            keys = list(pending)
             with sqlite_immediate_transaction_mode("default"), transaction.atomic():
                 if Rule.objects.filter(pk=single.pk, enabled=True, updated=single.updated).exists():
                     current = matching_snapshots(single, Snapshot.objects.filter(pk__in=keys), compiler)
@@ -120,7 +118,7 @@ def tick(seen, cursor=None, *, active_ids=None):
                         apply_tags(single, action, selected_ids)
                         seen.update((single.pk, pk) for pk in selected_ids)
             return ids[-1] if len(ids) == 1024 else None
-    for (pk, signal), hooks in pending.items():
+    for pk, hooks in pending.items():
         item = Snapshot.objects.select_related("crawl").defer("crawl__urls").filter(pk=pk).first()
         if not item:
             continue
@@ -140,7 +138,7 @@ def tick(seen, cursor=None, *, active_ids=None):
         ]
         if selected:
             seen.update((rule.pk, pk) for rule in selected)
-            deliver_webhooks(item, webhook_settings.SERIALIZER(item), signal, subscriptions=selected)
+            deliver_webhooks(item, webhook_settings.SERIALIZER(item), "PERIODIC", subscriptions=selected)
     return ids[-1] if len(ids) == 1024 else None
 
 

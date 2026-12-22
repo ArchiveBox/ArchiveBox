@@ -33,7 +33,16 @@ class CoreConfig(AppConfig):
             self.get_model("Snapshot"),
             events={
                 key: EVENTS[key]
-                for key in ("BEFORE_QUEUE", "BEFORE_CAPTURE", "CAPTURE_COMPLETED", "TAGGED", "UNTAGGED", "FOLDER_ENTERED", "FOLDER_LEFT")
+                for key in (
+                    "BEFORE_QUEUE",
+                    "BEFORE_CAPTURE",
+                    "CAPTURE_COMPLETED",
+                    "TAGGED",
+                    "UNTAGGED",
+                    "FOLDER_ENTERED",
+                    "FOLDER_LEFT",
+                    "PERIODIC",
+                )
             }
             | {key: {"legacy": True} for key in ("M2M_ADD", "M2M_REMOVE", "M2M_CLEAR")},
         )

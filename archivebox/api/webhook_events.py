@@ -10,7 +10,6 @@ from contextlib import contextmanager
 import os
 
 from django.db import transaction
-from django.db.models import Q
 from signal_webhooks.handlers import default_hook_handler
 from signal_webhooks.settings import webhook_settings
 from signal_webhooks.typing import SignalChoices
@@ -23,9 +22,6 @@ executing_webhook = ContextVar("executing_webhook", default=False)
 active_relationship: ContextVar[str] = ContextVar("webhook_relationship", default="")
 RELATIONSHIP_EVENTS = {"M2M_ADD", "M2M_REMOVE", "M2M_CLEAR"}
 TAG_EVENTS = {"TAGGED", "UNTAGGED"}
-# Existing actions have no periodic key. A negated JSON equality alone
-# would also discard those subscriptions because missing keys return NULL.
-IMMEDIATE = Q(actions__0__periodic__isnull=True) | Q(actions__0__periodic=False)
 
 
 # A Process or ArchiveResult write can trigger CRUD, lifecycle and folder
@@ -223,6 +219,7 @@ EVENTS = {
     "BEFORE_QUEUE": dict(label="Before queuing", icon="queue", color="#967338", section=True, blocking=True),
     "BEFORE_CAPTURE": dict(label="Before capture", icon="capture", color="#597bab", blocking=True),
     "CAPTURE_COMPLETED": dict(label="Capture completed", icon="complete", color="#377b5b"),
+    "PERIODIC": dict(label="Periodic", icon="clock", color="#547caa", section=True),
     "TAGGED": dict(label="Tagged", icon="plus", color="#377b5b", tag=True),
     "UNTAGGED": dict(label="Untagged", icon="leave", color="#9d618f", tag=True),
     "FOLDER_ENTERED": dict(label="Added to folder", icon="folder", color="#9d618f", membership=True),
@@ -252,7 +249,7 @@ def can_run(model, event):
     # Absence of a link tells us nothing about whether it ever existed.
     return (
         event in {"CREATE", "UPDATE", "M2M_ADD", "BEFORE_QUEUE", "BEFORE_CAPTURE", "TAGGED", "FOLDER_ENTERED"}
-        or (model._meta.label_lower == "core.snapshot" and event == "CAPTURE_COMPLETED")
+        or (model._meta.label_lower == "core.snapshot" and event in {"CAPTURE_COMPLETED", "PERIODIC"})
         or event in getattr(model, "webhook_status_events", {}).values()
         or callable(getattr(model, "webhook_matches", None))
     )
@@ -340,7 +337,7 @@ def emit_event(instance, signal, **metadata):
     ref = reference_for_model(type(instance))
     if webhook_settings.HOOKS.get(ref) is None:
         return
-    if not get_webhook_model().objects.filter(IMMEDIATE, ref=ref, signal=signal, enabled=True).exists():
+    if not get_webhook_model().objects.filter(ref=ref, signal=signal, enabled=True).exists():
         return
     data = webhook_settings.SERIALIZER(instance)
     if event_options(type(instance), signal).get("blocking"):
@@ -399,7 +396,6 @@ def track_model_update(queryset, fields):
         not action_in_progress()
         and get_webhook_model()
         .objects.filter(
-            IMMEDIATE,
             ref=reference_for_model(queryset.model),
             signal="UPDATE",
             enabled=True,

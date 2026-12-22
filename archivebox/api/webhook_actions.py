@@ -25,7 +25,7 @@ logger = logging.getLogger(__name__)
 # These names are existing ArchiveBox configuration/model fields. No expression
 # evaluator lives here: Folder's queryset decides membership before dispatch.
 ACTION_FIELDS = {
-    "search": {"query", "periodic"},
+    "search": {"query"},
     "seal_snapshot": set(),
     "new_crawl": {"tags", "max_depth", "only_new"},
     "disable_plugins": {"disable_plugins"},
@@ -80,10 +80,8 @@ def validate_actions(hook):
 
                 if index != 1 or len(hook.actions) == 1:
                     raise ValueError("Place the search before the actions.")
-                if not snapshot or hook.signal not in {"UPDATE", "CAPTURE_COMPLETED"}:
-                    raise ValueError("Choose Updated or Capture completed for snapshots.")
-                if not isinstance(action.get("periodic", False), bool):
-                    raise ValueError("Check periodically must be a boolean.")
+                if not snapshot or hook.signal not in {"UPDATE", "CAPTURE_COMPLETED", "PERIODIC"}:
+                    raise ValueError("Choose Updated, Capture completed or Periodic for snapshots.")
                 RuleQuery(validate=True).compile({"query": action.get("query")})
             elif kind in {"enable_plugins", "disable_plugins"}:
                 names = action.get(kind)

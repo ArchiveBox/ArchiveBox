@@ -26,11 +26,11 @@ def test_initial_rules_survive_reinitialization(initialized_archive):
         "shell",
         "-c",
         "from archivebox.api.models import Rule; from archivebox.core.models import Tag; "
-        "Rule.objects.filter(signal__in=['UPDATE', 'BEFORE_QUEUE']).delete(); "
+        "Rule.objects.filter(name='🛑 Stalled-snapshot-cleanup').delete(); Rule.objects.filter(signal='BEFORE_QUEUE').delete(); "
         "from importlib import import_module; "
         "fixture = import_module('archivebox.api.migrations.0010_tag_blocked_snapshots'); "
         "Rule.objects.filter(pk=fixture.PK).delete(); "
-        "Rule.objects.filter(signal='CAPTURE_COMPLETED').update(name='Retry articles', enabled=False); "
+        "Rule.objects.filter(signal='PERIODIC', name='↻ Auto-retry-failed-snapshots').update(name='Retry articles', enabled=False); "
         "Rule.objects.create(name=fixture.NAME, enabled=False, signal='UPDATE', ref=fixture.DEFAULTS['ref'], "
         "actions=[dict(type='add_tags', add_tags='custom')]); "
         "Tag.objects.filter(name='depth=1').delete()",
@@ -67,9 +67,9 @@ def test_snapshot_rules(initialized_archive):
     from archivebox.personas.models import Persona
 
     admin_user = get_user_model().objects.create_superuser(username="collector", password="testpassword")
-    assert set(Rule.objects.values_list("signal", flat=True)) == {"UPDATE", "CAPTURE_COMPLETED", "TAGGED", "BEFORE_QUEUE"}
-    assert "~modified_at__past_days:2" in Rule.objects.get(signal="UPDATE").query
-    assert "~modified_at__past_days:4" in Rule.objects.get(name="↻ Auto-retry-failed-snapshots", signal="CAPTURE_COMPLETED").query
+    assert set(Rule.objects.values_list("signal", flat=True)) == {"PERIODIC", "CAPTURE_COMPLETED", "TAGGED", "BEFORE_QUEUE"}
+    assert "~modified_at__past_days:2" in Rule.objects.get(name="🛑 Stalled-snapshot-cleanup", signal="PERIODIC").query
+    assert "~modified_at__past_days:4" in Rule.objects.get(name="↻ Auto-retry-failed-snapshots", signal="PERIODIC").query
     seen = set()
     now = timezone.now()
     old = now - timedelta(days=5)
@@ -135,7 +135,7 @@ def test_snapshot_rules(initialized_archive):
         separate = Crawl.objects.create(urls=failed.url, created_by=owner, persona=profile)
         Snapshot.objects.create(crawl=separate, url=failed.url)
     attempts = Snapshot.objects.filter(url=failed.url, crawl__persona=persona, crawl__created_by=admin_user)
-    retry_rule = Rule.objects.get(name="↻ Auto-retry-failed-snapshots", signal="CAPTURE_COMPLETED")
+    retry_rule = Rule.objects.get(name="↻ Auto-retry-failed-snapshots", signal="PERIODIC")
     # Preview the installed rule through the same editor that saves Python actions.
     from django.test import Client
     client = Client(HTTP_HOST="admin.archivebox.localhost:5797")
@@ -175,6 +175,7 @@ def test_snapshot_rules(initialized_archive):
     # exclude the marked source before a second Python action is launched.
     actions = Process.objects.filter(worker_type="rule", env__ARCHIVEBOX_RULE_ID=str(retry_rule.pk))
     assert actions.count() == 1
+    assert actions.get().env["ARCHIVEBOX_EVENT"] == "PERIODIC"
     tick(set())
     assert actions.count() == 1, actions.count()
     ArchiveResult.objects.create(snapshot=repeated, plugin="singlefile", status="failed")
@@ -266,10 +267,10 @@ def test_scheduled_search_in_editor(admin_client, admin_user):
     other = Snapshot.objects.create(url="https://sqlite.org/forum/", crawl=crawl)
     payload = webhook_input(
         name="SQLite articles",
-        signal="CAPTURE_COMPLETED",
+        signal="PERIODIC",
         enabled=True,
         actions=[
-            {"type": "search", "query": "domain:sqlite.org ~url:forum ~modified_at__past_days:1", "periodic": True},
+            {"type": "search", "query": "domain:sqlite.org ~url:forum ~modified_at__past_days:1"},
             {"type": "add_tags", "add_tags": "read"},
         ],
     )
@@ -298,6 +299,9 @@ def test_scheduled_search_in_editor(admin_client, admin_user):
     assert hook.num_uses_succeeded == 4
     for invalid in (
         {"actions": [{"type": "search", "query": "status:sealed", "periodic": 1}, payload["actions"][1]]},
+        {"actions": [{"type": "search", "query": "status:sealed", "periodic": True}, payload["actions"][1]]},
+        {"actions": [{"type": "search"}, payload["actions"][1]]},
+        {"actions": [payload["actions"][1]]},
         {"signal": "TAGGED"},
         {"signal": "FOLDER_LEFT", "folder_id": "*"},
         {"actions": [{"type": "search", "query": "unknown:1"}, payload["actions"][1]]},
@@ -315,7 +319,7 @@ def test_immediate_snapshot_search(admin_client, admin_user):
         signal="CAPTURE_COMPLETED",
         enabled=True,
         actions=[
-            {"type": "search", "query": "url:forum", "periodic": False},
+            {"type": "search", "query": "url:forum"},
             {"type": "add_tags", "add_tags": "discussion"},
         ],
     )
@@ -351,12 +355,17 @@ def test_rollback_preserves_edited_rules(initialized_archive, edit):
         before = schema(db)
         # Save with the real token field so rollback sees the encrypted value.
         run_archivebox_cmd(
-            ["manage", "shell", "-c", f"from archivebox.api.models import Rule; Rule.objects.filter(signal='UPDATE').update(**{edit!r})"],
+            [
+                "manage",
+                "shell",
+                "-c",
+                f"from archivebox.api.models import Rule; Rule.objects.filter(name='🛑 Stalled-snapshot-cleanup').update(**{edit!r})",
+            ],
             cwd=initialized_archive,
             check=True,
         )
         fields = "SELECT actions, enabled, auth_token, headers FROM api_outboundwebhook"
-        edited = db.execute(fields + " WHERE signal='UPDATE'").fetchone()
+        edited = db.execute(fields + " WHERE name='🛑 Stalled-snapshot-cleanup'").fetchone()
         assert edited and "status:started" in edited[0]
         if "auth_token" in edit:
             assert edited[2] and "webhook-editor-regression" not in edited[2]
@@ -365,7 +374,7 @@ def test_rollback_preserves_edited_rules(initialized_archive, edit):
         assert db.execute(fields).fetchall() == [edited]
         run_archivebox_cmd(["manage", "migrate", "api", "--noinput"], cwd=initialized_archive, check=True)
         assert schema(db) == before
-        assert db.execute(fields + " WHERE signal='UPDATE'").fetchall() == [edited]
+        assert db.execute(fields + " WHERE name='🛑 Stalled-snapshot-cleanup'").fetchall() == [edited]
         assert db.execute("SELECT count(*) FROM api_outboundwebhook").fetchone() == (10,)
         assert db.execute("PRAGMA foreign_key_check").fetchall() == []
 
@@ -452,7 +461,7 @@ def test_blocked_snapshots(initialized_archive):
     rule = Rule.objects.get(name="🏷️ Tag-blocked-snapshots", signal="CAPTURE_COMPLETED", enabled=True)
     rule.full_clean()
     search, action = rule.actions
-    assert search["type"] == "search" and search["periodic"] is False
+    assert search["type"] == "search" and "periodic" not in search
     assert action == {"type": "add_tags", "add_tags": "blocked"}
     crawl = Crawl.objects.create(urls="https://doi.org/10.1016/S1045-926X(05)80012-6", tags_str="research")
     old = Snapshot.objects.create(crawl=crawl, url=crawl.urls, title="Just a moment...", status="sealed", retry_at=None)
@@ -467,7 +476,7 @@ def test_blocked_snapshots(initialized_archive):
             process = None
             if final:
                 process = Process.objects.create(machine=Machine.current(), stdout=progress + f"Page loaded: {final} (HTTP 200) in 88ms (waitUntil: load)\n")
-            status = "succeeded" if final or output == "1 captcha solved" else "failed"
+            status = "succeeded" if final or plugin == "headers" or output == "1 captcha solved" else "failed"
             ArchiveResult.objects.create(
                 snapshot=snapshot, plugin=plugin, hook_name="on_Snapshot__30_chrome_navigate" if plugin == "chrome" else plugin,
                 process=process, status=status, output_str=output or "page loaded http=200", output_json=metadata,
@@ -494,12 +503,18 @@ def test_blocked_snapshots(initialized_archive):
     # A failed attempt may be replaced before this snapshot is sealed.
     navigation = ArchiveResult.objects.create(snapshot=recovered, plugin="chrome", hook_name="on_Snapshot__30_chrome_navigate",
         status="failed", output_str="HTTP 403: document request failed")
+    headers = ArchiveResult.objects.create(snapshot=recovered, plugin="headers", status="succeeded",
+        output_str="headers/headers.json", output_json={"status": 429})
+    headers.output_json = {"status": 200}
+    headers.save()
     navigation.status, navigation.output_str = "succeeded", "page loaded http=200"
     navigation.save()
     ArchiveResult.objects.create(snapshot=recovered, plugin="title", status="succeeded", output_str="ScienceDirect")
     assert recovered.seal()
     assert set(recovered.tags.values_list("name", flat=True)) == {"research", "retry", "retries=1"}
     assert doi.tags.filter(name="blocked").exists()
+    for code in (200, 429):
+        capture(f"https://httpbingo.org/status/{code}", code == 429, plugin="headers", output="headers/headers.json", metadata={"status": code})
     for code in (400, 403, 429, 451, 499, 500, 503, 599):
         capture(f"https://httpbin.org/status/{code}", True, output=f"HTTP {code}: document request failed")
     for title in ("Just a moment...", "Error: DOI Not Found", "HTTP 403 Forbidden", "Security Verification", "DataDome CAPTCHA",
@@ -533,9 +548,9 @@ def test_blocked_snapshots(initialized_archive):
     rule.refresh_from_db()
     # Only matches should incur the cost of a native tag action. Nonmatches
     # and retries must not launch an interpreter for classification.
-    assert rule.num_uses_succeeded == 38 and rule.num_uses_failed == 0, (rule.num_uses_succeeded, rule.last_response)
+    assert rule.num_uses_succeeded == 39 and rule.num_uses_failed == 0, (rule.num_uses_succeeded, rule.last_response)
     actions = Process.objects.filter(worker_type="rule", env__ARCHIVEBOX_RULE_ID=str(rule.pk))
-    assert actions.count() == 38 and not actions.exclude(cmd__3="add_tags").exists()
+    assert actions.count() == 39 and not actions.exclude(cmd__3="add_tags").exists()
     assert matching_snapshots(rule, Snapshot.objects.filter(pk=old.pk)).exists()
     rule.actions[0]["query"] = rule.query.replace("human verification", "custom verification")
     rule.full_clean()

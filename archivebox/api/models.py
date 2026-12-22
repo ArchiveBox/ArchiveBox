@@ -114,6 +114,8 @@ class Rule(WebhookBase, ModelWithHealthStats):
             validate_actions(self)
         elif not self.endpoint:
             raise ValidationError({"actions": "Choose at least one action."})
+        if self.signal == "PERIODIC" and not self.query:
+            raise ValidationError({"actions": "Enter a snapshot search."})
 
     def __str__(self) -> str:
         return self.name

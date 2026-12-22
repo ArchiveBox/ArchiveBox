@@ -62,7 +62,7 @@ def matching_objects(rule, candidates, compiler, *, chunk_size=BATCH_SIZE):
         candidates = candidates.filter(status="queued")
         if model is Snapshot:
             candidates = candidates.filter(archiveresult__isnull=True)
-    elif event not in {"UPDATE", "CREATE"} and not (model is Snapshot and event == "CAPTURE_COMPLETED"):
+    elif event not in {"UPDATE", "CREATE"} and not (model is Snapshot and event in {"CAPTURE_COMPLETED", "PERIODIC"}):
         # Plugins own their event-only metadata. Give them the bounded queryset
         # so they can select records and supply the same kwargs as webhook_event.
         if callable(select := getattr(model, "webhook_matches", None)):
@@ -112,7 +112,7 @@ def preview_objects(rule):
             examples.append(
                 {
                     "id": str(pk),
-                    "label": getattr(obj, "title", None) or getattr(obj, "name", None) or str(pk),
+                    "label": getattr(obj, "title", None) or getattr(obj, "name", None) or getattr(obj, "url", None) or str(pk),
                     "payload": payload,
                     "actions": [rendered_request(a, payload) if a["type"] == "http_request" else {"type": a["type"]} for a in actions],
                 },
