@@ -1677,22 +1677,37 @@ index = snapshot.output_dir / "index.jsonl"
 remote = bucket / snapshot.output_dir.relative_to(storage.location)
 """
     )
-    abandoned = (
+    attempt = (
         capture
+        + """
+from archivebox.services.process_service import ProcessService
+from archivebox.workers.runner import create_bus
+service = ProcessService(create_bus(name="crawl_config"))
+service.record_crawl_config(Machine.current(), None, snapshot.crawl)
+config_id, _ = service.split_env({"PATH": "/bin"})
+"""
+    )
+    abandoned = (
+        attempt
         + """
 preview.parent.mkdir(parents=True)
 preview.write_bytes(b"first attempt")
+# A plugin disabled before takeover can retain its old result. That
+# doesn't make this host the producer of the new screenshot or index.
+hook = Process.objects.create(machine=Machine.current(), parent=Process.current(), process_type="hook", status="exited", config_set_id=config_id)
+ArchiveResult.objects.create(snapshot=snapshot, plugin="pdf", process=hook, status="succeeded",
+    output_files={"output.pdf": {"size": 9}})
 snapshot.write_index_jsonl()
 """
     )
     run_archivebox_cmd(["manage", "shell", "-c", abandoned], cwd=nodes[0][0], env=nodes[0][1], check=True)
     finish = (
-        capture
+        attempt
         + """
 from django.utils import timezone
 preview.parent.mkdir(parents=True)
 preview.write_bytes(b"second attempt")
-hook = Process.objects.create(machine=Machine.current(), parent=Process.current(), process_type="hook", status="exited")
+hook = Process.objects.create(machine=Machine.current(), parent=Process.current(), process_type="hook", status="exited", config_set_id=config_id)
 ArchiveResult.objects.create(snapshot=snapshot, plugin="screenshot", process=hook, status="succeeded",
     start_ts=timezone.now(), end_ts=timezone.now(), output_files={"screenshot.png": {"size": preview.stat().st_size}})
 assert snapshot.seal()
@@ -1734,6 +1749,20 @@ upload_capture(snapshot, storage, previews=True)
 assert (remote / "screenshot/screenshot.png").read_bytes() == b"second attempt"
 reconcile(storage, {})
 assert (remote / "index.jsonl").read_bytes() == index.read_bytes()
+# A pre-existing conflicting version must remain recoverable on disk and
+# in storage, but the next unrelated seal cannot resolve that collision.
+published = remote / "screenshot/screenshot.png"
+published.write_bytes(b"first attempt")
+checkpoint_path(storage, snapshot).unlink()
+retry = set()
+since = reconcile(storage, {}, retry=retry)
+assert (Snapshot, snapshot.pk) not in retry
+assert preview.read_bytes() == b"second attempt" and published.read_bytes() == b"first attempt"
+published.unlink()
+reconcile(storage, {}, since=since, retry=retry)
+assert not published.exists()
+reconcile(storage, {}, retry=retry)
+assert published.read_bytes() == b"second attempt"
 """
     )
     run_archivebox_cmd(["manage", "shell", "-c", winner], cwd=nodes[2][0], env=nodes[2][1], check=True)
@@ -1767,6 +1796,23 @@ assert (Snapshot, snapshot.pk) not in retry, "abandoned copy was retried"
 assert not checkpoint_path(storage, snapshot).exists()
 assert preview.read_bytes() == b"first attempt"
 assert (remote / "screenshot/screenshot.png").read_bytes() == b"second attempt"
+# Its own file can still arrive after the new owner has published, even
+# while the abandoned preview and partial index are present on this disk.
+pdf = snapshot.output_dir / "pdf/output.pdf"
+pdf.parent.mkdir(exist_ok=True)
+pdf.write_bytes(b"%PDF-1.7\\n")
+late = snapshot.output_dir / "dom/output.html"
+late.parent.mkdir()
+late.write_text(snapshot.url)
+hook = Process.objects.create(machine=Machine.current(), parent=Process.current(), process_type="hook", status="exited")
+ArchiveResult.objects.create(snapshot=snapshot, plugin="dom", process=hook, status="succeeded",
+    output_files={"output.html": {"size": late.stat().st_size}})
+reconcile(storage, {}, retry=retry)
+assert (remote / "dom/output.html").read_text() == snapshot.url
+assert (remote / "pdf/output.pdf").read_bytes() == pdf.read_bytes()
+assert (remote / "screenshot/screenshot.png").read_bytes() == b"second attempt"
+assert (remote / "index.jsonl").read_bytes() != index.read_bytes()
+assert (Snapshot, snapshot.pk) not in retry
 """
     )
     result = run_archivebox_cmd(["manage", "shell", "-c", recheck], cwd=nodes[0][0], env=nodes[0][1])

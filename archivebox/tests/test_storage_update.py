@@ -76,6 +76,61 @@ def test_index_only_reads_remote_files_without_restoring_or_rewriting(snapshot, 
 
 
 @pytest.mark.django_db(transaction=True)
+def test_index_inputs_wait_for_bulk_publication(snapshot, bucket, settings, tmp_path):
+    from django.utils import timezone
+
+    from archivebox.plugins.updates import snapshot_inputs
+    from archivebox.storage.backends import UploadPending
+    from archivebox.storage.workers import checkpoint_path, read_checkpoint, upload_capture
+
+    settings.ARCHIVE_STORAGE_UPLOAD = True
+    storage = archive_storage()
+    root = snapshot.output_dir
+    destination = bucket / root.relative_to(CONSTANTS.ARCHIVE_DIR)
+    image = Path(__file__).parent / "fixtures/redirected-image/image.png"
+    (root / "screenshot").mkdir(parents=True)
+    (root / "screenshot/screenshot.png").write_bytes(image.read_bytes())
+    (root / "title").mkdir()
+    (root / "title/title.txt").write_text("ArchiveBox")
+    snapshot.downloaded_at = timezone.now()
+    snapshot.save(update_fields=["downloaded_at"])
+    snapshot.write_index_jsonl()
+    assert snapshot.seal()
+    index = "index.jsonl"
+    manifest = File.objects.filter(snapshot=snapshot, path=(destination / index).relative_to(bucket).as_posix())
+    scratch = tmp_path / "inputs"
+    scratch.mkdir()
+
+    assert upload_capture(snapshot, storage, previews=True)
+    assert (destination / "screenshot/screenshot.png").read_bytes() == image.read_bytes()
+    assert not (destination / index).exists()
+    assert not manifest.exists()
+    with pytest.raises(UploadPending):
+        snapshot_inputs(snapshot, scratch, lambda name: True)
+
+    # A conflicting sibling leaves an incomplete capture. Neither a catalog
+    # scan nor a follower should mistake it for a published snapshot.
+    blocked = destination / "title/title.txt"
+    blocked.parent.mkdir()
+    blocked.write_text("different")
+    with pytest.raises(FileExistsError):
+        upload_capture(snapshot, storage)
+    assert not (destination / index).exists()
+    assert not manifest.exists()
+    assert index not in read_checkpoint(checkpoint_path(storage, snapshot))
+    with pytest.raises(UploadPending):
+        snapshot_inputs(snapshot, scratch, lambda name: True)
+    blocked.unlink()
+    assert upload_capture(snapshot, storage)
+    assert manifest.get().size == (destination / index).stat().st_size
+    assert index in read_checkpoint(checkpoint_path(storage, snapshot))
+    root.rename(tmp_path / "writer")
+    assert snapshot_inputs(snapshot, scratch, lambda name: True) == scratch
+    assert (scratch / index).read_bytes() == (destination / index).read_bytes()
+    assert (scratch / "title/title.txt").read_text() == "ArchiveBox"
+
+
+@pytest.mark.django_db(transaction=True)
 def test_rescan_commits_large_inventories_in_batches(snapshot, bucket):
     from django.db import connection
     from django.test.utils import CaptureQueriesContext

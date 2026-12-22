@@ -33,7 +33,7 @@ def get_update_jobs():
 def snapshot_inputs(snapshot, scratch, accepts):
     from django.conf import settings
     from archivebox.config.constants import CONSTANTS
-    from archivebox.storage.backends import DOWNLOAD_WORKERS, archive_storage, valid_name
+    from archivebox.storage.backends import DOWNLOAD_WORKERS, UploadPending, archive_storage, valid_name
     from archivebox.storage.workers import active_upload
 
     root = snapshot.output_dir
@@ -62,7 +62,7 @@ def snapshot_inputs(snapshot, scratch, accepts):
         if snapshot.downloaded_at is None and not root.is_dir():
             return metadata()
     if "index.jsonl" not in files or active_upload(f"core.snapshot:{snapshot.pk}"):
-        raise FileNotFoundError(f"Snapshot not published: {snapshot.pk}")
+        raise UploadPending(f"Snapshot not published: {snapshot.pk}")
 
     def stage(name):
         from django.db import connections
@@ -117,6 +117,7 @@ def run_jobs(snapshots, flags=None, *, batch_size=500, command=None, wait_for_tu
     from archivebox.plugins.discovery import get_enabled_plugins
     from archivebox.plugins.services import ensure_plugin_services
     from archivebox.plugins.host import plugin_command_env
+    from archivebox.storage.backends import UploadPending
     from archivebox.storage.workers import settled, with_snapshot_paths
 
     config = get_config()
@@ -189,6 +190,10 @@ def run_jobs(snapshots, flags=None, *, batch_size=500, command=None, wait_for_tu
                 completed += 1
                 return True
             except Exception as error:
+                # A follower observes the seal before publication. Leave the ID
+                # for its normal next scan. An explicit update still reports it.
+                if follow and isinstance(error, UploadPending):
+                    return False
                 failed += 1
                 logging.error("%s failed for %s: %s", plugin, pk, error)
                 return False

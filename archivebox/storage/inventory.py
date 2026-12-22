@@ -126,12 +126,13 @@ def snapshot_files(snapshot, results, *, registered=(), missing_indexes=None, ow
         from archivebox.misc.progress import observe_layout
 
         observe_layout("Disk", snapshot.fs_version)
-        yield {"path": key, "snapshot_id": snapshot.pk, "archiveresult_id": None, "size": size, "mimetype": guess_mimetype(index)}
     if owners is not None:
-        # The publisher already walks the tree. Join ownership to that walk
-        # instead of traversing the same potentially large tree twice.
+        # The publisher already walks the tree. It needs the same validation
+        # but must register the root only after the bulk upload succeeds.
         owners.update(files)
         return
+    if size:
+        yield {"path": key, "snapshot_id": snapshot.pk, "archiveresult_id": None, "size": size, "mimetype": guess_mimetype(index)}
     if not root.is_dir():
         return
     for name, stat in local_outputs(root, base):
