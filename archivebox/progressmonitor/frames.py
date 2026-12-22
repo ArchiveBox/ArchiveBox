@@ -63,7 +63,12 @@ async def serve_frames(crawl_id, previews, tmp_dir):
                     preview = previews.get(snapshot_id)
                     # Resolve only the runner's own active snapshot, never an
                     # output path supplied by the requesting web process.
-                    if preview and source == "favicon.ico":
+                    if preview and source == "cover":
+                        # SnapshotPreview has already decoded and re-encoded
+                        # this image. Never accept a file name from the viewer.
+                        if preview.image.startswith("data:image/jpeg;base64,"):
+                            data = base64.b64decode(preview.image.partition(",")[2])
+                    elif preview and source == "favicon.ico":
                         # Use the same contained-file checks as snapshot cards.
                         # The admin has already checked the output manifest.
                         from abx_plugins.plugins.base.filesystem import resolve_contained_file

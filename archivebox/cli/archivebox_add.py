@@ -52,6 +52,14 @@ def _collect_input_urls(args: tuple[str, ...], *, parser: str = "auto") -> list[
     return urls
 
 
+def http_add_label(origin: str, source: str) -> str:
+    # Both extension submission paths share endpoints with other clients.
+    # Origin is a display hint only. Never store arbitrary header values.
+    if origin.startswith(("chrome-extension://", "moz-extension://", "safari-web-extension://")):
+        source = "Browser Extension"
+    return f"archivebox add (from {source})"
+
+
 @enforce_types
 def add(
     urls: str | list[str],
@@ -73,6 +81,7 @@ def add(
     created_by_id: int | None = None,
     config: dict[str, Any] | None = None,
     folder_id: UUID | None = None,
+    label: str = "",
 ) -> tuple[Crawl, QuerySet[Snapshot]]:
     """Add a URL list or imported URL document to a new Crawl."""
 
@@ -203,7 +212,7 @@ def add(
             tags_str=tag,
             folder_id=folder_id,
             persona_id=persona_obj.id,
-            label=f"{USER}@{HOSTNAME} $ {cmd_str} [{timestamp}]",
+            label=label or f"{USER}@{HOSTNAME} $ {cmd_str} [{timestamp}]"[:64],
             created_by_id=created_by_id,
             status=Crawl.StatusChoices.QUEUED,
             retry_at=None if index_only else timezone.now(),

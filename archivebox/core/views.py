@@ -2662,7 +2662,7 @@ class AddView(UserPassesTestMixin, FormView):
         }
 
     def _create_crawl_from_form(self, form, *, created_by_id=None, anonymous=False) -> Crawl:
-        from archivebox.cli.archivebox_add import add
+        from archivebox.cli.archivebox_add import add, http_add_label
         from archivebox.plugins.selection import format_plugin_selection
 
         urls_input = form.cleaned_data["url"]
@@ -2744,6 +2744,7 @@ class AddView(UserPassesTestMixin, FormView):
         config["ONLY_NEW"] = bool(url_filters.get("only_new"))
         crawl, _snapshots = add(
             urls=urls,
+            label=http_add_label(self.request.headers.get("Origin", ""), "Web UI Add Page"),
             depth=depth,
             max_urls=max_urls,
             crawl_max_size=crawl_max_size,

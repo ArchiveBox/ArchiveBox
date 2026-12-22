@@ -123,6 +123,8 @@ def get_crawls(request: HttpRequest):
 
 @router.post("/crawls", response=CrawlSchema, url_name="create_crawl")
 def create_crawl(request: HttpRequest, data: CrawlCreateSchema):
+    from archivebox.cli.archivebox_add import http_add_label
+
     try:
         urls = [validate_url(url) for url in data.urls if url and url.strip()]
     except ValueError as err:
@@ -146,7 +148,7 @@ def create_crawl(request: HttpRequest, data: CrawlCreateSchema):
         max_depth=data.max_depth,
         tags_str=",".join(tags),
         folder_id=data.folder_id,
-        label=data.label,
+        label=data.label or http_add_label(request.headers.get("Origin", ""), "API"),
         notes=data.notes,
         config=config,
         status=Crawl.StatusChoices.QUEUED,

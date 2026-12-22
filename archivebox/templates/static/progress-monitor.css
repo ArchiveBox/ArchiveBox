@@ -448,6 +448,10 @@
     object-fit: cover;
     object-position: top center;
 }
+#progress-monitor .screencast-frame img[data-cover] {
+    object-fit: contain;
+    object-position: center;
+}
 #progress-monitor .screencast-placeholder {
     display: flex;
     height: 100%;
@@ -522,13 +526,11 @@
     color: #175b9f;
     text-decoration: underline !important;
 }
-/* Keep the title and live counts together. Only the attribution may
-   truncate when the preview takes space from the crawl list. */
+/* Let long job names truncate before they displace the tabs or controls. */
 #progress-monitor .crawl-info {
     display: flex;
     align-items: center;
-    gap: 4px 12px;
-    flex-wrap: wrap;
+    gap: 12px;
     min-height: 26px;
 }
 #progress-monitor .crawl-title-link {
@@ -543,8 +545,8 @@
     color: #172536;
     font-size: 14px;
     font-weight: 650;
-    margin-inline-end: 8px;
 }
+#progress-monitor .crawl-stats { margin-inline-start: auto; }
 #progress-monitor .crawl-badges,
 #progress-monitor .crawl-stats {
     display: flex;
@@ -595,7 +597,7 @@
 #progress-monitor .crawl-stats .done { color: #117357; }
 #progress-monitor .crawl-stats .failed { color: #985409; }
 #progress-monitor .crawl-stats :is(.done, .failed) svg { stroke-width: 2.2; opacity: 1; }
-#progress-monitor .crawl-info:has(.crawl-tabs) .crawl-title-link { flex: none; }
+#progress-monitor .crawl-info:has(.crawl-tabs) .crawl-title-link { flex: 0 1 auto; max-width: 44%; }
 #progress-monitor .crawl-tabs {
     display: flex;
     flex: 1 1 0;
@@ -645,17 +647,21 @@
 #progress-monitor .compact .crawl-progress { padding: 0; border: 0; }
 #progress-monitor .compact .progress-bar-container { height: 2px; }
 @container (max-width: 799px) {
-    /* Give live progress the whole second line, even beside the preview. */
+    #progress-monitor .crawl-info { gap: 5px; }
+    #progress-monitor .crawl-info:has(.crawl-tabs) .crawl-title-link > span { display: none; }
     #progress-monitor .crawl-title-link { flex-basis: 0; }
     #progress-monitor .crawl-settings { display: grid; place-items: center; }
     #progress-monitor .crawl-info:has(.crawl-settings[aria-expanded=false]) + .crawl-badges { display: none; }
-    #progress-monitor .crawl-stats { order: 1; flex-basis: 100%; }
-    #progress-monitor .compact .crawl-header { align-items: flex-start; }
 }
 
-@container (max-width: 470px) {
-    #progress-monitor .crawl-title-link span { display: none; }
-    #progress-monitor .crawl-info:has(.crawl-tabs) { column-gap: 3px; }
+@container (max-width: 600px) {
+    /* Reserve the middle of the row for live tabs, even with two counts. */
+    #progress-monitor .crawl-info { gap: 3px; }
+    #progress-monitor .crawl-info .crawl-title-link { flex: none; }
+    #progress-monitor .crawl-title-link span,
+    #progress-monitor .crawl-stats :is(.machine, .status-badge, .duration-badge) { display: none; }
+    #progress-monitor .crawl-stats { flex: none; }
+    #progress-monitor .crawl-tabs .preview-tab { min-width: 28px; }
     #progress-monitor .crawl-tabs .tab { gap: 3px; padding-inline: 4px; }
 }
 

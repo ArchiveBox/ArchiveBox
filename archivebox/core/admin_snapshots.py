@@ -1201,15 +1201,29 @@ class SnapshotAdmin(SearchResultsAdminMixin, ConfigEditorMixin, BaseModelAdmin):
         snapshot = get_object_or_404(snapshots, pk=object_id)
         if not self.has_view_or_change_permission(request, snapshot):
             raise PermissionDenied
+        from archivebox.misc.db import is_postgres
+        from archivebox.progressmonitor.frames import request_frame
+
         if plugin is None:
             import base64
 
-            # SnapshotPreview already decoded and re-encoded the cover as
-            # JPEG. Serve it once per change, outside the polling payload.
-            _, _, cover = snapshot.live_preview
-            if snapshot.status != Snapshot.StatusChoices.STARTED or not cover.startswith("data:image/jpeg;base64,"):
+            if snapshot.status != Snapshot.StatusChoices.STARTED:
                 raise Http404("Snapshot preview unavailable")
-            return HttpResponse(base64.b64decode(cover.partition(",")[2]), content_type="image/jpeg")
+            # A live tab can belong to another node. Only screencast workers
+            # subscribe to frame requests. Ordinary card URLs refer to a
+            # specific cover already found in this node's thumbnail cache.
+            if "after" in request.GET and is_postgres():
+                data = request_frame(snapshot.crawl_id, snapshot.pk, "cover")
+            else:
+                _, _, cover = snapshot.live_preview
+                data = base64.b64decode(cover.partition(",")[2]) if cover.startswith("data:image/jpeg;base64,") else None
+            if not data:
+                # Pages without a cover are normal during tab setup. Don't
+                # log a missing archive file for each of those probes.
+                if "after" in request.GET:
+                    return HttpResponse(status=204, headers={"Cache-Control": "no-store"})
+                raise Http404("Snapshot preview unavailable")
+            return HttpResponse(data, content_type="image/jpeg", headers={"Cache-Control": "private, no-store"})
         results = (
             snapshot.archiveresult_set.filter(plugin=plugin, status=ArchiveResult.StatusChoices.SUCCEEDED)
             .only("plugin", "output_files", "output_str")
@@ -1283,9 +1297,6 @@ class SnapshotAdmin(SearchResultsAdminMixin, ConfigEditorMixin, BaseModelAdmin):
                     and snapshot.status == Snapshot.StatusChoices.STARTED
                     and (is_favicon or (plugin == "screenshot" and name in get_screenshot_filenames(plugin)))
                 ):
-                    from archivebox.misc.db import is_postgres
-                    from archivebox.progressmonitor.frames import request_frame
-
                     if is_postgres() and (data := request_frame(snapshot.crawl_id, snapshot.pk, name)):
                         response = HttpResponse(data, content_type="image/x-icon" if is_favicon else "image/jpeg")
                         break

@@ -321,6 +321,10 @@
         });
     }
 
+    function crawlJob(crawl) {
+        return crawl.domains ? ` Job: ${crawl.domains}` : ` #${crawl.id.slice(-8)}`;
+    }
+
     function browserPlaceholder(data) {
         const hookText = (item) => `${item.plugin || ''} ${item.hook_name || ''} ${item.label || ''}`.toLowerCase();
         const isChromeTab = (item) => item.plugin === 'chrome' && hookText(item).includes('chrome tab');
@@ -400,32 +404,44 @@
         if (!selectedTab || pendingFrame || !detailsVisible() || !frameOnScreen || !monitor.isConnected) return;
         // An open tab may spend its first seconds on about:blank. A busy
         // collection still needs fresh frames until a screenshot replaces it.
-        if (!refresh && tab.preview_url && viewport.querySelector('img')?.dataset.previewUrl === tab.preview_url) return;
-        const first = !placeholder.hidden && !refresh && !pinnedTab;
+        const current = viewport.querySelector('img');
+        if (!refresh && tab.preview_url && current?.dataset.previewUrl === tab.preview_url) return;
+        const needsPaint = !placeholder.hidden || Boolean(current?.dataset.cover);
+        const first = needsPaint && !refresh && !pinnedTab;
         const candidates = [tab];
         if (first) {
             candidates.push(...openTabs.filter(other => other.id !== tab.id &&
                 (!expandedCrawl || expandedCrawl === 'auto' || other.crawl_id === tab.crawl_id)));
+            // Give navigating tabs a chance before probing page covers.
+            candidates.sort((a, b) => Number(Boolean(a.cover_url)) - Number(Boolean(b.cover_url)));
         }
         // Decode one at a time and stop on first paint. A tab click or a new
         // capture invalidates the outstanding request, even after A → B → A.
         for (const candidate of candidates) {
-            const source = candidate.preview_url || candidate.screencast_url;
+            // The first frames are often identical blank JPEGs for every
+            // tab. Try the worker's early cover once per attempt, then keep
+            // sampling the selected tab until the actual page paints.
+            const media = snapshotMedia.get(candidate.id);
+            const cover = !refresh && !placeholder.hidden && candidate.cover_url && media?.cover !== candidate.cover_url;
+            if (cover && media) media.cover = candidate.cover_url;
+            if (!cover && candidate.cover_url && candidate.id !== selectedTab.id) continue;
+            const source = cover ? candidate.cover_url : candidate.preview_url || candidate.screencast_url;
             if (!source) continue;
             const url = new URL(source, location.href);
-            if (!candidate.preview_url || refresh) url.searchParams.set('v', Date.now());
+            if (!cover && (!candidate.preview_url || refresh)) url.searchParams.set('v', Date.now());
             const image = new Image();
             pendingFrame = image;
             if (candidate.preview_url) image.dataset.previewUrl = candidate.preview_url;
             image.fetchPriority = 'high';
-            image.alt = candidate.preview_url ? 'Saved screenshot' : 'Live view of the selected server tab';
+            if (cover) image.dataset.cover = 'true';
+            image.alt = cover ? 'Page cover' : candidate.preview_url ? 'Saved screenshot' : 'Live view of the selected server tab';
             image.src = url.href;
             const decoded = await image.decode().then(() => true, () => false);
             if (pendingFrame !== image) return;
             pendingFrame = null;
             if (!detailsVisible() || !frameOnScreen || !monitor.isConnected) return;
             if (!decoded) continue;
-            if ((!placeholder.hidden || candidate.id !== selectedTab.id) && candidate.screencast_url &&
+            if ((needsPaint || candidate.id !== selectedTab.id) && candidate.screencast_url &&
                 url.origin === location.origin && !hasPaint(image)) continue;
             if (candidate.id !== selectedTab.id) {
                 if (pinnedTab || (!first && !canFollowTabs())) return;
@@ -440,7 +456,8 @@
             paintLivePreview(image);
             return;
         }
-        if (!placeholder.hidden) placeholderTitle.textContent = tab.preview_url ? 'Waiting for screenshot' : 'Waiting for frame';
+        if (!placeholder.hidden) placeholderTitle.textContent = tab.preview_url ? 'Waiting for screenshot'
+            : tab.hook ? `Running ${tab.hook}…` : 'Loading page…';
     }
 
     // Reuse the already decoded frame while waiting for a saved preview.
@@ -564,9 +581,15 @@
                 }
                 if (selectedTab) loadScreencastFrame();
             }
-        } else if (selectedTab?.loaded_at && !previous?.loaded_at && !selectedTab.preview_url) {
-            // Navigation can finish just after the last sample.
-            loadScreencastFrame();
+        } else if (selectedTab && !selectedTab.preview_url) {
+            // Don't wait for the next frame timer when another worker starts
+            // painting while the selected tab is still preparing.
+            const painting = candidates.find(tab => !tab.cover_url);
+            if (painting && !pinnedTab && (!placeholder.hidden || viewport.querySelector('img[data-cover]'))) {
+                loadScreencastFrame(painting);
+            } else if ((selectedTab.loaded_at && !previous?.loaded_at) || (previous?.cover_url && !selectedTab.cover_url)) {
+                loadScreencastFrame();
+            }
         }
         if (!hasWork) return;
         if (selectedTab) {
@@ -589,7 +612,7 @@
         }
         viewport.title = omnibox.title = finished ? 'Open snapshot' : crawl ? 'Open crawl admin' : '';
         omnibox.textContent = finished ? target.snapshot.full_url || target.snapshot.url
-            : crawl ? 'Crawl #' + crawl.id.slice(-8) : 'Waiting for browser';
+            : crawl ? 'Crawl' + crawlJob(crawl) : 'Waiting for browser';
         showPlaceholder(target?.title || 'Waiting for browser', finished);
     }
 
@@ -932,17 +955,20 @@
         const done = crawl.completed_snapshots || 0;
         const host = (crawl.hostname || '').replace(/\.local\.?$/i, '');
         const statsHtml = [
-            host ? crawlBadge('<rect x="3" y="3" width="18" height="7" rx="2"/><rect x="3" y="14" width="18" height="7" rx="2"/><path d="M6 6.5h2M6 17.5h2"/>', host, '', 'Machine') : '',
+            host ? crawlBadge('<rect x="3" y="3" width="18" height="7" rx="2"/><rect x="3" y="14" width="18" height="7" rx="2"/><path d="M6 6.5h2M6 17.5h2"/>', host, '', 'Machine', 'machine') : '',
             crawlBadge('<circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/>', `${done}/${currentUrlCount}`, '', 'Finished snapshots', 'done'),
             crawl.failed_snapshots ? crawlBadge('<path d="M10 4 2 19q-1 2 2 2h16q3 0 2-2L14 4q-2-4-4 0Z M12 9v5m0 3v.3"/>',
                 `${crawl.failed_snapshots} failed`, '', 'More than half of requested plugins failed or returned no results', 'failed') : '',
         ].join('');
         const hasSettings = expanded && !crawl.collapsed;
         const showTabs = !expanded && crawlTabs?.length;
-        const subtitle = showTabs ? '' : `<span>${escapeHtml(startedDate)} · ${escapeHtml(crawl.created_by || 'unknown')}</span>`;
+        const job = crawlJob(crawl);
+        const source = crawl.source ? ` (from ${crawl.source})` : '';
+        const name = escapeAttr('Crawl' + job + source);
+        const details = escapeAttr(`Crawl #${crawlShortId} · ${startedDate} · ${crawl.created_by || 'unknown'}`);
         // Reuse the browser's rendered icon and title, without a second
         // preview loader or a close control that could hide a running tab.
-        const strip = showTabs ? `<div class="tabs crawl-tabs" role="tablist" aria-label="Crawl #${crawlShortId} tabs">
+        const strip = showTabs ? `<div class="tabs crawl-tabs" role="tablist" aria-label="${name} tabs">
             ${crawlTabs.map(button => `<div class="preview-tab" role="presentation" data-target-id="${button.dataset.targetId}">
                 <button type="button" role="tab" class="tab" aria-selected="${button.getAttribute('aria-selected')}"
                     title="${escapeAttr(button.title)}" aria-controls="${viewport.id}">${button.innerHTML}</button>
@@ -952,10 +978,10 @@
         return `
             <div class="crawl-item ${expanded ? 'expanded' : 'compact'}" data-crawl-id="${crawl.id || 'unknown'}">
                 <div class="crawl-header">
-                    <button type="button" class="crawl-toggle" aria-expanded="${expanded}" aria-label="${expanded ? 'Collapse' : 'Expand'} crawl #${crawlShortId}"></button>
+                    <button type="button" class="crawl-toggle" aria-expanded="${expanded}" aria-label="${expanded ? 'Collapse' : 'Expand'} ${name}"></button>
                     <div class="crawl-header-link">
                         <div class="crawl-info">
-                            <a class="crawl-label crawl-title-link" href="${escapeAttr(adminUrl)}"><strong>Crawl #${escapeHtml(crawlShortId)}</strong> ${subtitle}</a>
+                            <a class="crawl-label crawl-title-link" href="${escapeAttr(adminUrl)}" title="${name}&#10;${details}" aria-label="${name}"><strong>Crawl<span>${escapeHtml(job)}</span></strong><span>${escapeHtml(source)}</span></a>
                             ${strip}
                             <div class="crawl-stats">
                                 ${renderStatusBadge(crawl.is_paused ? 'paused' : crawl.status)}

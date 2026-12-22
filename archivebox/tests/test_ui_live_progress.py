@@ -255,7 +255,8 @@ def test_live_progress_reports_finished_browser_while_snapshot_processing_contin
         writer.submit(other.seal).result(timeout=10)
         writer.submit(finish_snapshot).result(timeout=10)
         expect(pane.locator(".screencast-placeholder-title")).to_have_text("Waiting for capture")
-        expect(pane.locator(".screencast-url")).to_have_text(f"Crawl #{str(crawl.pk)[-8:]}")
+        expect(pane.locator(".screencast-url")).to_have_text("Crawl Job: example.com, example.org")
+        expect(pane.locator(".screencast-url")).to_have_attribute("href", f"/admin/crawls/crawl/{crawl.pk}/change/")
         browser.close()
 
 
@@ -751,6 +752,16 @@ class TestLiveProgressView:
         assert scoped["total_snapshots"] == 1
         assert scoped["crawl_output_size"] == 9999
         assert scoped["cancelled_snapshots"] == 1
+
+    def test_live_cover_probe_before_page_paints(self, admin_client, snapshot):
+        from archivebox.core.models import Snapshot
+
+        url = reverse("admin:core_snapshot_preview", args=(snapshot.pk,))
+        Snapshot.objects.filter(pk=snapshot.pk).update(status=Snapshot.StatusChoices.STARTED)
+        probe = admin_client.get(url, {"after": timezone.now().timestamp()}, HTTP_HOST=ADMIN_TEST_HOST)
+        assert probe.status_code == 204
+        assert set(probe.headers["Cache-Control"].split(", ")) == {"no-store", "private", "no-cache", "max-age=0", "must-revalidate"}
+        assert admin_client.get(url, HTTP_HOST=ADMIN_TEST_HOST).status_code == 404
 
     def test_live_progress_keeps_saved_screenshot_after_tab_closes(self, client, admin_user, crawl, snapshot):
         from shutil import copyfile
@@ -1529,6 +1540,7 @@ class TestLiveProgressView:
         scoped = payload["active_crawls"][0]
         assert [item["id"] for item in scoped["active_snapshots"]] == [str(snapshot.pk).replace("-", "")]
         assert scoped["label"] == "https://public-page.example/"
+        assert "domains" not in scoped and "source" not in scoped
         body = response.content.decode()
         for private_value in (
             "private-seed.example",
@@ -2318,6 +2330,23 @@ class TestLiveProgressDisplayWindow:
         displayed = next(item for item in response.json()["active_crawls"] if item["id"] == str(crawl.pk))
         assert displayed["label"] == (expected_url or str(crawl.pk))[:60]
         assert displayed["urls_preview"] == expected_url
+
+    def test_collapsed_crawl_domains_and_submission_source(self, client, api_headers, admin_user):
+        response = client.post(
+            "/api/v1/cli/add",
+            data={"urls": ["https://www.python.org/", "https://python.org/about/", "https://www.djangoproject.com/", "https://go.dev/"]},
+            content_type="application/json",
+            HTTP_ORIGIN="moz-extension://8b846704-22cb-4611-8076-c9dda416cf1f",
+            **api_headers,
+        )
+        assert response.status_code == 200, response.content
+        cid = response.json()["result"]["crawl_id"]
+        client.force_login(admin_user)
+        for expanded in ("", cid):
+            progress = client.get(reverse("live_progress"), {"expanded_crawl": expanded}, HTTP_HOST=ADMIN_TEST_HOST)
+            job = next(row for row in progress.json()["active_crawls"] if row["id"] == cid)
+            assert job["domains"] == "python.org, djangoproject.com, …"
+            assert job["source"] == "Browser Extension"
 
     def test_live_progress_shows_three_crawls_started_then_paused_then_queued(self, client, admin_user):
         from datetime import timedelta

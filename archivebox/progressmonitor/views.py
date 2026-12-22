@@ -9,12 +9,13 @@ from hashlib import sha256
 from pathlib import Path
 from threading import Lock
 from typing import Literal
+from urllib.parse import urlsplit
 
 from django.conf import settings
 from django.core.cache import cache, caches
 from django.db import DatabaseError
 from django.db.models import CharField, Count, Max, Q
-from django.db.models.functions import Cast
+from django.db.models.functions import Cast, Substr
 from django.http import HttpResponse, JsonResponse
 from django.urls import reverse
 from django.utils import timezone
@@ -33,6 +34,43 @@ from archivebox.plugins.discovery import (
     get_snapshot_role_result,
 )
 from archivebox.plugins.selection import parse_plugin_selection
+
+
+_SEED_PREVIEW_LENGTH = 4096
+
+
+def _crawl_domains(seed: str) -> str:
+    from archivebox.crawls.models import Crawl
+
+    # A partial final line could end in the middle of a hostname or credentials.
+    if len(seed) > _SEED_PREVIEW_LENGTH:
+        seed = seed[:_SEED_PREVIEW_LENGTH].rpartition("\n")[0]
+    domains = []
+    for _, url in Crawl.iter_url_lines(seed):
+        try:
+            host = (urlsplit(url).hostname or "").removeprefix("www.")
+        except ValueError:
+            continue
+        if not host or host in domains:
+            continue
+        if len(domains) == 2:
+            domains.append("…")
+            break
+        domains.append(host)
+    return ", ".join(domains)
+
+
+def _crawl_source(crawl: dict) -> str:
+    if crawl["schedule_id"]:
+        return "Scheduled Crawl"
+    # A server command recorded by older HTTP submissions doesn't identify
+    # the caller. Only show known origins, never raw command arguments.
+    label = crawl["label"]
+    if match := re.fullmatch(r"archivebox add \(from (Web UI Add Page|Browser Extension|API)\)", label):
+        return match[1]
+    if re.match(r"^(?:\S+@\S+ \$ )?archivebox add\b", label):
+        return "CLI"
+    return ""
 
 
 @lru_cache(maxsize=64)
@@ -471,6 +509,8 @@ def live_progress_view(request, *, authorized_snapshot=None):
             preview_routes[name] = route
         preview_order = {name: rank for rank, name in enumerate(preview_routes)}
         running_previews = {}
+        navigating = set()
+        latest_hook = {}
 
         def screencast_frame_url(snapshot_id: str) -> str:
             preview = running_previews.get(snapshot_id)
@@ -578,6 +618,7 @@ def live_progress_view(request, *, authorized_snapshot=None):
             "status",
             "retry_at",
             "label",
+            "schedule_id",
             "created_by__id",
             "created_by__username",
         )
@@ -613,11 +654,15 @@ def live_progress_view(request, *, authorized_snapshot=None):
         # of URLs, config, snapshot cards and hook history. Keep the original
         # bounded window for API clients which request all details together.
         expanded_crawl = request.GET.get("expanded_crawl")
-        header_fields = ("id", "created_at", "created_by_id", "created_by__username", "status")
+        header_fields = ("id", "created_at", "created_by_id", "created_by__username", "status", "label", "schedule_id", "seed")
         active_crawls_list = []
         hidden_crawls = []
         for status, section_scope, section_total in crawl_sections if include_tree else ():
             limit = max(0, max_displayed_crawls - len(active_crawls_list))
+            if expanded_crawl is not None:
+                # Only read the start of a potentially huge import for the
+                # collapsed headers, in the same query as the counts' IDs.
+                section_scope = section_scope.annotate(seed=Substr("urls", 1, _SEED_PREVIEW_LENGTH + 1))
             if expanded_crawl is not None and status == Crawl.StatusChoices.STARTED:
                 # Heartbeats change modified_at. Keep parallel rows stationary under the pointer.
                 active_crawls_list.extend(section_scope.values(*header_fields).order_by("id"))
@@ -818,6 +863,13 @@ def live_progress_view(request, *, authorized_snapshot=None):
             if not include_tree or crawl_id not in crawls_by_id or (scoped_snapshot and snapshot_id != str(scoped_snapshot.pk)):
                 continue
             _plugin, _label, phase, _hook_name = _process_label(proc["cmd"])
+            if admin_previews and phase == "snapshot" and snapshot_id and proc["started_at"]:
+                # The recorder starts on about:blank. Navigation may paint
+                # before its result is saved, even on a slow or failed load.
+                if _plugin == "chrome" and "chrome_navigate" in _hook_name:
+                    navigating.add(snapshot_id)
+                if snapshot_id not in latest_hook or proc["started_at"] > latest_hook[snapshot_id][0]:
+                    latest_hook[snapshot_id] = (proc["started_at"], _label)
             if _plugin in preview_routes and snapshot_id and proc["started_at"]:
                 # CDP sends frames only when the page changes. Keep a still
                 # frame visible for its live capture, never for a previous run.
@@ -1045,6 +1097,11 @@ def live_progress_view(request, *, authorized_snapshot=None):
                 "pending_snapshots": pending_snapshots,
                 "worker_pid": crawl_process_pids.get(crawl_id),
             }
+            # A public snapshot can belong to a private crawl. Sibling seed
+            # domains and submission metadata are for the admin monitor only.
+            if is_admin:
+                header["domains"] = _crawl_domains(crawl["seed"] if "seed" in crawl else crawl["urls"])
+                header["source"] = _crawl_source(crawl)
             if "config" not in crawl:
                 active_crawls.append({**header, "collapsed": True, "active_snapshots": []})
                 continue
@@ -1540,6 +1597,16 @@ def live_progress_view(request, *, authorized_snapshot=None):
                             if admin_previews
                             else snapshot_output_url(row, path)
                         )
+                    # Wget can publish a page cover well before Chrome's
+                    # listeners attach. Fetch it on demand, never in this poll.
+                    cover_url = ""
+                    preview = running_previews.get(key)
+                    if admin_previews and preview and preview[2] == "chrome_screencast" and key not in loaded_at and key not in navigating:
+                        cover_url = reverse(
+                            "admin:core_snapshot_preview",
+                            args=(key,),
+                            query={"after": preview[1].timestamp()},
+                        )
                     payload["screencasts"].append(
                         {
                             "id": key,
@@ -1550,6 +1617,8 @@ def live_progress_view(request, *, authorized_snapshot=None):
                             "active": key in running_previews,
                             "screencast_url": "" if image_url else screencast_frame_url(key),
                             "preview_url": image_url,
+                            "cover_url": cover_url,
+                            "hook": latest_hook[key][1] if key in latest_hook else "",
                             "loaded_at": loaded_at.get(key),
                             "screencast_link": snapshot_view_url(row),
                         },

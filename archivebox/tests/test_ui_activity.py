@@ -109,11 +109,12 @@ def test_parallel_crawls_start_compact_and_keep_selection(admin_user, live_serve
         expect(cards.locator(".crawl-toggle[aria-expanded=false]")).to_have_count(4)
         expect(cards.locator(".status-badge.started")).to_have_count(0)
         expect(cards.locator(".crawl-progress .progress-bar")).to_have_count(4)
+        expect(cards.locator(".crawl-title-link").filter(has_text="Crawl Job: python.org")).to_have_count(1)
         for width in (1440, 390):
             page.set_viewport_size({"width": width, "height": 900})
             assert cards.first.evaluate("""el => {
-                const badges = el.querySelectorAll('.crawl-badge, .duration-badge, .status-badge');
-                const centers = Array.from(badges, badge => {
+                const badges = el.querySelectorAll('.crawl-toggle, .crawl-title-link, .crawl-badge, .duration-badge, .status-badge, .crawl-actions');
+                const centers = Array.from(badges).filter(badge => badge.offsetWidth).map(badge => {
                     const box = badge.getBoundingClientRect();
                     return box.top + box.height / 2;
                 });
@@ -123,6 +124,8 @@ def test_parallel_crawls_start_compact_and_keep_selection(admin_user, live_serve
                     && Math.max(...centers) - Math.min(...centers) < 1
                     && el.scrollWidth <= el.clientWidth;
             }""")
+        expect(cards.locator(".crawl-title-link")).to_have_text(["Crawl"] * 4, use_inner_text=True)
+        expect(cards.locator(".duration-badge").first).to_be_hidden()
         cards.last.locator(".crawl-toggle").click()
         expect(cards.last.locator(".snapshot-item")).to_have_count(1)
         with page.expect_response(lambda r: urlsplit(r.url).path == "/progress.json") as poll:

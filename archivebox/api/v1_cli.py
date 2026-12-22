@@ -146,7 +146,7 @@ def snapshot_filter_kwargs(args: SnapshotFilterCommandSchema, *, default_filter_
 
 @router.post("/add", response=CLICommandResponseSchema, summary="archivebox add [args] [urls]")
 def cli_add(request: HttpRequest, args: AddCommandSchema):
-    from archivebox.cli.archivebox_add import add
+    from archivebox.cli.archivebox_add import add, http_add_label
     from archivebox.misc.util import validate_url
 
     if args.folder_id is not None:
@@ -175,6 +175,7 @@ def cli_add(request: HttpRequest, args: AddCommandSchema):
             raise HttpError(400, "No valid URLs were submitted")
     crawl, snapshots = add(
         urls=submitted_urls,
+        label=http_add_label(request.headers.get("Origin", ""), "API"),
         snapshot_ids=args.snapshot_ids,
         tag=args.tag,
         depth=args.depth,
