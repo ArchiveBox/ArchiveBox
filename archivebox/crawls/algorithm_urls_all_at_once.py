@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import os
 from contextlib import closing
+from functools import partial
 from urllib.parse import urlsplit
 from weakref import WeakValueDictionary
 
@@ -12,16 +13,15 @@ from asgiref.sync import sync_to_async
 from abx_dl import events
 from abx_dl.execution import iter_plugin_command
 from abx_dl.models import Hook, Plugin
-from abx_dl.services.crawl_service import CrawlService
-from abx_dl.services.snapshot_service import SnapshotService
+from abx_dl.services import crawl_service, snapshot_service
 
 from archivebox.plugins.discovery import get_plugin_app, get_plugin_apps, get_plugin_catalog
 from archivebox.plugins.url_outputs import parse_url_output
 from archivebox.services.snapshot_preview import primary_html
 
 
-class PluginQueues:
-    def __init__(self, plugins, depth: int, window: int, config):
+class Algorithm:
+    def __init__(self, plugins, depth: int, window: int, config, start_profile=None):
         # A snapshot can override PLUGINS. Reserve capacity by installed
         # plugin, but size the initial burst only for this crawl's selection.
         catalog = get_plugin_catalog()
@@ -37,8 +37,12 @@ class PluginQueues:
         selected = plugins.keys() & limits.keys()
         self.initial = max(1, sum(max((limits[n] for n in names), default=0) for names in (selected - self.shared, selected & self.shared)))
         self.slots = {name: asyncio.BoundedSemaphore(limit) for name, limit in limits.items()}
-        self.waiting: dict[str, dict[BreadthFirstSnapshotService, asyncio.Event]] = {name: {} for name in limits}
-        self.depth, self.window, self.full = depth, window, False
+        self.waiting: dict[str, dict[SnapshotService, asyncio.Event]] = {name: {} for name in limits}
+        self.depth, self.full = depth, False
+        self.task_limit = 2 * (int(config["CRAWL_MAX_CONCURRENT_SNAPSHOTS"]) or window)
+        self.start_profile = start_profile if config["CHROME_ISOLATION"] == "crawl" else None
+        self.snapshot_service = partial(SnapshotService, queues=self)
+        self.parallel = bool(selected & self.shared and selected - self.shared)
         self.finishing: set[str] = set()
         self.refill = asyncio.Event()
         self.start_setup = asyncio.Event()
@@ -46,6 +50,46 @@ class PluginQueues:
         # Recursive pages can download while the parent holds a tab. Still
         # serialize each kind of work per host, without hoarding global slots.
         self.hosts: WeakValueDictionary[tuple[str, str], asyncio.Lock] = WeakValueDictionary()
+
+    def stream_urls(self):
+        return self.depth and not self.full
+
+    def active(self, tracked):
+        return tracked - self.parked() - len(self.finishing)
+
+    def capacity(self, tracked, window):
+        # Allow at most one extra window of saved-file work. Parked URLs
+        # cost no producer slot but still count against the capture window.
+        capturing = tracked - min(window, len(self.finishing))
+        return capturing - self.parked(), window - capturing
+
+    def pending_snapshot_ids(self, pending, busy, slots):
+        # Per-host locks serialize browser work. A run of links from one
+        # page can otherwise occupy every slot while other hosts wait. Look
+        # only a short way ahead and keep FIFO within each host and depth.
+        busy = set(busy.values_list("reversed_domain", flat=True))
+        candidates = []
+        for pk, depth, host in pending.values_list("pk", "depth", "reversed_domain")[: max(64, slots)]:
+            candidates.append((depth, host in busy, pk))
+            busy.add(host)
+        candidates.sort(key=lambda item: item[:2])
+        return [pk for _, _, pk in candidates[:slots]]
+
+    async def first_batch(self, snapshot_ids, slots, pending):
+        if 1 < slots < len(snapshot_ids):
+            return await pending([], slots)
+        return snapshot_ids[:slots]
+
+    async def crawl_service(self, install_plugins, setup_hooks, install, finish_setup):
+        # Resolve the independent producers first. Leave every other
+        # binary ahead of CrawlSetup, in the same order as before.
+        early = [p for p in install_plugins if p.name in self.slots and p.config.hook_output_groups and not p.filter_hooks("CrawlSetup")]
+        if early and setup_hooks:
+            await install(early)
+            remaining = [p for p in install_plugins if p not in early]
+            return partial(CrawlService, queues=self, install=partial(finish_setup, remaining))
+        await finish_setup(install_plugins)
+        return crawl_service.CrawlService
 
     def parked(self) -> int:
         # A snapshot waiting on its first resource has no active process
@@ -70,7 +114,7 @@ class PluginQueues:
 
             waiting[min(waiting, key=priority)].set()
 
-    async def acquire(self, name: str, service: BreadthFirstSnapshotService) -> None:
+    async def acquire(self, name: str, service: SnapshotService) -> None:
         if self.depth or not name:
             lock = self.hosts.setdefault((service.host, name), asyncio.Lock())
             await lock.acquire()
@@ -90,7 +134,7 @@ class PluginQueues:
             self.wake(name)
 
 
-class BreadthFirstCrawlService(CrawlService):
+class CrawlService(crawl_service.CrawlService):
     """Overlap shared setup with independent snapshot downloads."""
 
     def __init__(self, *args, queues, install, **kwargs):
@@ -112,7 +156,7 @@ class BreadthFirstCrawlService(CrawlService):
                 self.bus.off(events.ProcessStartedEvent, listener)
             await self.install()
             async with asyncio.timeout(event.event_timeout):
-                await super(BreadthFirstCrawlService, self).on_CrawlSetupEvent(event)
+                await super(CrawlService, self).on_CrawlSetupEvent(event)
 
         self.queues.setup = asyncio.create_task(setup())
 
@@ -127,10 +171,10 @@ class BreadthFirstCrawlService(CrawlService):
             await super().on_CrawlCleanupEvent(event)
 
 
-class BreadthFirstSnapshotService(SnapshotService):
+class SnapshotService(snapshot_service.SnapshotService):
     """Reuse abx-dl's hook handlers, output barriers and single terminal event."""
 
-    def __init__(self, *args, queues: PluginQueues, **kwargs):
+    def __init__(self, *args, queues: Algorithm, **kwargs):
         super().__init__(*args, **kwargs)
         self.queues = queues
         self.promote_at = asyncio.get_running_loop().time() + self.snapshot_phase_timeout / 2
