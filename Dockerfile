@@ -45,7 +45,20 @@
 
 ARG ABX_DL_IMAGE=archivebox/abx-dl:main
 
-FROM archivebox/sonic:1.4.9 AS sonic
+# Build the same server as the Sonic plugin's standalone image. Its native
+# ID listing and pre-1.10 index reader are required on every architecture.
+FROM rust:1-slim-bookworm AS sonic
+RUN apt-get update && apt-get install -y --no-install-recommends clang git make g++ && rustup component add rustfmt
+WORKDIR /src
+ADD --checksum=sha256:9cf63d9500286aeb77739e0ba441f0aeaf8fbaf8697fe93b2a7c4488285adc7f https://codeload.github.com/valeriansaliou/sonic/tar.gz/refs/tags/v1.10.2 /tmp/sonic.tar.gz
+RUN tar -xzf /tmp/sonic.tar.gz --strip-components=1
+# Drop this patch when upstream ships LISTO (valeriansaliou/sonic#445).
+ADD --checksum=sha256:048d419331919c967c23ee00f76ece6caebfd9f0f6237714c7e17bc769a43a38 https://github.com/pirate/sonic/commit/8745fa32c81c6160257c1ab6e673df83fa0b3847.patch /tmp/listo.patch
+RUN git apply --include='core/*' --include='server/*' /tmp/listo.patch
+ADD --checksum=sha256:cf47658ed6d38c971b3614ef1fbae23b04b8b276cd101a9ae4e8d9a406e50167 https://raw.githubusercontent.com/ArchiveBox/abx-plugins/ff845bb6dbe3f96aafcf2d6c6f4840b95f60ebad/abx_plugins/plugins/search_backend_sonic/hub/iid.patch /tmp/iid.patch
+RUN git apply /tmp/iid.patch
+RUN cargo build --locked --release -p sonic-server --bin sonic && install -s target/release/sonic /usr/local/bin/sonic
+
 FROM ${ABX_DL_IMAGE} AS archivebox-runtime-base
 
 ARG TARGETPLATFORM
