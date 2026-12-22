@@ -1,0 +1,21 @@
+archivebox/misc/db.py
+  s_3edee46b0f31d6::t_37570daf09abc1 118-126
+archivebox/tests/test_postgres_backend.py
+  s_3edee46b0f31d6::t_0dfa05e149b71b 1295-1320
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "11492b10df6d65ba46385f3f7d57438ef4cb8bd3",
+  "prompts": {},
+  "sessions": {
+    "s_3edee46b0f31d6": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a28380-f9c0-78b0-892c-7fe6b1158a07",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
