@@ -2150,7 +2150,8 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
         left behind when a machine stopped after the database commit but before
         the on-commit cleanup callback ran.
         """
-        current = self.fs_version
+        # Patch releases shared the same flat timestamp layout.
+        current = "0.7.0" if re.fullmatch(r"0\.[0-7]\.\d+", self.fs_version) else self.fs_version
         target = self._fs_current_version()
         cleanup: tuple[Path, Path] | None = None
 
@@ -2477,7 +2478,7 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
         0.7.x/0.8.x: archive/{timestamp}
         0.9.x: archive/users/{username}/snapshots/YYYYMMDD/{domain}/{uuid}/
         """
-        if version in ("0.7.0", "0.8.0", "0.8.5"):
+        if re.fullmatch(r"0\.[0-7]\.\d+", version) or version in ("0.8.0", "0.8.5"):
             return CONSTANTS.ARCHIVE_DIR / self.timestamp
 
         elif version in ("0.9.0", "0.9.1", "0.9.2", "0.9.3", "0.9.4", "0.9.5", "1.0.0"):

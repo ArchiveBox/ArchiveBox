@@ -17,11 +17,14 @@ from pathlib import Path
 logger = logging.getLogger(__name__)
 
 
-def storage_worker(*, previews=False):
+def storage_worker(*, previews=False, catalog=False):
     from archivebox.workers.supervisord_util import _shell_join, archivebox_worker_environment
 
     command = [sys.executable, "-m", "archivebox.storage.workers"]
     name = "worker_storage"
+    if catalog:
+        name += "_catalog"
+        command.append("--catalog")
     if previews:
         name += "_previews"
         command.append("--previews")
@@ -370,9 +373,38 @@ def _upload_capture(capture, storage, since, candidates, stack, previews, automa
     from archivebox.storage.models import File
     from archivebox.storage.s3 import ArchiveS3Storage
 
-    root = capture.output_dir
-    if not root.is_dir():
-        return False
+    upgrading = False
+    if isinstance(capture, Snapshot):
+        from .inventory import migrate_local, snapshot_roots
+        from archivebox.config.constants import CONSTANTS
+
+        root, *legacy = snapshot_roots(capture)
+        # Cached previews on a cold peer don't establish a layout. Leave
+        # them for the catalog pass; they are not failed local publications.
+        if not root.is_dir() and not any(path.is_dir() and not path.is_symlink() for path in legacy):
+            return False
+        upgrading = capture.fs_migration_needed or any(path.is_dir() and not path.is_symlink() for path in legacy)
+        if upgrading or not (root / CONSTANTS.JSONL_INDEX_FILENAME).is_file() and (root / CONSTANTS.JSON_INDEX_FILENAME).is_file():
+            if previews:
+                return False
+            if (
+                automatic
+                and capture.downloaded_at
+                and not any(
+                    (path / index).is_file()
+                    for path in (root, *legacy)
+                    for index in (CONSTANTS.JSONL_INDEX_FILENAME, CONSTANTS.JSON_INDEX_FILENAME)
+                )
+            ):
+                return False
+            with upload_claim(capture):
+                root = migrate_local(capture)
+        if capture.fs_migration_needed or root.is_symlink() or root != capture.output_dir:
+            raise ValueError(f"Unverified snapshot layout: {capture.pk}")
+    else:
+        root = capture.output_dir
+        if not root.is_dir():
+            return False
     paths = local_outputs(root, Path(storage.location), since=since, previews=previews)
     first = next(paths, None)
     if first is None:
@@ -390,8 +422,12 @@ def _upload_capture(capture, storage, since, candidates, stack, previews, automa
     # for an upload that never happened. A local rerun can publish on a peer.
     # This check can only decline work. Recheck under the claim before any PUT.
     completed = {} if previews else read_checkpoint(checkpoint)
-    if automatic and not completed and isinstance(capture, Snapshot) and not marker.exists() and captured_on_peer(capture):
-        return False
+    if automatic and not completed and isinstance(capture, Snapshot) and not marker.exists():
+        if captured_on_peer(capture):
+            return False
+        if capture.downloaded_at and not (root / CONSTANTS.JSONL_INDEX_FILENAME).is_file():
+            if not File.objects.filter(snapshot=capture, path=prefix + CONSTANTS.JSONL_INDEX_FILENAME).exists():
+                return False
     request = {}
     started = None
     claim = None
@@ -407,6 +443,7 @@ def _upload_capture(capture, storage, since, candidates, stack, previews, automa
     missing = set(completed) if not since else set()
     catalog = File.objects.using(capture._state.db)
     known = None
+    owners = {}
     reruns = {}
     existing = None
     new = False
@@ -550,17 +587,43 @@ def _upload_capture(capture, storage, since, candidates, stack, previews, automa
                     known = {path: (size, mime) for path, size, mime in rows}
                 if len(known) != len(batch):
                     known = {}
-                    registered = register_snapshots([capture], ArchiveResult, File, capture._state.db, known=known)
+                    registered = register_snapshots([capture], ArchiveResult, File, capture._state.db, known=known, owners=owners)
                     new = (
                         not completed
+                        and not upgrading
                         and capture.pk not in registered
                         and capture.fs_version == Snapshot._fs_current_version()
                         and capture.pk.version == 7
                         and not root.is_symlink()
                     )
+                remote = storage.remote
+                # A cold restored preview can be the only file on a peer.
+                # Only a first publication of a known local tree needs to
+                # check for pre-existing legacy keys. Never PUT via an alias.
+                if (
+                    upgrading
+                    or (not new and not completed and not previews and (root / CONSTANTS.JSONL_INDEX_FILENAME).is_file())
+                    or (not new and isinstance(remote, ArchiveS3Storage) and remote.snapshot_root(prefix[:-1]) != prefix[:-1])
+                ):
+                    # A migration may have moved the local directory while a
+                    # previous installation still has objects under its old key.
+                    from .move import move_snapshot
+
+                    def check():
+                        if claim.is_set() or not settled(Snapshot).filter(pk=capture.pk, modified_at=capture.modified_at).exists():
+                            raise UploadBusy(str(capture.pk))
+
+                    prefixes = [path.relative_to(storage.location).as_posix() + "/" for path in (root, *legacy)]
+                    move_snapshot(storage.remote, prefixes, check=check, require_index=False)
             prior = register_files(
                 [
-                    dict(snapshot_id=capture.pk, archiveresult_id=None, path=name, size=signature[2], mimetype=guess_mimetype(name))
+                    dict(
+                        snapshot_id=capture.pk,
+                        archiveresult_id=owners.get(name.removeprefix(prefix), (None,))[0],
+                        path=name,
+                        size=signature[2],
+                        mimetype=guess_mimetype(name),
+                    )
                     for name, signature, _ in batch
                     if name not in known
                 ],
@@ -922,7 +985,7 @@ def follow_personas(*, profiles=False):
         time.sleep(60 if profiles else 5)
 
 
-def run(*, previews=False):
+def run(*, previews=False, catalog=False):
     from threading import Thread
     from archivebox.core.models import Snapshot
     from archivebox.misc.db import listen_for_snapshot_seals
@@ -957,6 +1020,22 @@ def run(*, previews=False):
                         continue
                     except Exception:
                         logger.exception("Preview upload failed for Snapshot %s", capture.pk)
+
+    # Remote-only captures never reach the local upload walk. Check their
+    # catalog separately so a slow LIST cannot delay new seals or deletions.
+    if catalog:
+        from django.db import connections
+        from .maintenance import reconcile_catalog
+
+        while True:
+            try:
+                reconcile_catalog(storage)
+            except Exception:
+                logger.exception("Unable to check the storage catalog")
+            finally:
+                connections.close_all()
+            time.sleep(timedelta(days=1).total_seconds())
+
     # In-memory timestamps avoid opening checkpoints for unchanged captures.
     verified = {}
     retry = set()
@@ -1007,6 +1086,7 @@ if __name__ == "__main__":
     parser.add_argument("kind", nargs="?", choices=("snapshot", "crawl"))
     parser.add_argument("pk", nargs="?")
     parser.add_argument("--previews", action="store_true")
+    parser.add_argument("--catalog", action="store_true")
     args = parser.parse_args()
     setup_django(check_db=True)
     if args.kind and args.pk:
@@ -1014,4 +1094,4 @@ if __name__ == "__main__":
     elif args.kind or args.pk:
         parser.error("Provide both capture type and ID")
     else:
-        run(previews=args.previews)
+        run(previews=args.previews, catalog=args.catalog)

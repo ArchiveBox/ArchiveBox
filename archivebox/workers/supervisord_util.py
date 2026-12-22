@@ -1393,7 +1393,7 @@ def format_runtime_components(components: list[str] | tuple[str, ...]) -> str:
 
 
 def worker_runtime_component(worker_name: str) -> str | None:
-    if worker_name in {"worker_storage", "worker_storage_previews"}:
+    if worker_name in {"worker_storage", "worker_storage_previews", "worker_storage_catalog"}:
         return "storage"
     if worker_name in {"worker_runner", "worker_runner_watch"} or worker_name.startswith("worker_runner_"):
         return "orchestrator"
@@ -1472,7 +1472,9 @@ def build_server_worker_plan(*, config, host: str, port: str, debug: bool, reloa
         from archivebox.misc.db import is_postgres
         from archivebox.storage.workers import storage_worker
 
-        services = [*services, storage_worker()]
+        # A Process can hold only one upload claim. Large remote moves must
+        # not occupy the process publishing new snapshots and deletions.
+        services = [*services, storage_worker(), storage_worker(catalog=True)]
         # Only PostgreSQL publishes seal notifications to remote peers.
         if settings.ARCHIVE_STORAGE_UPLOAD and is_postgres():
             services.append(storage_worker(previews=True))

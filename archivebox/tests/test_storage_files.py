@@ -42,6 +42,8 @@ def test_upload_reads_one_snapshot_catalog_without_server_cursors(snapshot):
         status="succeeded",
         output_files={"title.txt": {"size": 20}},
     )
+    (snapshot.output_dir / "title").mkdir(parents=True)
+    (snapshot.output_dir / "title/title.txt").write_bytes(b"a" * 20)
     assert register_snapshots([snapshot], ArchiveResult, File, "default") == set()
     with CaptureQueriesContext(connection) as queries:
         assert register_snapshots([snapshot], ArchiveResult, File, "default") == {snapshot.pk}
@@ -59,13 +61,16 @@ def test_upload_reads_one_snapshot_catalog_without_server_cursors(snapshot):
         status="succeeded",
         output_files={"page.html": {"size": 37}},
     )
+    (snapshot.output_dir / "wget").mkdir()
+    (snapshot.output_dir / "wget/page.html").write_bytes(b"b" * 37)
     assert register_snapshots([snapshot], ArchiveResult, File, "default") == {snapshot.pk}
     assert File.objects.get(snapshot=snapshot, archiveresult=late).size == 37
     assert File.objects.get(snapshot=snapshot, archiveresult=result).pk == entry.pk
 
 
 @pytest.mark.django_db(transaction=True)
-def test_backfill_requires_the_snapshot_manifest_before_registering_plugin_outputs(snapshot, tmp_path):
+@pytest.mark.parametrize("version", ["0.9.0", "0.9.4", "0.9.5"])
+def test_backfill_requires_the_snapshot_manifest_before_registering_plugin_outputs(snapshot, tmp_path, version):
     import click
     from django.utils import timezone
     from archivebox.storage.maintenance import update_storage
@@ -76,11 +81,14 @@ def test_backfill_requires_the_snapshot_manifest_before_registering_plugin_outpu
         status="succeeded",
         output_files={"index.jsonl": {"size": 3}},
     )
+    snapshot.fs_version = version
     snapshot.downloaded_at = timezone.now()
-    snapshot.save(update_fields=["downloaded_at"])
+    snapshot.save(update_fields=["downloaded_at", "fs_version"])
     assert snapshot.seal()
     snapshot.write_index_jsonl()
     root = snapshot.output_dir
+    (root / "responses").mkdir()
+    (root / "responses/index.jsonl").write_bytes(b"{}\n")
     other = tmp_path / "other-node"
     root.rename(other)
     selected = type(snapshot).objects.filter(pk=snapshot.pk)
@@ -116,6 +124,9 @@ def test_backfill_keeps_live_files_when_snapshot_and_result_deleted_after_scan(s
     ]
     removed.write_index_jsonl()
     snapshot.write_index_jsonl()
+    for result in results:
+        (snapshot.output_dir / result.plugin).mkdir()
+        (snapshot.output_dir / result.plugin / next(iter(result.output_files))).write_bytes(b"x" * 20)
     batch = list(snapshot_files(removed, []))
     batch.extend(snapshot_files(snapshot, [(result.pk, result.plugin, result.output_files) for result in results]))
     assert {item["snapshot_id"] for item in batch} == {removed.pk, snapshot.pk}
@@ -143,6 +154,9 @@ def test_backfill_preserves_files_and_is_restartable(snapshot, version):
     (root / "hashes").mkdir(parents=True, exist_ok=True)
     (root / "wget").mkdir(exist_ok=True)
     (root / "wget/unlisted").write_bytes(b"no tree walk")
+    for name, size in [("wget/page.html", 13), ("wget/body.css", 15), ("title.txt", 22), ("assets/image.png", 4), ("title/legacy.txt", 10)]:
+        (root / name).parent.mkdir(exist_ok=True)
+        (root / name).write_bytes(b"a" * size)
     (root / "index.json").write_bytes(b"{}")
     (root / "alias").symlink_to(root / "index.json")
     (root / "hashes/hashes.json").write_text(
@@ -183,10 +197,25 @@ def test_backfill_preserves_files_and_is_restartable(snapshot, version):
         MigrationExecutor(connection).migrate([("storage", "0002_register_snapshot_files")])
         assert set(File.objects.values_list("id", flat=True)) == before
         update_storage(selected, "backfill", batch_size=1)
-        return {Path(row.path.path).relative_to(root).as_posix(): row for row in File.objects.filter(snapshot=snapshot)}
+        snapshot.refresh_from_db()
+        assert not snapshot.fs_migration_needed and snapshot.output_dir.name == snapshot.pk.hex
+        return {Path(row.path.path).relative_to(snapshot.output_dir).as_posix(): row for row in File.objects.filter(snapshot=snapshot)}
 
     files = backfill()
-    assert files.keys() == {"index.json", "wget/page.html", "wget/body.css", "title.txt", "assets/image.png", "title/legacy.txt"}
+    if root != snapshot.output_dir:
+        assert not root.exists()
+    root = snapshot.output_dir
+    assert files.keys() == {
+        "index.jsonl",
+        "index.json",
+        "hashes/hashes.json",
+        "wget/unlisted",
+        "wget/page.html",
+        "wget/body.css",
+        "title.txt",
+        "assets/image.png",
+        "title/legacy.txt",
+    }
     assert files["wget/page.html"].archiveresult_id == result.id
     assert files["wget/page.html"].size == 13
     assert files["wget/body.css"].size == 15
@@ -196,7 +225,7 @@ def test_backfill_preserves_files_and_is_restartable(snapshot, version):
     assert files == backfill()
     assert (root / "alias").is_symlink()
     assert (root / "wget/unlisted").read_bytes() == b"no tree walk"
-    assert not (root / "assets").exists()
+    assert (root / "assets/image.png").read_bytes() == b"a" * 4
 
 
 def test_upload_catalog_escapes_incomplete_utf8_in_inventory(snapshot, settings, tmp_path):
@@ -223,6 +252,13 @@ def test_upload_catalog_escapes_incomplete_utf8_in_inventory(snapshot, settings,
     assert snapshot.seal()
     upload("snapshot", snapshot.pk)
     name = (root / escaped).relative_to(CONSTANTS.ARCHIVE_DIR).as_posix()
+    from archivebox.storage.inventory import storage_name
+
+    assert storage_name(os.fsdecode(raw)) == escaped
+    assert not File.objects.filter(snapshot=snapshot, path=name).exists()
+    (root / "wget").mkdir()
+    (root / escaped).write_bytes(b"hello")
+    upload("snapshot", snapshot.pk)
     assert File.objects.get(snapshot=snapshot, path=name).size == 5
 
 
@@ -1103,14 +1139,18 @@ def test_worker_retries_without_another_seal(snapshot, settings, tmp_path):
     assert "title/title.txt" in catalog_reads[0] and "title/description.txt" not in catalog_reads[0]
     assert not any('"core_archiveresult"."output_files"' in q["sql"] for q in queries)
     assert (type(snapshot), snapshot.pk) in retry and remote.read_text() == snapshot.url.upper()
-    # A peer can publish a result with no local file while this path
-    # remains in conflict. Its manifest must still reach the catalog.
+    # A late result can arrive before its bytes. Only the producer with
+    # the actual file can publish the new catalog entry.
     result = ArchiveResult.objects.create(
         snapshot=snapshot,
         plugin="wget",
         status="succeeded",
         output_files={"page.html": {"size": 37}},
     )
+    since = reconcile(storage, verified, since=since, retry=retry)
+    assert not File.objects.filter(snapshot=snapshot, archiveresult=result).exists()
+    (snapshot.output_dir / "wget").mkdir()
+    (snapshot.output_dir / "wget/page.html").write_bytes(b"a" * 37)
     since = reconcile(storage, verified, since=since, retry=retry)
     assert File.objects.get(snapshot=snapshot, archiveresult=result).size == 37
     assert remote.read_text() == snapshot.url.upper()

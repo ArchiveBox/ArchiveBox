@@ -1,23 +1,19 @@
 import hashlib
-import logging
 import os
 from collections import defaultdict
 from itertools import batched
 
 from abx_dl.output_files import guess_mimetype
-from django.db import connections, transaction
+from django.db import connections, models, transaction
 from django.db.models import F
 from django.utils.encoding import repercent_broken_unicode
 
 from archivebox.config.constants import CONSTANTS
 from archivebox.core.models import ArchiveResult, Snapshot
 from archivebox.misc.db import sqlite_immediate_transaction_mode
-from archivebox.plugins.discovery import get_snapshot_file_inventory
 from archivebox.uuid_compat import uuid7
 
 from .backends import valid_name
-
-logger = logging.getLogger(__name__)
 
 
 def storage_name(name):
@@ -61,77 +57,96 @@ def manifest_files(results):
     return files
 
 
-def snapshot_files(snapshot, results, *, registered=(), missing_indexes=None):
-    """Yield archive-relative metadata without opening or statting each output."""
-    root = snapshot.output_dir
-    prefix = root.relative_to(CONSTANTS.ARCHIVE_DIR).as_posix()
-    if not valid_name(prefix) or not root.resolve().is_relative_to(CONSTANTS.ARCHIVE_DIR.resolve()):
+def snapshot_roots(snapshot):
+    """Only migration needs the historical spellings, even on a cold peer."""
+    from uuid import UUID
+
+    root = snapshot.get_storage_path_for_version(snapshot._fs_current_version())
+    if not valid_name(root.relative_to(CONSTANTS.ARCHIVE_DIR).as_posix()):
+        raise ValueError(f"Invalid snapshot path for {snapshot.pk}")
+    paths = (root, root.with_name(str(UUID(str(snapshot.pk)))))
+    if snapshot.timestamp and snapshot.timestamp.replace(".", "", 1).isdigit():
+        return *paths, CONSTANTS.ARCHIVE_DIR / snapshot.timestamp
+    return paths
+
+
+def migrate_local(snapshot):
+    """Verify and upgrade the local tree without consulting remote storage."""
+    root, *old = snapshot_roots(snapshot)
+    base = CONSTANTS.ARCHIVE_DIR
+    for path in (root, *old):
+        if not valid_name(path.relative_to(base).as_posix()) or path.parent.resolve() != base.resolve() / path.parent.relative_to(base):
+            raise ValueError(f"Invalid snapshot directory for {snapshot.pk}")
+    if root.is_symlink():
+        raise ValueError(f"Unexpected snapshot symlink: {root}")
+    if snapshot.downloaded_at and (snapshot.fs_migration_needed or any(path.is_dir() and not path.is_symlink() for path in old)):
+        if not any(
+            (path / index).is_file() and not (path / index).is_symlink()
+            for path in (root, *old)
+            if not path.is_symlink()
+            for index in (CONSTANTS.JSONL_INDEX_FILENAME, CONSTANTS.JSON_INDEX_FILENAME)
+        ):
+            if not any(path.is_dir() for path in (root, *old)):
+                return root
+            raise FileNotFoundError(f"Missing local index.jsonl for {snapshot.pk}")
+    for source in old:
+        if source.is_dir() and not source.is_symlink():
+            snapshot.migrate_filesystem_to_current_version(source_dir=source)
+    if root.is_dir():
+        if snapshot.fs_migration_needed:
+            snapshot.migrate_filesystem_to_current_version(source_dir=root)
+        elif not (root / CONSTANTS.JSONL_INDEX_FILENAME).exists():
+            snapshot.convert_index_json_to_jsonl(output_dir=root)
+    return root
+
+
+def snapshot_files(snapshot, results, *, registered=(), missing_indexes=None, owners=None):
+    """Only bytes in the current layout establish presence. Hooks supply ownership."""
+    from .workers import local_outputs
+
+    root = snapshot.get_storage_path_for_version(snapshot._fs_current_version())
+    base = CONSTANTS.ARCHIVE_DIR
+    prefix = root.relative_to(base).as_posix()
+    if not valid_name(prefix) or root.resolve() != base.resolve() / prefix:
         raise ValueError(f"Invalid snapshot directory for {snapshot.pk}")
 
     files = manifest_files(results)
     index = CONSTANTS.JSONL_INDEX_FILENAME
-    # Only the snapshot owns its root manifest. A hook's inventory can
-    # describe a previous version and must never give it a result owner.
-    files.pop(index, None)
-    index_size = None
-    # This may be a remote mount. Only read the inventory if its directory
-    # exists, and never descend into plugin trees to fill historical gaps.
-    try:
-        entries = os.scandir(root)
-    except FileNotFoundError:
-        entries = None
-    if entries is not None:
-        with entries:
-            for entry in entries:
-                if entry.name == "hashes" and entry.is_dir(follow_symlinks=False):
-                    if (root / "hashes/hashes.json").is_symlink():
-                        continue
-                    try:
-                        inventory = get_snapshot_file_inventory(root)
-                    except ValueError as error:
-                        logger.warning("Invalid inventory for snapshot %s: %s", snapshot.pk, error)
-                        continue
-                    for name, info in (inventory or {}).items():
-                        if name == index or not valid_name(name) or info.get("is_dir"):
-                            continue
-                        _, metadata = files.setdefault(name, (None, info))
-                        if not metadata.get("size"):
-                            metadata["size"] = info.get("size")
-                elif entry.name not in files and valid_name(entry.name) and entry.is_file(follow_symlinks=False):
-                    try:
-                        size = entry.stat(follow_symlinks=False).st_size
-                        if entry.name == index:
-                            index_size = size
-                        else:
-                            files[entry.name] = (None, {"size": size})
-                    except FileNotFoundError:
-                        continue  # Retention can remove an output during the scan.
-
-    # Backfill can reconstruct plugin outputs on a peer with no local files.
-    # Publish the root first so even an interrupted multi-batch registration
-    # cannot leave a downloaded capture with only plugin rows.
     key = f"{prefix}/{index}"
-    if index_size:
-        yield {"path": key, "snapshot_id": snapshot.pk, "archiveresult_id": None, "size": index_size, "mimetype": guess_mimetype(index)}
-    elif key not in registered and snapshot.downloaded_at and not snapshot.fs_migration_needed:
-        # Backfill may continue with other captures in the page. An uploader
-        # must stop here before it can send any objects for this snapshot.
+    files.pop(index, None)
+    manifest = root / index
+    size = manifest.stat().st_size if manifest.is_file() and not manifest.is_symlink() else 0
+    if snapshot.fs_migration_needed or (
+        not size and key not in registered and (snapshot.downloaded_at or missing_indexes is not None and (registered or files))
+    ):
         if missing_indexes is not None:
             missing_indexes.append(snapshot.pk)
             return
-        raise FileNotFoundError(f"Snapshot {snapshot.pk} has no registered or local {index}")
+        raise FileNotFoundError(f"Snapshot {snapshot.pk} has no registered or local {index} in the current layout")
 
-    for name, (owner, info) in files.items():
+    if size:
+        yield {"path": key, "snapshot_id": snapshot.pk, "archiveresult_id": None, "size": size, "mimetype": guess_mimetype(index)}
+    if owners is not None:
+        # The publisher already walks the tree. Join ownership to that walk
+        # instead of traversing the same potentially large tree twice.
+        owners.update(files)
+        return
+    if not root.is_dir():
+        return
+    for name, stat in local_outputs(root, base):
+        if name == key:
+            continue
+        owner, info = files.get(name[len(prefix) + 1 :], (None, {}))
         yield {
-            "path": f"{prefix}/{storage_name(name)}",
+            "path": storage_name(name),
             "snapshot_id": snapshot.pk,
             "archiveresult_id": owner,
-            "size": ArchiveResult._coerce_output_file_size(info.get("size")),
+            "size": stat.st_size,
             "mimetype": info.get("mimetype") or guess_mimetype(name),
         }
 
 
-def register_snapshots(snapshots, result_model, file_model, using, *, known=None, missing_indexes=None):
+def register_snapshots(snapshots, result_model, file_model, using, *, known=None, missing_indexes=None, owners=None):
     """Register a page and return the snapshot IDs already in the catalog."""
     ids = [snapshot.pk for snapshot in snapshots]
     results = defaultdict(list)
@@ -173,7 +188,22 @@ def register_snapshots(snapshots, result_model, file_model, using, *, known=None
     def missing():
         for snapshot in snapshots:
             paths = existing[snapshot.pk]
-            for fields in snapshot_files(snapshot, results.pop(snapshot.pk, ()), registered=paths, missing_indexes=missing_indexes):
+            if paths and not snapshot.fs_migration_needed:
+                root = snapshot.get_storage_path_for_version(snapshot._fs_current_version())
+                prefix = root.relative_to(CONSTANTS.ARCHIVE_DIR).as_posix() + "/"
+                if any(not path.startswith(prefix) for path in paths):
+                    from .workers import local_outputs
+
+                    verified = {storage_name(name) for name, _ in local_outputs(root, CONSTANTS.ARCHIVE_DIR)} if root.is_dir() else set()
+                    move_file_rows(snapshot, verified)
+                    paths = set(catalog.filter(snapshot_id=snapshot.pk).values_list("path", flat=True))
+            for fields in snapshot_files(
+                snapshot,
+                results.pop(snapshot.pk, ()),
+                registered=paths,
+                missing_indexes=missing_indexes,
+                owners=owners,
+            ):
                 if fields["path"] not in paths:
                     yield fields
 
@@ -199,7 +229,13 @@ def register_files(batch, file_model, using):
     ids = {item["snapshot_id"] for item in batch}
     manager = file_model.objects.using(using)
     with sqlite_immediate_transaction_mode(using), transaction.atomic(using=using):
-        live = set(Snapshot.objects.using(using).select_for_update().filter(pk__in=ids).order_by("pk").values_list("pk", flat=True))
+        live = set(
+            Snapshot.objects.using(using)
+            .select_for_update()
+            .filter(pk__in=ids, fs_version=Snapshot._fs_current_version())
+            .order_by("pk")
+            .values_list("pk", flat=True),
+        )
         # The scan deliberately runs outside the transaction. Retention can
         # remove one snapshot without invalidating the rest of the page.
         if live != ids:
@@ -250,3 +286,38 @@ def insert_files(manager, file_model, using, batch):
             "INSERT INTO storage_file (id, path, mimetype, size, snapshot_id, archiveresult_id) VALUES (%s,%s,%s,%s,%s,%s)",
             rows,
         )
+
+
+def move_file_rows(snapshot, verified, *, claim=None):
+    """Keep the original File identity when a verified object changes paths."""
+    from .models import File
+    from .workers import settled
+
+    current, *old = (root.relative_to(CONSTANTS.ARCHIVE_DIR).as_posix() + "/" for root in snapshot_roots(snapshot))
+    rows = File.objects.filter(snapshot=snapshot)
+    for prefix in old:
+        stale = rows.filter(path__startswith=prefix).values_list("pk", "path")
+        moves = [
+            (pk, current + name[len(prefix) :])
+            for pk, name in stale
+            if name.startswith(prefix) and current + name[len(prefix) :] in verified
+        ]
+        for batch in batched(moves, 500):
+            with sqlite_immediate_transaction_mode(rows.db), transaction.atomic(using=rows.db):
+                if not settled(type(snapshot)).select_for_update().filter(
+                    pk=snapshot.pk,
+                    modified_at=snapshot.modified_at,
+                    fs_version=snapshot._fs_current_version(),
+                ).exists() or (claim is not None and claim.is_set()):
+                    raise OSError(f"Snapshot {snapshot.pk} changed during migration")
+                present = set(rows.filter(path__in=[name for _, name in batch]).values_list("path", flat=True))
+                # Only merge old references after their destination exists.
+                # A concurrent pass may have already moved the same row.
+                legacy = rows.filter(pk__in=[pk for pk, _ in batch], path__startswith=prefix)
+                duplicates = [pk for pk, name in batch if name in present]
+                if duplicates:
+                    legacy.filter(pk__in=duplicates).delete()
+                from django.db.models import Value
+                from django.db.models.functions import Concat, Substr
+
+                legacy.update(path=Concat(Value(current), Substr("path", len(prefix) + 1), output_field=models.TextField()))
