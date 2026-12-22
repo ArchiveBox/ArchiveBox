@@ -302,6 +302,9 @@ def live_progress_view(request, *, authorized_snapshot=None):
         crawl_id_filter = (request.GET.get("crawl_id") or "").strip().replace("-", "")
         is_admin = is_admin_user(request)
         screenshots_only = request.GET.get("screenshots") == "1"
+        focus_snapshot = request.GET.get("focus_snapshot", "")
+        if not re.fullmatch("[0-9a-f]{32}", focus_snapshot):
+            focus_snapshot = ""
 
         if request.GET.get("rows") and not request.GET.get("poll") and request.archivebox_config.PUBLIC_INDEX:
             return JsonResponse(_list_progress(request, public=True))
@@ -354,6 +357,7 @@ def live_progress_view(request, *, authorized_snapshot=None):
                 request.GET.get("rows", ""),
                 request.GET.get("more_snapshots", ""),
                 screenshots_only,
+                focus_snapshot,
                 request.GET.get("expanded_crawl"),
                 request.GET.get("metrics"),
                 request.GET.get("collection"),
@@ -838,6 +842,10 @@ def live_progress_view(request, *, authorized_snapshot=None):
         for rows, limit, total in started_windows:
             if total > limit and running_snapshot_ids:
                 rows = rows.alias(live=Q(pk__in=running_snapshot_ids)).order_by("-live", "id")
+                # A tab can be outside the 20-card window on a busy node.
+                # Keep the selected snapshot inside the same bounded window.
+                if focus_snapshot in running_previews:
+                    rows = rows.alias(focused=Q(pk=focus_snapshot)).order_by("-focused", "-live", "id")
             else:
                 rows = rows.order_by("id" if expanded_crawl is not None else "-modified_at")
             snapshots.extend(sorted(rows.values(*started_snapshot_fields)[:limit], key=lambda row: row["id_str"]))
@@ -996,6 +1004,8 @@ def live_progress_view(request, *, authorized_snapshot=None):
         # Breadth-first captures can keep their lease while waiting for a
         # browser slot. Count distinct URLs with live work across all nodes,
         # including rows outside the expanded crawl's display window.
+        from archivebox.progressmonitor.collection import crawl_summary
+
         active_by_crawl = Counter(worker_snapshot_crawls[key] for key in running_snapshot_ids)
         for crawl in active_crawls_list:
             crawl_id = str(crawl["id"])
@@ -1004,7 +1014,19 @@ def live_progress_view(request, *, authorized_snapshot=None):
             completed_snapshots = crawl_snapshot_counts.get(Snapshot.StatusChoices.SEALED, 0)
             started_snapshots = crawl_snapshot_counts.get(Snapshot.StatusChoices.STARTED, 0)
             pending_snapshots = crawl_snapshot_counts.get(Snapshot.StatusChoices.QUEUED, 0)
-            crawl_progress = int((completed_snapshots / total_snapshots) * 100) if total_snapshots > 0 else 0
+            totals = crawl_summary(
+                crawl_id,
+                snapshot_id=scoped_snapshot.pk if scoped_snapshot is not None else None,
+                completed=completed_snapshots,
+            )
+            cancelled_snapshots = totals["cancelled"] if totals is not None else None
+            # The runner creates snapshot rows progressively. Never add the
+            # seed list to the queue: both include the same URLs.
+            urls_count = (totals or {}).get("urls_count", 0)
+            if is_admin and not scoped_snapshot and "urls" in crawl and not urls_count:
+                urls_count = sum(1 for _, url in Crawl.iter_url_lines(crawl["urls"] or "") if url)
+            queue_size = max(total_snapshots, urls_count)
+            crawl_progress = int(completed_snapshots * 100 / queue_size) if queue_size else 0
             header = {
                 "id": crawl_id,
                 "status": crawl["status"],
@@ -1013,6 +1035,9 @@ def live_progress_view(request, *, authorized_snapshot=None):
                 "progress": crawl_progress,
                 "created_by": crawl["created_by__username"],
                 "total_snapshots": total_snapshots,
+                "urls_count": urls_count,
+                "failed_snapshots": (totals or {}).get("failed", 0),
+                "cancelled_snapshots": cancelled_snapshots,
                 "completed_snapshots": completed_snapshots,
                 "started_snapshots": started_snapshots,
                 "active_snapshots_count": active_by_crawl[crawl_id],
@@ -1023,20 +1048,6 @@ def live_progress_view(request, *, authorized_snapshot=None):
             if "config" not in crawl:
                 active_crawls.append({**header, "collapsed": True, "active_snapshots": []})
                 continue
-            from archivebox.progressmonitor.collection import crawl_summary
-
-            totals = (
-                crawl_summary(crawl_id, snapshot_id=scoped_snapshot.pk if scoped_snapshot is not None else None)
-                if completed_snapshots
-                else {"snapshots": 0, "cancelled": 0, "bytes": 0}
-            )
-            cancelled_snapshots = totals["cancelled"] if totals is not None else None
-
-            # Count URLs in the crawl (for when snapshots haven't been created yet)
-            urls_count = 0
-            if crawl["urls"]:
-                urls_count = len([u for u in crawl["urls"].split("\n") if u.strip() and not u.startswith("#")])
-
             crawl_run_started_at = crawl["created_at"]
             crawl_setup_plugins = [
                 payload
@@ -1382,9 +1393,6 @@ def live_progress_view(request, *, authorized_snapshot=None):
                     "crawl_output_size_display": printable_filesize(crawl_output_size or 0) if totals is not None else "…",
                     "avg_snapshot_size_display": printable_filesize(avg_snapshot_size or 0) if totals is not None else "…",
                     "tags": crawl_tags,
-                    "urls_count": urls_count,
-                    "failed_snapshots": 0,
-                    "cancelled_snapshots": cancelled_snapshots,
                     "setup_plugins": crawl_setup_plugins,
                     "setup_total_plugins": crawl_setup_total,
                     "setup_completed_plugins": crawl_setup_completed,
@@ -1486,16 +1494,7 @@ def live_progress_view(request, *, authorized_snapshot=None):
 
             # The 20-card window must never hide a live tab. Project missing
             # labels in one scoped query, without loading their hook histories.
-            # Parked BFS rows are STARTED too. Prefer a live browser, then
-            # fall back to one URL with a running hook per collapsed crawl.
-            active_ids = {}
-            for key in sorted(running_snapshot_ids):
-                crawl_id = worker_snapshot_crawls[key]
-                if crawl_id in crawls_by_id and (not scoped_snapshot or key == str(scoped_snapshot.pk)):
-                    active_ids.setdefault(crawl_id, key)
-            for key in sorted(running_previews, key=lambda key: loaded_at.get(key, 0)):
-                active_ids[worker_snapshot_crawls[key]] = key
-            missing = preview_ids.union(active_ids.values()) - snapshots_by_id.keys()
+            missing = preview_ids - snapshots_by_id.keys()
             if missing:
                 for row in snapshot_scope.filter(pk__in=missing).values(
                     "id",
@@ -1509,9 +1508,6 @@ def live_progress_view(request, *, authorized_snapshot=None):
                     "status",
                 ):
                     snapshots_by_id[str(row["id"])] = row
-            for crawl in active_crawls:
-                if row := snapshots_by_id.get(active_ids.get(crawl["id"])):
-                    crawl["active_url"] = row["url"]
             if preview_ids:
                 # Collapsed crawls omit card results. Fetch just the icon
                 # manifests for the remaining tabs in one scoped query.

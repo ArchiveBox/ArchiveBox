@@ -117,7 +117,9 @@ def test_parallel_crawls_start_compact_and_keep_selection(admin_user, live_serve
                     const box = badge.getBoundingClientRect();
                     return box.top + box.height / 2;
                 });
-                return el.querySelectorAll('.crawl-badge').length === 3 && el.querySelector('.duration-badge')
+                return el.querySelectorAll('.crawl-stats .crawl-badge').length === 1
+                    && el.querySelector('.crawl-stats .done').textContent.trim() === '0/1'
+                    && !el.querySelector('.crawl-stats .pid-label, .crawl-stats .failed') && el.querySelector('.duration-badge')
                     && Math.max(...centers) - Math.min(...centers) < 1
                     && el.scrollWidth <= el.clientWidth;
             }""")

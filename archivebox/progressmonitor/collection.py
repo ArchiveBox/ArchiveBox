@@ -19,7 +19,7 @@ from time import time
 
 from django.core.cache import cache, caches
 from django.db import close_old_connections, connections
-from django.db.models import Count, Exists, OuterRef, Sum
+from django.db.models import Count, Exists, F, OuterRef, Q, Sum
 from django.db.models.functions import Now
 
 
@@ -30,31 +30,55 @@ from django.db.models.functions import Now
 _refresh_lock = Lock()
 
 
-def crawl_summary(crawl_id, *, snapshot_id=None):
+def crawl_summary(crawl_id, *, snapshot_id=None, completed=None):
     """Sample sealed snapshot metadata without adding table scans to polls."""
     key = f"progress-crawl:{crawl_id}:{snapshot_id or 'all'}"
     summary = cache.get(key)
-    if (summary is None or time() - summary["sampled_at"] >= 30) and _refresh_lock.acquire(blocking=False):
-        if not cache.add(f"{key}:refresh", True, timeout=30):
+    # Small crawls may end before the next 30s sample. Use the status count
+    # already in the header to refresh on completion, not every viewer poll.
+    # Keep the longer throttle for large result histories.
+    small = completed is not None and completed <= 100
+    changed = small and summary is not None and summary["snapshots"] != completed
+    if (summary is None or changed or time() - summary["sampled_at"] >= 30) and _refresh_lock.acquire(blocking=False):
+        if not cache.add(f"{key}:refresh", True, timeout=2 if small else 30):
             _refresh_lock.release()
             return summary
 
         def refresh():
             try:
                 close_old_connections()
-                from archivebox.core.models import Snapshot
+                from archivebox.core.models import ArchiveResult, Snapshot
+                from archivebox.crawls.models import Crawl
 
                 snapshots = Snapshot.objects.filter(crawl_id=crawl_id, status=Snapshot.StatusChoices.SEALED)
                 if snapshot_id is not None:
                     snapshots = snapshots.filter(pk=snapshot_id)
-                # Only three totals leave the database. Hydrating each sealed
-                # capture and paging through tied timestamps makes this work
-                # scale in Python and can revisit rows while captures change.
+                # Sealed results record the requests made for this snapshot,
+                # including skips. Count a plugin once across all its hooks,
+                # and subtract successes even if another hook failed.
+                status = ArchiveResult.StatusChoices
+                failed = (
+                    ArchiveResult.objects.filter(snapshot_id=OuterRef("pk"))
+                    .order_by()
+                    .values("snapshot_id")
+                    .annotate(
+                        requested=Count("plugin", distinct=True),
+                        bad=Count("plugin", distinct=True, filter=Q(status__in=[status.FAILED, status.NORESULTS, status.SUCCEEDED]))
+                        - Count("plugin", distinct=True, filter=Q(status=status.SUCCEEDED)),
+                    )
+                    .filter(requested__lt=F("bad") * 2)
+                )
+                # Keep result grouping inside the database. Joining the hook
+                # rows directly would multiply the snapshot sizes and counts.
                 totals = snapshots.aggregate(
                     snapshots=Count("*"),
                     cancelled=Count("*") - Count("downloaded_at"),
+                    failed=Count("downloaded_at", filter=Exists(failed)),
                     bytes=Sum("output_size", default=0),
                 )
+                if snapshot_id is None:
+                    urls = Crawl.objects.filter(pk=crawl_id).values_list("urls", flat=True).first()
+                    totals["urls_count"] = sum(1 for _, url in Crawl.iter_url_lines(urls or "") if url)
                 totals["sampled_at"] = time()
                 cache.set(key, totals, timeout=3600)
             except Exception:

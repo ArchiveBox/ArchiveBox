@@ -591,13 +591,33 @@
     font-weight: 400;
     gap: 3px;
 }
-#progress-monitor .crawl-stats strong {
-    font-weight: 650;
-    color: #172536;
+#progress-monitor .crawl-stats .crawl-badge { font-weight: 600; white-space: nowrap; }
+#progress-monitor .crawl-stats .done { color: #117357; }
+#progress-monitor .crawl-stats .failed { color: #985409; }
+#progress-monitor .crawl-stats :is(.done, .failed) svg { stroke-width: 2.2; opacity: 1; }
+#progress-monitor .crawl-info:has(.crawl-tabs) .crawl-title-link { flex: none; }
+#progress-monitor .crawl-tabs {
+    display: flex;
+    flex: 1 1 0;
+    height: 28px;
+    padding: 2px 5px 0;
+    border-radius: 7px;
+    background: #e6e9ee;
 }
-#progress-monitor .crawl-stats .active strong { color: #1e60bf; }
-#progress-monitor .crawl-stats .queued strong { color: #9b5b09; }
-#progress-monitor .crawl-stats .done strong { color: #117357; }
+#progress-monitor .crawl-tabs .preview-tab { flex-basis: 190px; max-width: 250px; }
+#progress-monitor .crawl-tabs .tab {
+    display: flex;
+    align-items: center;
+    padding: 3px 8px;
+    gap: 6px;
+    border-radius: 7px 7px 0 0;
+    font-size: 12px;
+}
+#progress-monitor .crawl-tabs .tab-title {
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+}
 #progress-monitor .crawl-toggle {
     display: grid;
     place-items: center;
@@ -634,8 +654,9 @@
 }
 
 @container (max-width: 470px) {
-    #progress-monitor .crawl-title-link span:not(.crawl-active-url) { display: none; }
-    #progress-monitor .compact .crawl-stats .pid-label { display: none; }
+    #progress-monitor .crawl-title-link span { display: none; }
+    #progress-monitor .crawl-info:has(.crawl-tabs) { column-gap: 3px; }
+    #progress-monitor .crawl-tabs .tab { gap: 3px; padding-inline: 4px; }
 }
 
 /* Progress Bar */

@@ -9,8 +9,42 @@ from django.db.backends.signals import connection_created
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
-from archivebox.core.models import Snapshot
+from archivebox.core.models import ArchiveResult, Snapshot
 from archivebox.progressmonitor.collection import crawl_summary
+
+
+@pytest.mark.django_db(transaction=True)
+def test_failed_snapshot_count_uses_a_strict_plugin_majority(crawl):
+    now = timezone.now()
+    for index, (status, downloaded, outcomes) in enumerate(
+        [
+            ("sealed", now, ["failed", "noresults", "succeeded"]),
+            ("sealed", now, ["failed", "noresults", "skipped", "succeeded"]),
+            ("sealed", now, ["failed", "failed", "succeeded"]),
+            ("sealed", now, ["succeeded", "failed", "noresults"]),
+            ("sealed", None, ["failed"]),
+            ("started", None, ["noresults"]),
+        ],
+    ):
+        snapshot = Snapshot.objects.create(
+            url=f"https://www.postgresql.org/docs/{index}/",
+            timestamp=str(1900510000 + index),
+            crawl=crawl,
+            status=status,
+            downloaded_at=downloaded,
+        )
+        # The last two completed captures have two Chrome hooks. Repeated
+        # failures count once, and a successful hook means Chrome produced output.
+        plugins = ["chrome", "chrome" if index in (2, 3) else "dom", "screenshot", "pdf"]
+        for i, outcome in enumerate(outcomes):
+            ArchiveResult.objects.create(snapshot=snapshot, plugin=plugins[i], hook_name=f"on_Snapshot__{i}_{plugins[i]}", status=outcome)
+    cache.clear()
+    assert crawl_summary(crawl.pk) is None
+    for thread in threads():
+        if thread.name == "crawl-summary":
+            thread.join(timeout=10)
+    assert crawl_summary(crawl.pk)["failed"] == 1
+    cache.clear()
 
 
 @pytest.mark.django_db(transaction=True)

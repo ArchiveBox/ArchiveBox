@@ -98,6 +98,8 @@
             if (tabButton?.isConnected) {
                 probe.alt = '';
                 tabButton.firstChild.replaceWith(probe);
+                const mirror = crawlTree.querySelector(`.crawl-tabs [data-target-id="${tabButton.dataset.targetId}"] .tab`);
+                if (mirror) mirror.firstChild.replaceWith(probe.cloneNode());
             }
         };
         probe.onerror = function() {
@@ -117,7 +119,7 @@
         if (current.nodeType !== next.nodeType) return false;
         if (current.nodeType !== Node.ELEMENT_NODE) return true;
         if (current.tagName !== next.tagName) return false;
-        for (const key of ['crawlId', 'snapshotId', 'hookKey', 'stableMedia']) {
+        for (const key of ['crawlId', 'snapshotId', 'targetId', 'hookKey', 'stableMedia']) {
             if ((current.dataset[key] || next.dataset[key]) && current.dataset[key] !== next.dataset[key]) return false;
         }
         // SVG icons expose className as an SVGAnimatedString. classList
@@ -537,11 +539,10 @@
         if (selectedTab && selectedTab.id !== previous?.id) {
             const active = tabs.querySelector('[aria-selected=true]').parentElement;
             tabs.scrollLeft = active.offsetLeft - (tabs.clientWidth - active.offsetWidth) / 2;
-            // Automatic switches can happen between JSON polls. Only update
-            // the matching collapsed row, leaving the rest of the tree alone.
-            if (selectedTab.active) {
-                const label = crawlTree.querySelector(`[data-crawl-id="${selectedTab.crawl_id}"] .crawl-active-url`);
-                if (label) label.textContent = label.title = selectedTab.url;
+            // The preview can advance between polls. Mirror its selection
+            // without rebuilding the snapshot cards or resetting scrolling.
+            for (const tab of crawlTree.querySelectorAll('.crawl-tabs .tab')) {
+                tab.setAttribute('aria-selected', String(tab.parentNode.dataset.targetId === selectedTab.id));
             }
         }
         // The cache buster changes every poll. Only switching the capture
@@ -593,6 +594,7 @@
     }
 
     function selectCrawl(id, tabId) {
+        if (focusSnapshot !== tabId) focusSnapshot = '';
         pinnedTab = tabId;
         const changed = id !== expandedCrawl;
         expandedCrawl = id;
@@ -683,6 +685,7 @@
     }
 
     let expandedSnapshot = '';
+    let focusSnapshot = '';
     function renderSnapshot(snapshot) {
         if (Array.isArray(snapshot)) {
             snapshot = {
@@ -831,14 +834,14 @@
         `;
     }
 
-    function renderCrawl(crawl) {
+    function renderCrawl(crawl, crawlTabs) {
         const expanded = expandedCrawl === 'auto' ? !crawl.collapsed : expandedCrawl === crawl.id;
         const adminUrl = `/admin/crawls/crawl/${crawl.id || 'unknown'}/change/`;
         const adminFieldUrl = (fieldName) => `${adminUrl}#id_${fieldName}`;
-        const crawlBadge = (icon, value, href, title) => {
+        const crawlBadge = (icon, value, href, title, style = '') => {
             const tag = href ? 'a' : 'span';
             const hrefAttr = href ? ` href="${escapeAttr(href)}"` : '';
-            return `<${tag} class="crawl-badge"${hrefAttr} title="${escapeAttr(title)}" aria-label="${escapeAttr(title + ': ' + value)}">
+            return `<${tag} class="crawl-badge ${style}"${hrefAttr} title="${escapeAttr(title)}" aria-label="${escapeAttr(title + ': ' + value)}">
                 <svg viewBox="0 0 24 24" aria-hidden="true">${icon}</svg>${escapeHtml(value)}</${tag}>`;
         };
         const crawlId = (crawl.id || 'unknown').toString();
@@ -855,7 +858,6 @@
         const cancelBtn = canCancel
             ? `<button class="cancel-item-btn" data-cancel-type="crawl" data-crawl-id="${crawl.id}" data-label="✕" title="Cancel crawl">✕</button>`
             : '';
-        const crawlPidHtml = crawl.worker_pid ? `<span class="pid-label compact">pid ${crawl.worker_pid}</span>` : '';
         const crawlDurationHtml = renderDurationBadge(crawl.started);
 
         let snapshotsHtml = '';
@@ -927,21 +929,25 @@
             crawlBadge('<path d="M5 3h9l5 5v13H5zM14 3v6h5M9 13h6M9 17h4"/>', `Avg ${snapshotSizeLimitText}`, adminFieldUrl('snapshot_max_size'), 'Edit max snapshot size'),
             crawl.tags?.length ? crawlBadge('<path d="M3 3h9l10 10-9 9L3 12z"/><circle cx="8" cy="8" r="1.4"/>', crawl.tags.join(', '), adminFieldUrl('tags_editor'), 'Edit crawl tags') : '',
         ].join('');
-        const countBadge = (count, label) =>
-            `<span class="crawl-badge ${label}">${count ? `<strong>${count}</strong>` : '0'} ${label}</span>`;
+        const done = crawl.completed_snapshots || 0;
+        const host = (crawl.hostname || '').replace(/\.local\.?$/i, '');
         const statsHtml = [
-            crawl.hostname ? `<strong>${escapeHtml(crawl.hostname)}</strong>` : '',
-            countBadge(crawl.active_snapshots_count, 'active'),
-            crawl.started_snapshots > crawl.active_snapshots_count ? countBadge(crawl.started_snapshots - crawl.active_snapshots_count, 'waiting') : '',
-            countBadge(crawl.pending_snapshots, 'queued'),
-            countBadge(crawl.completed_snapshots, 'done'),
-            crawl.cancelled_snapshots ? countBadge(crawl.cancelled_snapshots, 'cancelled') : '',
+            host ? crawlBadge('<rect x="3" y="3" width="18" height="7" rx="2"/><rect x="3" y="14" width="18" height="7" rx="2"/><path d="M6 6.5h2M6 17.5h2"/>', host, '', 'Machine') : '',
+            crawlBadge('<circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/>', `${done}/${currentUrlCount}`, '', 'Finished snapshots', 'done'),
+            crawl.failed_snapshots ? crawlBadge('<path d="M10 4 2 19q-1 2 2 2h16q3 0 2-2L14 4q-2-4-4 0Z M12 9v5m0 3v.3"/>',
+                `${crawl.failed_snapshots} failed`, '', 'More than half of requested plugins failed or returned no results', 'failed') : '',
         ].join('');
         const hasSettings = expanded && !crawl.collapsed;
-        const activeUrl = !expanded && (selectedTab?.active && selectedTab.crawl_id === crawlId ? selectedTab.url : crawl.active_url);
-        const subtitle = activeUrl
-            ? `<span class="crawl-active-url" title="${escapeAttr(activeUrl)}">${escapeHtml(activeUrl)}</span>`
-            : `<span>${escapeHtml(startedDate)} · ${escapeHtml(crawl.created_by || 'unknown')}</span>`;
+        const showTabs = !expanded && crawlTabs?.length;
+        const subtitle = showTabs ? '' : `<span>${escapeHtml(startedDate)} · ${escapeHtml(crawl.created_by || 'unknown')}</span>`;
+        // Reuse the browser's rendered icon and title, without a second
+        // preview loader or a close control that could hide a running tab.
+        const strip = showTabs ? `<div class="tabs crawl-tabs" role="tablist" aria-label="Crawl #${crawlShortId} tabs">
+            ${crawlTabs.map(button => `<div class="preview-tab" role="presentation" data-target-id="${button.dataset.targetId}">
+                <button type="button" role="tab" class="tab" aria-selected="${button.getAttribute('aria-selected')}"
+                    title="${escapeAttr(button.title)}" aria-controls="${viewport.id}">${button.innerHTML}</button>
+            </div>`).join('')}
+        </div>` : '';
 
         return `
             <div class="crawl-item ${expanded ? 'expanded' : 'compact'}" data-crawl-id="${crawl.id || 'unknown'}">
@@ -950,10 +956,10 @@
                     <div class="crawl-header-link">
                         <div class="crawl-info">
                             <a class="crawl-label crawl-title-link" href="${escapeAttr(adminUrl)}"><strong>Crawl #${escapeHtml(crawlShortId)}</strong> ${subtitle}</a>
+                            ${strip}
                             <div class="crawl-stats">
                                 ${renderStatusBadge(crawl.is_paused ? 'paused' : crawl.status)}
                                 ${statsHtml}
-                                ${crawlPidHtml}
                                 ${crawlDurationHtml}
                             </div>
                             <div class="crawl-actions">
@@ -1214,7 +1220,24 @@
         if (data.active_crawls.length > 0) {
             idleMessage.style.display = 'none';
             const queuedCrawlsNote = renderOverflowNotes(data.hidden_crawls, 'crawl');
-            replaceCrawlTree(data.active_crawls.map(c => renderCrawl(c)).join('') + queuedCrawlsNote);
+            const byCrawl = new Map();
+            const active = new Map((data.screencasts || []).filter(tab => tab.active).map(tab => [tab.id, tab.crawl_id]));
+            for (const button of tabs.querySelectorAll('.tab')) {
+                const id = active.get(button.dataset.targetId);
+                if (!id) continue;
+                if (!byCrawl.has(id)) byCrawl.set(id, []);
+                byCrawl.get(id).push(button);
+            }
+            replaceCrawlTree(data.active_crawls.map(c => renderCrawl(c, byCrawl.get(c.id))).join('') + queuedCrawlsNote);
+            if (focusSnapshot) {
+                const toggle = crawlTree.querySelector(`[data-snapshot-id="${focusSnapshot}"] .snapshot-toggle`);
+                if (toggle) {
+                    toggle.focus({preventScroll: true});
+                    const row = toggle.closest('.snapshot-item');
+                    treeContainer.scrollTop += row.getBoundingClientRect().top - treeContainer.getBoundingClientRect().top;
+                    focusSnapshot = '';
+                }
+            }
         } else if (hasActivity(data)) {
             idleMessage.style.display = 'none';
             replaceCrawlTree(`
@@ -1289,6 +1312,7 @@
         else {
             if (useScreenshots()) requestUrl.searchParams.set('screenshots', '1');
             requestUrl.searchParams.set('expanded_crawl', requestedCrawl);
+            if (pinnedTab && pinnedTab === expandedSnapshot) requestUrl.searchParams.set('focus_snapshot', pinnedTab);
             if (requestedBucket) requestUrl.searchParams.set('more_snapshots', requestedBucket);
         }
         fetch(requestUrl, { credentials: 'same-origin', cache: 'no-store' })
@@ -1488,6 +1512,13 @@
     });
 
     crawlTree.addEventListener('click', function(event) {
+        const tab = event.target.closest('.crawl-tabs .tab');
+        if (tab) {
+            const id = tab.parentNode.dataset.targetId;
+            expandedSnapshot = focusSnapshot = id;
+            selectCrawl(tab.closest('.crawl-item').dataset.crawlId, id);
+            return;
+        }
         const snapshotToggle = event.target.closest('.snapshot-toggle');
         if (snapshotToggle) {
             const id = snapshotToggle.closest('.snapshot-item').dataset.snapshotId;
