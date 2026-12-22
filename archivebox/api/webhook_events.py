@@ -1,4 +1,9 @@
-"""ArchiveBox lifecycle signals delivered through the existing webhook handler."""
+"""ArchiveBox lifecycle signals delivered through the existing webhook handler.
+
+Reuse existing events for trigger timing. Never invent a Rule-specific event
+for a plugin, output or field value. Express those conditions as shared search
+operators so previews, scheduled checks and live deliveries match the same rows.
+"""
 
 from contextvars import ContextVar
 from contextlib import contextmanager

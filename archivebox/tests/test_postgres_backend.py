@@ -377,6 +377,15 @@ saved = ArchiveResult.objects.create(
     status=ArchiveResult.StatusChoices.SUCCEEDED, output_str="screenshot/screenshot.png",
     output_files={"screenshot.png": {"size": 42}}, output_size=42,
 )
+for query in (
+    "archiveresult__screenshot__succeeded__output_size__gte:42",
+    "archiveresult__screenshot__output_str__iregex:PNG$",
+    "archiveresult__screenshot__output_files__has_key:screenshot.png",
+):
+    assert list(SnapshotSearch(scope, query, streaming=True).stream()) == [exact.pk]
+    matches = scope.filter(compiler.compile({"query": query}))
+    matches.query._archivebox_candidate_row = True
+    assert list(matches) == [exact]
 for grid in (False, True):
     summaries = load_snapshot_list_results([exact, overlap], images_only=True, grid=grid)
     assert [(row.id, row.snapshot_id) for row in summaries[exact.pk].results] == [(saved.pk.hex, exact.pk.hex)]

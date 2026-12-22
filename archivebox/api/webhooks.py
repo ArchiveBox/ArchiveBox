@@ -136,9 +136,10 @@ def deliver_webhooks(instance, data, method, *, metadata=None, subscriptions=Non
             hooks = hooks.filter(relationship__in=["", metadata.get("relationship", "")])
         hooks = list(hooks)
         if any(hook.query for hook in hooks):
-            from archivebox.api.snapshot_rules import SnapshotRuleQuery, matching_snapshots, rule_search
+            from archivebox.core.smart_folders import RuleQuery
+            from archivebox.api.snapshot_rules import matching_snapshots, rule_search
 
-            compiler = SnapshotRuleQuery()
+            compiler = RuleQuery()
             scope = type(instance).objects.filter(pk=instance.pk)
             selected = []
             for hook in hooks:

@@ -74,7 +74,9 @@ def validate_actions(hook):
             if kind in CAPTURE_ACTIONS | SNAPSHOT_ACTIONS and hook.signal == "DELETE":
                 raise ValueError("A deleted object cannot be modified.")
             if kind == "search":
-                from archivebox.api.snapshot_rules import SnapshotRuleQuery
+                # Validate the same expression as the search UI. New filters belong
+                # in archivebox.search, including their autocomplete definitions.
+                from archivebox.core.smart_folders import RuleQuery
 
                 if index != 1 or len(hook.actions) == 1:
                     raise ValueError("Place the search before the actions.")
@@ -82,7 +84,7 @@ def validate_actions(hook):
                     raise ValueError("Choose Updated or Capture completed for snapshots.")
                 if not isinstance(action.get("periodic", False), bool):
                     raise ValueError("Check periodically must be a boolean.")
-                SnapshotRuleQuery(validate=True).compile({"query": action.get("query")})
+                RuleQuery(validate=True).compile({"query": action.get("query")})
             elif kind in {"enable_plugins", "disable_plugins"}:
                 names = action.get(kind)
                 catalog = get_plugin_catalog()

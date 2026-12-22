@@ -255,6 +255,7 @@ def test_rule_search_string_fields_and_plugin_scope(admin_client):
         'crawl__label__regex:"^Daily"',
         'tags__name__iregex:"^read"',
         'archiveresult__notes__iregex:"^saved"',
+        "archiveresult__wget__output_size__lt:10MB",
         'archiveresult__wget__notes__iregex:"locally$"',
         'archiveresult__wget__succeeded__process__stderr__iregex:"^saving to:"',
     ):
@@ -269,5 +270,6 @@ def test_rule_search_string_fields_and_plugin_scope(admin_client):
         assert preview(term).json()["objects"] == []
     for term in ('notes__iregex:"["', "depth__iregex:0", "crawl__created_by__password__iregex:x", "archiveresult__wget__unknown__iregex:x"):
         assert preview(term).status_code == 400, term
+    assert list(Snapshot.objects.filter(RuleQuery().compile({"query": "notes__iregex:stories"}))) == [snapshot]
     with pytest.raises(ValidationError):
-        RuleQuery().compile({"query": "notes__iregex:news"})
+        RuleQuery().compile({"query": "depth__iregex:0"})

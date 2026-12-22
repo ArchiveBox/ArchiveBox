@@ -55,6 +55,55 @@ def test_operator_membership(crawl):
     assert not SnapshotSearch(scope, "meta:LabNote", public=True).queryset().exists()
 
 
+def test_plugin_scoped_search(crawl):
+    from django.core.exceptions import ValidationError
+    from archivebox.core.smart_folders import RuleQuery
+    from archivebox.search.language import sql_predicate_cost
+
+    row = Snapshot.objects.create(crawl=crawl, url="https://feeds.npr.org/510282/podcast.xml")
+    other = Snapshot.objects.create(crawl=crawl, url="https://feeds.npr.org/510019/podcast.xml")
+    for snapshot in (row, other):
+        ArchiveResult.objects.create(snapshot=snapshot, plugin="wget", status="succeeded", output_size=80_000_000)
+        ArchiveResult.objects.create(
+            snapshot=snapshot,
+            plugin="ytdlp",
+            hook_name="on_Snapshot__31_ytdlp.finite.bg",
+            status="succeeded",
+            output_size=70_000_000 if snapshot == row else 100,
+            output_str="NPR Music" if snapshot == row else "Planet Money",
+            output_files={"music.mp3": {"size": 70_000_000}} if snapshot == row else {},
+            output_json={"status": 200 if snapshot == row else 429},
+        )
+    ArchiveResult.objects.create(snapshot=other, plugin="ytdlp", hook_name="on_Snapshot__32_audio", status="failed", output_size=90_000_000)
+    scope = Snapshot.objects.filter(crawl=crawl)
+    size = "archiveresult__ytdlp__output_size__gt:10MB"
+    search = SnapshotSearch(scope, size, streaming=True)
+    assert sql_predicate_cost(search.complete_sql_predicate)[:2] == (0, 1)
+    assert search.tree in search.indexed_evidence
+    assert set(search.stream()) == {row.pk, other.pk}
+    assert list(SnapshotSearch(scope, f"{size} AND ~archiveresult__ytdlp__status__exact:failed").stream()) == [row.pk]
+    for query in (
+        "archiveresult__ytdlp__succeeded__output_size__gt:60MB",
+        "archiveresult__ytdlp__on_snapshot__31_ytdlp.finite.bg__output_size__gte:70MB",
+        "archiveresult__ytdlp__output_str__icontains:music",
+        'archiveresult__ytdlp__output_str__iregex:"^npr music$"',
+        "archiveresult__ytdlp__output_files__has_key:music.mp3",
+        "archiveresult__ytdlp__output_json__status__regex:^200$",
+    ):
+        search = SnapshotSearch(scope, query, streaming=True)
+        if "regex:" in query or "has_key:" in query:
+            assert sql_predicate_cost(search.complete_sql_predicate)[0] > 0, query
+        assert list(search.stream()) == [row.pk], query
+        assert list(scope.filter(RuleQuery().compile({"query": query}))) == [row], query
+        with pytest.raises(ValueError):
+            SnapshotSearch(scope, query, public=True)
+    assert not SnapshotSearch(scope, "archiveresult__wget__output_str__icontains:music").queryset().exists()
+    with pytest.raises(ValidationError):
+        SnapshotSearch(scope, "archiveresult__wget__unknown__gt:1")
+    with pytest.raises(ValueError):
+        SnapshotSearch(scope, "title__iregex:news", public=True)
+
+
 def test_manifest_search_checks_each_required_plugin_once(crawl):
     from django.db import connection
 

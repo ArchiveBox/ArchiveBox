@@ -16,7 +16,8 @@ from signal_webhooks.settings import webhook_settings
 from signal_webhooks.utils import model_from_reference
 
 from archivebox.api.models import Rule
-from archivebox.api.snapshot_rules import SnapshotRuleQuery, matching_snapshots, outputs_idle
+from archivebox.core.smart_folders import RuleQuery
+from archivebox.api.snapshot_rules import matching_snapshots, outputs_idle
 from archivebox.api.webhook_actions import bulk_tag_action, apply_tags
 from archivebox.api.webhook_events import can_run, event_payload, executing_webhook, relationship_fields
 from archivebox.api.webhooks import deliver_webhooks
@@ -91,7 +92,7 @@ def preview_objects(rule):
     deadline = monotonic() + 0.1
     try:
         with preview_query_budget("default", 100):
-            for match in matching_objects(rule, model._default_manager.all(), SnapshotRuleQuery(), chunk_size=5):
+            for match in matching_objects(rule, model._default_manager.all(), RuleQuery(), chunk_size=5):
                 count += 1
                 if count <= 5:
                     matches.append(match)
@@ -249,7 +250,7 @@ def run(process_id):
     try:
         rule = Rule.objects.get(pk=state["rule_id"])
         model = cast(type[Model], model_from_reference(rule.ref))
-        compiler = SnapshotRuleQuery()
+        compiler = RuleQuery()
         candidates = model._default_manager.order_by("pk")
         if state["until"] is not None:
             candidates = candidates.filter(pk__lte=state["until"])

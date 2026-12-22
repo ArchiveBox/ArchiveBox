@@ -446,6 +446,14 @@ class SnapshotSearch:
         self.url_hints = {}
         self.indexed_evidence = {}
         for term in self.terms:
+            predicate = self.sql.get(term)
+            if predicate and not predicate.negated and len(predicate.children) == 1:
+                proof = predicate.children[0]
+                if isinstance(proof, _CandidateRowPredicate) and proof.candidates is not None:
+                    # Verify an indexed prefix before building the full posting set.
+                    # Scope and the point predicate still have to prove each hit.
+                    self.indexed_evidence[term] = Q(pk__in=proof.candidates[:PAGE_SIZE]) & proof.source_expressions[1]
+                    continue
             if term.field == "tags":
                 # An exact spelling is sufficient evidence for its substring.
                 # Keep the complete predicate for other spellings and overlaps.
@@ -632,7 +640,7 @@ class SnapshotSearch:
 
     @cached_property
     def indexed_bounds(self):
-        direct = {term: q for term, q in self.sql.items() if term.field != "tags" and indexed_predicate(self.scope.model, q)}
+        direct = {term: q for term, q in self.sql.items() if term not in self.indexed_evidence and indexed_predicate(self.scope.model, q)}
         quick, narrow = sql_bounds(self.tree, direct, self.indexed_evidence)
         if self.indexed_evidence and (quick is False or getattr(self.tree, "op", None) == "and"):
             # A hit on any indexed operand can seed an AND. Requiring a
@@ -1609,7 +1617,12 @@ class SnapshotSearch:
         # No sort is requested in this lane. Let the DB walk its chosen index
         # and return the first row without building a temporary sort table.
         scope = self.index_probe_scope if indexed else self.scope
-        return scope.filter(predicate).order_by().values_list("pk", flat=True)
+        rows = scope.filter(predicate).order_by().values_list("pk", flat=True)
+        # The AND proof above has already bounded each index seek. Check its
+        # siblings on those IDs without building complete plugin posting sets.
+        if indexed and getattr(self.tree, "op", None) == "and" and self.indexed_evidence:
+            rows.query._archivebox_candidate_row = True
+        return rows
 
     def indexed_waves(self, predicate):
         # SQLite can turn A OR B into a full snapshot scan even when both

@@ -68,6 +68,28 @@ def test_operator_editor_on_phone(live_server, admin_user, crawl, browser_runtim
         field.press("Tab")
         expect(hidden).to_have_value("~tags__name__istartswith:")
 
+        names = options.locator(".suggestion-name")
+        field.fill("archiveresult__yt")
+        expect(names).to_have_text(["archiveresult__ytdlp__"])
+        field.press("Tab")
+        page.keyboard.type("output_size__")
+        expect(names).to_have_text([f"archiveresult__ytdlp__output_size__{op}:" for op in lookups])
+        page.keyboard.type("gt")
+        expect(names).to_have_count(2)
+        field.press("Tab")
+        page.keyboard.type("10MB ")
+        expect(field.locator(".django-filter")).to_have_text("archiveresult__ytdlp__output_size__gt:10MB")
+        expect(hidden).to_have_value("archiveresult__ytdlp__output_size__gt:10MB ")
+        for path, op in (
+            ("ytdlp__succeeded__output_str", "icontains"),
+            ("ytdlp__output_files", "has_key"),
+            ("chrome__on_snapshot__30_chrome_navigate__failed__output_json__status", "iregex"),
+            ("wget__process__stderr", "regex"),
+        ):
+            field.fill(f"archiveresult__{path}__{op}")
+            expect(names).to_have_text([f"archiveresult__{path}__{op}:"])
+            assert options.first.evaluate("row => row.scrollWidth <= row.clientWidth")
+
         query = "(output_size__gt:60MB OR (plugins:podcast_archiver AND output_size__gt:50MB))"
         field.fill(query)
         field.press("Escape")
@@ -204,6 +226,7 @@ def test_standalone_mobile_search_submits_from_keyboard(live_server, crawl, brow
         url = f"http://web.archivebox.localhost:{port}/public/search-field/"
         desktop = browser.new_page()
         desktop.goto(url)
+        assert "archiveresult" not in desktop.locator(".abx-search-field").get_attribute("data-lookups")
         expect(desktop.get_by_role("button", name="Search", exact=True)).to_be_visible()
         assert desktop.evaluate("typeof window.archiveBoxFocusSearch") == "undefined"
         for width in (320, 430, 844):

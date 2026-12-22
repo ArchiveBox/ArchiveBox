@@ -1,7 +1,5 @@
 """Model-derived, parameterized snapshot predicates shared by folder views and exports."""
 
-import json
-import re
 from datetime import timedelta
 from decimal import Decimal, InvalidOperation
 from functools import cached_property, lru_cache
@@ -121,6 +119,49 @@ def plugin_count(name):
         .annotate(total=models.Count("plugin", distinct=True))
     )
     return Coalesce(models.Subquery(counts.values("total")), 0)
+
+
+def clean_field_value(field, spec, lookup, value):
+    """Use identical typed comparisons in the builder and plugin-scoped searches."""
+    if lookup in {"isnull", "present"}:
+        value, lookup = lookup == "isnull", "isnull"
+    elif lookup == "past_days":
+        try:
+            days = int(value)
+            if not 0 <= days <= 365000:
+                raise ValueError
+            value = timezone.now() - timedelta(days=days)
+            if not isinstance(field, models.DateTimeField):
+                value = value.date()
+            lookup = "gte"
+        except (ValueError, TypeError, OverflowError) as error:
+            raise ValidationError("Enter a valid number of days.") from error
+    else:
+        values = value if lookup == "in" else [value]
+        if not isinstance(values, list) or not values or len(values) > 100:
+            raise ValidationError("Enter between 1 and 100 values.")
+        cleaned = []
+        for item in values:
+            try:
+                if isinstance(item, dict) and spec["units"]:
+                    amount = Decimal(str(item["amount"])) * UNITS[item["unit"]]
+                    if not amount.is_finite() or amount != amount.to_integral_value():
+                        raise ValueError
+                    item = int(amount)
+                if lookup != "has_key":
+                    item = field.clean(item, None)
+                    if isinstance(field, models.DateTimeField) and item is not None and settings.USE_TZ and timezone.is_naive(item):
+                        item = timezone.make_aware(item, timezone.get_default_timezone())
+                if lookup in {"icontains", "istartswith", "iendswith"} and not item:
+                    raise ValueError
+                cleaned.append(item)
+            except (ValueError, TypeError, KeyError, InvalidOperation, OverflowError) as error:
+                raise ValidationError("Enter a valid value for this field.") from error
+        value = cleaned if lookup == "in" else cleaned[0]
+    return lookup, value
+
+
+NEGATIVE_LOOKUPS = {"not_exact": "exact", "not_contains": "icontains", "not_in": "in", "not_in_folder": "in_folder"}
 
 
 class RuleQuery:
@@ -297,26 +338,6 @@ class RuleQuery:
                 result |= self.folder(folder.pk, stack)
         return result
 
-    def advanced_term(self, field, lookup, text, stack):
-        """Decode the builder's typed values, then apply its existing allowlist and cleaning."""
-        spec = self.specs.get(field, {})
-        value = text
-        try:
-            if lookup in {"in", "not_in"}:
-                # A JSON array preserves embedded commas, JSON types and relation IDs.
-                value = json.loads(text) if text.startswith("[") else text.split(",")
-            elif spec.get("type") == "json" and lookup in {"exact", "not_exact"}:
-                value = json.loads(text)
-            elif spec.get("units") and lookup not in {"isnull", "present"}:
-                amount = re.fullmatch(r"([+-]?[0-9]+(?:\.[0-9]+)?)\s*([A-Za-z]+)", text)
-                if amount:
-                    value = {"amount": amount[1], "unit": amount[2]}
-            elif spec.get("type") == "boolean" and text.lower() in {"true", "false"}:
-                value = text.lower() == "true"
-        except (ValueError, RecursionError) as error:
-            raise ValidationError("Enter a valid JSON value for this comparison.") from error
-        return self.compile({"field": field, "lookup": lookup, "value": value}, stack)
-
     def compile(self, rules, stack=()):
         from archivebox.core.models import Snapshot
 
@@ -383,8 +404,8 @@ class RuleQuery:
                     rhs = models.PositiveIntegerField().clean(value, None)
                 lhs = plugin_count(name)
                 return Q(lhs.get_lookup(lookup)(lhs, rhs))
-            negative = lookup in {"not_exact", "not_contains", "not_in", "not_in_folder"}
-            lookup = {"not_exact": "exact", "not_contains": "icontains", "not_in": "in", "not_in_folder": "in_folder"}.get(lookup, lookup)
+            negative = lookup in NEGATIVE_LOOKUPS
+            lookup = NEGATIVE_LOOKUPS.get(lookup, lookup)
             if name == "folder":
                 if lookup == "in_children":
                     parent = stack[-1] if value == "self" and stack else str(value)
@@ -418,46 +439,7 @@ class RuleQuery:
                         result = self.folder(value, stack)
             else:
                 field, multi = model_fields().get(name, (models.CharField(), False))
-                if lookup in {"isnull", "present"}:
-                    value, lookup = lookup == "isnull", "isnull"
-                elif lookup == "past_days":
-                    try:
-                        days = int(value)
-                        if not 0 <= days <= 365000:
-                            raise ValueError
-                        value = timezone.now() - timedelta(days=days)
-                        if not isinstance(field, models.DateTimeField):
-                            value = value.date()
-                        lookup = "gte"
-                    except (ValueError, TypeError, OverflowError) as error:
-                        raise ValidationError("Enter a valid number of days.") from error
-                else:
-                    values = value if lookup == "in" else [value]
-                    if not isinstance(values, list) or not values or len(values) > 100:
-                        raise ValidationError("Enter between 1 and 100 values.")
-                    cleaned = []
-                    for item in values:
-                        try:
-                            if isinstance(item, dict) and spec["units"]:
-                                amount = Decimal(str(item["amount"])) * UNITS[item["unit"]]
-                                if not amount.is_finite() or amount != amount.to_integral_value():
-                                    raise ValueError
-                                item = int(amount)
-                            if lookup != "has_key":
-                                item = field.clean(item, None)
-                                if (
-                                    isinstance(field, models.DateTimeField)
-                                    and item is not None
-                                    and settings.USE_TZ
-                                    and timezone.is_naive(item)
-                                ):
-                                    item = timezone.make_aware(item, timezone.get_default_timezone())
-                            if lookup in {"icontains", "istartswith", "iendswith"} and not item:
-                                raise ValueError
-                            cleaned.append(item)
-                        except (ValueError, TypeError, KeyError, InvalidOperation, OverflowError) as error:
-                            raise ValidationError("Enter a valid value for this field.") from error
-                    value = cleaned if lookup == "in" else cleaned[0]
+                lookup, value = clean_field_value(field, spec, lookup, value)
                 if name == "domain":
                     result = Snapshot.objects.domain_rule_q(lookup, value)
                 elif name == "tags__name" and lookup != "isnull":

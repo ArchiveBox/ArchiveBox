@@ -13,6 +13,7 @@ from django.db import connections
 from django.db.models import BinaryField, BooleanField, Case, Exists, Func, JSONField, OuterRef, Q, QuerySet, TextField, Value, When
 from django.db.models.expressions import RawSQL
 from django.db.models.functions import Cast, Coalesce, Length, Lower, StrIndex
+from django.db.models.fields.json import HasKeyLookup
 from django.db.models.lookups import Exact, GreaterThan, IContains, IRegex, Regex
 from django.db.models.sql import Query
 from django.db.models.sql.where import WhereNode
@@ -144,7 +145,7 @@ def parse(source):
         if (
             field != "deep"
             and field not in OPERATORS
-            and not re.fullmatch(r"[a-z][a-z0-9_]*__[a-z_]+", field)
+            and not re.fullmatch(r"[a-z][a-z0-9_.]*__[a-z_]+", field)
             and field not in plugin_operators()
         ):
             raise ValueError(f"Unknown field {field}")
@@ -279,7 +280,7 @@ def sql_predicate_cost(predicate):
         # Composing an operator must not require teaching the scheduler its
         # class name, field name, or JSON key/value matching semantics.
         iteration_cost, query_cost, expression_cost = getattr(expr, "sql_cost", (0, 0, 0))
-        json_iterations += iteration_cost
+        json_iterations += iteration_cost + isinstance(expr, HasKeyLookup)
         subqueries += query_cost
         expressions += expression_cost
         if isinstance(expr, QuerySet):
@@ -779,6 +780,10 @@ class _CandidateRowPredicate(Func):
     output_field = BooleanField()
     arity = 2
 
+    def __init__(self, indexed, point, *, candidates=None):
+        super().__init__(indexed, point)
+        self.candidates = candidates
+
     def get_cost_expressions(self):
         # The two forms are alternatives, not cumulative work. Global scan
         # planning costs the indexed form; bounded verification uses the other.
@@ -845,10 +850,12 @@ def sql_leaf(term, db, *, rules=None, stack=(), public=False):
         # and relationship semantics as the manual Smart Folder builder.
         from archivebox.core.smart_folders import RuleQuery
 
+        from archivebox.search.advanced import advanced_term, REGEX_LOOKUPS
+
         field, lookup = f.rsplit("__", 1)
-        if public and field not in PUBLIC_ADVANCED_FIELDS:
+        if public and (field not in PUBLIC_ADVANCED_FIELDS or lookup in REGEX_LOOKUPS):
             raise ValueError("This advanced field is available only in authenticated administrative searches.")
-        return (rules or RuleQuery()).advanced_term(field, lookup, v, stack)
+        return advanced_term(rules or RuleQuery(), field, lookup, v, stack, db)
     if f == "folder":
         from archivebox.core.smart_folders import RuleQuery
 

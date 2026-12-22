@@ -219,8 +219,8 @@
   function fillScope() {
     const e = eventOf(current);
     $("match-fields").hidden = !canSearch(current);
-    $("match-query").setCustomValidity("");
     $("match-query").value = current.query || "";
+    $("match-query").dispatchEvent(new Event("archivebox:load"));
     $("periodic").checked = !!current.periodic;
     const previous = window.jQuery($("scope"));
     if (previous.data("select2")) previous.select2("destroy");
@@ -558,12 +558,11 @@
     setDirty();
   };
   $("match-query").oninput = () => {
-    $("match-query").setCustomValidity("");
     current.query = $("match-query").value;
     setDirty();
   };
   $("periodic").onchange = () => {
-    $("match-query").setCustomValidity("");
+    $("match-fields").querySelector(".feedback").textContent = "";
     current.periodic = $("periodic").checked;
     setDirty();
   };
@@ -736,9 +735,10 @@
   };
   function validSearch() {
     if (!canSearch(current) || !current.periodic || current.query?.trim()) return true;
-    const input = $("match-query");
-    input.setCustomValidity("Enter a snapshot search to check periodically.");
-    return input.reportValidity();
+    const field = $("match-fields");
+    field.querySelector(".query").focus();
+    field.querySelector(".feedback").textContent = "Enter a snapshot search to check periodically.";
+    return false;
   }
   $("save").onclick = () => saveRule(false);
   $("save-options").onchange = (event) => {

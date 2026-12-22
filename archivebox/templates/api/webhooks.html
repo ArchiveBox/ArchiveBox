@@ -1,4 +1,4 @@
-{% extends "admin/base.html" %}{% load static %}
+{% extends "admin/base.html" %}{% load static search_field %}
 {% block title %}Rules{% endblock %}
 {% block bodyclass %}{{ block.super }} webhook-page{% endblock %}
 {% block extrastyle %}{{ block.super }}<link rel="stylesheet" href="{% static 'api/webhooks.css' %}">{% endblock %}
@@ -22,7 +22,7 @@
 <fieldset class="event-fieldset"><legend>Event</legend><div id="event-timeline" class="event-timeline"></div></fieldset>
 <div class="event-arguments">
 <div id="match-fields" hidden>
-<div class="field"><label for="match-query">Snapshot search</label><textarea id="match-query" rows="6" spellcheck="false" placeholder="status:sealed tags:research"></textarea></div>
+<div class="field"><label for="match-query">Snapshot search</label>{% search_field "" "rule_query" "match-query" placeholder="status:sealed tags:research" %}</div>
 <label class="execution"><input type="checkbox" id="periodic">Check periodically</label>
 </div>
 <div class="field" id="scope-field"><label for="scope" id="scope-label">Folder</label><div class="scope-line"><div id="scope-control"></div><button class="icon-btn scope-open" id="open-scope" title="Open folder" aria-label="Open folder"><svg class="icon"><use href="#external"/></svg></button></div></div>
