@@ -792,25 +792,6 @@
 .limit-editor { padding: 14px; }
 .url-filters-grid .config-url-rules { grid-template-columns: minmax(0, 1fr); padding: 10px; gap: 0; font-size: 13px; }
 .url-filters-grid button { box-sizing: border-box; line-height: 1.4; }
-.url-filters-grid [role="tablist"] { display: flex; gap: 4px; }
-.url-filters-grid [role="tab"] {
-  padding: 6px 12px;
-  background: transparent;
-  color: var(--abx-muted);
-  border: 1px solid transparent;
-  border-radius: 4px 4px 0 0;
-  font-size: 13px;
-}
-.url-filters-grid [role="tab"][aria-selected="true"] {
-  background: white;
-  color: var(--abx-accent);
-  border-color: var(--abx-line);
-  border-bottom-color: white;
-  margin-bottom: -1px;
-  z-index: 1;
-  font-weight: 600;
-}
-.url-filters-grid .config-rule-builder { padding: 0; border: 0; background: none; }
 .url-filters-grid .config-url-rules textarea {
   display: block;
   border: 1px solid var(--abx-line);
@@ -819,19 +800,6 @@
 }
 .url-filters-grid .config-url-rules textarea:focus { outline: 2px solid var(--abx-accent); outline-offset: -2px; }
 .url-filters-grid .config-rule-caption { margin: 4px 0 0; color: var(--abx-muted); font-size: 12px; }
-.url-filters-grid .config-rule-toolbar select { flex-basis: 140px; font-size: 13px; }
-.url-filters-grid .config-rule-toolbar button, .url-filters-grid .config-rule-preview > button,
-.url-filters-grid .config-rule-toolbar select {
-  border-radius: 4px;
-  border-color: var(--abx-line);
-  color: var(--abx-fg);
-  padding: 5px 8px;
-  min-height: 32px;
-}
-.url-filters-grid .config-rule-toolbar button:hover, .url-filters-grid .config-rule-preview > button:hover {
-  color: var(--abx-accent);
-  border-color: currentColor;
-}
 .url-filters-grid .config-rule-preview summary { margin-top: 8px; color: var(--abx-accent); }
 .url-filters-grid .config-rule-message { overflow-wrap: anywhere; }
 .crawl-limit-field input { width: 100%; min-width: 0; }
@@ -955,9 +923,6 @@
   #id_depth label, #whole-domain { flex: 1 0 auto; min-width: 24px; }
   #more-depths { flex: 0 0 38px; }
   #id_depth label > span, .depth-controls button { min-height: 42px; padding: 0 1px; }
-  .url-filters-grid [role="tab"], .url-filters-grid .config-rule-toolbar :is(button, select) { min-height: 40px; }
-  .url-filters-grid .config-rule-toolbar select { flex-basis: 100%; }
-  .url-filters-grid .config-rule-toolbar button { flex: 1; }
   .persona-field label small { display: none; }
   .persona-field { padding: 8px; gap: 6px; }
   .persona-help { font-size: 12px; }

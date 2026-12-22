@@ -4,11 +4,14 @@ import json
 import re
 from urllib.parse import urlsplit
 
-from django.http import JsonResponse
+from django.http import HttpResponseRedirect, JsonResponse
+from django.shortcuts import get_object_or_404
+from django.urls import reverse
 from django.views.decorators.cache import never_cache
 from django.views.decorators.csrf import csrf_protect
-from django.views.decorators.http import require_POST
+from django.views.decorators.http import require_GET, require_POST
 
+from archivebox.config.url_presets import url_presets
 from archivebox.crawls.models import Crawl
 
 
@@ -53,6 +56,10 @@ def url_rule_errors(allowlist, denylist) -> list[dict[str, str]]:
     errors = []
     for field, value in (("allowlist", allowlist), ("denylist", denylist)):
         for pattern in Crawl.split_filter_patterns(value):
+            if pattern.startswith("preset:"):
+                if pattern.removeprefix("preset:") not in url_presets()[0]:
+                    errors.append({"field": field, "pattern": pattern, "message": "Unknown URL preset."})
+                continue
             # Bare domains and *.domain have their own branch in Crawl's matcher.
             if re.fullmatch(r"[\w.*:-]+", pattern):
                 continue
@@ -61,6 +68,21 @@ def url_rule_errors(allowlist, denylist) -> list[dict[str, str]]:
             except re.error as error:
                 errors.append({"field": field, "pattern": pattern, "message": str(error)})
     return errors
+
+
+@never_cache
+@require_GET
+def persona_exclusions(request):
+    """Add selects personas by name, while the admin change URL needs the primary key."""
+    from archivebox.config.common import get_request_config
+    from archivebox.personas.models import Persona
+
+    persona = get_object_or_404(
+        Persona.objects.only("id"),
+        name__iexact=request.GET.get("persona") or get_request_config(request).DEFAULT_PERSONA,
+    )
+    url = reverse("admin:personas_persona_change", args=[persona.pk])
+    return HttpResponseRedirect(f"{url}#id_plugin_config__archivebox__DISCOVERED_URL_DENYLIST")
 
 
 @never_cache
@@ -75,7 +97,7 @@ def url_rules_preview(request):
         payload = json.loads(request.body)
         if not isinstance(payload, dict):
             raise ValueError("Expected an object.")
-        for key in ("entries", "mode", "allowlist", "denylist", "default_denylist", "urls"):
+        for key in ("entries", "mode", "allowlist", "denylist", "default_denylist", "discovered_denylist", "urls"):
             if key in payload and not isinstance(payload[key], str):
                 raise ValueError(f"{key} must be text.")
         if "entries" in payload:
@@ -88,7 +110,14 @@ def url_rules_preview(request):
     allowlist = Crawl.split_filter_patterns(payload.get("allowlist", ""))
     # The editor can preview an unsaved persona override, including an empty one.
     defaults = payload["default_denylist"] if "default_denylist" in payload else get_config().DEFAULT_URL_DENYLIST
-    denylist = Crawl.effective_url_denylist({"DEFAULT_URL_DENYLIST": defaults, "URL_DENYLIST": payload.get("denylist", "")})
+    denylist = Crawl.effective_url_denylist(
+        {
+            "DEFAULT_URL_DENYLIST": defaults,
+            "URL_DENYLIST": payload.get("denylist", ""),
+            "DISCOVERED_URL_DENYLIST": payload.get("discovered_denylist", ""),
+        },
+        depth=int("discovered_denylist" in payload),
+    )
     errors = url_rule_errors(allowlist, denylist)
     crawl = Crawl()
     results = []

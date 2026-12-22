@@ -317,8 +317,9 @@ class PluginConfigFormMixin:
                 self.add_error("config", f"{'.'.join(str(part) for part in error['loc'])}: {error['msg']}")
         from archivebox.config.rule_views import url_rule_errors
 
-        for error in url_rule_errors("", merged.get("DEFAULT_URL_DENYLIST", "")):
-            self.add_error("config", f"DEFAULT_URL_DENYLIST: {error['message']}")
+        for key in ("DEFAULT_URL_DENYLIST", "DISCOVERED_URL_DENYLIST"):
+            for error in url_rule_errors("", merged.get(key, "")):
+                self.add_error("config", f"{key}: {error['message']}")
         for error in url_rule_errors(
             merged.get("URL_ALLOWLIST", inherited.get("URL_ALLOWLIST")) or "",
             merged.get("URL_DENYLIST", inherited.get("URL_DENYLIST")) or "",

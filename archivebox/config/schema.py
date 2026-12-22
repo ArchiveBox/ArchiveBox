@@ -423,9 +423,19 @@ class ArchivingConfig(BaseConfigSet):
         json_schema_extra={"x-append": True},
     )
     URL_DENYLIST: str = Field(default="", alias="URL_BLACKLIST", json_schema_extra={"x-append": True})
+    # Keep assets available as explicit seeds. Separate lines let a persona
+    # include one kind of file without losing the other discovery exclusions.
     DISCOVERED_URL_DENYLIST: str = Field(
-        default="",
-        description="Exclude matching links during recursive discovery. Enter domains or regular expressions, one per line.",
+        default="\n".join(
+            rf"(?i)^https?://[^/?#]+/[^?#]*\.(?:{extensions})(?:[?#]|$)"
+            for extensions in (
+                "css",
+                "[cm]?js|map|wasm|webmanifest",
+                "woff2?|ttf|otf|eot",
+                "avif|apng|bmp|gif|heic|heif|ico|jpe?g|jxl|png|svgz?|tiff?|webp",
+            )
+        ),
+        description="Skip matching links when following links from a page. Directly submitted URLs can still be saved.",
         json_schema_extra={"x-append": True},
     )
     URL_ALLOWLIST: str | None = Field(default=None, alias="URL_WHITELIST", json_schema_extra={"x-append": True})

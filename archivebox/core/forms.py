@@ -91,6 +91,28 @@ def edit_string_for_tag_names(tags) -> str:
     return ", ".join(sorted(names))
 
 
+class URLFiltersField(forms.Field):
+    """Keep validation and normalization identical on Add, Domains and crawl edits."""
+
+    widget = URLFiltersWidget(source_selector="#id_urls")
+
+    def to_python(self, value):
+        from archivebox.crawls.models import Crawl
+        from archivebox.config.rule_views import url_rule_errors
+
+        value = value if isinstance(value, dict) else {}
+        errors = url_rule_errors(value.get("allowlist", ""), value.get("denylist", ""))
+        if errors:
+            raise forms.ValidationError([f"URL_{error['field'].upper()}: {error['message']}" for error in errors])
+        return {
+            "allowlist": "\n".join(Crawl.split_filter_patterns(value.get("allowlist", ""))),
+            "denylist": "\n".join(Crawl.split_filter_patterns(value.get("denylist", ""))),
+            "same_domain_only": bool(value.get("same_domain_only")),
+            "subpaths_only": bool(value.get("subpaths_only")),
+            "only_new": bool(value.get("only_new")),
+        }
+
+
 class AddLinkForm(PluginConfigFormMixin, forms.Form):
     allow_crawl_execution_config_fields = False
 
@@ -244,7 +266,7 @@ class AddLinkForm(PluginConfigFormMixin, forms.Form):
             },
         ),
     )
-    url_filters = forms.Field(
+    url_filters = URLFiltersField(
         label="URL allowlist / denylist",
         required=False,
         widget=URLFiltersWidget(source_selector='textarea[name="url"]', sync_config=False),
@@ -469,22 +491,6 @@ class AddLinkForm(PluginConfigFormMixin, forms.Form):
         if not list(find_all_urls(value)):
             raise forms.ValidationError("Enter at least one valid URL.")
         return value
-
-    def clean_url_filters(self):
-        from archivebox.crawls.models import Crawl
-        from archivebox.config.rule_views import url_rule_errors
-
-        value = self.cleaned_data.get("url_filters") or {}
-        errors = url_rule_errors(value.get("allowlist", ""), value.get("denylist", ""))
-        if errors:
-            raise forms.ValidationError([f"URL_{error['field'].upper()}: {error['message']}" for error in errors])
-        return {
-            "allowlist": "\n".join(Crawl.split_filter_patterns(value.get("allowlist", ""))),
-            "denylist": "\n".join(Crawl.split_filter_patterns(value.get("denylist", ""))),
-            "same_domain_only": bool(value.get("same_domain_only")),
-            "subpaths_only": bool(value.get("subpaths_only")),
-            "only_new": bool(value.get("only_new")),
-        }
 
     def clean_max_urls(self):
         value = self.cleaned_data.get("max_urls")

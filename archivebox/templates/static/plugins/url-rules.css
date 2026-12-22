@@ -1,0 +1,95 @@
+.config-url-rules, .url-filters-grid .config-url-rules {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 12px;
+    min-width: 0;
+    container-type: inline-size;
+}
+.config-rule-editor { min-width: 0; }
+.config-rule-editor [hidden], .config-rule-presets [hidden] { display: none !important; }
+.config-url-rules .config-rule-editor [role="tab"] { cursor: pointer; }
+.config-rule-editor .config-rule-caption { margin-top: 5px; }
+.config-rule-preview { margin-top: 10px; }
+.config-rule-chips { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 10px; }
+.config-rule-chips:empty { display: none; }
+.config-url-rules .config-rule-chips button { background: #fafafa; border: 1px solid #d5d6dc; border-radius: 14px; padding: 3px 8px; font-size: 12px; cursor: pointer; color: #40404a; }
+.config-url-rules .config-rule-chips button:hover { border-color: currentColor; }
+.config-rule-editor [role="tablist"] { display: flex; gap: 4px; }
+.config-url-rules .config-rule-editor [role="tab"] {
+  padding: 6px 12px;
+  background: transparent;
+  color: var(--abx-muted, #565964);
+  border: 1px solid transparent;
+  border-radius: 4px 4px 0 0;
+  font-size: 13px;
+}
+.config-url-rules .config-rule-editor [role="tab"][aria-selected="true"] {
+  background: white;
+  color: var(--abx-accent, #1266ad);
+  border-color: var(--abx-line, #d5d6dc);
+  border-bottom-color: white;
+  margin-bottom: -1px;
+  z-index: 1;
+  font-weight: 600;
+}
+.config-url-rules textarea { box-sizing: border-box; width: 100%; min-width: 0; padding: 6px 9px; border: 1px solid #d5d6dc; border-radius: 6px; background: #fff; color: #36383d; font: inherit; }
+.config-url-rules textarea { height: auto !important; min-height: 0 !important; resize: vertical; }
+.config-rule-preview > button { border: 1px solid #d5d6dc; border-radius: 6px; padding: 6px 9px; background: #fff; color: #0066cc; cursor: pointer; white-space: nowrap; }
+.config-rule-preview > button:disabled { opacity: .6; cursor: wait; }
+.config-url-rules .config-rule-caption { display: block; float: none; width: auto; padding: 0; font-size: 11px; color: #6e7078; }
+.config-url-rules .config-rule-raw { font: 11px/1.6 ui-monospace, monospace; }
+.config-rule-preview summary { color: #0066cc; cursor: pointer; font-size: 12px; }
+.config-rule-preview > textarea { margin-top: 8px !important; margin-bottom: 8px !important; }
+.config-rule-results { list-style: none; padding: 0 !important; margin: 9px 0 0 !important; font-size: 12px; }
+.config-rule-results li { list-style: none; overflow-wrap: anywhere; padding: 5px 0; }
+.config-rule-results strong { display: inline-block; min-width: 67px; color: #247449; }
+.config-rule-results [data-allowed="false"] strong, .config-rule-message { color: #ab3037; }
+.config-rule-message:empty { display: none; }
+.config-url-rules .config-rule-defaults { display: block; width: fit-content; margin: 10px 0 0; font-size: 12px; color: var(--abx-accent, #0665bc); }
+.config-rule-presets {
+    --preset-accent: #15704b;
+    --preset-tint: #eef8f3;
+    border: 1px solid var(--abx-line, #dedee5);
+    border-radius: 8px;
+    background: white;
+    padding: 8px;
+    color: #36383d;
+    align-self: start;
+    overflow: hidden;
+}
+.config-url-rules:has([data-config-key$="DENYLIST"]) .config-rule-presets {
+    --preset-accent: #a03030;
+    --preset-tint: #fff2f0;
+}
+.config-rule-presets .config-preset-header { display: flex; align-items: center; justify-content: space-between; font-size: 13px; }
+.config-rule-presets .config-preset-header button { border: 0; padding: 3px 5px; background: none; color: var(--preset-accent); font-weight: 600; font-size: 12px; cursor: pointer; }
+.config-rule-presets input[type="search"] {
+    width: 100%; box-sizing: border-box; min-width: 0; height: 30px; margin: 6px 0; padding: 4px 8px;
+    border-radius: 5px; border: 1px solid #d5d6dc; color: #36383d; background: #fff; font-size: 12px;
+}
+.config-preset-list { max-height: 205px; overflow-y: auto; overscroll-behavior: contain; font-size: 12px; }
+.config-preset-list > button:not([hidden]) {
+    box-sizing: border-box; width: 100%; display: grid; align-items: center;
+    grid-template-columns: minmax(0, 1fr) 28px; gap: 2px 7px; min-height: 48px;
+    padding: 6px; border: 0; border-radius: 5px; cursor: pointer; text-align: left;
+    background: white; color: #36383d; white-space: normal; letter-spacing: normal; font: inherit;
+}
+.config-preset-list button span { font-weight: 600; }
+.config-preset-list button small { grid-area: 2/1; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; color: #686c75; font: 11px/1.35 ui-monospace, monospace; }
+.config-preset-list button::after {
+    content: ""; grid-area: 1/2/3; width: 28px; height: 16px; border-radius: 9px;
+    background: radial-gradient(circle at 8px center, white 5px, transparent 6px) #90969f;
+}
+.config-preset-list button[aria-checked=true]::after {
+    background: radial-gradient(circle at 20px center, white 5px, transparent 6px) var(--preset-accent);
+}
+.config-preset-list button:is(:hover, [aria-checked=true]) { background: var(--preset-tint); color: var(--preset-accent); }
+.config-preset-list button:focus-visible { outline: 2px solid var(--preset-accent); outline-offset: -2px; }
+.config-preset-private { filter: blur(4px); user-select: none; pointer-events: none; }
+@container (min-width: 540px) {
+    .config-rule-presets { width: clamp(215px, 34cqi, 325px); box-sizing: border-box; }
+}
+@container (max-width: 539px) {
+    .config-rule-editor, .config-rule-presets { grid-column: 1 / -1; }
+    .config-url-rules .config-rule-editor [role="tab"] { min-height: 40px; }
+}

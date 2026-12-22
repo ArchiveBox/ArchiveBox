@@ -221,11 +221,6 @@
                             <template id="url-filter-editor"{% if can_override_crawl_config %} data-can-compose{% endif %}>
                                 <details class="url-filters-column">
                                     <summary><span class="url-filter-label"></span><span class="rule-summary"></span></summary>
-                                    <div role="tablist">
-                                        <button type="button" role="tab">Normal</button>
-                                        <button type="button" role="tab">Regex</button>
-                                    </div>
-                                    <div role="tabpanel" class="regex-panel"></div>
                                 </details>
                             </template>
                             {{ form.url_filters }}

@@ -79,13 +79,14 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     document.querySelectorAll('.plugin-config-form').forEach(settings => {
-        const tabs = Array.from(settings.querySelectorAll('[role="tab"]'));
+        // URL rule editors have independent tablists inside the settings panels.
+        const tablist = settings.querySelector('.plugin-settings-tabs');
+        const tabs = Array.from(tablist.querySelectorAll('[role="tab"]'));
         const search = settings.querySelector('input[type="search"]');
         const empty = settings.querySelector('.plugin-settings-empty');
         const panelFor = tab => document.getElementById(tab.getAttribute('aria-controls'));
         let selected = null;
 
-        const tablist = settings.querySelector('[role="tablist"]');
         const mobile = matchMedia('(max-width: 700px)');
         const setOrientation = () => {
             const horizontal = mobile.matches && settings.closest('#machine_form, #persona_form');

@@ -102,7 +102,15 @@ def test_domain_scope_controls_and_blank_allowlist(live_server, browser_runtime,
             expect(subdomains).not_to_be_checked()
             page.locator('[name="url_filters_subpaths_only"]').check()
             page.locator(".url-filter-patterns > summary").click()
+            allow = page.locator(".url-filters-column").first
+            expect(allow.locator(".config-rule-raw")).to_be_hidden()
+            expect(allow.locator("[data-rule-entries]")).to_be_visible()
+            allow.get_by_role("switch", name="GitHub", exact=True).click()
+            allow.get_by_role("tab", name="Regex").click()
+            expect(allow.locator("[data-rule-entries]")).to_be_hidden()
+            expect(allow.locator(".config-rule-raw")).to_have_value("preset:github")
             page.locator('[name="url_filters_allowlist"]').fill("\n ")
+            expect(allow.get_by_role("switch", name="GitHub", exact=True)).not_to_be_checked()
             options = parse_qs(urlsplit(page.locator("#site-more-options").get_attribute("href")).query)
             patterns = Crawl.split_filter_patterns(options["url_filters_allowlist"][0])
             assert patterns

@@ -1,25 +1,38 @@
+{% load static %}
+<link rel="stylesheet" href="{% static 'plugins/url-rules.css' %}">
 <div class="config-url-rules" data-preview-url="{% url 'config-url-rules-preview' %}"{% if field.default_denylist != None %} data-default-denylist="{{ field.default_denylist }}"{% endif %}>
-    <div class="config-rule-builder">
-        <textarea data-rule-entries rows="2" aria-label="Domains or URLs for {{ field.label }}" placeholder="example.com&#10;https://example.org/docs"></textarea>
-        <div class="config-rule-toolbar">
-            <select data-rule-mode aria-label="Match type for {{ field.label }}">
-                <option value="domain">Exact domain</option>
-                <option value="subdomains">Domain + subdomains</option>
-                <option value="path">Exact path</option>
-                <option value="descendants">Path + descendants</option>
-            </select>
-            <button type="button" data-rule-action="append">Add rules</button>
-            <button type="button" data-rule-action="replace">Replace rules</button>
+    <div class="config-rule-editor">
+        <div role="tablist" aria-label="{{ field.label }}">
+            <button type="button" role="tab" aria-selected="true">Normal</button>
+            <button type="button" role="tab" aria-selected="false" tabindex="-1">Regex</button>
         </div>
+        <div role="tabpanel" class="config-rule-builder">
+            <textarea data-rule-entries rows="4" spellcheck="false" aria-label="Domains or URLs for {{ field.label }}" placeholder="archivebox.io&#10;*.wikipedia.org&#10;github.com/ArchiveBox/*"></textarea>
+            <span class="config-rule-caption">One site or URL per line.</span>
+        </div>
+        <div role="tabpanel" class="regex-panel" hidden>
+            <textarea class="plugin-config-input config-rule-raw" data-config-key="{{ field.key }}" name="{{ field.input_name }}" id="{% if field.input_id %}{{ field.input_id }}{% else %}id_{{ field.input_name }}{% endif %}" aria-label="{{ field.label }} regex rules" rows="4" spellcheck="false"{% if field.description %} aria-describedby="help_{{ field.input_name }}"{% endif %}>{{ field.value }}</textarea>
+            <span class="config-rule-caption">One regex or domain per line.</span>
+        </div>
+        <div class="config-rule-chips"></div>
+        <details class="config-rule-preview">
+            <summary>Test URLs</summary>
+            <textarea data-rule-urls rows="3" aria-label="URLs to test against {{ field.label }}" placeholder="https://example.com/article"></textarea>
+            <button type="button" data-rule-action="preview">Test URLs</button>
+            <ul class="config-rule-results" aria-live="polite"></ul>
+        </details>
+        <div class="config-rule-message" role="status"></div>
+        {% if field.key == "URL_ALLOWLIST" or field.key == "URL_DENYLIST" %}
+        <a class="config-rule-defaults" href="{% if field.persona_id %}{% url 'admin:personas_persona_change' field.persona_id %}#id_plugin_config__archivebox__DISCOVERED_URL_DENYLIST{% else %}{% url 'config-persona-exclusions' %}{% endif %}" target="_blank" rel="noopener">Edit Persona exclusions (CSS, JS, fonts…) ↗</a>
+        {% endif %}
     </div>
-    <label class="config-rule-caption" for="{% if field.input_id %}{{ field.input_id }}{% else %}id_{{ field.input_name }}{% endif %}">Regex rules</label>
-    <textarea class="plugin-config-input config-rule-raw" data-config-key="{{ field.key }}" name="{{ field.input_name }}" id="{% if field.input_id %}{{ field.input_id }}{% else %}id_{{ field.input_name }}{% endif %}" rows="4" spellcheck="false"{% if field.description %} aria-describedby="help_{{ field.input_name }}"{% endif %}>{{ field.value }}</textarea>
-    <details class="config-rule-preview">
-        <summary>Test URLs</summary>
-        <textarea data-rule-urls rows="3" aria-label="URLs to test against {{ field.label }}" placeholder="https://example.com/article"></textarea>
-        <button type="button" data-rule-action="preview">Test URLs</button>
-        <ul class="config-rule-results" aria-live="polite"></ul>
-    </details>
-    <div class="config-rule-message" role="status"></div>
+    <div class="config-rule-presets" data-catalog="{% static 'url-presets.json' %}" role="group" aria-label="Presets for {{ field.label }}">
+        <div class="config-preset-header">
+            <strong>Presets</strong>
+            <button type="button" data-preset-defaults>Use defaults</button>
+        </div>
+        <input type="search" placeholder="Find a preset or site" aria-label="Find presets for {{ field.label }}" autocomplete="off">
+        <div class="config-preset-list"></div>
+    </div>
 </div>
-{% include 'config/url_rules_script.html' %}
+<script src="{% static 'plugins/url-rules.js' %}" defer></script>

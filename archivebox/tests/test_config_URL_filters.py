@@ -8,6 +8,40 @@ from archivebox.crawls.models import Crawl
 pytestmark = pytest.mark.django_db
 
 
+def test_url_presets_match_hosts_and_routes_with_deny_precedence(admin_user):
+    urls = [
+        "https://de.wikipedia.org/wiki/Internet_Archive",
+        "https://github.com/ArchiveBox/ArchiveBox",
+        "https://github.com/login",
+        "https://github.com.evil.org/?next=https://github.com/",
+        "https://x.com/ArchiveBoxApp/status/123456",
+        "https://x.com/messages/123456",
+        "https://mail.google.co.uk/mail/u/0/",
+    ]
+    crawl = Crawl.objects.create(
+        urls="\n".join(urls),
+        created_by=admin_user,
+        config={
+            "DEFAULT_URL_DENYLIST": "",
+            "URL_ALLOWLIST": "preset:wikipedia\npreset:github\npreset:social\nmail.google.co.uk",
+            "URL_DENYLIST": "preset:login\npreset:gmail",
+        },
+    )
+    assert {snapshot.url for snapshot in crawl.create_snapshots_from_urls()} == {urls[0], urls[1], urls[4]}
+    assert crawl._pattern_matches_url(urls[5], "preset:messages")
+    assert not crawl._pattern_matches_url(urls[5], "preset:social")
+
+
+def test_discovered_asset_rules_can_be_edited_without_blocking_seeds():
+    url = "https://archivebox.io/app.js"
+    crawl = Crawl()
+    assert not crawl.url_passes_filters(url, depth=1, use_effective_config=False)
+    crawl.config = {"DISCOVERED_URL_DENYLIST": r"(?i)\.css$"}
+    assert crawl.url_passes_filters(url, depth=1, use_effective_config=False)
+    assert not crawl.url_passes_filters("https://archivebox.io/app.CSS", depth=1, use_effective_config=False)
+    assert crawl.url_passes_filters("https://archivebox.io/app.CSS", depth=0, use_effective_config=False)
+
+
 def test_page_assets_are_only_snapshotted_when_submitted_directly(admin_user):
     root = "https://www.thebeliever.net/the-other-epidemic/"
     crawl = Crawl.objects.create(urls=root, max_depth=1, created_by=admin_user)

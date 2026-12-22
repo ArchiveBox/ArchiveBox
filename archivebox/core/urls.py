@@ -30,7 +30,7 @@ from archivebox.search.fields import field_page, suggestions
 from archivebox.search.views import public_snapshot_search_stream_view
 from archivebox.plugins.discovery import get_plugin_apps
 from archivebox.plugins.host import host
-from archivebox.config.rule_views import url_rules_preview
+from archivebox.config.rule_views import persona_exclusions, url_rules_preview
 
 
 def legacy_rules_redirect(request, suffix=""):
@@ -44,6 +44,7 @@ urlpatterns = [
     path("admin/core/snapshot/sidebar/", archivebox_admin.admin_view(sidebar_view), name="admin-sidebar"),
     path("public/sidebar/", sidebar_view, {"public": True}, name="public-sidebar"),
     path("admin/machine/url-rules/preview/", url_rules_preview, name="config-url-rules-preview"),
+    path("admin/machine/url-rules/exclusions/", archivebox_admin.admin_view(persona_exclusions), name="config-persona-exclusions"),
     re_path(r"^static/plugin-icons/(?P<plugin>[a-z0-9_]+)/(?P<fingerprint>[a-f0-9]{20})\.svg$", plugin_icon, name="plugin-icon"),
     re_path(r"^static/v/(?P<version>[\w.+-]+)/admin/jsi18n\.js$", admin_js_catalog),
     re_path(r"^static/v/(?P<version>[\w.+-]+)/(?P<path>.*)$", serve_static),

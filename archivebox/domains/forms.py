@@ -9,6 +9,7 @@ from django.utils import timezone
 
 from archivebox.config.common import get_config
 from archivebox.core.permissions import PERMISSIONS_CHOICES
+from archivebox.core.forms import URLFiltersField
 from archivebox.core.widgets import ScheduleWidget, TagEditorWidget, URLFiltersWidget
 from archivebox.crawls.models import Crawl, CrawlSchedule
 from archivebox.crawls.schedule_util import next_run_for_schedule, validate_schedule
@@ -56,7 +57,7 @@ class DomainCrawlForm(forms.Form):
         required=False,
         help_text="Use a saved browser identity for sites that require sign-in.",
     )
-    url_filters = forms.Field(
+    url_filters = URLFiltersField(
         label="URL filters",
         required=False,
         initial={"same_domain_only": True, "subpaths_only": False, "only_new": True},
@@ -82,19 +83,6 @@ class DomainCrawlForm(forms.Form):
             host = f"[{host}]"
         authority = f"{host}:{parts.port}" if parts.port is not None else host
         return urlunsplit((parts.scheme.lower(), authority, parts.path or "/", parts.query, ""))
-
-    def clean_url_filters(self):
-        value = self.cleaned_data.get("url_filters") or {}
-        for key in ("allowlist", "denylist"):
-            patterns = Crawl.split_filter_patterns(value.get(key, ""))
-            for pattern in patterns:
-                if not re.fullmatch(r"[\w.*:-]+", pattern):
-                    try:
-                        re.compile(pattern)
-                    except re.error as error:
-                        raise forms.ValidationError(f"Invalid {key} pattern: {error}") from error
-            value[key] = "\n".join(patterns)
-        return value
 
     def clean_schedule(self):
         value = self.cleaned_data["schedule"].strip()

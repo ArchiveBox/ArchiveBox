@@ -33,7 +33,8 @@ from archivebox.core.permissions import (
     render_permission_icon,
 )
 from archivebox.core.routes_util import build_snapshot_detail_url, build_snapshot_export_urls, build_snapshot_role_output_url
-from archivebox.core.widgets import FolderPicker, ScheduleWidget, TagEditorWidget, URLFiltersWidget
+from archivebox.core.forms import URLFiltersField
+from archivebox.core.widgets import FolderPicker, ScheduleWidget, TagEditorWidget
 from archivebox.crawls.models import Crawl, CrawlSchedule
 from archivebox.misc.paginators import AcceleratedPaginator
 from archivebox.plugins.discovery import get_snapshot_role_names
@@ -460,15 +461,6 @@ def render_snapshots_list(snapshots_qs, request=None, crawl=None, page_size=50, 
     """)
 
 
-class URLFiltersField(forms.Field):
-    widget = URLFiltersWidget(source_selector="#id_urls")
-
-    def to_python(self, value):
-        if isinstance(value, dict):
-            return value
-        return {"allowlist": "", "denylist": "", "same_domain_only": False, "subpaths_only": False, "only_new": False}
-
-
 class CrawlAdminForm(forms.ModelForm):
     """Custom form for Crawl admin to render urls field as textarea."""
 
@@ -521,6 +513,7 @@ class CrawlAdminForm(forms.ModelForm):
             "allowlist": config.get("URL_ALLOWLIST", ""),
             "denylist": config.get("URL_DENYLIST", ""),
             "default_denylist": config.get("DEFAULT_URL_DENYLIST"),
+            "persona_id": self.instance.persona_id,
             "same_domain_only": derived_filter_toggles["same_domain_only"],
             "subpaths_only": derived_filter_toggles["subpaths_only"],
             "only_new": effective_only_new,
@@ -663,16 +656,6 @@ class CrawlAdminForm(forms.ModelForm):
             seen.add(lowered)
             tag_names.append(name)
         return ",".join(tag_names)
-
-    def clean_url_filters(self):
-        value = self.cleaned_data.get("url_filters") or {}
-        return {
-            "allowlist": "\n".join(Crawl.split_filter_patterns(value.get("allowlist", ""))),
-            "denylist": "\n".join(Crawl.split_filter_patterns(value.get("denylist", ""))),
-            "same_domain_only": bool(value.get("same_domain_only")),
-            "subpaths_only": bool(value.get("subpaths_only")),
-            "only_new": bool(value.get("only_new")),
-        }
 
     def save(self, commit=True):
         instance = super().save(commit=False)

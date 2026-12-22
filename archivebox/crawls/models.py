@@ -39,16 +39,6 @@ if TYPE_CHECKING:
     from archivebox.core.models import Snapshot
 
 
-# Keep resource URLs in parser output for link search and replay. Only recursive
-# discovery skips them, before deduplication and the crawl's snapshot limit.
-# Match the path, since a page's query can contain an image or script URL.
-PAGE_ASSET_URL = re.compile(
-    r"https?://[^/?#]+/[^?#]*\.(?:css|[cm]?js|map|wasm|webmanifest|woff2?|ttf|otf|eot|"
-    r"avif|apng|bmp|gif|heic|heif|ico|jpe?g|jxl|png|svgz?|tiff?|webp)(?:[?#]|$)",
-    re.IGNORECASE,
-)
-
-
 class CrawlSchedule(ModelWithUUID, ModelWithNotes):
     emoji: str = "📅"
     id = CompactUUIDField(primary_key=True, default=uuid7, editable=False, unique=True)
@@ -684,6 +674,11 @@ class Crawl(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelWith
         if not normalized_pattern:
             return False
 
+        if normalized_pattern.startswith("preset:"):
+            from archivebox.config.url_presets import matches_url_preset
+
+            return matches_url_preset(url, normalized_pattern.removeprefix("preset:"))
+
         if re.fullmatch(r"[\w.*:-]+", normalized_pattern):
             wildcard_only_subdomains = normalized_pattern.startswith("*.")
             normalized_domain = cls.normalize_domain(
@@ -742,7 +737,8 @@ class Crawl(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelWith
         patterns = cls.split_filter_patterns(defaults) + cls.split_filter_patterns(config.get("URL_DENYLIST", ""))
         # A link excluded during discovery can still be an explicit seed.
         if depth > 0:
-            patterns.extend(cls.split_filter_patterns(config.get("DISCOVERED_URL_DENYLIST")))
+            discovered = config.get("DISCOVERED_URL_DENYLIST", ArchivingConfig.model_fields["DISCOVERED_URL_DENYLIST"].default)
+            patterns.extend(cls.split_filter_patterns(discovered))
         return patterns
 
     def url_passes_filters(self, url: str, *, depth: int = 0, snapshot=None, use_effective_config: bool = True) -> bool:
@@ -754,8 +750,6 @@ class Crawl(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelWith
         return self.url_passes_compiled_filters(url, depth=depth, allowlist=allowlist, denylist=denylist)
 
     def url_passes_compiled_filters(self, url: str, *, depth: int = 0, allowlist: list[str], denylist: list[str]) -> bool:
-        if depth > 0 and PAGE_ASSET_URL.match(url):
-            return False
         for pattern in denylist:
             if self._pattern_matches_url(url, pattern):
                 return False
