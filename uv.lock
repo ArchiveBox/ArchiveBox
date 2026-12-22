@@ -33,7 +33,7 @@ uv = "2026-10-23T00:00:00Z"
 
 [[package]]
 name = "abx-dl"
-version = "1.14.113"
+version = "1.14.114"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "abx-plugins" },
@@ -47,14 +47,14 @@ dependencies = [
     { name = "rich" },
     { name = "rich-click" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/71/94/b9a898acf5a6c7dc1b25a22efdd19c9f2ed4b69baeee3fc59a574a7b025d/abx_dl-1.14.113.tar.gz", hash = "sha256:44f5b0ece9f5004d045f987bfc2120982b6e40e601caa504dd62ab7a786706c4", size = 130129, upload-time = "2026-12-22T19:08:55.153Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/87/3e/174ce71120387cd7befe7a9044fc9a1f443f8c0c0e5eda0f529d4ba23f9b/abx_dl-1.14.114.tar.gz", hash = "sha256:16b2e8fe43d67878e22bdd4b7f8c632c94e17189c044ff87800b6fd661e672f4", size = 130127, upload-time = "2026-12-22T19:26:07.917Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/c2/d9/dde0d49835b92d478e1c566891fc53b94c3a00baa2739af5256829567450/abx_dl-1.14.113-py3-none-any.whl", hash = "sha256:e9237d23d1a8406d9bf5224584ed2648f59356e0a90c21482bc7a7f78be92b94", size = 134072, upload-time = "2026-12-22T19:08:53.126Z" },
+    { url = "https://files.pythonhosted.org/packages/7a/96/72f01c0880a69afe234412834fee9760a9995eef7d239a3670c3168d2d5b/abx_dl-1.14.114-py3-none-any.whl", hash = "sha256:52441d932ce3a249b5c71b560161ce8dd20fde68cfe7b2ab1ae9dae266beacd5", size = 134071, upload-time = "2026-12-22T19:26:05.825Z" },
 ]
 
 [[package]]
 name = "abx-plugins"
-version = "1.14.261"
+version = "1.14.265"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "abxbus" },
@@ -66,9 +66,9 @@ dependencies = [
     { name = "uv" },
     { name = "warcio" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/3b/54/adf97821d36e69a7f2d92099bdd2360f05824026830dfc995c60c3cd4e6f/abx_plugins-1.14.261.tar.gz", hash = "sha256:7d125884170ed63a3dc9ac3f62298a1c715a3f198dacfd15cab4d1d496b1dcb2", size = 24898049, upload-time = "2026-12-22T11:29:59.185Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/18/c3/612f4f23246bb5b48513bbffd1bcd03934fb3792a23470f411a73274ba5e/abx_plugins-1.14.265.tar.gz", hash = "sha256:741ee74e682bdac502b481fd8ebe28ef2a6e38a04eebf7306bb0f88b5deb73d7", size = 24898622, upload-time = "2026-12-22T19:10:22.462Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/6a/f2/60a3e9b45d3f4263b3aa90726953bc29001000fd387e441fcddfc0bcca8a/abx_plugins-1.14.261-py3-none-any.whl", hash = "sha256:06a08aef4dfc9e8465d15ef3ab4e25cea3908ccf547d138c2b418362228dddb9", size = 25351694, upload-time = "2026-12-22T11:29:55.701Z" },
+    { url = "https://files.pythonhosted.org/packages/62/a9/01c94d1c7b767922277bb3f098b6af78dd7f44b5a08ef62b52902230a036/abx_plugins-1.14.265-py3-none-any.whl", hash = "sha256:19ce72f76c401a5df10c2fd31334185c8fb6f83267dc11474ac041063207c056", size = 25353869, upload-time = "2026-12-22T19:10:17.053Z" },
 ]
 
 [package.optional-dependencies]
@@ -94,7 +94,7 @@ wheels = [
 
 [[package]]
 name = "abxpkg"
-version = "1.13.234"
+version = "1.13.237"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "click" },
@@ -104,9 +104,9 @@ dependencies = [
     { name = "rich-click" },
     { name = "typing-extensions" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/ca/ef/43494595a68e14a635a7c43dc33200f2e80a5a386b4061dbb2c4fcde0e9c/abxpkg-1.13.234.tar.gz", hash = "sha256:e80b16f0faccd5fcc9040ea37174e6e7a6779ad3b19ddc519acebb35b8f93ccc", size = 284315, upload-time = "2026-12-19T02:05:44.645Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/eb/1d/2661828389b8dcf9a6cd5633412e84dbdd7371c4c94091680205f119ac35/abxpkg-1.13.237.tar.gz", hash = "sha256:8e250a1488169006bcb82000bce70f82d34ca0dfe0a079e70c5cc4fcdbe7b34b", size = 285403, upload-time = "2026-12-22T18:58:48.097Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/a1/59/5f84361ee3cf9dcc0301d9d54fa9f9a8eed84187d2c04eb3acfda48e8802/abxpkg-1.13.234-py3-none-any.whl", hash = "sha256:6205555165b6be6459b24101b90040b589dd1559c40606baf788ee60dd407a3b", size = 298580, upload-time = "2026-12-19T02:05:43.011Z" },
+    { url = "https://files.pythonhosted.org/packages/38/bf/56398139c5aba435050a9678101a2cee407a7ab2d5c33d010f5e8b855647/abxpkg-1.13.237-py3-none-any.whl", hash = "sha256:e42e84973cf4b201e9c813fae2d10754a9d6cdc37836c9b9fbc7da2ca17bf98f", size = 299627, upload-time = "2026-12-22T18:58:46.552Z" },
 ]
 
 [[package]]
@@ -290,10 +290,10 @@ test = [
 
 [package.metadata]
 requires-dist = [
-    { name = "abx-dl", specifier = "==1.14.113" },
-    { name = "abx-plugins", extras = ["opencode"], specifier = "==1.14.261" },
+    { name = "abx-dl", specifier = "==1.14.114" },
+    { name = "abx-plugins", extras = ["opencode"], specifier = "==1.14.265" },
     { name = "abxbus", specifier = "==2.5.109" },
-    { name = "abxpkg", specifier = "==1.13.234" },
+    { name = "abxpkg", specifier = "==1.13.237" },
     { name = "archivebox", extras = ["allauth"], marker = "extra == 'saml'" },
     { name = "archivebox", extras = ["sonic", "ldap", "debug", "allauth", "saml", "storage"], marker = "extra == 'all'" },
     { name = "atomicwrites", specifier = "==1.4.1" },
