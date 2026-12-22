@@ -480,21 +480,19 @@ def live_progress_view(request, *, authorized_snapshot=None):
             crawl_counts = Crawl.status_counts(header_crawl_scope, (Crawl.StatusChoices.QUEUED, Crawl.StatusChoices.STARTED))
             recent = header_crawl_scope.filter(created_at__gte=now - timedelta(days=1)).count()
             queued = header_snapshot_scope.filter(status=Snapshot.StatusChoices.QUEUED).count()
-            # Queued results use the status index. Started results are reached via
-            # the existing unique process_id index from running processes, so stale
-            # interrupted results never require snapshot/crawl joins on every poll.
-            result_counts = list(
-                header_archiveresult_scope.filter(
-                    Q(status=ArchiveResult.StatusChoices.QUEUED)
-                    | Q(
-                        status=ArchiveResult.StatusChoices.STARTED,
-                        process_id__in=Process.objects.filter(status=Process.StatusChoices.RUNNING).order_by().values("pk"),
-                    ),
-                )
-                .order_by()
+            # Every finished hook leaves a dead STARTED index entry until vacuum.
+            # Even an OR with queued work can read all those pages on every poll.
+            # Drive the second lookup from live processes via unique process_id.
+            # The totals below already select STARTED and ignore terminal states.
+            results = (
+                header_archiveresult_scope.order_by()
                 .values("status", "plugin", "snapshot__status", "snapshot__crawl__status")
-                .annotate(count=Count("*")),
+                .annotate(count=Count("*"))
             )
+            waiting = results.filter(status=ArchiveResult.StatusChoices.QUEUED)
+            running = Process.objects.filter(status=Process.StatusChoices.RUNNING).order_by().values("pk")
+            live = results.filter(process_id__in=running).exclude(status=ArchiveResult.StatusChoices.QUEUED)
+            result_counts = list(waiting.union(live, all=True))
             return crawl_counts, recent, queued, result_counts
 
         if detail_key:
