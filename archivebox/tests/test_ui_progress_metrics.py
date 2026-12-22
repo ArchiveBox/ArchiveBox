@@ -78,6 +78,33 @@ def test_metrics_scope_finished_attempts_and_cached_read_only_access(admin_user,
     assert await_metrics(admin_user)["throughput"] == {"last_hour": 2, "last_30_minutes": 1}
 
 
+def test_progress_uses_frozen_plugin_selection_without_worker_cache(client, admin_user, crawl, snapshot):
+    from archivebox.core.models import ArchiveResult, Snapshot
+    from archivebox.crawls.models import Crawl
+    from archivebox.plugins.discovery import get_plugin_catalog
+
+    catalog = get_plugin_catalog()
+    now = timezone.now()
+    Crawl.objects.filter(pk=crawl.pk).update(status="started", config={"PLUGINS": ",".join(catalog.keys())})
+    Snapshot.objects.filter(pk=snapshot.pk).update(status="started", retry_at=now + timedelta(minutes=5))
+    ArchiveResult.objects.create(
+        snapshot=snapshot,
+        plugin="chrome",
+        hook_name="on_Snapshot__30_chrome_navigate",
+        status="succeeded",
+        start_ts=now,
+        end_ts=now,
+    )
+    client.force_login(admin_user)
+    response = client.get("/progress.json", {"snapshot_id": str(snapshot.pk)}, HTTP_HOST=ADMIN_TEST_HOST)
+    row = response.json()["active_crawls"][0]["active_snapshots"][0]
+    # Explicitly selecting every plugin includes opt-in hooks omitted by
+    # the catalog's default selection.
+    assert row["total_plugins"] == sum(len(plugin.filter_hooks("Snapshot")) for plugin in catalog.values())
+    assert row["completed_plugins"] == 1
+    assert row["progress"] == 100 // row["total_plugins"]
+
+
 def test_navigation_failures_count_pages_once(admin_user, snapshot):
     from archivebox.core.models import ArchiveResult, Snapshot
 

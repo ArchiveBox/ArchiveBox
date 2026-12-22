@@ -30,6 +30,14 @@ from archivebox.plugins.discovery import (
     get_snapshot_role_names,
     get_snapshot_role_result,
 )
+from archivebox.plugins.selection import parse_plugin_selection
+
+
+@lru_cache(maxsize=64)
+def _snapshot_hook_count(selection: tuple[str, ...]) -> int:
+    # A peer's thumbnail cache is local to its worker. Use the same frozen
+    # hook plan there, so each new result doesn't move the finish line.
+    return len(get_plugin_catalog().hooks("Snapshot", names=list(selection)))
 
 
 def progress_endpoint(scope: Literal["crawl", "snapshot"] | None = None, object_id: object | None = None) -> str:
@@ -650,6 +658,8 @@ def live_progress_view(request, *, authorized_snapshot=None):
         crawls_by_id = {str(crawl["id"]): crawl for crawl in active_crawls_list}
         started_snapshot_fields = (
             "id_str",
+            "config__RETRY_PLUGINS",
+            "config__PLUGINS",
             "created_at",
             "modified_at",
             "url",
@@ -1039,6 +1049,12 @@ def live_progress_view(request, *, authorized_snapshot=None):
                     else Snapshot._normalize_title_candidate(snapshot["title"], snapshot_url=snapshot["url"])
                 )
                 expected_hooks, early_title, early_image = live_previews.get(f"live:{snapshot['id']}", (0, "", ""))
+                if not expected_hooks and snapshot["status"] == Snapshot.StatusChoices.STARTED:
+                    selection = parse_plugin_selection(
+                        snapshot["config__RETRY_PLUGINS"] or snapshot["config__PLUGINS"] or crawl["config"].get("PLUGINS"),
+                    )
+                    if selection:
+                        expected_hooks = _snapshot_hook_count(tuple(selection))
                 snapshot_favicon_url = ""
                 snapshot_preview_url = ""
                 snapshot_preview_link = ""

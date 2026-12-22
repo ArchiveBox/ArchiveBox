@@ -38,6 +38,37 @@ def test_pending_snapshots_keep_creation_order_when_timestamps_tie(crawl):
 
 
 @pytest.mark.django_db(transaction=True)
+def test_breadth_first_fills_slots_from_different_hosts_at_the_same_depth(crawl):
+    from django.utils import timezone
+
+    from archivebox.core.models import Snapshot
+    from archivebox.workers.breadth_first import PluginQueues
+    from archivebox.workers.runner import CrawlRunner
+
+    now = timezone.now()
+    first, second, other, deeper = (
+        Snapshot.objects.create(crawl=crawl, url=url, depth=depth, created_at=now, retry_at=now).pk
+        for url, depth in [
+            ("https://www.postgresql.org/about/", 0),
+            ("https://www.postgresql.org/docs/", 0),
+            ("https://www.sqlite.org/about.html", 0),
+            ("https://www.ruby-lang.org/en/", 1),
+        ]
+    )
+    runner = CrawlRunner(crawl)
+    try:
+        runner.plugin_queues = PluginQueues(runner.catalog, depth=1, window=4)
+        assert runner.pending_snapshot_ids([], 2) == [first, other]
+        assert runner.pending_snapshot_ids([first], 1) == [other]
+        assert runner.pending_snapshot_ids([first, other], 1) == [second]
+        assert runner.pending_snapshot_ids([], 4) == [first, other, second, deeper]
+        runner.plugin_queues = None
+        assert runner.pending_snapshot_ids([], 2) == [first, second]
+    finally:
+        asyncio.run(runner.bus.destroy(clear=False))
+
+
+@pytest.mark.django_db(transaction=True)
 def test_crawl_setup_includes_pending_snapshot_plugin_selections(crawl):
     from django.utils import timezone
 

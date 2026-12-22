@@ -1108,11 +1108,33 @@ class CrawlRunner:
             available_slots = min(available_slots, max(0, self.plugin_queues.window - len(active_snapshot_ids)))
         return active_snapshot_ids, available_slots, pressure
 
+    def pending_snapshot_ids(self, active_snapshot_ids, slots):
+        from archivebox.core.models import Snapshot
+
+        snapshots = self.crawl.snapshot_set
+        pending = (
+            snapshots.filter(status__in=Snapshot.RUNNABLE_STATES, retry_at__lte=timezone.now())
+            .exclude(id__in=active_snapshot_ids)
+            .order_by("depth", "created_at", "pk")
+        )
+        if self.plugin_queues is None:
+            return list(pending.values_list("id", flat=True)[:slots])
+
+        # Per-host locks serialize browser work. A run of links from one
+        # page can otherwise occupy every slot while other hosts wait. Look
+        # only a short way ahead and keep FIFO within each host and depth.
+        busy = set(snapshots.filter(pk__in=active_snapshot_ids).values_list("reversed_domain", flat=True))
+        candidates = []
+        for pk, depth, host in pending.values_list("pk", "depth", "reversed_domain")[: max(64, slots)]:
+            candidates.append((depth, host in busy, pk))
+            busy.add(host)
+        candidates.sort(key=lambda item: item[:2])
+        return [pk for _, _, pk in candidates[:slots]]
+
     async def enqueue_pending_snapshots_from_projection(self) -> None:
         from abx_dl.events import CrawlStartEvent
         from abxbus.event_bus import get_current_event
 
-        from archivebox.core.models import Snapshot
         from archivebox.config.common import get_config
 
         if self._resource_deferred or self._scheduler_yielded:
@@ -1153,17 +1175,7 @@ class CrawlRunner:
             # browser/session when this crawl still owns the next admission.
             self._scheduler_yielded = True
             return
-        # Within-crawl FIFO breadth-first; policy above _first_due_id.
-        pending_snapshot_ids = await sync_to_async(
-            lambda: list(
-                self.crawl.snapshot_set.filter(status__in=Snapshot.RUNNABLE_STATES)
-                .exclude(id__in=active_snapshot_ids)
-                .filter(retry_at__lte=timezone.now())
-                .order_by("depth", "created_at", "pk")
-                .values_list("id", flat=True)[:available_slots],
-            ),
-            thread_sensitive=True,
-        )()
+        pending_snapshot_ids = await sync_to_async(self.pending_snapshot_ids, thread_sensitive=True)(active_snapshot_ids, available_slots)
         for snapshot_id in pending_snapshot_ids:
             if snapshot_id not in self.snapshot_tasks:
                 await self.enqueue_snapshot(snapshot_id)
@@ -1793,7 +1805,10 @@ class CrawlRunner:
                     )
                     if self._initial_snapshot_admitted:
                         slots = max(1, slots)
-                    for snapshot_id in snapshot_ids[:slots]:
+                    batch = snapshot_ids[:slots]
+                    if self.plugin_queues and 1 < slots < len(snapshot_ids):
+                        batch = await sync_to_async(self.pending_snapshot_ids, thread_sensitive=True)([], slots)
+                    for snapshot_id in batch:
                         if await self.admission_stopped():
                             break
                         await self.enqueue_snapshot(snapshot_id)
