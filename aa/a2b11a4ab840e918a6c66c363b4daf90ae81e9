@@ -1,0 +1,21 @@
+Dockerfile
+  s_3edee46b0f31d6::t_fbac12b916c4aa 48-61
+etc/sonic.cfg
+  s_3edee46b0f31d6::t_656caabec59ffc 20,46,51
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "aaa2b11a4ab840e918a6c66c363b4daf90ae81e9",
+  "prompts": {},
+  "sessions": {
+    "s_3edee46b0f31d6": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a28380-f9c0-78b0-892c-7fe6b1158a07",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
