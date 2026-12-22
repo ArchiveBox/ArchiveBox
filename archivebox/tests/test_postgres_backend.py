@@ -527,7 +527,9 @@ def test_site_read_only_during_migration_and_version_drift(request, tmp_path, en
         env = cli_env(ARCHIVEBOX_DATABASE_ENGINE="sqlite", ARCHIVEBOX_DATABASE_NAME=str(tmp_path / "shared.sqlite3"))
     run_archivebox_cmd(["init", "--quick"], cwd=tmp_path, env=env, check=True, timeout=300)
     check = """
+from django.conf import settings
 from django.contrib.auth import get_user_model
+from django.contrib.sessions.models import Session
 from django.core.management import call_command
 from django.db import connection
 from django.db.migrations.recorder import MigrationRecorder
@@ -537,14 +539,40 @@ from archivebox.core.models import Snapshot, Tag
 from archivebox.crawls.models import Crawl
 from archivebox.misc.db import apply_migrations, migration_lock
 
+browser = Client(enforce_csrf_checks=True, HTTP_HOST='admin.archivebox.localhost:8000')
+def submit(path, **fields):
+    return browser.post(path, {**fields, 'csrfmiddlewaretoken': browser.cookies[settings.CSRF_COOKIE_NAME].value})
+
+with migration_lock():
+    form = browser.get('/admin/login/')
+    assert b'first-admin-form' in form.content, form.status_code
+    setup = submit('/admin/login/', username='bootstrap', password1='First-Admin-Test-123!', password2='First-Admin-Test-123!')
+    assert setup.status_code == 503 and not get_user_model().objects.filter(username='bootstrap').exists()
+
 admin = get_user_model().objects.create_superuser('operator', password='test-login')
 client = Client(HTTP_HOST='admin.archivebox.localhost:8000')
 assert client.login(username=admin.username, password='test-login')
+admin.refresh_from_db()
+assert admin.last_login is not None
 def create():
     return client.post('/api/v1/core/tags/create/', {'name': 'migration-test'}, content_type='application/json')
 
 message = 'Some actions disabled during maintenance.'
 def read_only(instruction):
+    sessions = Session.objects.count()
+    admin.refresh_from_db()
+    last_login = admin.last_login
+    assert browser.get('/admin/login/').status_code == 200
+    logged_in = submit('/admin/login/', username=admin.username, password='test-login', next='/admin/core/snapshot/')
+    assert logged_in.status_code == 302 and logged_in.url == '/admin/core/snapshot/', logged_in.status_code
+    page = browser.get(logged_in.url)
+    assert page.wsgi_request.user.pk == admin.pk and instruction.encode() in page.content
+    admin.refresh_from_db()
+    assert admin.last_login == last_login and Session.objects.count() == sessions
+    assert submit('/add/', url='https://www.djangoproject.com/').status_code == 503
+    assert submit('/api/v1/auth/get_api_token').status_code == 503
+    assert submit('/admin/logout/').status_code in (200, 302)
+    assert not browser.get('/admin/login/').wsgi_request.user.is_authenticated
     response = create()
     assert response.status_code == 503, (response.status_code, response.content[:300])
     assert response.json()['detail'] == '[READ-ONLY] ' + message
@@ -586,8 +614,16 @@ except RuntimeError as error:
     assert 'core.9999_next_release' in str(error)
 else:
     raise AssertionError('An older init accepted a schema upgraded while it waited')
+assert browser.get('/admin/login/').status_code == 200
+assert submit('/admin/login/', username=admin.username, password='test-login').status_code == 302
+assert browser.get('/admin/').wsgi_request.user.pk == admin.pk
 with migration_lock():
     recorder.record_unapplied('core', '9999_next_release')
+assert browser.get('/ready/').status_code == 200
+assert browser.get('/admin/').status_code == 302
+assert not browser.get('/admin/login/').wsgi_request.user.is_authenticated
+assert submit('/admin/login/', username=admin.username, password='test-login').status_code == 302
+assert browser.session['_auth_user_id'] == str(admin.pk)
 response = create()
 assert response.status_code == 200, (response.status_code, response.content[:300])
 assert Tag.objects.filter(name='migration-test').exists()

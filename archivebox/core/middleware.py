@@ -10,6 +10,8 @@ from asgiref.sync import iscoroutinefunction, sync_to_async
 from django.conf import settings
 from django.contrib.auth.middleware import RemoteUserMiddleware
 from django.contrib.auth.models import AnonymousUser
+from django.contrib.sessions.backends.signed_cookies import SessionStore as SignedCookieSession
+from django.contrib.sessions.middleware import SessionMiddleware
 from django.core.exceptions import DisallowedHost, ImproperlyConfigured
 from django.http import HttpResponseForbidden
 from django.http.request import MediaType
@@ -77,6 +79,12 @@ def HealthCheckMiddleware(get_response):
 
 class MigrationMiddleware:
     message = "Some actions disabled during maintenance."
+    session_paths = {
+        "/admin/login/",
+        "/admin/logout/",
+        "/accounts/login/",
+        "/accounts/logout/",
+    }
 
     def __init__(self, get_response):
         self.get_response = get_response
@@ -106,9 +114,10 @@ class MigrationMiddleware:
             return self.get_response(request)
 
         request.migration_warning = self.message
-        if not read:
+        session = request.method == "POST" and request.path_info in self.session_paths
+        if not (read or session):
             return self.unavailable(request)
-        # A GET can write as a side effect, e.g. issuing a replay session.
+        # Login still runs through CSRF, authentication and the DB write guard.
         with read_only_connection():
             response = self.get_response(request)
         response["Cache-Control"] = "no-store"
@@ -121,10 +130,11 @@ class MigrationMiddleware:
         if getattr(request, "migration_warning", "") and isinstance(exception, DatabaseError):
             return self.unavailable(request)
 
-    def unavailable(self, request):
+    @classmethod
+    def unavailable(cls, request):
         from django.http import HttpResponse, JsonResponse
 
-        detail = f"[READ-ONLY] {self.message}"
+        detail = f"[READ-ONLY] {cls.message}"
         if request.path.startswith("/api/"):
             response = JsonResponse({"detail": detail}, status=503)
         else:
@@ -132,6 +142,22 @@ class MigrationMiddleware:
         response["Retry-After"] = "5"
         response["Cache-Control"] = "no-store"
         return response
+
+
+class ArchiveBoxSessionMiddleware(SessionMiddleware):
+    def process_request(self, request):
+        key = request.COOKIES.get(settings.SESSION_COOKIE_NAME, "")
+        # Even an unrelated django_session insert can invalidate a migrator's
+        # SQLite read snapshot. Keep existing DB sessions readable, but use
+        # Django's signed cookies for new logins only while read-only. A
+        # writable node must never accept these as a normal login.
+        signed = ":" in key
+        if getattr(request, "migration_warning", "") and (signed or not key or request.method == "POST"):
+            request.session = SignedCookieSession(key if signed else None)
+        elif signed:
+            request.session = self.SessionStore()
+        else:
+            super().process_request(request)
 
 
 def _admin_login_hint_cookie_domain(config) -> str | None:

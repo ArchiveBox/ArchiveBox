@@ -133,6 +133,11 @@ class ArchiveBoxAdmin(admin.AdminSite):
         index_path = reverse("admin:index", current_app=self.name)
         request.current_app = self.name
         if first_admin_setup:
+            # Initial account creation shares the login URL but changes the collection.
+            if request.method == "POST" and getattr(request, "migration_warning", ""):
+                from archivebox.core.middleware import MigrationMiddleware
+
+                return MigrationMiddleware.unavailable(request)
             form = UserCreationForm(request.POST or None)
             if request.method == "POST" and form.is_valid():
                 with transaction.atomic():

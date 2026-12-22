@@ -110,7 +110,7 @@ MIDDLEWARE = [
     "archivebox.core.middleware.CacheControlMiddleware",
     "archivebox.core.middleware.UIGZipMiddleware",
     "archivebox.core.middleware.AdminCookieIsolationMiddleware",
-    "django.contrib.sessions.middleware.SessionMiddleware",
+    "archivebox.core.middleware.ArchiveBoxSessionMiddleware",
     "django.middleware.common.CommonMiddleware",
     "archivebox.api.middleware.ApiCorsMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
