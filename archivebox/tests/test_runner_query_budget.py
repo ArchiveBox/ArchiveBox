@@ -10,6 +10,22 @@ from django.utils import timezone
 pytestmark = pytest.mark.django_db(transaction=True)
 
 
+def test_seed_batch_inherits_crawl_defaults_in_one_insert(admin_user):
+    from archivebox.core.models import Snapshot
+    from archivebox.crawls.models import Crawl
+
+    urls = ["https://arxiv.org/abs/1706.02633", "https://www.djangoproject.com/", "https://www.postgresql.org/"]
+    crawl = Crawl.objects.create(urls="\n".join(urls), created_by=admin_user, tags_str="reading", config={"PERMISSIONS": "private"})
+    with CaptureQueriesContext(connection) as queries:
+        snapshots = crawl.create_discovered_snapshots(None, [{"url": url} for url in urls], depth=0)
+
+    assert [snapshot.url for snapshot in snapshots] == urls
+    assert list(Snapshot.objects.filter(crawl=crawl).order_by("id").values_list("url", "permissions", "tags__name")) == [
+        (url, "private", "reading") for url in urls
+    ]
+    assert len([q for q in queries if q["sql"].startswith("INSERT") and 'INTO "core_snapshot" ' in q["sql"]]) == 1
+
+
 def test_idle_runner_does_not_import_capture_services(initialized_archive):
     import subprocess
     import sys

@@ -1483,17 +1483,44 @@ class Crawl(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelWith
         for snapshot in snapshots:
             snapshot.set_delete_at_from_config(self._config_value(config, "DELETE_AFTER", "0"))
 
+        from archivebox.api.webhook_events import hook_subscriptions, snapshot_tag_rules
+        from archivebox.api.webhook_membership import track_membership
+
+        # These seeds already passed URL validation above. Keep individual
+        # saves when a subscriber needs the insert or relationship signals.
         created_snapshots = []
-        for snapshot in snapshots:
-            try:
-                # Snapshot.save() owns URL validation and initial tag inheritance. Do not use bulk_create() here; it bypasses save().
-                snapshot.save()
-            except IntegrityError:
-                continue
-            except ValidationError as err:
-                print(f"[yellow][!] Skipping blocked discovered snapshot URL: {snapshot.url} ({err})[/yellow]")
-                continue
-            created_snapshots.append(snapshot)
+        if depth == 0 and len(snapshots) > 1 and not hook_subscriptions(Snapshot).filter(signal__in=("CREATE", "M2M_ADD")).exists():
+            from archivebox.core.models import Folder
+            from archivebox.misc.db import sqlite_immediate_transaction_mode
+
+            ids = [s.pk for s in snapshots]
+            with sqlite_immediate_transaction_mode("default"), transaction.atomic(), track_membership(ids):
+                folder_id = Folder.destination(type(self).objects.values_list("folder_id", flat=True).get(pk=self.pk))
+                for snapshot in snapshots:
+                    snapshot.folder_id = folder_id
+                # The queryset inherits stored permissions and checks every
+                # target. Read back only our inserts, in submission order.
+                Snapshot.objects.bulk_create(snapshots, ignore_conflicts=True)
+                inserted = Snapshot.objects.in_bulk(ids)
+                created_snapshots = [inserted[pk] for pk in ids if pk in inserted]
+                # Like Snapshot.save(), serialize default edits with the
+                # insert so a later edit cannot resurrect a removed tag.
+                tag_ids = {Tag.get_or_create_by_name(name)[0].pk for name in self.current_tag_names(for_update=True)}
+                if tag_ids and snapshot_tag_rules("TAGGED", tag_ids).exists():
+                    for snapshot in created_snapshots:
+                        snapshot.add_tag_ids(tag_ids)
+                elif tag_ids:
+                    SnapshotTag.objects.bulk_create([SnapshotTag(snapshot=s, tag_id=t) for s in created_snapshots for t in tag_ids])
+        else:
+            for snapshot in snapshots:
+                try:
+                    snapshot.save()
+                except IntegrityError:
+                    continue
+                except ValidationError as err:
+                    print(f"[yellow][!] Skipping blocked discovered snapshot URL: {snapshot.url} ({err})[/yellow]")
+                    continue
+                created_snapshots.append(snapshot)
         if not created_snapshots:
             return []
 
@@ -1510,9 +1537,6 @@ class Crawl(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelWith
 
         tag_names = {tag for tags in tag_names_by_url.values() for tag in tags}
         if tag_names:
-            from archivebox.api.webhook_events import snapshot_tag_rules
-            from archivebox.api.webhook_membership import track_membership
-
             tags_by_name = {tag.name: tag for tag in Tag.objects.filter(name__in=tag_names)}
             missing_tags = [Tag(name=name) for name in sorted(tag_names - tags_by_name.keys())]
             if missing_tags:
