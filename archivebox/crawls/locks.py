@@ -191,9 +191,6 @@ def renew_queued_crawls(process) -> Iterator[None]:
         try:
             while True:
                 try:
-                    if collection_read_only():
-                        stop.wait(10)
-                        continue
                     # A monitoring plugin can fail entering or closing the
                     # span. Neither may stop renewals or hide a DB failure.
                     operation = ExitStack()
@@ -202,6 +199,12 @@ def renew_queued_crawls(process) -> Iterator[None]:
                     except Exception:
                         logging.getLogger(__name__).exception("Could not trace runner heartbeat")
                     try:
+                        # Include the migration check in the heartbeat trace.
+                        # Shutdown must still exit while writes are paused.
+                        if collection_read_only():
+                            if stop.wait(10):
+                                return
+                            continue
                         # Offline rescan must see even an idle runner. Use the
                         # database clock across machines, as for active claims.
                         type(process).objects.filter(pk=process.pk, status=process.StatusChoices.RUNNING).update(modified_at=Now())

@@ -3374,8 +3374,11 @@ def run_pending_crawls(
 
         # Only new submissions wake idle runners. Existing work may already
         # be claimed by another worker and must not cause a busy loop.
-        wait_for_db_change(
-            "archivebox_crawl_queued",
-            lambda: not Crawl.objects.filter(status=Crawl.StatusChoices.QUEUED, created_at__gte=pass_started).exists(),
-            timeout=idle_seconds,
-        )
+        # Keep wakeup queries together without charging idle time to the
+        # scheduler pass that just finished.
+        with plugin_operation("wait_for_db_change", operation_config, attributes=operation_attributes):
+            wait_for_db_change(
+                "archivebox_crawl_queued",
+                lambda: not Crawl.objects.filter(status=Crawl.StatusChoices.QUEUED, created_at__gte=pass_started).exists(),
+                timeout=idle_seconds,
+            )
