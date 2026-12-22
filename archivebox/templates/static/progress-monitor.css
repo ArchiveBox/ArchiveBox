@@ -296,8 +296,10 @@
 }
 #progress-monitor .preview-tab {
     position: relative;
-    flex: 1 0 132px;
-    min-width: 132px;
+    /* Share the strip across nodes before resorting to horizontal scrolling. */
+    flex: 1 1 260px;
+    min-width: 40px;
+    container-type: inline-size;
     width: 260px;
     height: 100%;
 }
@@ -362,6 +364,17 @@
     width: 19px;
     height: 19px;
     z-index: 2;
+}
+@container (max-width: 132px) {
+    #progress-monitor .tab { padding: 6px 8px; gap: 5px; font-size: 12px; }
+    #progress-monitor .chrome-top button.close-preview { right: 3px; }
+    #progress-monitor .preview-tab:not(:hover, :focus-within) .close-preview { visibility: hidden; }
+    #progress-monitor .preview-tab:is(:hover, :focus-within) .tab { padding-right: 23px; }
+}
+@container (max-width: 90px) {
+    /* The same generic browser icon on every tab would crowd out the hostname. */
+    #progress-monitor .tab svg { display: none; }
+    #progress-monitor .tab { padding-inline: 5px; }
 }
 #progress-monitor .chrome-top label.open-preview {
     position: relative;
