@@ -761,13 +761,18 @@
         const maxUrlsText = (crawl.max_urls || 0) > 0 ? crawl.max_urls : 'unlimited';
         const urlLimitText = `${currentUrlCount} / ${maxUrlsText}`;
         const crawlSizeLimitText = `${crawl.crawl_output_size_display || '0 B'} / ${crawl.max_crawl_size_display || 'unlimited'}`;
-        const crawlTimeoutText = (crawl.crawl_timeout || 0) > 0 ? `${crawl.crawl_timeout}s` : 'unlimited';
+        // Show whole days for long limits without rounding custom timeouts.
+        const timeout = crawl.crawl_timeout;
+        const crawlTimeoutText = !(timeout > 0) ? 'unlimited'
+            : timeout % 86400 === 0 ? `${timeout / 86400}d`
+            : timeout % 3600 === 0 ? `${timeout / 3600}hr`
+            : timeout % 60 === 0 ? `${timeout / 60}m` : `${timeout}s`;
         const snapshotSizeLimitText = `${crawl.avg_snapshot_size_display || '0 B'} / ${crawl.max_snapshot_size_display || 'unlimited'}`;
         const crawlBadges = [
             // Public snapshot viewers get no persona: it names a private login.
             crawl.persona ? crawlBadge('persona', 'Persona Config', crawl.persona, crawl.persona_admin_url, 'Edit persona config') : '',
             crawlBadge('limit', 'depth', crawl.max_depth || 0, adminFieldUrl('max_depth'), 'Edit crawl depth'),
-            crawlBadge('limit', 'urls', urlLimitText, adminFieldUrl('max_urls'), 'Edit max URLs'),
+            crawlBadge('limit', 'URLs', urlLimitText, adminFieldUrl('max_urls'), 'Edit max URLs'),
             crawlBadge('size', 'crawl size', crawlSizeLimitText, adminFieldUrl('crawl_max_size'), 'Edit max crawl size'),
             crawlBadge('limit', 'time', crawlTimeoutText, adminFieldUrl('crawl_timeout'), 'Edit max crawl time'),
             crawlBadge('size', 'avg snap', snapshotSizeLimitText, adminFieldUrl('snapshot_max_size'), 'Edit max snapshot size'),
@@ -786,7 +791,7 @@
                     <button type="button" class="crawl-toggle" aria-expanded="${expanded}" aria-label="${expanded ? 'Collapse' : 'Expand'} crawl #${crawlShortId}"></button>
                     <div class="crawl-header-link">
                         <div class="crawl-info">
-                            <a class="crawl-label crawl-title-link" href="${escapeAttr(adminUrl)}">Crawl #${escapeHtml(crawlShortId)} ${escapeHtml(startedDate)} started by ${escapeHtml(crawl.created_by || 'unknown')}</a>
+                            <a class="crawl-label crawl-title-link" href="${escapeAttr(adminUrl)}"><strong>Crawl #${escapeHtml(crawlShortId)}</strong> ${escapeHtml(startedDate)} started by ${escapeHtml(crawl.created_by || 'unknown')}</a>
                             ${expanded && !crawl.collapsed ? `<div class="crawl-badges">${crawlBadges}</div>` : ''}
                         </div>
                         <div class="crawl-stats">
