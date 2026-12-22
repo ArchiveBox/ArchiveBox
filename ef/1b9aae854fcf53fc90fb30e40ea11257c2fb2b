@@ -1,0 +1,45 @@
+archivebox/core/admin_snapshots.py
+  s_a229c5e6d7a13b::t_b90d1e25ae4c0d 1149,1183,1195,1202-1211
+archivebox/core/settings.py
+  s_0639e646f52d3b::t_e16950255121d8 357-360
+archivebox/plugins/host.py
+  s_0639e646f52d3b::t_6e4c4d340d640f 166-178,182
+archivebox/progressmonitor/templates/progressmonitor/activity.html
+  s_0639e646f52d3b::t_4a81e8c8bdef28 14
+archivebox/progressmonitor/templates/progressmonitor/progress_monitor.html
+  s_0639e646f52d3b::t_0f5793f0b0176d 1-2,35-48
+archivebox/progressmonitor/views.py
+  s_0639e646f52d3b::t_79b09e8c34b6f6 13,345,443,447,571-575,579-585,598-606,609,613-616,681,752,755,806,825,833-835,843,845-848,926-929,944-960,1035,1045,1060-1070,1160,1163,1165-1166,1255-1258,1261-1263,1265-1270,1274,1308,1338-1366
+archivebox/templates/static/progress-monitor.css
+  s_a229c5e6d7a13b::t_b4aea5f4c9b9ce 21,25-26,28,31,58,98,102-103,120,127,129-131,137-145,154,157-159,169-170,180-181,196-198,203,213,217-218,221,225-226,232-233,236,240,243-244,268-269,272-273,276-279,281-316,320-323,329,341-342,345,351,359-360,362-363,370-372,381,409,430,442,446,450-451,460,463,468,473,478,483,491,495-533,537,549,552,558,572-573,581-582,613,624-626,631,663,666-679,688-689,694,705,712,735,737,745,755-758,775-776,787-788,830,851,857,863,867,871,876,888-889,893,897,902,906,911,914-915,923,941,973,978-979,1075-1081
+archivebox/templates/static/progress-monitor.js
+  s_a229c5e6d7a13b::t_73f8b800915f1d 316,320-324,326-329,331-335,337,340-380,382-424,426-434,436-458,461-474,476-484,486-488,492-506,552,590,599,616,625-626,628,630,632,643,645,668,695,700,720,726,733,740,744,746-748,753,784,786,790,794-796,808,816,916-919,979,991,1010,1023-1029,1031-1032,1034,1051,1055,1095-1096,1104-1107,1125,1142,1165,1170,1183,1285-1292,1389
+archivebox/tests/test_ui_activity.py
+  s_0639e646f52d3b::t_80e17b584b763e 69-115
+archivebox/tests/test_ui_progress_metrics.py
+  s_0639e646f52d3b::t_dd68b7d977a6db 334,383-386
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "ef1b9aae854fcf53fc90fb30e40ea11257c2fb2b",
+  "prompts": {},
+  "sessions": {
+    "s_0639e646f52d3b": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a28d79-8d39-7e10-a28f-34f1529b0b61",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    },
+    "s_a229c5e6d7a13b": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a29cdc-5454-74c3-a8b2-c7640adaf946",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
