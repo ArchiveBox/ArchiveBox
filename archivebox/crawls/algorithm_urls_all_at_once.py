@@ -211,9 +211,9 @@ class SnapshotService(snapshot_service.SnapshotService):
         finally:
             # Disabled hooks, pre-spawn failures and interrupted attempts
             # may have no ProcessCompletedEvent to release their slot.
-            self.queues.finishing.discard(self.snapshot.id)
             for name in self.held | self.locks.keys():
                 self.release(name)
+            self.queues.finishing.discard(self.snapshot.id)
             # Cancelling to_thread only cancels the waiter. Signal the
             # command iterator and join it before detaching this attempt.
             if self.early_tasks:
@@ -227,6 +227,9 @@ class SnapshotService(snapshot_service.SnapshotService):
             self.held.remove(name)
             self.queues.slots[name].release()
             self.queues.wake(name)
+            if name in self.queues.shared and not self.held & self.queues.shared:
+                self.queues.finishing.add(self.snapshot.id)
+                self.queues.refill.set()
 
     async def on_ProcessStdoutEvent(self, event):
         if event.line.startswith("{") and '"Snapshot"' in event.line:
@@ -288,9 +291,24 @@ class SnapshotService(snapshot_service.SnapshotService):
 
     async def on_ProcessCompletedEvent(self, event: events.ProcessCompletedEvent) -> None:
         name = event.plugin_name
-        # Only single-hook plugins can return capacity before cleanup.
-        # A multi-hook plugin can still have other live processes.
-        if not event.cancelled and name in self.held and name not in self.queues.shared:
+        if name in self.held and name in self.queues.shared:
+            # Cleanup stops unrelated plugins concurrently. Once this plugin's
+            # last process exits, another URL can use its slot even while
+            # another download is flushing. Earlier hook exits aren't enough.
+            if event.is_background and await self.bus.find(
+                events.SnapshotCleanupEvent,
+                snapshot_id=self.snapshot.id,
+                event_completed_at=None,
+            ):
+                running = await self.bus.find(
+                    events.ProcessStartedEvent,
+                    plugin_name=name,
+                    output_dir=event.output_dir,
+                    where=lambda started: started.subprocess.returncode is None,
+                )
+                if not running:
+                    self.release(name)
+        elif not event.cancelled and name in self.held:
             self.release(name)
             if not self.held:
                 self.queues.refill.set()
@@ -306,11 +324,7 @@ class SnapshotService(snapshot_service.SnapshotService):
         # abx-dl already waits for every writer and result consumer at
         # this barrier. No second process registry or shutdown order is needed.
         await super().on_SnapshotCleanupEvent(event)
-        # The recorders are closed. Admit a replacement while this same
-        # attempt continues through the ordered saved-file hooks.
-        if self.held & self.queues.shared:
-            self.queues.finishing.add(self.snapshot.id)
-            self.queues.refill.set()
+        # Hooks that exited before cleanup have no more completion events.
         for name in tuple(self.held):
             self.release(name)
         # Keep the actual worker awaitable if cleanup itself is cancelled.

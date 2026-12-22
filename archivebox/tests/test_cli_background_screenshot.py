@@ -103,10 +103,16 @@ def test_downloads_are_hashed_after_cleanup(initialized_archive, recursive_test_
 
 
 @pytest.mark.timeout(180, func_only=True)
-def test_next_tab_opens_while_previous_snapshot_is_indexed(initialized_archive, recursive_test_site, browser_runtime):
+@pytest.mark.parametrize("isolation", ["crawl", "snapshot"])
+def test_next_tab_opens_while_previous_snapshot_is_indexed(initialized_archive, recursive_test_site, browser_runtime, isolation):
     from archivebox.tests.conftest import run_archivebox_cmd, run_queued_crawls
 
-    env = {**os.environ, "ABXPKG_LIB_DIR": str(browser_runtime["lib_dir"]), "SEARCH_BACKEND_SQLITE_ENABLED": "true"}
+    env = {
+        **os.environ,
+        "ABXPKG_LIB_DIR": str(browser_runtime["lib_dir"]),
+        "SEARCH_BACKEND_SQLITE_ENABLED": "true",
+        "CHROME_ISOLATION": isolation,
+    }
     env.update(resolve_abxpkg_chrome_env(browser_runtime["lib_dir"], env))
     first, second = recursive_test_site["child_urls"][:2]
     # Use two hosts so the per-host queue doesn't serialize these captures.
@@ -135,11 +141,25 @@ def test_next_tab_opens_while_previous_snapshot_is_indexed(initialized_archive, 
             "WHERE r.hook_name LIKE '%chrome_tab.daemon.bg' AND r.status='succeeded' "
             "AND hashes.status='succeeded' AND idx.status='succeeded' ORDER BY tab.started_at",
         ).fetchall()
+        if isolation == "snapshot":
+            browsers = db.execute(
+                "SELECT p.started_at, p.ended_at FROM core_archiveresult r JOIN machine_process p ON p.id=r.process_id "
+                "WHERE r.hook_name LIKE '%chrome_launch.daemon.bg' AND r.status='succeeded' ORDER BY p.started_at",
+            ).fetchall()
     assert len(rows) == 2
     for status, opened, closed, hashed, indexed in rows:
         assert status == "sealed"
         assert opened < closed <= hashed <= indexed
-    assert rows[1][1] < rows[0][3]
+    assert rows[0][2] <= rows[1][1]
+    # A dedicated browser takes the slot at launch. Its tab can take
+    # seconds to open, by which time hashing may have already finished.
+    if isolation == "snapshot":
+        assert len(browsers) == 2
+        for (start, end), (_, opened, closed, hashed, _) in zip(browsers, rows, strict=True):
+            assert start <= opened < closed <= end <= hashed
+        assert browsers[0][1] <= browsers[1][0] < rows[0][3]
+    else:
+        assert rows[1][1] < rows[0][3]
 
 
 @pytest.mark.timeout(180, func_only=True)
