@@ -1,0 +1,37 @@
+compare/Mymind-vs-ArchiveBox.md
+  s_0a5527d2fcf50c::t_f66a85cbb93792 47,52
+  s_0a5527d2fcf50c::t_8bb80cdf56ec59 42-43,48
+  s_0a5527d2fcf50c::t_aa5079949caa73 45-46,50-51,53-58
+  s_0a5527d2fcf50c::t_035abfeae31bdc 44,49
+compare/Raindrop-vs-ArchiveBox.md
+  s_0a5527d2fcf50c::t_044d76263db3e4 48-49,53,55-60
+  s_0a5527d2fcf50c::t_539af13748dd06 47,52
+  s_0a5527d2fcf50c::t_479b9d6e9c82a8 45-46,51
+  s_0a5527d2fcf50c::t_68ee02a3357ad0 50,54
+compare/Readwise-vs-ArchiveBox.md
+  s_0a5527d2fcf50c::t_4158834659c509 42-43,47-48,50-55
+  s_0a5527d2fcf50c::t_2ade124fbbb32f 41,46
+  s_0a5527d2fcf50c::t_bf4c86d89390a6 39-40,45
+  s_0a5527d2fcf50c::t_764f9f1c3427a5 44,49
+compare/Karakeep-vs-ArchiveBox.md
+  s_0a5527d2fcf50c::t_9d4438e3c5b0a7 48,53
+  s_0a5527d2fcf50c::t_a7a9c213883f8b 46-47,52
+  s_0a5527d2fcf50c::t_e9ccb667be5f3d 51,56
+  s_0a5527d2fcf50c::t_33006f6a06511e 49-50,54-55,57-62
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "dabaae1fabad4f823495797bb6691031a722d7b0",
+  "prompts": {},
+  "sessions": {
+    "s_0a5527d2fcf50c": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a299a3-84b0-7d41-8a9f-5423dd475249",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
