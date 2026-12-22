@@ -2,7 +2,6 @@
 
 import shutil
 import subprocess
-from pathlib import Path
 
 import pytest
 from abx_plugins import get_plugins_dir
@@ -10,6 +9,7 @@ from abx_plugins import get_plugins_dir
 from django.template.loader import render_to_string
 
 from archivebox.core.models import ArchiveResult
+from archivebox.tests.conftest import captured_page
 
 pytestmark = pytest.mark.django_db
 
@@ -25,7 +25,7 @@ def test_browser_plugin_saved_files_card(snapshot, plugin):
     assert plugin not in {item["name"] for item in empty["archiveresults"]}
     assert f'data-plugin-name="{plugin}"' not in render_to_string("core/snapshot_output_cards.html", empty)
 
-    shutil.copyfile(Path(__file__).parent / "fixtures/consolelog_preview.html", output / "page.html")
+    shutil.copyfile(captured_page(), output / "page.html")
     subprocess.run(["node", str(get_plugins_dir() / "base/downloads.js"), str(output)], check=True, capture_output=True, text=True)
     result.update_output_metadata_from_filesystem()
     context = snapshot.get_html_details_context()

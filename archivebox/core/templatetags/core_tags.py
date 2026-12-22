@@ -819,11 +819,11 @@ def snapshot_base_url(context, snapshot) -> str:
 
 @register.simple_tag(takes_context=True)
 def snapshot_detail_url(context, snapshot) -> str:
-    """Keep the trusted snapshot detail page on web.*, not the replay host."""
+    """Use the live detail route or the exported index for offline captures."""
     if context.get("STATIC_EXPORT"):
         return _snapshot_url_for_context(context, snapshot, "index.html")
     return build_snapshot_detail_url(
-        snapshot.archive_path_from_db,
+        snapshot,
         request=context.get("request"),
         config=context.get("CONFIG"),
     )

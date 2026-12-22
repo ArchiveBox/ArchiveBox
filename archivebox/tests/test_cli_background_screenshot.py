@@ -5,6 +5,7 @@ import json
 import os
 import sqlite3
 import subprocess
+from itertools import pairwise
 
 import pytest
 
@@ -46,19 +47,16 @@ def test_cli_crawl_captures_background_screenshots(tmp_path, browser_runtime):
 
 
 @pytest.mark.timeout(180, func_only=True)
-def test_breadth_first_downloads_before_navigation_and_hashes_after_cleanup(initialized_archive, recursive_test_site, browser_runtime):
-    from itertools import pairwise
-
+@pytest.mark.parametrize("algorithm", ["urls-one-by-one", "urls-all-at-once"])
+def test_downloads_are_hashed_after_cleanup(initialized_archive, recursive_test_site, browser_runtime, algorithm):
     from archivebox.tests.conftest import run_archivebox_cmd, run_queued_crawls
 
-    env = {**os.environ, "ABXPKG_LIB_DIR": str(browser_runtime["lib_dir"]), "ARCHIVEBOX_BREADTH_FIRST": '{"chrome":1,"wget":2,"git":1}'}
+    env = {**os.environ, "ABXPKG_LIB_DIR": str(browser_runtime["lib_dir"])}
     env.update(resolve_abxpkg_chrome_env(browser_runtime["lib_dir"], env))
-    # These URLs are eligible together on a parallel runner. They share a
-    # hostname, so even the early downloads must wait for the previous seal.
     urls = [recursive_test_site["root_url"], *recursive_test_site["child_urls"][:2]]
     plugins = "--plugins=title,wget,git,headers,staticfile,hashes"
     captured = run_archivebox_cmd(
-        ["add", "--bg", "--crawl-algorithm=urls-all-at-once", plugins, "--crawl-max-concurrent-snapshots=2", *urls],
+        ["add", "--bg", plugins, "--crawl-max-concurrent-snapshots=2", f"--crawl-algorithm={algorithm}", *urls],
         cwd=initialized_archive,
         env=env,
     )
@@ -82,11 +80,12 @@ def test_breadth_first_downloads_before_navigation_and_hashes_after_cleanup(init
             assert results["git"][0] == results["staticfile"][0] == "noresults"
             intervals.append((min(start for _, _, start, _ in rows), results["hashes"][2]))
             for plugin in ("wget", "git"):
-                assert results[plugin][1] < results["chrome"][1]
+                if algorithm == "urls-all-at-once":
+                    assert results[plugin][1] < results["chrome"][1]
                 assert results[plugin][2] <= results["hashes"][1]
-    intervals.sort()
-    for earlier, later in pairwise(intervals):
-        assert earlier[1] <= later[0]
+    if algorithm == "urls-all-at-once":
+        for earlier, later in pairwise(sorted(intervals)):
+            assert earlier[1] <= later[0]
     manifests = list((initialized_archive / "archive" / "users").glob("*/snapshots/**/hashes/hashes.json"))
     assert len(manifests) == len(urls)
     for manifest in manifests:
@@ -94,7 +93,7 @@ def test_breadth_first_downloads_before_navigation_and_hashes_after_cleanup(init
 
 
 @pytest.mark.timeout(180, func_only=True)
-def test_streaming_html_discovery(initialized_archive, recursive_test_site, browser_runtime):
+def test_recursive_crawl_hashes_complete_parser_outputs_at_url_limit(initialized_archive, recursive_test_site, browser_runtime):
     from archivebox.tests.conftest import run_archivebox_cmd, run_queued_crawls
 
     env = {**os.environ, "ABXPKG_LIB_DIR": str(browser_runtime["lib_dir"]), "CRAWL_MAX_CONCURRENT_SNAPSHOTS": "5"}
@@ -109,12 +108,12 @@ def test_streaming_html_discovery(initialized_archive, recursive_test_site, brow
     with sqlite3.connect(initialized_archive / "index.sqlite3") as db:
         depths = db.execute("SELECT depth, count(*) FROM core_snapshot WHERE status='sealed' GROUP BY depth").fetchall()
         assert depths == [(0, 1), (1, 3), (2, 1)]
+        assert db.execute("SELECT count(*) FROM core_snapshot WHERE url LIKE '%/favicon.ico'").fetchone() == (0,)
         assert db.execute(
             "SELECT count(*) FROM core_snapshot s JOIN core_archiveresult r ON r.snapshot_id=s.parent_snapshot_id "
             "WHERE r.plugin='parse_html_urls' AND s.created_at < r.start_ts",
         ).fetchone() == (4,)
-
-        # A full queue may end early discovery, never the final parser. Its
+        # The crawl limit applies to new snapshots, not parser outputs. Its
         # on-disk output must still include even the two unvisited deep URLs.
         assert db.execute(
             "SELECT count(*) FROM core_archiveresult d JOIN core_archiveresult p USING(snapshot_id) "
@@ -126,4 +125,7 @@ def test_streaming_html_discovery(initialized_archive, recursive_test_site, brow
         data = path.read_bytes()
         assert {"path": "parse_html_urls/urls.jsonl", "hash": hashlib.sha256(data).hexdigest(), "size": len(data)} in manifest["files"]
         links.update(json.loads(line)["url"] for line in data.splitlines())
-    assert links == set(recursive_test_site["child_urls"] + recursive_test_site["deep_urls"])
+    # The parser records assets too, but they never consume a crawl slot.
+    assert links == set(recursive_test_site["child_urls"] + recursive_test_site["deep_urls"]) | {
+        recursive_test_site["root_url"] + "favicon.ico",
+    }

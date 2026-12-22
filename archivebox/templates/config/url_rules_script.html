@@ -36,6 +36,7 @@
         if (action === 'preview') {
             const setting = key => form?.querySelector(`.plugin-config-input[data-config-key="${key}"]`)?.value || '';
             payload = {allowlist: setting('URL_ALLOWLIST'), denylist: setting('URL_DENYLIST'), urls: widget.querySelector('[data-rule-urls]').value};
+            payload.default_denylist = form?.querySelector('.plugin-config-input[data-config-key="DEFAULT_URL_DENYLIST"]')?.value ?? form?.dataset.defaultDenylist ?? widget.dataset.defaultDenylist;
         } else {
             payload = {entries: widget.querySelector('[data-rule-entries]').value, mode: widget.querySelector('[data-rule-mode]').value};
         }

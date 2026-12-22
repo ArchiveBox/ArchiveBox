@@ -1613,23 +1613,18 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
     @classmethod
     def delete_requested(cls, *, batch_size=100, drain: bool = False, requested_after: datetime | None = None):
         from archivebox.crawls.locks import crawl_lifecycle_lock, owned_crawl_ids
-        from archivebox.misc.db import uses_crawl_claims
 
         # Finish the bounded read before touching files: even an open SELECT
         # cursor can hold a SQLite read lock for the duration of slow cleanup.
         queryset = cls.objects.filter(status=cls.DELETING_STATE).select_related("crawl__created_by").order_by("pk")
         if requested_after is not None:
             queryset = queryset.filter(modified_at__gt=requested_after)
-        if uses_crawl_claims():
-            queryset = queryset.exclude(crawl_id__in=owned_crawl_ids())
+        queryset = queryset.exclude(crawl_id__in=owned_crawl_ids())
         # The daemon's existing filesystem job can drain successive pages.
         # Keyset iteration advances past failed rows, attempting each only once.
         pending = queryset.paged_iterator(chunk_size=batch_size) if drain else list(queryset[:batch_size])
         for snapshot in pending:
             try:
-                if not uses_crawl_claims():
-                    snapshot.delete()
-                    continue
                 # A peer may already be stopping writers or deleting the
                 # same objects. Recheck the request after admission.
                 with crawl_lifecycle_lock(str(snapshot.crawl_id), blocking=False) as claimed:
@@ -1721,7 +1716,6 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
             current = type(self).objects.select_related("crawl").get(pk=self.pk)
             pending_plugins = {str(name).strip() for name in (current.config or {}).get("RETRY_PLUGINS", []) if str(name).strip()}
             config = {**(current.config or {}), "RETRY_PLUGINS": sorted(pending_plugins | set(plugin_names))}
-            status = current.status if current.status == self.StatusChoices.SEALED else self.StatusChoices.QUEUED
             updated = (
                 type(self)
                 .objects.filter(
@@ -1732,7 +1726,8 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
                 )
                 .update(
                     config=config,
-                    status=status,
+                    status=self.StatusChoices.QUEUED,
+                    downloaded_at=None,
                     retry_at=retry_at,
                     modified_at=timezone.now(),
                 )
@@ -1744,7 +1739,7 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
             raise RuntimeError(f"Snapshot {self.pk} changed repeatedly while scheduling plugins")
 
         self.refresh_from_db()
-        if status in self.RUNNABLE_STATES and self.crawl_id:
+        if self.crawl_id:
             crawl_status = crawl.StatusChoices.STARTED if crawl.status == crawl.StatusChoices.STARTED else crawl.StatusChoices.QUEUED
             crawl.update_and_requeue(status=crawl_status, retry_at=retry_at)
         return True
@@ -1866,11 +1861,14 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
         if self.status == self.StatusChoices.SEALED:
             return True
         now = modified_at or timezone.now()
-        updated = (
-            type(self)
-            .objects.filter(pk=self.pk, retry_at=self.retry_at, status__in=self.OPEN_STATES)
-            .update(status=self.StatusChoices.SEALED, retry_at=None, modified_at=Greatest("modified_at", now))
-        )
+        # Consume the plugin selection in the same write as the seal. A crash
+        # before it must leave the entire request available to the next owner.
+        owned = type(self).objects.filter(pk=self.pk, retry_at=self.retry_at, status=self.status, status__in=self.OPEN_STATES)
+        updates = {}
+        if "RETRY_PLUGINS" in self.config:
+            owned = owned.filter(config=self.config)
+            updates["config"] = {key: value for key, value in self.config.items() if key != "RETRY_PLUGINS"}
+        updated = owned.update(status=self.StatusChoices.SEALED, retry_at=None, modified_at=Greatest("modified_at", now), **updates)
         self.refresh_from_db()
         if updated == 1:
             from archivebox.misc.db import notify_snapshot_sealed
@@ -2974,11 +2972,6 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
             if update_fields:
                 existing_result.save(update_fields=[*update_fields, "modified_at"])
             return
-
-        if plugin.startswith("search_backend_"):
-            # A source collection's search index is not part of the capture.
-            # Keep the hook pending until the destination runs --index-only.
-            status = ArchiveResult.StatusChoices.QUEUED
 
         # Machine.current() can probe the host and sanitize config. Do that before
         # atomic() so the transaction below only covers the two related row writes.
@@ -4762,9 +4755,7 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
             "is_archived": self.is_archived,
             "archive_path": self.static_archive_path if static_export else self.archive_path_from_db,
             "archive_url": (
-                build_snapshot_index_path(self.static_archive_path, prefix="./")
-                if static_export
-                else build_snapshot_detail_url(self.archive_path_from_db)
+                build_snapshot_index_path(self.static_archive_path, prefix="./") if static_export else build_snapshot_detail_url(self)
             ),
             "output_dir": self.output_dir,
             "link_dir": self.output_dir,  # backwards compatibility alias

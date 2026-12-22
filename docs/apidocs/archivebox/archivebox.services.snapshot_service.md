@@ -103,7 +103,7 @@
 ```
 ````
 
-````{py:function} prepare_completed_snapshot(snapshot_id: str, *, owned_retry_at, was_sealed: bool, error: str = '')
+````{py:function} prepare_completed_snapshot(snapshot_id: str, *, owned_retry_at, error: str = '')
 :canonical: archivebox.services.snapshot_service.prepare_completed_snapshot
 
 ```{autodoc2-docstring} archivebox.services.snapshot_service.prepare_completed_snapshot
@@ -117,7 +117,7 @@
 ```
 ````
 
-````{py:function} finalize_completed_snapshot(snapshot_id: str, *, owned_retry_at, was_sealed: bool, consumed_retry_plugins: list[str] | None = None, published_modified_at: datetime.datetime | None = None, error: str = '') -> None
+````{py:function} finalize_completed_snapshot(snapshot_id: str, *, owned_retry_at, consumed_retry_plugins: list[str] | None = None, published_modified_at: datetime.datetime | None = None, error: str = '') -> None
 :canonical: archivebox.services.snapshot_service.finalize_completed_snapshot
 
 ```{autodoc2-docstring} archivebox.services.snapshot_service.finalize_completed_snapshot

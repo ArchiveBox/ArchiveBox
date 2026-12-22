@@ -240,6 +240,7 @@
         url_filters_only_new: 'ONLY_NEW',
     };
     const initialPersona = personaSelect?.value || '';
+    form.dataset.defaultDenylist = embeddedPersona(initialPersona)?.effective_config.DEFAULT_URL_DENYLIST ?? '';
     let appliedPersona = initialPersona;
     let personaRequest = null;
     let lockedPersonaControls = [];
@@ -472,6 +473,7 @@
 
     function applyPersonaConfig(personaName, {config, effective_config: effectiveConfig, binary_urls: binaryUrls}) {
         appliedPersona = personaName;
+        form.dataset.defaultDenylist = effectiveConfig.DEFAULT_URL_DENYLIST ?? '';
         updatePersonaButtonHighlights(personaName);
         const concurrencyInput = document.querySelector('input[name="crawl_max_concurrent_snapshots"]');
         const concurrencyValue = effectiveConfig.CRAWL_MAX_CONCURRENT_SNAPSHOTS;
@@ -694,6 +696,11 @@
     }
 
     function getFilterState(url) {
+        // Inherited rules are edited on the machine or persona, never copied
+        // into the crawl's additional exclusions.
+        if (splitFilterPatterns(form.dataset.defaultDenylist).some(pattern => patternMatchesURL(url, pattern))) {
+            return {status: 'denied', message: 'Matches an exclusion.', inherited: true};
+        }
         const allowPatterns = splitFilterPatterns(form.elements.url_filters_allowlist.value);
         const denyPatterns = splitFilterPatterns(form.elements.url_filters_denylist.value);
 
@@ -968,7 +975,7 @@
             // A custom rule can cover many pages. Let the user inspect the
             // specific match before changing which other pages are excluded.
             const customExclusion = match.filter.status === 'denied' && !excluded.length;
-            const controlsHTML = customExclusion
+            const controlsHTML = match.filter.inherited ? '' : customExclusion
                 ? `<button type="button" class="detected-url-toggle-btn" data-edit-exclusion="${escapeHTML(match.filter.pattern).replaceAll('"', '&quot;')}">Edit exclusion</button>`
                 : (excluded.length ? excluded : controls).map(control => {
                     const title = filtered ? 'Add ' + control.label + ' to crawl scope' : control.active ? control.titleRemove : control.titleAdd;

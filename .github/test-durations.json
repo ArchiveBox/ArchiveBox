@@ -121,7 +121,7 @@
     "archivebox/tests/test_cli_status.py": 46,
     "archivebox/tests/test_cli_tag.py": 12,
     "archivebox/tests/test_cli_update.py": 62,
-    "archivebox/tests/test_cli_update_reindex_snapshots.py": 84,
+    "archivebox/tests/test_cli_update_rescan.py": 84,
     "archivebox/tests/test_cli_update_unattributed_outputs.py": 38,
     "archivebox/tests/test_cli_version.py": 81,
     "archivebox/tests/test_collection_dedupe.py": 22,

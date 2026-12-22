@@ -151,8 +151,8 @@ def test_browser_reuses_telemetry_between_real_samples(admin_user, crawl, live_s
     machine.save(update_fields=["config"])
     peer = _create_machine()
     stats = {"sampled_at": time.time(), "cpu_count": 4, "cpu_load": [1, 2, 3], "mem_virt_used_pct": 50}
-    for node, free in [(machine, 25), (peer, 0.5)]:
-        Machine.objects.filter(pk=node.pk).update(stats={**stats, "disk_data_free_gb": free})
+    for node, name, free in [(machine, "lime", 25), (peer, "lemon", 0.5)]:
+        Machine.objects.filter(pk=node.pk).update(stats={**stats, "node": name, "disk_data_free_gb": free})
         Process.objects.create(machine=node, process_type="hook")
     cache.clear()
     with sync_playwright() as playwright:
@@ -169,7 +169,19 @@ def test_browser_reuses_telemetry_between_real_samples(admin_user, crawl, live_s
             nodes = page.locator("#metric-nodes")
             expect(nodes).to_be_visible()
             expect(nodes).to_have_text("1/2 nodes healthy | 1 low disk")
-            assert "test-host" in nodes.get_attribute("title")
+            assert "test-host" in nodes.get_attribute("aria-label")
+            tooltip = page.locator("#metric-nodes-tooltip")
+            nodes.hover()
+            expect(tooltip).to_be_visible()
+            expect(tooltip).to_contain_text(f"lime ({machine.hostname}) · healthy")
+            expect(tooltip).to_contain_text("lemon (test-host) · low disk")
+            tooltip.screenshot(path=str(tmp_path / "node-tooltip.png"))
+            resources.hover()
+            expect(tooltip).to_be_hidden()
+            nodes.focus()
+            expect(tooltip).to_be_visible()
+            nodes.press("Escape")
+            expect(tooltip).to_be_hidden()
             page.locator("#progress-monitor .header-bar").screenshot(path=str(tmp_path / "nodes.png"))
             before = resources.text_content()
             page.evaluate("""() => {

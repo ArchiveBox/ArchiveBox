@@ -29,6 +29,10 @@ def test_reload_restarts_only_server_runner_once(initialized_archive, recursive_
         server=True,
         port=port,
         SEARCH_BACKEND_ENGINE="sqlite",
+        # The server worker has its own selector, independent of add --plugins.
+        PLUGINS="chrome",
+        USE_CHROME="True",
+        SAVE_WGET="False",
         CHROME_DELAY_AFTER_LOAD="60",
         CHROME_TIMEOUT="120",
         CHROME_HEADLESS="True",

@@ -75,7 +75,7 @@ def url_rules_preview(request):
         payload = json.loads(request.body)
         if not isinstance(payload, dict):
             raise ValueError("Expected an object.")
-        for key in ("entries", "mode", "allowlist", "denylist", "urls"):
+        for key in ("entries", "mode", "allowlist", "denylist", "default_denylist", "urls"):
             if key in payload and not isinstance(payload[key], str):
                 raise ValueError(f"{key} must be text.")
         if "entries" in payload:
@@ -83,8 +83,12 @@ def url_rules_preview(request):
     except (ValueError, UnicodeError) as error:
         return JsonResponse({"error": str(error)}, status=400)
 
+    from archivebox.config.common import get_config
+
     allowlist = Crawl.split_filter_patterns(payload.get("allowlist", ""))
-    denylist = Crawl.split_filter_patterns(payload.get("denylist", ""))
+    # The editor can preview an unsaved persona override, including an empty one.
+    defaults = payload["default_denylist"] if "default_denylist" in payload else get_config().DEFAULT_URL_DENYLIST
+    denylist = Crawl.effective_url_denylist({"DEFAULT_URL_DENYLIST": defaults, "URL_DENYLIST": payload.get("denylist", "")})
     errors = url_rule_errors(allowlist, denylist)
     crawl = Crawl()
     results = []

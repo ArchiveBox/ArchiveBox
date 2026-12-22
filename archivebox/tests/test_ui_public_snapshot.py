@@ -10,7 +10,7 @@ from lxml.html import fromstring
 from django.test import override_settings
 
 from archivebox.core.middleware import ADMIN_LOGIN_HINT_COOKIE
-from archivebox.tests.conftest import WEB_TEST_HOST
+from archivebox.tests.conftest import WEB_TEST_HOST, set_machine_config
 from archivebox.tests.conftest import (
     cli_env,
     create_admin_and_token,
@@ -408,14 +408,14 @@ class TestPublicIndex:
 
     @override_settings(PUBLIC_INDEX=True)
     @pytest.mark.parametrize("smart", [False, True])
-    def test_public_folder_pages_reuse_indexed_visibility(self, client, admin_user, settings, smart):
+    def test_public_folder_pages_reuse_indexed_visibility(self, client, admin_user, smart):
         from django.db import connection
         from django.test.utils import CaptureQueriesContext
 
         from archivebox.core.models import Folder, Snapshot
         from archivebox.crawls.models import Crawl
 
-        settings.CONFIG = settings.CONFIG.model_copy(update={"SNAPSHOTS_PER_PAGE": 10})
+        set_machine_config(SNAPSHOTS_PER_PAGE=10)
         folder = Folder.objects.create(
             name="Public page regression",
             rules={"field": "title", "lookup": "exact", "value": "folder-match", "sort": "timestamp"} if smart else None,

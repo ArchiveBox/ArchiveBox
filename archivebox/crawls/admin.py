@@ -301,7 +301,7 @@ def render_snapshots_list(snapshots_qs, request=None, crawl=None, page_size=50, 
 
         # Format date
         date_str = snapshot.created_at.strftime("%Y-%m-%d %H:%M") if snapshot.created_at else "-"
-        detail_url = build_snapshot_detail_url(snapshot.archive_path_from_db, request=request)
+        detail_url = build_snapshot_detail_url(snapshot, request=request)
         favicon_url = build_snapshot_role_output_url(
             snapshot,
             "list_icon",
@@ -520,6 +520,7 @@ class CrawlAdminForm(forms.ModelForm):
         self.initial["url_filters"] = {
             "allowlist": config.get("URL_ALLOWLIST", ""),
             "denylist": config.get("URL_DENYLIST", ""),
+            "default_denylist": config.get("DEFAULT_URL_DENYLIST"),
             "same_domain_only": derived_filter_toggles["same_domain_only"],
             "subpaths_only": derived_filter_toggles["subpaths_only"],
             "only_new": effective_only_new,

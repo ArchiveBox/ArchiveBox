@@ -150,11 +150,12 @@ def test_live_server_keeps_http_runtime_while_update_runs_real_sqlite_indexer(tm
         assert pid_is_alive(runner_pid_before)
 
         with use_archivebox_db(tmp_path):
-            indexed_results = list(
-                ArchiveResult.objects.filter(plugin="search_backend_sqlite").values_list("status", flat=True),
-            )
-        assert indexed_results
-        assert all(status in ArchiveResult.FINAL_STATES for status in indexed_results)
+            assert not ArchiveResult.objects.filter(plugin="search_backend_sqlite").exists()
+            expected = {pk.hex for pk in Snapshot.objects.filter(status="sealed").values_list("pk", flat=True)}
+        import sqlite3
+
+        with sqlite3.connect(tmp_path / "search.sqlite3") as db:
+            assert expected and {row[0] for row in db.execute("SELECT snapshot_id FROM search_index")} == expected
 
         stop_archivebox_process(server, signal.SIGTERM)
         server = None
@@ -235,7 +236,7 @@ def test_live_repeated_server_startups_take_over_cleanly(tmp_path, initialized_a
 
 @pytest.mark.timeout(420)
 def test_live_background_add_survives_server_exit_and_foreground_run_reclaims(tmp_path, initialized_archive, recursive_test_site):
-    env = cli_env(live=True, SEARCH_BACKEND_ENGINE="sqlite")
+    env = cli_env(live=True, wget=True, SEARCH_BACKEND_ENGINE="sqlite")
     port = get_free_port()
     server = None
     server2 = None

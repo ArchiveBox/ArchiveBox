@@ -394,6 +394,7 @@ See <a href="#cli-usage">below</a> for usage examples using the CLI, Web UI, or 
 <li><a href="https://aws.amazon.com/marketplace/pp/Linnovate-Open-Source-Innovation-Support-For-Archi/B08RVW6MJ2"><img src="https://img.shields.io/badge/Unmanaged_VPS-AWS-%23ee8135.svg?style=flat" height="22px"/></a> (USD $60-200+/mo)</li>
 <li><a href="https://azuremarketplace.microsoft.com/en-us/marketplace/apps/meanio.archivebox?ocid=gtmrewards_whatsnewblog_archivebox_vol118"><img src="https://img.shields.io/badge/Unmanaged_VPS-Azure-%237cb300.svg?style=flat" height="22px"/></a> (USD $60-200+/mo)</li>
 <li><a href="https://weeny.cloud/deploy/archivebox"><img src="https://img.shields.io/badge/Unmanaged_VPS-Weeny.Cloud-%23161616.svg?style=flat" alt="Unmanaged VPS: Weeny Cloud" height="22px"/></a> (USD $8/mo, <a href="https://weeny.cloud/pricing">pricing</a>)</li>
+<li><a href="https://nocthost.com/apps/archivebox"><img src="https://img.shields.io/badge/Unmanaged_VPS-NoctHost-%23161616.svg?style=flat" alt="Unmanaged VPS: NoctHost" height="22px"/></a> (USD $12/mo for 2 GB RAM, <a href="https://nocthost.com/nocthost-cloud">pricing</a>)</li>
 <br/>
 <sub><i>Referral links marked 🎗 provide $5-10 of free credit for new users and help pay for our <a href="https://demo.archivebox.io">demo server</a> hosting costs.</i></sub>
 </ul>
@@ -954,8 +955,8 @@ archivebox config --set SERVER_SECURITY_MODE=safe-onedomain-nojsreplay
 </code></pre>
 
 <blockquote>
-<p><em>NOTE: Only the <code>wget</code> &amp; <code>dom</code> extractor methods execute archived JS when viewing snapshots, all other archive methods produce static output that does not execute JS on viewing.</em><br/>
-<em>If you do not need JavaScript-capable replay at all, you can also disable those extractors with:<br/> <code>archivebox config --set WGET_ENABLED=False DOM_ENABLED=False</code>.</em></p>
+<p>Treat HTML from every extractor as untrusted. In <code>safe-onedomain-nojsreplay</code>, saved HTML previews block scripts and inline event handlers. Interactive WACZ replay can run captured JavaScript in a separate sandboxed frame with an opaque origin.</p>
+<p>For confidential collections, set <code>PERMISSIONS=private</code> for new snapshots and verify the permissions of existing snapshots. Hiding the public index alone still leaves public and unlisted snapshots accessible by direct link.</p>
 </blockquote>
 
 <h4>Learn More</h4>

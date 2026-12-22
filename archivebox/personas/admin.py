@@ -198,8 +198,18 @@ class PersonaAdmin(ConfigEditorMixin, BaseModelAdmin):
         if form.is_valid():
             from django.core.exceptions import ValidationError
 
+            from archivebox.storage.inputs import PERSONA_FILES, PersonaChanged, refresh_persona
+            from archivebox.storage.personas import publish_profile
+
             try:
-                form.apply(persona)
+                persona.ensure_dirs()
+                with persona.lock_runtime_for_crawl():
+                    refresh_persona(persona, profile=True)
+                    form.apply(persona)
+                    if not inspecting:
+                        publish_profile(persona, PERSONA_FILES)
+            except PersonaChanged as error:
+                form.add_error(None, str(error))
             except ValidationError as error:
                 form.add_error(None, error)
             except ValueError:
@@ -230,10 +240,12 @@ class PersonaAdmin(ConfigEditorMixin, BaseModelAdmin):
             raise PermissionDenied
 
         from archivebox.config.common import is_sensitive_config_key
+        from archivebox.storage.inputs import PERSONA_KEY
 
         # Browser-state references would make the new persona reuse the source's
         # identity even without copying files. Credentials stay write-only.
         identity_keys = {
+            PERSONA_KEY,
             "COOKIES_FILE",
             "AUTH_STORAGE_FILE",
             "CHROME_USER_DATA_DIR",

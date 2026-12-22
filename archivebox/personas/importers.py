@@ -560,6 +560,7 @@ def import_persona_from_source(
     # Stage all work before replacing an existing, working identity.
     persona.ensure_dirs()
     result = PersonaImportResult(source=source)
+    auth_payload = None
     expected_cookies = 0
     browser_binary = None
     native_cookie_browsers = {"chrome", "chromium", "brave", "edge", "vivaldi", "opera", "opera_gx"}
@@ -637,25 +638,34 @@ def import_persona_from_source(
                 result.cookie_count = len((auth_payload or {}).get("cookies", []))
             if capture_storage:
                 result.storage_captured = True
-            # Keep full CDP cookie attributes (sameSite, httpOnly, partition keys)
-            # as well as cookies.txt for non-browser extractors.
-            result.user_agent_imported = _apply_imported_user_agent(persona, auth_payload)
 
-        if result.profile_copied:
-            target = Path(persona.CHROME_USER_DATA_DIR)
-            if target.exists():
-                shutil.rmtree(target)
-            staged_profile.rename(target)
-        from archivebox.storage.inputs import publish_persona
+        from django.db import transaction
+        from archivebox.storage.inputs import publish_persona, refresh_persona
+        from archivebox.storage.personas import publish_profile
 
-        written = []
-        for filename in ("cookies.txt", "auth.json"):
-            exported = stage / filename
-            if exported.exists():
-                exported.chmod(0o600)
-                exported.replace(persona.path / filename)
-                written.append(filename)
-    publish_persona(persona, written)
+        with persona.lock_runtime_for_crawl():
+            refresh_persona(persona, profile=result.profile_copied)
+            if import_cookies or capture_storage:
+                result.user_agent_imported = _apply_imported_user_agent(persona, auth_payload)
+            if result.profile_copied:
+                target = Path(persona.CHROME_USER_DATA_DIR)
+                if target.exists():
+                    shutil.rmtree(target)
+                staged_profile.rename(target)
+
+            # Keep full CDP cookie attributes in addition to cookies.txt.
+            written = []
+            for filename in ("cookies.txt", "auth.json"):
+                exported = stage / filename
+                if exported.exists():
+                    exported.chmod(0o600)
+                    exported.replace(persona.path / filename)
+                    written.append(filename)
+
+            # Django admin wraps creation in a transaction. Never transfer a
+            # profile until that transaction commits and releases its locks.
+            publish = publish_profile if result.profile_copied else publish_persona
+            transaction.on_commit(lambda: publish(persona, written))
     return result
 
 

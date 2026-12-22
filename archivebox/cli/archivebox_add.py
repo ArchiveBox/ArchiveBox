@@ -160,7 +160,10 @@ def add(
     effective_persona_config = get_config(persona=persona_obj)
 
     crawl_config = {
+        # Both visibility and expiration are assigned when add creates the
+        # crawl, before a worker (possibly on another machine) can claim it.
         "PERMISSIONS": str(effective_persona_config.PERMISSIONS),
+        "DELETE_AFTER": effective_persona_config.DELETE_AFTER,
         **({"INDEX_ONLY": True} if index_only else {}),
         **({"PLUGINS": plugins} if plugins else {}),
         # An explicit value can match this node and differ on the owner.
@@ -170,8 +173,10 @@ def add(
         **({"CRAWL_TIMEOUT": crawl_timeout} if supplied_limits["CRAWL_TIMEOUT"] is not None else {}),
         **({"SNAPSHOT_MAX_SIZE": snapshot_max_size} if supplied_limits["SNAPSHOT_MAX_SIZE"] is not None else {}),
         **({"PARSER": parser} if parser != "auto" else {}),
-        **({"URL_ALLOWLIST": url_allowlist} if url_allowlist else {}),
-        **({"URL_DENYLIST": url_denylist} if url_denylist else {}),
+        # Discovery can run on a different node. Freeze the submitting
+        # environment's URL boundaries before any links are queued.
+        "URL_ALLOWLIST": url_allowlist or effective_persona_config.URL_ALLOWLIST,
+        "URL_DENYLIST": url_denylist or effective_persona_config.URL_DENYLIST,
     }
     # Caller-supplied overrides (e.g. {"ONLY_NEW": False}) are the highest
     # priority for crawl-frozen keys. Runtime-derived execution keys are

@@ -17,7 +17,7 @@ from abx_plugins.plugins.base.utils import build_config_model
 from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, TypeAdapter, create_model, field_validator, model_validator
 from pydantic_settings import SettingsConfigDict
 
-from archivebox.plugins.discovery import get_plugin_config_resolver
+from archivebox.plugins.discovery import get_plugin_config_resolver, get_search_backends
 from archivebox.plugins.selection import parse_plugin_selection
 
 from .allauth import AllauthConfig
@@ -256,7 +256,8 @@ class DatabaseConfig(BaseConfigSet):
         alias="ARCHIVEBOX_DATABASE_ENGINE",
         pattern=r"(?i)^(sqlite|postgres|postgresql)$",
     )
-    DATABASE_NAME: str = Field(default=str(CONSTANTS.DATABASE_FILE), alias="ARCHIVEBOX_DATABASE_NAME")
+    # A process can select a collection after importing this schema.
+    DATABASE_NAME: str = Field(default_factory=lambda: str(CONSTANTS.DATABASE_FILE), alias="ARCHIVEBOX_DATABASE_NAME")
     DATABASE_HOST: str = Field(default="127.0.0.1", alias="ARCHIVEBOX_DATABASE_HOST")
     DATABASE_PORT: int = Field(default=5432, alias="ARCHIVEBOX_DATABASE_PORT", ge=1, le=65535)
     DATABASE_USER: str = Field(default="archivebox", alias="ARCHIVEBOX_DATABASE_USER")
@@ -351,14 +352,79 @@ class ArchivingConfig(BaseConfigSet):
     def empty_cookie_file_is_unset(cls, value):
         return None if isinstance(value, str) and not value.strip() else value
 
-    URL_DENYLIST: str = Field(
+    # Match action endpoints on their own hosts. Words such as "vote", "share"
+    # and "post" also occur in article paths and nested URLs on unrelated sites.
+    DEFAULT_URL_DENYLIST: str = Field(
         default=(
-            r"\.(css|otf|ttf|woff|woff2|gstatic\.com|googleapis\.com/css)(\?.*)?$"
-            r"|^https?://news\.ycombinator\.com/(?:vote|hide)/?(?:[?#]|$)"
+            r"^https?://(?:"
+            r"(?:[\w-]+\.)*(?:gstatic\.com|googleapis\.com/css)|fonts\.googleapis\.com/(?:css2|icon)|"
+            r"news\.ycombinator\.com/(?:vote|hide|unhide|reply|fave|flag|submitlink|login|logout)"  # codespell:ignore fave
+            r"|(?:(?:www|old|new)\.)?reddit\.com/(?:(?:r/[^/?#]+/)?submit|message/compose|api/(?:vote|save|unsave|hide|unhide|report))"
+            # Only the analytics button is disposable. Quotes, replies and
+            # edit histories can lead to other posts or different content.
+            r"|(?:(?:www|mobile)\.)?(?:twitter|x)\.com/(?:intent/(?:like|favorite|retweet|follow|tweet|post)|compose/(?:tweet|post)"
+            r"|share|messages/compose|i/jf/onboarding/web|i/flow/(?:login|signup)|(?:[A-Za-z0-9_]+|i/web)/status/[0-9]+/analytics)"
+            r"|platform\.twitter\.com/widgets/(?:tweet_button|widget_iframe)\.[\w.-]+\.html"
+            r"|bsky\.app/intent/compose|(?:www\.)?threads\.(?:net|com)/intent/post"
+            r"|(?:(?:www|m|[a-z]{2}-[a-z]{2})\.)?facebook\.com/(?:share\.php|(?:sharer/)?sharer\.php|dialog/share|"
+            r"(?:v[0-9]+\.[0-9]+/)?plugins/(?:like|share_button)\.php)"
+            r"|(?:www\.)?linkedin\.com/(?:shareArticle|sharing/share-offsite|cws/share|messaging/compose|signup/cold-join)"
+            r"|accounts\.google\.com/(?:ServiceLogin|AccountChooser|Logout|gsi/button)"
+            r"|widgets\.wp\.com/likes(?:/master\.html)?"
+            r"|(?:stackoverflow\.com|[\w.-]+\.stackexchange\.com|serverfault\.com|superuser\.com|askubuntu\.com|mathoverflow\.net)/posts/[0-9]+/edit"
+            r"|(?:www\.)?pinterest\.com/pin/create/(?:button|link)"
+            r"|(?:t\.me|telegram\.me)/share/url|(?:api|web)\.whatsapp\.com/send"
+            r"|(?:www\.|draft\.)?blogger\.com/(?:comment/delete|share-post)/[0-9]+/[0-9]+"
+            r"|github\.com/(?:login|signup|contact/report-(?:content|abuse))"
+            r"|(?:www\.)?instagram\.com/accounts/login|medium\.com/m/signin|stackoverflow\.com/users/(?:login|signup)"
+            r"|(?:www\.)?amazon\.com/ap/(?:signin|register)|data\.amazon\.com/api/marketplaces/[^/?#]+/cart/carts/retail/items"
+            r"|www\.googletagmanager\.com/(?:gtag/js|ns\.html)|[^/?#]+/(?:[^/?#]+/)?wp-login\.php"
+            # These are player probes and telemetry. Leave media streams,
+            # captions, and redirect links to actual destinations eligible.
+            r"|[\w.-]+\.googlevideo\.com/(?:initplayback|generate_204)"
+            r"|(?:(?:www|m|s)\.)?youtube\.com/(?:ytcs/(?:adinteraction|adview)|pcs/activeview|generate_204|"
+            r"api/stats/(?:ads|atr|delayplay|playback|qoe|watchtime))"
+            r"|sponsored-ads\.amazon\.com/(?:imp|px)|ad\.doubleclick\.net/ddm/(?:activity|trackimp)/[^?#]*"  # codespell:ignore doubleclick
+            r"|ade\.googlesyndication\.com/ddm/activity(?:_ext)?/[^?#]*|pagead2\.googlesyndication\.com/activeview_ext"
+            r"|newassets\.hcaptcha\.com/captcha/[^?#]+/static/hcaptcha\.html"
+            r"|[^/?#]+/cdn-cgi/l/email-protection|[^/?#]+/(?:[^/?#]+/)?wp-comments-post\.php"
+            # Extensionless assets are easy to confuse with pages. Match the
+            # resource endpoint and its parameters, not whole CDN domains.
+            r"|(?:www\.)?redditstatic\.com/js/concat|qsbr\.cf2\.quoracdn\.net/[^?#]+\.webpack"
+            r"|combo\.staticflickr\.com/zz/combo(?=\?[^#]*\.(?:js|css)(?:&|$))"
+            r"|(?:[\w-]+\.)*(?:wikipedia|wiktionary|wikimedia)\.org/w/load\.php(?=\?(?:[^#]*&)?modules=)"
+            r"|wikimedia\.org/api/rest_v1/media/math/render/(?:svg|png)/[0-9a-f]+"
+            r"|[^?#]+/_next/image(?=\?(?:[^#]*&)?url=)(?=\?(?:[^#]*&)?w=[0-9]+)"
+            r"|[^/?#]+/cdn-cgi/(?:image|imagedelivery)/[^?#]+"
+            r"|[^/?#]+/dims[0-9]+/default/[^?#]*/(?:crop|resize)/[^?#]+(?=\?(?:[^#]*&)?url=)"
+            r"|opengraph\.githubassets\.com/[0-9a-f]+/[^?#]+|camo\.githubusercontent\.com/[0-9a-f]{40,64}/[0-9a-f]+"
+            r"|(?:[^?#]+/wp-json/oembed/1\.0/embed|publish\.(?:x|twitter)\.com/oembed|(?:www\.)?youtube\.com/oembed)(?=\?(?:[^#]*&)?url=)"
+            r")/?(?:[?#]|$)"
+            # Older manifests include XML namespaces followed by encoded
+            # quotes from inline SVG. Keep links to specifications eligible.
+            r"|^https?://(?:www\.)?(?:w3\.org/(?:1999/(?:xhtml|xlink|02/22-rdf-syntax-ns)|2000/(?:svg|01/rdf-schema)"
+            r"|1998/Math/MathML|XML/1998/namespace|2001/XMLSchema(?:-instance)?|2005/Atom|TR/[^?#]+\.dtd)"
+            r"|ogp\.me/ns(?:/[\w-]+)?|purl\.org/(?:dc|DC)/(?:elements/1\.[01]|terms)|xmlns\.com/foaf/0\.1"
+            r"|sitemaps\.org/schemas/sitemap/0\.9)/?(?:[?#]|%2[27]|$)"
+            r"|^https?://(?:[\w-]+\.)*(?:wikipedia|wiktionary|wikimedia)\.org/(?:w/index\.php|wiki/[^?#]+)\?(?:[^#]*&)?action=edit\b"
+            r"|^https?://[^?#]+\?(?:[^#]*&)?(?:replytocom|add-to-cart)=[0-9]+(?:[&#]|$)"
+            # WordPress puts these buttons on the article's own path. Match
+            # only their complete query, leaving share IDs and comments alone.
+            r"|^https?://[^?#]+/\?(?:like_comment=[0-9]+&_wpnonce=\w+|"
+            r"share=(?:twitter|facebook|reddit|telegram|jetpack-whatsapp|linkedin|pinterest|mastodon|bluesky|pocket|tumblr|email|print|x)(?:&nb=1)?)$"
+            r"|^https?://(?:avatars\.githubusercontent\.com/(?:u|in)/|(?:[\w-]+\.)?gravatar\.com/avatar/|yt3\.ggpht\.com/|"
+            r"pbs\.twimg\.com/(?:profile_images|card_img|media)/|www\.googleadservices\.com/pagead/).+"
         ),
-        alias="URL_BLACKLIST",
+        description="Base URL exclusions inherited from the machine or persona. URL_DENYLIST adds crawl-specific exclusions.",
+        json_schema_extra={"x-append": True},
     )
-    URL_ALLOWLIST: str | None = Field(default=None, alias="URL_WHITELIST")
+    URL_DENYLIST: str = Field(default="", alias="URL_BLACKLIST", json_schema_extra={"x-append": True})
+    DISCOVERED_URL_DENYLIST: str = Field(
+        default="",
+        description="Exclude matching links during recursive discovery. Enter domains or regular expressions, one per line.",
+        json_schema_extra={"x-append": True},
+    )
+    URL_ALLOWLIST: str | None = Field(default=None, alias="URL_WHITELIST", json_schema_extra={"x-append": True})
 
     DEFAULT_PERSONA: str = Field(default="Default", json_schema_extra={"scope": _SCOPE_CRAWL_EXECUTION})
     PERMISSIONS: str = Field(
@@ -411,18 +477,35 @@ class ArchivingConfig(BaseConfigSet):
 
     @property
     def URL_ALLOWLIST_PTN(self) -> re.Pattern | None:
-        return re.compile(self.URL_ALLOWLIST, CONSTANTS.ALLOWDENYLIST_REGEX_FLAGS) if self.URL_ALLOWLIST else None
+        return self._compile_url_patterns(self.URL_ALLOWLIST) if self.URL_ALLOWLIST else None
 
     @property
     def URL_DENYLIST_PTN(self) -> re.Pattern:
-        return re.compile(self.URL_DENYLIST, CONSTANTS.ALLOWDENYLIST_REGEX_FLAGS)
+        return self._compile_url_patterns(self.DEFAULT_URL_DENYLIST + "\n" + self.URL_DENYLIST)
+
+    @staticmethod
+    def _compile_url_patterns(value: str) -> re.Pattern:
+        patterns = []
+        for line in value.splitlines():
+            pattern = line.strip()
+            if not pattern:
+                continue
+            # Each rule is independent. A leading (?i) is illegal after an
+            # alternation and must stay scoped to the line that supplied it.
+            if flags := re.match(r"^\(\?([aimsux]+)\)", pattern):
+                pattern = f"(?{flags[1]}:{pattern[flags.end() :]})"
+            elif re.fullmatch(r"[\w.*:-]+", pattern):
+                prefix = "+" if pattern.startswith("*.") else "*"
+                pattern = rf"^https?://(?:[^/?#:.]+\.){prefix}{re.escape(pattern.removeprefix('*.'))}(?::\d+)?(?:[/?#]|$)"
+            patterns.append(pattern)
+        return re.compile("|".join(patterns) or "(?!)", CONSTANTS.ALLOWDENYLIST_REGEX_FLAGS)
 
 
 class SearchBackendConfig(BaseConfigSet):
     toml_section_header: str = "SEARCH_BACKEND_CONFIG"
     _scope: str = PrivateAttr(default=_SCOPE_SERVER)
 
-    SEARCH_BACKEND_ENGINE: str = Field(default="sonic")
+    SEARCH_BACKEND_ENGINE: str = Field(default=next(iter(get_search_backends()), ""))
 
 
 class ArchiveBoxBaseConfig(

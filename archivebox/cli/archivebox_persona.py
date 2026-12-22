@@ -525,6 +525,10 @@ def open_cmd(name: str, headless: bool = False, background: bool = False):
         raise click.ClickException(reason)
     persona = Persona.get_or_create_named(name)
     persona.ensure_dirs()
+    from archivebox.storage.inputs import refresh_persona
+
+    with persona.lock_runtime_for_crawl():
+        refresh_persona(persona, profile=True)
     config = get_config(persona=persona)
     try:
         provider = get_plugin_catalog().find_command("browser-open")

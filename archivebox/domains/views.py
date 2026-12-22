@@ -278,7 +278,7 @@ def index(request):
             row_filters.appendlist("domain", row["scope"])
             snapshot_url = reverse("admin:core_snapshot_changelist") + "?" + row_filters.urlencode()
             original = urlsplit(root.url)
-            domain_url = build_snapshot_detail_url(root.archive_path_from_db, request=request) + "?header=collapsed"
+            domain_url = build_snapshot_detail_url(root, request=request) + "?header=collapsed"
             # Original-domain replay already rewrites saved links without changing
             # capture bytes. Private captures keep the trusted detail-page auth flow.
             if (
@@ -316,8 +316,8 @@ def index(request):
                         (personas[pk] for pk in row.get("persona_ids", ()) if pk in personas),
                         key=lambda item: item["name"].casefold(),
                     ),
-                    "oldest_url": build_snapshot_detail_url(earliest.archive_path_from_db, request=request),
-                    "newest_url": build_snapshot_detail_url(latest.archive_path_from_db, request=request),
+                    "oldest_url": build_snapshot_detail_url(earliest, request=request),
+                    "newest_url": build_snapshot_detail_url(latest, request=request),
                     "favicon": favicon,
                 },
             )

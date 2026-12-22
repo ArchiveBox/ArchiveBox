@@ -65,6 +65,47 @@ def test_upload_reads_one_snapshot_catalog_without_server_cursors(snapshot):
 
 
 @pytest.mark.django_db(transaction=True)
+def test_backfill_requires_the_snapshot_manifest_before_registering_plugin_outputs(snapshot, tmp_path):
+    import click
+    from django.utils import timezone
+    from archivebox.storage.maintenance import update_storage
+
+    result = ArchiveResult.objects.create(
+        snapshot=snapshot,
+        plugin="responses",
+        status="succeeded",
+        output_files={"index.jsonl": {"size": 3}},
+    )
+    snapshot.downloaded_at = timezone.now()
+    snapshot.save(update_fields=["downloaded_at"])
+    assert snapshot.seal()
+    snapshot.write_index_jsonl()
+    root = snapshot.output_dir
+    other = tmp_path / "other-node"
+    root.rename(other)
+    selected = type(snapshot).objects.filter(pk=snapshot.pk)
+    sibling = type(snapshot).objects.create(crawl=snapshot.crawl, url="https://www.postgresql.org/docs/current/")
+    assert sibling.seal()
+    sibling.write_index_jsonl()
+    with pytest.raises(click.ClickException, match="index.jsonl"):
+        update_storage(type(snapshot).objects.filter(pk__in=[snapshot.pk, sibling.pk]), "backfill", batch_size=2)
+    assert not File.objects.filter(snapshot=snapshot).exists()
+    assert Path(File.objects.get(snapshot=sibling).path.path) == sibling.output_dir / "index.jsonl"
+
+    other.rename(root)
+    update_storage(selected, "backfill", batch_size=1)
+    root.rename(other)
+    # A peer can use the registered root without having a local copy.
+    update_storage(selected, "backfill", batch_size=1)
+    rows = File.objects.filter(snapshot=snapshot)
+    assert rows.count() == 2
+    manifest = rows.get(archiveresult=None)
+    assert Path(manifest.path.path) == root / "index.jsonl"
+    assert manifest.size == (other / "index.jsonl").stat().st_size
+    assert Path(rows.get(archiveresult=result).path.path) == root / "responses/index.jsonl"
+
+
+@pytest.mark.django_db(transaction=True)
 def test_backfill_keeps_live_files_when_snapshot_and_result_deleted_after_scan(snapshot):
     from archivebox.storage.inventory import register_files, snapshot_files
 

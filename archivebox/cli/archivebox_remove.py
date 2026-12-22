@@ -80,7 +80,7 @@ def remove(
     started_at = time.monotonic()
     deadline = started_at + timeout if timeout is not None else None
 
-    # Search-index flush touches a separate backend (FTS / sonic), not the
+    # Search-index flush touches a separate backend, not the
     # main index.sqlite3 writer lock, so it's safe to do once up front.
     flush_search_index(snapshots=snapshots)
 

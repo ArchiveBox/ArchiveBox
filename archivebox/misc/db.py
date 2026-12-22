@@ -69,9 +69,9 @@ def is_postgres(config: Any | None = None) -> bool:
 
 
 def uses_crawl_claims() -> bool:
-    # PostgreSQL can span hosts. SQLite replicas must explicitly identify
-    # each container so local takeover never mistakes a peer for a restart.
-    return is_postgres() or bool(os.environ.get("ARCHIVEBOX_MACHINE_ID", "").strip())
+    # A stable, explicit identity opts a runner into keeping whole crawls
+    # across local takeovers. Either database can serve one or many runners.
+    return bool(os.environ.get("ARCHIVEBOX_MACHINE_ID", "").strip())
 
 
 def notify_snapshot_sealed(pk) -> None:
@@ -203,12 +203,12 @@ def _psycopg_connect(dbname: str | None = None, connect_timeout: int = 5):
 def database_exists() -> bool:
     """True if this collection's database has been initialized.
 
-    sqlite: the index.sqlite3 file exists on disk.
+    sqlite: the configured database file exists on disk.
     postgres: the configured database is reachable and contains the
     django_migrations table. Safe to call before Django is set up.
     """
     if not is_postgres():
-        return os.path.isfile(CONSTANTS.DATABASE_FILE)
+        return os.path.isfile(database_display_location())
     try:
         with _psycopg_connect() as conn:
             row = conn.execute("SELECT to_regclass('django_migrations')").fetchone()
@@ -238,14 +238,16 @@ def load_db_machine_configs(config, *, required=False) -> list[dict]:
             ]
         return [value for value in configs if isinstance(value, dict)]
     except Exception as err:
-        if required and is_postgres(config):
-            from psycopg.errors import UndefinedTable
+        if required:
+            # A new collection has no Machine table yet. A read failure on
+            # either backend must never silently drop the bucket or signing key.
+            if is_postgres(config):
+                from psycopg.errors import UndefinedTable
 
-            # Before the first init migration there is no Machine table.
-            # A connection failure, however, must never turn a shared node
-            # into a local collection with a new signing key and no bucket.
-            if not isinstance(err, UndefinedTable):
+                if isinstance(err, UndefinedTable):
+                    return []
                 raise RuntimeError("Cannot load collection settings from PostgreSQL") from err
+            raise RuntimeError("Cannot load collection settings from SQLite") from err
         logging.getLogger(__name__).warning("Unable to read collection settings from DB (%s)", type(err).__name__)
         return []
 
@@ -270,7 +272,9 @@ def load_db_secret(config, *, configs=None) -> str | None:
 def database_display_location() -> str:
     """Human-readable location of the database (file path or postgres DSN)."""
     if not is_postgres():
-        return str(CONSTANTS.DATABASE_FILE)
+        from archivebox.config.common import get_config
+
+        return str(get_config().DATABASE_NAME)
     params = postgres_db_params()
     return f"postgresql://{params['USER']}@{params['HOST']}:{params['PORT']}/{params['NAME']}"
 
@@ -483,7 +487,7 @@ def log_sqlite_lock_holders(console: Any, *, db_path: Path = CONSTANTS.DATABASE_
         if len(holders) > limit:
             console.print(f"[yellow]    ... {len(holders) - limit} more[/yellow]")
     else:
-        console.print("[yellow]    No local process with index.sqlite3 open was visible to this user.[/yellow]")
+        console.print(f"[yellow]    No local process with {db_path.name} open was visible to this user.[/yellow]")
 
 
 def sqlite_lock_error(error: BaseException) -> bool:
@@ -520,14 +524,13 @@ def retry_sqlite_locks(action: Callable[[], Any], *, label: str, stderr: TextIO 
 
         connections.close_all()
         console.print(f"[yellow][*] SQLite database is locked while {label}; retrying in {sleep_for:g}s...[/yellow]")
-        log_sqlite_lock_holders(console)
+        log_sqlite_lock_holders(console, db_path=Path(database_display_location()))
         with console.status("[yellow]Waiting for SQLite database lock to clear...[/yellow]", spinner="dots"):
             time.sleep(sleep_for)
 
 
 @contextmanager
 def migration_lock(stdout: TextIO | None = None):
-    from archivebox.config.paths import get_or_create_working_tmp_dir
     from rich.console import Console
 
     if is_postgres():
@@ -541,16 +544,9 @@ def migration_lock(stdout: TextIO | None = None):
             yield
         return
 
-    if uses_crawl_claims():
-        from archivebox.config.common import get_config
-
-        # Replicas have private temp and socket directories. Put the flock
-        # beside SQLite so every container opens the same inode, even on init.
-        lock_path = Path(get_config().DATABASE_NAME).resolve().with_name("migrate.lock")
-    else:
-        tmp_dir = get_or_create_working_tmp_dir(autofix=True, quiet=False)
-        assert tmp_dir is not None
-        lock_path = tmp_dir / "migrate.lock"
+    # CLI and server can have private temp directories even on the same
+    # host. Every process migrating this file must open the same inode.
+    lock_path = Path(database_display_location()).resolve().with_name("migrate.lock")
     lock_path.parent.mkdir(parents=True, exist_ok=True)
     with lock_path.open("a+") as lock_file:
         try:

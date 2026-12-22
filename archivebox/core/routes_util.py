@@ -11,6 +11,7 @@ from archivebox.config.common import get_config, get_request_config
 
 if TYPE_CHECKING:
     from archivebox.config.common import ArchiveBoxBaseConfig
+    from archivebox.core.models import Snapshot
 
 _SNAPSHOT_ID_RE = re.compile(r"^[0-9a-fA-F-]{8,36}$")
 _SNAPSHOT_SUBDOMAIN_RE = re.compile(r"^snap-(?P<suffix>[0-9a-fA-F]{12})$")
@@ -522,18 +523,25 @@ def get_snapshot_output_anchor(plugin: str, output_path: str) -> str:
 
 
 def build_snapshot_detail_url(
-    archive_path: str,
+    archive_path: Snapshot | str,
     output_path: str = "",
     request=None,
     config: ArchiveBoxBaseConfig | None = None,
     **config_kwargs: Any,
 ) -> str:
-    """Build a request-aware URL for trusted snapshot UI on the web origin."""
+    """Link to snapshot detail, accepting precomputed paths for projected rows."""
+    config = config or (get_request_config(request) if request is not None else get_config(**config_kwargs))
+    if not isinstance(archive_path, str):
+        snapshot = archive_path
+        # With the control plane off, /web/ is deliberately unavailable.
+        # Use the actual ID even for legacy archives whose paths end in a timestamp.
+        if not config.CONTROL_PLANE_ENABLED:
+            return build_snapshot_url(str(snapshot.id), request=request, config=config) + build_snapshot_detail_path("", output_path)
+        archive_path = snapshot.archive_path_from_db
     return build_web_url(
         build_snapshot_detail_path(archive_path, output_path=output_path),
         request=request,
         config=config,
-        **config_kwargs,
     )
 
 

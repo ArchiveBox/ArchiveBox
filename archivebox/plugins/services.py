@@ -1,10 +1,35 @@
 """Run plugin-declared collection services through the existing supervisor."""
 
 import re
+import socket
 import time
 from collections.abc import Callable, Mapping
+from ipaddress import ip_address
 
 from archivebox.plugins.discovery import get_plugin_apps, get_plugin_name
+
+
+def _local_service_host(host: str) -> bool:
+    # A remote outage (including DNS) must never cause a client to create
+    # a competing index, try to bind a peer's address or take over its PID.
+    host = host.strip("[]").lower()
+    if host in ("localhost", socket.gethostname().lower()):
+        return True
+    try:
+        address = ip_address(host)
+    except ValueError:
+        return False
+    if address.is_loopback or address.is_unspecified:
+        return True
+
+    import psutil
+
+    return any(
+        entry.address.split("%")[0] == str(address)
+        for entries in psutil.net_if_addrs().values()
+        for entry in entries
+        if entry.family in (socket.AF_INET, socket.AF_INET6)
+    )
 
 
 def get_plugin_services(config, *, context=None, plugin_names=None):
@@ -44,6 +69,8 @@ def get_plugin_services(config, *, context=None, plugin_names=None):
             if service.get("process_name") is not None and not isinstance(service["process_name"], str):
                 raise ValueError(f"Invalid process name for {name}")
             if context is not None and context not in contexts:
+                continue
+            if service.get("bind") and not _local_service_host(service["bind"][0]):
                 continue
             if name in services:
                 raise ValueError(f"Duplicate plugin service: {name}")

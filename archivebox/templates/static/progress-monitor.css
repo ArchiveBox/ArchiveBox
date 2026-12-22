@@ -117,6 +117,23 @@
     opacity: 0.85;
 }
 #progress-monitor #metric-throughput { --metric-ink: #a5c8ea; }
+#metric-nodes-tooltip {
+    position: fixed;
+    inset: auto;
+    margin: 0;
+    max-width: calc(100vw - 40px);
+    padding: 8px 12px;
+    border: 1px solid #484f58;
+    border-radius: 6px;
+    background: #161b22;
+    box-shadow: 0 4px 16px #0005;
+    color: #e6edf3;
+    white-space: pre-line;
+    overflow-wrap: anywhere;
+    line-height: 1.7;
+    font-variant-numeric: tabular-nums;
+}
+#metric-nodes-tooltip::first-line { color: #a5c8ea; font-weight: 600; }
 #progress-monitor #metric-resources { --metric-ink: #bbc7d5; }
 #progress-monitor #metric-io { --metric-ink: #bcaee0; }
 #progress-monitor #metric-storage { --metric-ink: #93c9b6; }

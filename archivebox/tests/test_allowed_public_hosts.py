@@ -167,7 +167,7 @@ def test_builtin_role_and_original_replay_hosts_keep_existing_routing(snapshot, 
     replay = client.get(f"/singlefile/{output.output_str}", HTTP_HOST=f"snap-{suffix}.archivebox.localhost:5797")
     assert replay.status_code == 200
     body = b"".join(replay.streaming_content) if replay.streaming else replay.content
-    assert b"ArchiveBox consolelog preview fixture" in body
+    assert b"Reading a tide table" in body
     assert client.get("/admin/login/", HTTP_HOST="admin.archivebox.localhost:5797").status_code == 200
     api = client.get("/", HTTP_HOST="api.archivebox.localhost:5797")
     assert api.status_code == 302
@@ -278,8 +278,8 @@ def test_public_alias_previews_render_in_real_browser(snapshot, admin_user, live
             main = page.frame_locator("#main-frame")
             if mode == "safe-subdomains-fullreplay":
                 main = main.frame_locator("#document")
-            main.get_by_text("ArchiveBox consolelog preview fixture", exact=False).wait_for()
-            assert main.get_by_text("ArchiveBox consolelog preview fixture", exact=False).is_visible()
+            main.get_by_text("Reading a tide table", exact=False).wait_for()
+            assert main.get_by_text("Reading a tide table", exact=False).is_visible()
             assert auth_names.isdisjoint(cookie["name"] for cookie in page.context.cookies(f"http://{alias}:{port}/"))
             page.screenshot(path=str(tmp_path / f"{mode}-{alias}.png"))
         assert not any("frame-ancestors" in message for message in errors), errors
@@ -362,15 +362,15 @@ def test_single_domain_saved_html_keeps_source_and_viewer_separate(snapshot, cli
             assert root in directives[kind]
             assert "'self'" not in directives[kind]
         assert "script-src 'none'" in frame["Content-Security-Policy"]
-        assert b"<h1>ArchiveBox consolelog preview fixture</h1>" in frame.content, path
+        assert b"<h1>Reading a tide table</h1>" in frame.content, path
         assert "Sec-Fetch-Dest" in frame["Vary"]
         direct = client.get(target.path, HTTP_HOST=target.netloc, HTTP_SEC_FETCH_DEST="document")
         assert direct.status_code == 200, path
         assert "Sec-Fetch-Dest" in direct["Vary"]
         assert "script-src 'none'" in direct["Content-Security-Policy"]
         assert "sandbox;" in direct["Content-Security-Policy"]
-        assert b"&lt;h1&gt;ArchiveBox consolelog preview fixture&lt;/h1&gt;" in direct.content, path
-        assert b"<h1>ArchiveBox consolelog preview fixture</h1>" not in direct.content
+        assert b"&lt;h1&gt;Reading a tide table&lt;/h1&gt;" in direct.content, path
+        assert b"<h1>Reading a tide table</h1>" not in direct.content
         assert b"<script>\n        console.log" not in direct.content
 
 
@@ -514,15 +514,15 @@ def test_single_domain_article_uses_reader_with_multiple_outputs(snapshot, live_
         expect(viewer.locator("#reader")).to_be_visible()
         assert "allow-scripts" not in viewer.locator("#reader").get_attribute("sandbox").split()
         reader = viewer.frame_locator("#reader")
-        expect(reader.get_by_text("ArchiveBox consolelog preview fixture", exact=True)).to_be_visible()
+        expect(reader.get_by_text("Reading a tide table", exact=True)).to_be_visible()
         for plugin in ("dom", "wget"):
             page.goto(f"{origin}{snapshot.get_absolute_url()}/index.html#{plugin}")
-            expect(viewer.locator("h1")).to_have_text("ArchiveBox consolelog preview fixture")
+            expect(viewer.locator("h1")).to_have_text("Reading a tide table")
             direct = browser.new_page()
             direct.goto(page.locator("#main-frame").evaluate("frame => frame.src"))
-            expect(direct.locator("body")).to_contain_text("<h1>ArchiveBox consolelog preview fixture</h1>")
+            expect(direct.locator("body")).to_contain_text("<h1>Reading a tide table</h1>")
             direct.close()
-        assert "archivebox-consolelog-preview-fixture" not in messages
+        assert "tide-table-loaded" not in messages
         browser.close()
 
 

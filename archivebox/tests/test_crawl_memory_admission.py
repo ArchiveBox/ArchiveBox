@@ -238,8 +238,8 @@ def test_sealed_plugin_request_survives_resource_deferral(cached_abxpkg_lib_dir)
     crawl.refresh_from_db()
     assert runner._resource_deferred
     assert snapshot.retry_at > before and crawl.retry_at > before
-    assert snapshot.status == Snapshot.StatusChoices.SEALED
-    assert snapshot.downloaded_at == downloaded_at
+    assert snapshot.status == Snapshot.StatusChoices.QUEUED
+    assert snapshot.downloaded_at is None
     assert snapshot.config["RETRY_PLUGINS"] == ["hashes"]
     assert not ArchiveResult.objects.filter(snapshot=snapshot).exists()
 
@@ -254,7 +254,7 @@ def test_sealed_plugin_request_survives_resource_deferral(cached_abxpkg_lib_dir)
     asyncio.run(run_when_due())
     snapshot.refresh_from_db()
     assert snapshot.status == Snapshot.StatusChoices.SEALED
-    assert snapshot.downloaded_at == downloaded_at
+    assert snapshot.downloaded_at > downloaded_at
     assert snapshot.retry_at is None
     assert "RETRY_PLUGINS" not in snapshot.config
     assert preserved.read_text() == "Already archived bytes\n"

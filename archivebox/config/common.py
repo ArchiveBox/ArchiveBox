@@ -1038,6 +1038,13 @@ def get_config(
         if crawl_config_base:
             scope_by_key = ArchiveBoxConfig._scope_by_key()
             crawl_keys = set(dict(crawl.config or {}))
+            # A saved selector already incorporates the persona's enable
+            # defaults. Reapplying them would undo the user's Add form choices.
+            # Keep execution settings such as timeouts and the worker's env.
+            if parse_plugin_selection(frozen_config.get("PLUGINS")) is not None:
+                for key in _plugin_enabled_config_keys().values():
+                    if key not in machine_only_config_keys():
+                        persona_config.pop(key, None)
             persona_config = {
                 key: value
                 for key, value in persona_config.items()

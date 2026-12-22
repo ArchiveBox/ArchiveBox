@@ -114,7 +114,8 @@ def command_owns_foreground_runner(command, *, data_dir: str | Path) -> bool:
 
 
 RUNTIME_STACK_STARTING = "start_server_workers"
-FOREGROUND_EXTRACTION = "extract"
+# Keep the persisted marker recognizable to a server taking over during a rolling upgrade.
+FOREGROUND_UPDATE = "extract"
 
 
 def runtime_stack_starting(*, data_dir: str | Path) -> bool:
@@ -123,11 +124,11 @@ def runtime_stack_starting(*, data_dir: str | Path) -> bool:
 
 
 @contextmanager
-def foreground_extraction(command):
+def foreground_update(command):
     # Publish before checking leadership: takeover must see work already admitted,
-    # and an extraction starting after takeover must not use the old services.
+    # and an update starting after takeover must not use the old services.
     previous_worker_type = command.worker_type
-    command.worker_type = FOREGROUND_EXTRACTION
+    command.worker_type = FOREGROUND_UPDATE
     command.save(update_fields=["worker_type"])
     try:
         yield
@@ -136,7 +137,7 @@ def foreground_extraction(command):
         command.save(update_fields=["worker_type"])
 
 
-def wait_for_foreground_extraction(*, data_dir: str | Path, timeout: float) -> None:
+def wait_for_foreground_update(*, data_dir: str | Path, timeout: float) -> None:
     from archivebox.core.shutdown_util import raise_if_shutdown_requested
     from archivebox.machine.models import Machine, Process
 
@@ -144,14 +145,14 @@ def wait_for_foreground_extraction(*, data_dir: str | Path, timeout: float) -> N
         machine=Machine.current(),
         process_type=Process.TypeChoices.UPDATE,
         status=Process.StatusChoices.RUNNING,
-        worker_type=FOREGROUND_EXTRACTION,
+        worker_type=FOREGROUND_UPDATE,
         pwd=str(data_dir),
     ).defer("stdout", "stderr")
     deadline = time.monotonic() + timeout
     while any(process.is_running for process in active.iterator()):
         raise_if_shutdown_requested()
         if time.monotonic() >= deadline:
-            raise RuntimeError("Foreground extraction did not release plugin services before server takeover")
+            raise RuntimeError("Foreground update did not release plugin services before server takeover")
         time.sleep(0.05)
 
 
@@ -162,12 +163,11 @@ def remote_runner_active() -> bool:
     from django.db.models.functions import Now
 
     from archivebox.machine.models import Machine, Process
-    from archivebox.misc.db import uses_crawl_claims
     from archivebox.workers.models import ACTIVE_STATE_LEASE_SECONDS
 
     # Only the owner can check its PID namespace. A crashed container may
     # leave RUNNING rows behind, so require a recent database heartbeat.
-    return uses_crawl_claims() and (
+    return (
         Process.objects.filter(
             process_type=Process.TypeChoices.ORCHESTRATOR,
             worker_type=RUNNER_ACTIVE_WORKER_TYPE,

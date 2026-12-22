@@ -12,7 +12,6 @@ def recover_orchestrator_state(*, include_plugins: bool = False, crawl_id: str |
     from archivebox.crawls.models import Crawl
     from archivebox.core.models import ArchiveResult, Snapshot
     from archivebox.machine.models import Process
-    from archivebox.misc.db import uses_crawl_claims
     from archivebox.crawls.locks import owned_crawl_ids, recover_expired_crawl_processes
     from django.db.models import Exists, OuterRef, Q, Subquery, Value
     from django.db.models.functions import Coalesce
@@ -23,12 +22,9 @@ def recover_orchestrator_state(*, include_plugins: bool = False, crawl_id: str |
     snapshot_filter = {"crawl_id": crawl_id} if crawl_id else {}
     # A new local runner proves nothing about live owners on other nodes.
     # Keep the exclusion in SQL so each repair checks current ownership.
-    crawls = Crawl.objects.all()
-    snapshots = Snapshot.objects.all()
-    if uses_crawl_claims():
-        recover_expired_crawl_processes()
-        crawls = crawls.exclude(pk__in=owned_crawl_ids())
-        snapshots = snapshots.exclude(crawl_id__in=owned_crawl_ids())
+    recover_expired_crawl_processes()
+    crawls = Crawl.objects.exclude(pk__in=owned_crawl_ids())
+    snapshots = Snapshot.objects.exclude(crawl_id__in=owned_crawl_ids())
     cleaned = {
         "processes_stale_running": 0 if crawl_id else Process.cleanup_stale_running(),
         "processes_orphaned_workers": 0 if crawl_id else Process.cleanup_orphaned_workers(),
@@ -87,9 +83,7 @@ def recover_orchestrator_state(*, include_plugins: bool = False, crawl_id: str |
         process_type=Process.TypeChoices.HOOK,
         status=Process.StatusChoices.RUNNING,
     )
-    active_child_snapshots = Snapshot.objects.filter(crawl_id=OuterRef("pk")).filter(
-        Q(status__in=Snapshot.OPEN_STATES) | Q(status=Snapshot.StatusChoices.SEALED, config__RETRY_PLUGINS__0__isnull=False),
-    )
+    active_child_snapshots = Snapshot.objects.filter(crawl_id=OuterRef("pk"), status__in=Snapshot.OPEN_STATES)
     due_child_snapshots = active_child_snapshots.exclude(status=Snapshot.StatusChoices.PAUSED).filter(
         Q(retry_at__isnull=True) | Q(retry_at__lte=now),
     )
@@ -103,8 +97,10 @@ def recover_orchestrator_state(*, include_plugins: bool = False, crawl_id: str |
     # SQLite's all-one-status statistics favor a table scan once retry_at is
     # included. Check the covering status index before acquiring a write lock
     # and reading those payload pages; do not cache this across recovery passes.
-    queued_crawls = crawls.filter(status=Crawl.StatusChoices.QUEUED, **crawl_filter)
-    if queued_crawls.exists():
+    # The owner subquery needs the primary key, forcing SQLite to fetch the
+    # large rows. Probe status alone and recheck ownership on every update.
+    if Crawl.objects.filter(status=Crawl.StatusChoices.QUEUED, **crawl_filter).exists():
+        queued_crawls = crawls.filter(status=Crawl.StatusChoices.QUEUED, **crawl_filter)
         cleaned["crawls_queued_without_retry_at"] = queued_crawls.filter(retry_at__isnull=True).update(retry_at=now, modified_at=now)
     cleaned["snapshots_queued_without_retry_at"] = snapshots.filter(
         status=Snapshot.StatusChoices.QUEUED,
@@ -190,8 +186,8 @@ def recover_orchestrator_state(*, include_plugins: bool = False, crawl_id: str |
     # are already final.
     # Earlier extension recovery may have reopened a crawl in this same pass.
     # Check now, rather than reusing a status sample taken before those writes.
-    started_crawls = crawls.filter(status=Crawl.StatusChoices.STARTED, **crawl_filter)
-    if started_crawls.exists():
+    if Crawl.objects.filter(status=Crawl.StatusChoices.STARTED, **crawl_filter).exists():
+        started_crawls = crawls.filter(status=Crawl.StatusChoices.STARTED, **crawl_filter)
         recoverable_started_crawls = started_crawls.filter(
             Q(retry_at__isnull=True) | Q(retry_at__gt=now),
         )

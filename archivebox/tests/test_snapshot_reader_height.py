@@ -13,6 +13,7 @@ from playwright.sync_api import expect, sync_playwright
 
 from archivebox.core.models import ArchiveResult
 from archivebox.machine.models import Machine
+from archivebox.tests.conftest import captured_page
 
 
 @pytest.mark.django_db(transaction=True)
@@ -27,7 +28,7 @@ def test_article_viewer_height_grows_and_shrinks_without_nested_scrolling(snapsh
     root = Path(snapshot.output_dir) / plugin
     root.mkdir(parents=True)
     fixtures = Path(__file__).parent / "fixtures"
-    shutil.copyfile(fixtures / "consolelog_preview.html", root / "short.html")
+    shutil.copyfile(captured_page(), root / "short.html")
     shutil.copyfile(fixtures / "crontab-resources/page.html", root / "tall.html")
     (root / "table.html").write_bytes(gzip.decompress((fixtures / "original-domain-replay/front.html.gz").read_bytes()))
     original = {path.name: hashlib.sha256(path.read_bytes()).hexdigest() for path in root.iterdir()}
@@ -56,7 +57,7 @@ def test_article_viewer_height_grows_and_shrinks_without_nested_scrolling(snapsh
             target = f"http://web.archivebox.localhost:{port}{snapshot.get_absolute_url()}/index.html"
             articles = {
                 "tall.html": "crontab guru",
-                "short.html": "ArchiveBox consolelog preview fixture",
+                "short.html": "Reading a tide table",
                 "table.html": "Hacker News",
             }
             for filename in ("tall.html", "short.html", "table.html", "tall.html"):

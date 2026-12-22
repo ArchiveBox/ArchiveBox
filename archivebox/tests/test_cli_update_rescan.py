@@ -1,5 +1,4 @@
 import json
-import os
 import uuid
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -254,83 +253,36 @@ def test_update_migrates_every_declared_filesystem_version(tmp_path, initialized
 
 
 @pytest.mark.django_db(transaction=True)
-def test_reindex_snapshots_runs_only_missing_sealed_search_indexes():
-    from archivebox.base_models.models import get_or_create_system_user_pk
-    from archivebox.cli.archivebox_update import reindex_snapshots
-    from archivebox.core.models import ArchiveResult, Snapshot
+def test_index_only_uses_local_index_and_preserves_captures(initialized_archive, recursive_test_site):
+    import sqlite3
     from archivebox.crawls.models import Crawl
 
-    crawl = Crawl.objects.create(
-        urls="https://example.com\nhttps://example.org",
-        created_by_id=get_or_create_system_user_pk(),
-        status=Crawl.StatusChoices.SEALED,
+    env = cli_env(
+        PLUGINS="search_backend_sqlite",
+        SEARCH_BACKEND_ENGINE="sqlite",
+        SEARCH_BACKEND_SONIC_ENABLED="False",
+        SEARCH_BACKEND_SQLITE_ENABLED="True",
     )
-    snapshot = Snapshot.objects.create(
-        url="https://example.com",
-        crawl=crawl,
-        status=Snapshot.StatusChoices.SEALED,
-    )
-    paused_snapshot = Snapshot.objects.create(
-        url="https://example.com/paused",
-        crawl=crawl,
-        status=Snapshot.StatusChoices.PAUSED,
-    )
-    result = ArchiveResult.objects.create(
-        snapshot=snapshot,
-        plugin="search_backend_sqlite",
-        hook_name="on_Snapshot__90_index_sqlite",
-        status=ArchiveResult.StatusChoices.SUCCEEDED,
-        output_str="old index hit",
-        output_json={"indexed": True},
-        output_files={"search.sqlite3": {"size": 123}},
-        output_size=123,
-    )
-    output_dir = snapshot.output_dir
-    (output_dir / "title").mkdir(parents=True, exist_ok=True)
-    (output_dir / "title" / "title.txt").write_text("Example Domain")
-    (output_dir / "dom").mkdir(parents=True, exist_ok=True)
-    (output_dir / "dom" / "output.html").write_text("<html><body>Example searchable text</body></html>")
-    missing_snapshot = Snapshot.objects.create(
-        url="https://example.org",
-        crawl=crawl,
-        status=Snapshot.StatusChoices.SEALED,
-    )
-    missing_output_dir = missing_snapshot.output_dir
-    (missing_output_dir / "title").mkdir(parents=True, exist_ok=True)
-    (missing_output_dir / "title" / "title.txt").write_text("Missing Search Index")
-
-    original_engine = os.environ.get("SEARCH_BACKEND_ENGINE")
-    os.environ["SEARCH_BACKEND_ENGINE"] = "sqlite"
-    try:
-        stats = reindex_snapshots(
-            Snapshot.objects.filter(id__in=(snapshot.id, missing_snapshot.id, paused_snapshot.id)).select_related("crawl"),
-            search_plugins=["search_backend_sqlite"],
-            batch_size=10,
-        )
-    finally:
-        if original_engine is None:
-            os.environ.pop("SEARCH_BACKEND_ENGINE", None)
-        else:
-            os.environ["SEARCH_BACKEND_ENGINE"] = original_engine
-
-    result.refresh_from_db()
-
-    snapshot.refresh_from_db()
-    missing_snapshot.refresh_from_db()
-    assert stats["processed"] == 1
-    assert stats["requested"] == 1
-    assert stats["queued"] == 0
-    assert stats["reindexed"] == 1
-    assert result.status == ArchiveResult.StatusChoices.SUCCEEDED
-    assert result.output_str == "old index hit"
-    assert result.output_json == {"indexed": True}
-    assert snapshot.status == Snapshot.StatusChoices.SEALED
-    assert missing_snapshot.status == Snapshot.StatusChoices.SEALED
-    assert missing_snapshot.archiveresult_set.filter(
-        plugin="search_backend_sqlite",
-        status__in=[ArchiveResult.StatusChoices.SUCCEEDED, ArchiveResult.StatusChoices.NORESULTS],
-    ).exists()
-    assert not paused_snapshot.archiveresult_set.exists()
+    urls = recursive_test_site["child_urls"]
+    with use_archivebox_db(initialized_archive):
+        crawl = Crawl.objects.create(urls="\n".join(urls), status=Crawl.StatusChoices.SEALED)
+        snapshots = [Snapshot.objects.create(crawl=crawl, url=url, status=Snapshot.StatusChoices.SEALED) for url in urls]
+        for snapshot in snapshots:
+            article = snapshot.output_dir / "readability" / "article.txt"
+            article.parent.mkdir(parents=True)
+            article.write_text("Cranberry")
+        before = list(Snapshot.objects.order_by("pk").values())
+    run_archivebox_cmd(["update", "--index-only", urls[0]], cwd=initialized_archive, env=env, check=True)
+    for snapshot in snapshots:
+        (snapshot.output_dir / "readability" / "article.txt").write_text("Pomegranate")
+    run_archivebox_cmd(["update", "--index-only", "--reverse", "--batch-size=1", *urls[:2]], cwd=initialized_archive, env=env, check=True)
+    with sqlite3.connect(initialized_archive / "search.sqlite3") as db:
+        assert db.execute("SELECT url FROM search_index WHERE search_index MATCH 'cranberry'").fetchall() == [(urls[0],)]
+        assert db.execute("SELECT url FROM search_index WHERE search_index MATCH 'pomegranate'").fetchall() == [(urls[1],)]
+        assert db.execute("SELECT count(*) FROM search_index").fetchone() == (2,)
+    with use_archivebox_db(initialized_archive):
+        assert list(Snapshot.objects.order_by("pk").values()) == before
+        assert not ArchiveResult.objects.exists()
 
 
 @pytest.mark.django_db(transaction=True)
@@ -390,16 +342,11 @@ def test_update_schedule_backfills_missing_search_index_without_reopening_snapsh
     snapshot.refresh_from_db()
     stale_snapshot.refresh_from_db()
     assert snapshot.status == Snapshot.StatusChoices.SEALED
-    assert (
-        ArchiveResult.objects.filter(
-            snapshot=snapshot,
-            plugin="search_backend_sqlite",
-            status__in=[ArchiveResult.StatusChoices.SUCCEEDED, ArchiveResult.StatusChoices.NORESULTS],
-        ).count()
-        == 1
-    )
-    assert not ArchiveResult.objects.filter(snapshot=snapshot, status=ArchiveResult.StatusChoices.QUEUED).exists()
-    assert set(snapshot.archiveresult_set.values_list("plugin", flat=True)) == {"search_backend_sqlite"}
+    import sqlite3
+
+    with sqlite3.connect(initialized_archive / "search.sqlite3") as db:
+        assert db.execute("SELECT snapshot_id FROM search_index WHERE search_index MATCH 'scheduled'").fetchall() == [(snapshot.pk.hex,)]
+    assert not snapshot.archiveresult_set.exists()
     assert stale_snapshot.retry_at is not None
     assert not ArchiveResult.objects.filter(snapshot=stale_snapshot, plugin="search_backend_sqlite").exists()
     assert schedule.modified_at >= first_modified_at
@@ -721,35 +668,16 @@ def test_index_only_reports_owned_failure_after_finishing_remaining_batches(init
             article.parent.mkdir(parents=True)
             article.write_text("Stored local fixture text for the real SQLite index hook.")
 
-    # An earlier real command left a failed result. It is not part of the
-    # second command's selection or its failure count.
-    run_archivebox_cmd(["update", "--index-only", historical.url], cwd=initialized_archive, env=env)
-    with use_archivebox_db(initialized_archive):
-        old_result = historical.archiveresult_set.get(plugin="search_backend_sqlite")
-        assert old_result.status == ArchiveResult.StatusChoices.FAILED
-        assert old_result.process.parent.process_type == Process.TypeChoices.UPDATE
-        old_process_id = old_result.process_id
-        old_parent_id = old_result.process.parent_id
-
     result = run_archivebox_cmd(
         ["update", "--index-only", "--batch-size=1", failed.url, empty.url],
         cwd=initialized_archive,
         env=env,
     )
     with use_archivebox_db(initialized_archive):
-        failed_result = failed.archiveresult_set.get(plugin="search_backend_sqlite")
-        empty_result = empty.archiveresult_set.get(plugin="search_backend_sqlite")
-        old_result.refresh_from_db()
-        assert old_result.status == failed_result.status == ArchiveResult.StatusChoices.FAILED
-        assert old_result.process_id == old_process_id
-        assert "unable to open database file" in failed_result.process.stderr
-        assert empty_result.status == ArchiveResult.StatusChoices.NORESULTS
-        assert failed_result.process.started_at < empty_result.process.started_at
-        assert failed_result.process.parent_id == empty_result.process.parent_id != old_parent_id
-        owner = failed_result.process.parent
-        assert owner.process_type == Process.TypeChoices.UPDATE
+        owner = Process.objects.filter(process_type=Process.TypeChoices.UPDATE).latest("created_at")
+        assert not ArchiveResult.objects.filter(snapshot__crawl_id=crawl.id).exists()
         assert set(Snapshot.objects.filter(crawl_id=crawl.id).values_list("status", flat=True)) == {Snapshot.StatusChoices.SEALED}
-
     assert result.returncode == owner.exit_code == 1, result.stdout + result.stderr
-    assert "Completed index runs: 1" in result.stdout
-    assert "Failed index runs:    1" in result.stdout
+    assert "unable to open database file" in result.stderr
+    assert "Completed update jobs: 1" in result.stdout
+    assert "Failed update jobs: 1" in result.stdout

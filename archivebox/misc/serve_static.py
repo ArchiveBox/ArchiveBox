@@ -1399,14 +1399,18 @@ def _apply_archive_replay_headers(
     if not is_archive_replay:
         return response
 
+    config = config or get_config(resolve_plugins=False, **config_kwargs)
     original_url = getattr(request, "archivebox_snapshot_url", "")
     if original_url and not response.streaming and response.get("Content-Type", "").startswith("text/html") and response.content:
-        response.content = add_replay_document_metadata(response.content.decode(response.charset), original_url)
+        response.content = add_replay_document_metadata(
+            response.content.decode(response.charset),
+            original_url,
+            scriptless=config.SHOULD_NEUTER_RISKY_REPLAY and not trusted_viewer,
+        )
         if "Content-Length" in response:
             response["Content-Length"] = str(len(response.content))
     response.headers["X-Robots-Tag"] = "noindex, follow"
     response.headers.setdefault("X-Content-Type-Options", "nosniff")
-    config = config or get_config(resolve_plugins=False, **config_kwargs)
     response.headers.setdefault("X-ArchiveBox-Security-Mode", config.SERVER_SECURITY_MODE)
     if not config.SHOULD_NEUTER_RISKY_REPLAY:
         return response

@@ -68,14 +68,14 @@
 ```
 ````
 
-````{py:function} _run_snapshot_requests(requested: dict[str, set[str]], *, wait: bool, show_progress: bool) -> int
+````{py:function} _run_snapshot_requests(requested: dict[str, set[str]], *, wait: bool) -> int
 :canonical: archivebox.cli.archivebox_extract._run_snapshot_requests
 
 ```{autodoc2-docstring} archivebox.cli.archivebox_extract._run_snapshot_requests
 ```
 ````
 
-````{py:function} run_plugins(args: tuple, records: list[dict] | None = None, plugins: str = '', wait: bool = True, emit_results: bool = True, show_progress: bool = True) -> int
+````{py:function} run_plugins(args: tuple, records: list[dict] | None = None, plugins: str = '', wait: bool = True) -> int
 :canonical: archivebox.cli.archivebox_extract.run_plugins
 
 ```{autodoc2-docstring} archivebox.cli.archivebox_extract.run_plugins

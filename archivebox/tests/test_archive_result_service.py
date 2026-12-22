@@ -247,7 +247,7 @@ def test_cancelled_result_write_preserves_completed_hook_report(hermetic_lib_dir
     end_ts = result.end_ts
     assert end_ts is not None
     error = "ArchiveResult consumers did not complete"
-    assert prepare_completed_snapshot(str(snapshot.id), owned_retry_at=snapshot.retry_at, was_sealed=False, error=error)
+    assert prepare_completed_snapshot(str(snapshot.id), owned_retry_at=snapshot.retry_at, error=error)
     result.refresh_from_db()
     snapshot.refresh_from_db()
     assert result.status == status

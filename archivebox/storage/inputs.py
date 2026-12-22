@@ -2,6 +2,7 @@
 
 import gzip
 import hashlib
+import json
 import logging
 import re
 
@@ -17,6 +18,7 @@ logger = logging.getLogger(__name__)
 
 PERSONA_FILES = ("cookies.txt", "auth.json")
 PERSONA_KEY = "_ARCHIVE_STORAGE_PERSONA"
+PROFILE = "profile.tar"
 
 
 def _encode(name, data):
@@ -29,13 +31,23 @@ def _decode(name):
     from .s3 import ArchiveS3Storage
 
     remote = archive_storage().remote
+    if remote is None:
+        raise OSError("Remote storage is unavailable")
     # Versioned encrypted exports have an exact key. Streaming the body
     # avoids a HEAD, a temporary file and a transfer pool for each read.
     with remote.open_body(name) if isinstance(remote, ArchiveS3Storage) and not remote.gzip else remote.open(name, "rb") as stream:
         return gzip.decompress(cipher(f"{settings.SECRET_KEY}:{name}").decrypt(stream.read()))
 
 
-def publish_persona(persona, filenames=PERSONA_FILES, *, exports=None, changes=None):
+def save_object(name, data):
+    remote = archive_storage().remote
+    if remote is None:
+        raise OSError("Remote storage is unavailable")
+    if not remote.exists(name) and remote.save(name, ContentFile(_encode(name, data))) != name:
+        raise OSError("Storage changed the persona object name")
+
+
+def publish_persona(persona, filenames=PERSONA_FILES, *, exports=None, changes=None, profile=None):
     """Publish an import from disk or an extension update from request bytes."""
     enabled = settings.ARCHIVE_STORAGE_UPLOAD and "archive_remote" in settings.STORAGES
     if not enabled and exports is None:
@@ -49,21 +61,18 @@ def publish_persona(persona, filenames=PERSONA_FILES, *, exports=None, changes=N
             path = persona.path / filename
             if filename in filenames and path.is_file() and not path.is_symlink():
                 exports[filename] = path.read_bytes()
+    if any(filename not in PERSONA_FILES for filename in exports):
+        raise ValueError("Invalid persona export")
+    if profile is not None:
+        exports = {**exports, PROFILE: profile}
     for filename, data in exports.items():
-        if filename not in PERSONA_FILES:
-            raise ValueError(filename)
         if not enabled:
             continue
         version = salted_hmac(f"{persona.pk.hex}/{filename}", data, algorithm="sha256").hexdigest()
         if versions.get(filename) == version:
             continue
         name = f"personas/{persona.pk.hex}/{version}/{filename}"
-        remote = archive_storage().remote
-        # A previous export may have the same contents. It is immutable,
-        # including when two nodes publish identical imports concurrently.
-        if not remote.exists(name):
-            if remote.save(name, ContentFile(_encode(name, data))) != name:
-                raise OSError("Storage changed the persona object name")
+        save_object(name, data)
         versions[filename] = version
     if versions:
         updated[PERSONA_KEY] = versions
@@ -94,9 +103,15 @@ class PersonaChanged(RuntimeError):
     pass
 
 
-def refresh_persona(persona, exports=None):
+def refresh_persona(persona, exports=None, *, profile=False):
     """Caller holds the local profile lock. Never write a stale copy back to B2."""
+    if "archive_remote" not in settings.STORAGES:
+        return
     persona.refresh_from_db(fields=["config"])
+    if profile:
+        from .personas import refresh_profile
+
+        refresh_profile(persona)
     versions = (persona.config or {}).get(PERSONA_KEY, {})
     pending = {}
     for filename in PERSONA_FILES:
@@ -117,13 +132,14 @@ def refresh_persona(persona, exports=None):
             stream.write(data)
 
 
-def sync_personas(previous=None):
+def sync_personas(previous=None, *, profiles=True):
     from archivebox.personas.models import Persona
 
     current = {}
     for persona in Persona.objects.only("name", "config"):
         try:
-            if not (persona.config or {}).get(PERSONA_KEY):
+            versions = (persona.config or {}).get(PERSONA_KEY, {})
+            if not any(name in versions for name in PERSONA_FILES):
                 # Bootstrap only an unpublished template. Old replicas are
                 # never a source of truth after the first extension update.
                 if persona.path.is_dir():
@@ -152,6 +168,10 @@ def sync_personas(previous=None):
                 current[persona.pk] = signature()
         except Exception:
             logger.exception("Could not sync persona %s", persona.pk)
+    if profiles and settings.ARCHIVE_STORAGE_UPLOAD:
+        from .personas import sync_profiles
+
+        sync_profiles()
     return current
 
 
@@ -171,16 +191,45 @@ def persona_file(persona, filename):
     return _decode(f"personas/{persona.pk.hex}/{version}/{filename}")
 
 
-def stage_persona(persona, runtime_root):
+def prepare_persona(persona):
+    from .personas import refresh_profile
+
     if not persona._state.adding and "archive_remote" in settings.STORAGES:
         # A queued crawl may have loaded its Persona before an extension
-        # update. Pin the current pair once, before starting any snapshots.
+        # update. Pin the entire template once, before starting any snapshots.
         persona = type(persona).objects.only("name", "config").get(pk=persona.pk)
+        refresh_profile(persona)
+    return persona
+
+
+def stage_persona(persona, runtime_root):
+    from .personas import copy_extras
+
+    copy_extras(persona.path, runtime_root)
     for filename in PERSONA_FILES:
         data = persona_file(persona, filename)
         if data is not None:
             with atomic_write(runtime_root / filename, mode="wb", overwrite=True) as stream:
                 stream.write(data)
+
+
+def refresh_cookies(persona, root):
+    # Both exports refer to the same versioned DB read. Leave the working
+    # profile's origins, IndexedDB and other non-cookie state pinned.
+    jar = persona_file(persona, "cookies.txt")
+    auth = persona_file(persona, "auth.json")
+    if auth is not None:
+        path = root / "auth.json"
+        pinned = json.loads(path.read_bytes()) if path.exists() else {}
+        latest = json.loads(auth)
+        pinned["cookies"] = latest.get("cookies", [])
+        if "SOURCE" in latest:
+            pinned["SOURCE"] = latest["SOURCE"]
+        with atomic_write(path, overwrite=True) as stream:
+            json.dump(pinned, stream)
+    if jar is not None:
+        with atomic_write(root / "cookies.txt", mode="wb", overwrite=True) as stream:
+            stream.write(jar)
 
 
 def sync_sources(previous=None):

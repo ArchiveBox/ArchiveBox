@@ -67,18 +67,22 @@ def get_setup_wizard_context(request, config) -> dict[str, Any]:
             machine_admin_url = reverse("admin:machine_machine_change", args=[machine.pk])
             current = get_request_config(request, resolve_plugins=True)
             values = current.model_dump()
-            persona = Persona.get_or_create_named(current.DEFAULT_PERSONA)
+            # The banner appears on ordinary GETs, including Add. Only init
+            # and explicit setup actions should create a browser persona.
+            persona = Persona.find_named(current.DEFAULT_PERSONA)
             # Init creates the default persona before first login. Only propose
             # private for a fresh collection, preserving explicit visibility.
             if find_config_source("PERMISSIONS", values, machine=machine) == "Default":
-                if persona.config != {"PERMISSIONS": "public"} or Snapshot.objects.exists():
+                if persona and (persona.config != {"PERMISSIONS": "public"} or Snapshot.objects.exists()):
                     context["permissions"] = persona.permissions
-                else:
+                elif persona:
                     context["permissions"] = "private"
             context.update(
                 archivedotorg_enabled=current.ARCHIVEDOTORG_ENABLED,
                 persona_name=current.DEFAULT_PERSONA,
-                persona_url=reverse("admin:personas_persona_change", args=[persona.pk]),
+                persona_url=reverse("admin:personas_persona_change", args=[persona.pk])
+                if persona
+                else reverse("admin:personas_persona_add"),
                 has_provider=any(
                     str(values.get(key) or "").strip()
                     for key in get_opencode_provider_keys()

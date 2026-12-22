@@ -674,8 +674,9 @@ def get_plugin_replay_roots(snapshot_root: Path, url: str, *, check_exists: bool
 class _ReplayMetadataHead(HTMLParser):
     """Locate head metadata without parsing a potentially huge saved body."""
 
-    def __init__(self):
+    def __init__(self, *, scriptless: bool):
         super().__init__()
+        self.scriptless = scriptless
         self.offsets = [0]
         self.insertion = 0
         self.removals = []
@@ -687,7 +688,7 @@ class _ReplayMetadataHead(HTMLParser):
             self.insertion = self.offsets[line - 1] + column + len(decl) + 3
 
     def handle_starttag(self, tag, attrs):
-        if self.done:
+        if self.done and not (self.scriptless and tag == "link"):
             return
         line, column = self.getpos()
         start = self.offsets[line - 1] + column
@@ -699,26 +700,51 @@ class _ReplayMetadataHead(HTMLParser):
             # ends the head, so fragments need not scan their saved content.
             self.done = True
         values = dict(reversed(attrs))
-        if (tag == "link" and {"canonical", "original"}.intersection((values.get("rel") or "").lower().split())) or (
-            tag == "meta" and (values.get("name") or "").lower() == "robots"
+        if not self.done and (
+            (tag == "link" and {"canonical", "original"}.intersection((values.get("rel") or "").lower().split()))
+            or (tag == "meta" and (values.get("name") or "").lower() == "robots")
         ):
             self.removals.append((start, end, ""))
+        elif (
+            self.scriptless
+            and tag == "link"
+            and "stylesheet" in (values.get("rel") or "").lower().split()
+            and "crossorigin" in values
+            and (values["crossorigin"] or "").lower() in {"", "anonymous"}
+            and "integrity" not in values
+        ):
+            # A sandboxed document has an opaque origin even for its own saved
+            # CSS. Use normal stylesheet loading under the snapshot's style-src
+            # policy without granting CORS access to the archived files.
+            from abx_plugins.plugins.base.html import Resources
+
+            for attr in Resources.attribute.finditer(self.get_starttag_text()):
+                if attr[1].lower() == "crossorigin":
+                    self.removals.append((start + attr.start(), start + attr.end(), ""))
+                    break
 
     def handle_endtag(self, tag):
         if tag == "head":
             self.done = True
 
 
-def add_replay_document_metadata(document: str, original_url: str) -> str:
+def add_replay_document_metadata(document: str, original_url: str, *, scriptless: bool = False) -> str:
     """Set attribution on a rendered representation, never its saved source."""
     if not original_url:
         return document
-    parsed = _ReplayMetadataHead()
+    parsed = _ReplayMetadataHead(scriptless=scriptless)
+    # Some sites emit stylesheet links beside the components that use them.
+    # Only extend the existing parse through the last candidate, keeping
+    # large pages without those links on the head-only fast path.
+    through = 0
+    if scriptless:
+        for link in re.finditer(r"<link\s[^<>]*\bcrossorigin\b[^<>]*>", document, re.IGNORECASE):
+            through = link.end()
     for offset in range(0, len(document), 4096):
         chunk = document[offset : offset + 4096]
         parsed.offsets.extend(offset + match.end() for match in re.finditer("\n", chunk))
         parsed.feed(chunk)
-        if parsed.done:
+        if parsed.done and offset + len(chunk) >= through:
             break
     url = escape(original_url, quote=True)
     metadata = f'<link rel="canonical" href="{url}"><link rel="original" href="{url}"><meta name="robots" content="noindex, follow">'

@@ -130,7 +130,7 @@ def require_server_worker_memory(available_bytes: int | None = None) -> None:
     available_bytes = effective_available_memory_bytes() if available_bytes is None else available_bytes
     _require_available_memory(
         "start ArchiveBox",
-        "    No server, runner, or Sonic workers were started.",
+        "    No server, runner, or plugin workers were started.",
         available_bytes,
         MIN_SERVER_WORKER_AVAILABLE_MEMORY_BYTES,
     )
@@ -301,7 +301,7 @@ def _stop_older_supervisord_processes(*, current_pid: int, current_started_at: f
     """Stop older supervisord parents for this DATA_DIR after a start race.
 
     Lazy daemon users such as `archivebox list --search ...` may race to start
-    Sonic. The durable Process table is the arbiter: after this parent is
+    a plugin service. The durable Process table is the arbiter: after this parent is
     recorded, kill only live supervisord rows that started before this one.
     If another parent started later, leave it alone so newest healthy owner wins.
     """
@@ -1446,6 +1446,26 @@ def build_server_worker_plan(*, config, host: str, port: str, debug: bool, reloa
 
     services = plugin_service_workers(config, context="server", supervisor=supervisor)
     from django.conf import settings
+
+    from archivebox.plugins.updates import get_update_jobs
+
+    # Only follow services managed by this supervisor. External services are
+    # already shared and must not acquire competing local workers.
+    managed = {service["name"] for service in services}
+    for flag, jobs in get_update_jobs().items():
+        for plugin, job in jobs.items():
+            if job.get("follow") and job.get("service") in managed:
+                name = f"{job['service']}_sync"
+                command = [sys.executable, "-m", "archivebox.plugins.updates", plugin, flag]
+                services.append(
+                    {
+                        **RUNNER_WORKER(),
+                        "name": name,
+                        "command": _shell_join(command),
+                        "environment": archivebox_worker_environment(command, PYTHONUNBUFFERED="1"),
+                        "stdout_logfile": f"logs/{name}.log",
+                    },
+                )
 
     # Manual uploads still need a worker to remove deleted remote files.
     if "archive_remote" in settings.STORAGES:

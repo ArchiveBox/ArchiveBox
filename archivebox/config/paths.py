@@ -273,6 +273,11 @@ def tmp_dir_candidates(config: "ArchiveBoxConfig") -> list[Path]:
     seen = set()
     unique_candidates = []
     for path in candidates:
+        # A shared TMP_DIR or a long Unix socket path can bypass the default
+        # machine directory. Never connect a local CLI to another node's
+        # supervisor. Workers inherit the resolved TMP_DIR, so append once.
+        if os.environ.get("ARCHIVEBOX_MACHINE_ID", "").strip() and path.name != CONSTANTS.MACHINE_ID:
+            path = path / CONSTANTS.MACHINE_ID
         path_key = str(path.expanduser().absolute())
         if path_key in seen:
             continue
@@ -362,11 +367,12 @@ def _sql_index_location(config: "ArchiveBoxConfig") -> dict:
             "is_valid": database_exists(),
             "is_mount": False,
         }
+    path = Path(config.DATABASE_NAME).resolve()
     return {
-        "path": DATABASE_FILE.resolve(),
+        "path": path,
         "enabled": True,
-        "is_valid": os.path.isfile(DATABASE_FILE) and os.access(DATABASE_FILE, os.R_OK) and os.access(DATABASE_FILE, os.W_OK),
-        "is_mount": os.path.ismount(DATABASE_FILE.resolve()),
+        "is_valid": path.is_file() and os.access(path, os.R_OK | os.W_OK),
+        "is_mount": path.is_mount(),
     }
 
 

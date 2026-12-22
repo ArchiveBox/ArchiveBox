@@ -32,6 +32,8 @@ def test_runner_retries_failed_deletion_without_blocking_captures(initialized_ar
         server=True,
         port=port,
         PLUGINS="title",
+        USE_CHROME="True",
+        SAVE_WGET="False",
         SAVE_TITLE="True",
         SEARCH_BACKEND_ENGINE="sqlite",
     )

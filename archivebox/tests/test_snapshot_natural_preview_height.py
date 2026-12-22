@@ -11,6 +11,7 @@ from playwright.sync_api import expect, sync_playwright
 
 from archivebox.core.models import ArchiveResult
 from archivebox.machine.models import Machine
+from archivebox.tests.conftest import captured_page
 
 
 @pytest.mark.django_db(transaction=True)
@@ -24,7 +25,7 @@ def test_text_and_image_preview_heights_follow_content(snapshot, live_server, br
     root = Path(snapshot.output_dir) / "title"
     root.mkdir(parents=True)
     fixtures = Path(__file__).parent / "fixtures"
-    shutil.copyfile(fixtures / "consolelog_preview.html", root / "short.txt")
+    shutil.copyfile(captured_page(), root / "short.txt")
     shutil.copyfile(fixtures / "crontab-resources/OFL.txt", root / "tall.txt")
     shutil.copyfile(Path(__file__).parents[2] / "publicsite/assets/social-card.png", root / "image.png")
     original = {path.name: hashlib.sha256(path.read_bytes()).hexdigest() for path in root.iterdir()}
@@ -73,7 +74,7 @@ def test_text_and_image_preview_heights_follow_content(snapshot, live_server, br
                     heights.append(frame["height"])
                 assert abs(heights[0] - heights[-1]) <= 1, heights
                 measured[filename] = heights[-1]
-            assert "archivebox-consolelog-preview-fixture" not in console_messages
+            assert "tide-table-loaded" not in console_messages
             assert measured["tall.txt"] > measured["short.txt"]
             assert measured["tall.txt"] > 900
             assert {path.name: hashlib.sha256(path.read_bytes()).hexdigest() for path in root.iterdir()} == original
@@ -100,7 +101,7 @@ def test_file_browser_embeds_the_same_wacz_and_source_as_direct_file_links(snaps
     (root / "archivewebpage").mkdir(parents=True)
     (root / "responses/all").mkdir(parents=True)
     shutil.copyfile(fixtures / "memento/iframetest.wacz", root / "archivewebpage/archivewebpage.wacz")
-    source = fixtures / "consolelog_preview.html"
+    source = captured_page()
     shutil.copyfile(source, root / "responses/all/page.html")
     # A Responses gallery and the rendered HTML card can share this file.
     # The bare path still identifies the saved source, independent of either card.

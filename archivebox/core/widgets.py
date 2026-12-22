@@ -465,6 +465,7 @@ class URLFiltersWidget(forms.Widget):
                 {
                     "field": {
                         "key": f"URL_{key.upper()}",
+                        "default_denylist": value.get("default_denylist"),
                         "label": labels[key],
                         "input_name": f"{name}_{key}",
                         "input_id": f"{widget_id}_{key}",

@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from datetime import timedelta
 
-from django.db.models import Q
 from django.utils import timezone
 
 from abx_dl.events import CrawlCleanupEvent, CrawlCompletedEvent, CrawlSetupEvent, CrawlStartEvent
@@ -107,12 +106,7 @@ class CrawlService(BaseService):
             )
         if crawl.is_paused or crawl.status == Crawl.StatusChoices.SEALED:
             return
-        # A requested plugin run is outstanding work even on a sealed capture.
-        # Completion of this execution must not discard a concurrently queued
-        # request merely because its parent Snapshot already has a seal.
-        is_finished = not await crawl.snapshot_set.filter(
-            Q(status__in=Snapshot.OPEN_STATES) | Q(status=Snapshot.StatusChoices.SEALED, config__RETRY_PLUGINS__0__isnull=False),
-        ).aexists()
+        is_finished = not await crawl.snapshot_set.filter(status__in=Snapshot.OPEN_STATES).aexists()
         if not is_finished:
             await (
                 Crawl.objects.filter(id=self.crawl_id)

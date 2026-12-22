@@ -1,7 +1,6 @@
 """Discovered saved files remain usable when moving between output stacks."""
 
 import shutil
-from pathlib import Path
 from urllib.parse import urlsplit
 
 import pytest
@@ -9,6 +8,7 @@ from playwright.sync_api import expect, sync_playwright
 
 from archivebox.core.models import ArchiveResult
 from archivebox.machine.models import Machine
+from archivebox.tests.conftest import captured_page
 
 
 @pytest.mark.django_db(transaction=True)
@@ -20,17 +20,17 @@ def test_discovered_cards_and_browse_all_files(snapshot, live_server, browser_ru
     machine.save(update_fields=["config"])
     snapshot.permissions = "public"
     snapshot.save(update_fields=["permissions"])
-    fixture = Path(__file__).parent / "fixtures/consolelog_preview.html"
+    page_file = captured_page()
     for plugin in ("title", "git"):
         root = snapshot.output_dir / plugin
         root.mkdir(parents=True)
-        shutil.copyfile(fixture, root / "content.html")
+        shutil.copyfile(page_file, root / "content.html")
     ArchiveResult.objects.create(
         snapshot=snapshot,
         plugin="title",
         status=ArchiveResult.StatusChoices.SUCCEEDED,
         output_str="content.html",
-        output_files={"content.html": {"size": fixture.stat().st_size, "mimetype": "text/html"}},
+        output_files={"content.html": {"size": page_file.stat().st_size, "mimetype": "text/html"}},
     )
     # Legacy successful results can lack the file map populated by newer hooks.
     ArchiveResult.objects.create(
@@ -38,7 +38,7 @@ def test_discovered_cards_and_browse_all_files(snapshot, live_server, browser_ru
         plugin="git",
         status=ArchiveResult.StatusChoices.SUCCEEDED,
         output_str="",
-        output_size=fixture.stat().st_size,
+        output_size=page_file.stat().st_size,
     )
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(

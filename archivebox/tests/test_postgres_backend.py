@@ -117,6 +117,7 @@ def test_postgres_http_worker_reuses_connections_across_request_threads(pg_serve
     assert result.returncode == 0, result.stderr
 
     probe = """
+import time
 from concurrent.futures import ThreadPoolExecutor
 from archivebox.workers.http_server import WorkerApplication
 from django.db import connection
@@ -139,6 +140,15 @@ try:
         assert count == 0
         with ThreadPoolExecutor(max_workers=1) as second:
             assert second.submit(query).result() == (pid, count)
+
+        # After the burst, even a quiet worker must return the session to
+        # PostgreSQL so unrelated workers and CLI commands can connect.
+        deadline = time.monotonic() + 15
+        while connection.pool.get_stats()["pool_size"] and time.monotonic() < deadline:
+            time.sleep(0.1)
+        assert connection.pool.get_stats()["pool_size"] == 0
+        new_pid, new_count = first.submit(query).result()
+        assert new_pid != pid and new_count == count
 finally:
     WorkerApplication.shutdown()
 """
@@ -435,16 +445,30 @@ print("PROGRESS_COUNTS=" + json.dumps({"running": running, "sealed": counts()}))
     }
 
 
-def test_postgres_nodes_share_login_and_leave_remote_processes_running(pg_server, tmp_path):
+@pytest.mark.parametrize("engine", ["sqlite", "postgres"])
+def test_nodes_share_login_and_leave_remote_processes_running(request, tmp_path, engine):
     dbname = unique_dbname()
     nodes = []
     for name in ("lime", "lemon"):
         data = tmp_path / name
         data.mkdir()
-        env = pg_cli_env(pg_server, dbname, ARCHIVEBOX_MACHINE_ID=name)
+        if engine == "postgres":
+            env = pg_cli_env(request.getfixturevalue("pg_server"), dbname, ARCHIVEBOX_MACHINE_ID=name)
+        else:
+            env = cli_env(
+                ARCHIVEBOX_DATABASE_ENGINE="sqlite",
+                ARCHIVEBOX_MACHINE_ID=name,
+                ARCHIVEBOX_DATABASE_NAME=str(tmp_path / "shared.sqlite3"),
+            )
         result = run_archivebox_cmd(["init", "--quick"], cwd=data, env=env, timeout=300)
         assert result.returncode == 0, result.stderr
         nodes.append((data, env))
+
+    if engine == "sqlite":
+        assert (tmp_path / "migrate.lock").is_file()
+        assert not any((data / "index.sqlite3").exists() for data, _ in nodes)
+        result = run_archivebox_cmd(["status"], cwd=data, env=env, check=True)
+        assert "shared.sqlite3" in result.stdout
 
     login = """
 from django.contrib.auth import get_user_model
@@ -630,12 +654,15 @@ import sys
 Process.current()
 other = Crawl.objects.create(urls='https://www.postgresql.org/docs/current/')
 Snapshot.objects.create(crawl=other, url=other.urls)
-first = Crawl.objects.create(urls='https://www.djangoproject.com/\nhttps://docs.djangoproject.com/', status='started')
+first = Crawl.objects.create(urls='https://www.djangoproject.com/\nhttps://docs.djangoproject.com/', status='started', config={'CRAWL_MAX_CONCURRENT_SNAPSHOTS': 1})
 with crawl_lifecycle_lock(str(first.id)):
     Snapshot.objects.create(crawl=first, url=first.urls.splitlines()[0], status='started', retry_at=timezone.now()+timedelta(minutes=1))
     Snapshot.objects.create(crawl=first, url=first.urls.splitlines()[1])
     print('OWNED', flush=True)
     sys.stdin.readline()
+    # The next runner will have both a backlog and an interrupted capture.
+    backlog = Crawl.objects.create(urls='https://www.postgresql.org/docs/17/')
+    Snapshot.objects.create(crawl=backlog, url=backlog.urls)
 """
     running = run_archivebox_cmd(["manage", "shell", "-c", owner], cwd=tmp_path, env=env, wait=False, stdin=subprocess.PIPE)
     try:
@@ -648,8 +675,11 @@ key = Crawl.objects.get(status='started').pk
 with crawl_lifecycle_lock(str(UUID(hex=key.hex)), blocking=False) as claimed:
     assert not claimed
 """
-        result = run_archivebox_cmd(["manage", "shell", "-c", contender], cwd=other, env=peer)
-        assert result.returncode == 0, result.stderr
+        # An ad hoc CLI can lack the service's machine ID. It still shares
+        # the collection and must respect the active runner's claim.
+        for config in (peer, {**peer, "ARCHIVEBOX_MACHINE_ID": ""}):
+            result = run_archivebox_cmd(["manage", "shell", "-c", contender], cwd=other, env=config)
+            assert result.returncode == 0, result.stderr
         result = run_archivebox_cmd(["run", "--no-stdin"], cwd=other, env=peer, timeout=90)
         assert result.returncode == 0, result.stderr
         assert snapshot_states() == [
@@ -662,7 +692,40 @@ with crawl_lifecycle_lock(str(UUID(hex=key.hex)), blocking=False) as claimed:
     assert running.returncode == 0, running.stderr
     result = run_archivebox_cmd(["run", "--no-stdin"], cwd=other, env=peer, timeout=90)
     assert result.returncode == 0, result.stderr
-    assert snapshot_states() == [("sealed",)] * 3
+    assert snapshot_states() == [("sealed",)] * 4
+    if engine == "postgres":
+        assert pg_query(pg_server, dbname, "SELECT url FROM core_snapshot ORDER BY downloaded_at") == [
+            ("https://www.postgresql.org/docs/current/",),
+            ("https://www.djangoproject.com/",),
+            ("https://docs.djangoproject.com/",),
+            ("https://www.postgresql.org/docs/17/",),
+        ]
+
+    # Sealed crawls can still have a live filesystem operation. A peer must
+    # not confuse that operation with a cancelled runner reservation.
+    maintenance = """
+from archivebox.crawls.locks import crawl_lifecycle_lock
+from archivebox.crawls.models import Crawl
+import sys
+with crawl_lifecycle_lock(str(Crawl.objects.order_by("pk").first().pk)) as claimed:
+    assert claimed
+    print("MAINTENANCE", flush=True)
+    sys.stdin.readline()
+"""
+    running = run_archivebox_cmd(
+        ["manage", "shell", "-c", maintenance],
+        cwd=tmp_path,
+        env={**env, "ARCHIVEBOX_MACHINE_ID": ""},
+        wait=False,
+        stdin=subprocess.PIPE,
+    )
+    try:
+        assert any(line.strip() == "MAINTENANCE" for line in running.stdout), running.stderr.read()
+        check = contender.replace("get(status='started')", "order_by('pk').first()")
+        run_archivebox_cmd(["manage", "shell", "-c", check], cwd=other, env=peer, check=True)
+    finally:
+        running.communicate(input="done\n", timeout=15)
+    assert running.returncode == 0, running.stderr
 
     # A local takeover replaces a PID. Even after the first process exits,
     # a peer must leave the resumed crawl for its original machine.
@@ -687,14 +750,47 @@ assert crawl.resume()
     assert result.returncode == 0, result.stderr
     result = run_archivebox_cmd(["run", "--no-stdin"], cwd=other, env=peer, timeout=90)
     assert result.returncode == 0, result.stderr
-    assert snapshot_states() == [("sealed",)] * 3 + [("queued",)]
+    assert snapshot_states() == [("sealed",)] * 4 + [("queued",)]
     result = run_archivebox_cmd(["run", "--no-stdin"], cwd=tmp_path, env=env, timeout=90)
     assert result.returncode == 0, result.stderr
-    assert snapshot_states() == [("sealed",)] * 4
+    assert snapshot_states() == [("sealed",)] * 5
 
 
-def test_postgres_schedule_rechecks_due_time_after_other_node_dispatches(pg_server, tmp_path):
-    env = pg_cli_env(pg_server, unique_dbname())
+def test_postgres_daemon_reconnects_after_disconnect(pg_server, tmp_path):
+    import time
+
+    dbname = unique_dbname()
+    env = pg_cli_env(pg_server, dbname, disable_extractors=True)
+    run_archivebox_cmd(["init", "--quick"], cwd=tmp_path, env=env, check=True)
+    log = tmp_path / "daemon.log"
+    with log.open("w") as output:
+        runner = run_archivebox_cmd(["run", "--daemon"], cwd=tmp_path, env=env, stdout=output, stderr=subprocess.STDOUT, wait=False)
+    try:
+        for count, url in enumerate(("https://www.postgresql.org/", "https://www.djangoproject.com/"), start=1):
+            run_archivebox_cmd(["add", "--bg", url], cwd=tmp_path, env=env, check=True)
+            deadline = time.monotonic() + 30
+            while pg_query(pg_server, dbname, "SELECT count(*) FROM crawls_crawl WHERE status='sealed'") != [(count,)]:
+                assert runner.poll() is None and time.monotonic() < deadline, log.read_text()
+                time.sleep(0.1)
+            if count == 1:
+                # Drop the daemon's scheduler and async ORM connections in this
+                # disposable database. The same PID must handle the next add.
+                dropped = pg_query(
+                    pg_server,
+                    dbname,
+                    "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname=current_database() AND pid<>pg_backend_pid()",
+                )
+                assert dropped and all(row[0] for row in dropped)
+        assert pg_query(pg_server, dbname, "SELECT status FROM core_snapshot") == [("sealed",), ("sealed",)]
+    finally:
+        runner.terminate()
+        runner.wait(timeout=15)
+
+
+@pytest.mark.parametrize("engine", ["sqlite", "postgres"])
+def test_schedule_rechecks_due_time_after_other_node_dispatches(request, tmp_path, engine):
+    env = pg_cli_env(request.getfixturevalue("pg_server"), unique_dbname()) if engine == "postgres" else cli_env()
+    env.pop("ARCHIVEBOX_MACHINE_ID", None)
     result = run_archivebox_cmd(["init", "--quick"], cwd=tmp_path, env=env, timeout=300)
     assert result.returncode == 0, result.stderr
     script = """
@@ -709,6 +805,8 @@ assert schedule.is_due(now) and peer.is_due(now)
 schedule.dispatch_if_due(now)
 peer.dispatch_if_due(now)
 assert schedule.crawl_set.exclude(pk=template.pk).count() == 1
+from archivebox.misc.db import uses_crawl_claims
+assert not uses_crawl_claims()
 """
     result = run_archivebox_cmd(["manage", "shell", "-c", script], cwd=tmp_path, env=env)
     assert result.returncode == 0, result.stderr
@@ -1401,12 +1499,17 @@ assert not checkpoint_path(storage, crawl).exists()
     run_archivebox_cmd(["manage", "shell", "-c", check_index], cwd=nodes[0][0], env=nodes[0][1], check=True)
 
 
-def test_unreachable_postgres_cannot_boot_with_local_storage(tmp_path):
+@pytest.mark.parametrize("engine", ["sqlite", "postgres"])
+def test_unreadable_db_cannot_boot_with_local_storage(tmp_path, engine):
     import sys
 
     # A missing Unix socket gives a real connection error without depending
     # on an unused TCP port or affecting the other PostgreSQL tests.
-    env = pg_cli_env({"host": str(tmp_path), "port": 5432, "user": PG_TEST_USER}, unique_dbname())
+    if engine == "postgres":
+        env = pg_cli_env({"host": str(tmp_path), "port": 5432, "user": PG_TEST_USER}, unique_dbname())
+    else:
+        env = cli_env(ARCHIVEBOX_DATABASE_ENGINE="sqlite")
+        (tmp_path / "index.sqlite3").write_bytes(b"not a SQLite database")
     result = subprocess.run(
         [sys.executable, "-c", "from archivebox.core.settings import STORAGES"],
         cwd=tmp_path,
@@ -1416,6 +1519,127 @@ def test_unreachable_postgres_cannot_boot_with_local_storage(tmp_path):
         timeout=60,
     )
     assert result.returncode != 0
-    assert "Cannot load collection settings from PostgreSQL" in result.stderr
+    backend = "PostgreSQL" if engine == "postgres" else "SQLite"
+    assert f"Cannot load collection settings from {backend}" in result.stderr
     config = tmp_path / "ArchiveBox.conf"
     assert not config.exists() or "SECRET_KEY" not in config.read_text()
+
+
+@pytest.mark.parametrize("engine", ["sqlite", "postgres"])
+def test_independent_sonic_indexes_follow_the_same_collection(
+    request,
+    engine,
+    initialized_archive,
+    archivebox_daemon_server,
+    recursive_test_site,
+    tmp_path,
+):
+    import time
+
+    from abx_plugins.plugins.search_backend_sonic.search import search
+    from .conftest import _run_archivebox_manage_shell, get_free_port
+    from .test_cli_server import _resolve_sonic_env
+
+    sonic_env = _resolve_sonic_env(initialized_archive)
+    if engine == "postgres":
+        db_env = pg_cli_env(request.getfixturevalue("pg_server"), unique_dbname())
+        sonic_env.update({key: value for key, value in db_env.items() if key.startswith("ARCHIVEBOX_DATABASE_")})
+        run_archivebox_cmd(["init", "--quick", "--force"], cwd=initialized_archive, env=db_env, check=True)
+    else:
+        sonic_env["ARCHIVEBOX_DATABASE_NAME"] = str(initialized_archive / "index.sqlite3")
+    server = archivebox_daemon_server(
+        ARCHIVEBOX_MACHINE_ID="reader",
+        SEARCH_BACKEND_ENGINE="sonic",
+        PLUGINS="wget,search_backend_sonic",
+        **sonic_env,
+    )
+    server.wait_for_workers(("worker_sonic", "worker_runner"))
+    peer = tmp_path / "writer"
+    peer.mkdir()
+    for folder in ("archive", "sonic"):
+        (peer / folder).symlink_to(initialized_archive / folder, target_is_directory=True)
+
+    def supervisor(action):
+        _run_archivebox_manage_shell(
+            server.data_dir,
+            server.env,
+            "from archivebox.workers.supervisord_util import get_existing_supervisord_process;"
+            "s = get_existing_supervisord_process();" + action,
+        )
+
+    supervisor("assert s.stopProcess('worker_sonic', True)")
+    env = cli_env(
+        ARCHIVEBOX_MACHINE_ID="writer",
+        PLUGINS="wget,search_backend_sonic",
+        SEARCH_BACKEND_SONIC_PORT=str(get_free_port()),
+        SEARCH_BACKEND_ENGINE="sonic",
+    )
+    env.update(sonic_env)
+    run_archivebox_cmd(["init", "--quick", "--force"], cwd=peer, env=env, check=True)
+    url = recursive_test_site["root_url"].rstrip("/") + "/about"
+    other = recursive_test_site["root_url"].rstrip("/") + "/blog"
+    run_archivebox_cmd(["add", "--plugins=wget,search_backend_sonic", url, other], cwd=peer, env=env, check=True, timeout=120)
+    assert len(list((peer / "sonic").glob("*/config.cfg"))) == 2
+    supervisor(
+        "assert s.stopProcess('worker_sonic_sync', True); assert s.startProcess('worker_sonic', True); assert s.startProcess('worker_sonic_sync', True)",
+    )
+
+    # A URL/metadata match would hide a missing full-text posting.
+    def wait_for_search(word, expected, cwd, source):
+        deadline = time.monotonic() + 20
+        while True:
+            result = run_archivebox_cmd(["list", "--search=contents", "--csv=url", word], cwd=cwd, env=source, check=True)
+            if result.stdout.strip() == expected:
+                break
+            assert time.monotonic() < deadline, result.stdout
+            time.sleep(0.5)
+
+    wait_for_search("semantic", url, server.data_dir, server.env)
+    wait_for_search("discovery", other, server.data_dir, server.env)
+    inspect = """
+from archivebox.core.models import ArchiveResult
+from archivebox.machine.models import Machine
+for result in ArchiveResult.objects.filter(plugin='search_backend_sonic').select_related('snapshot', 'process__machine'):
+    assert result.status == 'succeeded' and result.process.machine == Machine.current()
+    print(result.snapshot.url, result.process_id)
+"""
+    before = dict(line.split() for line in _run_archivebox_manage_shell(peer, env, inspect).splitlines() if line.startswith("http"))
+    assert set(before) == {url, other}
+    # An existing posting wins even when the archived text has changed.
+    supervisor("assert s.stopProcess('worker_sonic_sync', True)")
+    _run_archivebox_manage_shell(
+        peer,
+        env,
+        """
+from archivebox.core.models import Snapshot
+for snapshot in Snapshot.objects.all():
+    (snapshot.output_dir / 'wget' / 'notes.txt').write_text('Pomegranate')
+""",
+    )
+    from sonic import IngestClient
+
+    def update():
+        run_archivebox_cmd(["update", "--index-only", url], cwd=server.data_dir, env=server.env, check=True, timeout=120)
+        after = dict(line.split() for line in _run_archivebox_manage_shell(peer, env, inspect).splitlines() if line.startswith("http"))
+        assert before == after
+
+    update()
+    assert search("pomegranate", environ=server.env) == []
+    with IngestClient(
+        "127.0.0.1",
+        int(server.env["SEARCH_BACKEND_SONIC_PORT"]),
+        server.env.get("SEARCH_BACKEND_SONIC_PASSWORD", "SecretPassword"),
+    ) as client:
+        client.flush_bucket("archivebox", "snapshots")
+    assert search("semantic", environ=server.env) == []
+    update()
+    wait_for_search("pomegranate", url, server.data_dir, server.env)
+    assert search("discovery", environ=server.env) == []
+    assert not run_archivebox_cmd(["list", "--search=contents", "--csv=url", "pomegranate"], cwd=peer, env=env, check=True).stdout.strip()
+    supervisor("assert s.startProcess('worker_sonic_sync', True)")
+    wait_for_search("discovery", other, server.data_dir, server.env)
+    contact = recursive_test_site["root_url"].rstrip("/") + "/contact"
+    run_archivebox_cmd(["add", "--plugins=wget,search_backend_sonic", contact], cwd=peer, env=env, check=True, timeout=120)
+    wait_for_search("preserving", contact, server.data_dir, server.env)
+    assert len(search("preserving", environ=server.env)) == 1
+    assert len(search("pomegranate", environ=server.env)) == 2

@@ -45,6 +45,7 @@ import logging
 import os
 import signal
 import sys
+import time
 from collections import defaultdict
 
 import rich_click as click
@@ -148,7 +149,9 @@ def process_stdin_records() -> int:
                     snapshot = Snapshot.from_json(record, overrides={"created_by_id": created_by_id})
 
                 if snapshot:
-                    snapshot.queue_for_extraction()
+                    # A Snapshot requests the full capture. Clear the old seal
+                    # time so the uploader can publish this attempt's rewrites.
+                    snapshot.archive(overwrite=True)
                     crawl_id = str(snapshot.crawl_id)
                     snapshot_ids_by_crawl[crawl_id].add(str(snapshot.id))
                     run_all_plugins_for_crawl.add(crawl_id)
@@ -247,6 +250,8 @@ def run_runner(
 
     Returns exit code (0 = success, 1 = error).
     """
+    from django.db import OperationalError, connection, connections
+
     from archivebox.config import CONSTANTS
     from archivebox.core.shutdown_util import foreground_parent_watchdog, foreground_shutdown_signals
     from archivebox.machine.models import Machine, Process
@@ -265,7 +270,7 @@ def run_runner(
         Process.TypeChoices.UPDATE,
     ):
         # Server-owned daemon runners are persistent supervisor workers, but
-        # foreground add/update commands are allowed to borrow runner/sonic
+        # foreground add/update commands are allowed to borrow runner/plugin
         # leadership without taking down Daphne. Waiting here keeps the worker
         # on the normal runner path while preventing a server restart loop from
         # immediately stealing the single-runner gate back from the newer CLI.
@@ -280,12 +285,10 @@ def run_runner(
         from django.utils import timezone
         from archivebox.crawls.models import Crawl
 
-        from archivebox.misc.db import uses_crawl_claims
         from archivebox.crawls.locks import owned_crawl_ids
 
         requested = Crawl.objects.filter(id=crawl_id, status__in=Crawl.RUNNABLE_STATES)
-        if uses_crawl_claims():
-            requested = requested.exclude(pk__in=owned_crawl_ids())
+        requested = requested.exclude(pk__in=owned_crawl_ids())
         now = timezone.now()
         # Local takeover cannot displace a process on another machine.
         crawl = requested.only("retry_at").first()
@@ -316,8 +319,18 @@ def run_runner(
             renew_queued_crawls(current),
         ):
             exit_code = 0
+            reconnecting = False
             while True:
                 try:
+                    if reconnecting:
+                        # The previous attempt has unwound. Its release may have
+                        # failed too, or a peer may have retired our expired claim.
+                        # Only clear this PID's claim and re-enter normal election.
+                        Process.objects.filter(pk=current.pk).update(env=current.env, retry_at=None, ended_at=None, exit_code=None)
+                        if not enter_single_runner_gate(current, data_dir=CONSTANTS.DATA_DIR):
+                            break
+                        recover_orchestrator_state(crawl_id=crawl_id)
+                        reconnecting = False
                     run_pending_crawls(
                         daemon=daemon,
                         crawl_id=crawl_id,
@@ -326,6 +339,24 @@ def run_runner(
                         foreground_runner_command=foreground_runner_command,
                     )
                     break
+                except OperationalError as error:
+                    # libpq selects a writable host on connect. Return to queue
+                    # selection after failover, never replay an interrupted SQL
+                    # statement or hide errors on a working connection.
+                    from asgiref.sync import sync_to_async
+
+                    # A broken socket may have no SQLSTATE. Server-side query
+                    # failures (timeouts, deadlocks, etc.) must still propagate.
+                    code = getattr(error.__cause__, "sqlstate", None)
+                    if not daemon or connection.vendor != "postgresql" or (code and not code.startswith(("08", "57P0"))):
+                        raise
+                    if not reconnecting:
+                        logger.exception("PostgreSQL disconnected, reconnecting the runner")
+                    connections.close_all()
+                    # Django's async ORM reuses a separate thread across crawls.
+                    asyncio.run(sync_to_async(connections.close_all, thread_sensitive=True)())
+                    reconnecting = True
+                    time.sleep(2)
                 except Exception as e:
                     # Resolve the capture exception only after work has failed;
                     # importing its service eagerly builds the capture event bus
@@ -373,7 +404,7 @@ def run_runner(
 @click.option("--crawl-id", help="Run the crawl runner for a specific crawl only")
 @click.option("--snapshot-id", help="Run one snapshot through its crawl")
 @click.option("--binary-id", help="Run one queued binary install directly on the bus")
-@click.option("--maintenance-only", is_flag=True, help="Only process sealed Snapshot maintenance and search-index backfills")
+@click.option("--maintenance-only", is_flag=True, help="Only process sealed Snapshot maintenance")
 @click.option("--no-stdin", is_flag=True, hidden=True, help="Run the scheduler even when stdin is not a TTY")
 def main(
     daemon: bool,

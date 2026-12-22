@@ -17,6 +17,7 @@ from ninja.errors import HttpError
 from archivebox.core.models import Folder, Snapshot
 from archivebox.config.common import get_config
 from archivebox.crawls.models import Crawl
+from archivebox.misc.db import sqlite_immediate_transaction_mode
 from archivebox.misc.serve_static import RangedFileReader, _is_asgi_request, _stream_ranged_file_async
 from archivebox.misc.util import filter_queryset_by_uuid_substring, validate_url
 
@@ -289,7 +290,9 @@ def patch_crawl(request: HttpRequest, crawl_id: str, data: CrawlUpdateSchema):
 def delete_crawl(request: HttpRequest, crawl_id: str):
     crawl = get_crawl_by_ref(crawl_id)
     crawl_id_str = str(crawl.id)
-    with transaction.atomic():
+    # request_delete reads folder membership before its UPDATE. Reserve the
+    # SQLite writer first so a concurrent runner can't invalidate that read.
+    with sqlite_immediate_transaction_mode("default"), transaction.atomic():
         # The runner must stop these output writers before normal cancellation
         # cleanup, or DELETE waits for their graceful shutdown under the crawl lock.
         crawl.snapshot_set.filter(status=Snapshot.StatusChoices.STARTED).request_delete()

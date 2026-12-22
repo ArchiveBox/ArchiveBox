@@ -8,14 +8,14 @@ from django.test.utils import CaptureQueriesContext
 
 from archivebox.core.models import Folder, Snapshot
 from archivebox.crawls.models import Crawl
-from archivebox.tests.conftest import WEB_TEST_HOST
+from archivebox.tests.conftest import WEB_TEST_HOST, set_machine_config
 
 pytestmark = pytest.mark.django_db
 
 
 @pytest.fixture
-def public_folder_data(admin_user, settings):
-    settings.CONFIG = settings.CONFIG.model_copy(update={"PUBLIC_INDEX": True, "SNAPSHOTS_PER_PAGE": 2})
+def public_folder_data(admin_user):
+    set_machine_config(PUBLIC_INDEX=True, SNAPSHOTS_PER_PAGE=2)
     parent = Folder.objects.create(name="Public parent")
     child = Folder.objects.create(name="Public child", parent=parent)
     private = Folder.objects.create(name="Private-only folder", parent=parent)

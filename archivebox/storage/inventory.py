@@ -61,7 +61,7 @@ def manifest_files(results):
     return files
 
 
-def snapshot_files(snapshot, results):
+def snapshot_files(snapshot, results, *, registered=(), missing_indexes=None):
     """Yield archive-relative metadata without opening or statting each output."""
     root = snapshot.output_dir
     prefix = root.relative_to(CONSTANTS.ARCHIVE_DIR).as_posix()
@@ -69,6 +69,11 @@ def snapshot_files(snapshot, results):
         raise ValueError(f"Invalid snapshot directory for {snapshot.pk}")
 
     files = manifest_files(results)
+    index = CONSTANTS.JSONL_INDEX_FILENAME
+    # Only the snapshot owns its root manifest. A hook's inventory can
+    # describe a previous version and must never give it a result owner.
+    files.pop(index, None)
+    index_size = None
     # This may be a remote mount. Only read the inventory if its directory
     # exists, and never descend into plugin trees to fill historical gaps.
     try:
@@ -87,16 +92,34 @@ def snapshot_files(snapshot, results):
                         logger.warning("Invalid inventory for snapshot %s: %s", snapshot.pk, error)
                         continue
                     for name, info in (inventory or {}).items():
-                        if not valid_name(name) or info.get("is_dir"):
+                        if name == index or not valid_name(name) or info.get("is_dir"):
                             continue
                         _, metadata = files.setdefault(name, (None, info))
                         if not metadata.get("size"):
                             metadata["size"] = info.get("size")
                 elif entry.name not in files and valid_name(entry.name) and entry.is_file(follow_symlinks=False):
                     try:
-                        files[entry.name] = (None, {"size": entry.stat(follow_symlinks=False).st_size})
+                        size = entry.stat(follow_symlinks=False).st_size
+                        if entry.name == index:
+                            index_size = size
+                        else:
+                            files[entry.name] = (None, {"size": size})
                     except FileNotFoundError:
                         continue  # Retention can remove an output during the scan.
+
+    # Backfill can reconstruct plugin outputs on a peer with no local files.
+    # Publish the root first so even an interrupted multi-batch registration
+    # cannot leave a downloaded capture with only plugin rows.
+    key = f"{prefix}/{index}"
+    if index_size:
+        yield {"path": key, "snapshot_id": snapshot.pk, "archiveresult_id": None, "size": index_size, "mimetype": guess_mimetype(index)}
+    elif key not in registered and snapshot.downloaded_at and not snapshot.fs_migration_needed:
+        # Backfill may continue with other captures in the page. An uploader
+        # must stop here before it can send any objects for this snapshot.
+        if missing_indexes is not None:
+            missing_indexes.append(snapshot.pk)
+            return
+        raise FileNotFoundError(f"Snapshot {snapshot.pk} has no registered or local {index}")
 
     for name, (owner, info) in files.items():
         yield {
@@ -108,7 +131,7 @@ def snapshot_files(snapshot, results):
         }
 
 
-def register_snapshots(snapshots, result_model, file_model, using, *, known=None):
+def register_snapshots(snapshots, result_model, file_model, using, *, known=None, missing_indexes=None):
     """Register a page and return the snapshot IDs already in the catalog."""
     ids = [snapshot.pk for snapshot in snapshots]
     results = defaultdict(list)
@@ -149,8 +172,9 @@ def register_snapshots(snapshots, result_model, file_model, using, *, known=None
 
     def missing():
         for snapshot in snapshots:
-            for fields in snapshot_files(snapshot, results.pop(snapshot.pk, ())):
-                if fields["path"] not in existing[snapshot.pk]:
+            paths = existing[snapshot.pk]
+            for fields in snapshot_files(snapshot, results.pop(snapshot.pk, ()), registered=paths, missing_indexes=missing_indexes):
+                if fields["path"] not in paths:
                     yield fields
 
     # Keep archive I/O outside transactions, even on a cold remote mount.

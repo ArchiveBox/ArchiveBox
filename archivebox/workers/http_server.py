@@ -71,7 +71,11 @@ class WorkerApplication:
             # Close the startup connection before Django starts using the pool.
             connection.close()
             options = connection.settings_dict["OPTIONS"]
-            options.setdefault("pool", {"min_size": 0, "max_size": 8, "timeout": options["connect_timeout"]})
+            # Each Uvicorn process owns a pool. Psycopg releases only one
+            # unused session per max_idle interval, so its ten-minute default
+            # can pin a short thumbnail burst across the cluster for over an
+            # hour. Shrink on the same timescale as HTTP keep-alive.
+            options.setdefault("pool", {"min_size": 0, "max_size": 8, "max_idle": 5, "timeout": options["connect_timeout"]})
             connection.settings_dict["CONN_HEALTH_CHECKS"] = True
 
         assert isinstance(application, ReplayAdmission)

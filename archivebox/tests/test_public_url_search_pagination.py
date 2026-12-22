@@ -6,15 +6,15 @@ from django.test import override_settings
 from django.test.utils import CaptureQueriesContext
 
 from archivebox.core.models import Folder, Snapshot
-from archivebox.tests.conftest import WEB_TEST_HOST
+from archivebox.tests.conftest import WEB_TEST_HOST, set_machine_config
 
 pytestmark = pytest.mark.django_db
 
 
 @override_settings(PUBLIC_INDEX=True)
 @pytest.mark.parametrize("scoped", [False, True])
-def test_url_search_uses_lookahead_and_keeps_visibility_and_last_page(client, crawl, settings, scoped):
-    settings.CONFIG = settings.CONFIG.model_copy(update={"SNAPSHOTS_PER_PAGE": 10})
+def test_url_search_uses_lookahead_and_keeps_visibility_and_last_page(client, crawl, scoped):
+    set_machine_config(SNAPSHOTS_PER_PAGE=10)
     folder = Folder.objects.create(name="URL search scope")
     rows = Snapshot.objects.bulk_create(
         [

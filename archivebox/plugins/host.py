@@ -1,7 +1,33 @@
 """ArchiveBox data and request operations supplied to plugin web integrations."""
 
+import json
+import os
 from io import BytesIO
 from uuid import UUID
+
+
+def plugin_command_env(config=None) -> dict[str, str]:
+    """Serialize resolved application config for a standalone plugin command."""
+    from abx_dl.models import PluginEnv
+    from abxpkg import BinProvider
+    from archivebox.config.common import get_config
+
+    config = config or get_config()
+    env: dict[str, str] = {}
+    for key, value in config.items():
+        key = str(key)
+        if value is None:
+            continue
+        if isinstance(value, bool):
+            env[key] = "true" if value else "false"
+        elif isinstance(value, (dict, list, tuple)):
+            env[key] = json.dumps(value)
+        elif isinstance(value, (str, int, float, os.PathLike)):
+            env[key] = str(value)
+    # Use the same runtime bootstrap as hooks so the installation's abxpkg
+    # entrypoint remains available even without an activated virtualenv.
+    return BinProvider.build_exec_env(base_env=PluginEnv.model_validate(dict(os.environ)).to_env(), extra_env=env)
+
 
 PROCESS_RECORD_FIELDS = (
     "id",
@@ -33,6 +59,13 @@ class ArchiveBoxHost:
     def __init__(self, *, detail_request=None, detail_snapshot=None):
         self._detail_request = detail_request
         self._detail_snapshot = detail_snapshot
+
+    @property
+    def machine_id(self):
+        from archivebox.config.constants import CONSTANTS
+        from archivebox.misc.db import uses_crawl_claims
+
+        return CONSTANTS.MACHINE_ID if uses_crawl_claims() else None
 
     def plugin_catalog(self):
         from archivebox.plugins.discovery import get_plugin_catalog

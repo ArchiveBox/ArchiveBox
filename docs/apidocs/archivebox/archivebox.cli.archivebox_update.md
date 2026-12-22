@@ -19,16 +19,8 @@
   - ```{autodoc2-docstring} archivebox.cli.archivebox_update._get_snapshot_crawl
     :summary:
     ```
-* - {py:obj}`_get_search_indexing_plugins <archivebox.cli.archivebox_update._get_search_indexing_plugins>`
-  - ```{autodoc2-docstring} archivebox.cli.archivebox_update._get_search_indexing_plugins
-    :summary:
-    ```
 * - {py:obj}`_build_filtered_snapshots_queryset <archivebox.cli.archivebox_update._build_filtered_snapshots_queryset>`
   - ```{autodoc2-docstring} archivebox.cli.archivebox_update._build_filtered_snapshots_queryset
-    :summary:
-    ```
-* - {py:obj}`reindex_snapshots <archivebox.cli.archivebox_update.reindex_snapshots>`
-  - ```{autodoc2-docstring} archivebox.cli.archivebox_update.reindex_snapshots
     :summary:
     ```
 * - {py:obj}`run_scheduled_maintenance <archivebox.cli.archivebox_update.run_scheduled_maintenance>`
@@ -59,10 +51,6 @@
   - ```{autodoc2-docstring} archivebox.cli.archivebox_update.print_combined_stats
     :summary:
     ```
-* - {py:obj}`print_index_stats <archivebox.cli.archivebox_update.print_index_stats>`
-  - ```{autodoc2-docstring} archivebox.cli.archivebox_update.print_index_stats
-    :summary:
-    ```
 * - {py:obj}`main <archivebox.cli.archivebox_update.main>`
   - ```{autodoc2-docstring} archivebox.cli.archivebox_update.main
     :summary:
@@ -78,13 +66,6 @@
 ```
 ````
 
-````{py:function} _get_search_indexing_plugins() -> list[str]
-:canonical: archivebox.cli.archivebox_update._get_search_indexing_plugins
-
-```{autodoc2-docstring} archivebox.cli.archivebox_update._get_search_indexing_plugins
-```
-````
-
 ````{py:function} _build_filtered_snapshots_queryset(**kwargs)
 :canonical: archivebox.cli.archivebox_update._build_filtered_snapshots_queryset
 
@@ -92,21 +73,14 @@
 ```
 ````
 
-````{py:function} reindex_snapshots(snapshots: django.db.models.QuerySet[archivebox.core.models.Snapshot, archivebox.core.models.Snapshot], *, search_plugins: list[str], batch_size: int, collect_ids: bool = False, reverse: bool = False, wait_for_turn=None) -> dict[str, typing.Any]
-:canonical: archivebox.cli.archivebox_update.reindex_snapshots
-
-```{autodoc2-docstring} archivebox.cli.archivebox_update.reindex_snapshots
-```
-````
-
-````{py:function} run_scheduled_maintenance(*, batch_size: int = 500) -> dict[str, typing.Any]
+````{py:function} run_scheduled_maintenance(*, batch_size: int = 500)
 :canonical: archivebox.cli.archivebox_update.run_scheduled_maintenance
 
 ```{autodoc2-docstring} archivebox.cli.archivebox_update.run_scheduled_maintenance
 ```
 ````
 
-````{py:function} update(filter_patterns: collections.abc.Iterable[str] = (), filter_type: str = 'exact', status: str | None = None, url__icontains: str | None = None, url__istartswith: str | None = None, tag: str | None = None, crawl_id: str | None = None, folder_id: str | uuid.UUID | None = None, limit: int | None = None, sort: str | None = None, search: str | None = None, before: float | None = None, after: float | None = None, resume: str | None = None, batch_size: int = 500, continuous: bool = False, index_only: bool = False, migrate_only: bool = False, rescan: bool = False, reverse: bool = False, stop_daemon_stack: bool = True) -> None
+````{py:function} update(filter_patterns: collections.abc.Iterable[str] = (), filter_type: str = 'exact', status: str | None = None, url__icontains: str | None = None, url__istartswith: str | None = None, tag: str | None = None, crawl_id: str | None = None, folder_id: str | uuid.UUID | None = None, limit: int | None = None, sort: str | None = None, search: str | None = None, before: float | None = None, after: float | None = None, resume: str | None = None, batch_size: int = 500, continuous: bool = False, migrate_only: bool = False, rescan: bool = False, storage: str | None = None, reverse: bool = False, stop_daemon_stack: bool = True, **options) -> None
 :canonical: archivebox.cli.archivebox_update.update
 
 ```{autodoc2-docstring} archivebox.cli.archivebox_update.update
@@ -145,13 +119,6 @@
 :canonical: archivebox.cli.archivebox_update.print_combined_stats
 
 ```{autodoc2-docstring} archivebox.cli.archivebox_update.print_combined_stats
-```
-````
-
-````{py:function} print_index_stats(stats: dict[str, typing.Any]) -> None
-:canonical: archivebox.cli.archivebox_update.print_index_stats
-
-```{autodoc2-docstring} archivebox.cli.archivebox_update.print_index_stats
 ```
 ````
 

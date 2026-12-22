@@ -75,6 +75,14 @@ def capture_and_replay(plugin, root, browser_runtime, *, headless=True):
     output = Path(snapshot["output_dir"]) / plugin
     manifest_path = output / "downloads.json"
     if not manifest_path.is_file():
+        # Only the authenticated hook's explicit login result distinguishes
+        # a lost session from a broken export or a changed public fixture.
+        if not headless:
+            reason = f"Persona must be logged in to {plugin}.com"
+            for line in (captured.stdout + "\n" + captured.stderr).splitlines():
+                fields = line.split()
+                if fields[:2] == [f"on_Snapshot__53_{plugin}", "noresults"] and line.rstrip().endswith(reason):
+                    raise PermissionError(reason)
         # The CLI summary omits hook stderr and CI removes authenticated test
         # collections. Keep bounded failure diagnostics before that cleanup so
         # a timeout identifies its actual export phase without retaining profiles.

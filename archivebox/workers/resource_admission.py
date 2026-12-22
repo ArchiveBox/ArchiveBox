@@ -364,10 +364,11 @@ class ResourceAdmission:
             reason = pressure or f"memory headroom {headroom} bytes"
             partial_io = headroom > 0 and measured == "io stalls" and io_full_percent < IO_SATURATION_PERCENT
             self.concurrency_limit(configured, pressure=True, now=time.monotonic(), partial_io=partial_io)
+            io_stall = self.io_stall_diagnostic if "io stalls" in reason.split(", ") else ""
             logging.getLogger(__name__).warning(
                 "Capture admission deferred for crawl %s: %s (active=%s slots=0 adaptive=%s)",
                 crawl_id,
-                reason,
+                f"{reason}; {io_stall}" if io_stall else reason,
                 active,
                 self._concurrency,
             )

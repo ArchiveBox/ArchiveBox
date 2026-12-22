@@ -648,6 +648,7 @@ def test_cold_installed_assets_leave_the_ordinary_slot_free_at_the_ram_reserve(
 def test_static_admission_distinguishes_recovered_and_live_storage_stalls(
     snapshot,
     admin_client,
+    caplog,
     monkeypatch,
     tmp_path,
     current_io_stall_us,
@@ -687,6 +688,23 @@ def test_static_admission_distinguishes_recovered_and_live_storage_stalls(
     assert admission.http_limit(2, 0) == 2
     assert admission.http_sample["memory_headroom_bytes"] == 0
     assert bool(admission.io_stall_diagnostic) == bool(current_io_stall_us)
+
+    # The snapshot runner must log the same measured interval it used to
+    # defer another capture, without turning a recovered sample into a stall.
+    with caplog.at_level(logging.WARNING, logger=resources.__name__):
+        slots, reason = admission.snapshot_slot_decision(configured=2, active=1, observed_cost=1)
+    capture_warnings = [
+        record.getMessage()
+        for record in caplog.records
+        if record.name == resources.__name__ and record.getMessage().startswith("Capture admission deferred for crawl ")
+    ]
+    if current_io_stall_us:
+        assert (slots, reason) == (0, "io stalls")
+        assert len(capture_warnings) == 1
+        assert "io_psi_scope=nearest_cgroup io_full_avg10=11.43 io_full_delta_us=240000 io_full_interval_us=2000000" in capture_warnings[0]
+    else:
+        assert reason is None
+        assert not capture_warnings
 
     admin_base = get_admin_base_url()
     session_name = settings.SESSION_COOKIE_NAME
@@ -1850,11 +1868,9 @@ def test_replay_kernel_wait_only_reports_allowlisted_labels(monkeypatch, wchan, 
     assert replay_timing.replay_io_kernel_wait(123) == expected
 
 
-def test_installed_replay_asset_does_not_take_an_ordinary_slot_or_skip_snapshot_auth(snapshot, initialized_archive, tmp_path):
+def test_installed_replay_asset_does_not_take_an_ordinary_slot_or_skip_snapshot_auth(snapshot, initialized_archive, hermetic_lib_dir):
     import os
     from pathlib import Path
-
-    from django.test import override_settings
 
     from abx_plugins import get_plugins_dir
     from abx_plugins.plugins.base.testing import install_required_binary_from_config
@@ -1862,7 +1878,7 @@ def test_installed_replay_asset_does_not_take_an_ordinary_slot_or_skip_snapshot_
     from archivebox.plugins.discovery import get_plugin_catalog, prepare_installed_replay_assets
 
     scope = replay_scope(snapshot)
-    library = tmp_path / "library"
+    library = hermetic_lib_dir
     # Exercise the installed worker through the same provider discovery and
     # asset preparation as the runner, including its actual gzip validator.
     env = {
@@ -1920,11 +1936,10 @@ def test_installed_replay_asset_does_not_take_an_ordinary_slot_or_skip_snapshot_
             await busy.send_input({"type": "http.disconnect"})
             await busy.wait(timeout=5)
 
-    with override_settings(CONFIG=settings.CONFIG.model_copy(update={"ABXPKG_LIB_DIR": library})):
-        asyncio.run(check_visibility(200))
-        snapshot.config = {**snapshot.config, "PERMISSIONS": "private"}
-        snapshot.save(update_fields=["config"])
-        asyncio.run(check_visibility(302))
+    asyncio.run(check_visibility(200))
+    snapshot.config = {**snapshot.config, "PERMISSIONS": "private"}
+    snapshot.save(update_fields=["config"])
+    asyncio.run(check_visibility(302))
 
 
 def test_replay_slow_sample_distinguishes_cold_restore_stages(snapshot, settings, tmp_path, client):

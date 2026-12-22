@@ -6,7 +6,7 @@ import pytest
 from django.db import connections, transaction
 from django.urls import reverse
 
-from archivebox.tests.conftest import ADMIN_TEST_HOST
+from archivebox.tests.conftest import ADMIN_TEST_HOST, set_machine_config
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -33,12 +33,12 @@ class TestArchiveResultAdminListView:
         "params",
         [{}, {"status__exact": "succeeded"}, {"plugin__exact": "title"}, {"o": "3.-1"}, {"o": "5"}, {"q": "matching"}],
     )
-    def test_pages_use_bounded_ids_without_counting_matches(self, admin_client, snapshot, settings, params):
+    def test_pages_use_bounded_ids_without_counting_matches(self, admin_client, snapshot, params):
         from django.db import connection
         from django.test.utils import CaptureQueriesContext
         from archivebox.core.models import ArchiveResult, Tag
 
-        settings.CONFIG = settings.CONFIG.model_copy(update={"SNAPSHOTS_PER_PAGE": 10})
+        set_machine_config(SNAPSHOTS_PER_PAGE=10)
         snapshot.tags.set([Tag.objects.create(name="matching alpha"), Tag.objects.create(name="matching beta")])
         ArchiveResult.objects.bulk_create(
             [
@@ -94,10 +94,10 @@ class TestArchiveResultAdminListView:
                     assert "USING COVERING INDEX archiveresult_start_idx" in plan, plan
 
     @pytest.mark.django_db(transaction=False)
-    def test_select_across_deletes_all_matches_beyond_displayed_page(self, admin_client, snapshot, settings):
+    def test_select_across_deletes_all_matches_beyond_displayed_page(self, admin_client, snapshot):
         from archivebox.core.models import ArchiveResult
 
-        settings.CONFIG = settings.CONFIG.model_copy(update={"SNAPSHOTS_PER_PAGE": 10})
+        set_machine_config(SNAPSHOTS_PER_PAGE=10)
         results = ArchiveResult.objects.bulk_create(
             [ArchiveResult(snapshot=snapshot, plugin="title", hook_name=f"selected-{index}", status="succeeded") for index in range(25)],
         )
@@ -140,10 +140,10 @@ class TestArchiveResultAdminListView:
         assert "all=" not in (cl.previous_page_url or "")
 
     @pytest.mark.django_db(transaction=False)
-    def test_empty_filter_and_out_of_range_page(self, admin_client, snapshot, settings):
+    def test_empty_filter_and_out_of_range_page(self, admin_client, snapshot):
         from archivebox.core.models import ArchiveResult
 
-        settings.CONFIG = settings.CONFIG.model_copy(update={"SNAPSHOTS_PER_PAGE": 10})
+        set_machine_config(SNAPSHOTS_PER_PAGE=10)
         ArchiveResult.objects.bulk_create(
             [
                 ArchiveResult(snapshot=snapshot, plugin="title", hook_name=f"out-of-range-{index}", status="succeeded")
@@ -159,11 +159,11 @@ class TestArchiveResultAdminListView:
         assert response.status_code == 302
         assert response.url == url + "?e=1"
 
-    def test_display_total_uses_background_count(self, admin_client, snapshot, settings):
+    def test_display_total_uses_background_count(self, admin_client, snapshot):
         from threading import enumerate as threads
         from archivebox.core.models import ArchiveResult
 
-        settings.CONFIG = settings.CONFIG.model_copy(update={"SNAPSHOTS_PER_PAGE": 10})
+        set_machine_config(SNAPSHOTS_PER_PAGE=10)
         ArchiveResult.objects.bulk_create(
             [ArchiveResult(snapshot=snapshot, plugin="title", hook_name=f"cached-count-{index}") for index in range(25)],
         )
