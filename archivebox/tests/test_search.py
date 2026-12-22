@@ -12,7 +12,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from itertools import pairwise
 from pathlib import Path
 from threading import Thread
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 
 import pytest
 import requests
@@ -76,7 +76,7 @@ def public_snapshot(crawl, db):
     from archivebox.core.models import Snapshot
 
     return Snapshot.objects.create(
-        url="https://public-example.com",
+        url="https://archive.org",
         title="Public Example Website",
         crawl=crawl,
         status=Snapshot.StatusChoices.SEALED,
@@ -601,7 +601,7 @@ class TestPublicIndexSearch:
         child = Snapshot.objects.create(
             crawl=public_snapshot.crawl,
             parent_snapshot=public_snapshot,
-            url="https://article.example/proven",
+            url="https://www.python.org/proven",
             title="Immediately visible article",
             config={"PERMISSIONS": "public"},
         )
@@ -609,7 +609,7 @@ class TestPublicIndexSearch:
             client.force_login(admin_user)
         response = client.get(
             "/admin/core/snapshot/" if admin else "/public/",
-            {"q": "linkedfrom:public-example.com"},
+            {"q": "linkedfrom:archive.org"},
             HTTP_HOST=ADMIN_HOST if admin else WEB_HOST,
         )
         assert response.status_code == 200
@@ -617,7 +617,7 @@ class TestPublicIndexSearch:
 
     def test_public_search_by_url(self, client, public_snapshot):
         cache.clear()
-        response = client.get("/public/", {"q": "public-example.com"}, HTTP_HOST=WEB_HOST)
+        response = client.get("/public/", {"q": "archive.org"}, HTTP_HOST=WEB_HOST)
 
         assert response.status_code == 200
         assert b"matching snapshots..." in response.content
@@ -644,13 +644,13 @@ class TestPublicIndexSearch:
 
         configure_sqlite_search_backend()
         metadata_snapshot = Snapshot.objects.create(
-            url="https://public-example.com/google-meta",
+            url="https://archive.org/google-meta",
             title="Google Metadata Match",
             crawl=crawl,
             status=Snapshot.StatusChoices.SEALED,
         )
         fulltext_snapshot = Snapshot.objects.create(
-            url="https://public-example.com/google-url-only",
+            url="https://archive.org/google-url-only",
             title="Unrelated Title",
             crawl=crawl,
             status=Snapshot.StatusChoices.SEALED,
@@ -678,7 +678,7 @@ class TestPublicIndexSearch:
         from archivebox.core.models import Snapshot
 
         broad_match = Snapshot.objects.create(
-            url="https://late.example.com/path/to/iana",
+            url="https://en.wikipedia.org/wiki/iana",
             title="Unrelated Broad Match",
             crawl=crawl,
             status=Snapshot.StatusChoices.SEALED,
@@ -754,7 +754,7 @@ class TestPublicIndexSearch:
         Snapshot.objects.bulk_create(
             [
                 Snapshot(
-                    url=f"https://public-page-test-{index:03d}.example.com",
+                    url=f"https://archive.org/public-page-test-{index:03d}",
                     title=f"Public Page Test {index:03d}",
                     crawl=crawl,
                     status=Snapshot.StatusChoices.SEALED,
@@ -767,7 +767,7 @@ class TestPublicIndexSearch:
             ]
             + [
                 Snapshot(
-                    url=f"https://private-page-test-{index:03d}.example.com",
+                    url=f"https://archive.org/private-page-test-{index:03d}",
                     title=f"Private Page Test {index:03d}",
                     crawl=crawl,
                     status=Snapshot.StatusChoices.SEALED,
@@ -959,7 +959,7 @@ class TestPublicIndexSearch:
 
         assert response.status_code == 200
         content = response.content.decode()
-        assert 'aria-label="Preview of public-example.com"' in content
+        assert 'aria-label="Preview of archive.org"' in content
         assert "▤" in content
         assert "screenshot/screenshot.png" not in content
 
@@ -967,7 +967,7 @@ class TestPublicIndexSearch:
         from archivebox.core.models import Snapshot
 
         Snapshot.objects.create(
-            url="https://pending-public-example.com",
+            url="https://docs.python.org",
             title="Pending Public Example",
             crawl=crawl,
             status=Snapshot.StatusChoices.STARTED,
@@ -977,7 +977,7 @@ class TestPublicIndexSearch:
 
         assert response.status_code == 200
         content = response.content.decode()
-        assert 'aria-label="Preview of pending-public-example.com"' in content
+        assert 'aria-label="Preview of docs.python.org"' in content
         assert "▤" in content
 
     def test_public_index_finished_snapshot_without_title_falls_back_to_url(self, client, public_snapshot):
@@ -988,7 +988,7 @@ class TestPublicIndexSearch:
 
         assert response.status_code == 200
         content = response.content.decode()
-        assert "https://public-example.com" in content
+        assert "https://archive.org" in content
         assert "Loading..." not in content
 
     def test_public_search_query_type_meta(self, client, public_snapshot):
@@ -997,7 +997,7 @@ class TestPublicIndexSearch:
         assert response.status_code == 200
 
     def test_public_search_query_type_url(self, client, public_snapshot):
-        response = client.get("/public/", {"q": "public-example.com", "query_type": "url"}, HTTP_HOST=WEB_HOST)
+        response = client.get("/public/", {"q": "archive.org", "query_type": "url"}, HTTP_HOST=WEB_HOST)
 
         assert response.status_code == 200
 
@@ -1107,7 +1107,7 @@ class TestSearchBackendsE2E:
 
         class SearchMatrixHandler(BaseHTTPRequestHandler):
             def do_GET(self):
-                body = pages.get(self.path)
+                body = pages.get(urlsplit(self.path).path)
                 if body is None:
                     self.send_response(404)
                     self.end_headers()
@@ -1128,14 +1128,17 @@ class TestSearchBackendsE2E:
         archivebox_server = None
         try:
             fixture_port = fixture_server.server_address[1]
-            matrix_urls = [f"http://127.0.0.1:{fixture_port}/page-{index:03d}.html" for index in range(page_count)]
-            url_only_url = f"http://127.0.0.1:{fixture_port}{url_only_path}"
-            title_only_url = f"http://127.0.0.1:{fixture_port}{title_only_path}"
-            tag_only_url = f"http://127.0.0.1:{fixture_port}{tag_only_path}"
-            title_prefix_order_url = f"http://127.0.0.1:{fixture_port}{title_prefix_order_path}"
-            url_contains_order_url = f"http://127.0.0.1:{fixture_port}{url_contains_order_path}"
-            title_contains_order_url = f"http://127.0.0.1:{fixture_port}{title_contains_order_path}"
-            tag_order_url = f"http://127.0.0.1:{fixture_port}{tag_order_path}"
+            # Loopback captures are always private. Use wget's HTTP proxy to serve
+            # the same search corpus under a publicly routable origin.
+            origin = "http://archive.org"
+            matrix_urls = [f"{origin}/page-{index:03d}.html" for index in range(page_count)]
+            url_only_url = f"{origin}{url_only_path}"
+            title_only_url = f"{origin}{title_only_path}"
+            tag_only_url = f"{origin}{tag_only_path}"
+            title_prefix_order_url = f"{origin}{title_prefix_order_path}"
+            url_contains_order_url = f"{origin}{url_contains_order_path}"
+            title_contains_order_url = f"{origin}{title_contains_order_path}"
+            tag_order_url = f"{origin}{tag_order_path}"
             urls = [
                 *matrix_urls,
                 url_only_url,
@@ -1158,7 +1161,10 @@ class TestSearchBackendsE2E:
                 PUBLIC_INDEX="True",
                 PUBLIC_ADD_VIEW="True",
                 PERMISSIONS="public",
-                URL_ALLOWLIST=rf"127\.0\.0\.1:{fixture_port}/.*",
+                URL_ALLOWLIST=r"http://archive\.org/.*",
+                WGET_ARGS_EXTRA=json.dumps(
+                    ["--no-hsts", f"--execute=http_proxy=http://127.0.0.1:{fixture_port}", "--execute=use_proxy=on"],
+                ),
                 URL_DENYLIST="",
                 ALLOWED_HOSTS="*",
                 BASE_URL=f"http://archivebox.localhost:{archivebox_port}",
@@ -1246,7 +1252,7 @@ class TestSearchBackendsE2E:
             assert metadata_seal_result.returncode == 0, metadata_seal_result.stderr or metadata_seal_result.stdout
 
             list_result = run_archivebox_cmd(
-                ["list", "--url__icontains", f"127.0.0.1:{fixture_port}", "--csv=url"],
+                ["list", "--url__icontains", origin, "--csv=url"],
                 cwd=initialized_archive,
                 env=env,
                 timeout=60,
@@ -1343,7 +1349,7 @@ class TestSearchBackendsE2E:
             assert "archivebox-search-stream-status" in public_default.text
             assert 'role="combobox" aria-label="Search snapshots"' in public_default.text
             assert "No snapshots found." not in public_default.text
-            assert "127.0.0.1" in public_default.text
+            assert "archive.org" in public_default.text
 
             admin_default = session.get(
                 f"http://127.0.0.1:{archivebox_port}/admin/core/snapshot/",
@@ -1353,7 +1359,7 @@ class TestSearchBackendsE2E:
             assert admin_default.status_code == 200
             assert "archivebox-search-stream-status" in admin_default.text
             assert 'role="combobox" aria-label="Search snapshots"' in admin_default.text
-            assert "127.0.0.1" in admin_default.text
+            assert "archive.org" in admin_default.text
 
             for surface_name, host, stream_path, list_path, requester in (
                 (
@@ -1508,7 +1514,7 @@ class TestSearchBackendsE2E:
                     )
                     assert cleared_page.status_code == 200
                     assert "No snapshots found." not in cleared_page.text
-                    assert "127.0.0.1" in cleared_page.text
+                    assert "archive.org" in cleared_page.text
 
                 # Clients that only consume counts still receive the first
                 # batch and the final count without opting into HTML fragments.

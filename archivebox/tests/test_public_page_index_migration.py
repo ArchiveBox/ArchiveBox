@@ -18,11 +18,11 @@ def test_public_page_index_upgrade(tmp_path, existing_index):
         return result
 
     run("init")
-    run("snapshot", "create", "https://index-migration.example/")
+    run("snapshot", "create", "https://news.ycombinator.com/")
     with sqlite3.connect(tmp_path / "index.sqlite3") as db:
         snapshots = db.execute("SELECT id, url, permissions FROM core_snapshot").fetchall()
         assert len(snapshots) == 1
-        assert snapshots[0][1:] == ("https://index-migration.example/", "public")
+        assert snapshots[0][1:] == ("https://news.ycombinator.com/", "public")
         assert db.execute("SELECT name FROM sqlite_master WHERE name='snapshot_public_page_idx'").fetchall() == []
 
     run("manage", "migrate", "core", "0064", "--noinput")

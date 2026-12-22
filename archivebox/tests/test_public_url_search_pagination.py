@@ -19,7 +19,7 @@ def test_url_search_uses_lookahead_and_keeps_visibility_and_last_page(client, cr
     rows = Snapshot.objects.bulk_create(
         [
             Snapshot(
-                url=f"https://url-page.example/{index}",
+                url=f"https://news.ycombinator.com/{index}",
                 timestamp=str(1900800000 + index),
                 crawl=crawl,
                 folder=folder if index < 25 else None,
@@ -30,12 +30,12 @@ def test_url_search_uses_lookahead_and_keeps_visibility_and_last_page(client, cr
     )
     for permissions in ("private", "unlisted"):
         Snapshot.objects.create(
-            url=f"https://url-page.example/{permissions}",
+            url=f"https://news.ycombinator.com/{permissions}",
             crawl=crawl,
             folder=folder,
             config={"PERMISSIONS": permissions},
         )
-    params = {"q": "url-page.example", "search_mode": "url"}
+    params = {"q": "news.ycombinator.com", "search_mode": "url"}
     if scoped:
         params["folder"] = str(folder.pk)
     expected = {row.pk for row in (rows[:25] if scoped else rows)}

@@ -22,7 +22,7 @@ def test_public_pages_preserve_timestamp_ties_and_sparse_visibility(client, craw
     Snapshot.objects.bulk_create(
         [
             Snapshot(
-                url=f"https://hidden-page.example/{index}",
+                url=f"https://www.python.org/{index}",
                 timestamp=str(1900900000 + index),
                 bookmarked_at=now,
                 created_at=now,
@@ -35,7 +35,7 @@ def test_public_pages_preserve_timestamp_ties_and_sparse_visibility(client, craw
     public = Snapshot.objects.bulk_create(
         [
             Snapshot(
-                url=f"https://public-page.example/{index}",
+                url=f"https://docs.python.org/{index}",
                 timestamp=str(1900910000 + index),
                 bookmarked_at=now - timedelta(days=1),
                 created_at=now - timedelta(hours=index % 2),

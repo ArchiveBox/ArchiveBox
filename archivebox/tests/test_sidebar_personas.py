@@ -15,6 +15,8 @@ def _personas_page(request, *, term="", cursor=None, limit=2):
 
 
 def _create_personas(owner, *names):
+    # The seeded Anonymous Persona would occupy the first page in name order.
+    Persona.objects.filter(name="Anonymous").delete()
     return Persona.objects.bulk_create(
         [
             Persona(name=name, created_by=owner, config={"PERMISSIONS": "private", "OPENAI_API_KEY": "not-a-sidebar-field"})

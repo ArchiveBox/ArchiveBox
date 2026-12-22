@@ -14,16 +14,16 @@ from archivebox.tests.conftest import ADMIN_TEST_HOST, API_TEST_HOST, WEB_TEST_H
 def sidebar_data(admin_user):
     Machine.from_json({"config": {"PUBLIC_INDEX": True, "SNAPSHOTS_PER_PAGE": 2}})
     folder = Folder.objects.create(name="Research")
-    crawl = Crawl.objects.create(created_by=admin_user, urls="https://example.co.uk/")
+    crawl = Crawl.objects.create(created_by=admin_user, urls="https://google.co.uk/")
     pages = [
         Snapshot.objects.create(crawl=crawl, url=url, config={"PERMISSIONS": permission}, folder=folder)
         for url, permission in [
-            ("https://example.co.uk/", "public"),
-            ("https://news.example.co.uk/article", "public"),
-            ("https://deep.news.example.co.uk/article", "public"),
-            ("https://other.org/", "public"),
+            ("https://google.co.uk/", "public"),
+            ("https://news.google.co.uk/article", "public"),
+            ("https://www.news.google.co.uk/article", "public"),
+            ("https://archive.org/", "public"),
             ("https://secret.invalid/", "private"),
-            ("https://unlisted.invalid/", "unlisted"),
+            ("https://python.org/", "unlisted"),
         ]
     ]
     # Start with exactly the tags whose visibility and order this test checks.
@@ -57,8 +57,8 @@ def test_sidebar_modes_and_public_scope(admin_client, sidebar_data):
         response = browser.get(path, {"sidebar": "domains"}, HTTP_HOST=host)
         assert response.status_code == 200
         names = {entry["name"] for entry in response.context["sidebar_entries"]}
-        assert names == ({"example.co.uk", "other.org"} if public else {"example.co.uk", "other.org", "secret.invalid", "unlisted.invalid"})
-        for params in [{"sidebar": "tags", "tag": tag.pk}, {"sidebar": "domains", "domain": "*.example.co.uk"}]:
+        assert names == ({"google.co.uk", "archive.org"} if public else {"google.co.uk", "archive.org", "secret.invalid", "python.org"})
+        for params in [{"sidebar": "tags", "tag": tag.pk}, {"sidebar": "domains", "domain": "*.google.co.uk"}]:
             response = browser.get(path, params, HTTP_HOST=host)
             assert response.status_code == 200
             if public:
@@ -98,7 +98,7 @@ def test_sidebar_names_are_display_only(admin_client, sidebar_data):
     for mode, scope, pk, label in [
         ("folders", "folder", folder.pk, folder.name),
         ("tags", "tag", tag.pk, tag.name),
-        ("domains", "domain", "*.example.co.uk", "example.co.uk"),
+        ("domains", "domain", "*.google.co.uk", "google.co.uk"),
     ]:
         for browser, host, base in [(admin_client, ADMIN_TEST_HOST, path), (Client(), WEB_TEST_HOST, "/public/")]:
             response = browser.get(base, {"sidebar": mode}, HTTP_HOST=host)
@@ -140,7 +140,7 @@ def test_snapshot_search_placeholder_uses_sidebar_selection(admin_client, sideba
             ({}, "Search snapshots..."),
             ({"sidebar": "tags"}, "Search snapshots..."),
             ({"folder": folder.pk}, "Search in 📂 Research..."),
-            ({"domain": "*.example.co.uk", "sidebar": "domains"}, "Search in 🌐 example.co.uk..."),
+            ({"domain": "*.google.co.uk", "sidebar": "domains"}, "Search in 🌐 google.co.uk..."),
             ({"tag": tag.pk, "sidebar": "tags"}, "Search in 🏷️ Research & notes..."),
             ({"tag": tag.pk, "folder": folder.pk}, "Search snapshots..."),
             ({"q": "title:research"}, "Search snapshots..."),
@@ -211,7 +211,7 @@ def test_sidebar_modes_in_browser(live_server, admin_user, browser_runtime, tmp_
         ("https://www.djangoproject.com/", "Django: The web framework for perfectionists", "Python & Django", ["python", "web-platform"]),
         ("https://docs.djangoproject.com/en/5.2/", "Django documentation", "Python & Django", ["python", "documentation"]),
         ("https://docs.python.org/3/library/asyncio.html", "asyncio — Asynchronous I/O", "Python & Django", ["python", "read-later"]),
-        ("https://www.python.org/", "Welcome to Python.org", "Python & Django", ["python", "open-source"]),
+        ("https://python.org/", "Welcome to Python.org", "Python & Django", ["python", "open-source"]),
         ("https://www.home-assistant.io/", "Home Assistant", "Self-hosting", ["self-hosted", "home-lab"]),
         ("https://www.truenas.com/docs/", "TrueNAS documentation", "Self-hosting", ["home-lab", "documentation"]),
         ("https://en.wikipedia.org/wiki/Web_archiving", "Web archiving — Wikipedia", "Read later", ["archiving", "read-later"]),
@@ -598,7 +598,7 @@ def test_public_pagination_counts_only_visible_sidebar_matches(client, sidebar_d
     from lxml.html import fromstring
 
     _, tag, folder = sidebar_data
-    for params, total in [({"folder": folder.pk}, 4), ({"tag": tag.pk}, 3), ({"domain": "*.example.co.uk"}, 3)]:
+    for params, total in [({"folder": folder.pk}, 4), ({"tag": tag.pk}, 3), ({"domain": "*.google.co.uk"}, 3)]:
         first = client.get("/public/", params, HTTP_HOST=WEB_TEST_HOST)
         assert fromstring(first.content).xpath("//*[@data-pagination-pending]")
         response = client.get("/public/", params, HTTP_HOST=WEB_TEST_HOST, HTTP_X_ARCHIVEBOX_SEARCH_FRAGMENT="pagination")

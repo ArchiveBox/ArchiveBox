@@ -36,7 +36,7 @@ def test_public_date_search_paginates_without_stream_cache(client, crawl):
     snapshots = [
         Snapshot.objects.create(
             crawl=crawl,
-            url=f"https://date.example/{i}",
+            url=f"https://sqlite.org/{i}",
             timestamp=str(1900101000 + i),
             bookmarked_at=datetime(2025 if i == 0 else 2026, 1, 1, 0, i, tzinfo=timezone.utc),
             config={"PERMISSIONS": "private" if i == 52 else "public"},
@@ -80,7 +80,7 @@ def test_public_completed_search_pages_expiry_and_scope(client, crawl):
     rows = Snapshot.objects.bulk_create(
         [
             Snapshot(
-                url=f"https://paging.example/{i}",
+                url=f"https://docs.python.org/{i}",
                 title=f"Paging {i}",
                 timestamp=str(1900100000 + i),
                 crawl=crawl,
@@ -89,8 +89,8 @@ def test_public_completed_search_pages_expiry_and_scope(client, crawl):
             for i in range(65)
         ],
     )
-    private = Snapshot.objects.create(url="https://paging.example/private", crawl=crawl, config={"PERMISSIONS": "private"})
-    params = {"q": "paging.example", "search_mode": "meta"}
+    private = Snapshot.objects.create(url="https://docs.python.org/private", crawl=crawl, config={"PERMISSIONS": "private"})
+    params = {"q": "docs.python.org", "search_mode": "meta"}
     complete(client, params)
     first = client.get("/public/", params, HTTP_HOST=HOST)
     assert first.status_code == 200
@@ -119,7 +119,7 @@ def test_public_completed_search_pages_expiry_and_scope(client, crawl):
         assert [row.pk for row in switched.context["object_list"]] == [row.pk for row in second.context["object_list"]]
         assert b"const initialForm =" not in switched.content
     folder = Folder.objects.create(name="Other public scope")
-    Snapshot.objects.create(url="https://unrelated.example/", crawl=crawl, folder=folder, config={"PERMISSIONS": "public"})
+    Snapshot.objects.create(url="https://archive.org/", crawl=crawl, folder=folder, config={"PERMISSIONS": "public"})
     scoped = client.get("/public/", {**params, "folder": str(folder.pk)}, HTTP_HOST=HOST)
     assert scoped.status_code == 200
     assert scoped.context["public_search_stream_pending"]
@@ -173,7 +173,7 @@ def test_public_search_actual_http_next_and_expired_page(live_server, client, cr
     rows = Snapshot.objects.bulk_create(
         [
             Snapshot(
-                url=f"https://http-pages.example/item/{i:03}/",
+                url=f"https://www.djangoproject.com/item/{i:03}/",
                 timestamp=str(1900500000 + i),
                 crawl=crawl,
                 config={"PERMISSIONS": "public"},
@@ -183,7 +183,7 @@ def test_public_search_actual_http_next_and_expired_page(live_server, client, cr
     )
     session = requests.Session()
     session.headers["Host"] = f"archivebox.localhost:{urlsplit(live_server.url).port}"
-    params = {"q": "http-pages.example", "search_mode": "meta"}
+    params = {"q": "www.djangoproject.com", "search_mode": "meta"}
     path = "/public/?" + urlencode(params)
     initial = session.get(live_server.url + path, timeout=20)
     assert initial.status_code == 200
@@ -228,8 +228,8 @@ def test_public_search_actual_http_next_and_expired_page(live_server, client, cr
 
 def test_fragment_cursor_rechecks_public_page_before_retaining_rows(client, crawl):
     Machine.from_json({"config": {"PUBLIC_INDEX": True}})
-    first = Snapshot.objects.create(crawl=crawl, title="Before", url="https://cursor.example/1", config={"PERMISSIONS": "public"})
-    params = {"q": "domain:cursor.example"}
+    first = Snapshot.objects.create(crawl=crawl, title="Before", url="https://news.ycombinator.com/1", config={"PERMISSIONS": "public"})
+    params = {"q": "domain:news.ycombinator.com"}
     headers = {"X-ArchiveBox-Search-Fragment": "rows", "X-ArchiveBox-Search-Rows": "start"}
     initial = client.get("/public/", params, headers=headers, HTTP_HOST=HOST)
     assert f'data-snapshot-id="{first.pk}"' in initial.text
@@ -238,7 +238,7 @@ def test_fragment_cursor_rechecks_public_page_before_retaining_rows(client, craw
     assert unchanged["X-ArchiveBox-Search-Retained"] == "1" and "data-snapshot-id=" not in unchanged.text
     first.config["PERMISSIONS"] = "private"
     first.save(update_fields=["config"])
-    second = Snapshot.objects.create(crawl=crawl, title="After", url="https://cursor.example/2", config={"PERMISSIONS": "public"})
+    second = Snapshot.objects.create(crawl=crawl, title="After", url="https://news.ycombinator.com/2", config={"PERMISSIONS": "public"})
     changed = client.get("/public/", params, headers=headers, HTTP_HOST=HOST)
     assert changed["X-ArchiveBox-Search-Retained"] == "0"
     assert f'data-snapshot-id="{second.pk}"' in changed.text and f'data-snapshot-id="{first.pk}"' not in changed.text

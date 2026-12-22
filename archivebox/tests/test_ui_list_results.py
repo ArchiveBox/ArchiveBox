@@ -354,9 +354,9 @@ def _result(snapshot, plugin, status=ArchiveResult.StatusChoices.SUCCEEDED, *, h
 
 @pytest.fixture
 def list_collection(admin_user, db):
-    crawl = Crawl.objects.create(urls="https://list-results.example", created_by=admin_user, config={"PERMISSIONS": "public"})
+    crawl = Crawl.objects.create(urls="https://sqlite.org", created_by=admin_user, config={"PERMISSIONS": "public"})
     sealed = Snapshot.objects.create(
-        url="https://list-results.example/article",
+        url="https://sqlite.org/article",
         title="Sealed list row",
         crawl=crawl,
         status=Snapshot.StatusChoices.SEALED,
@@ -364,20 +364,17 @@ def list_collection(admin_user, db):
     _result(
         sealed,
         "wget",
-        output_str="wget/list-results.example/article.html",
+        output_str="wget/sqlite.org/article.html",
         output_files={
-            "list-results.example/article.html": {"size": 5000, "mimetype": "text/html"},
-            **{
-                f"list-results.example/assets/{index}.js": {"size": index, "mimetype": "text/javascript"}
-                for index in range(BIG_MANIFEST_ENTRIES)
-            },
+            "sqlite.org/article.html": {"size": 5000, "mimetype": "text/html"},
+            **{f"sqlite.org/assets/{index}.js": {"size": index, "mimetype": "text/javascript"} for index in range(BIG_MANIFEST_ENTRIES)},
         },
     )
     _result(
         sealed,
         "responses",
         hook="24",
-        output_str="responses/list-results.example/article",
+        output_str="responses/sqlite.org/article",
         output_files={
             **{
                 f"all/20261012T000000__GET__{index}.png": {"size": 900 + index, "mimetype": "image/png"}
@@ -404,7 +401,7 @@ def list_collection(admin_user, db):
     _result(sealed, "git", ArchiveResult.StatusChoices.QUEUED)
 
     started = Snapshot.objects.create(
-        url="https://list-results.example/live",
+        url="https://sqlite.org/live",
         title="Started list row",
         crawl=crawl,
         status=Snapshot.StatusChoices.STARTED,
@@ -644,7 +641,7 @@ def test_admin_icon_order_counts_all_hook_files_once(client, admin_user, list_co
     assert plugins.index("chrome") < plugins.index("hashes")
 
 
-@pytest.mark.parametrize("title", [None, "Pending...", "https://list-results.example/article", "Saved title"])
+@pytest.mark.parametrize("title", [None, "Pending...", "https://sqlite.org/article", "Saved title"])
 def test_admin_untitled_url_opens_snapshot_details(client, admin_user, list_collection, title):
     snapshot = list_collection[0]
     Snapshot.objects.filter(pk=snapshot.pk).update(title=title)
@@ -845,7 +842,7 @@ def test_favicon_fallbacks_request_each_saved_path_once(client, admin_user, list
 
     public_snapshot = list_collection[0]
     private_snapshot = Snapshot.objects.create(
-        url="https://list-results.example/private",
+        url="https://sqlite.org/private",
         title="Private archived favicon",
         crawl=public_snapshot.crawl,
         status=Snapshot.StatusChoices.SEALED,

@@ -22,13 +22,13 @@ def test_sidebar_order_stays_scoped_and_consistent_across_pages(admin_client, ad
     start = datetime(2026, 1, 1, tzinfo=timezone.utc)
     for i, (name, host, access) in enumerate(
         [
-            ("zebra", "zebra.net", "public"),
-            ("zebra", "www.zebra.net", "public"),
-            ("zebra", "www.zebra.net", "private"),
+            ("zebra", "zebra.com", "public"),
+            ("zebra", "www.zebra.com", "public"),
+            ("zebra", "www.zebra.com", "private"),
             ("alpha", "alpha.com", "public"),
-            ("hidden", "hidden.org", "unlisted"),
-            ("gamma", "gamma.edu", "public"),
-            ("hidden", "hidden.org", "private"),
+            ("hidden", "hidden.com", "unlisted"),
+            ("gamma", "gamma.app", "public"),
+            ("hidden", "hidden.com", "private"),
         ],
     ):
         snapshot = Snapshot.objects.create(

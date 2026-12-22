@@ -29,8 +29,8 @@ def _snapshot(crawl, host_name, *, parent=None, permissions="public"):
 
 
 def test_plugin_owned_derived_card_is_not_a_saved_output(admin_user, monkeypatch):
-    crawl = Crawl.objects.create(created_by=admin_user, urls="https://source.example/")
-    snapshot = _snapshot(crawl, "source.example")
+    crawl = Crawl.objects.create(created_by=admin_user, urls="https://archivebox.io/")
+    snapshot = _snapshot(crawl, "archivebox.io")
 
     def derived_card(adapter, request, *, snapshot_id):
         relationship = adapter.snapshot_relationships(request, snapshot_id=snapshot_id)
@@ -64,12 +64,12 @@ def test_plugin_owned_derived_card_is_not_a_saved_output(admin_user, monkeypatch
 
 
 def test_snapshot_relationships_are_bounded_and_do_not_trust_presentation_cookie(rf, admin_user, django_assert_num_queries):
-    crawl = Crawl.objects.create(created_by=admin_user, urls="https://source.example/")
+    crawl = Crawl.objects.create(created_by=admin_user, urls="https://archivebox.io/")
     parent = _snapshot(crawl, "private-parent.example", permissions="private")
-    snapshot = _snapshot(crawl, "source.example", parent=parent)
+    snapshot = _snapshot(crawl, "archivebox.io", parent=parent)
     _snapshot(crawl, "private-child.example", parent=snapshot, permissions="private")
-    child = _snapshot(crawl, "visible-child.example", parent=snapshot)
-    _snapshot(crawl, "unlisted-child.example", parent=snapshot, permissions="unlisted")
+    child = _snapshot(crawl, "docs.archivebox.io", parent=snapshot)
+    _snapshot(crawl, "github.com", parent=snapshot, permissions="unlisted")
 
     request = rf.get("/", HTTP_COOKIE="archivebox_admin_logged_in=1")
     request.user = AnonymousUser()
@@ -92,13 +92,13 @@ def test_snapshot_relationships_are_bounded_and_do_not_trust_presentation_cookie
 
 
 def test_neighborhood_resolves_exact_capture_urls_and_discovered_parents(rf, admin_user, monkeypatch):
-    crawl = Crawl.objects.create(created_by=admin_user, urls="https://source.example/")
+    crawl = Crawl.objects.create(created_by=admin_user, urls="https://archivebox.io/")
     parent = _snapshot(crawl, "first-parent.example", permissions="private")
-    other = _snapshot(crawl, "other-parent.example")
-    selected = _snapshot(crawl, "source.example", parent=parent)
-    later_crawl = Crawl.objects.create(created_by=admin_user, urls="https://source.example/")
-    latest = _snapshot(later_crawl, "source.example", parent=other)
-    child = _snapshot(crawl, "child.example", parent=selected)
+    other = _snapshot(crawl, "archive.org")
+    selected = _snapshot(crawl, "archivebox.io", parent=parent)
+    later_crawl = Crawl.objects.create(created_by=admin_user, urls="https://archivebox.io/")
+    latest = _snapshot(later_crawl, "archivebox.io", parent=other)
+    child = _snapshot(crawl, "www.python.org", parent=selected)
 
     request = rf.get("/")
     request.user = admin_user
