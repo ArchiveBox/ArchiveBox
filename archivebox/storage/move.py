@@ -21,33 +21,44 @@ def move_snapshot(remote, prefixes, *, check, require_index):
     target, *sources = prefixes
     s3 = isinstance(remote, ArchiveS3Storage)
     alias = None
-    if s3:
-        # Bypass old directory redirects for both sides of a move. Otherwise
-        # verification could compare the source object with itself.
-        root = target.rstrip("/")
-        base = remote._normalize_name(root, resolve=False)
-        alias = remote.read_link(base)
-        if alias is not None:
-            sources.append(linked_snapshot(root, alias) + "/")
 
     def listing(prefix):
         if s3:
+            # Follow no redirects: verification could compare a source with itself.
             objects = remote.iter_objects(prefix, resolve=False)
         else:
             objects = ((name, {"Size": size, "Key": name}) for name, size in remote_files(remote, prefix))
         result = {}
         for name, obj in objects:
-            if name == prefix and not obj["Size"]:
-                continue
-            if not name.startswith(prefix) or not valid_name(name) or name in result:
+            # Rclone wrote zero-byte S3 directory markers at every depth.
+            # Keep source markers in the verified delete set, never in File.
+            marker = s3 and not obj["Size"] and name.endswith("/")
+            if not name.startswith(prefix) or not valid_name(name[:-1] if marker else name) or name in result:
                 raise ValueError(f"Invalid object in {prefix}")
+            if marker and prefix == target:
+                continue
             # LIST may report a different LastModified for identical bytes.
             # Compare the object identity and size, not listing timestamps.
             result[name] = {key: obj[key] for key in ("Key", "Size", "ETag") if key in obj}
         return result
 
-    current = listing(target)
-    old = {p: listing(p) for p in dict.fromkeys(sources) if p != target}
+    if s3:
+        root = target.rstrip("/")
+        base = remote._normalize_name(root, resolve=False)
+        # The alias and the three physical prefixes are independent reads.
+        # Keep writes behind the complete inventory and conflict checks.
+        link = _small_s3_uploads.submit(remote.read_link, base)
+        reads = {p: _small_s3_uploads.submit(listing, p) for p in dict.fromkeys([target, *sources])}
+        alias = link.result()
+        if alias is not None:
+            source = linked_snapshot(root, alias) + "/"
+            if source not in reads:
+                reads[source] = _small_s3_uploads.submit(listing, source)
+        current = reads.pop(target).result()
+        old = {p: future.result() for p, future in reads.items()}
+    else:
+        current = listing(target)
+        old = {p: listing(p) for p in dict.fromkeys(sources) if p != target}
     if not any(old.values()) and alias is None:
         if s3:
             remote._remember_root(root, root)
@@ -98,6 +109,8 @@ def move_snapshot(remote, prefixes, *, check, require_index):
     plan = {}
     for prefix, objects in old.items():
         for key, source in objects.items():
+            if key.endswith("/"):
+                continue
             name = target + key.removeprefix(prefix)
             if name in current or name in plan:
                 verify(source, current.get(name) or plan[name])
