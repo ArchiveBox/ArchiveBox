@@ -56,7 +56,6 @@
     .abx-search-field .feedback { display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 12px; color: var(--abx-muted); font-size: 12px; overflow-wrap: anywhere; }
     .abx-search-field .feedback:not(:empty) { margin: 6px 1px 0; }
     .abx-search-field .match-count { white-space: nowrap; font-variant-numeric: tabular-nums; color: var(--abx-fg); }
-    .abx-search-field .precedence-hint { margin: 5px 1px 0; color: var(--abx-muted); font-size: 12px; }
     .abx-search-field .django-operators { flex-wrap: wrap; row-gap: 2px; }
     .abx-search-field [hidden] { display: none !important; }
     @container (max-width: 680px) {

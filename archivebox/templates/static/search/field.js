@@ -33,7 +33,6 @@
     const editor = root.querySelector('.query'), menu = root.querySelector('.suggestions');
     const options = root.querySelector('[role="listbox"]'), feedback = root.querySelector('.feedback');
     const hidden = root.querySelector('input[name]'), clear = root.querySelector('.abx-query-clear');
-    const precedenceHint = root.querySelector('.precedence-hint');
     const examples = JSON.parse(root.dataset.examples || '[]');
 
     // A dialog's scroll pane clips ordinary dropdowns. Keep the list in this
@@ -117,7 +116,6 @@
     // Leave unfinished syntax in the field so it remains editable as typed.
     function annotateScopes(terms) {
       let index = 0;
-      let hasMixedPrecedence = false;
       const precedence = {AND: 2, OR: 1};
       const mark = (token, first, last) => {
         token.scope = [first.start, last.end];
@@ -128,7 +126,6 @@
         if (!branch.conjunction) return;
         branch.first.andGroupStarts = (branch.first.andGroupStarts || 0) + 1;
         branch.last.andGroupEnds = (branch.last.andGroupEnds || 0) + 1;
-        hasMixedPrecedence = true;
       }
       function operand(depth) {
         const token = terms[index];
@@ -177,7 +174,6 @@
       while (index < terms.length) {
         if (!expression(1, 0)) index++;
       }
-      return hasMixedPrecedence;
     }
     function valid(token) {
       if (!lookup[token.key] || !token.value || token.value.endsWith(',')) return false;
@@ -225,10 +221,7 @@
       const low = Math.min(pos.anchor, pos.focus);
       const high = Math.max(pos.anchor, pos.focus);
       paintedTerms = tokens(query);
-      const showPrecedence = annotateScopes(paintedTerms);
-      precedenceHint.hidden = !showPrecedence;
-      if (showPrecedence) editor.setAttribute('aria-describedby', precedenceHint.id);
-      else editor.removeAttribute('aria-describedby');
+      annotateScopes(paintedTerms);
       for (const token of paintedTerms) {
         pieces.push(esc(query.slice(offset, token.start)));
         pieces.push('<span class="and-group">'.repeat(token.andGroupStarts || 0));
