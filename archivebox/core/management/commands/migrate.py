@@ -22,8 +22,8 @@ class Command(Migrate):
         if progress and migration:
             if action in ("apply_start", "unapply_start"):
                 progress.read = None
-                progress.migration = True
                 progress.reset(f"{migration.app_label}.{migration.name.split('_')[0]}")
+                progress.migration = f"{migration.app_label}.{migration.name}"
             elif progress.live:
                 with suppress(Exception):
                     progress.live.refresh()

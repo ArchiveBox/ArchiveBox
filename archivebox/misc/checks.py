@@ -107,7 +107,7 @@ def check_data_folder(config=None, **config_kwargs) -> None:
 
 def migration_notice(*, read_only=False, admin=False):
     """Describe the current upgrade step without walking files or contacting peers."""
-    from datetime import timedelta
+    from datetime import UTC, datetime, timedelta
     from django.conf import settings
     from django.core.cache import caches
     from django.db import connection
@@ -120,33 +120,49 @@ def migration_notice(*, read_only=False, admin=False):
     target = Snapshot._fs_current_version()
     remote = "archive_remote" in settings.STORAGES
     sources = {}
+    fs = None
     if admin:
+        fs = caches["progress"].get("migration:fs")
+        if read_only and fs and fs.get("layouts"):
+            sources["DB"] = fs["layouts"]
         for source in ("Disk", "Storage") if remote else ("Disk",):
             sources[source] = caches["progress"].get(f"layout:{source}") or "—"
 
-    def notice(db, action="", command="", *, pending=True):
+    def notice(db, action="", command="", *, pending=True, **stage):
         # Coalesce matching ranges and omit a redundant target.
         groups = {}
         for source, versions in sources.items():
             groups.setdefault(versions, []).append(source)
+        if target in groups and any(v.endswith("–" + target) for v in groups):
+            groups["current"] = groups.pop(target)
         layouts = " · ".join(f"{' + '.join(names)} {versions}" for versions, names in groups.items())
         if target not in (item for versions in groups for item in versions.split("–")):
             layouts += f" → {target}"
-        return dict(summary=f"{server} · {db}", layouts=f"📁 {layouts}", action=action, command=command, pending=pending)
+        result = dict(summary=f"{server} · {db}", layouts=f"📁 {layouts}", action=action, command=command, pending=pending, **stage)
+        if pending and admin:
+            result.update(node=node, version=CONSTANTS.VERSION, fs=fs)
+        return result
 
     if read_only:
         # During DDL even a SELECT on Snapshot can block behind a table lock.
         owner = migration_in_progress(details=True)
         if owner:
-            detail = "⏳ Migrating DB"
-            if isinstance(owner, str) and (match := re.fullmatch(r"abx (\d+) (\S+) (.+)", owner)):
+            label, _, sample = str(owner).partition("\n")
+            stage = {"updating": True}
+            if match := re.fullmatch(r"abx (\d{1,10}) (\S+) (.+)", label):
                 started, release, host = match.groups()
-                elapsed = timedelta(seconds=max(0, int(time.time()) - int(started)))
-                who = "this server" if host == node else host
-                if release != CONSTANTS.VERSION:
-                    detail += f" → v{release}"
-                detail += f" on {who} · {elapsed}"
-            return notice(detail, "Refresh after migration.")
+                stage.update(
+                    owner="this server" if host == node else host,
+                    release=release,
+                    date=datetime.fromtimestamp(int(started), UTC).date().isoformat(),
+                    elapsed=max(0, int(time.time()) - int(started)),
+                )
+            # A refresh can race the next sample. Discard incomplete metadata.
+            if counters := re.fullmatch(r"(\d+) (\d+) (\d+) (\w+) ([\w.]+)", sample.strip()):
+                elapsed, done, total, unit, name = counters.groups()
+                stage.update(name=name, elapsed=int(elapsed), done=int(done), total=int(total), unit=unit.replace("_", " "))
+            stage["duration"] = str(timedelta(seconds=stage.get("elapsed", 0)))
+            return notice("DB", **stage)
         pending, newer, _ = migration_state(serving=True)
         if newer:
             return notice(f"⚠ DB ahead ({newer[-1]})", "Upgrade this server to match the database.")
@@ -176,6 +192,7 @@ def migration_notice(*, read_only=False, admin=False):
         "Stop servers and runners, run this, then restart.",
         command,
         pending=any(v and v != target for v in (oldest, newest)),
+        schema=revision,
     )
 
 

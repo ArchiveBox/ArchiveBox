@@ -713,7 +713,12 @@ def admin_migration_notice(request):
 
     if request.user.is_staff:
         try:
-            return migration_notice(read_only=bool(getattr(request, "migration_warning", "")), admin=True)
+            status = migration_notice(read_only=bool(getattr(request, "migration_warning", "")), admin=True)
+            if status.get("schema") and status["pending"] and request.user.is_superuser:
+                from archivebox.progressmonitor.collection import collection_summary
+
+                collection_summary(request.user)
+            return status
         except (DatabaseError, OSError):
             # A concurrent schema change can interrupt the version lookup.
             pass

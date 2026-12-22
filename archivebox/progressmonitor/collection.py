@@ -129,6 +129,26 @@ def collection_summary(user, *, public=False, refresh=True):
                     # COUNT(*) + SUM(output_size) can use Snapshot's covering size index.
                     # Snapshot.output_size is maintained when ArchiveResult sizes change.
                     totals = snapshots.aggregate(snapshots=Count("*"), bytes=Sum("output_size"))
+                    if user_id is None:
+                        # The existing collection refresh can count current
+                        # layouts from the fs_version index. A filtered SUM
+                        # here would instead read the whole snapshot table.
+                        target = Snapshot._fs_current_version()
+                        layouts = snapshots.order_by("fs_version").values_list("fs_version", flat=True)
+                        oldest = layouts.first()
+                        if oldest and oldest < target:
+                            done = snapshots.filter(fs_version=target).count()
+                            previous = collection_cache.get("migration:fs")
+                            now = time()
+                            sample = dict(done=done, total=totals["snapshots"], size=totals["bytes"] or 0, at=now, started=now)
+                            sample["layouts"] = "–".join(dict.fromkeys((oldest, layouts.last() or oldest)))
+                            if previous and done >= previous["done"]:
+                                sample["started"] = previous["started"]
+                                if done > previous["done"]:
+                                    sample["rate"] = (done - previous["done"]) / max(1, now - previous["at"])
+                            collection_cache.set("migration:fs", sample, timeout=180)
+                        else:
+                            collection_cache.delete("migration:fs")
                 totals["bytes"] = totals.get("bytes") or 0
                 totals["sampled_at"] = time()
                 # Retain old totals longer than the 60s refresh interval so a

@@ -579,8 +579,17 @@ def migration_in_progress(*, details=False) -> bool | str:
             owner = cursor.fetchone()
             if not owner or not details:
                 return bool(owner)
-            cursor.execute("SELECT application_name FROM pg_stat_activity WHERE pid = %s", owner)
-            return (cursor.fetchone() or ("",))[0] or True
+            # The existing progress observer advertises the latest counters
+            # on its own session, even when the DDL session is busy.
+            prefix = f"abx:{owner[0]} "
+            cursor.execute(
+                "SELECT pid, application_name FROM pg_stat_activity WHERE datname=current_database() AND (pid=%s OR application_name LIKE %s)",
+                [owner[0], prefix + "%"],
+            )
+            sessions = dict(cursor.fetchall())
+            label = sessions.pop(owner[0], "")
+            sample = next(iter(sessions.values()), "").removeprefix(prefix)
+            return f"{label}\n{sample}".strip() or True
 
     # The file survives a crash. Only the kernel lock means work is active.
     try:
@@ -588,7 +597,7 @@ def migration_in_progress(*, details=False) -> bool | str:
             try:
                 fcntl.flock(lock_file, fcntl.LOCK_SH | fcntl.LOCK_NB)
             except BlockingIOError:
-                return (lock_file.read(63).decode(errors="replace") if details else "") or True
+                return (lock_file.read(512).decode(errors="replace").strip() if details else "") or True
     except FileNotFoundError:
         return False
     return False
@@ -712,7 +721,8 @@ def migration_lock(stdout: TextIO | None = None):
     # host. Every process migrating this file must open the same inode.
     lock_path = Path(database_display_location()).resolve().with_name("migrate.lock")
     lock_path.parent.mkdir(parents=True, exist_ok=True)
-    with lock_path.open("a+") as lock_file:
+    lock_path.touch(exist_ok=True)
+    with lock_path.open("r+") as lock_file:
         try:
             fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
@@ -728,13 +738,15 @@ def migration_lock(stdout: TextIO | None = None):
                     except BlockingIOError:
                         time.sleep(1.0)
         lock_file.truncate(0)
-        lock_file.write(_migration_label())
+        lock_file.write(_migration_label() + "\n")
         lock_file.flush()
+        connection._migration_file = lock_file
         connection._migration_owner = connection.connection
         try:
             yield
         finally:
             connection._migration_owner = None
+            connection._migration_file = None
             fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
 
 

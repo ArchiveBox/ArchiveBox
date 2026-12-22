@@ -194,7 +194,7 @@ class DatabaseProgress(MigrationProgress):
     steps = 0
     postgres_sample = None
     read = None
-    migration = False
+    migration = ""
 
     def observe_cursor(self, sql, cursor, vendor):
         # Attach only to this query's default cursor. Reusing a cursor for
@@ -293,7 +293,7 @@ class DatabaseProgress(MigrationProgress):
             return (f"{verb} {table}".strip() if self.live else label), steps, None, "VM steps", started
         return label, 0, None, "", started
 
-    def observe_postgres(self, pid, stop):
+    def observe_migration(self, pid, stop, lock_file=None):
         # PostgreSQL cannot run a second query on a busy connection. Connect
         # lazily only for slow supported statements. A failed observer retires
         # independently and never holds up migration completion or shutdown.
@@ -301,9 +301,32 @@ class DatabaseProgress(MigrationProgress):
 
         with suppress(Exception), ExitStack() as stack:
             observer = None
-            while not stop.wait(0.5 if self.live else 15):
+            offset = lock_file.tell() if lock_file else None
+            while not stop.wait(0.5 if self.live else 1):
+                if self.migration:
+                    _, done, total, unit, started = self.sample()
+                    elapsed = int(monotonic() - started)
+                    if unit not in ("bytes", "blocks", "VM steps"):
+                        unit = "rows"
+                    sample = f"{elapsed} {done} {total or 0} {unit.replace(' ', '_')} {self.migration}"
+                    if lock_file:
+                        # Keep the owner line intact. Only the kernel lock
+                        # makes this sample visible, including after SIGKILL.
+                        lock_file.seek(offset)
+                        lock_file.write(sample.ljust(160))
+                        lock_file.flush()
+                    elif pid:
+                        if observer is None:
+                            observer = stack.enter_context(_psycopg_connect())
+                            observer.autocommit = True
+                        # PostgreSQL limits application_name to 63 bytes. Fall
+                        # back to the CLI's app.number for long migration names.
+                        info = f"abx:{pid} {sample}"
+                        if len(info.encode()) > 63:
+                            info = f"{info.rsplit(' ', 1)[0]} {self.label}"
+                        observer.execute("SELECT set_config('application_name', %s, false)", (info,))
                 statement = self.statement
-                if not statement:
+                if not pid or not statement:
                     continue
                 sql, started = statement
                 if monotonic() - started < 0.4:
@@ -334,12 +357,14 @@ class DatabaseProgress(MigrationProgress):
             self.estimates = approximate_row_counts(connection)
             with suppress(Exception):
                 raw = connection.connection
+                lock_file = getattr(connection, "_migration_file", None)
                 if connection.vendor == "sqlite":
                     raw.set_progress_handler(self.sqlite_progress, 100_000)
-                elif connection.vendor == "postgresql":
+                if lock_file or connection.vendor == "postgresql":
                     stop = Event()
                     stack.callback(stop.set)
-                    Thread(target=self.observe_postgres, args=(raw.info.backend_pid, stop), daemon=True).start()
+                    pid = None if lock_file else raw.info.backend_pid
+                    Thread(target=self.observe_migration, args=(pid, stop, lock_file), daemon=True).start()
                 stack.enter_context(connection.execute_wrapper(self.sql))
             try:
                 yield

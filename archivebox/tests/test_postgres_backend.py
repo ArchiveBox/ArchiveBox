@@ -559,14 +559,16 @@ def read_only(instruction):
     assert b'archivebox-system-warning-banner' in page.content and b'READ-ONLY' in page.content
     assert message.encode() in page.content
     assert instruction.encode() in page.content
-    if instruction.startswith('Refresh'):
+    if instruction == 'DB is migrating':
+        assert b'Site is updating' in page.content and b'migration-progress.js' in page.content
+        assert b'Refresh after migration' not in page.content
         assert b'on this server' in page.content and b'0:00:' in page.content, page.content[:400]
     assert instruction.encode() not in Client().get('/admin/login/').content
     assert not Tag.objects.filter(name='migration-test').exists()
     assert not APIToken.objects.filter(created_by=admin).exists()
 
 with migration_lock():
-    read_only("Refresh after migration.")
+    read_only("DB is migrating")
 # Keep serving from the same worker after the migrating process exits.
 with migration_lock():
     call_command('migrate', 'crawls', '0020_crawl_folder', interactive=False, verbosity=0)

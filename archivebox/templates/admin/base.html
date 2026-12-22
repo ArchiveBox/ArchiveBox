@@ -125,15 +125,7 @@
             {# On narrow screens the warning takes up space. Include it in the viewport height so it cannot push pagination offscreen. #}
             {% if not setup_editor or request.migration_warning %}{% system_warnings_banner %}{% endif %}
             {% admin_migration_notice request as migration_notice %}
-            {% if migration_notice %}
-                <details id="archivebox-migrations" {% if migration_notice.pending %}open{% endif %}
-                         style="padding:5px 12px;{% if migration_notice.pending %}background:#fff3cd;color:#503b00;{% else %}background:var(--darkened-bg);color:var(--body-quiet-color);{% endif %}font:500 12px/1.45 system-ui;text-align:center;overflow-wrap:anywhere">
-                    <summary style="cursor:pointer">{{ migration_notice.summary }}</summary>
-                    <div title="Snapshot layouts last observed" style="font-weight:600">{{ migration_notice.layouts }}</div>
-                    <div>{{ migration_notice.action }}</div>
-                    {% if migration_notice.command %}<code style="display:inline-block;max-width:100%;white-space:normal;word-break:keep-all;padding:2px 6px;user-select:all">{{ migration_notice.command }}</code>{% endif %}
-                </details>
-            {% endif %}
+            {% if migration_notice %}{% include "admin/migration_notice.html" with m=migration_notice only %}{% endif %}
             {% if not is_popup and not setup_editor %}
                 <div id="header" role="banner">
                     <div id="branding">

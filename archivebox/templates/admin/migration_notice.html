@@ -1,0 +1,39 @@
+{% load static l10n %}
+{% localize off %}
+<details id="archivebox-migrations" {% if m.pending %}open{% endif %}>
+    <summary>{% if m.updating %}Site is updating{% if m.release %} to a newer version · {% if m.version != m.release %}v{{ m.version }} → {% endif %}v{{ m.release }} ({{ m.date }}){% endif %}{% else %}{{ m.summary }}{% endif %}</summary>
+    {% if m.updating %}
+        <div>{% if m.release == m.version %}✅ Server backend and frontend updated{% else %}🖥️ Server backend and frontend · v{{ m.version }}{% endif %} · {{ m.node }}</div>
+        <div class="abx-stage" data-elapsed="{{ m.elapsed }}" data-done="{{ m.done }}" data-total="{{ m.total }}" data-unit="{{ m.unit }}">
+            <b class="running">DB is migrating</b><progress aria-label="Database migration"></progress><strong></strong>
+            <small>{% if m.owner %}on {{ m.owner }} · {% endif %}{{ m.name }} <span>{{ m.duration }}</span></small>
+        </div>
+    {% endif %}
+    {% if m.fs and m.pending %}
+        <div class="abx-stage" data-start="{{ m.fs.started }}" data-at="{{ m.fs.at }}" data-done="{{ m.fs.done }}" data-total="{{ m.fs.total }}" data-rate="{% if not m.updating %}{{ m.fs.rate }}{% endif %}" data-unit="snapshots" data-size="{{ m.fs.size }}">
+            {% if m.fs.rate and not m.updating %}<b class="running">FS is migrating</b>{% else %}<b>FS pending</b>{% endif %}<progress aria-label="Filesystem migration"></progress><strong></strong>
+            <small>{{ m.layouts }} · <span></span></small>
+        </div>
+    {% else %}
+        <div title="Snapshot layouts last observed">{{ m.layouts }}</div>
+    {% endif %}
+    {% if m.action %}<div>{{ m.action }}</div>{% endif %}
+    {% if m.command %}<code>{{ m.command }}</code>{% endif %}
+</details>
+<style>
+    #archivebox-migrations {padding:5px 12px;background:var(--darkened-bg);color:var(--body-quiet-color);font:500 12px/1.45 system-ui;text-align:center;overflow-wrap:anywhere}
+    #archivebox-migrations summary {cursor:pointer;font-weight:600;text-wrap:balance}
+    #archivebox-migrations code {display:inline-block;max-width:100%;white-space:normal;word-break:keep-all;padding:2px 6px;user-select:all}
+    {% if m.pending %}
+    #archivebox-migrations {background:#fff3cd;color:#503b00}
+    #archivebox-migrations .abx-stage {display:grid;grid-template-columns:10em 1fr 3em;gap:0 8px;max-width:480px;margin:4px auto;align-items:center;text-align:left;font-variant-numeric:tabular-nums}
+    #archivebox-migrations .running::before {content:"";display:inline-block;width:8px;height:8px;margin-right:6px;border:2px solid #dbb36a;border-top-color:#852445;border-radius:50%;vertical-align:-1px}
+    @media (prefers-reduced-motion:no-preference) { #archivebox-migrations .running::before {animation:abx-rotate 1s linear infinite} }
+    @keyframes abx-rotate { to {transform:rotate(360deg)} }
+    #archivebox-migrations progress {width:100%;min-width:0;height:12px;accent-color:#852445}
+    #archivebox-migrations small {grid-column:1/-1;font-size:11px}
+    #archivebox-migrations span {white-space:normal}
+    {% endif %}
+</style>
+{% if m.updating or m.fs and m.pending %}<script src="{% static 'migration-progress.js' %}" defer></script>{% endif %}
+{% endlocalize %}
