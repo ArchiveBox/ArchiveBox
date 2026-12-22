@@ -287,11 +287,6 @@
   line-height: 1.6;
   white-space: nowrap;
 }
-.webhooks .event-cell span {
-  display: block;
-  color: var(--quiet);
-  font-size: 10px;
-}
 .webhooks .delivery {
   white-space: nowrap;
   color: #697582;
@@ -695,8 +690,24 @@
   .webhooks .action-inputs {
     padding-left: 0;
   }
+  /* Keep the event beside the scope even when a rule has a long name. */
   .webhooks .webhooks-table {
-    min-width: 560px;
+    min-width: 0;
+    table-layout: fixed;
+  }
+  .webhooks .webhooks-table :is(th, td) {
+    padding-inline: 6px;
+  }
+  .webhooks .webhooks-table th:first-child,
+  .webhooks .webhooks-table th:last-child {
+    width: 40px;
+  }
+  .webhooks .webhooks-table th:nth-child(3) {
+    width: 98px;
+  }
+  .webhooks .webhooks-table :is(.webhook-name, .scope-label, .event-cell) {
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
   .webhooks .pagebar .btn {
     font-size: 11px;

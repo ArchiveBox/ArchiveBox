@@ -171,15 +171,13 @@
           h.id,
         )}"></button></td><td><button class="webhook-name" style="border:0;background:none;padding:0;text-align:left;font:inherit;font-weight:550">${esc(
           h.name,
-        )}</button><span class="scope-label">${
+        )}</button><span class="scope-label">${esc(modelIcon(h.ref))} ${esc(modelName(h.ref))}${
           f
             ? icons("folder") + esc(f.name)
             : tag || relationship
               ? icons("plus") + esc(tag || relationship.name)
-              : esc(modelIcon(h.ref)) + " " + esc(modelName(h.ref))
-        }</span></td><td class="event-cell">${esc(e.label)}<span>${esc(
-          modelName(h.ref),
-        )}</span></td><td class="delivery-column delivery">${
+              : ""
+        }</span></td><td class="event-cell">${esc(e.label)}</td><td class="delivery-column delivery">${
           h.actions.length
         } action${h.actions.length === 1 ? "" : "s"}${
           h.actions.some((a) => a.type === "http_request") ? " · HTTP" : ""
