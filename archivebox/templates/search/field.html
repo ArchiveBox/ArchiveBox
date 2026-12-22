@@ -1,6 +1,6 @@
 {% load static %}
 {% if not assets_in_head %}<link rel="stylesheet" href="{% static 'search/field.css' %}">{% endif %}
-<div class="abx-search-field" data-operators="{{ operators }}" data-examples="{{ examples }}" data-suggestions="{% url 'search-suggestions' %}" data-icons="{% static 'search/icons.svg' %}">
+<div class="abx-search-field" data-operators="{{ operators }}" data-lookups="{{ lookups }}" data-examples="{{ examples }}" data-suggestions="{% url 'search-suggestions' %}" data-icons="{% static 'search/icons.svg' %}">
 <input type="search" id="{{ field_id }}" name="{{ name }}" value="{{ value }}" maxlength="4096" enterkeyhint="search" aria-label="Search snapshots" placeholder="{{ placeholder }}">
 
       <div class="abx-query-control enhanced">

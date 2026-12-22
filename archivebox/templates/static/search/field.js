@@ -41,6 +41,8 @@
     if (dialogMenu) menu.popover = 'manual';
 
     const operators = JSON.parse(root.dataset.operators);
+    const lookups = new Map();
+    for (const [fields,ops] of JSON.parse(root.dataset.lookups || '[]')) fields.forEach(field => lookups.set(field,ops));
     for (const op of operators) op.values = op.choices || [];
     const lookup = {__proto__: null, ...Object.fromEntries(operators.flatMap(op => [op.key,...(op.aliases || [])].map(key => [key,op])))};
     lookup.tag = lookup.tags; // Accepted on input; suggest only the canonical tags: spelling.
@@ -285,7 +287,16 @@
     }
     function completions(token, wholeToken, parts) {
       if (!token.key || !lookup[token.key]) {
-        const prefix = token.raw.replace(/^~/,'').toLowerCase();
+        const prefix = token.raw.slice(token.neg.length).toLowerCase();
+        // Only the final separator starts the lookup in paths like tags__name__.
+        const split = prefix.lastIndexOf('__');
+        if (split > 0 && !token.key) {
+          const field = prefix.slice(0,split);
+          return Object.entries(lookups.get(field) || {}).filter(([op]) => op.startsWith(prefix.slice(split+2))).map(([op,detail]) => {
+            const label = field+'__'+op+':';
+            return {label,detail,icon:'database',replacement:token.neg+label+(wholeToken.value || ''),operator:true};
+          });
+        }
         return operators.filter(op => [op.key,...(op.aliases || [])].some(k => k.startsWith(prefix))).map(op => {
           const key = op.aliases?.find(a => prefix && a.startsWith(prefix)) || op.key;
           return {label:key+':',detail:op.description,icon:op.icon,replacement:(token.raw.startsWith('~')?'~':'')+key+':',operator:true};

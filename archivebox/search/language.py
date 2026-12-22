@@ -43,6 +43,7 @@ TOKEN = re.compile(r'\s+|[()~]|[^\s()~"]+')
 UNQUOTED_ITEM = re.compile(r'[^",\s]+')
 JSON_STRING = json.JSONDecoder()
 ALIASES = {"tag": "tags", "site": "domain", "linkedto": "linksto"}
+PUBLIC_ADVANCED_FIELDS = {"title", "url", "bookmarked_at", "created_at", "status", "permissions", "tags__name", "domain", "output_size"}
 OPERATORS = {
     "folder": ("folder", "Folder name or nested path"),
     "tags": ("tag", "Tag name contains this text"),
@@ -845,17 +846,7 @@ def sql_leaf(term, db, *, rules=None, stack=(), public=False):
         from archivebox.core.smart_folders import RuleQuery
 
         field, lookup = f.rsplit("__", 1)
-        if public and field not in {
-            "title",
-            "url",
-            "bookmarked_at",
-            "created_at",
-            "status",
-            "permissions",
-            "tags__name",
-            "domain",
-            "output_size",
-        }:
+        if public and field not in PUBLIC_ADVANCED_FIELDS:
             raise ValueError("This advanced field is available only in authenticated administrative searches.")
         return (rules or RuleQuery()).advanced_term(field, lookup, v, stack)
     if f == "folder":

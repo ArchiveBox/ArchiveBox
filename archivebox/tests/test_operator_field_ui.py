@@ -60,6 +60,14 @@ def test_operator_editor_on_phone(live_server, admin_user, crawl, browser_runtim
         expect(field.locator(".filter-badge")).to_have_text("failed_plugins__gt:5")
         expect_icon_painted(field.locator(".badge-icon use"))
 
+        field.fill("output_size__")
+        lookups = ["exact", "not_exact", "gt", "gte", "lt", "lte", "in", "not_in", "isnull", "present"]
+        expect(options.locator(".suggestion-name")).to_have_text([f"output_size__{op}:" for op in lookups])
+        field.fill("~tags__name__ist")
+        expect(options.locator(".suggestion-name")).to_have_text(["tags__name__istartswith:"])
+        field.press("Tab")
+        expect(hidden).to_have_value("~tags__name__istartswith:")
+
         query = "(output_size__gt:60MB OR (plugins:podcast_archiver AND output_size__gt:50MB))"
         field.fill(query)
         field.press("Escape")

@@ -1,6 +1,7 @@
 import json
 from django import template
-from archivebox.search.language import ALIASES, OPERATORS, plugin_operators
+from archivebox.search.language import ALIASES, OPERATORS, PUBLIC_ADVANCED_FIELDS, plugin_operators
+from archivebox.core.smart_folders import OPERATORS as RULE_OPERATORS, RuleQuery
 from archivebox.search.fields import snapshot_plugin_choices
 from archivebox.core.permissions import is_admin_user
 
@@ -35,14 +36,21 @@ def search_field(context, value="", name="q", field_id="searchbar", placeholder=
         next(op for op in operators if op["key"] == "plugins")["choices"] = snapshot_plugin_choices()
     # Public search restricts advanced fields.
     examples = ["tags__name__istartswith:retried", "created_at__past_days:7", "output_size__gte:50MB"]
-    if plugin_search or (context.get("admin_target") and request and is_admin_user(request)):
+    admin = request and is_admin_user(request) and (plugin_search or context.get("admin_target") or name == "folder_query")
+    if admin:
         examples.insert(0, "failed_plugins__gt:5")
+    # Send each distinct lookup list once, even for deeply related fields.
+    fields = {}
+    for spec in RuleQuery.schema():
+        if admin or spec["name"] in PUBLIC_ADVANCED_FIELDS:
+            fields.setdefault(tuple(spec["operators"]), []).append(spec["name"])
     return {
         "placeholder": placeholder or "Search snapshots…",
         "value": value or "",
         "name": name,
         "field_id": field_id,
         "operators": json.dumps(operators),
+        "lookups": json.dumps([(names, {op: RULE_OPERATORS[op] for op in ops}) for ops, names in fields.items()]),
         "examples": json.dumps(examples),
         "assets_in_head": context.get("search_field_assets_in_head"),
     }
