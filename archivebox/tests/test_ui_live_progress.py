@@ -383,6 +383,16 @@ class TestLiveProgressView:
                         label.scrollWidth <= label.clientWidth + 1 && label.scrollHeight <= label.clientHeight + 1
                     )""")
                     card.screenshot(path=str(tmp_path / f"crawl-header-{width}.png"))
+                # A progress refresh should never close the settings mid-edit.
+                settings = header.get_by_role("button", name="Crawl settings")
+                persona = header.get_by_role("link", name="Edit persona config: Daily browsing")
+                expect(persona).not_to_be_visible()
+                with page.expect_response(lambda response: urlsplit(response.url).path == "/progress.json"):
+                    settings.click()
+                expect(persona).to_be_visible()
+                expect(persona).to_have_attribute("href", f"/admin/personas/persona/{crawl.persona_id}/change/")
+                settings.press("Enter")
+                expect(persona).not_to_be_visible()
                 print(f"Crawl header screenshots: {tmp_path}")
             finally:
                 browser.close()

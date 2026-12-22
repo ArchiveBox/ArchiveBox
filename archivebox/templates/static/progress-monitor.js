@@ -352,6 +352,7 @@
     const placeholderTitle = placeholder.querySelector('.screencast-placeholder-title');
     let latestTree;
     let expandedCrawl = 'auto';
+    let settingsCrawl = '';
     let selectedTab;
     let frameKey = '';
     let pendingFrame;
@@ -486,6 +487,7 @@
         expandedCrawl = id;
         updateScreencastPanel(latestTree, tabId);
         if (changed) {
+            settingsCrawl = '';
             expandedSnapshotBucket = '';
             expansionFocus = null;
             renderTree(latestTree);
@@ -786,12 +788,15 @@
             crawlBadge('<path d="M5 3h9l5 5v13H5zM14 3v6h5M9 13h6M9 17h4"/>', `Avg ${snapshotSizeLimitText}`, adminFieldUrl('snapshot_max_size'), 'Edit max snapshot size'),
             crawl.tags?.length ? crawlBadge('<path d="M3 3h9l10 10-9 9L3 12z"/><circle cx="8" cy="8" r="1.4"/>', crawl.tags.join(', '), adminFieldUrl('tags_editor'), 'Edit crawl tags') : '',
         ].join('');
+        const countBadge = (count, label) =>
+            `<span class="crawl-badge">${count ? `<strong>${count}</strong>` : '0'} ${label}</span>`;
         const statsHtml = [
-            `<span class="crawl-badge count"><strong>done</strong>${crawl.completed_snapshots || 0}</span>`,
-            `<span class="crawl-badge size"><strong>active</strong>${crawl.started_snapshots || 0}</span>`,
-            `<span class="crawl-badge"><strong>pending</strong>${crawl.pending_snapshots || 0}</span>`,
-            (crawl.cancelled_snapshots || 0) > 0 ? `<span class="crawl-badge"><strong>cancelled</strong>${crawl.cancelled_snapshots}</span>` : '',
+            countBadge(crawl.started_snapshots, 'active'),
+            countBadge(crawl.pending_snapshots, 'pending'),
+            countBadge(crawl.completed_snapshots, 'done'),
+            crawl.cancelled_snapshots ? countBadge(crawl.cancelled_snapshots, 'cancelled') : '',
         ].join('');
+        const hasSettings = expanded && !crawl.collapsed;
 
         return `
             <div class="crawl-item ${expanded ? 'expanded' : 'compact'}" data-crawl-id="${crawl.id || 'unknown'}">
@@ -799,18 +804,23 @@
                     <button type="button" class="crawl-toggle" aria-expanded="${expanded}" aria-label="${expanded ? 'Collapse' : 'Expand'} crawl #${crawlShortId}"></button>
                     <div class="crawl-header-link">
                         <div class="crawl-info">
-                            <a class="crawl-label crawl-title-link" href="${escapeAttr(adminUrl)}"><strong>Crawl #${escapeHtml(crawlShortId)}</strong> ${escapeHtml(startedDate)} · ${escapeHtml(crawl.created_by || 'unknown')}</a>
+                            <a class="crawl-label crawl-title-link" href="${escapeAttr(adminUrl)}"><strong>Crawl #${escapeHtml(crawlShortId)}</strong> <span>${escapeHtml(startedDate)} · ${escapeHtml(crawl.created_by || 'unknown')}</span></a>
                             <div class="crawl-stats">
                                 ${renderStatusBadge(crawl.is_paused ? 'paused' : crawl.status)}
                                 ${statsHtml}
                                 ${crawlPidHtml}
                                 ${crawlDurationHtml}
                             </div>
+                            <div class="crawl-actions">
+                                ${hasSettings ? `<button type="button" class="crawl-settings" aria-label="Crawl settings" title="Crawl settings" aria-expanded="${settingsCrawl === crawlId}">
+                                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h3m6 0h9M3 17h9m6 0h3"/><circle cx="9" cy="7" r="3"/><circle cx="15" cy="17" r="3"/></svg>
+                                </button>` : ''}
+                                ${pauseBtn}
+                                ${cancelBtn}
+                            </div>
                         </div>
-                        ${expanded && !crawl.collapsed ? `<div class="crawl-badges">${crawlBadges}</div>` : ''}
+                        ${hasSettings ? `<div class="crawl-badges">${crawlBadges}</div>` : ''}
                     </div>
-                    ${pauseBtn}
-                    ${cancelBtn}
                 </div>
                 <div class="crawl-progress">
                     <div class="progress-bar-container">
@@ -1296,6 +1306,14 @@
 
     crawlTree.addEventListener('click', function(event) {
         const header = event.target.closest('.crawl-header');
+        const settings = event.target.closest('.crawl-settings');
+        if (settings) {
+            // Keep the disclosure open across progress polls for this crawl only.
+            const id = header.closest('.crawl-item').dataset.crawlId;
+            settingsCrawl = settingsCrawl === id ? '' : id;
+            settings.setAttribute('aria-expanded', String(settingsCrawl === id));
+            return;
+        }
         if (header && !event.target.closest('a, button:not(.crawl-toggle)')) {
             const id = header.closest('.crawl-item').dataset.crawlId;
             const opening = header.querySelector('.crawl-toggle').getAttribute('aria-expanded') === 'false';
