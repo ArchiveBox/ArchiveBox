@@ -408,6 +408,6 @@ class ArchiveResultService(BaseService):
             if has_urls:
                 from .snapshot_service import aproject_discovered_snapshots
 
-                # Keep discovery at the same durable result boundary: later
-                # parsers can still enrich URLs discovered by earlier hooks.
-                await aproject_discovered_snapshots(str(snapshot.id))
+                # Only this producer finished. Cleanup reconciles all final
+                # manifests after background writers have stopped.
+                await aproject_discovered_snapshots(str(snapshot.id), plugin=event.plugin)

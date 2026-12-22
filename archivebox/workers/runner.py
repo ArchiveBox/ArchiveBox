@@ -34,7 +34,7 @@ if TYPE_CHECKING:
     from abxbus import BaseEvent
     from abxbus.event_bus import EventBus
     from abx_dl.cli import LiveBusUI
-    from abx_dl.events import CrawlAbortEvent, CrawlStartEvent, SnapshotCleanupEvent, SnapshotEvent
+    from abx_dl.events import CrawlAbortEvent, CrawlStartEvent, SnapshotEvent
     from archivebox.core.models import Snapshot
     from archivebox.machine.models import Process
 
@@ -362,7 +362,7 @@ class CrawlRunner:
         self.initial_snapshot_ids = snapshot_ids
         self.snapshot_tasks: dict[str, asyncio.Task[None]] = {}
         self._snapshot_events: dict[str, SnapshotEvent] = {}
-        self._deleting_snapshot_ids: set[str] = set()
+        self._deleting_snapshot_ids = self.snapshot_service.deleting
         self.snapshot_semaphore = asyncio.Semaphore(1)
         self.max_concurrent_snapshots = 1
         self._warmup_snapshot_id: str | None = None
@@ -1748,7 +1748,6 @@ class CrawlRunner:
         from abx_dl.events import (
             CrawlStartEvent,
             MachineEvent,
-            SnapshotCleanupEvent,
             SnapshotCompletedEvent,
             SnapshotEvent,
             slow_warning_timeout,
@@ -1829,7 +1828,7 @@ class CrawlRunner:
                 return snapshot_id in self._deleting_snapshot_ids or await self.hook_abort_requested()
 
             async def prepare_snapshot(event: SnapshotEvent) -> None:
-                if event.snapshot_id != snapshot_id or snapshot_id in self._deleting_snapshot_ids:
+                if snapshot_id in self._deleting_snapshot_ids:
                     return
                 # Preparation is part of the attempt, not a preflight outside
                 # its failure boundary. abx-dl sees this consumer's exception
@@ -1862,7 +1861,6 @@ class CrawlRunner:
                 await preview.start(snapshot_service)
                 await asyncio.to_thread(publish_input)
 
-            preparation_handler = self.bus.on(SnapshotEvent, prepare_snapshot)
             snapshot_service = HookSnapshotService(
                 self.bus,
                 url=snapshot["url"],
@@ -1875,15 +1873,7 @@ class CrawlRunner:
                 abort_requested=snapshot_abort_requested,
             )
 
-            async def project_cleanup(event: SnapshotCleanupEvent) -> None:
-                if event.snapshot_id == snapshot_id and snapshot_id not in self._deleting_snapshot_ids:
-                    await self.snapshot_service.on_SnapshotCleanupEvent(event)
-
-            # This serial phase listener must follow the generic cleanup owner:
-            # first stop/flush producers, then publish their final metadata. An
-            # IO error remains inside abx-dl's handled-failure boundary, before
-            # the one terminal fact and its short DB projection.
-            cleanup_handler = self.bus.on(SnapshotCleanupEvent, project_cleanup)
+            self.snapshot_service.attach(snapshot_service, prepare_snapshot)
             snapshot_event = None
             projected = False
             try:
@@ -1937,11 +1927,9 @@ class CrawlRunner:
                     await self.enqueue_pending_snapshots_from_projection()
 
             finally:
-                self.bus.off(SnapshotEvent, preparation_handler)
-                self.bus.off(SnapshotCleanupEvent, cleanup_handler)
                 if preview := self.results.previews.pop(snapshot_id, None):
                     preview.close()
-                snapshot_service.close()
+                self.snapshot_service.detach(snapshot_service)
                 # Projection and snapshot cleanup have finished. Historical
                 # capture results now live in the database; only active work
                 # needs its event ancestry available to the downloader.

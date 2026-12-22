@@ -7,7 +7,15 @@ from pathlib import Path
 
 from asgiref.sync import sync_to_async
 from django.utils import timezone
-from abx_dl.events import SnapshotCleanupEvent, SnapshotCompletedEvent, SnapshotEvent
+from abx_dl.events import (
+    CrawlAbortEvent,
+    ProcessCompletedEvent,
+    ProcessStdoutEvent,
+    SnapshotCleanupEvent,
+    SnapshotCompletedEvent,
+    SnapshotEvent,
+)
+from abx_dl.services.snapshot_service import SnapshotService as HookSnapshotService
 from abx_dl.services.base import BaseService
 
 
@@ -24,13 +32,15 @@ def _load_discovery_context(snapshot_id: str):
     return snapshot, get_config(crawl=crawl, snapshot=snapshot)
 
 
-def _read_discovery_outputs(context):
+def _read_discovery_outputs(context, *, plugin: str | None = None):
     from archivebox.plugins.hooks import collect_urls_from_plugins
 
     snapshot, effective_config = context
     crawl = snapshot.crawl
     discovery_plugins = {name.strip() for name in effective_config.CRAWL_DISCOVERY_PLUGINS.split(",") if name.strip()}
-    discovered_urls = collect_urls_from_plugins(Path(snapshot.output_dir))
+    if plugin is not None and discovery_plugins and plugin not in discovery_plugins:
+        return [], {}
+    discovered_urls = collect_urls_from_plugins(Path(snapshot.output_dir), plugin=plugin)
     if discovery_plugins:
         # Provenance comes from the containing plugin directory, independently
         # of fields supplied by archived JSONL records.
@@ -64,13 +74,13 @@ def project_discovered_snapshots(snapshot_id: str) -> list:
     return _project_discovered_snapshots(context, _read_discovery_outputs(context)) if context else []
 
 
-async def aproject_discovered_snapshots(snapshot_id: str) -> list:
+async def aproject_discovered_snapshots(snapshot_id: str, *, plugin: str | None = None) -> list:
     # Reading all parser files can wait on FUSE. Materialize ORM relations first,
     # then release the shared Django executor until the records are ready to save.
     context = await sync_to_async(_load_discovery_context, thread_sensitive=True)(snapshot_id)
     if context is None:
         return []
-    output = await asyncio.to_thread(_read_discovery_outputs, context)
+    output = await asyncio.to_thread(_read_discovery_outputs, context, plugin=plugin)
     return await sync_to_async(_project_discovered_snapshots, thread_sensitive=True)(context, output)
 
 
@@ -181,6 +191,52 @@ class SnapshotService(BaseService):
         super().__init__(bus)
         self.bus.on(SnapshotEvent, self.on_SnapshotEvent)
         self.bus.on(SnapshotCompletedEvent, self.on_SnapshotCompletedEvent)
+        self.deleting: set[str] = set()
+        self._active: dict[str, HookSnapshotService] = {}
+        self._by_dir: dict[Path, HookSnapshotService] = {}
+        self._prepare: dict[str, Callable] = {}
+        self._listening = False
+
+    def _listen(self) -> None:
+        # Install once, after the runner's startup listeners. In particular,
+        # cancellation must be observable between claiming and launching.
+        self.bus.on(SnapshotEvent, self.prepare)
+        for event in HookSnapshotService.LISTENS_TO:
+            self.bus.on(event, self.abort if event is CrawlAbortEvent else self.route)
+        # Keep publication after producer cleanup, inside the same serial
+        # failure boundary and before abx-dl emits the terminal event.
+        self.bus.on(SnapshotCleanupEvent, self.on_SnapshotCleanupEvent)
+        self._listening = True
+
+    def attach(self, service: HookSnapshotService, prepare: Callable) -> None:
+        # abx-dl subscribes each instance on construction. Remove those
+        # handlers before yielding so unrelated captures never see its events.
+        service.close()
+        if not self._listening:
+            self._listen()
+        self._active[service.snapshot.id] = self._by_dir[service.output_dir] = service
+        self._prepare[service.snapshot.id] = prepare
+
+    def detach(self, service: HookSnapshotService) -> None:
+        del self._active[service.snapshot.id], self._by_dir[service.output_dir], self._prepare[service.snapshot.id]
+        service.close()
+
+    async def prepare(self, event: SnapshotEvent) -> None:
+        if prepare := self._prepare.get(event.snapshot_id):
+            await prepare(event)
+
+    async def route(self, event) -> None:
+        # Process events carry the plugin directory instead of a snapshot ID.
+        if isinstance(event, (ProcessCompletedEvent, ProcessStdoutEvent)):
+            owner = self._by_dir.get(Path(event.output_dir).parent)
+        else:
+            owner = self._active.get(event.snapshot_id)
+        if owner:
+            await getattr(owner, f"on_{type(event).__name__}")(event)
+
+    async def abort(self, event: CrawlAbortEvent) -> None:
+        for owner in tuple(self._active.values()):
+            await owner.on_CrawlAbortEvent(event)
 
     async def on_SnapshotEvent(self, event: SnapshotEvent) -> None:
         from archivebox.core.models import Snapshot
@@ -200,7 +256,7 @@ class SnapshotService(BaseService):
                 self._run_ownership[str(event.snapshot_id)] = (str(event.event_id), snapshot.retry_at, retry_plugins, None)
 
     async def on_SnapshotCleanupEvent(self, event: SnapshotCleanupEvent) -> None:
-        if not event.finalize_snapshot or (self.interrupted is not None and self.interrupted()):
+        if not event.finalize_snapshot or event.snapshot_id in self.deleting or (self.interrupted is not None and self.interrupted()):
             return
         async with self._ownership_lock:
             ownership = self._run_ownership.get(str(event.snapshot_id))

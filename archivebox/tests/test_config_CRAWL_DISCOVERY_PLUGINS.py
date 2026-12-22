@@ -107,6 +107,8 @@ def test_discovery_provenance_comes_from_plugin_directory(tmp_path):
     for record in records:
         record["plugin"] = "parse_html_urls"
     output.write_text("\n".join(json.dumps(record) for record in records) + "\n")
+    assert collect_urls_from_plugins(snapshot_dir, plugin="parse_html_urls") == []
+    assert collect_urls_from_plugins(snapshot_dir, plugin="parse_txt_urls") == collect_urls_from_plugins(snapshot_dir)
     discovered = collect_urls_from_plugins(snapshot_dir)
     assert [(record["url"], record["plugin"]) for record in discovered] == [
         ("https://archivebox.io/tests/citation", "parse_txt_urls"),

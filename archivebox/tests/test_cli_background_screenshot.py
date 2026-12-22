@@ -1,5 +1,7 @@
 """Exercise the browser target lifecycle through a real multi-page CLI crawl."""
 
+import hashlib
+import json
 import os
 import sqlite3
 import subprocess
@@ -41,3 +43,76 @@ def test_cli_crawl_captures_background_screenshots(tmp_path, browser_runtime):
     images = list((tmp_path / "archive" / "users").glob("*/snapshots/**/screenshot/screenshot.png"))
     assert len(images) == 2
     assert all(image.read_bytes().startswith(b"\x89PNG\r\n\x1a\n") and image.stat().st_size > 1000 for image in images)
+
+
+@pytest.mark.timeout(180, func_only=True)
+def test_downloads_are_hashed_after_cleanup(initialized_archive, recursive_test_site, browser_runtime):
+    from archivebox.tests.conftest import run_archivebox_cmd, run_queued_crawls
+
+    env = {**os.environ, "ABXPKG_LIB_DIR": str(browser_runtime["lib_dir"])}
+    env.update(resolve_abxpkg_chrome_env(browser_runtime["lib_dir"], env))
+    urls = [recursive_test_site["root_url"], *recursive_test_site["child_urls"][:2]]
+    plugins = "--plugins=title,wget,git,headers,staticfile,hashes"
+    captured = run_archivebox_cmd(
+        ["add", "--bg", plugins, "--crawl-max-concurrent-snapshots=2", *urls],
+        cwd=initialized_archive,
+        env=env,
+    )
+    assert captured.returncode == 0, captured.stderr
+    run_queued_crawls(initialized_archive, env=env)
+    with sqlite3.connect(initialized_archive / "index.sqlite3") as db:
+        snapshots = db.execute("SELECT id, status FROM core_snapshot").fetchall()
+        assert len(snapshots) == len(urls)
+        for snapshot_id, status in snapshots:
+            assert status == "sealed"
+            rows = db.execute(
+                "SELECT plugin, status, start_ts, end_ts FROM core_archiveresult "
+                "WHERE snapshot_id=? AND (plugin IN ('wget','git','headers','staticfile','hashes') OR hook_name LIKE '%chrome_navigate')",
+                (snapshot_id,),
+            ).fetchall()
+            assert len(rows) == 6
+            results = {plugin: (status, start, end) for plugin, status, start, end in rows}
+            assert results["wget"][0] == results["chrome"][0] == results["hashes"][0] == "succeeded"
+            assert results["headers"][0] == "succeeded"
+            assert results["git"][0] == results["staticfile"][0] == "noresults"
+            for plugin in ("wget", "git"):
+                assert results[plugin][2] <= results["hashes"][1]
+    manifests = list((initialized_archive / "archive" / "users").glob("*/snapshots/**/hashes/hashes.json"))
+    assert len(manifests) == len(urls)
+    for manifest in manifests:
+        assert any(entry["path"].startswith("wget/") for entry in json.loads(manifest.read_text())["files"])
+
+
+@pytest.mark.timeout(180, func_only=True)
+def test_recursive_crawl_hashes_complete_parser_outputs_at_url_limit(initialized_archive, recursive_test_site, browser_runtime):
+    from archivebox.tests.conftest import run_archivebox_cmd, run_queued_crawls
+
+    env = {**os.environ, "ABXPKG_LIB_DIR": str(browser_runtime["lib_dir"]), "CRAWL_MAX_CONCURRENT_SNAPSHOTS": "5"}
+    env.update(resolve_abxpkg_chrome_env(browser_runtime["lib_dir"], env))
+    result = run_archivebox_cmd(
+        ["add", "--bg", "--depth=2", "--max-urls=5", "--plugins=title,wget,dom,parse_html_urls,hashes", recursive_test_site["root_url"]],
+        cwd=initialized_archive,
+        env=env,
+    )
+    assert result.returncode == 0, result.stderr
+    run_queued_crawls(initialized_archive, env=env)
+    with sqlite3.connect(initialized_archive / "index.sqlite3") as db:
+        depths = db.execute("SELECT depth, count(*) FROM core_snapshot WHERE status='sealed' GROUP BY depth").fetchall()
+        assert depths == [(0, 1), (1, 3), (2, 1)]
+        assert db.execute("SELECT count(*) FROM core_snapshot WHERE url LIKE '%/favicon.ico'").fetchone() == (0,)
+        # The crawl limit applies to new snapshots, not parser outputs. Its
+        # on-disk output must still include even the two unvisited deep URLs.
+        assert db.execute(
+            "SELECT count(*) FROM core_archiveresult d JOIN core_archiveresult p USING(snapshot_id) "
+            "WHERE d.plugin='dom' AND d.status='succeeded' AND p.plugin='parse_html_urls' AND d.end_ts <= p.start_ts",
+        ).fetchone() == (5,)
+    links = set()
+    for path in (initialized_archive / "archive" / "users").glob("*/snapshots/**/parse_html_urls/urls.jsonl"):
+        manifest = json.loads((path.parents[1] / "hashes/hashes.json").read_text())
+        data = path.read_bytes()
+        assert {"path": "parse_html_urls/urls.jsonl", "hash": hashlib.sha256(data).hexdigest(), "size": len(data)} in manifest["files"]
+        links.update(json.loads(line)["url"] for line in data.splitlines())
+    # The parser records assets too, but they never consume a crawl slot.
+    assert links == set(recursive_test_site["child_urls"] + recursive_test_site["deep_urls"]) | {
+        recursive_test_site["root_url"] + "favicon.ico",
+    }

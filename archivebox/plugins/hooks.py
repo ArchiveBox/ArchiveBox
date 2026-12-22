@@ -49,13 +49,15 @@ def discover_hooks(
     return [hook.path for _plugin, hook in get_plugin_catalog().hooks(normalized, names=names)]
 
 
-def collect_urls_from_plugins(snapshot_dir: Path) -> list[dict[str, Any]]:
+def collect_urls_from_plugins(snapshot_dir: Path, *, plugin: str | None = None) -> list[dict[str, Any]]:
     """Read the durable urls.jsonl interface emitted by parser plugins."""
     urls: list[dict[str, Any]] = []
     if not snapshot_dir.exists():
         return urls
 
     for relative in url_output_candidates(snapshot_dir):
+        if plugin is not None and relative.parent.name != plugin:
+            continue
         urls_file = snapshot_dir / relative
         if urls_file.is_symlink() or not urls_file.is_file():
             continue
