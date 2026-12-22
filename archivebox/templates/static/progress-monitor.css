@@ -2,6 +2,10 @@
 /* Dock the mobile monitor below the page, with room for the home indicator.
    Expanded details scroll within the viewport instead of covering navigation. */
 @media (max-width: 767px) {
+    /* Let sticky controls clear the mobile monitor without moving it. */
+    #container:has(> #progress-monitor:not(.hidden)) {
+        --progress-monitor-height: calc(44px + env(safe-area-inset-bottom));
+    }
     /* The admin container can overflow the body's viewport-height box. Reserve
        space after the actual content so the final form controls clear the dock. */
     #container:has(> #progress-monitor:not(.hidden))::after {
@@ -1184,6 +1188,10 @@ span[data-rate-limited-until] {
 }
 
 @media (max-width: 520px) {
+    /* The collapsed header loses 4px of padding on each edge below. */
+    #container:has(> #progress-monitor.collapsed:not(.hidden)) {
+        --progress-monitor-height: calc(36px + env(safe-area-inset-bottom));
+    }
     #progress-monitor {
         font-size: 11px;
     }

@@ -378,6 +378,9 @@ body.model-snapshot.change-list .snapshot-library #changelist #changelist-form>.
   .folder-sidebar>.folder-tree{flex-shrink:1;min-height:0}
 }
 @media (min-width: 1025px) {
+  /* Keep clipping at the library edge without making the changelist a
+     second scroll container. Sticky results follow the main pane. */
+  body.model-snapshot.change-list .snapshot-library #changelist { overflow: clip; }
   /* Expanded filters arrive after the toolbar and can add a scrollbar to the main pane. */
   body.model-snapshot.change-list:not(.filters-collapsed) .snapshot-library > #content-main {
     scrollbar-gutter: stable;
