@@ -83,6 +83,7 @@ def test_migration_progress_in_terminal(archive_07):
             assert "\x1b[2K" in text and label in text, text
             assert text.count("\x1b[?25l") == text.count("\x1b[?25h") > 0
             if args == ["init"]:
+                assert re.search(r"\d+/\d+ core\.0027", text), text
                 count = len(original_data["archiveresults"])
                 assert f"{count}/{count} ArchiveResults" in text, text
                 # 0042 uses a plain grouped QuerySet.iterator(). It reads

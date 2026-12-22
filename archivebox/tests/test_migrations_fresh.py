@@ -39,11 +39,18 @@ def test_squashed_migration_preserves_historical_model_state(app, last_migration
 
 def test_migration_eta_requires_measured_progress():
     from archivebox.misc.checks import migration_counters
+    from archivebox.misc.db import migration_name
     from archivebox.misc.progress import migration_remaining
 
     # Sample from crawls.0018 while migrating 4,500 existing crawl configs.
     sample = migration_counters("\n1 642 4500 rows crawls.0018_freeze_crawl_config_snapshots")
     assert sample["eta"] == 6
+    plan = migration_counters("\n1 642 4500 rows crawls.0018 3/5 9")
+    assert migration_name(plan["name"]) == sample["name"]
+    assert (plan["done"], plan["total"], plan["step"], plan["steps"], plan["eta"]) == (642, 4500, 3, 5, 14)
+    schema = migration_counters("\n2 0 0 rows crawls.0018 3/5 10")
+    assert (schema["unit"], schema["done"], schema["total"], schema["eta"]) == ("migrations", 2, 5, 15)
+    assert migration_counters("\n0 0 0 rows crawls.0018 1/5 0")["eta"] is None
     assert migration_remaining(100, 2400, 60) == 23 * 60
     assert migration_remaining(0, 4500, 1) is None
     assert migration_remaining(642, 4500, 0) is None
@@ -89,6 +96,7 @@ def test_init_creates_database(tmp_path):
     # Verify archive directory exists
     assert (tmp_path / "archive").is_dir(), "Archive dir not created"
     assert "Applying core.0001_squashed_0062_snapshot_folders" in result.stdout
+    assert "empty →" not in result.stdout
     assert "Applying core.0023_upgrade_to_0_9_0" not in result.stdout
     assert "Applying machine.0001_squashed_0023_repair_binary_field_indexes" in result.stdout
     assert "Applying machine.0005_converge_binary_model" not in result.stdout

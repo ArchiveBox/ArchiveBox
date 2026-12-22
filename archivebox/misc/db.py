@@ -923,6 +923,19 @@ def _migration_files(app_labels):
     return disk_names
 
 
+def migration_name(label: str) -> str:
+    """Expand an abbreviated PostgreSQL progress label when unambiguous."""
+    from django.apps import apps
+
+    app, _, number = label.partition(".")
+    if number.isdigit():
+        files = _migration_files(frozenset(config.label for config in apps.get_app_configs()))
+        names = [name for owner, name in files if owner == app and name.startswith(number + "_")]
+        if len(names) == 1:
+            return f"{app}.{names[0]}"
+    return label
+
+
 @enforce_types
 def migration_state(
     out_dir: Path = CONSTANTS.DATA_DIR,

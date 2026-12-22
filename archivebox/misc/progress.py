@@ -201,6 +201,13 @@ class DatabaseProgress(MigrationProgress):
     postgres_sample = None
     read = None
     migration = ""
+    step = steps_total = plan_started = 0
+
+    def status(self):
+        label, percent, text = super().status()
+        if self.steps_total and self.step:
+            label = f"{self.step}/{self.steps_total} {label}"
+        return label, percent, text
 
     def observe_cursor(self, sql, cursor, vendor):
         # Attach only to this query's default cursor. Reusing a cursor for
@@ -314,7 +321,9 @@ class DatabaseProgress(MigrationProgress):
                     elapsed = int(monotonic() - started)
                     if unit not in ("bytes", "blocks", "VM steps"):
                         unit = "rows"
-                    sample = f"{elapsed} {done} {total or 0} {unit.replace(' ', '_')} {self.migration}"
+                    counters = f"{elapsed} {done} {total or 0} {unit.replace(' ', '_')}"
+                    plan = f" {self.step}/{self.steps_total} {int(monotonic() - self.plan_started)}" if self.steps_total else ""
+                    sample = f"{counters} {self.migration}{plan}"
                     if lock_file:
                         # Keep the owner line intact. Only the kernel lock
                         # makes this sample visible, including after SIGKILL.
@@ -329,7 +338,9 @@ class DatabaseProgress(MigrationProgress):
                         # back to the CLI's app.number for long migration names.
                         info = f"abx:{pid} {sample}"
                         if len(info.encode()) > 63:
-                            info = f"{info.rsplit(' ', 1)[0]} {self.label}"
+                            info = f"abx:{pid} {counters} {self.label}{plan}"
+                            if len(info.encode()) > 63:
+                                info = f"abx:{pid} {counters} {self.label}"
                         observer.execute("SELECT set_config('application_name', %s, false)", (info,))
                 statement = self.statement
                 if not pid or not statement:
@@ -434,7 +445,7 @@ def observe_layout(source, version):
         # Status is disposable and must never decide whether to move a file.
         with suppress(OSError, ValueError):
             ordered = sorted(seen, key=lambda item: tuple(map(int, item.split("."))))
-            caches["progress"].set(f"layout:{source}", " – ".join(dict.fromkeys((ordered[0], ordered[-1]))), timeout=None)
+            caches["progress"].set(f"layout:{source}", "–".join(dict.fromkeys((ordered[0], ordered[-1]))), timeout=None)
 
 
 def track(iterable, label, total=None, unit="snapshots"):

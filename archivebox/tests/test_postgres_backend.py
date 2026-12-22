@@ -537,6 +537,7 @@ from django.test import Client
 from archivebox.api.models import APIToken
 from archivebox.core.models import Snapshot, Tag
 from archivebox.crawls.models import Crawl
+from archivebox.misc.checks import migration_notice
 from archivebox.misc.db import apply_migrations, migration_lock
 
 browser = Client(enforce_csrf_checks=True, HTTP_HOST='admin.archivebox.localhost:8000')
@@ -594,6 +595,10 @@ def read_only(instruction):
     if instruction == 'DB is migrating':
         assert b'Site is updating' in page.content and b'migration-progress.js' in page.content
         assert b'Refresh after migration' not in page.content
+        # This node has never observed any snapshot directories.
+        assert b'Snapshot layouts last observed' not in page.content
+        assert 'Disk —' not in page.content.decode()
+        assert b'No snapshots in DB' in page.content and b'Target v' in page.content
         assert b'on this server' in page.content and b'0:00:' in page.content, page.content[:400]
     public = Client().get('/admin/login/').content
     assert instruction.encode() not in public and message.encode() in public
@@ -604,6 +609,9 @@ def read_only(instruction):
 peer = Client(HTTP_HOST='admin.archivebox.localhost:8000')
 peer.cookies = browser.cookies
 assert peer.get('/ready/').status_code == 200
+# Cache the same endpoints as the admin page without minting an API token
+# before we test that login leaves the collection untouched.
+assert migration_notice(admin=True)['layouts'] == 'No snapshots in DB'
 with migration_lock():
     read_only("DB is migrating")
 # Keep serving from the same worker after the migrating process exits.

@@ -1,25 +1,32 @@
 {% load static l10n %}
 {% localize off %}
 <details id="archivebox-migrations" {% if m.pending %}open{% endif %}>
-    <summary>
-        {% if m.updating %}
-            Site is updating{% if m.release %} · {% if m.version != m.release %}v{{ m.version }} → {% endif %}v{{ m.release }} <time>{{ m.date }}</time>{% endif %}
-            <span>{% if m.release == m.version %}<b>✓</b> Backend and frontend updated{% else %}Backend and frontend · v{{ m.version }}{% endif %} · {{ m.node }}</span>
-        {% else %}{{ m.summary }}{% endif %}
-    </summary>
     {% if m.updating %}
-        <div class="abx-stage" data-elapsed="{{ m.elapsed }}" data-done="{{ m.done }}" data-total="{{ m.total }}" data-unit="{{ m.unit }}">
-            <b class="running">DB is migrating</b><progress aria-label="Database migration"></progress><strong></strong>
-            <small>{% if m.owner %}on {{ m.owner }} · {% endif %}{% if m.name %}{{ m.name }} · {% endif %}<span>{{ m.duration }}</span></small>
-        </div>
-    {% endif %}
-    {% if m.fs and m.pending %}
-        <div class="abx-stage" data-start="{{ m.fs.started }}" data-at="{{ m.fs.at }}" data-done="{{ m.fs.done }}" data-total="{{ m.fs.total }}" data-rate="{% if not m.updating %}{{ m.fs.rate }}{% endif %}" data-unit="snapshots" data-size="{{ m.fs.size }}">
-            {% if m.fs.rate and not m.updating %}<b class="running">FS is migrating</b>{% else %}<b>FS pending</b>{% endif %}<progress aria-label="Filesystem migration"></progress><strong></strong>
-            <small>{{ m.layouts }} · <span></span></small>
+        <summary class="abx-row">
+            <b>Site is updating</b>
+            <div>{% if m.release %}{% if m.version != m.release %}v{{ m.version }} → {% endif %}v{{ m.release }} · <time>{{ m.date }}</time>{% else %}v{{ m.version }}{% endif %}</div>
+            <small>{{ m.node }}{% if m.release == m.version %} · <i>✓</i> Backend and frontend updated{% endif %}</small>
+        </summary>
+        <div class="abx-row abx-stage" data-elapsed="{{ m.elapsed }}" data-done="{{ m.done }}" data-total="{{ m.total }}" data-unit="{{ m.unit }}">
+            <b class="running">DB is migrating</b>
+            <div class="abx-meter"><progress aria-label="Database migration"></progress><strong></strong></div>
+            <small>{% if m.owner %}on {{ m.owner }} · {% endif %}{% if m.steps > 1 and m.unit != 'migrations' %}Step {{ m.step }}/{{ m.steps }} · {% endif %}{% if m.name %}{{ m.name }} · {% endif %}<span>{{ m.duration }}</span></small>
         </div>
     {% else %}
-        <div title="Snapshot layouts last observed">{{ m.layouts }}</div>
+        <summary>{{ m.summary }}</summary>
+    {% endif %}
+    {% if m.fs and m.pending %}
+        <div class="abx-row abx-stage" data-start="{{ m.fs.started }}" data-at="{{ m.fs.at }}" data-done="{{ m.fs.done }}" data-total="{{ m.fs.total }}" data-rate="{% if not m.updating %}{{ m.fs.rate }}{% endif %}" data-unit="snapshots" data-size="{{ m.fs.size }}">
+            {% if m.fs.rate and not m.updating %}<b class="running">FS is migrating</b>{% else %}<b>FS pending</b>{% endif %}
+            <div class="abx-meter"><progress aria-label="Filesystem migration"></progress><strong></strong></div>
+            <small>{% if not m.current %}Target v{{ m.target }} · {% endif %}{{ m.layouts }} · <span></span></small>
+        </div>
+    {% else %}
+        <div class="abx-row">
+            <b>Filesystem</b>
+            <div>{% if m.current %}{{ m.layouts }}{% else %}Target v{{ m.target }}{% endif %}</div>
+            <small>{% if not m.current %}{{ m.layouts|default:"No layouts recorded" }}{% endif %}</small>
+        </div>
     {% endif %}
     {% if m.action %}{{ m.action }}{% endif %}
     {% if m.command %}
@@ -27,28 +34,31 @@
     {% endif %}
 </details>
 <style>
-    #archivebox-migrations {padding:3px 14px 5px;background:var(--darkened-bg);color:var(--body-quiet-color);font:400 12px/1.55 system-ui;text-align:left;overflow-wrap:anywhere}
+    #archivebox-migrations {padding:2px 14px 5px;background:var(--darkened-bg);color:var(--body-quiet-color);font:400 12px/1.5 system-ui;text-align:left;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
     #archivebox-migrations summary {cursor:pointer;color:var(--body-fg);font-weight:600}
-    #archivebox-migrations summary :is(time,span) {margin-left:8px;color:var(--body-quiet-color);font-weight:400}
-    #archivebox-migrations time {white-space:nowrap}
-    #archivebox-migrations summary b {color:#219888}
+    #archivebox-migrations time {white-space:nowrap;font-weight:400;color:var(--body-quiet-color)}
+    #archivebox-migrations i {color:#219888;font-style:normal;font-weight:bold}
     #archivebox-migrations code {display:inline-block;max-width:100%;white-space:normal;padding:2px 6px;user-select:all;background:var(--body-bg);border-radius:4px;text-wrap:balance}
     #archivebox-migrations code span {white-space:nowrap}
-    {% if m.pending %}
-    #archivebox-migrations .abx-stage {display:grid;grid-template-columns:10em minmax(100px,16vw) 3.5em 1fr;gap:0 8px;align-items:center;font-variant-numeric:tabular-nums}
-    #archivebox-migrations .abx-stage b {color:var(--body-fg);font-weight:500}
-    #archivebox-migrations .abx-stage b::before {content:"";display:inline-block;width:8px;height:8px;margin-right:6px;border:2px solid #9babb766;border-radius:50%;vertical-align:-1px}
-    #archivebox-migrations .abx-stage .running::before {border-top-color:#219888}
+    #archivebox-migrations .abx-row {display:grid;grid-template-columns:132px 216px minmax(0,1fr);column-gap:12px;align-items:center;min-height:22px}
+    #archivebox-migrations .abx-row b {color:var(--body-fg);font-weight:600}
+    #archivebox-migrations .abx-row b::before {content:"";display:inline-block;box-sizing:border-box;width:12px;height:12px;margin-right:6px;border:2px solid #9babb766;border-radius:50%;vertical-align:-1px}
+    #archivebox-migrations summary.abx-row::-webkit-details-marker {display:none}
+    #archivebox-migrations summary.abx-row b::before {content:"▸";border:none;text-align:center;vertical-align:baseline}
+    #archivebox-migrations[open] summary.abx-row b::before {content:"▾"}
+    #archivebox-migrations .abx-row .running::before {border-top-color:#219888}
     @media (prefers-reduced-motion:no-preference) { #archivebox-migrations .running::before {animation:abx-rotate 1s linear infinite} }
     @keyframes abx-rotate { to {transform:rotate(360deg)} }
+    #archivebox-migrations .abx-meter {display:grid;grid-template-columns:1fr 3.6em;gap:8px;align-items:center}
     #archivebox-migrations progress {width:100%;min-width:0;height:10px;accent-color:#219888}
-    #archivebox-migrations small {font-size:11.5px}
-    {% endif %}
-    @media (max-width:1180px) { #archivebox-migrations {padding-inline:8px} }
-    @media (max-width:760px) {
-        #archivebox-migrations summary span,#archivebox-migrations small {display:block;margin-left:18px;grid-column:1/-1}
-        #archivebox-migrations small {font-size:11px;text-wrap:pretty}
-        #archivebox-migrations .abx-stage {grid-template-columns:10em 1fr 3.5em}
+    #archivebox-migrations small {font:400 11.5px/1.5 system-ui;font-variant-numeric:tabular-nums;color:var(--body-quiet-color)}
+    @media (min-width:901px) {
+        #archivebox-system-warning-banner[role=status] {display:grid!important;grid-template-columns:132px max-content auto;column-gap:12px!important;justify-items:start}
+    }
+    @media (max-width:1180px) { #archivebox-migrations,#archivebox-system-warning-banner[role=status] {padding-inline:8px!important} }
+    @media (max-width:900px) {
+        #archivebox-migrations .abx-row {grid-template-columns:118px minmax(0,1fr);padding-block:2px;column-gap:6px}
+        #archivebox-migrations small {margin-left:18px;grid-column:1/-1;font-size:11px;text-wrap:pretty}
     }
 </style>
 {% if m.updating and not m.eta or m.fs and m.pending and not m.eta %}<script src="{% static 'migration-progress.js' %}" defer></script>{% endif %}

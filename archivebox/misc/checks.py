@@ -110,16 +110,29 @@ def migration_counters(owner):
 
     # A refresh can race the next sample. Discard incomplete metadata.
     sample = str(owner).partition("\n")[2].strip()
-    if not (counters := re.fullmatch(r"(\d+) (\d+) (\d+) (\w+) ([\w.]+)", sample)):
+    if not (counters := re.fullmatch(r"(\d+) (\d+) (\d+) (\w+) ([\w.]+)(?: (\d+)/(\d+) (\d+))?", sample)):
         return {}
     elapsed, done, total = map(int, counters.groups()[:3])
+    unit = counters[4].replace("_", " ")
+    step, steps, age = (int(value or 0) for value in counters.groups()[5:])
+    # A schema operation may have no countable rows. In that case the
+    # completed migrations are the only measured units available.
+    if (not total or done > total) and steps > 1 and 0 < step <= steps:
+        elapsed, done, total, unit = age, step - 1, steps, "migrations"
+    eta = migration_remaining(done, total, elapsed)
+    # For later steps add the observed average of completed migrations.
+    # Never multiply the first (potentially huge) table copy by the plan size.
+    if steps > step > 1 and unit != "migrations" and age > elapsed and eta:
+        eta += round((age - elapsed) * (steps - step) / (step - 1))
     return dict(
         name=counters[5],
+        step=step,
+        steps=steps,
         elapsed=elapsed,
         done=done,
         total=total,
-        unit=counters[4].replace("_", " "),
-        eta=migration_remaining(done, total, elapsed),
+        unit=unit,
+        eta=eta,
     )
 
 
@@ -131,7 +144,7 @@ def migration_notice(*, read_only=False, admin=False):
     from django.db import connection
     from archivebox.config import CONSTANTS
     from archivebox.core.models import Snapshot
-    from archivebox.misc.db import migration_in_progress, migration_node, migration_state
+    from archivebox.misc.db import migration_in_progress, migration_name, migration_node, migration_state
 
     node = migration_node()
     server = f"🖥️ {node} · v{CONSTANTS.VERSION}"
@@ -139,24 +152,39 @@ def migration_notice(*, read_only=False, admin=False):
     remote = "archive_remote" in settings.STORAGES
     sources = {}
     fs = None
-    if admin:
-        fs = caches["progress"].get("migration:fs")
-        if read_only and fs and fs.get("layouts"):
-            sources["DB"] = fs["layouts"]
+    cache = caches["progress"] if admin else None
+    if cache is not None:
+        fs = cache.get("migration:fs")
+        if read_only and (recorded := cache.get("layout:DB") or (fs or {}).get("layouts")):
+            sources["DB"] = recorded
         for source in ("Disk", "Storage") if remote else ("Disk",):
-            sources[source] = caches["progress"].get(f"layout:{source}") or "—"
+            if versions := cache.get(f"layout:{source}"):
+                sources[source] = versions.replace(" – ", "–")
 
     def notice(db, action="", command="", *, pending=True, **stage):
         # Coalesce matching ranges and omit a redundant target.
         groups = {}
         for source, versions in sources.items():
-            groups.setdefault(versions, []).append(source)
+            if versions != "empty":
+                groups.setdefault(versions, []).append(source)
         if target in groups and any(v.endswith("–" + target) for v in groups):
             groups["current"] = groups.pop(target)
         layouts = " · ".join(f"{' + '.join(names)} {versions}" for versions, names in groups.items())
-        if target not in (item for versions in groups for item in versions.split("–")):
+        if sources.get("DB") == "empty":
+            layouts = " · ".join(filter(None, ("No snapshots in DB", layouts)))
+        measured = any(target in versions.split("–") for versions in groups)
+        if not admin and groups and not measured:
             layouts += f" → {target}"
-        result = dict(summary=f"{server} · {db}", layouts=f"📁 {layouts}", action=action, command=command, pending=pending, **stage)
+        result = dict(
+            summary=f"{server} · {db}",
+            layouts=layouts if admin else f"📁 {layouts}",
+            action=action,
+            command=command,
+            pending=pending,
+            **stage,
+        )
+        if admin:
+            result.update(target=target, current=measured)
         if pending and admin:
             result.update(node=node, version=CONSTANTS.VERSION, fs=fs)
         return result
@@ -176,6 +204,8 @@ def migration_notice(*, read_only=False, admin=False):
                     elapsed=max(0, int(time.time()) - int(started)),
                 )
             stage.update(migration_counters(owner))
+            if stage.get("name"):
+                stage["name"] = migration_name(stage["name"])
             stage["duration"] = str(timedelta(seconds=stage.get("elapsed", 0)))
             return notice("DB", **stage)
         pending, newer, _ = migration_state(serving=True)
@@ -192,6 +222,11 @@ def migration_notice(*, read_only=False, admin=False):
     layouts = Snapshot.objects.order_by("fs_version").values_list("fs_version", flat=True)
     oldest, newest = layouts.first(), layouts.last()
     sources = {"DB": "–".join(dict.fromkeys(filter(None, (oldest, newest)))) or "empty", **sources}
+    # Reuse the two indexed endpoints we already read for admins. During DDL
+    # another SELECT on the snapshot table can queue behind the schema change.
+    if cache is not None and cache.get("layout:DB") != sources["DB"]:
+        with suppress(OSError, ValueError):
+            cache.set("layout:DB", sources["DB"], timeout=None)
     schema = f"🗄️ DB core.{revision}" if admin else f"Database schema is current (core.{revision})"
     for layout in (newest, oldest):
         if (
