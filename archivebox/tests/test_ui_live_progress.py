@@ -781,6 +781,10 @@ class TestLiveProgressView:
         assert tab["id"] == str(snapshot.pk)
         assert tab["loaded_at"] == now.timestamp()
         assert not tab["screencast_url"]
+        # Opening the same capture in its admin change page must still use
+        # the thumbnail route, which can reach the owner before publication.
+        scoped = client.get(endpoint, {"snapshot_id": str(snapshot.pk), "screenshots": "1"}, HTTP_HOST=ADMIN_TEST_HOST).json()
+        assert scoped["screencasts"][0]["preview_url"] == tab["preview_url"]
         response = client.get(tab["preview_url"], HTTP_HOST=ADMIN_TEST_HOST)
         assert response.status_code == 200
         assert response["Content-Type"].startswith("image/")
@@ -1226,6 +1230,8 @@ class TestLiveProgressView:
             assert active_crawl["screencast_url"].startswith(f"/api/v1/core/snapshot/{snapshot.pk}/screencast.jpg")
             active_snapshot = next(item for item in active_crawl["active_snapshots"] if item["id"] == str(snapshot.pk))
             assert active_snapshot["screencast_url"] == active_crawl["screencast_url"]
+            scoped = client.get("/progress.json", {"snapshot_id": str(snapshot.pk)}, HTTP_HOST=ADMIN_TEST_HOST).json()
+            assert scoped["screencasts"][0]["screencast_url"].split("?")[0] == active_crawl["screencast_url"].split("?")[0]
             image_response = client.get(active_crawl["screencast_url"], HTTP_HOST=ADMIN_TEST_HOST)
             assert image_response.status_code == 200
             assert b"".join(image_response.streaming_content) == frame.read_bytes()

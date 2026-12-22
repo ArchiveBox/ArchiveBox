@@ -20,7 +20,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from archivebox.core.permissions import can_view_snapshot, is_admin_user
-from archivebox.core.routes_util import build_snapshot_detail_url, build_snapshot_url, get_api_base_url
+from archivebox.core.routes_util import build_snapshot_detail_url, build_snapshot_url, get_admin_host, get_api_base_url, host_matches
 from archivebox.misc.logging_util import printable_filesize
 from archivebox.plugins.discovery import (
     discover_plugin_configs,
@@ -437,7 +437,11 @@ def live_progress_view(request, *, authorized_snapshot=None):
             url = str(url or "")
             return url if len(url) <= 96 else f"{url[:93]}..."
 
-        api_base = get_api_base_url(request=request, config=request_config) if scoped_snapshot is not None else ""
+        # A single snapshot can be open on either the admin or replay host.
+        # Keep admin previews same-origin for first-paint detection and the
+        # worker's thumbnail route while the original is still uploading.
+        admin_previews = is_admin and host_matches(request.get_host(), get_admin_host(request=request, config=request_config))
+        api_base = get_api_base_url(request=request, config=request_config) if scoped_snapshot and not admin_previews else ""
 
         preview_routes = {}
         for name in get_snapshot_role_names("live_preview"):
@@ -1130,7 +1134,7 @@ def live_progress_view(request, *, authorized_snapshot=None):
                     if snapshot_favicon_url:
                         snapshot_fallback_urls.append(snapshot_favicon_url)
                 elif early_image.startswith("data:image/jpeg;base64,"):
-                    if is_admin and not scoped_snapshot:
+                    if admin_previews:
                         snapshot_preview_url = reverse(
                             "admin:core_snapshot_preview",
                             args=(snapshot["id"],),
@@ -1444,13 +1448,16 @@ def live_progress_view(request, *, authorized_snapshot=None):
                         screenshots[key] = (result.plugin, path)
                 if screenshots:
                     preview_ids.add(max(loaded_at, key=loaded_at.get))
-            if running_previews and not screenshots:
+            # A recently saved screenshot in one crawl must not suppress
+            # navigation events from every other Chrome tab in the cluster.
+            live_ids = running_previews.keys() - screenshots.keys()
+            if live_ids:
                 # A cast starts before Chrome navigates. Even with every crawl
                 # collapsed, fetch just the last successful load per live tab.
                 # Ignore results from an earlier attempt at the same snapshot.
                 navigations = (
                     archiveresult_scope.filter(
-                        snapshot_id__in=running_previews.keys(),
+                        snapshot_id__in=live_ids,
                         plugin="chrome",
                         hook_name__contains="chrome_navigate",
                         status=ArchiveResult.StatusChoices.SUCCEEDED,
@@ -1460,11 +1467,13 @@ def live_progress_view(request, *, authorized_snapshot=None):
                     .values("snapshot_id")
                     .annotate(loaded_at=Max("end_ts"))
                 )
-                loaded_at = {
-                    str(row["snapshot_id"]): row["loaded_at"].timestamp()
-                    for row in navigations
-                    if row["loaded_at"] >= running_previews[str(row["snapshot_id"])][1]
-                }
+                loaded_at.update(
+                    {
+                        str(row["snapshot_id"]): row["loaded_at"].timestamp()
+                        for row in navigations
+                        if row["loaded_at"] >= running_previews[str(row["snapshot_id"])][1]
+                    },
+                )
 
             # The 20-card window must never hide a live tab. Project missing
             # labels in one scoped query, without loading their hook histories.
@@ -1497,7 +1506,7 @@ def live_progress_view(request, *, authorized_snapshot=None):
                                 args=(key, plugin, path.removeprefix(f"{plugin}/")),
                                 query={"thumbnail": 1, "v": loaded_at[key]},
                             )
-                            if is_admin and not scoped_snapshot
+                            if admin_previews
                             else snapshot_output_url(row, path)
                         )
                     payload["screencasts"].append(
