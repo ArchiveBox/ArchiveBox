@@ -557,6 +557,7 @@ def read_only(instruction):
     page = client.get('/admin/core/snapshot/')
     assert page.status_code == 200, (page.status_code, page.get('Location'))
     assert b'archivebox-system-warning-banner' in page.content and b'READ-ONLY' in page.content
+    assert b'id="archivebox-system-warning-banner" role="status"' in page.content
     assert message.encode() in page.content
     assert instruction.encode() in page.content
     if instruction == 'DB is migrating':
