@@ -1,0 +1,37 @@
+.github/test-durations.json
+  s_0639e646f52d3b::t_9f0b0ad52c3a40 124
+archivebox/plugins/updates.py
+  s_0639e646f52d3b::t_dc35985b8738b1 9,36,66-84
+archivebox/storage/backends.py
+  s_0639e646f52d3b::t_7962bd5ca01780 3,206-229,249,256,270-271
+archivebox/tests/test_cli_update.py
+  s_0639e646f52d3b::t_cbd12a618d9163 135,495
+docs/Merging-Collections.md
+  s_0639e646f52d3b::t_656b575a1ef557 32
+docs/Setting-up-Search.md
+  s_0639e646f52d3b::t_a6aaabc4be4e69 74
+docs/apidocs/archivebox/archivebox.cli.archivebox_extract.md
+  s_0639e646f52d3b::t_a330414c13605d 71,78
+docs/apidocs/archivebox/archivebox.cli.archivebox_update.md
+  s_0639e646f52d3b::t_ad4ae9da529cd6 76,83
+docs/apidocs/archivebox/archivebox.core.rescan.md
+  s_0639e646f52d3b::t_9e7e07aad81c5a 100,107
+docs/apidocs/archivebox/archivebox.services.snapshot_service.md
+  s_0639e646f52d3b::t_25532233567d6e 106,120
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "1744b741cba85a0adedf27833836d86def92e497",
+  "prompts": {},
+  "sessions": {
+    "s_0639e646f52d3b": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a28d79-8d39-7e10-a28f-34f1529b0b61",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
