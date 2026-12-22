@@ -36,6 +36,7 @@ if TYPE_CHECKING:
     from abx_dl.cli import LiveBusUI
     from abx_dl.events import CrawlAbortEvent, CrawlStartEvent, SnapshotEvent
     from archivebox.core.models import Snapshot
+    from archivebox.crawls.base_algorithm import BaseAlgorithm
     from archivebox.machine.models import Process
 
 from archivebox.workers.resource_admission import (
@@ -310,7 +311,7 @@ class CrawlRunner:
 
         self.crawl = crawl
         self.catalog = get_plugin_catalog()
-        self.algorithm = None
+        self.algorithm: BaseAlgorithm | None = None
         self._profile_copy = None
         self.bus = create_bus(
             name=_bus_name("ArchiveBox", str(crawl.id)),
@@ -1257,18 +1258,19 @@ class CrawlRunner:
         # has no capture runtime to prepare; a large persona otherwise blocks
         # the collection scheduler just to be deleted during finalization.
         if snapshot_ids:
-            from archivebox.crawls import algorithm_urls_all_at_once, algorithm_urls_one_by_one
+            from archivebox.crawls.algorithm_urls_all_at_once import AlgorithmURLsAllAtOnce
+            from archivebox.crawls.algorithm_urls_one_by_one import AlgorithmURLsOneByOne
 
             # The accepting machine may never run this crawl. Resolve its
             # frozen algorithm once, with the capturing worker's capacity.
-            algorithms = {
-                "urls-one-by-one": algorithm_urls_one_by_one,
-                "urls-all-at-once": algorithm_urls_all_at_once,
-                "auto": algorithm_urls_all_at_once,
+            algorithms: dict[str, type[BaseAlgorithm]] = {
+                "urls-one-by-one": AlgorithmURLsOneByOne,
+                "urls-all-at-once": AlgorithmURLsAllAtOnce,
+                "auto": AlgorithmURLsAllAtOnce,
             }
             algorithm = algorithms[self.base_config["CRAWL_ALGORITHM"]]
             self.max_concurrent_snapshots = resource_admission.snapshot_limit(int(self.base_config["CRAWL_MAX_CONCURRENT_SNAPSHOTS"]))
-            self.algorithm = algorithm.Algorithm(
+            self.algorithm = algorithm(
                 self.catalog.select(self.selected_plugins),
                 self.crawl.max_depth,
                 self.max_concurrent_snapshots,

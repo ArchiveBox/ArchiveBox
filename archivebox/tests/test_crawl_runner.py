@@ -17,11 +17,11 @@ pytestmark = pytest.mark.django_db
 @pytest.mark.parametrize("first_done", ["lighter", "replacement"])
 def test_runner_relearns_capture_cost_while_slots_refill(crawl, replacement_mb, first_done):
     from archivebox.config.common import get_config
-    from archivebox.crawls.algorithm_urls_all_at_once import Algorithm
+    from archivebox.crawls.algorithm_urls_all_at_once import AlgorithmURLsAllAtOnce
     from archivebox.workers.runner import CrawlRunner, resource_admission
 
     runner = CrawlRunner(crawl)
-    algorithm = Algorithm({}, depth=0, window=2, config=get_config(crawl=crawl))
+    algorithm = AlgorithmURLsAllAtOnce({}, depth=0, window=2, config=get_config(crawl=crawl))
     runner.algorithm = algorithm
     previous = resource_admission.observed_snapshot_cost
     children = {}

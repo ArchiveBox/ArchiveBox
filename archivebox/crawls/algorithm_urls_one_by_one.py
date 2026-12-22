@@ -2,8 +2,10 @@
 
 from abx_dl.services import crawl_service, snapshot_service
 
+from archivebox.crawls.base_algorithm import BaseAlgorithm
 
-class Algorithm:
+
+class AlgorithmURLsOneByOne(BaseAlgorithm):
     def __init__(self, plugins, depth: int, window: int, config, start_profile=None):
         # Start with one URL until the runner knows how much memory a snapshot uses.
         self.initial = 1

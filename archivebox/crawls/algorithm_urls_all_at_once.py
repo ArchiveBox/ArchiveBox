@@ -15,12 +15,13 @@ from abx_dl.execution import iter_plugin_command
 from abx_dl.models import Hook, Plugin
 from abx_dl.services import crawl_service, snapshot_service
 
+from archivebox.crawls.base_algorithm import BaseAlgorithm
 from archivebox.plugins.discovery import get_plugin_app, get_plugin_apps, get_plugin_catalog
 from archivebox.plugins.url_outputs import parse_url_output
 from archivebox.services.snapshot_preview import primary_html
 
 
-class Algorithm:
+class AlgorithmURLsAllAtOnce(BaseAlgorithm):
     def __init__(self, plugins, depth: int, window: int, config, start_profile=None):
         # A snapshot can override PLUGINS. Reserve capacity by installed
         # plugin, but size the initial burst only for this crawl's selection.
@@ -52,7 +53,7 @@ class Algorithm:
         self.hosts: WeakValueDictionary[tuple[str, str], asyncio.Lock] = WeakValueDictionary()
 
     def stream_urls(self):
-        return self.depth and not self.full
+        return self.depth > 0 and not self.full
 
     def active(self, tracked):
         # Saved-file hooks still contribute to the runner's measured memory.
@@ -176,7 +177,7 @@ class CrawlService(crawl_service.CrawlService):
 class SnapshotService(snapshot_service.SnapshotService):
     """Reuse abx-dl's hook handlers, output barriers and single terminal event."""
 
-    def __init__(self, *args, queues: Algorithm, **kwargs):
+    def __init__(self, *args, queues: AlgorithmURLsAllAtOnce, **kwargs):
         super().__init__(*args, **kwargs)
         self.queues = queues
         self.promote_at = asyncio.get_running_loop().time() + self.snapshot_phase_timeout / 2
