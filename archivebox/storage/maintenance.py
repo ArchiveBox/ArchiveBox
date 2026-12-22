@@ -204,15 +204,19 @@ def pending_deletions():
 
 def missing_indexes():
     from random import randrange
-    from django.db.models import Q, Subquery
+    from django.db.models import CharField, Q, Subquery, Value
+    from django.db.models.functions import Cast, Concat, Replace
     from archivebox.core.models import ArchiveResult, Snapshot
     from .workers import sealed_without_lease, with_snapshot_paths
 
     rows = with_snapshot_paths(sealed_without_lease(Snapshot)).order_by("pk")
     files = File.objects.filter(snapshot_id=OuterRef("pk"))
-    # New uploads register the root first. Let the FK lookup stop there
-    # instead of checking every key of every healthy capture on every node.
-    indexes = files.filter(path__endswith="/" + CONSTANTS.JSONL_INDEX_FILENAME)
+    # Older imports commonly registered responses/index.jsonl first. Match
+    # the compact directory name so the FK lookup stops at the root manifest
+    # without reading every File in the page a second time.
+    directory = Replace(Cast(OuterRef("pk"), CharField()), Value("-"), Value(""))
+    suffix = Concat(Value("/"), directory, Value("/" + CONSTANTS.JSONL_INDEX_FILENAME))
+    indexes = files.filter(path__endswith=suffix)
     outputs = ArchiveResult.objects.filter(snapshot_id=OuterRef("pk"), status="succeeded").exclude(output_files={})
     rows = rows.annotate(
         has_files=Q(downloaded_at__isnull=False) | Q(output_size__gt=0) | Exists(files) | Exists(outputs),
@@ -252,8 +256,7 @@ def missing_indexes():
                 if snapshot.manifest and not snapshot.fs_migration_needed:
                     if (CONSTANTS.ARCHIVE_DIR / snapshot.manifest).parent in snapshot.storage_path_candidates():
                         continue
-                    # A plugin may have registered its own
-                    # index.jsonl before the snapshot root.
+                    # A previous owner's path can have the same UUID suffix.
                     ambiguous.append(snapshot.pk)
                 candidates[snapshot.pk] = snapshot
             roots = File.objects.filter(snapshot_id__in=ambiguous, path__endswith="/" + CONSTANTS.JSONL_INDEX_FILENAME)
