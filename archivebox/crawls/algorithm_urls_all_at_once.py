@@ -327,13 +327,10 @@ class SnapshotService(snapshot_service.SnapshotService):
         # abx-dl already waits for every writer and result consumer at
         # this barrier. No second process registry or shutdown order is needed.
         await super().on_SnapshotCleanupEvent(event)
-        # Hooks that exited before cleanup have no more completion events.
+        # Release producer slots for other hosts. The per-snapshot lock
+        # stays with on_SnapshotEvent until saved-file hooks finish too.
         for name in tuple(self.held):
             self.release(name)
-        # The same host can start its next capture once the browser and
-        # downloads have all stopped. Indexing and hashing saved files do
-        # not need exclusive access to that host.
-        self.release("")
         # Keep the actual worker awaitable if cleanup itself is cancelled.
         await asyncio.gather(*(asyncio.shield(task) for task in self.early_tasks))
         self.early_tasks.clear()
