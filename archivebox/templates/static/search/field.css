@@ -26,6 +26,8 @@
     .abx-search-field .query:empty::before { content: attr(data-placeholder); color: var(--abx-muted); pointer-events: none; }
     .abx-search-field .filter-badge { display: inline-block; max-inline-size: 100%; vertical-align: baseline; line-height: 1.4; border-radius: 4px; background: var(--abx-chip); color: var(--abx-chip-ink); padding: 0 4px; }
     .abx-search-field .host-filter { color: light-dark(#305e60,#b6dddd); background: light-dark(#e1f1ef,#284345); }
+    .abx-search-field .django-filter { color: light-dark(#79500c,#ffda8a); background: light-dark(#fff2ce,#49391e); }
+    .abx-search-field [data-icon]::before { content: attr(data-icon); display: inline-block; width: 15px; line-height: 15px; text-align: center; }
     .abx-search-field .filter-badge .badge-icon { display: inline-block; width: 19px; height: 15px; vertical-align: text-bottom; user-select: none; pointer-events: none; }
     .abx-search-field .filter-badge .badge-icon svg { display: block; transform: translateY(-1px); }
     .abx-search-field .boolean { color: var(--abx-logic); background: var(--abx-logic-bg); padding: 1px 4px; border-radius: 3px; font-size: .85em; font-weight: 600; }

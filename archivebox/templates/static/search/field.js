@@ -47,11 +47,14 @@
     const listFields = new Set(['tags','plugins','filetype']);
     const literalFields = new Set(['meta']);
     const freeSuggestions = new Set(['title','url','linksto','linkedfrom','after','before','bookmarked', ...literalFields]);
-    const freeFields = new Set(['tags','plugins','folder','owner','status','permissions','title','url','linksto','linkedfrom','domain','site','after','before','bookmarked', ...literalFields]);
     const quotedText = /^"(?:\\.|[^"\\])+"$/;
     const tagList = /^(?:"(?:\\.|[^"\\])+"|[^",\s]+)(?:,(?:"(?:\\.|[^"\\])+"|[^",\s]+))*$/;
     const esc = value => String(value).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-    const icon = name => `<svg aria-hidden="true"><use href="${esc(root.dataset.icons)}#${esc(name)}"></use></svg>`;
+    // Plugin icons can be glyphs. Keep them out of the editor's textContent
+    // so copying, submitting and restoring the caret use only the query.
+    const icon = name => /^[a-z][a-z0-9-]*$/i.test(name)
+      ? `<svg aria-hidden="true"><use href="${esc(root.dataset.icons)}#${esc(name)}"></use></svg>`
+      : `<span aria-hidden="true" data-icon="${esc(name)}"></span>`;
     let query = hidden.value, focused = false, composing = false, menuOpen = false, selected = -1, suggestions = [];
     let rendering = false, lastPaint = '', history = [{text:query,anchor:0,focus:0}], historyIndex = 0;
 
@@ -107,6 +110,9 @@
         result.push({
           start, end, raw, neg,
           key: lookup[key]?.key || key, writtenKey: key, value: parts?.[2],
+          // Match search.language.parse without registering every field/lookup
+          // pair for autocomplete. The server validates fields and permissions.
+          django: key && /^[a-z][a-z0-9_]*__[a-z_]+$/.test(key),
           exact: quotedText.test(operand)
         });
       }
@@ -176,15 +182,15 @@
       }
     }
     function valid(token) {
-      if (!lookup[token.key] || !token.value || token.value.endsWith(',')) return false;
+      if ((!lookup[token.key] && !token.django) || !token.value || token.value.endsWith(',')) return false;
+      if (token.django) return token.value.startsWith('"') ? quotedText.test(token.value) : !token.value.includes('"');
       // Suggestions are examples. A partial plugin or tag name is itself a valid
       // filter; waiting for an exact suggestion would hide its badge while editing.
       if (token.key === 'tags' || token.key === 'plugins') return tagList.test(token.value);
       if ((token.value.match(/(?<!\\)"/g) || []).length % 2) return false;
       const value = token.value.replace(/^"|"$/g,'');
       if (['after','before','bookmarked'].includes(token.key)) return /^\d{4}(-\d{2}){0,2}$/.test(value);
-      if (freeFields.has(token.key)) return true;
-      return token.key === 'filetype' && /^(?:"[a-z0-9]+"|[a-z0-9]+)(?:,(?:"[a-z0-9]+"|[a-z0-9]+))*$/i.test(token.value);
+      return token.key !== 'filetype' || /^(?:"[a-z0-9]+"|[a-z0-9]+)(?:,(?:"[a-z0-9]+"|[a-z0-9]+))*$/i.test(token.value);
     }
     function activeToken(pos = selection()) {
       const at = pos.focus;
@@ -230,6 +236,7 @@
         const classes = [];
         if ((field || token.exact) && !editing) classes.push('filter-badge');
         if (field && !editing && ['domain','site','url','linksto','linkedfrom'].includes(token.key)) classes.push('host-filter');
+        if (field && !editing && token.django) classes.push('django-filter');
         if (!editing && (token.exact || (field && literalFields.has(token.key) && quotedText.test(token.value)))) {
           classes.push('exact');
         }
@@ -238,7 +245,7 @@
         if (token.raw === 'OR') classes.push('alternative-separator');
         if (token.raw === '(' || token.raw === ')') classes.push('group-mark');
         const decoration = field && !editing
-          ? `<span class="badge-icon" contenteditable="false" aria-hidden="true">${icon(lookup[token.key].icon)}</span>`
+          ? `<span class="badge-icon" contenteditable="false" aria-hidden="true">${icon(token.django ? 'database' : lookup[token.key].icon)}</span>`
           : '';
         pieces.push(`<span class="${classes.join(' ')}" data-start="${token.start}">${decoration}${esc(token.raw)}</span>`);
         pieces.push('</span>'.repeat(token.andGroupEnds || 0));

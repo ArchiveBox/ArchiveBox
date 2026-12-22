@@ -9,12 +9,14 @@ register = template.Library()
 
 @register.inclusion_tag("search/field.html", takes_context=True)
 def search_field(context, value="", name="q", field_id="searchbar", placeholder="", plugin_search=False):
-    request = context.get("request")
+    # Django's admin search_form inclusion tag drops context processor values
+    # but keeps the request on RequestContext. Use it to scope plugin operators.
+    request = context.get("request") or getattr(context, "request", None)
     operator_definitions = OPERATORS
     if plugin_search and request and is_admin_user(request) and (plugins := plugin_operators()):
-        from archivebox.config.common import get_config
+        from archivebox.config.common import get_request_config
 
-        config = get_config()
+        config = get_request_config(request, resolve_plugins=True)
         operator_definitions = OPERATORS | {
             key: (icon, description) for key, (plugin, icon, description) in plugins.items() if config.get(plugin.enabled_key, True)
         }
@@ -31,8 +33,7 @@ def search_field(context, value="", name="q", field_id="searchbar", placeholder=
     # installed plugins that have yet to produce their first successful output.
     if request and is_admin_user(request) and not any(key not in {"q", "p", "page", "search_mode", "o", "sidebar"} for key in request.GET):
         next(op for op in operators if op["key"] == "plugins")["choices"] = snapshot_plugin_choices()
-    # Public search restricts advanced fields. The admin search_form tag
-    # omits the request but explicitly enables plugin search.
+    # Public search restricts advanced fields.
     examples = ["tags__name__istartswith:retried", "created_at__past_days:7", "output_size__gte:50MB"]
     if plugin_search or (context.get("admin_target") and request and is_admin_user(request)):
         examples.insert(0, "failed_plugins__gt:5")

@@ -18,7 +18,7 @@ def test_operator_editor_on_phone(live_server, admin_user, crawl, browser_runtim
 
     port = urlsplit(live_server.url).port
     machine = Machine.current()
-    machine.config = {**machine.config, "BASE_URL": f"http://archivebox.localhost:{port}"}
+    machine.config = {**machine.config, "BASE_URL": f"http://archivebox.localhost:{port}", "SEARCH_BACKEND_WORD2VEC_ENABLED": True}
     machine.save(update_fields=["config"])
     tagged = Snapshot.objects.create(url="https://example.org/one", title="Tagged page", crawl=crawl)
     tagged.tags.add(Tag.objects.create(name="ABC:DEF", created_by=admin_user))
@@ -56,6 +56,26 @@ def test_operator_editor_on_phone(live_server, admin_user, crawl, browser_runtim
             # Newly inserted SVG uses resolve on a render frame even when the
             # sprite is already in the browser's HTTP cache.
             page.wait_for_function("use => use.getBBox().width > 0", arg=icon.element_handle())
+
+        expect(field.locator(".filter-badge")).to_have_text("failed_plugins__gt:5")
+        expect_icon_painted(field.locator(".badge-icon use"))
+
+        query = "(output_size__gt:60MB OR (plugins:podcast_archiver AND output_size__gt:50MB))"
+        field.fill(query)
+        field.press("Escape")
+        field.press("Tab")
+        expect(hidden).to_have_value(query)
+        badges = field.locator(".filter-badge:has(.badge-icon)")
+        expect(badges).to_have_text(["output_size__gt:60MB", "plugins:podcast_archiver", "output_size__gt:50MB"])
+        colors = badges.evaluate_all("badges => badges.map(badge => getComputedStyle(badge).backgroundColor)")
+        assert colors[0] == colors[2] != colors[1]
+
+        field.fill('similar:"radio shows" ')
+        field.press("Escape")
+        field.press("Tab")
+        expect(badges).to_have_text('similar:"radio shows"')
+        expect(badges.locator("[data-icon]")).to_have_attribute("data-icon", "≈")
+        expect(hidden).to_have_value('similar:"radio shows" ')
 
         field.fill('"ABC:DEF" tag:"ABC:DEF" ')
         field.press("Escape")
@@ -200,6 +220,7 @@ def test_standalone_mobile_search_submits_from_keyboard(live_server, crawl, brow
             examples.tap()
             phone.get_by_role("option", name="created_at__past_days:7", exact=True).tap()
             expect(phone.locator("input[name=q]")).to_have_value("created_at__past_days:7 ")
+            expect(editor.locator(".filter-badge")).to_have_text("created_at__past_days:7")
             expect(phone.locator(".abx-query-control")).to_have_css("background-color", "rgb(255, 255, 255)")
             editor.fill('title:"Mobile keyboard"')
             editor.press("Enter")
