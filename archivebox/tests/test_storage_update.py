@@ -1164,6 +1164,33 @@ def test_incomplete_restore_keeps_catalog_migration_discoverable(snapshot, bucke
 
 
 @pytest.mark.django_db(transaction=True)
+def test_catalog_checks_old_outputs_before_empty_imports(crawl, bucket):
+    from archivebox.core.models import Snapshot
+    from archivebox.storage.maintenance import missing_indexes
+
+    # Imports with no recorded outputs can surround a small block of actual
+    # moves. They must still be checked for a remote manifest on every pass.
+    snapshots = Snapshot.objects.bulk_create(
+        [
+            Snapshot(
+                crawl=crawl,
+                url=f"https://github.com/ArchiveBox/ArchiveBox/issues/{n}",
+                timestamp=str(1725629932 + n),
+                status=Snapshot.StatusChoices.SEALED,
+                retry_at=None,
+                output_size=size,
+                fs_version="0.9.0",
+            )
+            for n, size in enumerate([0, 123, 0, 345, 0])
+        ],
+    )
+    selected = {item.pk for item in snapshots}
+    order = [item.pk for item in missing_indexes() if item.pk in selected]
+    assert len(order) == len(selected) and set(order) == selected
+    assert set(order[:2]) == {snapshots[1].pk, snapshots[3].pk}
+
+
+@pytest.mark.django_db(transaction=True)
 def test_pending_catalog_page_skips_snapshot_migrated_by_peer(snapshot, bucket, settings):
     from archivebox.storage.maintenance import missing_indexes, rescan_snapshot
     from archivebox.storage.workers import UploadBusy

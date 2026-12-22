@@ -208,9 +208,6 @@ def missing_indexes():
     from archivebox.core.models import ArchiveResult, Snapshot
     from .workers import sealed_without_lease, with_snapshot_paths
 
-    # Start peers at different points, then wrap. No node owns a permanent
-    # partition, so offline nodes never strand work. Concurrent discoveries
-    # converge under the same short snapshot locks as an explicit rescan.
     rows = with_snapshot_paths(sealed_without_lease(Snapshot)).order_by("pk")
     files = File.objects.filter(snapshot_id=OuterRef("pk"))
     # New uploads register the root first. Let the FK lookup stop there
@@ -221,11 +218,29 @@ def missing_indexes():
         has_files=Q(downloaded_at__isnull=False) | Q(output_size__gt=0) | Exists(files) | Exists(outputs),
         manifest=Subquery(indexes.values("path")[:1]),
     )
-    offset = randrange(rows.count() or 1)
-    start = rows.values_list("pk", flat=True)[offset : offset + 1].first()
-    if start is None:
-        return
-    for selection in (rows.filter(pk__gte=start), rows.filter(pk__lt=start)):
+
+    # A dense block of old IDs can follow millions of healthy rows. Sampling
+    # the whole collection would send nearly every worker to the same block.
+    # Wrap once so peer downtime never strands work.
+    legacy = ~Q(fs_version=Snapshot._fs_current_version())
+    empty = legacy & Q(output_size=0) & ~Exists(files) & ~Exists(outputs)
+
+    def selections():
+        # Empty imports may contain a real remote manifest. Check those
+        # prefixes after handling known outputs on every pass.
+        for selection, offsets in (
+            (rows.exclude(empty), rows.filter(legacy, output_size__gt=0)),
+            (rows.filter(empty), rows.filter(legacy, output_size=0)),
+        ):
+            offset = randrange(offsets.count() or 1)
+            start = offsets.values_list("pk", flat=True)[offset : offset + 1].first()
+            if start is None:
+                yield selection
+            else:
+                yield selection.filter(pk__gte=start)
+                yield selection.filter(pk__lt=start)
+
+    for selection in selections():
         for page in batched(selection.paged_iterator(chunk_size=256), 256):
             candidates = {}
             ambiguous = []
