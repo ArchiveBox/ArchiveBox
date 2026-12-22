@@ -266,7 +266,10 @@ def test_browser_accessibility_tree_and_keyboard(snapshot, admin_user, live_serv
                 if path == "/add/":
                     page.locator(".crawl-options > summary").filter(has_text="Crawl plugins").click()
                 if path in ("/add/", "/admin/personas/persona/add/"):
-                    config = page.locator('#plugin-settings [role="tab"][aria-selected="true"]')
+                    # The sidebar and every nested URL editor have independent selections.
+                    for tablist in page.locator('#plugin-settings [role="tablist"]').all():
+                        assert tablist.locator('[role="tab"][aria-selected="true"]').count() == 1
+                    config = page.locator('.plugin-settings-tabs [role="tab"][aria-selected="true"]')
                     original = config.get_attribute("aria-controls")
                     config.focus()
                     page.keyboard.press("ArrowDown")

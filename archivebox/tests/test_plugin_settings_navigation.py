@@ -64,7 +64,7 @@ def test_settings_keyboard_validation_and_persona_state(initialized_archive, bro
                 page.wait_for_function("document.readyState !== 'loading'")
                 if route == "/add/":
                     page.locator(".crawl-options > summary").filter(has_text="Crawl plugins").click()
-                first_tab = page.locator('#plugin-settings [role="tab"]').first
+                first_tab = page.locator('.plugin-settings-tabs [role="tab"]').first
                 expect(first_tab).to_be_disabled()
                 expect(first_tab).to_have_attribute("aria-selected", "true")
                 visible_panels = page.locator(".plugin-card:visible")
@@ -123,7 +123,7 @@ def test_settings_keyboard_validation_and_persona_state(initialized_archive, bro
             expect(pdf_tab).to_be_focused()
             expect(pdf_tab).to_have_attribute("aria-selected", "true")
             pdf_tab.press("Home")
-            tabs = page.get_by_role("tab")
+            tabs = page.get_by_role("tablist", name="Plugins", exact=True).get_by_role("tab")
             expect(tabs.first).to_be_focused()
             tabs.first.press("ArrowUp")
             expect(tabs.last).to_be_focused()
