@@ -119,6 +119,9 @@ body.model-snapshot.change-list .snapshot-library #changelist .changelist-form-c
 .snapshot-library #changelist .archivebox-search-stream-status { grid-area: status; }
 .snapshot-library #changelist-form > :is(.results, .cards) { grid-area: results; }
 .snapshot-library #changelist-form > .changelist-footer { grid-area: footer; }
+/* Keep the footer as a scroll target while the plugin appends pages. */
+.snapshot-library #changelist-form > .changelist-footer.infinite-scroll { padding: 0; min-height: 1px; }
+#changelist .changelist-footer.infinite-scroll .snapshot-pagination { display: none; }
 .library-symbols{position:absolute;width:0;height:0;overflow:hidden}
 .folder-sidebar{position:relative;display:flex;flex-direction:column;min-width:0;padding:0;background:var(--body-bg,#fff);border-right:1px solid var(--hairline-color,#e4e7ec)}
 .folder-sidebar svg,.library-entry .folder-menu-toggle svg,.library-domain-icon svg{width:16px;height:16px;flex:0 0 16px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}

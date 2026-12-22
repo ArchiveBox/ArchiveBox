@@ -2925,13 +2925,15 @@ def test_snapshot_folder_action_is_one_native_button_menu(admin_client, snapshot
     assert choices.json()["choices"] == [{"id": str(folder.pk), "name": "Research"}]
 
 
-def test_album_selection_submits_only_the_selected_snapshot(configured_snapshot_admin, browser_runtime, admin_user, crawl):
+@pytest.mark.parametrize("per_page", [2, 1])
+def test_album_selection_submits_only_the_selected_snapshot(configured_snapshot_admin, browser_runtime, admin_user, crawl, per_page):
     import wave
 
     from playwright.sync_api import expect, sync_playwright
 
     from archivebox.core.models import ArchiveResult, Snapshot
     from archivebox.plugins.discovery import get_snapshot_list_views
+    from archivebox.tests.conftest import set_machine_config
 
     # The same track appears both in an album capture and as a separate
     # snapshot. Grouping them visually must never change action ownership.
@@ -2949,6 +2951,7 @@ def test_album_selection_submits_only_the_selected_snapshot(configured_snapshot_
         files = {file.name: {"size": file.stat().st_size} for file in output.iterdir()}
         ArchiveResult.objects.create(snapshot=snapshot, plugin="ytdlp", status="succeeded", output_files=files)
 
+    set_machine_config(SNAPSHOTS_PER_PAGE=per_page)
     origin = configured_snapshot_admin.url
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(executable_path=str(browser_runtime["chrome_binary"]), args=browser_runtime["chrome_args"])
@@ -2957,9 +2960,21 @@ def test_album_selection_submits_only_the_selected_snapshot(configured_snapshot_
         page.locator("#id_username").fill(admin_user.username)
         page.locator("#id_password").fill("testpassword")
         page.locator('input[type="submit"]').click()
-        for mode in get_snapshot_list_views().keys() & {"grid", "musiclist"}:
+        modes = {"musiclist"} if per_page == 1 else {"grid", "musiclist"}
+        for mode in get_snapshot_list_views().keys() & modes:
             route = reverse("admin:grid") if mode == "grid" else reverse("admin:core_snapshot_changelist") + f"?view={mode}"
-            page.goto(origin + route)
+            if per_page == 1:
+                # The two captures must join the same album across a real
+                # page boundary, with one action input per snapshot.
+                with page.expect_response(lambda response: parse_qs(urlsplit(response.url).query).get("p") == ["2"]) as second:
+                    page.goto(origin + route + "&q=filetype%3Amusic")
+                    expect(page.locator(".music-tracks .music-row")).to_have_count(3)
+                assert second.value.ok
+                expect(page.locator(".snapshot-pagination")).to_be_hidden()
+                expect(page.locator(".action-page-select")).to_have_text("2")
+                assert "p" not in parse_qs(urlsplit(page.url).query)
+            else:
+                page.goto(origin + route)
             if mode == "musiclist":
                 expect(page.locator(".music-album")).to_have_count(1)
                 boxes = page.locator(".music-tracks input[type=checkbox]")

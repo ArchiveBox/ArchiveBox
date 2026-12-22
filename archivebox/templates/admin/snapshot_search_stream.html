@@ -5,6 +5,90 @@
     window.archiveboxSnapshotSearchStreamReady = true;
     {% include "includes/search_stream.js" %}
 
+    {% if cl.snapshot_view_plugin %}
+    // Plugin views already accept streamed rows. Follow Django's next links
+    // only after the search has settled, so a partial search cannot replace
+    // a page we have just appended or change its ordering underneath us.
+    let paging;
+    function watchNextPage() {
+      const form = document.getElementById('changelist-form');
+      const footer = form?.querySelector('.changelist-footer');
+      const rows = form?.querySelector('.cards, [data-snapshot-rows]');
+      if (!footer || !rows || !window.IntersectionObserver) return;
+      let nav = footer.querySelector('.snapshot-pagination');
+      if (!nav) return;
+      const controller = new AbortController();
+      paging = controller;
+      const summary = form.querySelector('.action-summary');
+      const seen = new Set(Array.from(rows.children, row => row.dataset.snapshotId));
+      footer.classList.add('infinite-scroll');
+      function observeNext() {
+        if (!nav.querySelector('a[rel="next"]')) return;
+        // Album grouping runs on the next frame. Measure after the plugin
+        // has rendered those tracks, not while only the hidden inputs exist.
+        requestAnimationFrame(() => {
+          if (form.isConnected && !controller.signal.aborted) observer.observe(footer);
+        });
+      }
+      const observer = new IntersectionObserver(async entries => {
+        if (!entries.some(entry => entry.isIntersecting) || controller.signal.aborted) return;
+        observer.disconnect();
+        const link = nav.querySelector('a[rel="next"]');
+        if (!link) return;
+        footer.setAttribute('aria-busy', 'true');
+        try {
+          const response = await fetch(link.href, {
+            signal: controller.signal,
+            headers: {'X-ArchiveBox-Search-Rows': '0', 'X-ArchiveBox-Search-Fragment': 'rows'}
+          });
+          if (!response.ok || response.redirected) throw new Error('Could not load next page');
+          const doc = searchFragment(await response.text());
+          if (!form.isConnected || controller.signal.aborted) return;
+          const incoming = doc.querySelector('#content-main .cards, #content-main [data-snapshot-rows]');
+          const next = doc.querySelector('.snapshot-pagination');
+          // A search can expire or a capture can be added between offsets.
+          // Never append a provisional first page or duplicate action inputs.
+          const requested = new URL(link.href, location.href).searchParams.get('p');
+          if (!incoming || next?.querySelector('[aria-current="page"]')?.textContent !== requested) {
+            throw new Error('Unexpected snapshot page');
+          }
+          const across = form.querySelector('input.select-across')?.value === '1';
+          const added = [];
+          for (const row of Array.from(incoming.children)) {
+            const id = row.dataset.snapshotId;
+            if (!id || seen.has(id)) continue;
+            seen.add(id);
+            const box = row.querySelector('input.action-select');
+            if (box && across) {
+              box.checked = true;
+              box.closest('.card')?.classList.add('selected-card');
+            }
+            added.push(row);
+          }
+          rows.append(...added);
+          window.archiveboxInitLibraryRows?.(added);
+          if (summary) {
+            // The loaded selection scope counts snapshots, not tracks or PDFs.
+            summary.dataset.pageCount = String(seen.size);
+            summary.querySelector('.action-counter').dataset.actionsIcnt = String(seen.size);
+            form.dispatchEvent(new Event('change', {bubbles: true}));
+          }
+          nav = next;
+          observeNext();
+        } catch (error) {
+          if (controller.signal.aborted || !form.isConnected) return;
+          // Retain a working manual Next link when automatic loading fails.
+          footer.querySelector('.snapshot-pagination')?.replaceWith(nav);
+          footer.classList.remove('infinite-scroll');
+        } finally {
+          footer.removeAttribute('aria-busy');
+        }
+      }, {rootMargin: '0px 0px 360px'});
+      controller.signal.addEventListener('abort', () => observer.disconnect(), {once: true});
+      observeNext();
+    }
+    {% endif %}
+
     function setSearchLoading(controller) {
       if (activeSearch !== controller) return;
       var form = document.querySelector('form#changelist-search');
@@ -64,6 +148,7 @@
     function streamSnapshotSearch(eventOrForm, automatic = false) {
       var search = startSearch(eventOrForm, automatic);
       if (!search) return;
+      {% if cl.snapshot_view_plugin %}paging?.abort();{% endif %}
       var {controller, listUrl} = search;
       controller.progress = searchProgress({{ cl.list_per_page }});
       setSearchLoading(controller);
@@ -252,7 +337,12 @@
           return read();
         })
         .catch(failSearch)
-        .finally(() => finishSearch(controller, failed));
+        .finally(() => {
+          finishSearch(controller, failed);
+          {% if cl.snapshot_view_plugin %}
+          if (!failed && !controller.signal.aborted && !activeSearch) watchNextPage();
+          {% endif %}
+        });
     }
 
     watchSearchInput(streamSnapshotSearch);
@@ -262,6 +352,9 @@
     if (initialForm && initialForm.tagName === "FORM" && String(new FormData(initialForm).get("q") || "").trim()) {
       streamSnapshotSearch(initialForm);
     }
+    {% endif %}
+    {% if cl.snapshot_view_plugin %}
+    if (!activeSearch) watchNextPage();
     {% endif %}
   })();
 </script>
