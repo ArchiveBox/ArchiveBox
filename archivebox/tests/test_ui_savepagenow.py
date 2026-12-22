@@ -32,6 +32,7 @@ def _run_savepagenow_script(
         from django.contrib.auth import get_user_model
         from django.test import Client
         from archivebox.core.models import Snapshot
+        from archivebox.crawls.models import Crawl
 
         client = Client()
         if {login!r}:
@@ -49,6 +50,7 @@ def _run_savepagenow_script(
             from urllib.parse import quote
             assert resp['Location'] == '/add/?url=' + quote({expected_url!r}, safe=''), resp['Location']
             assert Snapshot.objects.filter(url={expected_url!r}).count() == 0
+            assert Crawl.objects.count() == 0
             raise SystemExit(0)
 
         snapshot = Snapshot.objects.filter(url={expected_url!r}).order_by('-created_at').first()
@@ -135,6 +137,7 @@ def _run_onedomain_api_archive_script(initialized_archive: Path, request_url: st
         from django.test import Client, RequestFactory
         from archivebox.core.middleware import HostRoutingMiddleware
         from archivebox.core.models import Snapshot
+        from archivebox.crawls.models import Crawl
 
         seen = {{}}
 
@@ -195,6 +198,7 @@ def _run_onedomain_api_archive_script(initialized_archive: Path, request_url: st
         from urllib.parse import quote
         assert auth_resp['Location'] == '/add/?url=' + quote(target_url, safe=''), auth_resp['Location']
         assert Snapshot.objects.filter(url=target_url).count() == 0
+        assert Crawl.objects.count() == 0
         """,
     )
 
@@ -228,6 +232,7 @@ def _run_savepagenow_via_web_host_redirect_script(initialized_archive: Path, req
         from django.test import Client
         from django.contrib.auth import get_user_model
         from archivebox.core.models import Snapshot
+        from archivebox.crawls.models import Crawl
 
         client = Client()
         user = get_user_model().objects.create_user(username='tester', password='pw')
@@ -246,6 +251,7 @@ def _run_savepagenow_via_web_host_redirect_script(initialized_archive: Path, req
         from urllib.parse import quote
         assert resp2['Location'] == '/add/?url=' + quote({expected_url!r}, safe=''), resp2['Location']
         assert Snapshot.objects.filter(url={expected_url!r}).count() == 0
+        assert Crawl.objects.count() == 0
         """,
     )
 
