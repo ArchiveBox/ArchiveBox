@@ -5651,9 +5651,15 @@ class ArchiveResult(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithNotes):
             return super().delete(using=using, keep_parents=keep_parents)
         # A historical snapshot can have multiple directory spellings. Pin
         # the selected path before the collector starts its transaction.
+        from archivebox.misc.db import sqlite_immediate_transaction_mode
+
         self._prepared_delete_paths = self.validate_output_paths_for_delete((self.output_dir,))
         try:
-            return super().delete(using=using, keep_parents=keep_parents)
+            # As for Snapshot.delete, the collector reads before its first
+            # write. Reserve the SQLite writer before those reads so a
+            # concurrent capture cannot invalidate the transaction snapshot.
+            with sqlite_immediate_transaction_mode(using):
+                return super().delete(using=using, keep_parents=keep_parents)
         finally:
             del self._prepared_delete_paths
 
