@@ -14,7 +14,7 @@ from typing import IO
 from collections.abc import Callable, Iterator
 
 from archivebox.config.constants import CONSTANTS
-from archivebox.misc.db import sqlite_immediate_transaction_mode, uses_crawl_claims
+from archivebox.misc.db import collection_read_only, sqlite_immediate_transaction_mode, uses_crawl_claims
 
 
 class _LifecycleLockState:
@@ -191,6 +191,9 @@ def renew_queued_crawls(process) -> Iterator[None]:
         try:
             while True:
                 try:
+                    if collection_read_only():
+                        stop.wait(10)
+                        continue
                     # A monitoring plugin can fail entering or closing the
                     # span. Neither may stop renewals or hide a DB failure.
                     operation = ExitStack()
@@ -325,6 +328,13 @@ def _renew_claim(owner, stop, lost):
     # owner, and close this thread's connection before returning to the queue.
     try:
         while not stop.wait(10):
+            # No new work can be claimed while the migration owns the DB.
+            # Stop the old worker if its lease expires before we can renew.
+            if collection_read_only():
+                if not owner.filter(retry_at__gt=Now()).exists():
+                    lost.set()
+                    break
+                continue
             renewed = owner.filter(retry_at__gt=Now()).update(
                 retry_at=Now() + timedelta(seconds=ACTIVE_STATE_LEASE_SECONDS),
                 modified_at=Now(),

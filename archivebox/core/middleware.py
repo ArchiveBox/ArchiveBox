@@ -75,6 +75,65 @@ def HealthCheckMiddleware(get_response):
     return middleware
 
 
+class MigrationMiddleware:
+    message = "Some actions may not work while site maintenance is in progress."
+
+    def __init__(self, get_response):
+        self.get_response = get_response
+        self.cached = (float("-inf"), False)
+
+    def __call__(self, request):
+        from time import monotonic
+
+        from django.db import DatabaseError
+        from archivebox.misc.db import collection_read_only, read_only_connection
+
+        # Replay can issue hundreds of reads per page. Allow a short delay for
+        # the banner, but recheck submissions and GETs that can create captures.
+        read = request.method in READ_ONLY_METHODS
+        checked, read_only = self.cached
+        now = monotonic()
+        ready = request.path_info == "/ready/" and request.method in ("GET", "HEAD")
+        if ready or not read or request.path_info.startswith(("/web/", "/admin/core/snapshot/replay-auth/")) or now - checked >= 1:
+            try:
+                read_only = collection_read_only()
+            except (DatabaseError, OSError):
+                return self.unavailable(request)
+            self.cached = now, read_only
+        if ready:
+            return self.unavailable(request) if read_only else HealthCheckView.as_view()(request)
+        if not read_only:
+            return self.get_response(request)
+
+        request.migration_warning = self.message
+        if not read:
+            return self.unavailable(request)
+        # A GET can write as a side effect, e.g. issuing a replay session.
+        with read_only_connection():
+            response = self.get_response(request)
+        response["Cache-Control"] = "no-store"
+        return response
+
+    def process_exception(self, request, exception):
+        from django.db import DatabaseError
+
+        # An incompatible column can prevent even a read from rendering.
+        if getattr(request, "migration_warning", "") and isinstance(exception, DatabaseError):
+            return self.unavailable(request)
+
+    def unavailable(self, request):
+        from django.http import HttpResponse, JsonResponse
+
+        detail = f"[READ-ONLY] {self.message}"
+        if request.path.startswith("/api/"):
+            response = JsonResponse({"detail": detail}, status=503)
+        else:
+            response = HttpResponse(detail, content_type="text/plain", status=503)
+        response["Retry-After"] = "5"
+        response["Cache-Control"] = "no-store"
+        return response
+
+
 def _admin_login_hint_cookie_domain(config) -> str | None:
     """Resolve the parent domain to scope the cross-subdomain login hint.
 

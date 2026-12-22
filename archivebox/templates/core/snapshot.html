@@ -2103,7 +2103,8 @@
 
             // check URL for hash e.g. #git and load relevant preview
             loadSnapshotHeaderState()
-            selectInitialPreview()
+            // A file deep link normally reveals its card unless the caller requested a collapsed header.
+            selectInitialPreview(new URLSearchParams(location.search).get('header') !== 'collapsed')
             preloadReplay()
             prepareThumbnailPriorities()
 

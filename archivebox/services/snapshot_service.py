@@ -226,6 +226,14 @@ class SnapshotService(BaseService):
             await prepare(event)
 
     async def route(self, event) -> None:
+        if isinstance(event, SnapshotEvent):
+            from archivebox.core.recovery_util import is_postgres_disconnect
+
+            # A disconnect during preparation leaves the lease for recovery.
+            # No hook has started. Let the runner re-raise the original event
+            # error instead of emitting completion and sealing an empty capture.
+            if any(is_postgres_disconnect(result.error) for result in event.event_results.values()):
+                return
         # Process events carry the plugin directory instead of a snapshot ID.
         if isinstance(event, (ProcessCompletedEvent, ProcessStdoutEvent)):
             owner = self._by_dir.get(Path(event.output_dir).parent)

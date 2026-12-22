@@ -8,6 +8,7 @@ import posixpath
 import re
 import zlib
 from collections import OrderedDict
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from datetime import datetime
 from functools import cached_property
@@ -28,6 +29,10 @@ from storages.utils import clean_name
 
 from archivebox.config.constants import CONSTANTS
 from .backends import valid_name
+
+# Multipart and small-file transfers run on many SDK threads. Share one
+# Django connection for their checks, leaving the transfers parallel.
+_write_checks = ThreadPoolExecutor(max_workers=1, thread_name_prefix="s3-write-check")
 
 
 def parse_s3_timestamp(value):
@@ -126,6 +131,9 @@ class ArchiveS3Storage(S3Storage):
         # Limit this parser to the storage session, including B2 clients
         # which return before conditional-write handlers are registered.
         session._session.get_component("response_parser_factory").set_parser_defaults(timestamp_parser=parse_s3_timestamp)
+        # Low-level copy/delete and multipart completion bypass Storage.save.
+        # Check again at publication, including transfers queued before an upgrade.
+        session.events.register("before-call.s3", self._check_write)
         if not self.if_none_match:
             return session
 
@@ -134,6 +142,13 @@ class ArchiveS3Storage(S3Storage):
         for operation in ("PutObject", "CompleteMultipartUpload"):
             session.events.register(f"before-parameter-build.s3.{operation}", self._create_only)
         return session
+
+    @staticmethod
+    def _check_write(model, **kwargs):
+        if model.http["method"] not in ("GET", "HEAD"):
+            from archivebox.misc.db import require_writable
+
+            _write_checks.submit(require_writable).result()
 
     @staticmethod
     def _create_only(params, **kwargs):
@@ -322,9 +337,9 @@ class ArchiveS3Storage(S3Storage):
                     self._conflicts.popitem(last=False)
         raise FileExistsError(name)
 
-    def iter_objects(self, prefix):
+    def iter_objects(self, prefix, *, resolve=True):
         # Keep the logical name even when a legacy snapshot has a directory link.
-        remote_prefix = self._normalize_name(prefix)
+        remote_prefix = self._normalize_name(prefix, resolve=resolve)
         # Source sync and snapshot reconciliation list on different threads.
         # Share the upload client's pool instead of retaining a boto3 resource
         # and its entire session on every thread that picked up a scan.
@@ -347,7 +362,7 @@ class ArchiveS3Storage(S3Storage):
                         not decoder.eof
                         or decoder.unused_data
                         or not valid_name(relative)
-                        or self._normalize_name(prefix + relative) != obj["Key"]
+                        or self._normalize_name(prefix + relative, resolve=resolve) != obj["Key"]
                     ):
                         raise SuspiciousFileOperation(obj["Key"])
                     yield prefix + relative, obj
@@ -376,11 +391,11 @@ class ArchiveS3Storage(S3Storage):
                 self._snapshot_roots.popitem(last=False)
         return resolved
 
-    def snapshot_root(self, root):
+    def snapshot_root(self, root, *, refresh=False):
         # A concurrent insert could evict this key between lookup and promotion.
         # Only lock the in-memory operations, never the S3 request below.
         with self._roots_lock:
-            if resolved := self._snapshot_roots.get(root):
+            if not refresh and (resolved := self._snapshot_roots.get(root)):
                 self._snapshot_roots.move_to_end(root)
                 return resolved
         # A single directory link covers all outputs for the snapshot.
@@ -409,7 +424,6 @@ class ArchiveS3Storage(S3Storage):
         for _ in range(16):
             if name in seen:
                 break
-            seen.add(name)
             try:
                 return read(name)
             except FileNotFoundError:
@@ -419,6 +433,17 @@ class ArchiveS3Storage(S3Storage):
                 # bucket and this worker thread can use different clients.
                 if exc.response["Error"]["Code"] not in {"NoSuchKey", "404"}:
                     raise
+            # A peer may have moved a formerly redirected directory. Only
+            # invalidate a positive redirect on a miss, never probe unrelated
+            # roots or retry an ordinary missing file.
+            parts = name.split("/", 6)
+            if len(parts) == 7 and parts[0] == "users" and parts[2] == "snapshots":
+                root = "/".join(parts[:6])
+                with self._roots_lock:
+                    old = self._snapshot_roots.get(root, root)
+                if old != root and self.snapshot_root(root, refresh=True) != old:
+                    continue
+            seen.add(name)
             name = self.linked_output(name)
         raise SuspiciousFileOperation("Cyclic or excessive archive links")
 
@@ -445,7 +470,7 @@ class ArchiveS3Storage(S3Storage):
 
         return self._read(name, fetch)
 
-    def _normalize_name(self, name):
+    def _normalize_name(self, name, *, resolve=True):
         from archivebox.misc.archive_ownership import snapshot_location
 
         physical_root = ""
@@ -456,7 +481,7 @@ class ArchiveS3Storage(S3Storage):
             pass
         else:
             prefix = root.relative_to(CONSTANTS.ARCHIVE_DIR).as_posix()
-            physical_root = self.snapshot_root(prefix) if "/" in prefix else prefix
+            physical_root = self.snapshot_root(prefix) if resolve and "/" in prefix else prefix
             relative = name[len(prefix) :]
             name = physical_root + relative
         # B2 rejects control characters, including newlines in downloaded

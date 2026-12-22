@@ -8,6 +8,17 @@ from rich.console import Console
 logger = logging.getLogger(__name__)
 
 
+def is_postgres_disconnect(error: BaseException | None) -> bool:
+    from django.db import OperationalError, connection
+
+    # Broken sockets can lack a SQLSTATE. Server-side query failures such
+    # as timeouts or deadlocks must still propagate to the caller.
+    if not isinstance(error, OperationalError) or connection.vendor != "postgresql":
+        return False
+    code = getattr(error.__cause__, "sqlstate", None)
+    return not code or code.startswith(("08", "57P0"))
+
+
 def recover_orchestrator_state(*, include_plugins: bool = False, crawl_id: str | None = None) -> dict[str, int]:
     from archivebox.crawls.models import Crawl
     from archivebox.core.models import ArchiveResult, Snapshot

@@ -104,11 +104,18 @@ def check_data_folder(config=None, **config_kwargs) -> None:
     check_data_dir_permissions(config=config, tmp_dir=tmp_dir, lib_dir=lib_dir)
 
 
-def check_migrations(*, blocking: bool = True, auto_apply: bool = False, cancel_delay: int = 3) -> list[str]:
+def check_migrations(*, blocking: bool = True, auto_apply: bool = False, cancel_delay: int = 3, persistent: bool = False) -> list[str]:
     from archivebox import DATA_DIR
-    from archivebox.misc.db import apply_migrations, migration_state, pending_migrations
+    from archivebox.misc.db import apply_migrations, migration_in_progress, migration_state, pending_migrations
 
     is_migrating = any(arg in sys.argv for arg in ["makemigrations", "migrate", "init"]) or os.environ.get("ARCHIVEBOX_WANTS_INIT") == "1"
+    # A restarting service can wait for its peer before registering Machine.
+    # Interactive commands should fail before changing the collection.
+    while not is_migrating and migration_in_progress():
+        if not persistent:
+            print("[yellow]Collection is read-only during database maintenance.[/yellow]", file=sys.stderr)
+            raise SystemExit(3)
+        time.sleep(1)
     pending, missing_from_code, _rollback_targets = migration_state(record_replacements=auto_apply and not is_migrating)
 
     if missing_from_code:

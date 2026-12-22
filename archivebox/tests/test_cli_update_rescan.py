@@ -170,12 +170,12 @@ def test_update_imports_orphaned_snapshots(tmp_path, initialized_archive):
     assert (migrated_dir / "singlefile.html").exists()
 
 
-@pytest.mark.parametrize("source_version", tuple(Snapshot._FS_VERSION_MIGRATION_PATHS))
+@pytest.mark.parametrize("source_version", ("0.6.2", "0.7.2", *Snapshot._FS_VERSION_MIGRATION_PATHS))
 def test_update_migrates_every_declared_filesystem_version(tmp_path, initialized_archive, source_version):
     """Every declared hop must complete through the public maintenance command."""
     env = cli_env(disable_extractors=True)
     url = f"https://example.com/fs-{source_version}"
-    legacy_layout = source_version.startswith(("0.7.", "0.8."))
+    legacy_layout = source_version.startswith(("0.6.", "0.7.", "0.8."))
     add_process = run_archivebox_cmd(["add", url], env=env, timeout=90)
     assert add_process.returncode == 0, add_process.stderr
     with use_archivebox_db(tmp_path):

@@ -2100,6 +2100,7 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
         """Get current ArchiveBox filesystem layout version."""
         return "0.9.5"
 
+    _FS_TIMESTAMP_VERSION = r"^0\.[0-7]\.\d+$"
     _FS_VERSION_MIGRATION_PATHS: ClassVar[dict[str, str]] = {
         "0.7.0": "0.9.0",
         "0.8.0": "0.9.0",
@@ -2150,9 +2151,18 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
         left behind when a machine stopped after the database commit but before
         the on-commit cleanup callback ran.
         """
-        current = self.fs_version
+        # Patch releases shared the same flat timestamp layout.
+        current = "0.7.0" if re.fullmatch(self._FS_TIMESTAMP_VERSION, self.fs_version) else self.fs_version
         target = self._fs_current_version()
         cleanup: tuple[Path, Path] | None = None
+
+        if current != target and source_dir is None and self.downloaded_at and self.status == self.StatusChoices.SEALED:
+            from archivebox.storage.inventory import snapshot_roots
+
+            # A peer or DB-only restore can see the row before its files. Keep
+            # the old version discoverable until a node has a tree to migrate.
+            if not any(path.is_dir() and not path.is_symlink() for path in snapshot_roots(self)):
+                return
 
         if current == "0.9.4" and target == "0.9.5" and source_dir is None:
             # WHY: every row created before 0.9.5 takes this step lazily, usually
@@ -2477,7 +2487,7 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
         0.7.x/0.8.x: archive/{timestamp}
         0.9.x: archive/users/{username}/snapshots/YYYYMMDD/{domain}/{uuid}/
         """
-        if version in ("0.7.0", "0.8.0", "0.8.5"):
+        if re.fullmatch(self._FS_TIMESTAMP_VERSION, version) or version in ("0.8.0", "0.8.5"):
             return CONSTANTS.ARCHIVE_DIR / self.timestamp
 
         elif version in ("0.9.0", "0.9.1", "0.9.2", "0.9.3", "0.9.4", "0.9.5", "1.0.0"):
