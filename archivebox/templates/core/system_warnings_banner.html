@@ -7,9 +7,9 @@
   {% include "setup_wizard.html" %}
 {% elif mode == "read_only" %}
   <div id="archivebox-system-warning-banner" role="status"
-       style="display:flex;align-items:center;gap:8px;text-align:left;padding:5px 14px;
-              background:var(--darkened-bg,#f7f8fa);color:var(--body-quiet-color,#475569);font:400 12px/1.4 system-ui;">
-    <b style="background:#dcefeb;color:#12675d;border-radius:4px;padding:2px 6px;
+       style="display:flex;align-items:center;gap:6px;text-align:left;padding:5px 14px;
+              background:var(--darkened-bg,#f7f8fa);color:var(--body-quiet-color,#475569);font:400 clamp(11px,3vw,12px)/1.4 system-ui;">
+    <b style="background:#ffb454;color:#532500;border-radius:4px;padding:2px 6px;
               font:650 10px/1.4 system-ui;letter-spacing:.04em;white-space:nowrap;">READ-ONLY</b>
     {{ warning }}
   </div>

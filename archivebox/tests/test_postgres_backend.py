@@ -543,7 +543,7 @@ assert client.login(username=admin.username, password='test-login')
 def create():
     return client.post('/api/v1/core/tags/create/', {'name': 'migration-test'}, content_type='application/json')
 
-message = 'Some actions may not work while site maintenance is in progress.'
+message = 'Some actions disabled during maintenance.'
 def read_only(instruction):
     response = create()
     assert response.status_code == 503, (response.status_code, response.content[:300])
@@ -564,7 +564,9 @@ def read_only(instruction):
         assert b'Site is updating' in page.content and b'migration-progress.js' in page.content
         assert b'Refresh after migration' not in page.content
         assert b'on this server' in page.content and b'0:00:' in page.content, page.content[:400]
-    assert instruction.encode() not in Client().get('/admin/login/').content
+    public = Client().get('/admin/login/').content
+    assert instruction.encode() not in public and message.encode() in public
+    assert b'data-eta=' not in public and b'data-eta=' not in page.content
     assert not Tag.objects.filter(name='migration-test').exists()
     assert not APIToken.objects.filter(created_by=admin).exists()
 

@@ -76,7 +76,7 @@ def HealthCheckMiddleware(get_response):
 
 
 class MigrationMiddleware:
-    message = "Some actions may not work while site maintenance is in progress."
+    message = "Some actions disabled during maintenance."
 
     def __init__(self, get_response):
         self.get_response = get_response
