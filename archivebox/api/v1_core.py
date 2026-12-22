@@ -1383,6 +1383,20 @@ class TagDeleteResponseSchema(Schema):
     deleted_count: int
 
 
+class TagMergeSchema(Schema):
+    tag_ids: list[int] | None = None
+    tag_names: list[str] | None = None
+    name: str
+
+
+class TagMergeResponseSchema(Schema):
+    success: bool
+    tag_id: int
+    tag_name: str
+    retired_count: int
+    snapshot_count: int
+
+
 class TagSnapshotRequestSchema(Schema):
     snapshot_id: str
     tag_name: str | None = None
@@ -1524,6 +1538,54 @@ def rename_tag(request: HttpRequest, tag_id: int, data: TagUpdateSchema):
         "success": True,
         "tag_id": tag.pk,
         "tag_name": tag.name,
+    }
+
+
+@router.post("/tags/merge/", response=TagMergeResponseSchema, url_name="tags_merge")
+def tags_merge(request: HttpRequest, data: TagMergeSchema):
+    """Merge selected tags into one target tag, reusing the admin merge safeguards."""
+    from archivebox.core.tag_merge import MERGE_MAX_TAGS, merge_selected_tags
+
+    raw_ids = list(dict.fromkeys(data.tag_ids or []))
+    raw_names = list(dict.fromkeys(name.strip() for name in (data.tag_names or []) if name and name.strip()))
+    if not raw_ids and not raw_names:
+        raise HttpError(400, "Provide at least one tag id or name to merge.")
+    if len(raw_ids) + len(raw_names) > MERGE_MAX_TAGS:
+        raise HttpError(400, f"Select between 1 and {MERGE_MAX_TAGS} tags to merge.")
+
+    selected = {}
+    for tag_id in raw_ids:
+        try:
+            tag = Tag.objects.get(pk=tag_id)
+        except Tag.DoesNotExist:
+            raise HttpError(404, f"Tag not found: {tag_id}") from None
+        selected[tag.pk] = tag
+    for tag_name in raw_names:
+        try:
+            tag = get_tag_by_ref(tag_name)
+        except (Tag.DoesNotExist, ValidationError):
+            raise HttpError(404, f"Tag not found: {tag_name}") from None
+        selected[tag.pk] = tag
+
+    try:
+        target, retired_count, snapshot_count = merge_selected_tags(
+            Tag.objects.filter(pk__in=list(selected)),
+            data.name,
+            user=request.user if isinstance(request.user, User) else None,
+            can_create=request.user.has_perm("core.add_tag"),
+            selected_count=str(len(selected)),
+            snapshot_scope=Snapshot.objects.all(),
+            sidebar=len(selected) == 1,
+        )
+    except ValueError as err:
+        raise HttpError(400, str(err)) from err
+
+    return {
+        "success": True,
+        "tag_id": target.pk,
+        "tag_name": target.name,
+        "retired_count": retired_count,
+        "snapshot_count": snapshot_count,
     }
 
 
