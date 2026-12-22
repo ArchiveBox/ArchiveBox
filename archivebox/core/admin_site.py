@@ -29,6 +29,7 @@ from django.views.decorators.cache import never_cache
 from archivebox.config import CONSTANTS, VERSION
 from archivebox.core.context_processors import get_static_cache_key
 from archivebox.core.routes_util import is_allowed_archivebox_redirect_url
+from archivebox.misc.db import sqlite_immediate_transaction_mode
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -140,14 +141,17 @@ class ArchiveBoxAdmin(admin.AdminSite):
                 return MigrationMiddleware.unavailable(request)
             form = UserCreationForm(request.POST or None)
             if request.method == "POST" and form.is_valid():
-                with transaction.atomic():
+                # Hash the password before taking the write lock. SQLite ignores
+                # select_for_update(), so reserve its writer before the recheck
+                # to prevent a concurrent startup write invalidating our read.
+                user = form.save(commit=False)
+                with sqlite_immediate_transaction_mode("default"), transaction.atomic():
                     # Fresh collections contain the system superuser, which also
                     # provides a row lock while the first real admin is created.
                     list(User.objects.select_for_update().filter(is_superuser=True).values_list("pk", flat=True))
                     if User.objects.filter(is_superuser=True).exclude(username="system").exists():
                         form.add_error(None, _("An admin account was already created. Log in instead."))
                     else:
-                        user = form.save(commit=False)
                         user.is_staff = True
                         user.is_superuser = True
                         user.save()

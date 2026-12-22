@@ -1,0 +1,142 @@
+# ci-runner: hosted
+# Mailpit needs Docker, which is unavailable on the stock NAS runners.
+"""Recover an admin account through the reset link delivered over SMTP."""
+
+import secrets
+import subprocess
+
+import pytest
+from playwright.sync_api import Page, expect, sync_playwright
+
+from archivebox.tests.conftest import get_free_port, start_archivebox_server, stop_archivebox_process
+
+
+@pytest.fixture
+def mailpit():
+    smtp_port, web_port = get_free_port(), get_free_port()
+    password = secrets.token_urlsafe(24)
+    # Require the credentials saved in System Settings. Only this disposable
+    # inbox uses plain SMTP, with both ports bound to loopback.
+    container = subprocess.check_output(
+        [
+            "docker",
+            "run",
+            "--detach",
+            "--rm",
+            "-p",
+            f"127.0.0.1:{smtp_port}:1025",
+            "-p",
+            f"127.0.0.1:{web_port}:8025",
+            "-e",
+            f"MP_SMTP_AUTH=archivebox:{password}",
+            "-e",
+            "MP_SMTP_AUTH_ALLOW_INSECURE=true",
+            "axllent/mailpit:v1.27.8",
+        ],
+        text=True,
+    ).strip()
+    try:
+        yield smtp_port, password, f"http://127.0.0.1:{web_port}"
+    finally:
+        subprocess.run(["docker", "rm", "--force", container], check=True, capture_output=True)
+
+
+@pytest.mark.parametrize(
+    "mode,admin_host",
+    [("auto", "admin.archivebox.localhost"), ("safe-onedomain-nojsreplay", "archivebox.localhost")],
+)
+def test_password_reset_from_machine_settings(initialized_archive, browser_runtime, mailpit, mode, admin_host):
+    smtp_port, smtp_password, inbox_url = mailpit
+    port = get_free_port()
+    env = {"BASE_URL": f"http://archivebox.localhost:{port}", "SERVER_SECURITY_MODE": mode}
+    base = f"http://{admin_host}:{port}"
+    username = "librarian"
+    email = "librarian@archivebox.test"
+    sender = "notifications@archivebox.test"
+    original, scrambled, replacement = (secrets.token_urlsafe(24) for _ in range(3))
+
+    def submit_login(page: Page, password: str) -> None:
+        page.locator("#id_login").fill(username)
+        page.locator("#id_password").fill(password)
+        page.get_by_role("button", name="Log in").click()
+
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(executable_path=str(browser_runtime["chrome_binary"]), args=browser_runtime["chrome_args"])
+        server = start_archivebox_server(initialized_archive, port=port, env=env, log_name="setup.log")
+        try:
+            page = browser.new_page()
+            page.goto(base + "/admin/login/")
+            page.locator("#id_username").fill(username)
+            page.locator("#id_password1").fill(original)
+            page.locator("#id_password2").fill(original)
+            page.get_by_role("button", name="Create admin and continue").click()
+            page.locator(".navbar-username").click()
+            page.get_by_role("link", name="Profile", exact=True).click()
+            page.locator("#id_email").fill(email)
+            page.locator('button[name="_continue"]').click()
+            expect(page.locator(".success")).to_be_visible()
+
+            page.locator(".library-tools summary").click()
+            page.get_by_role("link", name="System Settings", exact=True).click()
+            page.get_by_role("tab", name="Authentication", exact=True).click()
+            page.locator('input[data-config-key="ALLAUTH_ENABLED"]').check()
+            page.get_by_role("tabpanel", name="Authentication").locator(".plugin-advanced > summary").click()
+            page.locator('input[data-config-key="EMAIL_HOST"]').fill("127.0.0.1")
+            page.locator('input[data-config-key="EMAIL_PORT"]').fill(str(smtp_port))
+            page.locator('input[data-config-key="EMAIL_HOST_USER"]').fill("archivebox")
+            page.locator('input[data-config-key="EMAIL_HOST_PASSWORD"]').fill(smtp_password)
+            page.locator('input[data-config-key="EMAIL_USE_TLS"]').uncheck()
+            page.locator('input[data-config-key="DEFAULT_FROM_EMAIL"]').fill(sender)
+            page.locator('button[name="_continue"]').click()
+            expect(page.locator(".success")).to_be_visible()
+            assert smtp_password not in page.content()
+
+            page.locator(".navbar-username").click()
+            page.get_by_role("link", name="Reset password", exact=True).click()
+            page.locator("#id_old_password").fill(original)
+            page.locator("#id_new_password1").fill(scrambled)
+            page.locator("#id_new_password2").fill(scrambled)
+            page.get_by_role("button", name="Change my password").click()
+            expect(page).to_have_url(base + "/admin/password_change/done/")
+            page.close()
+        finally:
+            stop_archivebox_process(server)
+
+        # Django loads the mail backend and optional allauth apps at startup.
+        server = start_archivebox_server(initialized_archive, port=port, env=env, log_name="reset.log")
+        try:
+            page = browser.new_page()
+            page.goto(base + "/admin/login/")
+            submit_login(page, original)
+            expect(page.locator(".errorlist.nonfield")).to_contain_text("The username and/or password you specified are not correct.")
+            page.get_by_role("link", name="Forgot your password?").click()
+            page.locator("#id_email").fill(email)
+            page.get_by_role("button", name="Reset My Password").click()
+            expect(page.get_by_text("We have sent you an email", exact=False)).to_be_visible()
+
+            # Click the link as delivered so a wrong scheme, hostname, port or
+            # token fails the test even when the reset request returned success.
+            page.goto(inbox_url)
+            page.get_by_text("Password Reset Email", exact=False).click()
+            expect(page.get_by_role("link", name=email, exact=True)).to_be_visible()
+            expect(page.get_by_role("link", name=sender, exact=True)).to_be_visible()
+            link = page.locator(f'a[href^="{base}/accounts/password/reset/key/"]')
+            with page.expect_popup() as popup:
+                link.click()
+            reset = popup.value
+            reset.locator("#id_password1").fill(replacement)
+            reset.locator("#id_password2").fill(replacement)
+            reset.get_by_role("button", name="Change Password").click()
+            expect(reset.get_by_text("Your password is now changed.")).to_be_visible()
+
+            # A new context can't inherit the admin or reset session.
+            login = browser.new_page()
+            login.goto(base + "/admin/")
+            submit_login(login, scrambled)
+            expect(login.locator(".errorlist.nonfield")).to_contain_text("The username and/or password you specified are not correct.")
+            submit_login(login, replacement)
+            expect(login.locator(".navbar-username")).to_have_text(username)
+            expect(login).to_have_url(base + "/admin/")
+            browser.close()
+        finally:
+            stop_archivebox_process(server)
