@@ -12,6 +12,8 @@
 
 Set `PERMISSIONS` to choose the default for new Snapshots. Public Snapshots appear in the index. Unlisted Snapshots open by direct link. Private Snapshots require owner access or staff status.
 
+Owners with `core.view_snapshot` use **Manage** to edit the title and visibility with `core.change_snapshot` or delete the Snapshot and files with `core.delete_snapshot`.
+
 Assign permissions in **Admin → Users → User permissions**. [Set up authentication](https://github.com/ArchiveBox/ArchiveBox/wiki/Setting-up-Authentication).
 
 <br/>

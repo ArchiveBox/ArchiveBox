@@ -113,6 +113,11 @@ class URLFiltersField(forms.Field):
         }
 
 
+class SnapshotEditForm(forms.Form):
+    title = forms.CharField(required=False, max_length=512)
+    permissions = forms.ChoiceField(choices=PERMISSIONS_CHOICES)
+
+
 class AddLinkForm(PluginConfigFormMixin, forms.Form):
     allow_crawl_execution_config_fields = False
 

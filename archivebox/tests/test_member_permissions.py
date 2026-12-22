@@ -71,3 +71,28 @@ def test_member_add_uses_only_public_personas(member, library):
     crawl = Crawl.objects.get(created_by=member)
     assert crawl.permissions == "private" and crawl.persona == reader
     assert crawl.config.get("TIMEOUT") != 98
+
+
+def test_member_snapshot_edits_require_ownership_and_each_grant(member, library, admin_user):
+    own = capture(member, "https://www.djangoproject.com/start/")
+    other = capture(admin_user, "https://www.djangoproject.com/start/", "public")
+    url = f"/public/snapshot/{own.pk}/"
+    other_url = f"/public/snapshot/{other.pk}/"
+    grant(member, "core.view_snapshot")
+    data = {"title": "Django introduction", "permissions": "unlisted", "action": "save"}
+    assert library.post(url, data).status_code == 403
+    grant(member, "core.change_snapshot")
+    assert url.encode() in library.get("/public/").content
+    assert library.get(url).status_code == 200
+    assert library.post(other_url, data).status_code == 404
+    assert library.post(url, data).status_code == 302
+    own.refresh_from_db()
+    assert own.title == data["title"] and own.permissions == "unlisted"
+    assert library.post(url, {"action": "delete"}).status_code == 403
+    grant(member, "core.delete_snapshot")
+    assert library.post(other_url, {"action": "delete"}).status_code == 404
+    assert library.post(url, {"action": "delete"}).status_code == 302
+    own.refresh_from_db()
+    other.refresh_from_db()
+    assert own.status == Snapshot.DELETING_STATE
+    assert other.status != Snapshot.DELETING_STATE and other.permissions == "public"

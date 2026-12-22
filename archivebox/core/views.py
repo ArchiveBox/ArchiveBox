@@ -1832,6 +1832,48 @@ class OriginalDomainReplayView(View):
         return _serve_original_domain_replay(request, domain, path)
 
 
+@never_cache
+def edit_snapshot(request, snapshot_id):
+    from django.shortcuts import get_object_or_404
+
+    from archivebox.core.forms import SnapshotEditForm
+
+    user = request.user
+    if not user.has_perm("core.view_snapshot"):
+        return HttpResponseForbidden()
+    # Public and shared read access never confers write access. Reapply
+    # ownership on the actual write in case a Crawl has changed hands.
+    owned = Snapshot.objects.filter(crawl__created_by=user)
+    snapshot = get_object_or_404(owned, pk=snapshot_id)
+    change = user.has_perm("core.change_snapshot")
+    delete = user.has_perm("core.delete_snapshot")
+    if not (change or delete):
+        return HttpResponseForbidden()
+
+    form = SnapshotEditForm(
+        request.POST if request.method == "POST" else None,
+        initial={"title": snapshot.title, "permissions": snapshot.permissions},
+    )
+    if request.method == "POST":
+        action = request.POST.get("action")
+        if action == "delete" and delete:
+            owned.filter(pk=snapshot.pk).request_delete()
+            return redirect("public-index")
+        if action != "save" or not change:
+            return HttpResponseForbidden()
+        if form.is_valid():
+            snapshot.config = {**snapshot.config, "PERMISSIONS": form.cleaned_data["permissions"]}
+            snapshot.ensure_permissions_config()
+            title = Snapshot._normalize_title_candidate(form.cleaned_data["title"], snapshot_url=snapshot.url)
+            if snapshot.safe_update(
+                {"title": title or None, "config": snapshot.config},
+                extra_filter={"crawl__created_by": user, "modified_at": snapshot.modified_at},
+            ):
+                return redirect("public-index")
+            form.add_error(None, "This Snapshot changed. Reload the page and try again.")
+    return render(request, "core/edit_snapshot.html", {"snapshot": snapshot, "form": form, "change": change, "delete": delete})
+
+
 class PublicIndexView(ListView):
     """Keep browsing responsive while the same small server is archiving.
 

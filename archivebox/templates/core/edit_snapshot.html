@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% block body %}
+<section class="container py-4" style="max-width:42rem">
+    <h1>Manage Snapshot</h1>
+    <p class="text-break">{{ snapshot.url }}</p>
+    {% if change %}
+        <form method="post">
+            {% csrf_token %}
+            {{ form.as_p }}
+            <button class="btn btn-primary" name="action" value="save">Save</button>
+            <a class="btn" href="{% url 'public-index' %}">Cancel</a>
+        </form>
+    {% endif %}
+    {% if delete %}
+        <details class="mt-4">
+            <summary>Delete Snapshot</summary>
+            <form method="post" class="mt-2">
+                {% csrf_token %}
+                <button class="btn btn-danger" name="action" value="delete">Delete Snapshot and files</button>
+            </form>
+        </details>
+    {% endif %}
+</section>
+{% endblock %}
