@@ -374,40 +374,6 @@ See <a href="#cli-usage">below</a> for usage examples using the CLI, Web UI, or 
 <br/><br/>
 </details>
 
-<details>
-<summary><img src="https://user-images.githubusercontent.com/511499/117448723-1663b180-af0d-11eb-837f-d43959227810.png" alt="paid" height="27px" align="top"/> Third-party paid hosting options (cloud VPS)</summary>
-<br/>
-<a href="https://donate.archivebox.io/"><img src="https://raw.githubusercontent.com/ArchiveBox/ArchiveBox/dev/docs/images/tip-your-host.gif" width="644" alt="You charge to host ArchiveBox. We host your ad for free. Tip your host."/></a>
-<ul>
-<li><a href="https://elest.io/open-source/archivebox"><img src="https://img.shields.io/badge/Managed_Hosting-Elest.io-%23193f7e.svg?style=flat" height="22px"/></a></li>
-<li><a href="https://www.stellarhosted.com/archivebox/"><img src="https://img.shields.io/badge/Semi_Managed_Hosting-StellarHosted.com-%23193f7e.svg?style=flat" height="22px"/></a> (USD $29-250/mo, <a href="https://www.stellarhosted.com/archivebox/#pricing">pricing</a>)</li>
-<li><a href="https://www.pikapods.com/pods?run=archivebox"><img src="https://img.shields.io/badge/Semi_Managed_Hosting-PikaPods.com-%2343a047.svg?style=flat" height="22px"/></a> (from USD $2.6/mo)</li>
-<li><a href="https://pethost.dev/templates/archivebox/"><img src="https://img.shields.io/badge/Semi_Managed_Hosting-Pethost.dev-%230e0e0e.svg?style=flat" height="22px"/></a> (from EUR €9.99/mo)</li>
-<li><a href="https://www.simafri.com/en/guides/self-host-archivebox/"><img src="https://img.shields.io/badge/Semi_Managed_Hosting-Simafri.com-%232d5eb4.svg?style=flat" height="22px"/></a> (from USD $19.99/mo)</li>
-<li><a href="https://m.do.co/c/cbc4c0c17840">
- <img src="https://img.shields.io/badge/Unmanaged_VPS-DigitalOcean.com-%232f7cf7.svg?style=flat" height="22px"/>
-</a> (USD $5-50+/mo, <a href="https://m.do.co/c/cbc4c0c17840">🎗&nbsp; referral link</a>, <a href="https://www.digitalocean.com/community/tutorials/how-to-install-and-use-docker-compose-on-ubuntu-20-04">instructions</a>)</li>
-<li><a href="https://www.vultr.com/?ref=7130289">
- <img src="https://img.shields.io/badge/Unmanaged_VPS-Vultr.com-%232337a8.svg?style=flat" height="22px"/>
-</a> (USD $2.5-50+/mo, <a href="https://www.vultr.com/?ref=7130289">🎗&nbsp; referral link</a>, <a href="https://www.vultr.com/docs/install-docker-compose-on-ubuntu-20-04">instructions</a>)</li>
-<li><a href="https://fly.io/">
- <img src="https://img.shields.io/badge/Unmanaged_App-Fly.io-%239a2de6.svg?style=flat" height="22px"/>
-</a> (USD $10-50+/mo, <a href="https://fly.io/docs/hands-on/start/">instructions</a>)</li>
-<li><a href="https://railway.app/template/2Vvhmy">
- <img src="https://img.shields.io/badge/Unmanaged_App-Railway-%23A11BE6.svg?style=flat" height="22px"/>
-</a> (USD $1-5+/mo)</li>
-<li><a href="https://aws.amazon.com/marketplace/pp/Linnovate-Open-Source-Innovation-Support-For-Archi/B08RVW6MJ2"><img src="https://img.shields.io/badge/Unmanaged_VPS-AWS-%23ee8135.svg?style=flat" height="22px"/></a> (USD $60-200+/mo)</li>
-<li><a href="https://azuremarketplace.microsoft.com/en-us/marketplace/apps/meanio.archivebox?ocid=gtmrewards_whatsnewblog_archivebox_vol118"><img src="https://img.shields.io/badge/Unmanaged_VPS-Azure-%237cb300.svg?style=flat" height="22px"/></a> (USD $60-200+/mo)</li>
-<li><a href="https://weeny.cloud/deploy/archivebox"><img src="https://img.shields.io/badge/Unmanaged_VPS-Weeny.Cloud-%23161616.svg?style=flat" alt="Unmanaged VPS: Weeny Cloud" height="22px"/></a> (USD $8/mo, <a href="https://weeny.cloud/pricing">pricing</a>)</li>
-<li><a href="https://nocthost.com/apps/archivebox"><img src="https://img.shields.io/badge/Unmanaged_VPS-NoctHost-%23161616.svg?style=flat" alt="Unmanaged VPS: NoctHost" height="22px"/></a> (USD $12/mo for 2 GB RAM, <a href="https://nocthost.com/nocthost-cloud">pricing</a>)</li>
-<br/>
-<sub><i>Referral links marked 🎗 provide $5-10 of free credit for new users and help pay for our <a href="https://demo.archivebox.io">demo server</a> hosting costs.</i></sub>
-</ul>
-
-For more discussion on third-party hosting options see here: <a href="https://github.com/ArchiveBox/ArchiveBox/issues/531">Issue #531</a>.
-
-</details>
-
 <br/>
 
 #### ➡️&nbsp; Next Steps
