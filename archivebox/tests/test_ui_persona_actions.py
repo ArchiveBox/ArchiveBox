@@ -64,13 +64,14 @@ def test_duplicate_persona_settings_preserves_config_without_browser_identity(ad
 @pytest.mark.parametrize("permission", [None, "add_persona", "view_persona"])
 def test_duplicate_requires_both_source_access_and_add_permission(client, django_user_model, admin_user, permission):
     source = Persona.objects.create(name="Protected", created_by=admin_user)
+    before = set(Persona.objects.values_list("pk", flat=True))
     user = django_user_model.objects.create_user(username="staff", is_staff=True)
     if permission:
         user.user_permissions.add(Permission.objects.get(content_type__app_label="personas", codename=permission))
     client.force_login(user)
     response = client.post(reverse("admin:personas_persona_duplicate_settings", args=[source.pk]), HTTP_HOST=ADMIN_TEST_HOST)
     assert response.status_code == 403
-    assert Persona.objects.count() == 1
+    assert set(Persona.objects.values_list("pk", flat=True)) == before
 
 
 def test_duplicate_can_create_owned_settings_with_view_and_add_permissions(client, django_user_model, admin_user):

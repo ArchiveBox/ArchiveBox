@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Save page · ArchiveBox</title>
+</head>
+<body>
+    <form action="{% url 'add' %}" method="post">
+        {% csrf_token %}
+        <input type="hidden" name="savepagenow" value="{{ url }}">
+        <noscript><button type="submit">Save page</button> {{ url }}</noscript>
+    </form>
+    <script>document.forms[0].requestSubmit()</script>
+</body>
+</html>

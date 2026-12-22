@@ -144,6 +144,10 @@ class ServerConfig(BaseConfigSet):
         default=True,
         description="Let visitors browse and search public snapshots without signing in, so you can share your archive as a searchable collection.",
     )
+    ANONYMOUS_PERSONA: str = Field(
+        default="Anonymous",
+        description="Public Persona for anonymous captures.",
+    )
     PUBLIC_ADD_VIEW: bool = Field(
         default=False,
         description="Let visitors submit URLs for your server to archive without signing in, so others can contribute to your collection.",
@@ -629,7 +633,6 @@ class ArchiveBoxBaseConfig(
             "ABX_INSTALL_CACHE",
             "ACTIVE_PERSONA",
             "CRAWL_DIR",
-            "DEFAULT_PERSONA",
             "EXTRA_CONTEXT",
             "PERSONAS_DIR",
             "PLUGIN_CACHE_DIR",
@@ -647,6 +650,9 @@ class ArchiveBoxBaseConfig(
     def for_crawl(self) -> dict[str, Any]:
         """Config scoped to crawl execution, without runtime object overlays."""
         config = self._scoped_config(include_execution=True)
+        # Machine.config chooses the form default. Only the selected Persona
+        # belongs in a worker's environment once a Crawl has been created.
+        config.pop("DEFAULT_PERSONA", None)
         for key in type(self).runtime_derived_config_keys():
             config.pop(key, None)
         return config

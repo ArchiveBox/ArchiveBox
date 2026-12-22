@@ -2263,24 +2263,28 @@ class AddView(UserPassesTestMixin, FormView):
     template_name = "add.html"
     form_class = AddLinkForm
 
+    def _preferred_persona(self) -> str | None:
+        saved_persona = self.request.COOKIES.get("archivebox_add_persona", "")
+        name_limit = Persona._meta.get_field("name").max_length
+        # UTF-8 percent encoding can use twelve bytes per character.
+        # AddLinkForm still resolves this hint through its visible queryset.
+        if name_limit and 0 < len(saved_persona) <= name_limit * 12:
+            try:
+                saved_persona = unquote(saved_persona, errors="strict")
+            except UnicodeDecodeError:
+                saved_persona = ""
+            if 0 < len(saved_persona) <= name_limit:
+                return saved_persona
+        return None
+
     def get_initial(self):
         """Prefill native capture fields when opening More options from another view."""
         initial = super().get_initial()
         if self.request.method in {"GET", "HEAD"}:
             if "persona" in self.request.GET:
                 initial["persona"] = self.request.GET["persona"]
-            else:
-                saved_persona = self.request.COOKIES.get("archivebox_add_persona", "")
-                name_limit = Persona._meta.get_field("name").max_length
-                # UTF-8 percent encoding can use twelve bytes per character.
-                # AddLinkForm still resolves this hint through its visible queryset.
-                if name_limit and 0 < len(saved_persona) <= name_limit * 12:
-                    try:
-                        saved_persona = unquote(saved_persona, errors="strict")
-                    except UnicodeDecodeError:
-                        saved_persona = ""
-                    if 0 < len(saved_persona) <= name_limit:
-                        initial["persona"] = saved_persona
+            elif saved_persona := self._preferred_persona():
+                initial["persona"] = saved_persona
             url = self.request.GET.get("url", None)
             if url:
                 initial["url"] = url if "://" in url else f"https://{url}"
@@ -2338,8 +2342,77 @@ class AddView(UserPassesTestMixin, FormView):
     def post(self, request: HttpRequest, *args: object, **kwargs: object):
         handler = self.preview_input if request.POST.get("preview") == "1" else super().post
         if request.user.is_authenticated:
+            if "savepagenow" in request.POST:
+                return csrf_protect(self._save_page_now)(request, request.POST["savepagenow"])
             return csrf_protect(handler)(request, *args, **kwargs)
         return handler(request, *args, **kwargs)
+
+    def _latest_snapshot_for_url(self, requested_url: str):
+        return (
+            direct_snapshots_queryset(
+                self.request,
+                SnapshotView.find_snapshots_for_url(requested_url),
+            )
+            .order_by("-bookmarked_at", "-created_at", "-timestamp")
+            .first()
+        )
+
+    def _save_page_now(self, request, add_url, *, anonymous=False):
+        try:
+            add_url = validate_url(add_url)
+        except ValueError:
+            return HttpResponse(status=400)
+        # A capture may have appeared between the navigation and form submission.
+        if not anonymous and (snapshot := self._latest_snapshot_for_url(add_url)):
+            return redirect(build_snapshot_detail_url(snapshot, request=request))
+        assert self.form_class is not None
+        # A public save must resolve the configured public Persona exactly.
+        # The interactive form's fallback to another profile is unsafe here.
+        options = {"request": None if anonymous else request, "defer_plugin_groups": True}
+        persona = None
+        if anonymous:
+            name = get_request_config(request).ANONYMOUS_PERSONA
+            try:
+                persona = Persona.find_named(name)
+            except ValidationError:
+                return HttpResponseForbidden()
+            if persona is None or persona.permissions != PERMISSIONS_PUBLIC:
+                return HttpResponseForbidden()
+            name = persona.name
+        else:
+            name = self._preferred_persona()
+        defaults_form = self.form_class(initial={"persona": name}, **options)
+        if defaults_form.default_persona is None or (anonymous and defaults_form.default_persona != persona):
+            return HttpResponseForbidden()
+        form_data = QueryDict(mutable=True)
+        form_data["url"] = add_url
+        form_data["persona"] = defaults_form.default_persona.name
+        form_data["config"] = "{}"
+        for field in (
+            "depth",
+            "max_urls",
+            "crawl_max_size",
+            "crawl_timeout",
+            "timeout",
+            "snapshot_max_size",
+            "delete_after",
+            "crawl_max_concurrent_snapshots",
+            "permissions",
+        ):
+            form_data[field] = str(defaults_form.fields[field].initial or 0)
+        if defaults_form.fields["start_paused"].initial:
+            form_data["start_paused"] = "on"
+
+        form = self.form_class(data=form_data, **options)
+        if not form.is_valid():
+            return self.form_invalid(form)
+        if anonymous and form.cleaned_data["persona"] != persona:
+            return HttpResponseForbidden()
+
+        crawl = self._create_crawl_from_form(form, anonymous=anonymous)
+        snapshot = Snapshot.from_json({"url": add_url, "tags": form.cleaned_data.get("tag", "")}, overrides={"crawl": crawl})
+        assert snapshot is not None
+        return redirect(build_snapshot_detail_url(snapshot, request=request))
 
     def preview_input(self, request, *args, **kwargs):
         from itertools import islice
@@ -2558,7 +2631,7 @@ class AddView(UserPassesTestMixin, FormView):
             "stdout": "",
         }
 
-    def _create_crawl_from_form(self, form, *, created_by_id=None) -> Crawl:
+    def _create_crawl_from_form(self, form, *, created_by_id=None, anonymous=False) -> Crawl:
         from archivebox.cli.archivebox_add import add
         from archivebox.plugins.selection import format_plugin_selection
 
@@ -2588,7 +2661,7 @@ class AddView(UserPassesTestMixin, FormView):
         delete_after = str(form.cleaned_data.get("delete_after") or "0").strip() or "0"
         crawl_max_concurrent_snapshots = int(form.cleaned_data["crawl_max_concurrent_snapshots"])
         permissions = str(form.cleaned_data.get("permissions") or "public").strip().lower()
-        can_override_crawl_config = self._can_override_crawl_config()
+        can_override_crawl_config = not anonymous and self._can_override_crawl_config()
         selected_plugins = form.cleaned_data.get("plugins", [])
         plugins = format_plugin_selection(selected_plugins) if can_override_crawl_config else ""
         schedule = form.cleaned_data.get("schedule", "").strip() if can_override_crawl_config else ""
@@ -2608,7 +2681,7 @@ class AddView(UserPassesTestMixin, FormView):
             persona.ensure_dirs()
 
         if created_by_id is None:
-            if self.request.user.is_authenticated:
+            if not anonymous and self.request.user.is_authenticated:
                 created_by_id = self.request.user.pk
             else:
                 from archivebox.base_models.models import get_or_create_system_user_pk
@@ -2729,16 +2802,6 @@ class AddView(UserPassesTestMixin, FormView):
 
 
 class WebAddView(AddView):
-    def _latest_snapshot_for_url(self, requested_url: str):
-        return (
-            direct_snapshots_queryset(
-                self.request,
-                SnapshotView.find_snapshots_for_url(requested_url),
-            )
-            .order_by("-bookmarked_at", "-created_at", "-timestamp")
-            .first()
-        )
-
     def _normalize_add_url(self, requested_url: str) -> str:
         if requested_url.startswith(("http://", "https://")):
             return requested_url
@@ -2795,46 +2858,33 @@ class WebAddView(AddView):
 
         return super().dispatch(request, *args, **kwargs)
 
+    @method_decorator(never_cache)
     def get(self, request: HttpRequest, *args: object, **kwargs: object):
         requested_url = self._requested_url(request, kwargs, args)
         if not requested_url:
             raise Http404
 
-        snapshot = self._latest_snapshot_for_url(requested_url)
-        if snapshot:
-            return redirect(build_snapshot_detail_url(snapshot, request=request))
-
         add_url = self._normalize_add_url(requested_url)
-        assert self.form_class is not None
-        defaults_form = self.form_class()
-        form_data = QueryDict(mutable=True)
-        form_data.update(
-            {
-                "url": add_url,
-                "depth": defaults_form.fields["depth"].initial or "0",
-                "max_urls": defaults_form.fields["max_urls"].initial or 0,
-                "crawl_max_size": defaults_form.fields["crawl_max_size"].initial or "0",
-                "crawl_timeout": defaults_form.fields["crawl_timeout"].initial or 0,
-                "timeout": defaults_form.fields["timeout"].initial or 0,
-                "snapshot_max_size": defaults_form.fields["snapshot_max_size"].initial or "0",
-                "delete_after": defaults_form.fields["delete_after"].initial or "0",
-                "crawl_max_concurrent_snapshots": defaults_form.fields["crawl_max_concurrent_snapshots"].initial,
-                "persona": defaults_form.fields["persona"].initial or "Default",
-                "permissions": defaults_form.fields["permissions"].initial or "public",
-                "config": "{}",
-            },
-        )
-        if defaults_form.fields["start_paused"].initial:
-            form_data["start_paused"] = "on"
-
-        form = self.form_class(data=form_data)
-        if not form.is_valid():
-            return self.form_invalid(form)
-
-        crawl = self._create_crawl_from_form(form)
-        snapshot = Snapshot.from_json({"url": add_url, "tags": form.cleaned_data.get("tag", "")}, overrides={"crawl": crawl})
-        assert snapshot is not None
-        return redirect(build_snapshot_detail_url(snapshot, request=request))
+        if request.method == "HEAD":
+            return HttpResponse()
+        config = get_request_config(request)
+        # Check the original navigation. A POST initiated by this page always
+        # looks same-origin, even if a different site sent the browser here.
+        site = request.headers.get("Sec-Fetch-Site")
+        if (
+            request.user.is_authenticated
+            and host_matches(request.get_host().lower(), get_admin_host(config=config, request=request))
+            and (site == "none" or (site == "same-origin" and not config.IS_LOWER_SECURITY_MODE))
+            and request.headers.get("Sec-Fetch-Mode") == "navigate"
+            and request.headers.get("Sec-Fetch-Dest") == "document"
+            and request.headers.get("Sec-Fetch-User") == "?1"
+        ):
+            # Post to the add form's path so its scoped Persona preference
+            # stays off replay URLs and never becomes part of the target URL.
+            return render(request, "core/savepagenow.html", {"url": add_url})
+        if config.PUBLIC_ADD_VIEW:
+            return self._save_page_now(request, add_url, anonymous=True)
+        return redirect(f"/add/?url={quote(add_url, safe='')}")
 
 
 @render_with_table_view

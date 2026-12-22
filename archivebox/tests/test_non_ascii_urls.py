@@ -198,6 +198,10 @@ def test_api_add_and_crawl_store_iri_and_credentials_as_submitted(client, api_he
 
 @pytest.mark.django_db
 def test_web_add_route_keeps_query_string_and_literal_escapes(admin_client, default_persona):
+    from archivebox.machine.models import Machine
+
+    Machine.from_json({"config": {"PUBLIC_ADD_VIEW": True}})
+    Persona.get_or_create_named("Anonymous", defaults={"config": {"PERMISSIONS": "public"}})
     # Browsers send the target percent-encoded; Django decodes the path once.
     response = admin_client.get("/web/https://example.com/neu?x=%C3%BC&y=a%26b", HTTP_HOST=ADMIN_HOST)
     assert response.status_code == 302, response.content.decode()

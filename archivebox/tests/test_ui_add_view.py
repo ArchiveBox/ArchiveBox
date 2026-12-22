@@ -51,6 +51,7 @@ ADD_FORM_DEFAULTS = {
 @pytest.fixture(autouse=True)
 def initialized_persona(db):
     # Match init/server startup; rendering /add/ must no longer create DB rows.
+    Persona.get_or_create_named("Anonymous", defaults={"config": {"PERMISSIONS": "public"}})
     return Persona.get_or_create_default()
 
 
@@ -316,7 +317,13 @@ def test_add_view_embeds_selected_persona_config_for_ui_hydration(client, admin_
     settings.CUSTOM_TEMPLATES_ENABLED = True
     eager = client.get(reverse("add"), HTTP_HOST=ADMIN_HOST)
     assert eager.status_code == 200
-    assert json.loads(eager.context["persona_config_map_json"]) == {**persona_config_map, "Private": alternate.json()}
+    anonymous = client.get(reverse("add"), {"persona_config": "Anonymous"}, HTTP_HOST=ADMIN_HOST)
+    assert anonymous.status_code == 200
+    assert json.loads(eager.context["persona_config_map_json"]) == {
+        **persona_config_map,
+        "Private": alternate.json(),
+        "Anonymous": anonymous.json(),
+    }
 
 
 def test_add_view_public_only_lists_public_personas(client, admin_user, public_add_enabled):
@@ -332,18 +339,21 @@ def test_add_view_public_only_lists_public_personas(client, admin_user, public_a
     persona_config_map = response.context["persona_config_map"]
 
     assert response.status_code == 200
-    assert set(form.fields["persona"].queryset.values_list("name", flat=True)) == {"Default"}
+    assert set(form.fields["persona"].queryset.values_list("name", flat=True)) == {"Anonymous", "Default"}
     assert secret_value.encode() not in response.content
-    assert set(persona_config_map.keys()) == {"Default"}
-    assert {"NODE_BINARY", "TWOCAPTCHA_API_KEY"}.isdisjoint(persona_config_map["Default"]["effective_config"])
+    assert set(persona_config_map.keys()) == {"Anonymous"}
+    assert form["persona"].value() == "Anonymous"
+    selected = client.get(reverse("add"), {"persona_config": "Default"}, HTTP_HOST=WEB_HOST)
+    assert selected.status_code == 200
+    assert (
+        selected.json() == client.get(reverse("add"), {"persona": "Default"}, HTTP_HOST=WEB_HOST).context["persona_config_map"]["Default"]
+    )
+    assert {"NODE_BINARY", "TWOCAPTCHA_API_KEY"}.isdisjoint(selected.json()["effective_config"])
     for name in ("Unlisted", "Private", "Missing"):
         hidden = client.get(reverse("add"), {"persona_config": name}, HTTP_HOST=WEB_HOST)
         assert hidden.status_code == 404
         assert hidden.json() == {}
         assert {"private", "no-store"} <= set(hidden["Cache-Control"].split(", "))
-    selected = client.get(reverse("add"), {"persona_config": "Default"}, HTTP_HOST=WEB_HOST)
-    assert selected.status_code == 200
-    assert selected.json() == persona_config_map["Default"]
     assert secret_value.encode() not in selected.content
 
 
@@ -357,7 +367,7 @@ def test_add_view_persona_cookie_visibility_and_explicit_selection(client, admin
     Persona.objects.create(name=max_length_name, config={"PERMISSIONS": "public", "TIMEOUT": 91})
     client.cookies["archivebox_add_persona"] = quote(name)
     add_url = reverse("add")
-    assert client.get(add_url, HTTP_HOST=WEB_HOST).context["form"]["persona"].value() == "Default"
+    assert client.get(add_url, HTTP_HOST=WEB_HOST).context["form"]["persona"].value() == "Anonymous"
     assert client.get(add_url, {"persona": "Public Reader"}, HTTP_HOST=WEB_HOST).context["form"]["persona"].value() == "Public Reader"
     client.force_login(admin_user)
     saved = client.get(add_url, HTTP_HOST=ADMIN_HOST)
@@ -526,7 +536,7 @@ def test_add_view_persona_switch_restores_automatic_concurrency(public_add_enabl
     port = urlsplit(live_server.url).port
     public_add_enabled.config["BASE_URL"] = f"http://archivebox.localhost:{port}"
     public_add_enabled.save(update_fields=["config"])
-    Persona.objects.filter(name="Default").update(config={"PERMISSIONS": "public", "CRAWL_MAX_CONCURRENT_SNAPSHOTS": 0})
+    Persona.objects.filter(name="Anonymous").update(config={"PERMISSIONS": "public", "CRAWL_MAX_CONCURRENT_SNAPSHOTS": 0})
     limited = "Research & café %"
     Persona.objects.create(name=limited, config={"PERMISSIONS": "public", "CRAWL_MAX_CONCURRENT_SNAPSHOTS": 3})
     unavailable = Persona.objects.create(name="Unavailable", config={"PERMISSIONS": "public"})
@@ -573,7 +583,7 @@ def test_add_view_persona_switch_restores_automatic_concurrency(public_add_enabl
             page.reload()
         expect(concurrency).to_have_value("3")
         assert any(cookie["name"] == "archivebox_add_persona" for cookie in page.context.cookies(add_url))
-        persona.select_option("Default")
+        persona.select_option("Anonymous")
         expect(concurrency).to_have_value("0")
         expect(concurrency).to_have_attribute("min", "0")
         assert concurrency.evaluate("input => input.checkValidity()")
@@ -590,7 +600,7 @@ def test_add_view_persona_switch_restores_automatic_concurrency(public_add_enabl
             persona.select_option("Unavailable")
         assert hidden.value.status == 404
         expect(page.locator("#add-persona-status")).to_contain_text("Could not load persona settings.")
-        expect(persona).to_have_value("Default")
+        expect(persona).to_have_value("Anonymous")
         expect(concurrency).to_have_value("0")
         expect(url_field).to_have_value(url)
 
@@ -611,13 +621,13 @@ def test_add_view_persona_switch_restores_automatic_concurrency(public_add_enabl
                     urlLocked: form.elements.url.inert,
                     submitted: form.style.display === 'none',
                 };
-                change('Default');
+                change('Anonymous');
                 return result;
             }""",
             limited,
         )
         assert pending == {"personaBusy": "true", "settingLocked": True, "urlLocked": False, "submitted": False}
-        expect(persona).to_have_value("Default")
+        expect(persona).to_have_value("Anonymous")
         expect(concurrency).to_have_value("0")
         submit = page.get_by_role("button", name="Save pages", exact=True)
         expect(submit).to_be_enabled()
@@ -633,7 +643,7 @@ def test_add_view_persona_switch_restores_automatic_concurrency(public_add_enabl
             submit.click()
         assert invalid.value.status == 200
         expect(page.get_by_text("Enter at least one valid URL.", exact=True)).to_be_visible()
-        expect(persona).to_have_value("Default")
+        expect(persona).to_have_value("Anonymous")
         expect(concurrency).to_have_value("4")
         expect(url_field).to_have_value("This text needs a URL.")
 
@@ -642,7 +652,7 @@ def test_add_view_persona_switch_restores_automatic_concurrency(public_add_enabl
             submit.click()
         assert submitted.value.status == 302
         browser.close()
-    assert Crawl.objects.get(urls=url).persona.name == "Default"
+    assert Crawl.objects.get(urls=url).persona.name == "Anonymous"
 
 
 @pytest.mark.django_db(transaction=True)
@@ -1355,3 +1365,123 @@ def test_plugin_grid_includes_settings_for_its_page_and_timestamps_last(admin_cl
         assert "opentimestamps" in dict(form.fields[timestamp_field].choices)
     else:
         assert b'name="plugin_config__opentimestamps__OPENTIMESTAMPS_ENABLED"' in response.content
+
+
+@pytest.mark.parametrize("site", ["cross-site", "same-site", ""])
+def test_web_add_external_link_uses_public_persona_even_when_signed_in(admin_user, site):
+    reader = Persona.objects.create(name="Public Reader", config={"PERMISSIONS": "public", "TIMEOUT": 83})
+    Machine.from_json({"config": {"PUBLIC_ADD_VIEW": True, "ANONYMOUS_PERSONA": reader.name}})
+    client = Client(enforce_csrf_checks=True)
+    client.force_login(admin_user)
+    url = "https://news.ycombinator.com/newest?next=1&n=2"
+    response = client.get(
+        f"/web/{url}",
+        HTTP_HOST=ADMIN_HOST,
+        HTTP_SEC_FETCH_SITE=site,
+        HTTP_SEC_FETCH_USER="?1",
+        HTTP_SEC_FETCH_MODE="navigate",
+        HTTP_SEC_FETCH_DEST="document",
+    )
+    assert response.status_code == 302
+    snapshot = Snapshot.objects.get(url=url)
+    assert snapshot.crawl.persona == reader
+    assert snapshot.crawl.config["TIMEOUT"] == 83
+    assert snapshot.permissions == "public"
+    assert client.get(f"/web/{url}", HTTP_HOST=ADMIN_HOST)["Location"] == response["Location"]
+    assert Crawl.objects.count() == Snapshot.objects.count() == 1
+
+
+def test_web_add_requires_confirmation_without_public_add(admin_user):
+    from urllib.parse import quote
+
+    client = Client(enforce_csrf_checks=True)
+    client.force_login(admin_user)
+    url = "https://news.ycombinator.com/news?p=2&n=3"
+    path = f"/web/{url}"
+    for site in ("same-site", "cross-site", "same-origin", "none", ""):
+        response = client.get(path, HTTP_HOST=ADMIN_HOST, HTTP_SEC_FETCH_SITE=site)
+        assert response.status_code == 302
+        assert response["Location"] == "/add/?url=" + quote(url, safe="")
+    assert client.post(path, HTTP_HOST=ADMIN_HOST).status_code == 403
+    assert not Crawl.objects.exists()
+    assert not Snapshot.objects.exists()
+
+
+@pytest.mark.parametrize("name", ["Missing", "Private"])
+def test_web_add_does_not_fall_back_to_another_public_persona(client, name):
+    Persona.objects.create(name="Private", config={"PERMISSIONS": "private"})
+    Machine.from_json({"config": {"PUBLIC_ADD_VIEW": True, "ANONYMOUS_PERSONA": name}})
+    response = client.get("/web/https://www.djangoproject.com/", HTTP_HOST=WEB_HOST)
+    assert response.status_code == 403
+    assert not Crawl.objects.exists()
+    assert not Snapshot.objects.exists()
+
+
+@pytest.mark.parametrize("site", ["none", "same-origin"])
+def test_web_add_uses_signed_in_preference_after_csrf_post(admin_user, site):
+    from urllib.parse import quote
+
+    chosen = Persona.objects.create(name="My Private", config={"PERMISSIONS": "private", "TIMEOUT": 87})
+    Machine.from_json({"config": {"PUBLIC_ADD_VIEW": True, "DEFAULT_PERSONA": chosen.name if site == "none" else "Default"}})
+    client = Client(enforce_csrf_checks=True)
+    client.force_login(admin_user)
+    if site == "same-origin":
+        client.cookies["archivebox_add_persona"] = quote(chosen.name)
+    url = "https://news.ycombinator.com/news?p=2&persona=Anonymous"
+    page = client.get(
+        f"/web/{url}",
+        HTTP_HOST=ADMIN_HOST,
+        HTTP_SEC_FETCH_SITE=site,
+        HTTP_SEC_FETCH_USER="?1",
+        HTTP_SEC_FETCH_MODE="navigate",
+        HTTP_SEC_FETCH_DEST="document",
+    )
+    assert page.status_code == 200
+    assert "no-store" in page["Cache-Control"]
+    form = fromstring(page.content).forms[0]
+    assert form.fields["savepagenow"] == url
+    assert client.post(form.action, {"savepagenow": url}, HTTP_HOST=ADMIN_HOST).status_code == 403
+    assert not Crawl.objects.exists() and not Snapshot.objects.exists()
+    response = client.post(form.action, dict(form.form_values()), HTTP_HOST=ADMIN_HOST)
+    assert response.status_code == 302
+    snapshot = Snapshot.objects.get(url=url)
+    assert snapshot.crawl.persona == chosen
+    assert snapshot.crawl.created_by == admin_user
+    assert snapshot.crawl.config["TIMEOUT"] == 87
+    assert snapshot.permissions == "private"
+    assert client.post(form.action, dict(form.form_values()), HTTP_HOST=ADMIN_HOST)["Location"] == response["Location"]
+    assert Crawl.objects.count() == Snapshot.objects.count() == 1
+
+
+def test_web_add_uses_synced_anonymous_persona(client, api_headers, public_add_enabled):
+    from archivebox.tests.conftest import api_client_request
+
+    anonymous = Persona.objects.get(name="Anonymous")
+    cookies = "# Netscape HTTP Cookie File\nnews.ycombinator.com\tFALSE\t/\tTRUE\t0\tshowdead\tyes\n"
+    synced = api_client_request(
+        client,
+        "post",
+        "/api/v1/personas/sync",
+        payload={
+            "extension_persona_id": "extension-anonymous",
+            "name": anonymous.name,
+            "settings": {"language": "en-US"},
+            "cookies_txt": cookies,
+        },
+        headers=api_headers,
+    )
+    assert synced.status_code == 200, synced.content
+    assert synced.json()["created"] is False
+    assert synced.json()["persona"]["id"] == str(anonymous.pk)
+    url = "https://news.ycombinator.com/newest"
+    visitor = Client(enforce_csrf_checks=True)
+    assert visitor.head(f"/web/{url}", HTTP_HOST=WEB_HOST).status_code == 200
+    assert not Crawl.objects.exists() and not Snapshot.objects.exists()
+    assert visitor.get(f"/web/{url}", HTTP_HOST=WEB_HOST).status_code == 302
+    snapshot = Snapshot.objects.get(url=url)
+    assert snapshot.crawl.persona == anonymous
+    assert snapshot.permissions == "public"
+    config = get_config(crawl=snapshot.crawl)
+    assert config.BROWSER_LANGUAGE == "en-US"
+    assert config.COOKIES_FILE == anonymous.path / "cookies.txt"
+    assert config.COOKIES_FILE.read_text() == cookies

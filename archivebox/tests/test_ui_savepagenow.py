@@ -33,14 +33,24 @@ def _run_savepagenow_script(
         from django.test import Client
         from archivebox.core.models import Snapshot
 
-        client = Client()
+        client = Client(enforce_csrf_checks=True)
         if {login!r}:
             user = get_user_model().objects.create_user(username='tester', password='pw')
             client.force_login(user)
 
         target_url = {request_url!r}
 
-        resp = client.get('/web/' + target_url, HTTP_HOST={host!r})
+        resp = client.get('/web/' + target_url, HTTP_HOST={host!r}, secure=False,
+            HTTP_SEC_FETCH_SITE='none', HTTP_SEC_FETCH_MODE='navigate', HTTP_SEC_FETCH_DEST='document', HTTP_SEC_FETCH_USER='?1')
+        if {login!r}:
+            from lxml.html import fromstring
+            from archivebox.crawls.models import Crawl
+            assert resp.status_code == 200, resp.status_code
+            assert not Crawl.objects.exists() and not Snapshot.objects.exists()
+            form = fromstring(resp.content).forms[0]
+            assert form.action == '/add/'
+            assert form.fields['savepagenow'] == {expected_url!r}
+            resp = client.post(form.action, dict(form.form_values()), HTTP_HOST={host!r}, secure=False)
         assert resp.status_code == 302, resp.status_code
 
         snapshot = Snapshot.objects.filter(url={expected_url!r}).order_by('-created_at').first()
@@ -53,6 +63,8 @@ def _run_savepagenow_script(
                     Snapshot.objects.count(),
                 )
             )
+        assert snapshot.crawl.persona.name == ('Default' if {login!r} else 'Anonymous')
+        assert snapshot.permissions == 'public'
         assert resp['Location'] == f"http://web.archivebox.localhost:5797/{{snapshot.url_path}}", resp['Location']
 
         resp2 = client.get('/web/' + target_url, HTTP_HOST={host!r})
@@ -90,7 +102,7 @@ def _run_savepagenow_not_found_script(initialized_archive: Path, request_url: st
         from django.test import Client
         from archivebox.core.models import Snapshot
 
-        client = Client()
+        client = Client(enforce_csrf_checks=True)
         target_url = {request_url!r}
 
         resp = client.get('/web/' + target_url, HTTP_HOST='web.archivebox.localhost:5797')
@@ -140,7 +152,7 @@ def _run_onedomain_api_archive_script(initialized_archive: Path, request_url: st
         assert seen['config'].SERVER_SECURITY_MODE == 'safe-onedomain-nojsreplay'
         assert seen['config'].USES_SUBDOMAIN_ROUTING is False
 
-        client = Client()
+        client = Client(enforce_csrf_checks=True)
         target_url = {request_url!r}
 
         api_resp = client.get('/api/archive/' + target_url, HTTP_HOST='digestbox.io', secure=True)
@@ -181,7 +193,18 @@ def _run_onedomain_api_archive_script(initialized_archive: Path, request_url: st
         assert tag_resp.json()['success'] is True
 
         client.force_login(user)
-        auth_resp = client.get('/web/' + target_url, HTTP_HOST='digestbox.io', secure=True)
+        auth_resp = client.get('/web/' + target_url, HTTP_HOST='digestbox.io', secure=True,
+            HTTP_SEC_FETCH_SITE='none', HTTP_SEC_FETCH_MODE='navigate', HTTP_SEC_FETCH_DEST='document', HTTP_SEC_FETCH_USER='?1')
+        from lxml.html import fromstring
+        from archivebox.crawls.models import Crawl
+        assert auth_resp.status_code == 200, auth_resp.status_code
+        assert not Crawl.objects.exists() and not Snapshot.objects.exists()
+        form = fromstring(auth_resp.content).forms[0]
+        assert form.action == '/add/'
+        assert form.fields['savepagenow'] == target_url
+        assert client.post(form.action, dict(form.form_values()), HTTP_HOST='digestbox.io', secure=True, HTTP_ORIGIN='https://other.example').status_code == 403
+        assert not Crawl.objects.exists() and not Snapshot.objects.exists()
+        auth_resp = client.post(form.action, dict(form.form_values()), HTTP_HOST='digestbox.io', secure=True, HTTP_ORIGIN='https://digestbox.io')
         assert auth_resp.status_code == 302, auth_resp.status_code
         snapshot = Snapshot.objects.filter(url=target_url).order_by('-created_at').first()
         assert snapshot is not None
@@ -220,7 +243,7 @@ def _run_savepagenow_via_web_host_redirect_script(initialized_archive: Path, req
         from django.contrib.auth import get_user_model
         from archivebox.core.models import Snapshot
 
-        client = Client()
+        client = Client(enforce_csrf_checks=True)
         user = get_user_model().objects.create_user(username='tester', password='pw')
         client.force_login(user)
 
@@ -230,7 +253,16 @@ def _run_savepagenow_via_web_host_redirect_script(initialized_archive: Path, req
         assert resp.status_code == 302, resp.status_code
         assert resp['Location'] == f'http://{ADMIN_HOST}/web/' + target_url
 
-        resp2 = client.get('/web/' + target_url, HTTP_HOST={ADMIN_HOST!r})
+        resp2 = client.get('/web/' + target_url, HTTP_HOST={ADMIN_HOST!r}, secure=False,
+            HTTP_SEC_FETCH_SITE='none', HTTP_SEC_FETCH_MODE='navigate', HTTP_SEC_FETCH_DEST='document', HTTP_SEC_FETCH_USER='?1')
+        from lxml.html import fromstring
+        from archivebox.crawls.models import Crawl
+        assert resp2.status_code == 200, resp2.status_code
+        assert not Crawl.objects.exists() and not Snapshot.objects.exists()
+        form = fromstring(resp2.content).forms[0]
+        assert form.action == '/add/'
+        assert form.fields['savepagenow'] == {expected_url!r}
+        resp2 = client.post(form.action, dict(form.form_values()), HTTP_HOST={ADMIN_HOST!r}, secure=False)
         assert resp2.status_code == 302, resp2.status_code
 
         snapshot = Snapshot.objects.filter(url={expected_url!r}).order_by('-created_at').first()
@@ -273,7 +305,7 @@ def _run_savepagenow_existing_snapshot_script(initialized_archive: Path, request
         crawl = Crawl.objects.create(urls=stored_url, created_by_id=created_by_id)
         snapshot = Snapshot.objects.create(url=stored_url, crawl=crawl)
 
-        client = Client()
+        client = Client(enforce_csrf_checks=True)
         resp = client.get('/web/' + target_url, HTTP_HOST='web.archivebox.localhost:5797')
         assert resp.status_code == 302, resp.status_code
         assert resp['Location'] == f"http://web.archivebox.localhost:5797/{{snapshot.url_path}}", resp['Location']

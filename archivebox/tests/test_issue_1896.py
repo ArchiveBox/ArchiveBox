@@ -51,7 +51,7 @@ def test_add_reuses_persona_ignoring_case(initialized_archive, httpserver, perso
     assert "issue1896=imported" in outputs[0].read_text()
     assert (persona_dir / "cookies.txt").stat().st_ino == original_inode
     with closing(sqlite3.connect(initialized_archive / "index.sqlite3")) as db:
-        assert db.execute("SELECT name FROM personas_persona ORDER BY name").fetchall() == [("Default",)]
+        assert db.execute("SELECT name FROM personas_persona ORDER BY name").fetchall() == [("Anonymous",), ("Default",)]
         assert db.execute("SELECT status FROM core_archiveresult WHERE plugin='dom'").fetchall() == [("succeeded",)]
     with use_archivebox_db(initialized_archive):
         hooks = Process.objects.filter(process_type=Process.TypeChoices.HOOK)

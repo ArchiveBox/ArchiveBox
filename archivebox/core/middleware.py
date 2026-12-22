@@ -449,6 +449,19 @@ def ServerSecurityModeMiddleware(get_response):
                         )
                     )
                 )
+                # Before BASE_URL is set, auto mode can serve a signed-in
+                # one-domain shortcut on the login host. Only its same-origin
+                # form POST gets this exception. AddView still checks the CSRF token.
+                if (
+                    not base_config.BASE_URL
+                    and base_config.SERVER_SECURITY_MODE == "safe-onedomain-nojsreplay"
+                    and request.path == "/add/"
+                    and request.method == "POST"
+                    and request.user.is_authenticated
+                    and request.headers.get("Origin") == f"{request.scheme}://{request.get_host()}"
+                    and "savepagenow" in request.POST
+                ):
+                    control_hosts.add(request_host)
                 if control_hosts and request_host not in control_hosts and not first_run_setup_request:
                     return HttpResponseForbidden("ArchiveBox is running with the control plane disabled on this host.")
 

@@ -349,18 +349,20 @@ class AddLinkForm(PluginConfigFormMixin, forms.Form):
             persona_queryset = filter_personas_by_permissions(persona_queryset, {PERMISSIONS_PUBLIC})
         self.fields["persona"].queryset = persona_queryset
 
-        selected_persona = (
-            (persona_queryset.filter(name=self.initial["persona"]).first() if self.initial.get("persona") else None)
-            or persona_queryset.filter(name__iexact="Default").first()
-            or persona_queryset.first()
-        )
+        default_name = "Default"
         machine_inputs = {}
         if self.request is not None:
             # Persona overrides still resolve independently, but every part of
             # this request must use the same committed Machine settings.
-            get_request_config(self.request)
+            config = get_request_config(self.request)
+            default_name = config.DEFAULT_PERSONA if self.request.user.is_authenticated else config.ANONYMOUS_PERSONA
             machine = self.request._archivebox_config_machine
             machine_inputs = {"machine": machine, "include_machine": machine is not None}
+        selected_persona = (
+            (persona_queryset.filter(name=self.initial["persona"]).first() if self.initial.get("persona") else None)
+            or persona_queryset.filter(name__iexact=default_name).first()
+            or persona_queryset.first()
+        )
         default_config = get_config(persona=selected_persona, resolve_plugins=self.can_override_crawl_config, **machine_inputs)
         self.default_persona = selected_persona
         self.default_config = default_config
