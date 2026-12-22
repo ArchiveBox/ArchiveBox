@@ -36,7 +36,7 @@ Without active preservation effort, everything on the internet eventually disapp
 
 <br/>
 
-<img src="https://github.com/ArchiveBox/ArchiveBox/assets/511499/90f1ce3c-75bb-401d-88ed-6297694b76ae" alt="snapshot detail page" align="right" width="190px" style="float: right"/>
+<img src="https://archivebox.io/screenshots/snapshot-admin-detail-tablet.png" alt="snapshot detail page" align="right" width="190px" style="float: right"/>
 
 **It saves snapshots of the URLs you feed it in several redundant formats.**  
 It also detects any content featured *inside* pages & extracts it out into a folder:
@@ -76,10 +76,10 @@ The goal is to sleep soundly knowing the part of the internet you care about wil
 <br/>
 <sub>. . . . . . . . . . . . . . . . . . . . . . . . . . . .</sub>
 <br/><br/>
-<img src="https://github.com/ArchiveBox/ArchiveBox/assets/511499/8d67382c-e0ce-4286-89f7-7915f09b930c" width="22%" alt="cli init screenshot" align="top">
-<img src="https://github.com/ArchiveBox/ArchiveBox/assets/511499/dad2bc51-e7e5-484e-bb26-f956ed692d16" width="22%" alt="cli init screenshot" align="top">
-<img src="https://github.com/ArchiveBox/ArchiveBox/assets/511499/e8e0b6f8-8fdf-4b7f-8124-c10d8699bdb2" width="22%" alt="server snapshot admin screenshot" align="top">
-<img src="https://github.com/ArchiveBox/ArchiveBox/assets/511499/ace0954a-ddac-4520-9d18-1c77b1ec50b2" width="28.6%" alt="server snapshot details page screenshot" align="top"/>
+<img src="https://windows.archivebox.io/screenshots/WACZ.png" width="22%" alt="ArchiveBox for Windows — ArchiveWeb.page" align="top">
+<img src="https://plugins.archivebox.io/screenshots/responses/snapshot-view-responses-desktop.png" width="22%" alt="Responses — Snapshot view" align="top">
+<img src="https://archivebox.io/screenshots/snapshots-grid-desktop.png" width="22%" alt="server snapshot admin screenshot" align="top">
+<img src="https://extension.archivebox.io/screenshots/popup-desktop.png" width="28.6%" alt="ArchiveBox Browser Extension — Save the current page" align="top"/>
 <br/><br/>
 </div>
 
@@ -340,7 +340,7 @@ See <a href="#cli-usage">below</a> for usage examples using the CLI, Web UI, or 
 <li><a href="https://electron.archivebox.io/#get-started">Download the latest installer for Windows, Linux, or Mac</a>.</li>
 <li>Install and open ArchiveBox Desktop, then create your local administrator account to start archiving.</li>
 </ol>
-<img src="https://github.com/ArchiveBox/ArchiveBox/assets/511499/575ef92f-bb3e-4a7c-a4ba-986c1fd76ecf" width="320px">
+<img src="https://electron.archivebox.io/screenshots/linux/setup.png" alt="ArchiveBox Desktop setup" width="320px">
 <br/>
 <a href="https://electron.archivebox.io/">Desktop app guide</a> · <a href="https://electron.archivebox.io/screenshots/">Screenshots</a>
 <br/>
@@ -633,7 +633,7 @@ docker run -it -v $PWD:/data archivebox/archivebox:dev add --depth=1 'https://ex
   <i>Instructions: <a href="https://getpocket.com/export">Pocket</a>, <a href="https://pinboard.in/export/">Pinboard</a>, <a href="https://www.instapaper.com/user">Instapaper</a>, <a href="https://shaarli.readthedocs.io/en/master/Usage/#importexport">Shaarli</a>, <a href="https://www.groovypost.com/howto/howto/export-delicious-bookmarks-xml/">Delicious</a>, <a href="https://github.com/csu/export-saved-reddit">Reddit Saved</a>, <a href="https://doc.wallabag.org/en/user/import/wallabagv2.html">Wallabag</a>, <a href="http://help.unmark.it/import-export">Unmark.it</a>, <a href="https://www.addictivetips.com/web/onetab-save-close-all-chrome-tabs-to-restore-export-or-import/">OneTab</a>, <a href="https://github.com/ArchiveBox/ArchiveBox/issues/648">Firefox Sync</a>, <a href="https://github.com/ArchiveBox/ArchiveBox/wiki/Quickstart#2-get-your-list-of-urls-to-archive">and more...</a></i>
 
 
-<img src="https://github.com/ArchiveBox/ArchiveBox/assets/511499/e1e5bd78-b0b6-45dc-914c-e1046fee4bc4" width="330px" align="right" style="float: right"/>
+<img src="https://archivebox.io/screenshots/add-urls-desktop.png" alt="Add URLs" width="330px" align="right" style="float: right"/>
 
 
 ```bash
@@ -659,7 +659,7 @@ See the [Usage: CLI](https://github.com/ArchiveBox/ArchiveBox/wiki/Usage#cli-usa
 
 ## Output Formats: What ArchiveBox saves for each URL
 
-<img src="https://github.com/ArchiveBox/ArchiveBox/assets/511499/ace0954a-ddac-4520-9d18-1c77b1ec50b2" width="330px" align="right" style="float: right"/>
+<img src="https://archivebox.io/screenshots/snapshot-view-pdf-desktop.png" alt="Snapshot view — PDF" width="330px" align="right" style="float: right"/>
 
 
 For each web page added, ArchiveBox creates a Snapshot folder and preserves its content as ordinary files inside the folder (e.g. HTML, PDF, PNG, JSON, etc.).
@@ -693,7 +693,7 @@ It uses all available methods out-of-the-box, but you can disable extractors and
 
 ## Configuration
 
-<img src="https://github.com/ArchiveBox/ArchiveBox/assets/511499/ea672e6b-4df5-49d8-b550-7f450951fd27" width="330px" align="right" style="float: right"/>
+<img src="https://archivebox.io/screenshots/configuration-desktop.png" alt="Configuration" width="330px" align="right" style="float: right"/>
 
 ArchiveBox can be configured via environment variables, by using the `archivebox config` CLI, or by editing `./ArchiveBox.conf`.
 <br/>
@@ -763,7 +763,7 @@ ArchiveBox bundles industry-standard tools like [Google Chrome](https://github.c
 
 These optional subdependencies used for archiving sites include:
 
-<img src="https://github.com/ArchiveBox/ArchiveBox/assets/511499/62a02155-05d7-4f3e-8de5-75a50a145c4f" alt="archivebox --version CLI output screenshot showing dependencies installed" width="330px" align="right" style="max-width: 100%;">
+<img src="https://archivebox.io/screenshots/dependencies-desktop.png" alt="ArchiveBox dependencies" width="330px" align="right" style="max-width: 100%;">
 
 <ul>
 <li><code>chromium</code> / <code>chrome</code> (for screenshots, PDF, DOM HTML, and headless JS scripts)</li>
@@ -816,7 +816,7 @@ archivebox init</code></pre>
 
 The on-disk layout is optimized to be easy to browse by hand and durable long-term. The main index is a standard <code>index.sqlite3</code> database in the root of the data folder (it can also be <a href="https://github.com/ArchiveBox/ArchiveBox/wiki/Publishing-Your-Archive#2-export-and-host-it-as-static-html">exported as static JSON/HTML</a>). Snapshot data is organized by user, date, domain, and UUID under <code>data/archive/users/</code>.
 
-<img src="https://user-images.githubusercontent.com/511499/117453293-c7b91600-af12-11eb-8a3f-aa48b0f9da3c.png" width="400px" align="right" style="float: right"/>
+<img src="https://archivebox.io/screenshots/snapshot-files-desktop.png" alt="Snapshot files" width="400px" align="right" style="float: right"/>
 
 
 <pre lang="bash"><code style="white-space: pre-line">data/
@@ -1008,7 +1008,7 @@ Each re-archive creates a distinct Snapshot row for the same URL:
 archivebox add --no-only-new 'https://example.com'
 </code></pre>
 
-The <img src="https://user-images.githubusercontent.com/511499/115942091-73c02300-a476-11eb-958e-5c1fc04da488.png" alt="Re-Snapshot Button" height="24px"/> button in the Admin UI performs the same explicit re-archive.
+The <img src="https://raw.githubusercontent.com/ArchiveBox/ArchiveBox/dev/docs/images/re-archive.png" alt="Re-Archive" height="24px"/> button in the Admin UI performs the same explicit re-archive.
 
 <code>Archive Now</code> creates a new capture and preserves the selected historical
 snapshot. <code>Redo</code> reruns extraction on the selected snapshot in place.
@@ -1072,31 +1072,31 @@ Because ArchiveBox is designed to ingest a large volume of URLs with multiple co
 <tbody>
 <tr>
 <td>
-<img src="https://github.com/ArchiveBox/ArchiveBox/assets/511499/e9fdcb16-344e-48c8-8be0-efa48ec155d5" alt="brew install archivebox" width="210px"><br/>
-<img src="https://github.com/ArchiveBox/ArchiveBox/assets/511499/e235c9d8-fda9-499d-a6a5-59b0e6a0efce" alt="archivebox version" width="210px">
+<img src="https://app.archivebox.io/screenshots/images/macos/snapshots.png" alt="ArchiveBox for macOS — Snapshots" width="210px"><br/>
+<img src="https://app.archivebox.io/screenshots/images/macos/add.png" alt="ArchiveBox for macOS — Add" width="210px">
 </td>
 <td>
-<img src="https://github.com/ArchiveBox/ArchiveBox/assets/511499/0e3da0c7-d2c2-4a71-b096-6caedafd6ef7" alt="archivebox init" width="210px"><br/>
+<img src="https://app.archivebox.io/screenshots/images/iphone/snapshot-detail.png" alt="ArchiveBox for iPhone — Snapshot detail" width="210px"><br/>
 </td>
 <td>
-<img src="https://github.com/ArchiveBox/ArchiveBox/assets/511499/31c47440-ec14-4a02-99a3-aae8a9078d46" alt="archivebox add" width="210px">
+<img src="https://android.archivebox.io/screenshots/share.png" alt="ArchiveBox for Android — Share" width="210px">
 </td>
 <td>
-<img src="https://github.com/ArchiveBox/ArchiveBox/assets/511499/ebcdc21d-e2af-4bf8-ad4b-bc4f3151bbef" alt="archivebox data dir" width="210px">
+<img src="https://extension.archivebox.io/screenshots/saved-urls-mobile.png" alt="ArchiveBox Browser Extension — Saved URLs" width="210px">
 </td>
 </tr>
 <tr>
 <td>
-<img src="https://github.com/ArchiveBox/ArchiveBox/assets/511499/ea672e6b-4df5-49d8-b550-7f450951fd27" alt="archivebox server" width="210px">
+<img src="https://windows.archivebox.io/screenshots/Snapshots.png" alt="ArchiveBox for Windows — Library" width="210px">
 </td>
 <td>
-<img src="https://github.com/ArchiveBox/ArchiveBox/assets/511499/e1e5bd78-b0b6-45dc-914c-e1046fee4bc4" alt="archivebox server add" width="210px">
+<img src="https://archivebox.io/screenshots/snapshot-view-capture-in-progress-desktop.png" alt="Snapshot view — Capture in progress" width="210px">
 </td>
 <td>
-<img src="https://github.com/ArchiveBox/ArchiveBox/assets/511499/e8e0b6f8-8fdf-4b7f-8124-c10d8699bdb2" alt="archivebox server list" width="210px">
+<img src="https://archivebox.io/screenshots/snapshots-table-desktop.png" alt="archivebox server list" width="210px">
 </td>
 <td>
-<img src="https://github.com/ArchiveBox/ArchiveBox/assets/511499/ace0954a-ddac-4520-9d18-1c77b1ec50b2" alt="archivebox server detail" width="210px">
+<img src="https://archivebox.io/screenshots/snapshot-view-singlefile-desktop.png" alt="archivebox server detail" width="210px">
 </td>
 </tr>
 </tbody>
