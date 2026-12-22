@@ -1521,7 +1521,10 @@ def test_capture_and_reimport_files(initialized_archive, browser_runtime, httpse
                 for path, metadata in result.output_files.items():
                     file = directory / "chrome" / path.removeprefix("chrome/")
                     assert file.stat().st_size == metadata["size"]
-        assert File.objects.filter(snapshot=snapshot, archiveresult__plugin="screenshot").exists()
+        screenshot = results.get(plugin="screenshot", status="succeeded")
+        assert screenshot.process_id
+        assert File.objects.filter(snapshot=snapshot, archiveresult=screenshot, process_id=screenshot.process_id).exists()
+        assert not File.objects.filter(snapshot=snapshot, archiveresult=screenshot).exclude(process_id=screenshot.process_id).exists()
 
     restored = root / "restored"
     restored.mkdir()

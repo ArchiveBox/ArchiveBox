@@ -11,7 +11,16 @@ from archivebox.config.constants import CONSTANTS
 from archivebox.misc.db import sqlite_immediate_transaction_mode
 
 from .backends import archive_storage, valid_name
-from .inventory import insert_files, manifest_files, move_file_rows, output_mimetype, reconcile_result_files, snapshot_roots
+from .inventory import (
+    file_processes,
+    file_record,
+    insert_files,
+    manifest_files,
+    move_file_rows,
+    output_mimetype,
+    reconcile_result_files,
+    snapshot_roots,
+)
 from .models import File
 
 logger = logging.getLogger(__name__)
@@ -132,11 +141,12 @@ def register_inventory(snapshot, prefix, sizes, links, claim, live):
     # A prior migration can already have registered every key with stale
     # metadata. Reuse the same result projection for both inserts and repairs.
     results = list(
-        snapshot.archiveresult_set.only("pk", "plugin", "output_files", "output_size", "modified_at").order_by(
+        snapshot.archiveresult_set.only("pk", "plugin", "output_files", "output_size", "modified_at", "process_id").order_by(
             F("end_ts").desc(nulls_last=True),
             "-pk",
         ),
     )
+    processes = file_processes(results)
     owners = manifest_files((r.pk, r.plugin, r.output_files) for r in results)
     owners.pop(CONSTANTS.JSONL_INDEX_FILENAME, None)
     observed = {}
@@ -158,8 +168,7 @@ def register_inventory(snapshot, prefix, sizes, links, claim, live):
             recorded_links.add(name)
     for name, size in sizes.items():
         if name not in seen:
-            relative = name[len(prefix) :]
-            changes.append((None, name, size, output_mimetype(relative, owners.get(relative, (None, {}))[1])))
+            changes.append((None, name, size, ""))
     changes.sort(key=lambda change: change[1] == index)
 
     using = rows.db
@@ -167,15 +176,7 @@ def register_inventory(snapshot, prefix, sizes, links, claim, live):
     for batch in batched(changes, 500):
         updates = [(size, mime, pk) for pk, name, size, mime in batch if pk is not None]
         missing = {
-            name: dict(
-                snapshot_id=snapshot.pk,
-                archiveresult_id=owners.get(name[len(prefix) :], (None,))[0],
-                path=name,
-                size=size,
-                mimetype=mime,
-            )
-            for pk, name, size, mime in batch
-            if pk is None
+            name: file_record(snapshot.pk, name, name[len(prefix) :], size, owners, processes) for pk, name, size, _ in batch if pk is None
         }
         with sqlite_immediate_transaction_mode(using), transaction.atomic(using=using):
             if claim.is_set() or not live.select_for_update().exists():

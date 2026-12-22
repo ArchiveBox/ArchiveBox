@@ -320,6 +320,11 @@ def test_backfill_preserves_files_and_is_restartable(snapshot, version):
         MigrationExecutor(connection).migrate([("storage", "0001_initial")])
         MigrationExecutor(connection).migrate([("storage", "0002_register_snapshot_files")])
         assert set(File.objects.values_list("id", flat=True)) == before
+        # Run backfill against the installed schema after proving the old
+        # registration migration did not walk or replace the local archive.
+        executor = MigrationExecutor(connection)
+        executor.migrate(executor.loader.graph.leaf_nodes("storage"))
+        assert set(File.objects.values_list("id", flat=True)) == before
         update_storage(selected, "backfill", batch_size=1)
         snapshot.refresh_from_db()
         assert not snapshot.fs_migration_needed and snapshot.output_dir.name == snapshot.pk.hex
