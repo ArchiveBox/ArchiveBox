@@ -1,0 +1,28 @@
+Web-Archiving-Community.md
+  s_0a5527d2fcf50c::t_9f54dce63aafa5 123-125
+compare/Linkwarden-vs-ArchiveBox.md
+  s_0a5527d2fcf50c::t_586c4f0d42c0bd 5,10-11,13,19,22,30,32
+  s_0a5527d2fcf50c::t_3213f0c229276d 7-8,18,20,23,36
+  s_0a5527d2fcf50c::t_1ce34f97a9b809 1-4,6,9,14-17,21,24-29,31,33-35,37-59
+  s_0a5527d2fcf50c::t_dd2550fe2f4f59 12
+compare/Browsertrix-vs-ArchiveBox.md
+  s_0a5527d2fcf50c::t_c3aec5af9ae0f3 1-4,6-7,16,21,23,25-30,32,35-62
+  s_0a5527d2fcf50c::t_af87f08c83caed 5,8-10,12-15,17-19,22,24,31,33-34
+  s_0a5527d2fcf50c::t_f30f917d2e62e1 11,20
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "837bca515df6549925e10aec859335d548042aa9",
+  "prompts": {},
+  "sessions": {
+    "s_0a5527d2fcf50c": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a299a3-84b0-7d41-8a9f-5423dd475249",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
