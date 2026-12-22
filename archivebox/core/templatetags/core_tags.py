@@ -713,11 +713,43 @@ def admin_migration_notice(request):
 
     if request.user.is_staff:
         try:
-            status = migration_notice(read_only=bool(getattr(request, "migration_warning", "")), admin=True)
-            if status.get("schema") and status["pending"] and request.user.is_superuser:
-                from archivebox.progressmonitor.collection import collection_summary
+            read_only = bool(getattr(request, "migration_warning", ""))
+            status = migration_notice(read_only=read_only, admin=True)
+            from archivebox.progressmonitor.collection import collection_summary
 
-                collection_summary(request.user)
+            # Reuse the live header's totals. Never start an aggregate while
+            # even an ordinary SELECT might queue behind DDL.
+            summary = (collection_summary(request.user, refresh=not read_only) or {}) if request.user.is_superuser else {}
+            status["nodes"] = summary.get("nodes", {})
+            fs = summary.get("migration") or {}
+            pending = bool(status.get("schema") and status["pending"])
+            if not pending and not read_only:
+                fs = {}
+            if read_only and fs:
+                fs = {**fs, "rate": None}
+
+            database = dict(label="Database", value=status["db"], current=bool(status.get("schema")))
+            if status.get("updating"):
+                database.update(label="DB is migrating", running=True, meter="Database migration", sample=status.copy())
+
+            versions = status.get("versions") or fs.get("layouts")
+            target = status["target"]
+            source = ""
+            if versions and versions != "empty":
+                source = versions.removesuffix("–" + target) if versions != target else ""
+            filesystem = dict(
+                label="Filesystem",
+                source=source,
+                source_known=versions == target,
+                value=target,
+                detail=status["layouts"],
+                filesystem=True,
+            )
+            if pending or fs:
+                filesystem.update(label="FS is migrating" if fs.get("rate") else "FS pending", running=bool(fs.get("rate")))
+                if fs or request.user.is_superuser:
+                    filesystem.update(meter="Filesystem migration", sample=fs)
+            status["stages"] = [database, filesystem]
             return status
         except (DatabaseError, OSError):
             # A concurrent schema change can interrupt the version lookup.

@@ -1,6 +1,6 @@
 // Advance the last server sample locally. Only a fresh page can confirm completion.
-for (const stage of document.querySelectorAll('#archivebox-migrations .abx-stage, #archivebox-migration-eta')) {
-    const data = stage.dataset, done = Number(data.done), total = Number(data.total);
+function showMigrationProgress(stage, data) {
+    const done = Number(data.done), total = Number(data.total);
     const elapsed = data.start ? data.at - data.start : Number(data.elapsed);
     const rate = data.start ? Number(data.rate) : elapsed > 0 ? done / elapsed : 0;
     const bar = stage.querySelector('progress'), now = performance.now();
@@ -36,8 +36,51 @@ for (const stage of document.querySelectorAll('#archivebox-migrations .abx-stage
         } else if (done) info.push(done.toLocaleString() + ' ' + data.unit);
         if (elapsed >= 0 && (!data.start || rate)) info.push(duration(elapsed + t));
         if (rate && remaining > 0) info.push('ETA ~' + duration(remaining));
-        stage.querySelector('span').textContent = info.join(' · ');
+        stage.querySelector('.abx-count').textContent = info.join(' · ');
     }
     render();
-    setInterval(render, 1000);
+    if (!data.start || rate) return setInterval(render, 1000);
+}
+
+const servers = document.querySelector('#archivebox-migrations .abx-versions');
+function showPeers(nodes) {
+    const {node, owner, release} = servers.dataset;
+    // The lock holder's release is newer evidence than a pre-upgrade sample.
+    const peers = {...nodes};
+    if (owner && owner !== 'this server') peers[owner] = release;
+    delete peers[node];
+    document.getElementById('abx-peers').replaceChildren(...Object.entries(peers).map(([name, version]) => {
+        const badge = document.createElement('span');
+        badge.className = 'abx-chip';
+        badge.textContent = name + (version ? '  v' + version : ' · version unknown');
+        return badge;
+    }));
+}
+
+if (servers) {
+    showPeers(JSON.parse(document.getElementById('abx-node-versions').textContent));
+    document.addEventListener('archivebox:collection', ({detail}) => {
+        if (detail.nodes) showPeers(detail.nodes);
+    });
+}
+
+for (const stage of document.querySelectorAll('#archivebox-migrations .abx-stage, #archivebox-migration-eta')) {
+    const fs = stage.dataset.unit === 'snapshots';
+    let at = Number(stage.dataset.at);
+    let timer;
+    if (!fs || at) timer = showMigrationProgress(stage, stage.dataset);
+    if (fs && !document.getElementById('archivebox-system-warning-banner')?.matches('[role=status]')) {
+        // Consume the existing progress feed, including the first sample
+        // that can arrive after the initial HTML on a cold page.
+        document.addEventListener('archivebox:collection', ({detail}) => {
+            const sample = detail.migration;
+            if (!sample || sample.at <= at) return;
+            at = sample.at;
+            clearInterval(timer);
+            const label = stage.querySelector('b');
+            label.classList.toggle('running', Boolean(sample.rate));
+            label.textContent = sample.rate ? 'FS is migrating' : 'FS pending';
+            timer = showMigrationProgress(stage, {...sample, unit: 'snapshots', start: sample.started});
+        });
+    }
 }

@@ -60,6 +60,40 @@ def test_cold_snapshot_list_uses_existing_statistics_for_total_and_page_links(ad
     assert not any("COUNT(*)" in query["sql"] and 'FROM "core_snapshot"' in query["sql"] for query in queries)
 
 
+def test_pending_layout_uses_the_first_collection_sample(admin_client, paginated_snapshots):
+    from django.core.cache import caches
+    from archivebox.config import CONSTANTS
+    from archivebox.core.models import Snapshot
+    from archivebox.machine.models import Machine, Process
+
+    machine = Machine.current()
+    Process.objects.create(machine=machine, process_type="server", status="running")
+    Snapshot.objects.filter(title="Capture 0").update(fs_version="0.9.0")
+    caches["progress"].clear()
+    try:
+        url = reverse("admin:core_snapshot_changelist")
+        page = admin_client.get(url, HTTP_HOST=ADMIN_TEST_HOST)
+        assert page.status_code == 200
+        for thread in threads():
+            if thread.name == "collection-summary":
+                thread.join(timeout=10)
+                assert not thread.is_alive()
+        # A cold page must have somewhere to put the first background result.
+        html = page.content.decode().split('id="archivebox-migrations"', 1)[1].split("</details>", 1)[0]
+        assert 'aria-label="Filesystem migration"' in html and "FS pending" in html
+        assert "0.9.0" in html and "0.9.5" in html and "core." in html
+        assert "archivebox update" not in html and "Stop servers" not in html
+        poll = admin_client.get(reverse("live_progress"), {"metrics": "1", "poll": "1"}, HTTP_HOST=ADMIN_TEST_HOST)
+        name = machine.stats.get("node") or machine.hostname
+        assert poll.json()["collection"]["nodes"][name] == CONSTANTS.VERSION
+        sample = poll.json()["collection"]["migration"]
+        assert (sample["done"], sample["total"]) == (122, 123)
+        assert not sample.get("rate")
+        assert b'data-done="122"' in admin_client.get(url, HTTP_HOST=ADMIN_TEST_HOST).content
+    finally:
+        caches["progress"].clear()
+
+
 def test_unfiltered_snapshot_list_reuses_collection_total_without_starting_a_second_count(admin_client, admin_user, paginated_snapshots):
     from threading import current_thread
 

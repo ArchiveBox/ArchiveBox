@@ -18,7 +18,7 @@ from time import time
 
 from django.core.cache import cache, caches
 from django.db import close_old_connections, connections
-from django.db.models import Count, Sum
+from django.db.models import Count, Exists, OuterRef, Q, Sum
 
 
 # This is only a process-local gate for background work, not a DB/file lock.
@@ -130,6 +130,17 @@ def collection_summary(user, *, public=False, refresh=True):
                     # Snapshot.output_size is maintained when ArchiveResult sizes change.
                     totals = snapshots.aggregate(snapshots=Count("*"), bytes=Sum("output_size"))
                     if user_id is None:
+                        from archivebox.machine.models import Machine, Process
+
+                        # Include idle servers as well as recent runner samples.
+                        # During DDL the admin uses this cached view without
+                        # reaching into the tables being migrated or calling peers.
+                        servers = Process.objects.filter(machine_id=OuterRef("pk"), status="running", process_type="server")
+                        nodes = Machine.objects.filter(Exists(servers) | Q(stats__sampled_at__gte=time() - 300))
+                        totals["nodes"] = {
+                            (stats or {}).get("node") or host: (stats or {}).get("archivebox_version")
+                            for host, stats in nodes.values_list("hostname", "stats")
+                        }
                         # The existing collection refresh can count current
                         # layouts from the fs_version index. A filtered SUM
                         # here would instead read the whole snapshot table.
@@ -138,17 +149,21 @@ def collection_summary(user, *, public=False, refresh=True):
                         oldest = layouts.first()
                         if oldest and oldest < target:
                             done = snapshots.filter(fs_version=target).count()
-                            previous = collection_cache.get("migration:fs")
+                            previous = (summary or {}).get("migration")
                             now = time()
                             sample = dict(done=done, total=totals["snapshots"], size=totals["bytes"] or 0, at=now, started=now)
                             sample["layouts"] = "–".join(dict.fromkeys((oldest, layouts.last() or oldest)))
-                            if previous and done >= previous["done"]:
-                                sample["started"] = previous["started"]
-                                if done > previous["done"]:
-                                    sample["rate"] = (done - previous["done"]) / max(1, now - previous["at"])
-                            collection_cache.set("migration:fs", sample, timeout=180)
-                        else:
-                            collection_cache.delete("migration:fs")
+                            if previous:
+                                # New captures already have the latest layout. Only
+                                # count upgrades when the old backlog shrinks too.
+                                advanced = done - previous["done"]
+                                moved = min(advanced, advanced + previous["total"] - sample["total"])
+                                if moved > 0:
+                                    sample["started"] = previous["started"]
+                                    sample["rate"] = moved / max(1, now - previous["at"])
+                            # The initial HTML and the next live progress response
+                            # must use the same sample, even on a cold page load.
+                            totals["migration"] = sample
                 totals["bytes"] = totals.get("bytes") or 0
                 totals["sampled_at"] = time()
                 # Retain old totals longer than the 60s refresh interval so a

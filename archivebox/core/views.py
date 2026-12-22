@@ -2826,6 +2826,12 @@ class WebAddView(AddView):
             snapshot = self._latest_snapshot_for_url(requested_url)
             if snapshot:
                 return redirect(build_snapshot_detail_url(snapshot, request=request))
+            # A miss enters Save Page Now, which may create a capture on GET.
+            # Keep replay available but stop before offering or starting a save.
+            if getattr(request, "migration_warning", ""):
+                from archivebox.core.middleware import MigrationMiddleware
+
+                return MigrationMiddleware.unavailable(request)
 
         request_host = (request.get_host() or "").lower()
         request_config = get_request_config(request)

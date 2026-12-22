@@ -270,7 +270,10 @@ class Machine(ModelWithHealthStats):
                     stats=get_host_stats(),
                 ),
             )
-        needs_recheck = timezone.now() >= machine.modified_at + timedelta(seconds=MACHINE_RECHECK_INTERVAL)
+        # A rolling upgrade must advertise the new build on first registration,
+        # even when the weekly OS and hardware sample is still fresh.
+        changed_version = (machine.stats or {}).get("archivebox_version") != CONSTANTS.VERSION
+        needs_recheck = changed_version or timezone.now() >= machine.modified_at + timedelta(seconds=MACHINE_RECHECK_INTERVAL)
         # Reconcile before any save can mirror stale DB config over file edits.
         try:
             from archivebox.config.collection import sync_machine_and_file

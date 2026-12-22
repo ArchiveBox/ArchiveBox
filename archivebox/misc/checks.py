@@ -151,11 +151,9 @@ def migration_notice(*, read_only=False, admin=False):
     target = Snapshot._fs_current_version()
     remote = "archive_remote" in settings.STORAGES
     sources = {}
-    fs = None
     cache = caches["progress"] if admin else None
     if cache is not None:
-        fs = cache.get("migration:fs")
-        if read_only and (recorded := cache.get("layout:DB") or (fs or {}).get("layouts")):
+        if read_only and (recorded := cache.get("layout:DB")):
             sources["DB"] = recorded
         for source in ("Disk", "Storage") if remote else ("Disk",):
             if versions := cache.get(f"layout:{source}"):
@@ -165,28 +163,22 @@ def migration_notice(*, read_only=False, admin=False):
         # Coalesce matching ranges and omit a redundant target.
         groups = {}
         for source, versions in sources.items():
+            if admin and source == "DB":
+                continue
             if versions != "empty":
                 groups.setdefault(versions, []).append(source)
-        if target in groups and any(v.endswith("–" + target) for v in groups):
+        if target in groups and admin:
             groups["current"] = groups.pop(target)
         layouts = " · ".join(f"{' + '.join(names)} {versions}" for versions, names in groups.items())
         if sources.get("DB") == "empty":
             layouts = " · ".join(filter(None, ("No snapshots in DB", layouts)))
-        measured = any(target in versions.split("–") for versions in groups)
-        if not admin and groups and not measured:
+        if not admin and groups and target not in sources["DB"].split("–"):
             layouts += f" → {target}"
-        result = dict(
-            summary=f"{server} · {db}",
-            layouts=layouts if admin else f"📁 {layouts}",
-            action=action,
-            command=command,
-            pending=pending,
-            **stage,
-        )
+        result = dict(action=action, command=command, pending=pending, **stage)
         if admin:
-            result.update(target=target, current=measured)
-        if pending and admin:
-            result.update(node=node, version=CONSTANTS.VERSION, fs=fs)
+            result.update(node=node, version=CONSTANTS.VERSION, db=db, layouts=layouts, target=target, versions=sources.get("DB"))
+        else:
+            result.update(summary=f"{server} · {db}", layouts=f"📁 {layouts}")
         return result
 
     if read_only:
@@ -227,7 +219,7 @@ def migration_notice(*, read_only=False, admin=False):
     if cache is not None and cache.get("layout:DB") != sources["DB"]:
         with suppress(OSError, ValueError):
             cache.set("layout:DB", sources["DB"], timeout=None)
-    schema = f"🗄️ DB core.{revision}" if admin else f"Database schema is current (core.{revision})"
+    schema = f"core.{revision}" if admin else f"Database schema is current (core.{revision})"
     for layout in (newest, oldest):
         if (
             layout
@@ -236,11 +228,13 @@ def migration_notice(*, read_only=False, admin=False):
             and not re.fullmatch(Snapshot._FS_TIMESTAMP_VERSION, layout)
         ):
             return notice(schema, "Upgrade this server to support the recorded snapshot layout.")
+    # Older layouts normally upgrade lazily. Keep the optional offline bulk
+    # command in CLI status. Only actionable problems need an admin prompt.
     command = "archivebox update --migrate-only --rescan --storage " + ("migrate" if remote else "backfill")
     return notice(
         schema,
-        "Stop servers and runners, run this, then restart.",
-        command,
+        "" if admin else "Stop servers and runners, run this, then restart.",
+        "" if admin else command,
         pending=any(v and v != target for v in (oldest, newest)),
         schema=revision,
     )

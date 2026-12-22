@@ -1031,6 +1031,7 @@
         const serverMs = Date.parse(data.server_time || '');
         if (Number.isFinite(serverMs)) serverClockOffsetMs = serverMs - Date.now();
         if (data.is_admin) {
+            if (data.collection) document.dispatchEvent(new CustomEvent('archivebox:collection', {detail: data.collection}));
             latestMetrics = data.metrics || latestMetrics;
             latestCollection = data.collection || latestCollection;
             data.metrics = latestMetrics;
