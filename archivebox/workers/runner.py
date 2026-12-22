@@ -690,8 +690,8 @@ class CrawlRunner:
                 self.max_concurrent_snapshots = max_concurrent_snapshots
                 # Resolve the frozen crawl choice once, never from a child's depth.
                 window = max_concurrent_snapshots
-                algorithm = self.base_config["CRAWL_ALGORITHM"]
-                if algorithm == "urls-all-at-once" or (algorithm == "auto" and self.crawl.max_depth > 1):
+                # Older crawls froze "auto" in their config. They use the same default at every depth.
+                if self.base_config["CRAWL_ALGORITHM"] != "urls-one-by-one":
                     from archivebox.workers.breadth_first import PluginQueues
 
                     window = int(self.base_config["CRAWL_MAX_CONCURRENT_SNAPSHOTS"]) or window

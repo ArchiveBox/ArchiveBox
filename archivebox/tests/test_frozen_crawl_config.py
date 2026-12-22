@@ -48,6 +48,19 @@ def _persona(user, *, name="Frozen Persona", secret=SENSITIVE_SECRET, user_agent
     return persona
 
 
+def test_crawl_algorithm_is_independent_of_depth(archivebox_db):
+    from archivebox.config.common import get_config
+    from archivebox.crawls.models import Crawl
+
+    user = _user()
+    for depth in (0, 1, 2):
+        crawl = Crawl.objects.create(urls="https://archivebox.io/", created_by=user, max_depth=depth)
+        assert get_config(crawl=crawl).CRAWL_ALGORITHM == "urls-all-at-once"
+
+    crawl = Crawl.objects.create(urls="https://archivebox.io/", created_by=user, max_depth=2, config={"CRAWL_ALGORITHM": "urls-one-by-one"})
+    assert get_config(crawl=crawl).CRAWL_ALGORITHM == "urls-one-by-one"
+
+
 def test_default_url_denylist_is_inherited_and_crawl_rules_extend_it(archivebox_db):
     from archivebox.config.common import get_config
     from archivebox.crawls.models import Crawl

@@ -310,7 +310,7 @@ class ArchivingConfig(BaseConfigSet):
         description=("Internal capture plugin selector. Blank inherits the enabled plugins."),
     )
     PARSER: str = Field(default="auto", description="Parser used to read the submitted Crawl input document.")
-    CRAWL_ALGORITHM: Literal["auto", "urls-one-by-one", "urls-all-at-once"] = "auto"
+    CRAWL_ALGORITHM: Literal["auto", "urls-one-by-one", "urls-all-at-once"] = "urls-all-at-once"
     CRAWL_DISCOVERY_PLUGINS: str = Field(
         default="",
         json_schema_extra={"x-advanced": True},
