@@ -16,7 +16,7 @@ import fcntl
 import os
 import time
 from collections.abc import Callable
-from contextlib import closing, contextmanager, suppress
+from contextlib import closing, contextmanager, nullcontext, suppress
 from sqlite3 import OperationalError as SQLiteOperationalError
 
 from archivebox.config import CONSTANTS
@@ -561,7 +561,7 @@ def migration_in_progress() -> bool:
             cursor.execute("""
                 SELECT EXISTS (
                     SELECT FROM pg_locks
-                    WHERE locktype = 'advisory' AND granted AND objsubid = 1
+                    WHERE locktype = 'advisory' AND mode = 'ExclusiveLock' AND granted AND objsubid = 1
                       AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
                       AND classid = (hashtext('archivebox.migrate') >> 31)::oid
                       AND objid = hashtext('archivebox.migrate')::oid
@@ -580,19 +580,113 @@ def migration_in_progress() -> bool:
     return False
 
 
+@lru_cache(maxsize=1)
+def _migration_reader(path, pid, device, inode):
+    import sqlite3
+
+    # A SELECT on the caller's deferred SQLite transaction would pin a WAL
+    # snapshot. Another writer could then make its first INSERT fail with
+    # SQLITE_BUSY_SNAPSHOT. Follow the database inode across restores/forks.
+    return sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, check_same_thread=False)
+
+
+def collection_read_only() -> bool:
+    return migration_in_progress() or any(migration_state(serving=True)[:2])
+
+
+def require_writable():
+    from django.db import DatabaseError, connection
+
+    try:
+        read_only = collection_read_only()
+    except DatabaseError:
+        # The transfer thread outlives individual requests and DB sessions.
+        connection.close_if_unusable_or_obsolete()
+        raise
+    if read_only:
+        raise DatabaseError("Collection is read-only during database maintenance")
+
+
+def install_write_guard(sender, connection, **kwargs):
+    if connection.alias == "default" and _guard_write not in connection.execute_wrappers:
+        connection.execute_wrappers.append(_guard_write)
+
+
+def _guard_write(execute, sql, params, many, context):
+    from django.db import DatabaseError
+    from archivebox.crawls.locks import crawl_claim_lost, lifecycle_locks_held
+
+    db = context["connection"]
+    # Django sends transaction control through the same wrapper. Include
+    # bulk writes, raw DML and writable CTEs, which bypass model signals.
+    words = str(sql)[:64].split(None, 1)
+    command = words[0].upper() if words else ""
+    if getattr(db, "_migration_owner", None) is db.connection or command in {
+        "SELECT",
+        "COMMIT",
+        "ROLLBACK",
+        "SAVEPOINT",
+        "RELEASE",
+        "PRAGMA",
+        "SET",
+        "RESET",
+        "SHOW",
+    }:
+        return execute(sql, params, many, context)
+
+    # An already running hook can finish during maintenance. Pause its
+    # result before opening a transaction, never with existing row locks.
+    wait = db.get_autocommit() and lifecycle_locks_held()
+    if command == "BEGIN" and not wait:
+        return execute(sql, params, many, context)
+    # A startup check can't protect a suspended worker. Serialize only the
+    # actual write with schema changes, never a crawl, hook or B2 request.
+    postgres = db.vendor == "postgresql"
+    if postgres:
+        # A transaction-level lock acquired in autocommit would be gone
+        # before the write. Reuse an enclosing atomic block if present.
+        scope = db.connection.transaction() if db.get_autocommit() else nullcontext()
+    else:
+        scope = Path(db.settings_dict["NAME"]).resolve().with_name("migrate.lock").open("a+")
+
+    with db.wrap_database_errors, scope as lock:
+        if postgres:
+            with db.connection.cursor() as cursor:
+                if wait:
+                    cursor.execute("SELECT pg_advisory_xact_lock_shared(hashtext('archivebox.migrate'))")
+                elif not cursor.execute("SELECT pg_try_advisory_xact_lock_shared(hashtext('archivebox.migrate'))").fetchone()[0]:
+                    raise DatabaseError("Database migration in progress")
+        else:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_SH if wait else fcntl.LOCK_SH | fcntl.LOCK_NB)
+            except BlockingIOError as error:
+                raise DatabaseError("Database migration in progress") from error
+        if wait and crawl_claim_lost():
+            raise DatabaseError("Crawl claim expired during database maintenance")
+        if any(migration_state(serving=True)[:2]):
+            raise DatabaseError("Database migrations do not match this ArchiveBox version")
+        return execute(sql, params, many, context)
+
+
 @contextmanager
 def migration_lock(stdout: TextIO | None = None):
+    from django.db import connection
     from rich.console import Console
 
-    if is_postgres():
-        # Each server has a private tmp directory. Serialize Django migration
-        # plans in the target database so a second init rechecks the applied
-        # migrations after the first finishes. Closing this dedicated session
-        # releases the lock, including on failure. No crawl holds this lock.
-        with _psycopg_connect() as db:
-            db.autocommit = True
-            db.execute("SELECT pg_advisory_lock(hashtext('archivebox.migrate'))")
-            yield
+    connection.ensure_connection()
+    if connection.vendor == "postgresql":
+        # Tie ownership to the actual DDL session. A separate lock session
+        # could disconnect while the first migrator was still changing tables.
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT pg_advisory_lock(hashtext('archivebox.migrate'))")
+            connection._migration_owner = connection.connection
+            try:
+                yield
+            finally:
+                connection._migration_owner = None
+                # manage migrate closes the session itself before returning.
+                if not cursor.connection.closed:
+                    cursor.execute("SELECT pg_advisory_unlock(hashtext('archivebox.migrate'))")
         return
 
     # CLI and server can have private temp directories even on the same
@@ -614,9 +708,11 @@ def migration_lock(stdout: TextIO | None = None):
                         break
                     except BlockingIOError:
                         time.sleep(1.0)
+        connection._migration_owner = connection.connection
         try:
             yield
         finally:
+            connection._migration_owner = None
             fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
 
 
@@ -810,7 +906,13 @@ def migration_state(
     if serving:
         # A running server already has django_migrations. Read only the two
         # columns we compare, without introspecting tables or retrying locks.
-        with connection.cursor() as cursor:
+        connection.ensure_connection()
+        reader = connection.connection
+        if connection.vendor == "sqlite" and reader.in_transaction and not connection.is_in_memory_db():
+            path = Path(connection.settings_dict["NAME"]).resolve()
+            info = path.stat()
+            reader = _migration_reader(path, os.getpid(), info.st_dev, info.st_ino)
+        with connection.wrap_database_errors, closing(reader.cursor()) as cursor:
             cursor.execute("SELECT app, name FROM django_migrations")
             recorded = set(cursor.fetchall())
     else:

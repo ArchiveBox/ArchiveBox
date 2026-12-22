@@ -86,19 +86,22 @@ class MigrationMiddleware:
         from time import monotonic
 
         from django.db import DatabaseError
-        from archivebox.misc.db import migration_in_progress, migration_state, read_only_connection
+        from archivebox.misc.db import collection_read_only, read_only_connection
 
         # Replay can issue hundreds of reads per page. Allow a short delay for
         # the banner, but recheck submissions and GETs that can create captures.
         read = request.method in READ_ONLY_METHODS
         checked, read_only = self.cached
         now = monotonic()
-        if not read or request.path_info.startswith(("/web/", "/admin/core/snapshot/replay-auth/")) or now - checked >= 1:
+        ready = request.path_info == "/ready/" and request.method in ("GET", "HEAD")
+        if ready or not read or request.path_info.startswith(("/web/", "/admin/core/snapshot/replay-auth/")) or now - checked >= 1:
             try:
-                read_only = migration_in_progress() or any(migration_state(serving=True)[:2])
+                read_only = collection_read_only()
             except (DatabaseError, OSError):
                 return self.unavailable(request)
             self.cached = now, read_only
+        if ready:
+            return self.unavailable(request) if read_only else HealthCheckView.as_view()(request)
         if not read_only:
             return self.get_response(request)
 

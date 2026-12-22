@@ -988,7 +988,7 @@ def follow_personas(*, profiles=False):
 def run(*, previews=False, catalog=False):
     from threading import Thread
     from archivebox.core.models import Snapshot
-    from archivebox.misc.db import listen_for_snapshot_seals
+    from archivebox.misc.db import collection_read_only, listen_for_snapshot_seals
     from archivebox.storage.inputs import sync_sources
     from django.db import close_old_connections
     from django.conf import settings
@@ -997,6 +997,9 @@ def run(*, previews=False, catalog=False):
 
     if "archive_remote" not in settings.STORAGES:
         return
+    # A worker may be launched independently of server/CLI startup.
+    while collection_read_only():
+        time.sleep(2)
     register_storage_worker()
     storage = archive_storage()
     if previews:
@@ -1052,6 +1055,9 @@ def run(*, previews=False, catalog=False):
         while True:
             full = time.monotonic() >= next_scan
             close_old_connections()
+            if collection_read_only():
+                time.sleep(2)
+                continue
             drain_deletions(storage)
             if settings.ARCHIVE_STORAGE_UPLOAD:
                 if full:

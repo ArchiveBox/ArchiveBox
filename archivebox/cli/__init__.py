@@ -197,7 +197,7 @@ def cli(ctx, help=False):
                 archivebox_init(quick=True)
                 os.environ.pop("ARCHIVEBOX_WANTS_INIT", None)
             check_data_folder()
-            if subcommand != "update" and not check_migrations(auto_apply=True):
+            if subcommand != "update" and not check_migrations(auto_apply=True, persistent=persistent):
                 from archivebox.machine.models import Machine
 
                 # Host registration and config reconciliation belong to CLI

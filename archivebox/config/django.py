@@ -87,7 +87,13 @@ def setup_django(check_db=False) -> None:
         # Initialize the configured file-based database without running
         # migrations automatically; `archivebox init` owns migrations.
         try:
+            from django.db.backends.signals import connection_created
+            from archivebox.misc.db import install_write_guard
+
+            connection_created.connect(install_write_guard)
             django.setup()
+            for database in django.db.connections.all(initialized_only=True):
+                install_write_guard(None, database)
         # User config and import errors are reported through one CLI message.
         except (ImproperlyConfigured, django.db.Error, ImportError, OSError, RuntimeError, ValueError) as e:
             is_using_meta_cmd = any(ignored_subcommand in sys.argv for ignored_subcommand in ("help", "version", "--help", "--version"))

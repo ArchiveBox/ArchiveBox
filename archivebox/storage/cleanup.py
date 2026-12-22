@@ -17,7 +17,7 @@ from django.db.models.functions import Now
 from django.utils import timezone
 
 from .backends import valid_name
-from archivebox.misc.db import sqlite_immediate_transaction_mode
+from archivebox.misc.db import require_writable, sqlite_immediate_transaction_mode
 
 from .models import File
 
@@ -292,6 +292,7 @@ def delete_outputs(model, pk, plugin, names, job, lost, storage):
                 raise OSError(f"Output changed during deletion: {path}")
             if lost.is_set():
                 return
+            require_writable()
             capture.delete_output_paths((path,))
     else:
         if model == "crawls.crawl":

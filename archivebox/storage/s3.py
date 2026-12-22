@@ -8,6 +8,7 @@ import posixpath
 import re
 import zlib
 from collections import OrderedDict
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from datetime import datetime
 from functools import cached_property
@@ -28,6 +29,10 @@ from storages.utils import clean_name
 
 from archivebox.config.constants import CONSTANTS
 from .backends import valid_name
+
+# Multipart and small-file transfers run on many SDK threads. Share one
+# Django connection for their checks, leaving the transfers parallel.
+_write_checks = ThreadPoolExecutor(max_workers=1, thread_name_prefix="s3-write-check")
 
 
 def parse_s3_timestamp(value):
@@ -126,6 +131,9 @@ class ArchiveS3Storage(S3Storage):
         # Limit this parser to the storage session, including B2 clients
         # which return before conditional-write handlers are registered.
         session._session.get_component("response_parser_factory").set_parser_defaults(timestamp_parser=parse_s3_timestamp)
+        # Low-level copy/delete and multipart completion bypass Storage.save.
+        # Check again at publication, including transfers queued before an upgrade.
+        session.events.register("before-call.s3", self._check_write)
         if not self.if_none_match:
             return session
 
@@ -134,6 +142,13 @@ class ArchiveS3Storage(S3Storage):
         for operation in ("PutObject", "CompleteMultipartUpload"):
             session.events.register(f"before-parameter-build.s3.{operation}", self._create_only)
         return session
+
+    @staticmethod
+    def _check_write(model, **kwargs):
+        if model.http["method"] not in ("GET", "HEAD"):
+            from archivebox.misc.db import require_writable
+
+            _write_checks.submit(require_writable).result()
 
     @staticmethod
     def _create_only(params, **kwargs):

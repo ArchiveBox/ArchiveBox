@@ -56,7 +56,7 @@ from archivebox.config.common import (
 )
 from archivebox.base_models.models import PagedQuerySet
 from archivebox.misc.archive_ownership import same_archive_owner
-from archivebox.misc.db import run_db_optimize, uses_crawl_claims
+from archivebox.misc.db import collection_read_only, run_db_optimize, uses_crawl_claims
 from archivebox.core.shutdown_util import foreground_shutdown_signals, raise_if_shutdown_requested
 from archivebox.plugins.discovery import current_process_attributes, get_plugin_catalog, plugin_operation, register_plugin_eventbus
 from archivebox.plugins.selection import parse_plugin_selection
@@ -545,6 +545,8 @@ class CrawlRunner:
         from archivebox.crawls.models import Crawl
 
         if self._signal_abort_requested or crawl_claim_lost():
+            return True
+        if await sync_to_async(collection_read_only)():
             return True
         # Pause only stops admission. Read it and cancellation from the same
         # row so a pause turning into a cancellation cannot slip between polls.
@@ -2964,6 +2966,13 @@ def run_pending_crawls(
         # have an exported parent without keeping one daemon-long trace open.
         with plugin_operation("run_pending_crawls", operation_config, attributes=operation_attributes):
             raise_if_shutdown_requested()
+            # Keep the scheduler alive, but leave work (including recovery,
+            # takeover and deletion) queued until this build can commit again.
+            if collection_read_only():
+                if not daemon:
+                    return 1
+                time.sleep(idle_seconds)
+                continue
             now_monotonic = time.monotonic()
             # A busy queue may never reach the idle pass. Retire expired
             # owners before selecting work, on the existing recovery cadence.

@@ -252,6 +252,9 @@ def test_status_and_reinit_on_postgres(pg_server, tmp_path):
     assert result.returncode == 0, f"Re-init failed: {result.stderr}"
     assert "Verifying and updating existing ArchiveBox collection" in result.stdout
 
+    result = run_archivebox_cmd(["manage", "migrate", "--noinput"], cwd=tmp_path, env=env, timeout=90)
+    assert result.returncode == 0 and "No migrations to apply" in result.stdout, result.stderr
+
 
 def test_add_list_remove_on_postgres(pg_server, tmp_path):
     """Real add/list/remove CLI flows store and retrieve rows from postgres."""
@@ -561,9 +564,10 @@ def read_only():
 with migration_lock():
     read_only()
 # Keep serving from the same worker after the migrating process exits.
-call_command('migrate', 'crawls', '0020_crawl_folder', interactive=False, verbosity=0)
+with migration_lock():
+    call_command('migrate', 'crawls', '0020_crawl_folder', interactive=False, verbosity=0)
 read_only()
-call_command('migrate', interactive=False, verbosity=0)
+apply_migrations()
 recorder = MigrationRecorder(connection)
 recorder.record_applied('core', '9999_next_release')
 read_only()
@@ -573,7 +577,8 @@ except RuntimeError as error:
     assert 'core.9999_next_release' in str(error)
 else:
     raise AssertionError('An older init accepted a schema upgraded while it waited')
-recorder.record_unapplied('core', '9999_next_release')
+with migration_lock():
+    recorder.record_unapplied('core', '9999_next_release')
 response = create()
 assert response.status_code == 200, (response.status_code, response.content[:300])
 assert Tag.objects.filter(name='migration-test').exists()
@@ -582,6 +587,134 @@ assert page.status_code == 200 and message.encode() not in page.content and b'RE
 """
     result = run_archivebox_cmd(["manage", "shell", "-c", check], cwd=tmp_path, env=env, timeout=120)
     assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.parametrize("engine", ["sqlite", "postgres"])
+@pytest.mark.parametrize("nodes", range(1, 6))
+def test_migration_restart_with_live_writers(request, tmp_path, engine, nodes):
+    """Keep each node's Django connections alive across a killed migrator and a rolling upgrade."""
+    import signal
+
+    env = (
+        pg_cli_env(request.getfixturevalue("pg_server"), unique_dbname())
+        if engine == "postgres"
+        else cli_env(ARCHIVEBOX_DATABASE_ENGINE="sqlite", ARCHIVEBOX_DATABASE_NAME=str(tmp_path / "shared.sqlite3"))
+    )
+    peers = []
+    for i in range(nodes):
+        # Same-host containers can share all of /data or just the SQLite volume.
+        root = tmp_path / ("shared" if engine == "sqlite" and nodes <= 3 else f"node{i}")
+        root.mkdir(exist_ok=True)
+        config = {**env, "ARCHIVEBOX_MACHINE_ID": f"node{i}"}
+        run_archivebox_cmd(["init", "--quick"], cwd=root, env=config, check=True, timeout=300)
+        peers.append((root, config))
+
+    probe = """
+import os, sys
+from django.db import DatabaseError, transaction
+from django.test import Client
+from archivebox.core.models import Tag
+from archivebox.misc.db import sqlite_immediate_transaction_mode
+client = Client()
+print('ready', flush=True)
+for line in sys.stdin:
+    label = os.environ['ARCHIVEBOX_MACHINE_ID'] + '-' + line.strip()
+    for mode in ('single', 'batch', 'atomic'):
+        name = label + mode
+        try:
+            if mode == 'single':
+                Tag.objects.create(name=name)
+            elif mode == 'batch':
+                with transaction.atomic():
+                    Tag.objects.bulk_create([Tag(name=name, created_by_id=None)])
+            else:
+                # Tag.save reads webhook subscriptions before inserting.
+                with sqlite_immediate_transaction_mode('default'), transaction.atomic():
+                    Tag.objects.create(name=name)
+        except DatabaseError:
+            assert not Tag.objects.filter(name=name).exists()
+            assert line.strip() in ('locked', 'behind')
+        else:
+            assert line.strip() in ('before', 'after') and Tag.objects.filter(name=name).exists()
+    assert client.get('/health/').status_code == 200
+    print(client.get('/ready/').status_code, flush=True)
+"""
+
+    def start(peer, code):
+        root, config = peer
+        return run_archivebox_cmd(["manage", "shell", "-c", code], cwd=root, env=config, wait=False, stdin=subprocess.PIPE)
+
+    def ready(proc):
+        assert any(line.strip() == "ready" for line in proc.stdout), proc.stderr.read()
+
+    writers = []
+
+    def phase(name, status):
+        for proc in writers:
+            proc.stdin.write(name + "\n")
+            proc.stdin.flush()
+        for proc in writers:
+            result = proc.stdout.readline().strip()
+            assert result == str(status), result or proc.stderr.read()
+
+    owner = None
+    upgrading = []
+    try:
+        for peer in peers:
+            writers.append(start(peer, probe))
+        for proc in writers:
+            ready(proc)
+        phase("before", 200)
+        owner = start(
+            peers[-1],
+            """
+import sys
+from archivebox.misc.db import migration_lock
+from django.core.management import call_command
+from django.db import connection, transaction
+with migration_lock():
+    print('ready', flush=True)
+    sys.stdin.readline()
+    call_command('migrate', 'crawls', '0019', interactive=False, verbosity=0)
+    # Kill the owner with real DDL and migration records still uncommitted.
+    with connection.constraint_checks_disabled(), transaction.atomic():
+        call_command('migrate', 'crawls', '0020_crawl_folder', interactive=False, verbosity=0)
+        print('ready', flush=True)
+        sys.stdin.readline()
+""",
+        )
+        ready(owner)
+        phase("locked", 503)
+        blocked = run_archivebox_cmd(["add", "--bg", "https://www.postgresql.org/docs/"], cwd=peers[0][0], env=peers[0][1], timeout=15)
+        assert blocked.returncode == 3 and "read-only" in blocked.stderr and "Traceback" not in blocked.stderr, blocked.stderr
+        # This worker misses the entire schema change while suspended.
+        writers[0].send_signal(signal.SIGSTOP)
+        owner.stdin.write("migrate\n")
+        owner.stdin.flush()
+        ready(owner)
+        owner.send_signal(signal.SIGKILL)
+        assert owner.wait(timeout=15) == -signal.SIGKILL
+        writers[0].send_signal(signal.SIGCONT)
+        phase("behind", 503)
+        # The remaining processes race to upgrade the same shared database.
+        upgrading = [run_archivebox_cmd(["init", "--quick"], cwd=root, env=config, wait=False) for root, config in peers]
+        output = []
+        for proc in upgrading:
+            stdout, stderr = proc.communicate(timeout=90)
+            assert proc.returncode == 0, (stdout, stderr)
+            output.append(stdout + stderr)
+        for migration in ("crawls.0020_crawl_folder", "crawls.0021_crawl_display_names"):
+            assert sum(migration in text for text in output) == 1, output
+        phase("after", 200)
+    finally:
+        for proc in [*writers, owner, *upgrading]:
+            if proc and proc.poll() is None:
+                proc.send_signal(signal.SIGCONT)
+                if proc.stdin:
+                    proc.stdin.close()
+                else:
+                    proc.terminate()
+                proc.wait(timeout=15)
 
 
 @pytest.mark.parametrize("engine", ["sqlite", "postgres"])
