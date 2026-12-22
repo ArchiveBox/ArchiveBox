@@ -116,13 +116,15 @@ def test_next_tab_opens_while_previous_snapshot_is_indexed(initialized_archive, 
     env.update(resolve_abxpkg_chrome_env(browser_runtime["lib_dir"], env))
     first, second = recursive_test_site["child_urls"][:2]
     # Use two hosts so the per-host queue doesn't serialize these captures.
+    # These articles are tiny. Run the article extractors on the saved DOM
+    # so the next browser hook can overlap real work even on a busy runner.
     result = run_archivebox_cmd(
         [
             "add",
             "--bg",
             "--crawl-algorithm=urls-all-at-once",
             "--crawl-max-concurrent-snapshots=1",
-            "--plugins=wget,title,dom,readability,htmltotext,trafilatura,hashes,search_backend_sqlite",
+            "--plugins=wget,title,dom,defuddle,readability,htmltotext,trafilatura,hashes,search_backend_sqlite",
             first,
             second.replace("127.0.0.1", "localhost"),
         ],
@@ -136,9 +138,11 @@ def test_next_tab_opens_while_previous_snapshot_is_indexed(initialized_archive, 
             "SELECT s.status, tab.started_at, tab.ended_at, hashes.end_ts, idx.start_ts "
             "FROM core_snapshot s JOIN core_archiveresult r ON r.snapshot_id=s.id "
             "JOIN machine_process tab ON r.process_id=tab.id "
+            "JOIN core_archiveresult article ON article.snapshot_id=s.id AND article.plugin='defuddle' "
             "JOIN core_archiveresult hashes ON hashes.snapshot_id=s.id AND hashes.plugin='hashes' "
             "JOIN core_archiveresult idx ON idx.snapshot_id=s.id AND idx.plugin='search_backend_sqlite' "
             "WHERE r.hook_name LIKE '%chrome_tab.daemon.bg' AND r.status='succeeded' "
+            "AND article.status='succeeded' AND article.end_ts <= hashes.start_ts "
             "AND hashes.status='succeeded' AND idx.status='succeeded' ORDER BY tab.started_at",
         ).fetchall()
         if isolation == "snapshot":
