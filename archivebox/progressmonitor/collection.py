@@ -30,6 +30,33 @@ from django.db.models.functions import Now
 _refresh_lock = Lock()
 
 
+def record_rate_limits(crawl_id, deadlines, retry_at):
+    """Keep the reason off the queue. A missing sample just shows Queued."""
+    # Key by the batch's scheduled time so parking a large crawl never has
+    # to read and rewrite all of its earlier batches. A reschedule stops
+    # matching automatically. Individual domains can have later deadlines.
+    key = f"rate-limits:{crawl_id}:{retry_at.timestamp() if retry_at else 0}"
+    rows = {str(pk): int(due * 1000) for pk, due in deadlines.items()}
+    caches["progress"].set(key, rows, timeout=max(deadlines.values()) - time())
+
+
+def rate_limit_until(request, crawl_id, snapshot_id, retry_at):
+    from archivebox.misc.db import uses_crawl_claims
+
+    now = time()
+    if not retry_at or retry_at.timestamp() <= now:
+        if not uses_crawl_claims():
+            return None
+        # Shared queues leave the SQL row due for peers on other networks.
+        retry_at = None
+    samples = request.__dict__.setdefault("_rate_limits", {})
+    key = f"rate-limits:{crawl_id}:{retry_at.timestamp() if retry_at else 0}"
+    if key not in samples:
+        samples[key] = caches["progress"].get(key, {})
+    due = samples[key].get(str(snapshot_id))
+    return due if due and due > now * 1000 else None
+
+
 def crawl_summary(crawl_id, *, snapshot_id=None, completed=None):
     """Sample sealed snapshot metadata without adding table scans to polls."""
     key = f"progress-crawl:{crawl_id}:{snapshot_id or 'all'}"

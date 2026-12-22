@@ -195,12 +195,20 @@ def finalize_completed_snapshot(
         and snapshot.crawl.status in snapshot.crawl.RUNNABLE_STATES
         and _crawl_limit_stop_reason(snapshot.crawl) not in ("crawl_max_size", "crawl_timeout")
     ):
-        type(snapshot).objects.filter(pk=snapshot.pk, status=snapshot.status, retry_at=owned_retry_at, config=snapshot.config).update(
-            status=snapshot.StatusChoices.QUEUED,
-            retry_at=retry_at,
-            downloaded_at=None,
-            modified_at=timezone.now(),
+        from archivebox.progressmonitor.collection import record_rate_limits
+
+        updated = (
+            type(snapshot)
+            .objects.filter(pk=snapshot.pk, status=snapshot.status, retry_at=owned_retry_at, config=snapshot.config)
+            .update(
+                status=snapshot.StatusChoices.QUEUED,
+                retry_at=retry_at,
+                downloaded_at=None,
+                modified_at=timezone.now(),
+            )
         )
+        if updated:
+            record_rate_limits(snapshot.crawl_id, {snapshot.pk: retry_at.timestamp()}, retry_at)
         return
     snapshot.seal(modified_at=completed_modified_at)
 

@@ -76,7 +76,10 @@ def ready_snapshots(pending, candidates, slots, admit, crawl_id):
                 break
 
     if blocked and not ready:
+        from archivebox.progressmonitor.collection import record_rate_limits
+
         earliest = min(blocked.values())
+        retry_at = None
         if uses_crawl_claims():
             # Bound the scheduler's SQL exclusion list even for very long delays.
             if len(deferred_crawls) >= 512:
@@ -85,5 +88,7 @@ def ready_snapshots(pending, candidates, slots, admit, crawl_id):
         else:
             # Recheck the batch at its first deadline. The original queryset
             # excludes leased work, cancellation and concurrent rescheduling.
-            pending.filter(pk__in=blocked).update(retry_at=datetime.fromtimestamp(earliest, UTC))
+            retry_at = datetime.fromtimestamp(earliest, UTC)
+            pending.filter(pk__in=blocked).update(retry_at=retry_at)
+        record_rate_limits(crawl_id, blocked, retry_at)
     return ready

@@ -9,38 +9,47 @@ DAY = "day:global"
 
 @pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize(
-    "algorithm,domain,scope",
+    "algorithm,domain,scope,wildcard,other_domain",
     [
-        ("urls-one-by-one", "postgresql.org", MINUTE),
-        ("urls-all-at-once", "sqlite.org", "min:global"),
-        ("urls-one-by-one", "mozilla.org", "day:iface__ip_public"),
-        ("urls-all-at-once", "wikipedia.org", DAY),
+        ("urls-one-by-one", "postgresql.org", MINUTE, False, "python.org"),
+        ("urls-all-at-once", "sqlite.org", "min:global", False, "rust-lang.org"),
+        ("urls-one-by-one", "mozilla.org", "day:iface__ip_public", False, "linuxfoundation.org"),
+        ("urls-all-at-once", "wikipedia.org", DAY, False, "debian.org"),
+        ("urls-all-at-once", "django-cms.org", MINUTE, True, "djangoproject.com"),
+        ("urls-one-by-one", "w3.org", "min:global", True, "w3schools.com"),
+        ("urls-all-at-once", "gnu.org", "day:iface__ip_public", True, "fsf.org"),
+        ("urls-one-by-one", "kernel.org", DAY, True, "kernelnewbies.org"),
     ],
 )
-def test_bandwidth_refills_from_another_site(crawl, algorithm, domain, scope):
+def test_bandwidth_refills_from_another_site(crawl, algorithm, domain, scope, wildcard, other_domain, admin_client):
+    from django.urls import reverse
     from django.utils import timezone
+    from archivebox.tests.conftest import ADMIN_TEST_HOST
     from archivebox.core.models import Snapshot
     from archivebox.workers.runner import CrawlRunner
     from archivebox.config.common import get_config
     from archivebox.machine.models import Machine
     from archivebox.personas.models import Persona
 
-    crawl.persona = Persona.objects.create(name=algorithm, config={"DOMAIN_RATE_LIMITS": {domain: {scope: 1}}})
+    # Exercise each scope both as a wildcard and a domain override.
+    target = "*" if wildcard else domain
+    crawl.persona = Persona.objects.create(name=algorithm, config={"DOMAIN_RATE_LIMITS": {target: {scope: 1}}})
     crawl.save()
     machine = Machine.objects.get(pk=Machine.current().pk)
     machine.config = {"DOMAIN_RATE_LIMITS": {"*": {MINUTE: 120}, domain: {MINUTE: 5, DAY: 900}}}
-    assert get_config(machine=machine, crawl=crawl)["DOMAIN_RATE_LIMITS"] == {
-        "*": {MINUTE: 120},
-        domain: {**machine.config["DOMAIN_RATE_LIMITS"][domain], scope: 1},
-    }
+    expected = dict(machine.config["DOMAIN_RATE_LIMITS"])
+    expected[target] = {**expected[target], scope: 1}
+    assert get_config(machine=machine, crawl=crawl)["DOMAIN_RATE_LIMITS"] == expected
     first, second, other = (
         Snapshot.objects.create(crawl=crawl, url=url, retry_at=timezone.now(), status="queued")
-        for url in (f"https://www.{domain}/about.html", f"https://www.{domain}/docs.html", "https://www.python.org/")
+        for url in (f"https://www.{domain}/about.html", f"https://www.{domain}/docs.html", f"https://www.{other_domain}/")
     )
     runner = CrawlRunner(crawl, config_overrides={"CRAWL_ALGORITHM": algorithm})
     try:
         runner.load_run_state()
-        assert runner.base_config["DOMAIN_RATE_LIMITS"] == {"*": {MINUTE: 2000}, domain: {scope: 1}}
+        expected = {"*": {MINUTE: 2000}}
+        expected.setdefault(target, {})[scope] = 1
+        assert runner.base_config["DOMAIN_RATE_LIMITS"] == expected
         assert runner.admit_snapshot
         assert runner.pending_snapshot_ids([], 0) == []
         assert runner.pending_snapshot_ids([], 3) == [first.pk, other.pk]
@@ -48,6 +57,15 @@ def test_bandwidth_refills_from_another_site(crawl, algorithm, domain, scope):
         second.refresh_from_db()
         assert second.status == "queued" and second.retry_at > timezone.now()
         assert (second.retry_at - timezone.now()).total_seconds() == pytest.approx(86400 if scope.startswith("day:") else 60, abs=1)
+        # Another queued snapshot can have the same timestamp for an unrelated reason.
+        Snapshot.objects.filter(pk=other.pk).update(retry_at=second.retry_at)
+        until = int(second.retry_at.timestamp() * 1000)
+        page = admin_client.get("/admin/core/snapshot/", HTTP_HOST=ADMIN_TEST_HOST)
+        assert page.content.count(f'data-rate-limited-until="{until}"'.encode()) == 1
+        progress = admin_client.get(reverse("live_progress"), HTTP_HOST=ADMIN_TEST_HOST).json()
+        active = next(c for c in progress["active_crawls"] if c["id"] == str(crawl.pk))
+        delayed = next(row for row in active["active_snapshots"] if row[0] == str(second.pk))
+        assert delayed[3:] == ["queued", until]
     finally:
         asyncio.run(runner.bus.destroy(clear=False))
 
@@ -92,15 +110,19 @@ def test_domain_rate_limits_editor(admin_client):
     url = "/admin/bandwidth/?tab=limits"
     page = admin_client.get(url, HTTP_HOST=ADMIN_TEST_HOST)
     assert b"Domain Rate Limits" in page.content and b'value="2000"' in page.content
+    assert b"Req / per minute / per ArchiveBox IP" in page.content
     data = {
         "domain": ["*", "sqlite.org"],
         MINUTE: ["2000", "120"],
-        DAY: ["", "5000"],
-        "min:global": ["", ""],
-        "day:iface__ip_public": ["", ""],
+        DAY: ["12000", "5000"],
+        "min:global": ["3000", ""],
+        "day:iface__ip_public": ["6000", "0"],
     }
     assert admin_client.post(url, data, HTTP_HOST=ADMIN_TEST_HOST).status_code == 302
-    assert Machine.current().config["DOMAIN_RATE_LIMITS"] == {"*": {MINUTE: 2000}, "sqlite.org": {MINUTE: 120, DAY: 5000}}
+    assert Machine.current().config["DOMAIN_RATE_LIMITS"] == {
+        "*": {MINUTE: 2000, "min:global": 3000, "day:iface__ip_public": 6000, DAY: 12000},
+        "sqlite.org": {MINUTE: 120, DAY: 5000, "day:iface__ip_public": 0},
+    }
     data[MINUTE][1] = "-1"
     assert admin_client.post(url, data, HTTP_HOST=ADMIN_TEST_HOST).status_code == 400
     assert Machine.current().config["DOMAIN_RATE_LIMITS"]["sqlite.org"][MINUTE] == 120

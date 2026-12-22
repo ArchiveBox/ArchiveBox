@@ -709,6 +709,22 @@
 
     let expandedSnapshot = '';
     let focusSnapshot = '';
+    function rateLimitLabel(until) {
+        const seconds = Math.ceil((until - serverNowMs()) / 1000);
+        if (seconds <= 0) return 'queued';
+        const [unit, suffix] = seconds >= 86400 ? [86400, 'd'] : seconds >= 3600 ? [3600, 'h'] : seconds >= 60 ? [60, 'm'] : [1, 's'];
+        return `[rate limited: ~${Math.round(seconds / unit)}${suffix}]`;
+    }
+
+    // Both views share the server clock and existing tick. Never poll for an ETA.
+    function updateRateLimitBadges() {
+        document.querySelectorAll('[data-rate-limited-until]').forEach(badge => {
+            const label = rateLimitLabel(badge.dataset.rateLimitedUntil);
+            if (label === 'queued') badge.removeAttribute('data-rate-limited-until');
+            if (badge.textContent !== label) badge.textContent = label;
+        });
+    }
+
     function renderSnapshot(snapshot) {
         if (Array.isArray(snapshot)) {
             snapshot = {
@@ -716,6 +732,7 @@
                 url: snapshot[1],
                 title: snapshot[2],
                 status: snapshot[3] || 'queued',
+                rate_limited_until: snapshot[4],
             };
         }
         const statusIcon = '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/></svg>';
@@ -737,14 +754,17 @@
             const queuedUrl = snapshot.full_url || snapshot.url || '(no URL)';
             const queuedTooltip = (snapshot.title && snapshot.title !== queuedUrl ? `${snapshot.title}\n${queuedUrl}` : queuedUrl)
                 + (isInterruptedWaiting ? '\nInterrupted: will be captured again from scratch when its crawl runs' : '');
-            const queuedBadge = isInterruptedWaiting ? 'interrupted' : 'queued';
+            const until = snapshot.rate_limited_until;
+            const queuedBadge = until > serverNowMs()
+                ? `<span data-rate-limited-until="${Number(until)}">${rateLimitLabel(until)}</span>`
+                : renderStatusBadge(isInterruptedWaiting ? 'interrupted' : 'queued');
             return `
             <div class="snapshot-item queued-compact" data-snapshot-id="${escapeAttr(snapshot.id || '')}">
                 <div class="snapshot-header">
                     <a class="snapshot-header-link" href="${adminUrl}" title="${escapeAttr(queuedTooltip)}">
                         <span class="snapshot-queued-icon"></span>
                         <span class="snapshot-queued-label">${escapeHtml(queuedUrl)}</span>
-                        ${renderStatusBadge(queuedBadge)}
+                        ${queuedBadge}
                     </a>
                     ${cancelBtn}
                 </div>
@@ -1361,7 +1381,10 @@
                     idleMessage.style.color = '#b4232a';
                     return;
                 }
-                if (data.rows) window.archiveboxLibraryLayout.updateRows(data.rows);
+                if (data.rows) {
+                    window.archiveboxLibraryLayout.updateRows(data.rows);
+                    updateRateLimitBadges();
+                }
                 monitor.classList.toggle('is-guest', data.is_admin === false);
                 // An empty live snapshot has no cards to update. Load its final
                 // server-rendered results once, without interrupting opened files.
@@ -1670,6 +1693,7 @@
     viewportObserver.observe(detailPanel);
     viewportObserver.observe(screencastPanel);
     document.addEventListener('visibilitychange', visibilityChanged);
+    updateRateLimitBadges();
     const durationInterval = setInterval(() => {
         if (!monitor.isConnected) {
             badgeObserver.disconnect();
@@ -1680,6 +1704,7 @@
             clearInterval(durationInterval);
             return;
         }
+        updateRateLimitBadges();
         if (detailsVisible()) updateDurationBadges();
     }, 1000);
 })();

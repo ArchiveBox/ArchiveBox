@@ -1448,6 +1448,7 @@ class SnapshotAdmin(SearchResultsAdminMixin, ConfigEditorMixin, BaseModelAdmin):
                 "crawl_id",
                 "title",
                 "status",
+                "retry_at",
                 "fs_version",
                 "output_size",
                 "permissions",
@@ -1872,6 +1873,12 @@ class SnapshotAdmin(SearchResultsAdminMixin, ConfigEditorMixin, BaseModelAdmin):
 
         if obj.status == obj.StatusChoices.STARTED:
             return obj.progress_bar(stats)
+
+        if obj.status == obj.StatusChoices.QUEUED:
+            from archivebox.progressmonitor.collection import rate_limit_until
+
+            if until := rate_limit_until(self.request, obj.crawl_id, obj.pk, obj.retry_at):
+                return format_html('<span class="snapshot-status-queued" data-rate-limited-until="{}">queued</span>', str(until))
 
         # Status badge colors
         status_colors = {

@@ -926,6 +926,26 @@
     align-items: center;
     gap: 8px;
 }
+#content #result_list td.field-status_with_progress:has([data-rate-limited-until]) {
+    width: 126px;
+    max-width: 126px;
+}
+@container snapshot-results (max-width: 900px) or style(--compact-snapshot-rows: 1) {
+    #content #result_list td.field-status_with_progress:has([data-rate-limited-until]) {
+        width: auto;
+        margin-left: 4px;
+    }
+}
+span[data-rate-limited-until] {
+    display: inline-block;
+    white-space: nowrap;
+    padding: 2px 6px;
+    border-radius: 6px;
+    color: #9a3412;
+    background: #ffedd5;
+    font: 600 11px/16px system-ui, sans-serif;
+    font-variant-numeric: tabular-nums;
+}
 #progress-monitor .snapshot-queued-icon {
     flex: 0 0 6px;
     height: 6px;

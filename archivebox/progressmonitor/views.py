@@ -34,6 +34,7 @@ from archivebox.plugins.discovery import (
     get_snapshot_role_result,
 )
 from archivebox.plugins.selection import parse_plugin_selection
+from archivebox.progressmonitor.collection import rate_limit_until
 
 
 _SEED_PREVIEW_LENGTH = 4096
@@ -207,7 +208,7 @@ def _list_progress(request, *, public=False):
         rows = public_snapshots_queryset(rows)
     elif not request.user.is_superuser:
         rows = rows.filter(crawl__created_by=request.user)
-    rows = rows.select_related("crawl__created_by").only(*PublicIndexView()._base_public_snapshot_fields())
+    rows = rows.select_related("crawl__created_by").only(*PublicIndexView()._base_public_snapshot_fields(), "retry_at")
     summaries = load_snapshot_list_results(rows, images_only=True)
     order = get_snapshot_thumbnail_card_order()
     primary = get_snapshot_role_names("primary_preview")
@@ -216,7 +217,8 @@ def _list_progress(request, *, public=False):
     admin.request = request
     result = {}
     for row in rows:
-        if row.status == "queued" and not any(row.live_preview):
+        until = row.status == "queued" and not public and rate_limit_until(request, row.crawl_id, row.pk, row.retry_at)
+        if row.status == "queued" and not until and not any(row.live_preview):
             continue
         summary = summaries[row.pk]
         row._admin_output_results = summary.results
@@ -251,7 +253,7 @@ def _list_progress(request, *, public=False):
         files = admin.files(row) if count != old_count else None
         # A preview can arrive before the first hook starts. Do not assign
         # a completion percentage until the runner knows the actual hook count.
-        bar = '<progress title="Queued"></progress>' if row.status == "queued" else admin.status_with_progress(row)
+        bar = '<progress title="Queued"></progress>' if row.status == "queued" and not until else admin.status_with_progress(row)
         result[str(row.pk)] = [row.status, bar, row.title or title, path, files, f"{count}:{image}", kind]
     return result
 
@@ -751,6 +753,7 @@ def live_progress_view(request, *, authorized_snapshot=None):
             "crawl_id_str",
             "title",
             "status",
+            "retry_at",
             # A QUEUED row whose hooks already spawned (or ?all_plugins=1) gets
             # the full payload, whose view_url needs the archive path columns.
             "fs_version",
@@ -1339,7 +1342,9 @@ def live_progress_view(request, *, authorized_snapshot=None):
                         str(snapshot["id"]),
                         snapshot_display_url(snapshot["url"]),
                     ]
-                    if snapshot_title:
+                    if until := rate_limit_until(request, snapshot["crawl_id"], snapshot["id"], snapshot["retry_at"]):
+                        compact_snapshot.extend((snapshot_title or "", "queued", until))
+                    elif snapshot_title:
                         compact_snapshot.append(snapshot_title)
                     active_snapshots_for_crawl.append(compact_snapshot)
                     continue
