@@ -178,6 +178,40 @@ def test_runner_measures_active_growth_without_crediting_idle_memory(crawl):
 
 
 @pytest.mark.django_db(transaction=True)
+def test_snapshot_preflight_keeps_database_on_orm_thread_and_preparation_closes_its_connection(crawl):
+    from threading import current_thread
+    from django.db.backends.signals import connection_created
+    from archivebox.core.models import Snapshot
+    from archivebox.workers.runner import CrawlRunner
+
+    snapshot = Snapshot.objects.create(crawl=crawl, url="https://www.python.org/about/", status="queued")
+    runner = CrawlRunner(crawl)
+    owner = current_thread()
+    workers = []
+
+    def opened(**kwargs):
+        if current_thread() is not owner:
+            workers.append(kwargs["connection"])
+
+    try:
+        runner.load_run_state()
+        # async_to_sync runs Django's thread-sensitive work on this thread.
+        # Resolving the output path must not reconnect from asyncio's file pool.
+        connection_created.connect(opened)
+        payload = async_to_sync(runner.load_snapshot_payload)(str(snapshot.id), prepare=False)
+        assert payload["output_dir"] == str(snapshot.output_dir)
+        assert not workers
+        # The actual preparation checks permissions and cache candidates.
+        # Its connection must not leak into the next job on the pool.
+        prepared = async_to_sync(asyncio.to_thread)(payload["_prepare"])
+        assert payload["output_dir"] == prepared["output_dir"]
+        assert workers and all(db.connection is None for db in workers)
+    finally:
+        connection_created.disconnect(opened)
+        asyncio.run(runner.bus.destroy(clear=False))
+
+
+@pytest.mark.django_db(transaction=True)
 def test_snapshot_payload_keeps_unbounded_content_out_of_hook_environment():
     from archivebox.base_models.models import get_or_create_system_user_pk
     from archivebox.crawls.models import Crawl

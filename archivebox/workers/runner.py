@@ -1500,7 +1500,8 @@ class CrawlRunner:
         from archivebox.core.models import Snapshot
 
         def load_context():
-            snapshot = Snapshot.objects.select_related("crawl", "crawl__created_by", "crawl__persona").get(id=snapshot_id)
+            snapshots = Snapshot.objects.select_related("crawl__created_by", "crawl__persona")
+            snapshot = snapshots.get(id=snapshot_id)
             from archivebox.api.webhook_events import emit_event
 
             # Once per admission, before native config and Persona preparation.
@@ -1512,7 +1513,9 @@ class CrawlRunner:
                 if snapshot.status in Snapshot.RUNNABLE_STATES:
                     emit_event(snapshot, "BEFORE_QUEUE")
                     emit_event(snapshot, "BEFORE_CAPTURE")
-                    snapshot.refresh_from_db()
+                    # A plain refresh drops the joined owner and persona. Path
+                    # resolution would then query Django from a file worker.
+                    snapshot.refresh_from_db(from_queryset=snapshots)
                 self._prepared_webhook_snapshots.add(snapshot_id)
             from archivebox.personas.models import Persona
 
@@ -1540,10 +1543,6 @@ class CrawlRunner:
             # thread used by unrelated result writes. Keep ORM reads above and
             # use this snapshot's materialized context, not mutable runner state.
             if create_outputs:
-                # Re-read persisted privacy immediately before hook preparation;
-                # config defaults/overrides must never grant external disclosure.
-                snapshot.refresh_from_db(fields=["permissions"])
-
                 # Restore the same inputs for every recapture. Each plugin
                 # owns how it uses and overwrites its previous files.
                 if "archive_remote" in settings.STORAGES and has_results:
@@ -1621,10 +1620,24 @@ class CrawlRunner:
                 "_snapshot": snapshot,
             }
 
+        def prepare_capture():
+            from django.db import close_old_connections
+
+            # Cache lookup and remote restoration run outside the ORM thread.
+            # Pool threads can sit idle for a whole capture between uses.
+            close_old_connections()
+            try:
+                # Re-read persisted privacy immediately before hook preparation.
+                # Config defaults and overrides must never grant disclosure.
+                snapshot.refresh_from_db(fields=["permissions"])
+                return prepare_payload()
+            finally:
+                close_old_connections()
+
         if prepare:
-            return await asyncio.to_thread(prepare_payload)
+            return await asyncio.to_thread(prepare_capture)
         payload = await asyncio.to_thread(prepare_payload, create_outputs=False)
-        payload["_prepare"] = prepare_payload
+        payload["_prepare"] = prepare_capture
         return payload
 
     async def run_crawl(self, root_snapshot_id: str, snapshot_ids: list[str]) -> None:
