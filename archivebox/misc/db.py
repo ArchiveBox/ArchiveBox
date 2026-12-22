@@ -950,19 +950,10 @@ def migration_name(label: str) -> str:
     return label
 
 
-@enforce_types
-def migration_state(
-    out_dir: Path = CONSTANTS.DATA_DIR,
-    *,
-    record_replacements: bool = False,
-    serving: bool = False,
-    guard_write: bool = False,
-    wait: bool = False,
-) -> tuple[list[str], list[str], dict[str, str]]:
-    """Cheaply compare migration files to django_migrations without invoking migrate."""
+def _migration_history(*, serving=False, guard_write=False, wait=False):
+    """Return the history needing Django's replacement-aware graph, or None for an exact match."""
     from django.apps import apps
     from django.db import DatabaseError, connection
-    from django.db.migrations.loader import MigrationLoader
     from django.db.migrations.recorder import MigrationRecorder
 
     app_labels = frozenset(app_config.label for app_config in apps.get_app_configs())
@@ -1003,7 +994,27 @@ def migration_state(
     # Any difference needs Django's full replacement-aware graph below: a new
     # squash, partial upgrade, removed original, or downgrade is never guessed.
     if disk_names <= recorded and recorded - disk_names <= HISTORICAL_GHOST_MIGRATIONS:
+        return None
+    return app_labels, recorded
+
+
+@enforce_types
+def migration_state(
+    out_dir: Path = CONSTANTS.DATA_DIR,
+    *,
+    record_replacements: bool = False,
+    serving: bool = False,
+    guard_write: bool = False,
+    wait: bool = False,
+) -> tuple[list[str], list[str], dict[str, str]]:
+    """Cheaply compare migration files to django_migrations without invoking migrate."""
+    from django.db import connection
+    from django.db.migrations.loader import MigrationLoader
+
+    history = _migration_history(serving=serving, guard_write=guard_write, wait=wait)
+    if history is None:
         return [], [], {}
+    app_labels, recorded = history
 
     # Django resolves replacements against the actual applied history: a fresh
     # collection uses the squash, a partial upgrade uses the originals, and a
@@ -1115,6 +1126,12 @@ def apply_migrations(
     """Apply pending Django migrations"""
     from django.core.management import call_command
 
+    # Every container starts with init. An exclusive lock, even for a no-op,
+    # interrupts peer uploads and turns the whole site read-only. Only skip
+    # when every migration (including replacement records) already matches.
+    # A peer in progress still owns the lock and we must recheck after it.
+    if not migration_in_progress() and _migration_history() is None:
+        return []
     with migration_lock(stdout=stderr or stdout):
         # A completed original chain still needs Django's replacement record.
         # Keep init's no-schema-work fast path, but finish that bookkeeping so

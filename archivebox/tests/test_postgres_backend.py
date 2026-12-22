@@ -540,6 +540,18 @@ from archivebox.crawls.models import Crawl
 from archivebox.misc.checks import migration_notice
 from archivebox.misc.db import apply_migrations, migration_lock
 
+# An up-to-date init must not briefly make every other worker read-only.
+from django.test.utils import CaptureQueriesContext
+from pathlib import Path
+lock = Path(settings.DATABASES["default"]["NAME"]).with_name("migrate.lock")
+if connection.vendor == "sqlite":
+    before = lock.stat().st_mtime_ns
+with CaptureQueriesContext(connection) as queries:
+    assert apply_migrations() == []
+assert not any("pg_advisory_lock(" in q["sql"] for q in queries)
+if connection.vendor == "sqlite":
+    assert lock.stat().st_mtime_ns == before
+
 browser = Client(enforce_csrf_checks=True, HTTP_HOST='admin.archivebox.localhost:8000')
 def submit(path, **fields):
     return browser.post(path, {**fields, 'csrfmiddlewaretoken': browser.cookies[settings.CSRF_COOKIE_NAME].value})
