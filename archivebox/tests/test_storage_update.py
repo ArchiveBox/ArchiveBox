@@ -22,8 +22,7 @@ def bucket(settings, tmp_path):
 
 
 @pytest.mark.django_db(transaction=True)
-@pytest.mark.parametrize("partial_inventory", [False, True])
-def test_index_only_reads_remote_files_without_restoring_or_rewriting(snapshot, bucket, initialized_archive, partial_inventory):
+def test_index_only_reads_remote_files_without_restoring_or_rewriting(snapshot, bucket, initialized_archive):
     import json
     import sqlite3
 
@@ -40,31 +39,28 @@ def test_index_only_reads_remote_files_without_restoring_or_rewriting(snapshot, 
     assert snapshot.seal()
     remote = bucket / snapshot.output_dir.relative_to(CONSTANTS.ARCHIVE_DIR)
     selected = type(snapshot).objects.filter(pk=snapshot.pk)
-    if partial_inventory:
-        # A responses manifest is a plugin output, not the publication marker.
-        (remote / "responses").mkdir(parents=True)
-        (remote / "responses/index.jsonl").write_text("{}\n")
-        rescan_snapshot(snapshot, storages["archive"])
-        assert run_jobs(selected, ["--index-only"]) == 1
     (remote / "readability").mkdir(parents=True)
     (remote / "readability/article.txt").write_text("Clementine")
+    rescan_snapshot(snapshot, storages["archive"])
+    # The manifest exists in the bucket but has no File row. Only an
+    # explicit rescan or the uploader can publish it to other nodes.
+    (remote / "index.jsonl").write_text(json.dumps(snapshot.to_json()) + "\n")
+    assert run_jobs(selected, ["--index-only"]) == 1
+    assert list(File.objects.filter(snapshot=snapshot).values_list("path", flat=True)) == [
+        (remote / "readability/article.txt").relative_to(bucket).as_posix(),
+    ]
     # Live page markers are recorded before the browser closes. They are
     # absent when a peer fetches the archived text from object storage.
     (remote / "chrome").mkdir()
     for name in ("url.txt", "target_id.txt"):
         (remote / "chrome" / name).write_text("runtime")
-    (remote / "index.jsonl").write_text(json.dumps(snapshot.to_json()) + "\n")
-    if not partial_inventory:
-        rescan_snapshot(snapshot, storages["archive"])
+    rescan_snapshot(snapshot, storages["archive"])
     for name in ("url.txt", "target_id.txt"):
         (remote / "chrome" / name).unlink()
     before = selected.values().get()
     files = list(File.objects.filter(snapshot=snapshot).order_by("pk").values())
-    if partial_inventory:
-        assert len(files) == 1 and files[0]["path"].endswith("/responses/index.jsonl")
-    else:
-        assert len(files) == 4
-        assert {row["path"].rsplit("/", 1)[1] for row in files} == {"index.jsonl", "article.txt", "url.txt", "target_id.txt"}
+    assert len(files) == 4
+    assert {row["path"].rsplit("/", 1)[1] for row in files} == {"index.jsonl", "article.txt", "url.txt", "target_id.txt"}
     assert run_jobs(selected, ["--index-only"]) == 0
     with sqlite3.connect(initialized_archive / "search.sqlite3") as db:
         assert db.execute("SELECT snapshot_id FROM search_index WHERE search_index MATCH 'clementine'").fetchall() == [(snapshot.pk.hex,)]
