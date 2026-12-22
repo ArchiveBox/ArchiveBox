@@ -1,0 +1,21 @@
+archivebox/progressmonitor/collection.py
+  s_3edee46b0f31d6::t_88630285820d14 16,22-23,137-146
+archivebox/tests/test_ui_snapshot_pagination.py
+  s_3edee46b0f31d6::t_20cc1497890a6e 64-65,67,72-73,76-84,102
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "fbb33355d589cf9fffcd7c7f13de440ac0fbe2da",
+  "prompts": {},
+  "sessions": {
+    "s_3edee46b0f31d6": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a28380-f9c0-78b0-892c-7fe6b1158a07",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
