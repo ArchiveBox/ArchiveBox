@@ -45,12 +45,14 @@ def test_breadth_first_fills_slots_from_different_hosts_at_the_same_depth(crawl)
     from archivebox.workers.runner import CrawlRunner
 
     now = timezone.now()
+    # Admission reserves starts across crawls on the same public IP. Keep
+    # these hosts separate from the one-start limits in test_bandwidth_limits.
     first, second, other, deeper = (
         Snapshot.objects.create(crawl=crawl, url=url, depth=depth, created_at=now, retry_at=now).pk
         for url, depth in [
-            ("https://www.postgresql.org/about/", 0),
-            ("https://www.postgresql.org/docs/", 0),
-            ("https://www.sqlite.org/about.html", 0),
+            ("https://duckdb.org/why_duckdb", 0),
+            ("https://duckdb.org/docs/", 0),
+            ("https://mariadb.org/about/", 0),
             ("https://www.ruby-lang.org/en/", 1),
         ]
     )
