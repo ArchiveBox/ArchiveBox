@@ -1,0 +1,29 @@
+archivebox/crawls/locks.py
+  s_cbdca2b452bda0::t_98435786f6f94d 202-207
+archivebox/workers/runner.py
+  s_a229c5e6d7a13b::t_431d49e444a860 3377-3384
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "adfef97bd9c7e91535d3c0fbd018be4e065f1a0d",
+  "prompts": {},
+  "sessions": {
+    "s_a229c5e6d7a13b": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a29cdc-5454-74c3-a8b2-c7640adaf946",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    },
+    "s_cbdca2b452bda0": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2833e-00e5-77a2-9dfc-27f323d09db5",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
