@@ -159,6 +159,40 @@ def test_rescan_commits_large_inventories_in_batches(snapshot, bucket):
 
 
 @pytest.mark.django_db
+def test_remote_metadata_survives_upload_and_rescan(snapshot, bucket):
+    from archivebox.storage.maintenance import update_storage
+
+    root = snapshot.output_dir
+    proof = root / "opentimestamps/hashes.json.ots"
+    proof.parent.mkdir(parents=True, exist_ok=True)
+    proof.write_bytes((Path(__file__).parent / "fixtures/legacy_proofs/opentimestamps/stamp-tc1mgx85" / proof.name).read_bytes())
+    result = snapshot.archiveresult_set.create(
+        plugin="opentimestamps",
+        status="succeeded",
+        output_files={proof.name: {"size": proof.stat().st_size, "mimetype": "application/vnd.opentimestamps.ots"}},
+    )
+    assert snapshot.seal()
+    snapshot.write_index_jsonl()
+    selected = type(snapshot).objects.filter(pk=snapshot.pk)
+    update_storage(selected, "upload", batch_size=1)
+    files = File.objects.filter(snapshot=snapshot, archiveresult=result)
+    assert files.get().mimetype == "application/vnd.opentimestamps.ots"
+    files.delete()
+    snapshot.archiveresult_set.filter(pk=result.pk).update(output_files={proof.name: {"size": 1, "mimetype": ""}})
+    update_storage(selected, "rescan", batch_size=1)
+    result.refresh_from_db()
+    assert files.get().mimetype == result.output_files[proof.name]["mimetype"] == "application/vnd.opentimestamps.ots"
+    assert files.get().size == result.output_files[proof.name]["size"] == proof.stat().st_size
+    # Backfill on a peer with an interrupted restore must leave both
+    # verified copies of the metadata alone.
+    published = proof.stat().st_size
+    proof.write_bytes(proof.read_bytes()[:10])
+    update_storage(selected, "backfill", batch_size=1)
+    result.refresh_from_db()
+    assert result.output_files[proof.name]["size"] == files.get().size == published
+
+
+@pytest.mark.django_db
 def test_storage_update(snapshot, bucket):
     from archivebox.storage.maintenance import update_storage
 
@@ -1454,3 +1488,66 @@ def test_layout_migration_preserves_published_manifest(snapshot, bucket, setting
     assert (root / "index.jsonl").read_bytes() == original
     assert upload_capture(snapshot, archive_storage())
     assert (bucket / root.relative_to(CONSTANTS.ARCHIVE_DIR) / "index.jsonl").read_bytes() == original
+
+
+@pytest.mark.django_db(transaction=True)
+def test_capture_and_reimport_files(initialized_archive, browser_runtime, httpserver):
+    """Exercise real producers, Chrome cleanup, registration and portable recovery."""
+    import json
+    import shutil
+
+    from archivebox.core.models import ArchiveResult, Snapshot
+    from archivebox.tests.conftest import capture_replay_page, run_archivebox_cmd
+    from archivebox.tests.test_orm_helpers import use_archivebox_db
+
+    root = initialized_archive
+    url, env, _ = capture_replay_page(root, httpserver, browser_runtime)
+    with use_archivebox_db(root):
+        snapshot = Snapshot.objects.get(url=url, status="sealed")
+        results = ArchiveResult.objects.filter(snapshot=snapshot)
+        assert results.filter(plugin="screenshot", status="succeeded").exists()
+        assert results.filter(plugin="chrome", status="succeeded").exists()
+        directory = next((root / "archive/users").glob(f"*/snapshots/*/*/{snapshot.pk.hex}"))
+        index = directory / "index.jsonl"
+        records = [json.loads(line) for line in index.read_text().split("\n") if line]
+        canonical = {str(r.pk) for r in results}
+        # Older hook stdout is retained before the Crawl. Compare the final
+        # records by UUID so missing results cannot silently pass this check.
+        saved = {r["id"]: r for r in records if r.get("type") == "ArchiveResult" and r.get("id") in canonical}
+        assert saved.keys() == canonical
+        for result in results:
+            assert saved[str(result.pk)].get("output_files", {}) == result.output_files
+            if result.plugin == "chrome":
+                for path, metadata in result.output_files.items():
+                    file = directory / "chrome" / path.removeprefix("chrome/")
+                    assert file.stat().st_size == metadata["size"]
+        assert File.objects.filter(snapshot=snapshot, archiveresult__plugin="screenshot").exists()
+
+    restored = root / "restored"
+    restored.mkdir()
+    run_archivebox_cmd(["init", "--quick"], cwd=restored, env=env, check=True)
+    shutil.copytree(root / "archive/users", restored / "archive/users", symlinks=True, dirs_exist_ok=True)
+    first_pass = None
+    for attempt in range(2):
+        run_archivebox_cmd(["update", "--rescan", "--migrate-only"], cwd=restored, env=env, check=True)
+        run_archivebox_cmd(["update", "--storage", "backfill"], cwd=restored, env=env, check=True)
+        with use_archivebox_db(restored):
+            results = ArchiveResult.objects.filter(snapshot_id=snapshot.pk)
+            assert {str(r.pk) for r in results} == canonical
+            files = {
+                name: (pk, size, mime)
+                for name, pk, size, mime in File.objects.filter(snapshot_id=snapshot.pk).values_list("path", "pk", "size", "mimetype")
+            }
+            assert files
+            for name, (_, size, mime) in files.items():
+                assert (restored / "archive" / name).stat().st_size == size
+            for result in results:
+                for key, info in result.output_files.items():
+                    path = result.output_file_path(key, output_file_map=result.output_files)
+                    name = (directory / path).relative_to(root / "archive").as_posix()
+                    if name in files:
+                        assert files[name][1:] == (info["size"], info["mimetype"])
+            if attempt:
+                assert files == first_pass
+            else:
+                first_pass = files

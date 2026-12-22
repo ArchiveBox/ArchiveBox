@@ -3,9 +3,11 @@ import os
 from collections import defaultdict
 from itertools import batched
 
-from abx_dl.output_files import guess_mimetype
+from abx_dl.output_files import OutputManifest, guess_mimetype
+from django.conf import settings
 from django.db import connections, models, transaction
 from django.db.models import F
+from django.utils import timezone
 from django.utils.encoding import repercent_broken_unicode
 
 from archivebox.config.constants import CONSTANTS
@@ -14,6 +16,96 @@ from archivebox.misc.db import sqlite_immediate_transaction_mode
 from archivebox.uuid_compat import uuid7
 
 from .backends import valid_name
+
+
+def output_mimetype(name, info):
+    # .ots is also an OpenDocument spreadsheet template. Only the proof
+    # produced by OpenTimestamps has a known type independent of the host.
+    if name.startswith("opentimestamps/") and name.endswith("/hashes.json.ots"):
+        return "application/vnd.opentimestamps.ots"
+    return info.get("mimetype") or guess_mimetype(name)
+
+
+# Chrome's getChromeSessionArtifactPaths() is deliberately cleaned up when
+# the browser exits. These are readiness signals, never proof of saved bytes.
+_CHROME_SESSION_FILES = frozenset(
+    f"chrome/{name}" for name in ("browser.json", "cdp_url.txt", "target_id.txt", "url.txt", "navigation.json", "chrome.pid")
+)
+
+
+def reconcile_result_files(results, *, root=None, observed=None, complete=False):
+    """Reconcile reported references, never add files from another hook."""
+    from abx_plugins.plugins.base.filesystem import resolve_contained_file
+
+    # At seal a listener may have reported a file while another hook was
+    # still writing it. Only stat shared paths, once, after cleanup. Backfill
+    # already has verified sizes from its walk, including single-owner files.
+    if observed is None:
+        assert root is not None
+        shared = set()
+        files = manifest_files(((r.pk, r.plugin, r.output_files) for r in results), shared=shared)
+        observed = {}
+        for name in shared | (_CHROME_SESSION_FILES & files.keys()):
+            _, info = files[name]
+            try:
+                with resolve_contained_file(root, name) as (_, stat):
+                    observed[name] = (stat.st_size, output_mimetype(name, info))
+            except (FileNotFoundError, NotADirectoryError, ValueError):
+                # A missing local copy is not evidence of a zero-byte file.
+                continue
+
+    changed = False
+    for result in results:
+        files = result.output_files
+        if not isinstance(files, dict):
+            continue
+        dirty = False
+        removed = []
+        for key, info in files.items():
+            if not isinstance(info, dict) or info.get("is_dir") or info.get("mimetype") == "inode/directory":
+                continue
+            if isinstance(info.get("upload"), dict) and info["upload"].get("complete") is False:
+                continue
+            name = result.output_file_path(key, output_file_map=files)
+            if not name:
+                continue
+            if name in observed:
+                size, mime = observed[name]
+            elif name in _CHROME_SESSION_FILES and (root is not None or complete):
+                # Drop only session markers that cleanup actually removed.
+                # Missing archived data must remain recoverable from a peer.
+                removed.append(key)
+                continue
+            elif root is not None:
+                size, mime = info.get("size"), output_mimetype(name, info)
+            else:
+                continue
+            if size is not None and size != info.get("size"):
+                info["size"] = size
+                dirty = True
+            if mime and mime != info.get("mimetype"):
+                info["mimetype"] = mime
+                dirty = True
+        if dirty or removed:
+            for key in removed:
+                del files[key]
+            manifest = OutputManifest.from_value(files)
+            # A new capture can supersede a slow filesystem walk. Never
+            # replace its metadata or apply a size delta per shared reference.
+            if (
+                not ArchiveResult.objects.using(result._state.db)
+                .filter(pk=result.pk, modified_at=result.modified_at)
+                .update(
+                    output_files=files,
+                    output_size=manifest.total_size,
+                    output_mimetypes=",".join(manifest.mimetypes),
+                    modified_at=timezone.now(),
+                )
+            ):
+                raise OSError(f"ArchiveResult {result.pk} changed during file reconciliation")
+            result.output_size = manifest.total_size
+            changed = True
+    return changed
 
 
 def storage_name(name):
@@ -40,7 +132,7 @@ def storage_name(name):
         return "/".join(parts)
 
 
-def manifest_files(results):
+def manifest_files(results, *, shared=None):
     """Resolve DB manifests even when there is no local directory or File catalog."""
     files = {}
     for result_id, plugin, raw in results:
@@ -52,7 +144,18 @@ def manifest_files(results):
                 info = manifest[key] = {}
             name = ArchiveResult._resolve_output_file_path(plugin, key, manifest)
             if name and valid_name(name) and not info.get("is_dir") and info.get("mimetype") != "inode/directory":
-                files.setdefault(name, (result_id, info))
+                if isinstance(info.get("upload"), dict) and info["upload"].get("complete") is False:
+                    continue
+                if name not in files:
+                    files[name] = result_id, info
+                    continue
+                if shared is not None:
+                    shared.add(name)
+                # Owner precedence and MIME evidence are independent. A late
+                # report with no MIME must not erase an explicit earlier type.
+                owner, previous = files[name]
+                if not previous.get("mimetype") and info.get("mimetype"):
+                    files[name] = owner, info
 
     return files
 
@@ -98,7 +201,7 @@ def migrate_local(snapshot, *, automatic=False):
     return root
 
 
-def snapshot_files(snapshot, results, *, registered=(), missing_indexes=None, owners=None):
+def snapshot_files(snapshot, results, *, registered=(), missing_indexes=None, owners=None, observed=None):
     """Only bytes in the current layout establish presence. Hooks supply ownership."""
     from .workers import local_outputs
 
@@ -138,14 +241,27 @@ def snapshot_files(snapshot, results, *, registered=(), missing_indexes=None, ow
     for name, stat in local_outputs(root, base):
         if name == key:
             continue
-        owner, info = files.get(name[len(prefix) + 1 :], (None, {}))
+        relative = name[len(prefix) + 1 :]
+        owner, info = files.get(relative, (None, {}))
+        mime = output_mimetype(relative, info)
+        if observed is not None and owner is not None:
+            observed[relative] = (stat.st_size, mime)
         yield {
             "path": storage_name(name),
             "snapshot_id": snapshot.pk,
             "archiveresult_id": owner,
             "size": stat.st_size,
-            "mimetype": info.get("mimetype") or guess_mimetype(name),
+            "mimetype": mime,
         }
+
+
+def register_local_snapshot(snapshot):
+    from .models import File
+
+    # A remote catalog currently doubles as the upload receipt. The storage
+    # worker registers those files after the PUT, never before it.
+    if "archive_remote" not in settings.STORAGES:
+        register_snapshots([snapshot], ArchiveResult, File, snapshot._state.db)
 
 
 def register_snapshots(snapshots, result_model, file_model, using, *, known=None, missing_indexes=None, owners=None):
@@ -154,7 +270,7 @@ def register_snapshots(snapshots, result_model, file_model, using, *, known=None
     results = defaultdict(list)
     rows = result_model.objects.using(using).filter(snapshot_id__in=ids).order_by(F("end_ts").desc(nulls_last=True), "-pk")
     catalog = file_model.objects.using(using).filter(snapshot_id__in=ids)
-    existing = defaultdict(set)
+    existing = defaultdict(dict)
     if known is not None and (len(ids) != 1 or known):
         raise ValueError("Expected one snapshot and an empty upload catalog")
 
@@ -165,23 +281,27 @@ def register_snapshots(snapshots, result_model, file_model, using, *, known=None
         # An upload consumes both projections in full. Avoid PostgreSQL's
         # DECLARE/FETCH/CLOSE round trips and sending the same UUID per file.
         pk = ids[0]
-        results[pk] = list(rows.values_list("pk", "plugin", "output_files"))
+        if owners is not None:
+            # Upload preflight needs only the path to result mapping.
+            results[pk] = list(rows.values_list("pk", "plugin", "output_files"))
+        else:
+            results[pk] = list(rows.only("pk", "plugin", "output_files", "modified_at"))
         # Uploads need sizes and MIME types to update metadata after successful
         # PUTs. Reuse this projection when a preview or previous attempt already
         # registered the whole snapshot, including on repeated conflicts.
         if known is None:
-            paths = set(catalog.values_list("path", flat=True))
+            paths = dict(read_catalog())
         else:
             known.update(read_catalog())
-            paths = known.keys()
+            paths = known
         if paths:
             existing[pk] = paths
     else:
         # Stream backfill pages so the ORM does not cache a second copy.
-        for snapshot_id, result_id, plugin, raw in rows.values_list("snapshot_id", "pk", "plugin", "output_files").iterator():
-            results[snapshot_id].append((result_id, plugin, raw))
-        for snapshot_id, name in catalog.values_list("snapshot_id", "path").iterator():
-            existing[snapshot_id].add(name)
+        for result in rows.only("snapshot_id", "plugin", "output_files", "modified_at").iterator():
+            results[result.snapshot_id].append(result)
+        for snapshot_id, name, size, mime in catalog.values_list("snapshot_id", "path", "size", "mimetype").iterator():
+            existing[snapshot_id][name] = (size, mime)
 
     # The upload worker needs the state before publishing rows, including
     # registrations by a different machine. Reuse this batch lookup.
@@ -190,24 +310,44 @@ def register_snapshots(snapshots, result_model, file_model, using, *, known=None
     def missing():
         for snapshot in snapshots:
             paths = existing[snapshot.pk]
-            if paths and not snapshot.fs_migration_needed:
+            if paths:
                 root = snapshot.get_storage_path_for_version(snapshot._fs_current_version())
                 prefix = root.relative_to(CONSTANTS.ARCHIVE_DIR).as_posix() + "/"
-                if any(not path.startswith(prefix) for path in paths):
+                if not snapshot.fs_migration_needed and any(not path.startswith(prefix) for path in paths):
                     from .workers import local_outputs
 
                     verified = {storage_name(name) for name, _ in local_outputs(root, CONSTANTS.ARCHIVE_DIR)} if root.is_dir() else set()
                     move_file_rows(snapshot, verified)
-                    paths = set(catalog.filter(snapshot_id=snapshot.pk).values_list("path", flat=True))
+                    paths = {
+                        name: (size, mime)
+                        for name, size, mime in catalog.filter(snapshot_id=snapshot.pk).values_list("path", "size", "mimetype")
+                    }
+            reports = results.pop(snapshot.pk, ())
+            observed = {}
             for fields in snapshot_files(
                 snapshot,
-                results.pop(snapshot.pk, ()),
+                reports if owners is not None else ((r.pk, r.plugin, r.output_files) for r in reports),
                 registered=paths,
                 missing_indexes=missing_indexes,
                 owners=owners,
+                observed=observed,
             ):
-                if fields["path"] not in paths:
+                previous = paths.get(fields["path"])
+                if previous is None:
                     yield fields
+                elif previous != (fields["size"], fields["mimetype"]):
+                    # A local cache may be incomplete. In that case only
+                    # remote rescan or a successful PUT can prove a change.
+                    if "archive_remote" in settings.STORAGES:
+                        if fields["archiveresult_id"]:
+                            observed.pop(fields["path"].removeprefix(prefix), None)
+                        continue
+                    catalog.filter(snapshot=snapshot, path=fields["path"], size=previous[0], mimetype=previous[1]).update(
+                        size=fields["size"],
+                        mimetype=fields["mimetype"],
+                    )
+            if observed and reconcile_result_files(reports, observed=observed, complete="archive_remote" not in settings.STORAGES):
+                ArchiveResult.refresh_snapshot_output_sizes({snapshot.pk})
 
     # Keep archive I/O outside transactions, even on a cold remote mount.
     seen = set()

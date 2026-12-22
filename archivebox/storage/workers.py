@@ -393,7 +393,7 @@ def _upload_capture(capture, storage, since, candidates, stack, previews, automa
     from archivebox.core.models import ArchiveResult, Snapshot
     from archivebox.crawls.models import Crawl
     from archivebox.storage.cleanup import queue_peer_cleanup
-    from archivebox.storage.inventory import register_files, register_snapshots, storage_name
+    from archivebox.storage.inventory import output_mimetype, register_files, register_snapshots, storage_name
     from archivebox.storage.models import File
     from archivebox.storage.s3 import ArchiveS3Storage
 
@@ -490,7 +490,11 @@ def _upload_capture(capture, storage, since, candidates, stack, previews, automa
             else:
                 if known is not None and name in known:
                     # A conflict must leave the published metadata untouched.
-                    size, mime = signature[2], guess_mimetype(name)
+                    # Incremental uploads may only have the catalog, without
+                    # the complete set of manifests loaded on a first pass.
+                    info = owners.get(relative, (None, {}))[1]
+                    size = signature[2]
+                    mime = output_mimetype(relative, info or {"mimetype": known[name][1]})
                     if replacement is not None or known[name] != (size, mime):
                         fields = {"size": size, "mimetype": mime}
                         if replacement is not None:
@@ -670,7 +674,7 @@ def _upload_capture(capture, storage, since, candidates, stack, previews, automa
                         archiveresult_id=owners.get(name.removeprefix(prefix), (None,))[0],
                         path=name,
                         size=signature[2],
-                        mimetype=guess_mimetype(name),
+                        mimetype=output_mimetype(name.removeprefix(prefix), owners.get(name.removeprefix(prefix), (None, {}))[1]),
                     )
                     for name, signature, _ in batch
                     if name != index and name not in known

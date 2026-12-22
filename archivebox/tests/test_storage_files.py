@@ -15,6 +15,90 @@ from archivebox.storage.models import File
 pytestmark = pytest.mark.django_db
 
 
+@pytest.mark.parametrize("stage", ["seal", "backfill"])
+def test_shared_output_metadata_matches_final_bytes(snapshot, stage):
+    from archivebox.storage.maintenance import update_storage
+
+    root = snapshot.output_dir
+    loads = root / "chrome/frame_loads.json"
+    loads.parent.mkdir(parents=True, exist_ok=True)
+    loads.write_text("[]")
+    early = ArchiveResult.objects.create(
+        snapshot=snapshot,
+        plugin="chrome",
+        hook_name="on_Snapshot__01_chrome_tab.daemon.bg",
+        status="succeeded",
+        output_files={loads.name: {"size": loads.stat().st_size, "mimetype": "application/json"}},
+        output_size=loads.stat().st_size,
+    )
+    loads.write_text(json.dumps([{"url": snapshot.url}]))
+    size = loads.stat().st_size
+    late = ArchiveResult.objects.create(
+        snapshot=snapshot,
+        plugin="chrome",
+        hook_name="on_Snapshot__30_chrome_navigate",
+        status="succeeded",
+        output_files={"chrome/frame_loads.json": {"size": size, "mimetype": "application/json"}},
+        output_size=size,
+    )
+    font = root / "responses/latin-normal.woff2"
+    font.parent.mkdir(exist_ok=True)
+    font.write_bytes((Path(__file__).parents[1] / "templates/static/fonts/open-sans" / font.name).read_bytes())
+    face = ArchiveResult.objects.create(
+        snapshot=snapshot,
+        plugin="responses",
+        status="succeeded",
+        output_files={font.name: {"size": font.stat().st_size, "mimetype": "", "extension": "woff2"}},
+        output_size=font.stat().st_size,
+    )
+    proof = root / "opentimestamps/hashes.json.ots"
+    proof.parent.mkdir(exist_ok=True)
+    proof.write_bytes((Path(__file__).parent / "fixtures/legacy_proofs/opentimestamps/stamp-tc1mgx85" / proof.name).read_bytes())
+    stamp = ArchiveResult.objects.create(
+        snapshot=snapshot,
+        plugin="opentimestamps",
+        status="succeeded",
+        output_files={proof.name: {"size": proof.stat().st_size, "mimetype": ""}},
+        output_size=proof.stat().st_size,
+    )
+    if stage == "seal":
+        snapshot.finalize_output_metadata()
+    else:
+        snapshot.status = "sealed"
+        snapshot.retry_at = None
+        snapshot.save()
+        snapshot.write_index_jsonl()
+        selected = type(snapshot).objects.filter(pk=snapshot.pk)
+        update_storage(selected, "backfill", batch_size=1)
+
+    for result, path, mime in (
+        (early, loads, "application/json"),
+        (late, loads, "application/json"),
+        (face, font, "font/woff2"),
+        (stamp, proof, "application/vnd.opentimestamps.ots"),
+    ):
+        result.refresh_from_db()
+        (metadata,) = result.output_files.values()
+        assert metadata["size"] == result.output_size == path.stat().st_size
+        assert metadata["mimetype"] == mime
+        if stage == "backfill":
+            row = File.objects.get(snapshot=snapshot, path=path.relative_to(CONSTANTS.ARCHIVE_DIR).as_posix())
+            assert (row.size, row.mimetype) == (result.output_size, mime)
+    snapshot.refresh_from_db()
+    assert snapshot.output_size == sum(p.stat().st_size for p in (loads, proof, font))
+    if stage == "backfill":
+        # Revisit an older catalog that used the system's spreadsheet MIME
+        # type and recorded the listener's early size. Keep stable file IDs.
+        files = File.objects.filter(snapshot=snapshot)
+        ids = set(files.values_list("pk", flat=True))
+        files.filter(path__endswith="/hashes.json.ots").update(mimetype="application/vnd.oasis.opendocument.spreadsheet-template")
+        files.filter(path__endswith="/frame_loads.json").update(size=2)
+        update_storage(selected, "backfill", batch_size=1)
+        assert set(files.values_list("pk", flat=True)) == ids
+        assert files.get(path__endswith="/hashes.json.ots").mimetype == "application/vnd.opentimestamps.ots"
+        assert files.get(path__endswith="/frame_loads.json").size == size
+
+
 def test_file_field_uses_existing_archive(snapshot):
     path = snapshot.output_dir / "wget" / "space & café%20.html"
     name = path.relative_to(CONSTANTS.ARCHIVE_DIR).as_posix()

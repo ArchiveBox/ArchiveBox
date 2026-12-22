@@ -4123,7 +4123,7 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
         # hook's file. Reconcile once here rather than rereading siblings on
         # every hook write; list pages keep their cheap materialized total.
         if self.archiveresult_set.exists():
-            ArchiveResult.refresh_snapshot_output_sizes({self.pk})
+            ArchiveResult.refresh_snapshot_output_sizes({self.pk}, snapshot_dir=output_dir)
 
         # Keep empty historical rows. ArchiveResults for the same plugin share
         # one output directory, so deleting any row can remove another row's
@@ -5748,15 +5748,21 @@ class ArchiveResult(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithNotes):
         return files, unattributed_bytes
 
     @staticmethod
-    def refresh_snapshot_output_sizes(snapshot_ids):
+    def refresh_snapshot_output_sizes(snapshot_ids, *, snapshot_dir=None):
         for snapshot_id in snapshot_ids:
-            results = ArchiveResult.objects.filter(snapshot_id=snapshot_id, output_size__gt=0).only(
+            results = ArchiveResult.objects.filter(snapshot_id=snapshot_id).only(
                 "id",
                 "modified_at",
                 "plugin",
                 "output_files",
                 "output_size",
             )
+            if snapshot_dir is not None:
+                from archivebox.storage.inventory import reconcile_result_files
+
+                reconcile_result_files(results, root=snapshot_dir)
+            else:
+                results = results.filter(output_size__gt=0)
             files, unattributed_bytes = ArchiveResult.recorded_output_sizes(results)
             Snapshot.objects.filter(pk=snapshot_id).update(
                 output_size=sum(files.values()) + unattributed_bytes,

@@ -348,6 +348,11 @@ class SnapshotService(BaseService):
                 if sorted((snapshot.config or {}).get("RETRY_PLUGINS", [])) == sorted(retry_plugins):
                     record["config"].pop("RETRY_PLUGINS", None)
                 snapshot.write_index_jsonl(snapshot_record=record)
+                # The index is the last file replaced by capture. Register it
+                # here, outside the lease lock, before announcing completion.
+                from archivebox.storage.inventory import register_local_snapshot
+
+                register_local_snapshot(snapshot)
                 return snapshot.modified_at
             finally:
                 close_old_connections()

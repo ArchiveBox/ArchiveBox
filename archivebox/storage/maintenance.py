@@ -4,7 +4,6 @@ import logging
 from itertools import batched
 
 import click
-from abx_dl.output_files import guess_mimetype
 from django.db import connections, transaction
 from django.db.models import Exists, F, OuterRef
 
@@ -12,7 +11,7 @@ from archivebox.config.constants import CONSTANTS
 from archivebox.misc.db import sqlite_immediate_transaction_mode
 
 from .backends import archive_storage, valid_name
-from .inventory import insert_files, manifest_files, move_file_rows, snapshot_roots
+from .inventory import insert_files, manifest_files, move_file_rows, output_mimetype, reconcile_result_files, snapshot_roots
 from .models import File
 
 logger = logging.getLogger(__name__)
@@ -123,44 +122,59 @@ def rescan_snapshot(snapshot, storage, *, migrate=False, restore=False):
 
 
 def register_inventory(snapshot, prefix, sizes, links, claim, live):
+    from archivebox.core.models import ArchiveResult
+
     index = prefix + CONSTANTS.JSONL_INDEX_FILENAME
     # Finish reading before writing. Django wraps even a batched bulk_update
     # in a single transaction, so commit each group independently.
     rows = File.objects.filter(snapshot=snapshot)
+    # Use the verified object listing, not a potentially partial local cache.
+    # A prior migration can already have registered every key with stale
+    # metadata. Reuse the same result projection for both inserts and repairs.
+    results = list(
+        snapshot.archiveresult_set.only("pk", "plugin", "output_files", "output_size", "modified_at").order_by(
+            F("end_ts").desc(nulls_last=True),
+            "-pk",
+        ),
+    )
+    owners = manifest_files((r.pk, r.plugin, r.output_files) for r in results)
+    owners.pop(CONSTANTS.JSONL_INDEX_FILENAME, None)
+    observed = {}
+    for name, (_, info) in owners.items():
+        if prefix + name in sizes:
+            observed[name] = sizes[prefix + name], output_mimetype(name, info)
     seen = set()
     recorded_links = set()
     changes = []
     # Links verify a path, but their stored size describes the link itself.
     move_file_rows(snapshot, sizes.keys() | links, claim=claim)
-    for pk, name, previous in rows.values_list("pk", "path", "size").iterator():
+    for pk, name, previous, mime in rows.values_list("pk", "path", "size", "mimetype").iterator():
         if name in sizes:
             seen.add(name)
-            if sizes[name] != previous:
-                changes.append((pk, name, sizes[name]))
+            metadata = observed.get(name[len(prefix) :], (sizes[name], mime))
+            if metadata != (previous, mime):
+                changes.append((pk, name, *metadata))
         elif name in links:
             recorded_links.add(name)
-    changes.extend((None, name, size) for name, size in sizes.items() if name not in seen)
-    owners = {}
+    for name, size in sizes.items():
+        if name not in seen:
+            relative = name[len(prefix) :]
+            changes.append((None, name, size, output_mimetype(relative, owners.get(relative, (None, {}))[1])))
     changes.sort(key=lambda change: change[1] == index)
-    plugins = {name[len(prefix) :].split("/", 1)[0] for pk, name, _ in changes if pk is None and "/" in name[len(prefix) :]}
-    if plugins:
-        results = snapshot.archiveresult_set.filter(plugin__in=plugins).order_by(F("end_ts").desc(nulls_last=True), "-pk")
-        owners = manifest_files(results.values_list("pk", "plugin", "output_files"))
-        owners.pop(CONSTANTS.JSONL_INDEX_FILENAME, None)
 
     using = rows.db
     connection = connections[using]
     for batch in batched(changes, 500):
-        updates = [(size, pk) for pk, name, size in batch if pk is not None]
+        updates = [(size, mime, pk) for pk, name, size, mime in batch if pk is not None]
         missing = {
             name: dict(
                 snapshot_id=snapshot.pk,
                 archiveresult_id=owners.get(name[len(prefix) :], (None,))[0],
                 path=name,
                 size=size,
-                mimetype=guess_mimetype(name),
+                mimetype=mime,
             )
-            for pk, name, size in batch
+            for pk, name, size, mime in batch
             if pk is None
         }
         with sqlite_immediate_transaction_mode(using), transaction.atomic(using=using):
@@ -177,11 +191,18 @@ def register_inventory(snapshot, prefix, sizes, links, claim, live):
                 # hundreds of CASE expressions can starve other SQLite writers.
                 with connection.cursor() as cursor:
                     cursor.executemany(
-                        "UPDATE storage_file SET size = %s WHERE id = %s AND snapshot_id = %s",
-                        [(size, pk.hex, snapshot.pk.hex) for size, pk in updates],
+                        "UPDATE storage_file SET size = %s, mimetype = %s WHERE id = %s AND snapshot_id = %s",
+                        [(size, mime, pk.hex, snapshot.pk.hex) for size, mime, pk in updates],
                     )
             elif updates:
-                rows.bulk_update([File(pk=pk, size=size) for size, pk in updates], ["size"])
+                rows.bulk_update([File(pk=pk, size=size, mimetype=mime) for size, mime, pk in updates], ["size", "mimetype"])
+    if observed:
+        if claim.is_set() or not live.exists():
+            raise OSError(f"Snapshot {snapshot.pk} changed during file reconciliation")
+        if reconcile_result_files(results, observed=observed, complete=True):
+            files, unattributed = ArchiveResult.recorded_output_sizes(results)
+            if not live.update(output_size=sum(files.values()) + unattributed):
+                raise OSError(f"Snapshot {snapshot.pk} changed during file reconciliation")
     return recorded_links
 
 
