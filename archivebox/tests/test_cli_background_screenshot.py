@@ -86,6 +86,12 @@ def test_downloads_are_hashed_after_cleanup(initialized_archive, recursive_test_
     if algorithm == "urls-all-at-once":
         for earlier, later in pairwise(sorted(intervals)):
             assert earlier[1] <= later[0]
+        # A cold browser must not hold up the first independent download.
+        with sqlite3.connect(initialized_archive / "index.sqlite3") as db:
+            assert db.execute(
+                "SELECT (SELECT min(start_ts) FROM core_archiveresult WHERE plugin='wget') < "
+                "(SELECT min(ended_at) FROM machine_process WHERE cmd LIKE '%on_CrawlSetup__91_chrome_wait%')",
+            ).fetchone() == (1,)
     manifests = list((initialized_archive / "archive" / "users").glob("*/snapshots/**/hashes/hashes.json"))
     assert len(manifests) == len(urls)
     for manifest in manifests:

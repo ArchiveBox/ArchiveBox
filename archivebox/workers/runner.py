@@ -311,6 +311,7 @@ class CrawlRunner:
         self.crawl = crawl
         self.catalog = get_plugin_catalog()
         self.plugin_queues = None
+        self._profile_copy = None
         self.bus = create_bus(
             name=_bus_name("ArchiveBox", str(crawl.id)),
             total_timeout=3600.0,
@@ -401,6 +402,11 @@ class CrawlRunner:
 
     def execution_interrupted(self) -> bool:
         """Owner loss preserves work; handled stops retain the owner's terminal facts."""
+        # A failed setup used to precede every snapshot. Early downloads do
+        # not make those incomplete attempts eligible for sealing or upload.
+        setup = self.plugin_queues and self.plugin_queues.setup
+        if setup and setup.done() and (setup.cancelled() or setup.exception() is not None):
+            return True
         return self._execution_interrupted or crawl_claim_lost()
 
     async def on_CrawlAbortEvent(self, event: CrawlAbortEvent) -> None:
@@ -679,7 +685,12 @@ class CrawlRunner:
                 # would tear it down and repeat startup without doing any work.
                 self._initial_snapshot_admitted = True
                 run_state_loaded = True
-                snapshot_ids = await sync_to_async(self.load_run_state, thread_sensitive=True)()
+                loop = asyncio.get_running_loop()
+
+                def start_profile(copy, lock):
+                    self._profile_copy = asyncio.run_coroutine_threadsafe(asyncio.to_thread(copy, lock), loop)
+
+                snapshot_ids = await sync_to_async(self.load_run_state, thread_sensitive=True)(start_profile=start_profile)
                 register_plugin_eventbus(self.bus, normalize_runtime_config(self.base_config))
                 # Reuse the cost this process already learned even when a limit
                 # is configured: the limit caps concurrency, it is not a reason
@@ -690,8 +701,7 @@ class CrawlRunner:
                 self.max_concurrent_snapshots = max_concurrent_snapshots
                 # Resolve the frozen crawl choice once, never from a child's depth.
                 window = max_concurrent_snapshots
-                # Older crawls froze "auto" in their config. They use the same default at every depth.
-                if self.base_config["CRAWL_ALGORITHM"] != "urls-one-by-one":
+                if self._all_at_once():
                     from archivebox.workers.breadth_first import PluginQueues
 
                     window = int(self.base_config["CRAWL_MAX_CONCURRENT_SNAPSHOTS"]) or window
@@ -740,6 +750,10 @@ class CrawlRunner:
                     except Exception:
                         pass
                     self._live_stream = None
+                if self._profile_copy is not None:
+                    # Setup may never have started if ownership changed.
+                    # Never remove the runtime underneath the copy process.
+                    await asyncio.wait([asyncio.wrap_future(self._profile_copy)])
                 if run_state_loaded and not crawl_claim_lost():
                     # The library is shared across crawls. Discovering its
                     # binaries must not hold up operations on this crawl.
@@ -1154,7 +1168,11 @@ class CrawlRunner:
             if snapshot_id not in self.snapshot_tasks:
                 await self.enqueue_snapshot(snapshot_id)
 
-    def load_run_state(self) -> list[str]:
+    def _all_at_once(self) -> bool:
+        # Older crawls froze "auto" in their config. They use the same default at every depth.
+        return self.base_config["CRAWL_ALGORITHM"] != "urls-one-by-one"
+
+    def load_run_state(self, *, start_profile=None) -> list[str]:
         from django.conf import settings
         from archivebox.config.common import _environment_config, get_config
         from archivebox.core.models import Snapshot
@@ -1279,6 +1297,7 @@ class CrawlRunner:
                     self.crawl,
                     chrome_binary=self.base_config["CHROME_BINARY"],
                     use_template=self.persona is not None,
+                    start_profile=start_profile if self._all_at_once() and self.base_config["CHROME_ISOLATION"] == "crawl" else None,
                 ),
             )
         return snapshot_ids
@@ -1641,11 +1660,17 @@ class CrawlRunner:
         await self.bus.emit(MachineEvent(config=config, config_type="user")).now()
         if derived_config:
             await self.bus.emit(MachineEvent(config=derived_config, config_type="derived")).now()
+        crawl_service = HookCrawlService
+
+        async def finish_setup(selected):
+            await install(selected)
+            if self._profile_copy is not None:
+                await asyncio.shield(asyncio.wrap_future(self._profile_copy))
+
         if plugins:
             install_plugins = get_install_plugins(plugins)
-            install_timeout = compute_install_phase_timeout(install_plugins, config)
             PluginBinaryEnvService(self.bus, catalog=plugins)
-            PluginBinariesService(
+            binaries = PluginBinariesService(
                 self.bus,
                 catalog=plugins,
                 auto_install=True,
@@ -1656,19 +1681,41 @@ class CrawlRunner:
                 # A broken optional extractor must not restart the entire crawl.
                 continue_on_binary_error=True,
             )
-            await _run_event_now(
-                self.bus.emit(
-                    InstallEvent(
-                        url=snapshot["url"],
-                        snapshot_id=snapshot["id"],
-                        output_dir=str(output_dir),
-                        event_timeout=install_timeout,
-                        event_handler_slow_timeout=slow_warning_timeout(install_timeout),
+
+            async def install(selected):
+                binaries.install_plugins = selected
+                install_timeout = compute_install_phase_timeout(selected, config)
+                await _run_event_now(
+                    self.bus.emit(
+                        InstallEvent(
+                            url=snapshot["url"],
+                            snapshot_id=snapshot["id"],
+                            output_dir=str(output_dir),
+                            event_timeout=install_timeout,
+                            event_handler_slow_timeout=slow_warning_timeout(install_timeout),
+                        ),
                     ),
-                ),
-                install_timeout,
-            )
-        HookCrawlService(
+                    install_timeout,
+                )
+
+            # Resolve the independent producers first. Leave every other
+            # binary ahead of CrawlSetup, in the same order as before.
+            early = [
+                p
+                for p in install_plugins
+                if queues and p.name in queues.slots and p.config.hook_output_groups and not p.filter_hooks("CrawlSetup")
+            ]
+            if early and setup_hooks:
+                from archivebox.workers.breadth_first import BreadthFirstCrawlService
+
+                await install(early)
+                remaining = [p for p in install_plugins if p not in early]
+                crawl_service = partial(BreadthFirstCrawlService, queues=queues, install=partial(finish_setup, remaining))
+            else:
+                await finish_setup(install_plugins)
+        elif self._profile_copy is not None:
+            await asyncio.shield(asyncio.wrap_future(self._profile_copy))
+        crawl_service(
             self.bus,
             url=snapshot["url"],
             snapshot=abx_snapshot,
@@ -1871,11 +1918,17 @@ class CrawlRunner:
             )
             config["ABX_RUNTIME"] = "archivebox"
             snapshot_phase_timeout = snapshot_attempt_timeout(plugins, config)
+            # Shared setup reads the crawl's MachineEvents. Each overlapping
+            # snapshot already has its own injected RuntimeConfig and must
+            # not replace the crawl's persona or enabled plugin selection.
+            setup = self.plugin_queues and self.plugin_queues.setup
+            publish_config = setup is None or setup.done()
             user_config_event = MachineEvent(config=config, config_type="user")
             user_config_event.event_parent_id = crawl_start_event.event_id
-            await self.bus.emit(user_config_event).now()
+            if publish_config:
+                await self.bus.emit(user_config_event).now()
             derived_config_event = None
-            if derived_config:
+            if derived_config and publish_config:
                 derived_config_event = MachineEvent(config=derived_config, config_type="derived")
                 derived_config_event.event_parent_id = crawl_start_event.event_id
                 await self.bus.emit(derived_config_event).now()
@@ -1899,7 +1952,8 @@ class CrawlRunner:
                 if prepared["permissions"] != "public":
                     config["ARCHIVEDOTORG_ENABLED"] = False
                 snapshot_service.config = RuntimeConfig(user=GlobalConfig(**config), derived=derived_config)
-                await self.bus.emit(MachineEvent(config=config, config_type="user")).now()
+                if publish_config:
+                    await self.bus.emit(MachineEvent(config=config, config_type="user")).now()
 
                 def publish_input():
                     from django.db import close_old_connections

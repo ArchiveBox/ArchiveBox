@@ -12,6 +12,7 @@ from asgiref.sync import sync_to_async
 from abx_dl import events
 from abx_dl.execution import iter_plugin_command
 from abx_dl.models import Hook, Plugin
+from abx_dl.services.crawl_service import CrawlService
 from abx_dl.services.snapshot_service import SnapshotService
 
 from archivebox.plugins.discovery import get_plugin_app, get_plugin_apps, get_plugin_catalog
@@ -32,6 +33,7 @@ class PluginQueues:
         self.waiting: dict[str, dict[BreadthFirstSnapshotService, asyncio.Event]] = {name: {} for name in limits}
         self.depth, self.window, self.full = depth, window, False
         self.refill = asyncio.Event()
+        self.setup: asyncio.Task | None = None
         # Recursive pages can download while the parent holds a tab. Still
         # serialize each kind of work per host, without hoarding global slots.
         self.hosts: WeakValueDictionary[tuple[str, str], asyncio.Lock] = WeakValueDictionary()
@@ -74,6 +76,31 @@ class PluginQueues:
             # A cancelled waiter must pass its turn to the next snapshot.
             del waiting[service]
             self.wake(name)
+
+
+class BreadthFirstCrawlService(CrawlService):
+    """Overlap shared setup with independent snapshot downloads."""
+
+    def __init__(self, *args, queues, install, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.queues, self.install = queues, install
+
+    async def on_CrawlSetupEvent(self, event):
+        async def setup():
+            await self.install()
+            async with asyncio.timeout(event.event_timeout):
+                await super(BreadthFirstCrawlService, self).on_CrawlSetupEvent(event)
+
+        self.queues.setup = asyncio.create_task(setup())
+
+    async def on_CrawlCleanupEvent(self, event):
+        # Cancellation may leave no snapshot waiting for shared setup.
+        # Finish its launches before the normal service tears them down.
+        try:
+            if self.queues.setup:
+                await self.queues.setup
+        finally:
+            await super().on_CrawlCleanupEvent(event)
 
 
 class BreadthFirstSnapshotService(SnapshotService):
@@ -208,7 +235,7 @@ class BreadthFirstSnapshotService(SnapshotService):
             return False
         cfg = plugin.config
         waits = cfg.required_plugins or cfg.wait_for_background_cleanup or cfg.hook_wait_for_output_groups or cfg.input_url_patterns
-        return hook.is_background and len(plugin.filter_hooks("Snapshot")) == 1 and not waits
+        return hook.is_background and len(plugin.filter_hooks("Snapshot")) == 1 and not waits and not plugin.filter_hooks("CrawlSetup")
 
     def on_SnapshotEvent__for_hook(self, plugin, hook, patterns, stop):
         handler = super().on_SnapshotEvent__for_hook
@@ -235,6 +262,10 @@ class BreadthFirstSnapshotService(SnapshotService):
                 # Run output producers even while the first shared resource
                 # is occupied. Gate unrelated downloads on its admission.
                 start_downloads(event, producers=True)
+                if self.queues.setup:
+                    await asyncio.shield(self.queues.setup)
+                    if await self.should_abort():
+                        return
                 if plugin.name not in self.queues.shared:
                     start_downloads(event, producers=False)
             # Rejoin at each original readiness barrier, before any consumer
