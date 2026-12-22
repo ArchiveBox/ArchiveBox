@@ -4,10 +4,12 @@ import json
 import operator
 import os
 import posixpath
+import socket
 import time
 from contextlib import closing
 from copy import deepcopy
 from functools import cached_property, lru_cache, reduce
+from ipaddress import ip_address
 from pathlib import Path
 from typing import Any, ClassVar, cast
 from urllib.parse import quote, unquote, urlparse, urlsplit
@@ -66,7 +68,7 @@ from archivebox.config.common import (
 )
 from archivebox.config.configset import RUNTIME_REPORTING_CONFIG_KEYS
 from archivebox.core.admin_timing import timed_admin_view
-from archivebox.core.forms import AddLinkForm
+from archivebox.core.forms import AddLinkForm, SavePageNowForm
 from archivebox.core.models import ArchiveResult, Folder, Snapshot, SnapshotTag
 from archivebox.memento.views import add_memento_headers, timegate_response, timemap_response
 from archivebox.core.permissions import (
@@ -2365,7 +2367,6 @@ class AddView(UserPassesTestMixin, FormView):
         # A capture may have appeared between the navigation and form submission.
         if not anonymous and (snapshot := self._latest_snapshot_for_url(add_url)):
             return redirect(build_snapshot_detail_url(snapshot, request=request))
-        assert self.form_class is not None
         # A public save must resolve the configured public Persona exactly.
         # The interactive form's fallback to another profile is unsafe here.
         options = {"request": None if anonymous else request, "defer_plugin_groups": True}
@@ -2381,7 +2382,7 @@ class AddView(UserPassesTestMixin, FormView):
             name = persona.name
         else:
             name = self._preferred_persona()
-        defaults_form = self.form_class(initial={"persona": name}, **options)
+        defaults_form = SavePageNowForm(initial={"persona": name}, **options)
         if defaults_form.default_persona is None or (anonymous and defaults_form.default_persona != persona):
             return HttpResponseForbidden()
         form_data = QueryDict(mutable=True)
@@ -2403,9 +2404,9 @@ class AddView(UserPassesTestMixin, FormView):
         if defaults_form.fields["start_paused"].initial:
             form_data["start_paused"] = "on"
 
-        form = self.form_class(data=form_data, **options)
+        form = SavePageNowForm(data=form_data, **options)
         if not form.is_valid():
-            return self.form_invalid(form)
+            return HttpResponse(status=400)
         if anonymous and form.cleaned_data["persona"] != persona:
             return HttpResponseForbidden()
 
@@ -2807,6 +2808,29 @@ class WebAddView(AddView):
             return requested_url
         return f"https://{requested_url}"
 
+    @staticmethod
+    def _is_public_target(url: str) -> bool:
+        # This only decides whether to skip confirmation on the initial URL.
+        # Workers can follow redirects or resolve the host again during capture.
+        try:
+            target = urlsplit(validate_url(url))
+            if not target.hostname or "\\" in target.netloc or "%" in target.hostname:
+                return False
+            answers = socket.getaddrinfo(target.hostname, None, type=socket.SOCK_STREAM)
+            for _, _, _, _, address in answers:
+                ip = ip_address(address[0])
+                if not ip.is_global or ip.is_multicast:
+                    return False
+            return bool(answers)
+        except (OSError, ValueError):
+            # Unresolved and ambiguous destinations need the same explicit choice.
+            return False
+
+    def _login_redirect(self, request):
+        # Keep the target's entire query inside next, including literal escapes.
+        next_url = quote(request.get_full_path(), safe="/:")
+        return redirect(f"{build_admin_url('/admin/login/', request=request)}?next={next_url}")
+
     def _requested_url(self, request, kwargs, args) -> str:
         """The target URL of /web/<url>, including its own query string.
 
@@ -2846,8 +2870,7 @@ class WebAddView(AddView):
             if is_web_host and not is_admin_host:
                 return redirect(build_admin_url(request.get_full_path(), request=request))
             if is_admin_host:
-                next_url = quote(request.get_full_path(), safe="/:?=&")
-                return redirect(f"{build_admin_url('/admin/login/', request=request)}?next={next_url}")
+                return self._login_redirect(request)
             return HttpResponse(
                 format_html(
                     (
@@ -2874,12 +2897,24 @@ class WebAddView(AddView):
         if request.method == "HEAD":
             return HttpResponse()
         config = get_request_config(request)
+        admin_host = get_admin_host(config=config, request=request)
+        on_admin_host = host_matches(request.get_host().lower(), admin_host)
+        public_target = self._is_public_target(add_url)
+        # Only the admin host can reliably check the session and issue a CSRF
+        # token. Return to the same shortcut after login, even with public add on.
+        if not public_target:
+            if not on_admin_host:
+                return redirect(build_admin_url(request.get_full_path(), request=request))
+            if not request.user.is_authenticated:
+                return self._login_redirect(request)
+
         # Check the original navigation. A POST initiated by this page always
         # looks same-origin, even if a different site sent the browser here.
         site = request.headers.get("Sec-Fetch-Site")
         if (
-            request.user.is_authenticated
-            and host_matches(request.get_host().lower(), get_admin_host(config=config, request=request))
+            public_target
+            and request.user.is_authenticated
+            and on_admin_host
             and (site == "none" or (site == "same-origin" and not config.IS_LOWER_SECURITY_MODE))
             and request.headers.get("Sec-Fetch-Mode") == "navigate"
             and request.headers.get("Sec-Fetch-Dest") == "document"
@@ -2887,10 +2922,10 @@ class WebAddView(AddView):
         ):
             # Post to the add form's path so its scoped Persona preference
             # stays off replay URLs and never becomes part of the target URL.
-            return render(request, "core/savepagenow.html", {"url": add_url})
-        if config.PUBLIC_ADD_VIEW:
+            return render(request, "core/savepagenow.html", {"url": add_url, "auto_submit": True})
+        if public_target and config.PUBLIC_ADD_VIEW:
             return self._save_page_now(request, add_url, anonymous=True)
-        return redirect(f"/add/?url={quote(add_url, safe='')}")
+        return render(request, "core/savepagenow.html", {"url": add_url})
 
 
 @render_with_table_view

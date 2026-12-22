@@ -1392,16 +1392,16 @@ def test_web_add_external_link_uses_public_persona_even_when_signed_in(admin_use
 
 
 def test_web_add_requires_confirmation_without_public_add(admin_user):
-    from urllib.parse import quote
-
     client = Client(enforce_csrf_checks=True)
     client.force_login(admin_user)
     url = "https://news.ycombinator.com/news?p=2&n=3"
     path = f"/web/{url}"
     for site in ("same-site", "cross-site", "same-origin", "none", ""):
         response = client.get(path, HTTP_HOST=ADMIN_HOST, HTTP_SEC_FETCH_SITE=site)
-        assert response.status_code == 302
-        assert response["Location"] == "/add/?url=" + quote(url, safe="")
+        assert response.status_code == 200
+        assert fromstring(response.content).forms[0].fields["savepagenow"] == url
+        assert b"requestSubmit" not in response.content
+        assert b"autofocus" in response.content
     assert client.post(path, HTTP_HOST=ADMIN_HOST).status_code == 403
     assert not Crawl.objects.exists()
     assert not Snapshot.objects.exists()
@@ -1438,6 +1438,7 @@ def test_web_add_uses_signed_in_preference_after_csrf_post(admin_user, site):
     )
     assert page.status_code == 200
     assert "no-store" in page["Cache-Control"]
+    assert b"requestSubmit" in page.content
     form = fromstring(page.content).forms[0]
     assert form.fields["savepagenow"] == url
     assert client.post(form.action, {"savepagenow": url}, HTTP_HOST=ADMIN_HOST).status_code == 403
@@ -1485,3 +1486,48 @@ def test_web_add_uses_synced_anonymous_persona(client, api_headers, public_add_e
     assert config.BROWSER_LANGUAGE == "en-US"
     assert config.COOKIES_FILE == anonymous.path / "cookies.txt"
     assert config.COOKIES_FILE.read_text() == cookies
+
+
+@pytest.mark.parametrize("host", ["192.168.1.25", "[::1]", "localhost", "unresolved.invalid"])
+def test_web_add_nonpublic_needs_login_and_explicit_confirmation(admin_user, public_add_enabled, host):
+    from urllib.parse import parse_qs, quote, urlsplit
+
+    client = Client(enforce_csrf_checks=True)
+    url = f"http://{host}/notes?x=1&y=2"
+    path = f"/web/{url}"
+    response = client.get(path, HTTP_HOST=WEB_HOST, HTTP_SEC_FETCH_SITE="cross-site")
+    assert response.status_code == 302
+    encoded_path = quote(path, safe="/:?=&")
+    assert response["Location"] == f"http://{ADMIN_HOST}{encoded_path}"
+    login = client.get(encoded_path, HTTP_HOST=ADMIN_HOST)
+    assert login.status_code == 302
+    location = urlsplit(login["Location"])
+    assert location.path == "/admin/login/"
+    assert parse_qs(location.query) == {"next": [encoded_path]}
+
+    client.force_login(admin_user)
+    for site in ("cross-site", "none", "same-origin"):
+        page = client.get(
+            path,
+            HTTP_HOST=ADMIN_HOST,
+            HTTP_SEC_FETCH_SITE=site,
+            HTTP_SEC_FETCH_MODE="navigate",
+            HTTP_SEC_FETCH_DEST="document",
+            HTTP_SEC_FETCH_USER="?1",
+        )
+        assert page.status_code == 200
+        assert b"requestSubmit" not in page.content
+        assert "no-store" in page["Cache-Control"]
+        form = fromstring(page.content).forms[0]
+        assert form.fields["savepagenow"] == url
+        assert form.xpath(".//button[@autofocus]")
+        assert url in form.text_content()
+    assert client.post(form.action, {"savepagenow": url}, HTTP_HOST=ADMIN_HOST).status_code == 403
+    assert not Crawl.objects.exists() and not Snapshot.objects.exists()
+    result = client.post(form.action, dict(form.form_values()), HTTP_HOST=ADMIN_HOST)
+    assert result.status_code == 302
+    snapshot = Snapshot.objects.get(url=url)
+    assert snapshot.crawl.created_by == admin_user
+    assert snapshot.crawl.persona.name == "Default"
+    assert client.get(path, HTTP_HOST=ADMIN_HOST)["Location"] == result["Location"]
+    assert Crawl.objects.count() == Snapshot.objects.count() == 1

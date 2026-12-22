@@ -11,7 +11,7 @@ from archivebox.core.permissions import PERMISSIONS_CHOICES, PERMISSIONS_PUBLIC,
 from archivebox.core.models import Folder
 from archivebox.core.widgets import FolderPicker, ScheduleWidget, TagEditorWidget, URLFiltersWidget
 from archivebox.crawls.schedule_util import validate_schedule
-from archivebox.misc.util import URL_REGEX, find_all_urls, parse_filesize_to_bytes
+from archivebox.misc.util import URL_REGEX, find_all_urls, parse_filesize_to_bytes, validate_url
 from archivebox.personas.models import Persona
 from archivebox.plugins.discovery import get_plugin_catalog
 from archivebox.plugins.forms import (
@@ -579,6 +579,16 @@ class AddLinkForm(PluginConfigFormMixin, forms.Form):
             raise forms.ValidationError(str(err))
 
         return schedule
+
+
+class SavePageNowForm(AddLinkForm):
+    def clean_url(self):
+        # /web/ submits one complete URL. The free-text extractor used for
+        # pasted lists can miss valid URLs such as bracketed IPv6 addresses.
+        try:
+            return validate_url(self.cleaned_data["url"])
+        except ValueError as err:
+            raise forms.ValidationError(str(err)) from err
 
 
 class TagWidget(forms.TextInput):
