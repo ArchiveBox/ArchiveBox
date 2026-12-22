@@ -117,6 +117,7 @@ def test_postgres_http_worker_reuses_connections_across_request_threads(pg_serve
     assert result.returncode == 0, result.stderr
 
     probe = """
+import time
 from concurrent.futures import ThreadPoolExecutor
 from archivebox.workers.http_server import WorkerApplication
 from django.db import connection
@@ -139,6 +140,15 @@ try:
         assert count == 0
         with ThreadPoolExecutor(max_workers=1) as second:
             assert second.submit(query).result() == (pid, count)
+
+        # After the burst, even a quiet worker must return the session to
+        # PostgreSQL so unrelated workers and CLI commands can connect.
+        deadline = time.monotonic() + 15
+        while connection.pool.get_stats()["pool_size"] and time.monotonic() < deadline:
+            time.sleep(0.1)
+        assert connection.pool.get_stats()["pool_size"] == 0
+        new_pid, new_count = first.submit(query).result()
+        assert new_pid != pid and new_count == count
 finally:
     WorkerApplication.shutdown()
 """
