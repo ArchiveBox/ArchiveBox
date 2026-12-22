@@ -1277,13 +1277,13 @@ class TestUrlRouting:
                     ("private", ("private", "no-store")),
                 ):
                     crawl = Crawl.objects.create(
-                        urls=f"https://inherited-{inherited_permission}.example/",
+                        urls=f"https://archivebox.io/inherited-{inherited_permission}/",
                         created_by=admin,
                         config={"PERMISSIONS": inherited_permission},
                     )
                     created_crawls.append(crawl)
                     inherited = Snapshot.objects.create(
-                        url=f"https://inherited-{inherited_permission}.example/",
+                        url=f"https://archivebox.io/inherited-{inherited_permission}/",
                         crawl=crawl,
                         config={},
                     )
@@ -1607,7 +1607,7 @@ class TestUrlRouting:
             from archivebox.crawls.models import Crawl
 
             snapshot = get_snapshot()
-            fallback_domain = "fallback-original-host.example"
+            fallback_domain = "news.ycombinator.com"
             original_host = get_original_host(fallback_domain)
             client = Client()
 
@@ -1656,7 +1656,7 @@ class TestUrlRouting:
             from archivebox.core.views import OriginalDomainHostView
 
             seed = get_snapshot()
-            domain = "onedomain-response.example"
+            domain = "www.djangoproject.com"
             created_crawls = []
             created_snapshots = []
             now = timezone.now()
@@ -2182,8 +2182,9 @@ class TestUrlRouting:
         self._run(
             """
             from archivebox.core.context_processors import get_static_cache_key
+            from archivebox.tests.test_orm_helpers import public_replay_snapshot
 
-            snapshot = get_snapshot()
+            snapshot = public_replay_snapshot(get_snapshot())
             web_host = get_web_host()
             consolelog_dir = Path(snapshot.output_dir) / "consolelog"
             consolelog_file = next(path for path in consolelog_dir.rglob("*.jsonl") if path.is_file())

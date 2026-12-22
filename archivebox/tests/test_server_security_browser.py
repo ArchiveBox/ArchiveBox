@@ -578,8 +578,8 @@ def _seed_archive(data_dir: Path) -> dict[str, object]:
 
         snapshots = {}
         fixture_specs = (
-            ("attacker", "https://attacker.example/entry", "Attacker Snapshot", "ATTACKER_SECRET"),
-            ("victim", "https://victim.example/private", "Victim Snapshot", "VICTIM_SECRET"),
+            ("attacker", "https://archivebox.io/entry", "Attacker Snapshot", "ATTACKER_SECRET"),
+            ("victim", "https://news.ycombinator.com/private", "Victim Snapshot", "VICTIM_SECRET"),
         )
 
         for slug, url, title, secret in fixture_specs:
@@ -725,7 +725,6 @@ def _run_browser_probe(
     server_env.pop("DATA_DIR", None)
     server_env.update(
         {
-            "PYTHONPATH": str(Path(__file__).resolve().parents[2]),
             "BIND_ADDR": f"127.0.0.1:{port}",
             "BASE_URL": f"http://archivebox.localhost:{port}",
             "ALLOWED_HOSTS": "*",
@@ -824,10 +823,12 @@ def _run_browser_probe(
 
 def _get_archivewebpage_capture(data_dir: Path, url: str) -> dict[str, str]:
     from archivebox.core.models import ArchiveResult, Snapshot
-    from archivebox.tests.test_orm_helpers import use_archivebox_db
+    from archivebox.tests.test_orm_helpers import public_replay_snapshot, use_archivebox_db
 
     with use_archivebox_db(data_dir):
         snapshot = Snapshot.objects.get(url=url)
+        if urlsplit(url).hostname in {"localhost", "127.0.0.1"}:
+            snapshot = public_replay_snapshot(snapshot)
         result = ArchiveResult.objects.get(
             snapshot=snapshot,
             plugin="archivewebpage",
@@ -1132,11 +1133,11 @@ def test_all_plugin_capture_replay_in_chrome(initialized_archive, browser_runtim
 
     from archivebox.core.models import Snapshot
     from archivebox.core.routes_util import get_snapshot_subdomain
-    from archivebox.tests.test_orm_helpers import use_archivebox_db
+    from archivebox.tests.test_orm_helpers import public_replay_snapshot, use_archivebox_db
 
     url, env, capture = capture_replay_page(initialized_archive, httpserver, browser_runtime)
     with use_archivebox_db(initialized_archive):
-        snapshot = Snapshot.objects.get(url=url)
+        snapshot = public_replay_snapshot(Snapshot.objects.get(url=url))
         assert snapshot.status == Snapshot.StatusChoices.SEALED
         outputs = set(snapshot.archiveresult_set.filter(status="succeeded").values_list("plugin", flat=True))
         assert {"dom", "singlefile", "readability", "pdf", "screenshot", "archivewebpage", "responses", "wget"} <= outputs, capture.stdout

@@ -1597,7 +1597,9 @@ def test_responsive_header_and_expanded_stack_scroll_with_page(
             assert year_menu.locator(".snapshot-variants-list").evaluate("e => getComputedStyle(e).overflowY") == "visible"
             assert toggle.get_attribute("aria-expanded") == "true"
             year_menu.locator("summary").click()
-            page.locator(".output-stack-article_text").click()
+            article = page.locator(".output-stack-article_text")
+            article.click()
+            assert article.get_attribute("aria-expanded") == "true", width
             for file_list in page.locator(".other-files-preview > .loose-items").all():
                 assert file_list.evaluate("e => getComputedStyle(e).overflowY") == "clip"
                 assert file_list.evaluate("e => { e.scrollTop = 50; return e.scrollTop === 0 }")
@@ -1614,7 +1616,11 @@ def test_responsive_header_and_expanded_stack_scroll_with_page(
             )
             assert bounds["bottom"] <= bounds["pageHeight"] + 1, bounds
             assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+            # Return to the stack before clicking its small close button. Auto-scrolling
+            # it from the preview while its iframe resizes can move it under the pointer.
+            article.scroll_into_view_if_needed()
             page.get_by_role("button", name="Collapse stack", exact=True).click()
+            assert article.get_attribute("aria-expanded") == "false", width
 
         # Keep the populated tray open while rotating a phone and resizing into
         # a short window. Its lower cards remain selectable through page

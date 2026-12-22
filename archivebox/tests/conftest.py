@@ -2308,12 +2308,16 @@ def all_capture_plugins() -> list[str]:
 
 def capture_replay_page(data_dir: Path, httpserver: HTTPServer, browser_runtime):
     """Capture one article with the complete set of plugins offered by Add."""
+    url = httpserver.url_for("/")
     # A separate script makes replay fetch a saved resource. Its button
     # distinguishes interactive replay from a screenshot or a saved DOM.
-    article = """<!doctype html>
+    # The public replay fixture has a different URL than this local capture.
+    # Preserve the article's original base for relative stylesheets and images.
+    article = f"""<!doctype html>
 <html lang="en">
 <head>
     <meta charset="utf-8">
+    <base href="{url}">
     <title>Reading a tide table</title>
     <link rel="stylesheet" href="/article.css" crossorigin="anonymous">
     <meta name="description" content="Notes &amp; &quot;draft&quot; &lt;metadata-marker&gt;">
@@ -2349,7 +2353,6 @@ def capture_replay_page(data_dir: Path, httpserver: HTTPServer, browser_runtime)
     httpserver.expect_request("/robots.txt").respond_with_data("User-agent: *\nAllow: /", content_type="text/plain")
     # Discovery hooks also ask for optional site icons and platform-specific paths.
     httpserver.expect_request(re.compile(r"/.*")).respond_with_data(status=404)
-    url = httpserver.url_for("/")
     plugins = all_capture_plugins()
     env = cli_env(
         ABXPKG_LIB_DIR=str(browser_runtime["lib_dir"]),

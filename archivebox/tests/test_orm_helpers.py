@@ -2,6 +2,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 import asyncio
+import shutil
 
 import pytest
 from asgiref.sync import sync_to_async
@@ -73,3 +74,39 @@ def use_archivebox_db(path: str | Path = ".") -> Iterator[None]:
         del connections._connections.default
         original_connection.settings_dict["NAME"] = original_name
         connections._connections.default = original_connection
+
+
+def public_replay_snapshot(capture):
+    """Replay the real local article and plugin outputs on a public snapshot."""
+    from archivebox.core.models import ArchiveResult, Snapshot
+
+    # Loopback URLs are always private. Keep the original capture intact and
+    # exercise the public index and no-admin mode with a separate fixture.
+    assert capture.permissions == "private"
+    assert capture.status == Snapshot.StatusChoices.SEALED
+    snapshot = Snapshot.objects.create(
+        url="https://archivebox.io/tests/",
+        crawl=capture.crawl,
+        title=capture.title,
+        downloaded_at=capture.downloaded_at,
+        config={"PERMISSIONS": "public"},
+        status=capture.status,
+        retry_at=None,
+    )
+    assert snapshot.permissions == "public"
+    shutil.copytree(capture.output_dir, snapshot.output_dir, symlinks=True, dirs_exist_ok=True)
+    for output in capture.archiveresult_set.values(
+        "plugin",
+        "hook_name",
+        "output_str",
+        "output_json",
+        "output_files",
+        "output_size",
+        "output_mimetypes",
+        "status",
+        "start_ts",
+        "end_ts",
+    ):
+        ArchiveResult.objects.create(snapshot=snapshot, **output)
+    snapshot.refresh_from_db()
+    return snapshot
