@@ -1,0 +1,57 @@
+archivebox/config/schema.py
+  s_1b9cc30680b2d7::t_3bd8d44e97bcb8 147-150,653-655
+archivebox/core/forms.py
+  s_cbdca2b452bda0::t_8bbaf8edf47735 352,357-358,361-365
+archivebox/core/middleware.py
+  s_cbdca2b452bda0::t_6e54aa887891f0 452-464
+archivebox/core/views.py
+  s_1b9cc30680b2d7::t_dca17d37bc10e8 2266-2279,2286-2287,2345-2346,2350-2416,2634,2664,2684,2861,2868-2887
+archivebox/personas/migrations/0005_anonymous_persona.py
+  s_f67a35cccee7ec::t_6437468a12255e 1-17
+archivebox/templates/core/savepagenow.html
+  s_1b9cc30680b2d7::t_9c1518d881ad94 1-16
+archivebox/tests/test_issue_1896.py
+  s_cbdca2b452bda0::t_228850e600a7fe 54
+archivebox/tests/test_non_ascii_urls.py
+  s_cbdca2b452bda0::t_04f2fc15ab4a8a 201-204
+archivebox/tests/test_persona_casing.py
+  s_cbdca2b452bda0::t_145cbb0b2bc784 21,29,38,45,47-50,54-65,86,119,179,235,249
+archivebox/tests/test_ui_add_view.py
+  s_f67a35cccee7ec::t_ef712ad57ae367 54,320-326,342,344-351,370,539,586,603,624,630,646,655,1368-1487
+archivebox/tests/test_ui_persona_actions.py
+  s_cbdca2b452bda0::t_ce2cdc6f22b2f1 67,74
+archivebox/tests/test_ui_savepagenow.py
+  s_cbdca2b452bda0::t_691e1fa18694a5 36,43-53,66-67,105,155,196-207,246,256-265,308
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "8829acc9dcb0286f132a135dd13245f2a0a55c0b",
+  "prompts": {},
+  "sessions": {
+    "s_1b9cc30680b2d7": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a29c8b-eecf-7931-a1a8-c9a85c0884d8",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    },
+    "s_cbdca2b452bda0": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2833e-00e5-77a2-9dfc-27f323d09db5",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    },
+    "s_f67a35cccee7ec": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a29c2c-0296-7c21-be8f-7ff9c027ef37",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
