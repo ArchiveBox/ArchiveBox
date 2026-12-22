@@ -746,6 +746,8 @@ PY
                     "$CAPTURE_ROOT/$(printf '%02d' "$capture_index")/desktop/screenshot.png" \
                     "$CAPTURE_ROOT/$(printf '%02d' "$capture_index")/tablet/screenshot.png" \
                     "$CAPTURE_ROOT/$(printf '%02d' "$capture_index")/mobile/screenshot.png")"
+                # Frame the overview. The Wayback checkbox lives inside the collapsed
+                # Permissions section and scrolling to it hides the other setup steps.
                 NODE_PATH="$ABXPKG_LIB_DIR/pnpm/packages/chrome/node_modules" \
                     CHROME_BINARY="$SCREENSHOT_CHROME_BINARY" \
                     SCREENSHOT_USER_DATA_DIR="$PERSONAS_DIR/setup-wizard/chrome_profile" \
@@ -755,8 +757,7 @@ PY
                     SCREENSHOT_HEIGHT=1000 \
                     SCREENSHOT_VARIANTS_JSON="$setup_variants" \
                     SCREENSHOT_WAIT_SELECTOR="#archivebox-setup-wizard #archivebox-setup-validation.is-success" \
-                    SCREENSHOT_SCROLL_SELECTOR='label:has(#archivebox-setup-archivedotorg:checked)' \
-                    SCREENSHOT_REQUIRE_IN_FRAME_SELECTOR='label:has(#archivebox-setup-archivedotorg:checked)' \
+                    SCREENSHOT_REQUIRE_IN_FRAME_SELECTOR='#archivebox-setup-wizard [data-section="providers"] > summary' \
                     SCREENSHOT_HOST_RESOLVER_RULES="$SETUP_HOST_RESOLVER_RULES" \
                     node "$REPO_DIR/bin/screenshot_gallery_helpers.js" "$SETUP_BASE_URL/admin/login/?next=/admin/" "$screenshot_path" >"$capture_dir/report.json"
                 url="$SETUP_BASE_URL/admin/"

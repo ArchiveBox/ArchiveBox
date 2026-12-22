@@ -76,11 +76,11 @@
   },
   "first-time-setup-wizard": {
     "name": "First-time Setup Wizard",
-    "url": "http://admin.archivebox.localhost:18767/admin/",
+    "url": "http://admin.archivebox.localhost:48924/admin/",
     "path": "/admin/",
-    "ttfb_ms": 150.8,
-    "captured_at": "2026-11-19T22:55:09.453599+00:00",
-    "source_revision": "67edf368090e013854e9f795ce8675a509209320",
+    "ttfb_ms": 169.1,
+    "captured_at": "2026-12-22T09:47:11.268559+00:00",
+    "source_revision": "bb607d09335deba810946e75d3fe31d03536d48e",
     "source_path": "archivebox/templates/core/setup_wizard.html"
   },
   "navigation-tools-menu": {
