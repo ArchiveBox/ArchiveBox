@@ -103,7 +103,9 @@ def _set_test_source_pythonpath(env: dict[str, str]) -> None:
     source_pythonpath = _test_source_pythonpath()
     existing_entries = [
         str(Path(entry).expanduser().resolve(strict=False))
-        for entry in (env.get("PYTHONPATH") or "").split(os.pathsep)
+        # A hook with a partial environment must resolve the same plugin
+        # package as its parent, even alongside an older sibling checkout.
+        for entry in (env.get("PYTHONPATH", os.environ.get("PYTHONPATH")) or "").split(os.pathsep)
         if entry and Path(entry).expanduser().is_absolute() and Path(entry).expanduser().exists()
     ]
     entries = [entry for entry in [*existing_entries, *source_pythonpath.split(os.pathsep)] if entry]

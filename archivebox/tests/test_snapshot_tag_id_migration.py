@@ -139,9 +139,13 @@ def test_snapshot_tag_id_migration_rejects_invalid_memberships(tag_migration_col
         script = """
 from django.core.management import call_command
 from django.db import IntegrityError, connection
+from archivebox.misc.db import migration_lock
 
 try:
-    call_command("migrate", "core", interactive=False)
+    # Use the same lock as manage migrate. Without it the write guard
+    # rejects CREATE TEMP TABLE before the rollback path is exercised.
+    with migration_lock():
+        call_command("migrate", "core", interactive=False)
 except IntegrityError:
     with connection.cursor() as cursor:
         cursor.execute("PRAGMA table_info(core_snapshot_tags)")
