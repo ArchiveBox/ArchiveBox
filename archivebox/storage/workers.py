@@ -888,6 +888,7 @@ def trim_snapshot(storage, pk, checkpoint, excess, cutoff, *, native_paths=None)
 
 
 def reconcile(storage, verified, *, since=None, retry=None, max_bytes=0, min_age=300, wait=None):
+    from archivebox.config.constants import CONSTANTS
     from archivebox.crawls.models import Crawl
     from django.utils import timezone
 
@@ -943,10 +944,12 @@ def reconcile(storage, verified, *, since=None, retry=None, max_bytes=0, min_age
             # Leave the watermark alone so late files on this node are retried.
             continue
         except Exception as error:
-            # After takeover, another node can have a different crawl index.
-            # Recheck it on a crawl change or full pass. A snapshot seal cannot
-            # resolve that conflict and should not claim and LIST it again.
-            if isinstance(capture, Crawl) and isinstance(error, FileExistsError):
+            # A regenerated index can differ from the published original.
+            # Recheck on a change or full pass. An unrelated seal cannot
+            # resolve the conflict and must not wait behind every old index.
+            if isinstance(error, FileExistsError) and (
+                isinstance(capture, Crawl) or Path(str(error)).name == CONSTANTS.JSONL_INDEX_FILENAME
+            ):
                 retry.discard(identity)
                 verified.pop(key, None)
             else:

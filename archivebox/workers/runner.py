@@ -2211,7 +2211,8 @@ def run_snapshot_maintenance(snapshot_id: str, *, output_dir: Path | None = None
         next_retry_at = timezone.now()
     else:
         next_retry_at = None
-    if snapshot.fs_migration_needed:
+    migrating = snapshot.fs_migration_needed
+    if migrating:
         snapshot.migrate_filesystem_to_current_version()
     updated = snapshot.safe_update(
         {"retry_at": next_retry_at},
@@ -2224,7 +2225,10 @@ def run_snapshot_maintenance(snapshot_id: str, *, output_dir: Path | None = None
     # there would make an absent capture look like a complete local archive.
     if not updated or snapshot.fs_migration_needed:
         return False
-    snapshot.write_index_jsonl(output_dir=output_dir)
+    # The migration already carried the original manifest forward. Only
+    # ordinary maintenance or an unindexed tree needs a new projection.
+    if not migrating or not ((output_dir or snapshot.output_dir) / CONSTANTS.JSONL_INDEX_FILENAME).is_file():
+        snapshot.write_index_jsonl(output_dir=output_dir)
     return True
 
 

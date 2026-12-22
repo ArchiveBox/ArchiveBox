@@ -2861,8 +2861,11 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
         if not self._normalize_title_candidate(self.title, snapshot_url=self.url):
             self.title = self.resolved_title or self.title
 
-        # Write back in JSONL format
-        self.write_index_jsonl(output_dir=output_dir)
+        # A layout move imports missing results only. Re-serializing an
+        # existing manifest from a partial DB makes it conflict with its
+        # original in remote storage, even when every output is unchanged.
+        if update_existing_archive_results or not jsonl_path.is_file():
+            self.write_index_jsonl(output_dir=output_dir)
 
     def reconcile_with_index_json(self, output_dir: Path | None = None, update_existing_archive_results: bool = True):
         """Deprecated: use reconcile_with_index() instead."""

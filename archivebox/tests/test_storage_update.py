@@ -1266,3 +1266,29 @@ def test_remote_migration_conflict_and_resume(snapshot, bucket, settings):
     assert (current / "index.json").read_text() == "{}"
     assert (current / "index.jsonl").stat().st_size
     assert File.objects.filter(snapshot=snapshot).count() == 3
+
+
+@pytest.mark.django_db(transaction=True)
+def test_layout_migration_preserves_published_manifest(snapshot, bucket, settings):
+    import json
+
+    from archivebox.storage.inventory import snapshot_roots
+    from archivebox.storage.workers import upload_capture
+    from archivebox.workers.runner import run_snapshot_maintenance
+
+    settings.ARCHIVE_STORAGE_UPLOAD = True
+    snapshot.fs_version = "0.9.0"
+    snapshot.save(update_fields=["fs_version"])
+    assert snapshot.seal()
+    root, dashed, _ = snapshot_roots(snapshot)
+    original = (json.dumps(snapshot.to_json()) + "\n").encode()
+    for directory in (dashed, bucket / root.relative_to(CONSTANTS.ARCHIVE_DIR)):
+        directory.mkdir(parents=True, exist_ok=True)
+        (directory / "index.jsonl").write_bytes(original)
+
+    assert run_snapshot_maintenance(str(snapshot.pk))
+    snapshot.refresh_from_db()
+    assert snapshot.fs_version == snapshot._fs_current_version()
+    assert (root / "index.jsonl").read_bytes() == original
+    assert upload_capture(snapshot, archive_storage())
+    assert (bucket / root.relative_to(CONSTANTS.ARCHIVE_DIR) / "index.jsonl").read_bytes() == original

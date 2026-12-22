@@ -1658,25 +1658,27 @@ def test_storage_pages_past_pending_plugin_retries(crawl):
     assert [row.pk for row in sealed_captures(timezone.now(), retry) if isinstance(row, Snapshot)] == expected
 
 
-def test_crawl_conflict_does_not_repeat_on_each_snapshot_seal(crawl, settings, tmp_path, caplog):
+@pytest.mark.parametrize("kind", ["crawl", "snapshot"])
+def test_index_conflict_does_not_repeat_on_each_snapshot_seal(kind, request, settings, tmp_path, caplog):
     from archivebox.storage.backends import archive_storage
     from archivebox.storage.workers import checkpoint_path, read_checkpoint, reconcile
 
+    capture = request.getfixturevalue(kind)
     bucket = tmp_path / "bucket"
     settings.STORAGES = {
         **settings.STORAGES,
         "archive_remote": {"BACKEND": "django.core.files.storage.FileSystemStorage", "OPTIONS": {"location": bucket}},
     }
     storage = archive_storage()
-    assert crawl.seal()
-    local = crawl.output_dir / "index.jsonl"
+    assert capture.seal()
+    local = capture.output_dir / "index.jsonl"
     local.parent.mkdir(parents=True, exist_ok=True)
-    local.write_text(json.dumps({"id": str(crawl.pk), "status": "started"}))
+    local.write_text(json.dumps({"id": str(capture.pk), "status": "started"}))
     remote = bucket / local.relative_to(CONSTANTS.ARCHIVE_DIR)
     remote.parent.mkdir(parents=True)
-    published = json.dumps({"id": str(crawl.pk), "status": "sealed"})
+    published = json.dumps({"id": str(capture.pk), "status": "sealed"})
     remote.write_text(published)
-    checkpoint = checkpoint_path(storage, crawl)
+    checkpoint = checkpoint_path(storage, capture)
     verified, retry = {}, set()
     since = reconcile(storage, verified, retry=retry)
     assert "FileExistsError" in caplog.text
@@ -1686,7 +1688,7 @@ def test_crawl_conflict_does_not_repeat_on_each_snapshot_seal(crawl, settings, t
     caplog.clear()
     reconcile(storage, verified, since=since, retry=retry)
     assert "Upload failed" not in caplog.text
-    assert (storage.remote, type(crawl), crawl.pk) not in verified
+    assert (storage.remote, type(capture), capture.pk) not in verified
     assert "index.jsonl" not in read_checkpoint(checkpoint)
     assert remote.read_text() == published and local.read_text() != published
 
