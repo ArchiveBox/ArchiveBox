@@ -2,6 +2,7 @@
 
 import argparse
 import hashlib
+import heapq
 import json
 import logging
 import os
@@ -960,6 +961,9 @@ def reconcile(storage, verified, *, since=None, retry=None, max_bytes=0, min_age
 
     started = timezone.now()
     candidates = [] if max_bytes > 0 and since is None else None
+    oldest = []
+    excess = -max_bytes
+    cutoff = started.timestamp() - min_age
     next_poll = time.monotonic() + 2
     for capture in sealed_captures(since, retry):
         # A restart can mean hours of old work. Give new seals priority
@@ -971,8 +975,8 @@ def reconcile(storage, verified, *, since=None, retry=None, max_bytes=0, min_age
         identity = (type(capture), capture.pk)
         try:
             before = time.time_ns()
-            # Only a complete pass can establish the cache size. On such a
-            # pass the same stat supplies both upload and eviction decisions.
+            # Count each directory once in the full pass. The same stat
+            # supplies both upload and eviction decisions.
             # Every peer sees the same rows, but most directories exist on
             # just one node. A missing or skipped directory proves nothing
             # about the ctime of files that may later move here.
@@ -1006,12 +1010,18 @@ def reconcile(storage, verified, *, since=None, retry=None, max_bytes=0, min_age
             else:
                 retry.add(identity)
             logger.exception("Upload failed for %s %s", type(capture).__name__, capture.pk)
-    if candidates:
-        excess = sum(size for _, _, size, _, _ in candidates) - max_bytes
-        cutoff = started.timestamp() - min_age
-        for last_used, pk, _, checkpoint, native_paths in sorted(candidates):
-            if excess <= 0 or last_used > cutoff:
-                break
+        if not candidates:
+            continue
+        # Even a partial scan establishes a lower bound. Waiting for every
+        # directory before reclaiming anything lets repeated deployments
+        # indefinitely starve eviction on a large archive. Keep the oldest
+        # eligible captures seen so far, after releasing the upload claim.
+        candidate = candidates.pop()
+        excess += candidate[2]
+        if candidate[0] <= cutoff:
+            heapq.heappush(oldest, candidate)
+        while excess > 0 and oldest:
+            _, pk, _, checkpoint, native_paths = heapq.heappop(oldest)
             if time.monotonic() >= next_poll:
                 started = incremental(started)
                 next_poll = time.monotonic() + 2

@@ -854,8 +854,17 @@ def test_cache_reclaims_uploaded_sealed_outputs_without_remote_io(snapshot, sett
     assert output.exists()
     del snapshot.config["RETRY_PLUGINS"]
     snapshot.save(update_fields=["config"])
-    reconcile(storage, {}, max_bytes=1, min_age=0)
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
+    # A worker can restart before the scan reaches the crawl directories.
+    # Reclaim verified outputs as soon as the scanned subset exceeds budget.
+    with CaptureQueriesContext(connection) as queries:
+        reconcile(storage, {}, max_bytes=1, min_age=0)
     assert not output.exists()
+    sql = [query["sql"] for query in queries]
+    eviction = next(i for i, q in enumerate(sql) if 'FROM "storage_file"' in q and '"storage_file"."id" =' in q)
+    assert eviction < next(i for i, q in enumerate(sql) if 'FROM "crawls_crawl"' in q)
     assert "screenshot/Preview.png" not in read_checkpoint(checkpoint_path(storage, snapshot))
     bucket.unlink()
     offline.rename(bucket)
