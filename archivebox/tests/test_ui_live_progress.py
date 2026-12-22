@@ -96,6 +96,17 @@ def test_live_progress_keeps_surviving_snapshot_cards_after_adjacent_rows_finish
         expect(rows.locator(".snapshot-queued-icon")).to_have_count(3)
         expect(rows.locator(".status-badge.queued")).to_have_count(3)
         expect(rows.locator(".cancel-item-btn")).to_have_count(3)
+        with page.expect_response(lambda response: response.request.method == "PATCH") as patch:
+            rows.first.locator(".cancel-item-btn").click()
+        assert patch.value.ok, patch.value.status
+        expect(rows).to_have_count(2)
+        # The last poll must clear even the final card, when there's no
+        # subsequent crawl to replace the tree.
+        with page.expect_response(lambda response: response.request.method == "PATCH") as patch:
+            page.locator('button[data-cancel-type="crawl"]').click()
+        assert patch.value.ok, patch.value.status
+        expect(rows).to_have_count(0)
+        expect(page.locator("#crawl-tree .crawl-item")).to_have_count(0)
         browser.close()
 
 
@@ -175,6 +186,33 @@ def test_live_progress_reports_finished_browser_while_snapshot_processing_contin
         page.set_viewport_size({"width": 1440, "height": 900})
         expect(card.locator(".snapshot-meta")).to_be_visible()
         expect(pane.locator(".screencast-frame")).not_to_have_attribute("href", f"/admin/crawls/crawl/{crawl.pk}/change/")
+
+        def fail_navigation():
+            try:
+                for plugin, hook, error in (
+                    ("chrome", "30_chrome_navigate", "Error: net::ERR_NAME_NOT_RESOLVED"),
+                    ("screenshot", "50_screenshot", "Error: Error: net::ERR_NAME_NOT_RESOLVED"),
+                    ("dom", "53_dom", "Source navigation failed"),
+                    ("wget", "20_wget", "wget failed (exit=4)"),
+                ):
+                    ArchiveResult.objects.create(
+                        snapshot=snapshot,
+                        plugin=plugin,
+                        hook_name=f"on_Snapshot__{hook}",
+                        status=ArchiveResult.StatusChoices.FAILED,
+                        output_str=error,
+                        start_ts=now,
+                        end_ts=timezone.now(),
+                    )
+            finally:
+                connections.close_all()
+
+        writer.submit(fail_navigation).result(timeout=10)
+        expect(card.locator(".snapshot-meta")).to_contain_text("Page load failed · ERR_NAME_NOT_RESOLVED")
+        expect(card.locator(".snapshot-meta")).to_contain_text("4 failed")
+        expect(card.locator(".extractor-badge.failed")).to_have_count(4)
+        expect(card.locator(".extractor-badge.failed.dependent")).to_have_count(2)
+        expect(card.locator(".extractor-badge.failed.dependent").first).to_have_attribute("title", re.compile("ERR_NAME_NOT_RESOLVED"))
         writer.submit(finish_snapshot).result(timeout=10)
         expect(pane.locator(".screencast-placeholder-title")).to_have_text("Waiting for capture")
         expect(pane.locator(".screencast-url")).to_have_text(f"Crawl #{str(crawl.pk)[-8:]}")

@@ -1865,12 +1865,17 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
         A publisher supplies the date already written in its canonical record;
         direct terminal transitions otherwise use the current time.
         """
-        if self.status == self.StatusChoices.SEALED:
+        if self.status == self.StatusChoices.SEALED and self.retry_at is None:
             return True
         now = modified_at or timezone.now()
         # Consume the plugin selection in the same write as the seal. A crash
         # before it must leave the entire request available to the next owner.
-        owned = type(self).objects.filter(pk=self.pk, retry_at=self.retry_at, status=self.status, status__in=self.OPEN_STATES)
+        owned = type(self).objects.filter(
+            pk=self.pk,
+            retry_at=self.retry_at,
+            status=self.status,
+            status__in=(*self.OPEN_STATES, self.StatusChoices.SEALED),
+        )
         updates = {}
         if "RETRY_PLUGINS" in self.config:
             owned = owned.filter(config=self.config)
@@ -1903,6 +1908,13 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
 
     def cancel(self) -> None:
         if self.status != self.StatusChoices.SEALED:
+            # Close admission immediately, but keep the live lease until the
+            # owner has killed its hooks and published the partial capture.
+            # Cleaning up here would unlink the PID files needed to stop them,
+            # and another server may not even have this snapshot on disk.
+            if self.status == self.StatusChoices.STARTED and self.retry_at and self.retry_at > timezone.now():
+                self.safe_update({"status": self.StatusChoices.SEALED}, extra_filter={"status": self.StatusChoices.STARTED})
+                return
             # Explicit cancellation also accepts old, partially captured rows
             # with no live downloader. Preserve their existing metadata cleanup
             # before the seal; normal execution instead does this in abx-dl's

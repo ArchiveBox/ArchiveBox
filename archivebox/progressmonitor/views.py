@@ -1042,6 +1042,18 @@ def live_progress_view(request, *, authorized_snapshot=None):
 
                 plugin_progress_values: list[int] = []
                 all_plugins: list[dict[str, object]] = []
+                # Report only the network code. Hook text may also contain a
+                # signed destination URL, credentials or a full traceback.
+                navigation_error = ""
+                for result in snapshot_results:
+                    if (
+                        result.status == ArchiveResult.StatusChoices.FAILED
+                        and result.plugin == "chrome"
+                        and "chrome_navigate" in (result.hook_name or "")
+                    ):
+                        if match := re.search(r"\bnet::(ERR_[A-Z0-9_]+)\b", result.output_str or ""):
+                            navigation_error = match[1]
+                            break
                 seen_plugin_keys: set[str] = set()
                 snapshot_title = (
                     str(snapshot["title"] or "")
@@ -1143,6 +1155,13 @@ def live_progress_view(request, *, authorized_snapshot=None):
                         "process_id": str(process.id) if process else None,
                         "admin_url": f"/admin/core/archiveresult/{ar.id}/change/",
                     }
+                    if navigation_error and status == ArchiveResult.StatusChoices.FAILED:
+                        # Keep independent failures distinct, even if they
+                        # happened in the same snapshot as a failed page load.
+                        failure = ar.output_str or ""
+                        if "Source navigation failed" in failure or f"net::{navigation_error}" in failure:
+                            plugin_payload["navigation_error"] = navigation_error
+                            plugin_payload["dependent"] = "chrome_navigate" not in hook_name
                     if status in (ArchiveResult.StatusChoices.QUEUED, ArchiveResult.StatusChoices.PAUSED) and ar.plugin not in badge_icons:
                         badge_icons[ar.plugin] = get_plugin_icon(ar.plugin)
                     output_path = output_paths[ar.id]
@@ -1222,6 +1241,7 @@ def live_progress_view(request, *, authorized_snapshot=None):
                             "total_plugins": total_plugins,
                             "completed_plugins": completed_plugins,
                             "failed_plugins": failed_plugins,
+                            "navigation_error": navigation_error,
                             "pending_plugins": pending_plugins,
                             "all_plugins": all_plugins,
                         },

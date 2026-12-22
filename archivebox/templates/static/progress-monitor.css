@@ -910,6 +910,16 @@
     background-color: rgba(248, 81, 73, 0.12);
     color: #b32630;
 }
+/* The navigation error is already highlighted in the snapshot header.
+   Keep each affected result inspectable without repeating the red fill. */
+#progress-monitor .extractor-badge.failed.dependent {
+    background-color: rgba(110, 118, 129, 0.06);
+    color: #576678;
+}
+#progress-monitor .extractor-badge.failed.dependent .badge-icon,
+#progress-monitor .snapshot-meta strong {
+    color: #b32630;
+}
 #progress-monitor .extractor-badge.backoff {
     background-color: rgba(210, 153, 34, 0.08);
     color: #86520b;

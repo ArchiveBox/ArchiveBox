@@ -33,13 +33,6 @@
         return (window.ARCHIVEBOX_API_KEY || '').trim();
     }
 
-    function buildApiUrl(path) {
-        const apiKey = getApiKey();
-        if (!apiKey) return path;
-        const sep = path.includes('?') ? '&' : '?';
-        return `${path}${sep}api_key=${encodeURIComponent(apiKey)}`;
-    }
-
     function buildApiHeaders() {
         const headers = { 'Content-Type': 'application/json' };
         const apiKey = getApiKey();
@@ -552,6 +545,7 @@
         const baseTitle = (extractor.output_path
             ? `${extractor.plugin || 'output'}: ${extractor.output_path}`
             : `${extractor.plugin || 'hook'}${extractor.hook_name ? `: ${extractor.hook_name}` : ''}`)
+            + (extractor.navigation_error ? `\nPage load failed · ${extractor.navigation_error}` : '')
             + (status === 'started' && extractor.pid ? `\npid ${extractor.pid}` : '');
         const startedMs = status === 'started' ? Date.parse(extractor.started_at || '') : NaN;
         const running = Number.isFinite(startedMs);
@@ -564,7 +558,7 @@
 
         // Always an <a> (a plain one without href) so a hook's node is never
         // swapped for another element when its output link appears.
-        return `<a class="extractor-badge ${status}${background ? ' bg' : ''}" data-hook-key="${escapeAttr(hookKey)}"${hrefAttr} title="${escapeAttr(title)}"${timingAttrs}><span class="badge-icon">${icon}</span><span class="badge-label">${escapeHtml(extractor.label || extractor.plugin || 'unknown')}</span><span class="badge-time">${timed ? hookCellTime(seconds, running) : ''}</span><span class="badge-bar"></span></a>`;
+        return `<a class="extractor-badge ${status}${extractor.dependent ? ' dependent' : ''}${background ? ' bg' : ''}" data-hook-key="${escapeAttr(hookKey)}"${hrefAttr} title="${escapeAttr(title)}"${timingAttrs}><span class="badge-icon">${icon}</span><span class="badge-label">${escapeHtml(extractor.label || extractor.plugin || 'unknown')}</span><span class="badge-time">${timed ? hookCellTime(seconds, running) : ''}</span><span class="badge-bar"></span></a>`;
     }
 
     function renderExtractorList(scopeId, extractors) {
@@ -677,7 +671,7 @@
                             </div>
                             ${titleText !== urlText ? `<div class="snapshot-url">${escapeHtml(urlText)}</div>` : ''}
                             <div class="snapshot-meta${snapshot.total_plugins > 0 ? ' extractor-count' : ''}">
-                                ${snapshotMeta}
+                                ${snapshot.navigation_error && !isInterrupted ? `<strong>Page load failed · ${escapeHtml(snapshot.navigation_error)}</strong> · ` : ''}${snapshotMeta}
                             </div>
                         </div>
                         ${renderStatusBadge(snapshotBadge)}
@@ -965,6 +959,12 @@
         document.querySelector('#metric-storage .metric-text').replaceChildren(`${archiveSize || '—'} `, freeSpaceLabel);
     }
 
+    // The tab controls also re-render the tree outside updateProgress.
+    function hasActivity(data) {
+        return data.active_crawls?.length || data.crawls_queued || data.crawls_active ||
+            data.snapshots_queued || data.snapshots_active || data.archiveresults_queued || data.archiveresults_active;
+    }
+
     function updateProgress(data) {
         const serverMs = Date.parse(data.server_time || '');
         if (Number.isFinite(serverMs)) serverClockOffsetMs = serverMs - Date.now();
@@ -991,13 +991,8 @@
         }
         idleMessage.style.color = '';
 
-        // Calculate if there's activity
-        const hasActivity = (data.active_crawls || []).length > 0 ||
-                           data.crawls_queued > 0 || data.crawls_active > 0 ||
-                           data.snapshots_queued > 0 || data.snapshots_active > 0 ||
-                           data.archiveresults_queued > 0 || data.archiveresults_active > 0;
         if (data.active_crawls && detailsVisible()) {
-            idleTicks = hasActivity ? 0 : idleTicks + 1;
+            idleTicks = hasActivity(data) ? 0 : idleTicks + 1;
             setPollingDelay(idleTicks > 5 ? 10000 : 2000);
         }
         // A passive poll can have fresh runner status without a queue sample.
@@ -1063,7 +1058,7 @@
             idleMessage.style.display = 'none';
             const queuedCrawlsNote = renderOverflowNotes(data.hidden_crawls, 'crawl');
             replaceCrawlTree(data.active_crawls.map(c => renderCrawl(c)).join('') + queuedCrawlsNote);
-        } else if (hasActivity) {
+        } else if (hasActivity(data)) {
             idleMessage.style.display = 'none';
             replaceCrawlTree(`
                 <div class="idle-message">
@@ -1099,6 +1094,7 @@
         return onScreen && detailOnScreen && !isCollapsed && !document.hidden;
     }
     let progressRequestInFlight = false;
+    let actionPendingRefresh = false;
     let expandedSnapshotBucket = '';
     let expansionFocus = null;
 
@@ -1122,6 +1118,11 @@
         const requestedCrawl = expandedCrawl;
         const selectionChanged = () => requestedBucket !== expandedSnapshotBucket || requestedCrawl !== expandedCrawl;
         const requestUrl = new URL(progressEndpoint);
+        // After a successful PATCH, bypass any node's pre-action tree.
+        if (actionPendingRefresh) {
+            requestUrl.searchParams.set('poll', '0');
+            actionPendingRefresh = false;
+        }
         const sampledAt = Math.min(latestMetrics?.sampled_at || 0, latestCollection?.sampled_at || 0);
         if (!sampledAt || serverNowMs() / 1000 - sampledAt >= 60) requestUrl.searchParams.set('metrics', '1');
         const rows = !backgroundPolling && window.archiveboxLibraryLayout?.liveRows();
@@ -1166,7 +1167,7 @@
                     window.location.reload();
                     return;
                 }
-                if (!omittedTree && selectionChanged()) return;
+                if (actionPendingRefresh || (!omittedTree && selectionChanged())) return;
                 const restoreExpansionFocus = expansionFocus && document.activeElement === expansionFocus.link;
                 updateProgress(data);
                 if (rows?.length && performance.now() < 4500) setPollingDelay(1000);
@@ -1194,7 +1195,7 @@
             .finally(() => {
                 progressRequestInFlight = false;
                 // Expanded while a tree-less poll was in flight: load the tree now.
-                if (detailsVisible() && pollInterval && (omittedTree || selectionChanged())) fetchProgress();
+                if (actionPendingRefresh || (detailsVisible() && pollInterval && (omittedTree || selectionChanged()))) fetchProgress();
             });
     }
 
@@ -1288,7 +1289,7 @@
         if (!url || !action) return;
         setActionButtonState(btn, true);
 
-        fetch(buildApiUrl(url), {
+        fetch(url, {
             method: 'PATCH',
             headers: buildApiHeaders(),
             credentials: 'same-origin',
@@ -1297,7 +1298,8 @@
         .then(response => response.json().then(data => ({response, data})))
         .then(({response, data}) => {
             if (!response.ok) throw new Error(data.detail || data.error || `HTTP ${response.status}`);
-            if (data.error) console.error(`${errorLabel} error:`, data.error);
+            if (data.error) throw new Error(data.error);
+            actionPendingRefresh = true;
             fetchProgress();
         })
         .catch(error => {

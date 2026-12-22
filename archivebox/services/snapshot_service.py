@@ -84,6 +84,19 @@ async def aproject_discovered_snapshots(snapshot_id: str, *, plugin: str | None 
     return await sync_to_async(_project_discovered_snapshots, thread_sensitive=True)(context, output)
 
 
+def _owned_snapshot(snapshot_id: str, owned_retry_at):
+    from archivebox.core.models import Snapshot
+
+    # The same attempt owns cleanup whether it finished or the user pressed
+    # cancel. Requeued, deleted and fully published captures have no such owner.
+    return (
+        Snapshot.objects.select_related("crawl", "crawl__created_by")
+        .filter(id=snapshot_id, retry_at=owned_retry_at, status__in=(Snapshot.StatusChoices.STARTED, Snapshot.StatusChoices.SEALED))
+        .exclude(status=Snapshot.StatusChoices.SEALED, retry_at=None)
+        .first()
+    )
+
+
 def prepare_completed_snapshot(
     snapshot_id: str,
     *,
@@ -92,12 +105,16 @@ def prepare_completed_snapshot(
 ):
     from archivebox.core.models import Snapshot
 
-    snapshot = Snapshot.objects.select_related("crawl", "crawl__created_by").filter(id=snapshot_id).first()
-    if snapshot is None or snapshot.status != Snapshot.StatusChoices.STARTED or snapshot.retry_at != owned_retry_at:
+    snapshot = _owned_snapshot(snapshot_id, owned_retry_at)
+    if snapshot is None:
         return None
 
     _project_snapshot_error(snapshot, error)
 
+    # A cancelled capture still needs a manifest before the lease is released.
+    # Keep it out of the download counters and skip crawl-limit processing.
+    if snapshot.status == Snapshot.StatusChoices.SEALED:
+        return snapshot
     snapshot.downloaded_at = timezone.now()
     snapshot.save(update_fields=["downloaded_at", "modified_at"])
 
@@ -152,10 +169,8 @@ def finalize_completed_snapshot(
     published_modified_at: datetime | None = None,
     error: str = "",
 ) -> None:
-    from archivebox.core.models import Snapshot
-
-    snapshot = Snapshot.objects.select_related("crawl", "crawl__created_by").filter(id=snapshot_id).first()
-    if snapshot is None or snapshot.status != Snapshot.StatusChoices.STARTED or snapshot.retry_at != owned_retry_at:
+    snapshot = _owned_snapshot(snapshot_id, owned_retry_at)
+    if snapshot is None:
         return
     # Completion means the attempt ended, including a handled failure. It is
     # never a claim that every extractor succeeded. No filesystem work belongs
@@ -191,7 +206,7 @@ class SnapshotService(BaseService):
         super().__init__(bus)
         self.bus.on(SnapshotEvent, self.on_SnapshotEvent)
         self.bus.on(SnapshotCompletedEvent, self.on_SnapshotCompletedEvent)
-        self.deleting: set[str] = set()
+        self.stopping: set[str] = set()
         self._active: dict[str, HookSnapshotService] = {}
         self._by_dir: dict[Path, HookSnapshotService] = {}
         self._prepare: dict[str, Callable] = {}
@@ -264,7 +279,7 @@ class SnapshotService(BaseService):
                 self._run_ownership[str(event.snapshot_id)] = (str(event.event_id), snapshot.retry_at, retry_plugins, None)
 
     async def on_SnapshotCleanupEvent(self, event: SnapshotCleanupEvent) -> None:
-        if not event.finalize_snapshot or event.snapshot_id in self.deleting or (self.interrupted is not None and self.interrupted()):
+        if not event.finalize_snapshot or (self.interrupted is not None and self.interrupted()):
             return
         async with self._ownership_lock:
             ownership = self._run_ownership.get(str(event.snapshot_id))
@@ -272,7 +287,8 @@ class SnapshotService(BaseService):
             return
         # Discovery/filesystem projection is inside the cleanup phase so any
         # failure reaches its abx-dl owner before the terminal fact is emitted.
-        await aproject_discovered_snapshots(event.snapshot_id)
+        if event.snapshot_id not in self.stopping:
+            await aproject_discovered_snapshots(event.snapshot_id)
 
         async with self._ownership_lock:
             # Renewal may have changed the lease while discovery read remote

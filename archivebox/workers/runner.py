@@ -364,7 +364,7 @@ class CrawlRunner:
         self.initial_snapshot_ids = snapshot_ids
         self.snapshot_tasks: dict[str, asyncio.Task[None]] = {}
         self._snapshot_events: dict[str, SnapshotEvent] = {}
-        self._deleting_snapshot_ids = self.snapshot_service.deleting
+        self._stopping_snapshot_ids = self.snapshot_service.stopping
         self.snapshot_semaphore = asyncio.Semaphore(1)
         self.max_concurrent_snapshots = 1
         self._warmup_snapshot_id: str | None = None
@@ -569,29 +569,26 @@ class CrawlRunner:
         return [
             snapshot_id
             for snapshot_id, task in self.snapshot_tasks.items()
-            if not task.done() and snapshot_id not in self._deleting_snapshot_ids
+            if not task.done() and snapshot_id not in self._stopping_snapshot_ids
         ]
 
-    async def stop_requested_snapshots(self, *, lost_lease: str | None = None) -> None:
+    async def stop_requested_snapshots(self) -> None:
         from archivebox.core.models import Snapshot
 
         active_ids = self.active_snapshot_ids()
         if not active_ids:
             return
-        # The durable delete intent changes the lease but cancelling the task
-        # waiting for SnapshotEvent does not stop the hook processes it owns.
-        stop = Q(status=Snapshot.DELETING_STATE)
-        if lost_lease:
-            # A seal action revokes a running capture. Restrict this to the
-            # lost lease so ordinary maintenance on sealed rows keeps running.
-            stop |= Q(pk=lost_lease, status=Snapshot.StatusChoices.SEALED, retry_at=None)
+        # Only captures emit SnapshotEvent. Ordinary maintenance of sealed
+        # rows must continue. Check the same poll as deletion instead of
+        # waiting for the next lease renewal to stop an individual capture.
+        stop = Q(status=Snapshot.DELETING_STATE) | Q(pk__in=list(self._snapshot_events), status=Snapshot.StatusChoices.SEALED)
         stopped = Snapshot.objects.filter(stop, pk__in=active_ids).values_list("pk", flat=True)
         async for snapshot_pk in stopped:
             snapshot_id = str(compact_uuid(snapshot_pk))
             task = self.snapshot_tasks.get(snapshot_id)
-            if task is None or task.done() or snapshot_id in self._deleting_snapshot_ids:
+            if task is None or task.done() or snapshot_id in self._stopping_snapshot_ids:
                 continue
-            self._deleting_snapshot_ids.add(snapshot_id)
+            self._stopping_snapshot_ids.add(snapshot_id)
             if (snapshot_event := self._snapshot_events.get(snapshot_id)) is not None:
                 self.process_service.force_stop_snapshot(snapshot_event)
 
@@ -833,7 +830,7 @@ class CrawlRunner:
             # A delayed callback must not clear control for a replacement task.
             if self.snapshot_tasks.get(snapshot_id) in (None, owner):
                 self._snapshot_events.pop(snapshot_id, None)
-                self._deleting_snapshot_ids.discard(snapshot_id)
+                self._stopping_snapshot_ids.discard(snapshot_id)
 
         task.add_done_callback(forget_snapshot_control)
 
@@ -1051,8 +1048,8 @@ class CrawlRunner:
         for snapshot_id in active_snapshot_ids:
             renewed = await self.snapshot_service.renew_lease(snapshot_id, lease_until)
             if renewed is False:
-                await self.stop_requested_snapshots(lost_lease=snapshot_id)
-                if snapshot_id in self._deleting_snapshot_ids:
+                await self.stop_requested_snapshots()
+                if snapshot_id in self._stopping_snapshot_ids:
                     continue
                 task = self.snapshot_tasks.get(snapshot_id)
                 if task is not None and not task.done():
@@ -1976,10 +1973,10 @@ class CrawlRunner:
                 await self.bus.emit(derived_config_event).now()
 
             async def snapshot_abort_requested() -> bool:
-                return snapshot_id in self._deleting_snapshot_ids or await self.hook_abort_requested()
+                return snapshot_id in self._stopping_snapshot_ids or await self.hook_abort_requested()
 
             async def prepare_snapshot(event: SnapshotEvent) -> None:
-                if snapshot_id in self._deleting_snapshot_ids:
+                if snapshot_id in self._stopping_snapshot_ids:
                     return
                 # Preparation is part of the attempt, not a preflight outside
                 # its failure boundary. abx-dl sees this consumer's exception
@@ -2034,7 +2031,7 @@ class CrawlRunner:
             snapshot_event = None
             projected = False
             try:
-                if snapshot_id in self._deleting_snapshot_ids:
+                if snapshot_id in self._stopping_snapshot_ids:
                     return
                 snapshot_event = SnapshotEvent(
                     url=snapshot["url"],

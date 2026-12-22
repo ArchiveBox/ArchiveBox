@@ -28,11 +28,14 @@
         <script src="{% static 'tag-color-hues.js' %}" defer></script>
         <script src="{% static 'tag-colors.js' %}" defer></script>
         {% include "core/record_picker_assets.html" %}
+        {% endblock %}
+        {# Activity controls also run on the admin index, which omits record editing assets. #}
+        {% if user.is_authenticated %}
         {% api_token as api_token %}
         <script>
             window.ARCHIVEBOX_API_KEY = "{{ api_token|escapejs }}";
         </script>
-        {% endblock %}
+        {% endif %}
         {% block extrastyle %}
         {# Keep shared styles at this cascade position relative to Django's stylesheets. #}
         {% if not snapshot_list_assets %}<link rel="stylesheet" href="{% static 'admin-base.css' %}">{% endif %}

@@ -29,6 +29,7 @@ from .conftest import (
     start_archivebox_server,
     stop_server,
     wait_for_live_api,
+    wait_for_snapshot_capture,
 )
 
 
@@ -580,6 +581,45 @@ def test_rest_crawl_delete_removes_crawl_and_snapshot_output_dirs(client, api_ad
     assert not ArchiveResult.objects.filter(pk=result.pk).exists()
     assert not crawl_dir.exists()
     assert not snapshot_dir.exists()
+
+
+@pytest.mark.timeout(120)
+def test_cancel_one_snapshot_stops_wget_and_runs_next_url(initialized_archive, blocking_http_server, recursive_test_site):
+    port = get_free_port()
+    env = cli_env(live=True, server=True, port=port, PLUGINS="wget", SAVE_WGET="True", MAX_CONCURRENT_SNAPSHOTS="1")
+    token = create_admin_and_token(initialized_archive)
+    next_url = recursive_test_site["root_url"]
+    try:
+        start_archivebox_server(initialized_archive, port=port, env=env)
+        wait_for_live_api(port)
+        added = live_api_request(
+            port,
+            "post",
+            "/api/v1/cli/add",
+            api_token=token,
+            json={"urls": [blocking_http_server.url, next_url], "depth": 0, "plugins": "wget"},
+        )
+        assert added.status_code == 200, added.text
+        assert blocking_http_server.request_started.wait(35)
+        with use_archivebox_db(initialized_archive):
+            crawl = Crawl.objects.get(id=added.json()["result"]["crawl_id"])
+            blocked = crawl.snapshot_set.get(url=blocking_http_server.url)
+            assert crawl.snapshot_set.get(url=next_url).status == "queued"
+
+        deadline = monotonic() + 4
+        response = live_api_request(port, "patch", f"/api/v1/core/snapshot/{blocked.pk}", api_token=token, json={"action": "cancel"})
+        assert response.status_code == 200, response.text
+        assert response.json()["status"] == "sealed"
+        assert blocking_http_server.request_peer_closed(timeout=max(0, deadline - monotonic()))
+        assert "Root" in wait_for_snapshot_capture(initialized_archive, next_url, timeout=40)
+        with use_archivebox_db(initialized_archive):
+            blocked.refresh_from_db()
+            assert blocked.status == "sealed" and blocked.retry_at is None and blocked.downloaded_at is None
+            assert (blocked.output_dir / "index.jsonl").stat().st_size > 0
+        assert not blocking_http_server.release_response.is_set()
+    finally:
+        blocking_http_server.release_response.set()
+        stop_server(initialized_archive)
 
 
 @pytest.mark.timeout(120)
