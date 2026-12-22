@@ -196,14 +196,17 @@ class _HasSavedOutput(Func):
         return self._sql(compiler, "jsonb_each", "jsonb_typeof(files.value) = 'object'")
 
 
-def snapshot_output_files(snapshots, *, filetype=None, succeeded_only=False):
+def snapshot_output_files(snapshots, *, filetype=None, plugins=None, succeeded_only=False):
     """Batch saved output metadata for the authorized page, in display order."""
-    from archivebox.search.language import MatchingOutputFiles
+    from archivebox.search.language import MatchingOutputFiles, filter_output_plugins
 
     snapshots = list(snapshots)
     files = {snapshot.pk: {} for snapshot in snapshots}
     manifest = MatchingOutputFiles(filetype) if filetype else "output_files"
     results = ArchiveResult.objects.filter(snapshot_id__in=files).order_by()
+    results = filter_output_plugins(results, filetype)
+    if plugins is not None:
+        results = results.filter(plugin__in=plugins)
     if succeeded_only:
         results = results.filter(status=ArchiveResult.StatusChoices.SUCCEEDED)
     for snapshot_id, plugin, outputs in results.values_list("snapshot_id", "plugin", manifest):
@@ -220,6 +223,44 @@ def snapshot_output_files(snapshots, *, filetype=None, succeeded_only=False):
                     # from a confirmed zero-byte body through card selection.
                     files[snapshot_id][resolved] = {**metadata, "size": size} if "size" in metadata else metadata
     return [(snapshot, files[snapshot.pk]) for snapshot in snapshots]
+
+
+def is_preview_metadata(plugin, name):
+    # Only these producers supply JSON for cards. Keep arbitrary captured
+    # responses off the authenticated admin origin.
+    return (
+        (plugin in ("ytdlp", "podcast_archiver") and name.endswith(".info.json"))
+        or (plugin == "citationgraph" and name == "works.json")
+        or (plugin == "seo" and name in ("seo.json", "jsonld.json"))
+    )
+
+
+def snapshot_related_files(snapshots, plugins, context):
+    """Batch links to saved artwork and metadata without reading the archive."""
+    from django.urls import reverse
+
+    from archivebox.plugins.cards import file_references
+
+    related = {}
+    for snapshot, files in snapshot_output_files(snapshots, plugins=plugins, succeeded_only=True):
+        urls = related[snapshot.pk] = {}
+        for file in file_references(snapshot, files, context):
+            path = file["path"]
+            plugin, _, name = path.partition("/")
+            if plugin not in plugins or not name:
+                continue
+            if is_preview_metadata(plugin, name):
+                query = {"metadata": 1}
+            elif file["mimetype"].startswith("image/"):
+                query = {"thumbnail": 1}
+            else:
+                continue
+            # Admin previews are immutable, even after a recapture replaces
+            # a sidecar at the same path.
+            if snapshot.modified_at:
+                query["v"] = int(snapshot.modified_at.timestamp() * 1000)
+            urls[path] = reverse("admin:core_snapshot_preview", args=(snapshot.pk, plugin, name), query=query)
+    return related
 
 
 def snapshot_articles(snapshots):

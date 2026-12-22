@@ -246,19 +246,37 @@ def snapshot_list(context, page):
 
 
 @register.simple_tag(takes_context=True)
-def snapshot_files(context, page, *, filetype=None, order_by="path", per_snapshot=None):
+def snapshot_files(context, page, *, filetype=None, order_by="path", per_snapshot=None, related=""):
     """Batch metadata once, retaining native search order and deterministic ties."""
-    from archivebox.core.list_results_util import snapshot_output_files
+    from archivebox.core.list_results_util import snapshot_output_files, snapshot_related_files
     from archivebox.plugins.cards import file_references
 
     key = order_by.removeprefix("-")
     if key not in ("path", "size"):
         raise ValueError("Order snapshot files by path or size")
     selected = []
-    for snapshot, files in snapshot_output_files(page.result_list, filetype=filetype):
+    outputs = snapshot_output_files(page.result_list, filetype=filetype)
+    links = snapshot_related_files([obj for obj, files in outputs if files], related.split(","), context) if related else {}
+    for snapshot, files in outputs:
         candidates = sorted(file_references(snapshot, files, context), key=lambda item: item["path"])
         candidates.sort(key=lambda item: item[key], reverse=order_by.startswith("-"))
-        selected.extend({**item, "snapshot": snapshot} for item in candidates[:per_snapshot])
+        if not candidates:
+            continue
+        extras = {"snapshot": snapshot}
+        files = links.get(snapshot.pk, {})
+        if filetype == "paper":
+            # One snapshot can have many papers. Use read-only badges to
+            # avoid submitting multiple tag editors for the same snapshot.
+            extras["date"] = page.model_admin.created_at_display(snapshot)
+            extras["tags"] = page.model_admin.tags_badges(snapshot)
+            extras["works"] = files.get("citationgraph/works.json")
+            for item in candidates:
+                item["thumbnail"] = files.get(f"pdftoppm/{item['path']}.png")
+        elif related:
+            # The native search stream discards script tags, including
+            # json_script. Use an autoescaped data attribute on the snapshot.
+            extras["related_files"] = json.dumps(files)
+        selected.extend({**item, **extras} for item in candidates[:per_snapshot])
     return selected
 
 
@@ -647,11 +665,20 @@ def result_list(context, cl, *, filetype=None):
     config = request.__dict__.get("archivebox_config") if request is not None else context.get("CONFIG")
     results = cl.result_list
     outputs = {}
+    seo = {}
     if filetype == "article":
-        from archivebox.core.list_results_util import snapshot_articles
+        from archivebox.core.list_results_util import snapshot_articles, snapshot_related_files
 
         outputs = snapshot_articles(results)
         results = [obj for obj in results if obj.pk in outputs]
+        # The list only needs declared preview URLs. Read saved metadata on
+        # demand in the browser so offscreen cards never touch archive storage.
+        for pk, files in snapshot_related_files(results, ("seo",), context).items():
+            seo[pk] = {
+                "metadata": files.get("seo/seo.json"),
+                "jsonld": files.get("seo/jsonld.json"),
+                "image": next((url for path, url in files.items() if path.startswith("seo/featured-image.")), None),
+            }
         # Plugin views normally skip the standard grid's favicon and progress batch.
         cl.attach_archiveresult_summaries(results, grid=True)
     if config is not None:
@@ -663,6 +690,7 @@ def result_list(context, cl, *, filetype=None):
             {
                 "snapshot": obj,
                 "output": outputs.get(obj.pk),
+                "seo": seo.get(obj.pk),
                 "date": cl.model_admin.created_at_display(obj),
                 "tags": cl.model_admin.tags_inline(obj),
                 "status": cl.model_admin.status_with_progress(obj) if obj.status != "sealed" else "",

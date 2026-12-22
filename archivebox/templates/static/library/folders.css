@@ -933,12 +933,16 @@ body.model-snapshot.change-list .snapshot-library #changelist #changelist-form>.
       border-radius: 6px;
     }
     #library-mode-menu .snapshot-mobile-views button {
-      flex: 1 0 auto;
+      /* Four compact choices on the first row, three sharing the second. */
+      flex: 1 0 22%;
+      flex-direction: column;
       justify-content: center;
-      gap: 5px;
+      gap: 3px;
       width: auto;
-      min-height: 40px;
-      padding: 0 8px;
+      min-height: 45px;
+      padding: 3px 1px;
+      font-size: 11px;
+      line-height: 1.2;
       border-radius: 4px;
       white-space: nowrap;
       font-weight: 500;

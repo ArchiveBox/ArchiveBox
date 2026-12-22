@@ -1181,7 +1181,7 @@ class SnapshotAdmin(SearchResultsAdminMixin, ConfigEditorMixin, BaseModelAdmin):
         self.message_user(request, f"Moved {count} snapshot(s) to {folder.name if folder else 'No folder'}.")
 
     def preview_view(self, request, object_id, plugin=None, filename=None):
-        """Serve a saved image output from the authenticated admin origin."""
+        """Serve a saved image or card metadata from the authenticated admin origin."""
         from django.http import HttpResponse
 
         # Modern storage paths use the crawl owner's username. Loading the
@@ -1215,10 +1215,13 @@ class SnapshotAdmin(SearchResultsAdminMixin, ConfigEditorMixin, BaseModelAdmin):
             .only("plugin", "output_files", "output_str")
             .order_by("id")
         )
+        from archivebox.core.list_results_util import is_preview_metadata
         from archivebox.plugins.discovery import get_screenshot_filenames
 
-        # Honor an exact request first. Only declared images may be served
-        # from the authenticated origin, including on a stale PNG bookmark.
+        metadata = request.GET.get("metadata") == "1"
+        if metadata and not is_preview_metadata(plugin, filename):
+            raise Http404("Unknown preview metadata")
+        # Honor exact requests before trying the current screenshot format.
         filenames = [filename]
         if filename == "screenshot.png":
             filenames.extend(name for name in get_screenshot_filenames(plugin) if name != filename)
@@ -1227,6 +1230,8 @@ class SnapshotAdmin(SearchResultsAdminMixin, ConfigEditorMixin, BaseModelAdmin):
             try:
                 manifest = result.output_file_map()
                 if not manifest:
+                    if metadata:
+                        continue
                     # Legacy captures can have a saved image path and no manifest.
                     primary = result.embed_path_db(manifest)
                     if primary and primary.removeprefix(f"{plugin}/") in filenames:
@@ -1245,6 +1250,21 @@ class SnapshotAdmin(SearchResultsAdminMixin, ConfigEditorMixin, BaseModelAdmin):
             if not (output_path := paths.get(name)):
                 continue
             try:
+                if metadata:
+                    from abx_plugins.plugins.base.filesystem import resolve_contained_file
+
+                    # Re-encode bounded JSON so a mislabeled page can never
+                    # be served as active content on the admin origin.
+                    try:
+                        limit = 8 * 1024 * 1024
+                        with resolve_contained_file(root, output_path) as (source, _), source.open("rb") as stream:
+                            data = stream.read(limit + 1)
+                        if len(data) > limit:
+                            raise Http404("Preview metadata too large")
+                        response = JsonResponse(json.loads(data), safe=False, json_dumps_params={"allow_nan": False})
+                    except (OSError, ValueError, RecursionError) as exc:
+                        raise Http404("Preview metadata unavailable") from exc
+                    break
                 response = None
                 if thumbnail:
                     from archivebox.misc.serve_static import screenshot_thumbnail
@@ -1272,7 +1292,7 @@ class SnapshotAdmin(SearchResultsAdminMixin, ConfigEditorMixin, BaseModelAdmin):
                 continue
         else:
             raise Http404("Snapshot image does not exist")
-        if response.status_code != 304 and not response.headers.get("Content-Type", "").lower().startswith("image/"):
+        if not metadata and response.status_code != 304 and not response.headers.get("Content-Type", "").lower().startswith("image/"):
             raise Http404("Snapshot preview is not an image")
         response.headers["Vary"] = "Cookie"
         response.headers["X-Content-Type-Options"] = "nosniff"

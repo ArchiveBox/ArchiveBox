@@ -478,6 +478,34 @@ def test_screenshot_uploads_and_server_capture_have_separate_previews(client, ap
         assert re.findall(r'<img src="[^"]*/(screenshot[^"]+)"', preview.content.decode()) == ["screenshot-1.png", "screenshot-2.png"]
 
 
+def test_snapshot_card_metadata_only_serves_declared_json(admin_client, snapshot, real_hash_projection):
+    _, result = real_hash_projection
+    directory = Path(snapshot.output_dir) / "seo"
+    directory.mkdir(parents=True, exist_ok=True)
+    metadata = {"author": "Peter Zhu", "article:published_time": "2026-12-19"}
+    (directory / "seo.json").write_text(json.dumps(metadata))
+    (directory / "jsonld.json").write_text(json.dumps(metadata))
+    (directory / "other.json").write_text(json.dumps(metadata))
+    result.plugin = "seo"
+    result.status = "succeeded"
+    result.output_files = {name: {"size": (directory / name).stat().st_size} for name in ("seo.json", "other.json")}
+    result.save(update_fields=["plugin", "status", "output_files"])
+
+    def url(name):
+        return reverse("admin:core_snapshot_preview", args=(snapshot.pk, "seo", name), query={"metadata": 1})
+
+    response = admin_client.get(url("seo.json"), HTTP_HOST=ADMIN_TEST_HOST)
+    assert response.status_code == 200
+    assert response.json() == metadata
+    assert response["X-Content-Type-Options"] == "nosniff"
+    assert "private" in response["Cache-Control"]
+    assert Client().get(url("seo.json"), HTTP_HOST=ADMIN_TEST_HOST).status_code == 302
+    for name in ("other.json", "jsonld.json"):
+        assert admin_client.get(url(name), HTTP_HOST=ADMIN_TEST_HOST).status_code == 404
+    (directory / "seo.json").write_text("<html></html>")
+    assert admin_client.get(url("seo.json"), HTTP_HOST=ADMIN_TEST_HOST).status_code == 404
+
+
 def test_snapshot_grid_serves_extension_preview_from_authenticated_admin_origin(admin_client, snapshot, real_hash_projection):
     _process, result = real_hash_projection
     preview_dir = Path(snapshot.output_dir) / "chrome_extension_screenshot"

@@ -399,3 +399,55 @@ def test_hostname_page_probes_only_the_selected_rows(crawl):
     if connection.vendor == "sqlite":
         assert queries
         assert all("SELECT DISTINCT" not in statement["sql"] for statement in queries)
+
+
+def test_saved_audio_and_papers_match_the_same_files_in_search_and_views(crawl):
+    from archivebox.core.list_results_util import snapshot_output_files
+
+    def saved(url, plugin, files):
+        snapshot = Snapshot.objects.create(crawl=crawl, url=url)
+        ArchiveResult.objects.create(snapshot=snapshot, plugin=plugin, output_files=files, status="succeeded")
+        return snapshot
+
+    audio = {"size": 117804218, "mimetype": "audio/mpeg"}
+    mix = saved("https://datashat.net/music_for_programming_80-nicolas_tilly.mp3", "ytdlp", {"mix.mp3": audio})
+    song = saved("https://open.spotify.com/track/5CQ30WqJwcep0pYcV4AMNc", "ytdlp", {"Podcast.mp3": audio})
+    episode = saved("https://open.spotify.com/episode/0t3NFoql3jFVlFW5iTWfIN", "ytdlp", {"audio": audio})
+    feed = saved("https://feeds.npr.org/510289/podcast.xml", "podcast_archiver", {"episodes/Planet Money/show.mp3": audio})
+    playlist = saved(
+        "https://music.youtube.com/",
+        "ytdlp",
+        {"Podcast episode 1.m4a": audio, "song.flac": audio, "intro.mp3": {"size": 150000}},
+    )
+    paper = saved("https://arxiv.org/pdf/1706.03762", "papersdl", {"first.PDF": {"size": 45}, "second": {"mimetype": "application/pdf"}})
+    other = saved("https://www.w3.org/", "pdf", {"output.pdf": {"size": 1234}})
+    ArchiveResult.objects.create(
+        snapshot=other,
+        plugin="ytdlp",
+        status="succeeded",
+        output_files={"tiny.mp3": {"size": 3}, "cover.jpg": {"size": 800000}},
+    )
+    ArchiveResult.objects.create(
+        snapshot=other,
+        plugin="wget",
+        status="succeeded",
+        output_files={"song.mp3": audio, "error.pdf": {"mimetype": "text/html"}},
+    )
+    snapshots = [mix, song, episode, feed, playlist, paper, other]
+    scope = Snapshot.objects.filter(pk__in=[obj.pk for obj in snapshots])
+    for kind, expected in (
+        ("music", {mix: {"ytdlp/mix.mp3"}, song: {"ytdlp/Podcast.mp3"}, playlist: {"ytdlp/song.flac"}}),
+        (
+            "podcast",
+            {
+                episode: {"ytdlp/audio"},
+                feed: {"podcast_archiver/episodes/Planet Money/show.mp3"},
+                playlist: {"ytdlp/Podcast episode 1.m4a"},
+            },
+        ),
+        ("paper", {paper: {"papersdl/first.PDF", "papersdl/second"}}),
+    ):
+        search = SnapshotSearch(scope, f"filetype:{kind}")
+        assert set(search.stream()) == {obj.pk for obj in expected}
+        assert set(search.queryset()) == set(expected)
+        assert {obj: set(files) for obj, files in snapshot_output_files(snapshots, filetype=kind) if files} == expected

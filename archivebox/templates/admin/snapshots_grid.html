@@ -11,6 +11,9 @@
               {% if card.favicon.url %}<img src="{{ card.favicon.url }}" onerror="this.hidden=true" class="link-favicon" alt="" loading="lazy" decoding="async"/>{% endif %}
               <span class="title-text">{{ obj.title|default:obj.domain }}</span>
             </a>
+            {% if card.output %}
+              <abx-article-author{% if card.seo.metadata %} data-seo="{{ card.seo.metadata }}"{% endif %}{% if card.seo.jsonld %} data-jsonld="{{ card.seo.jsonld }}"{% endif %}></abx-article-author>
+            {% endif %}
           </div>
           <input type="checkbox" class="action-select" aria-label="Select snapshot: {{ obj.title|default:obj.url }}" name="_selected_action" value="{{ obj.pk }}"/>
           <a class="card-url" href="{{ obj.url }}" title="{{ obj.url }}"><code>{{ obj.url|snapshot_url_text }}</code></a>
@@ -21,6 +24,9 @@
               {% with card_modified_at=obj.modified_at card_is_thumbnail=True %}
                 <span inert aria-hidden="true" style="display:block;height:100%;pointer-events:none">{% plugin_card card.output %}</span>
               {% endwith %}
+              {% if card.seo.image %}
+                <img class="article-cover" src="{{ card.seo.image }}" alt="" loading="lazy" decoding="async" onerror="this.hidden=true">
+              {% endif %}
             {% else %}
               {% snapshot_thumbnail obj admin=True width="100%" height="100%" %}
             {% endif %}

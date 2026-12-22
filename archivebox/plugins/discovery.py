@@ -883,7 +883,7 @@ def get_snapshot_list_views() -> dict[str, dict[str, Any]]:
             "template": folder / "index.html",
         }
     # Both switchers use the same order, followed by any collection-specific views.
-    order = ("list", "grid", "vidgrid", "articlegrid")
+    order = ("list", "grid", "vidgrid", "articlegrid", "musiclist", "podcastlist", "pdfgrid")
     return dict(sorted(modes.items(), key=lambda pair: (order.index(pair[0]) if pair[0] in order else len(order), pair[0])))
 
 

@@ -635,6 +635,43 @@ def article_results():
     )
 
 
+COLLECTION_FILETYPES = {"music", "podcast", "paper"}
+
+
+def filter_output_plugins(results, filetype):
+    """Scope both the search and the page projection to the actual producer."""
+    if filetype not in COLLECTION_FILETYPES:
+        return results
+    results = results.filter(status=ArchiveResult.StatusChoices.SUCCEEDED)
+    if filetype == "paper":
+        # The PDF printer generates a copy of almost every HTML page.
+        return results.exclude(plugin="pdf")
+    if filetype == "music":
+        return results.filter(plugin="ytdlp")
+    return results.filter(plugin__in=("podcast_archiver", "ytdlp"))
+
+
+def audio_source():
+    # Size and duration overlap for live sets and spoken word. Explicit
+    # provider routes win over ambiguous titles (including a song called
+    # "Podcast"). Leave mixed playlists to the individual file names.
+    spotify = r"^https?://open\.spotify\.com/(?:intl-[^/]+/)?(?:embed/)?"
+    return Case(
+        When(plugin="podcast_archiver", then=Value("podcast")),
+        When(snapshot__url__iregex=spotify + "(track|album)/", then=Value("music")),
+        When(snapshot__url__iregex=spotify + "(episode|show)/", then=Value("podcast")),
+        When(
+            Q(
+                snapshot__url__iregex=r"^https?://([^.\/]+\.)*(blubrry\.com|libsyn\.com|simplecastaudio\.com|podbean\.com|podtrac\.com|megaphone\.fm|buzzsprout\.com)/",
+            )
+            | Q(snapshot__url__iregex=r"(^|[./_-])(podcasts?|episodes?)([./_?-]|$)")
+            | Q(snapshot__title__iregex=r"(^|[^a-z])podcasts?([^a-z]|$)"),
+            then=Value("podcast"),
+        ),
+        default=Value(""),
+    )
+
+
 class MatchingOutputFiles(Func):
     """Test for matching output or return the matching manifest entries."""
 
@@ -643,7 +680,8 @@ class MatchingOutputFiles(Func):
     def __init__(self, filetype, *, exists=False):
         self.filetype = filetype
         self.exists = exists
-        super().__init__("output_files", output_field=BooleanField() if exists else JSONField())
+        expressions = [audio_source()] if filetype in ("music", "podcast") else []
+        super().__init__("output_files", *expressions, output_field=BooleanField() if exists else JSONField())
 
     def as_sql(self, compiler, connection, **extra_context):
         column, params = compiler.compile(self.source_expressions[0])
@@ -664,15 +702,32 @@ class MatchingOutputFiles(Func):
             match = "f.key REGEXP %s"
         # MIME types cover extensionless responses. Older captures may have
         # only filenames. Keep absent sizes distinct from known empty files.
-        extensions = FILETYPE_EXTENSIONS.get(self.filetype, (f".{self.filetype}",))
+        kind = {"music": "audio", "podcast": "audio", "paper": "pdf"}.get(self.filetype, self.filetype)
+        extensions = FILETYPE_EXTENSIONS.get(kind, (f".{kind}",))
         pattern = "|".join(map(re.escape, sorted(extensions)))
-        predicate = f"""CASE WHEN {valid} THEN
-            COALESCE(CAST({size} AS TEXT), '1') <> '0'
-            AND (lower({mime}) LIKE %s OR {match})
-            ELSE FALSE END"""
+        mime_pattern = "application/pdf" if kind == "pdf" else f"{kind}/%"
+        params = (*params, mime_pattern, rf"(?i)(?:{pattern})\Z")
+        conditions = [f"COALESCE(CAST({size} AS TEXT), '1') <> '0'", f"(lower({mime}) LIKE %s OR {match})"]
+        if self.filetype in COLLECTION_FILETYPES:
+            conditions.append(f"COALESCE(lower({mime}), '') NOT LIKE 'text/%%'")
+        if self.filetype in ("music", "podcast"):
+            # A single playlist can contain both songs and episodes. Apply
+            # the same classification per entry in search and rendering.
+            source, source_params = compiler.compile(self.source_expressions[1])
+            is_episode = r"(?i)(?:^|[^a-z])(?:podcasts?|episode[ _.-]*[0-9]+)(?:[^a-z]|$)"
+            conditions.append(f"(CASE {source} WHEN 'podcast' THEN TRUE WHEN 'music' THEN FALSE ELSE {match} END) = %s")
+            params += (*source_params, is_episode, self.filetype == "podcast")
+            if self.filetype == "music":
+                # Test the audio bytes alone. The snapshot can include a large video.
+                if connection.vendor == "postgresql":
+                    conditions.append(f"CASE WHEN ({size}) ~ '^[0-9]+$' THEN ({size})::numeric > %s ELSE FALSE END")
+                else:
+                    conditions.append(f"CAST({size} AS INTEGER) > %s")
+                params += (150_000,)
+        predicate = f"CASE WHEN {valid} THEN {' AND '.join(conditions)} ELSE FALSE END"
         select = "1" if self.exists else aggregate
         sql = f"(SELECT {select} FROM {entries} AS f WHERE {predicate})"
-        return ("EXISTS " + sql if self.exists else sql), (*params, f"{self.filetype}/%", rf"(?i)(?:{pattern})\Z")
+        return ("EXISTS " + sql if self.exists else sql), params
 
 
 class OutputPathExists(Func):
@@ -874,9 +929,11 @@ def sql_leaf(term, db, *, rules=None, stack=(), public=False):
         if "article" in parts:
             grouped |= Q(Exists(article_results().filter(snapshot_id=OuterRef("pk"))))
             parts = [part for part in parts if part != "article"]
-        for filetype in FILETYPE_EXTENSIONS.keys() & set(parts):
-            grouped |= Q(Exists(results.filter(MatchingOutputFiles(filetype, exists=True))))
-        parts = [part for part in parts if part not in FILETYPE_EXTENSIONS]
+        manifest_types = FILETYPE_EXTENSIONS.keys() | COLLECTION_FILETYPES
+        for filetype in manifest_types & set(parts):
+            matching = filter_output_plugins(results, filetype)
+            grouped |= Q(Exists(matching.filter(MatchingOutputFiles(filetype, exists=True))))
+        parts = [part for part in parts if part not in manifest_types]
         # Recorded paths include directories and compound filenames. Anchor
         # the match to the last extension so e.g. report.pdf.html is HTML.
         extensions = [part for part in parts if "." not in part and "/" not in part]
