@@ -114,7 +114,7 @@ The goal is to sleep soundly knowing the part of the internet you care about wil
 
 #### ✳️&nbsp; Easy Setup
 
-<img src="https://archivebox.io/screenshots/first-time-setup-wizard-tablet.png" alt="First-time setup wizard" width="27%" align="right" style="float: right"/>
+<img src="https://raw.githubusercontent.com/ArchiveBox/ArchiveBox/dev/docs/images/first-time-setup-wizard.png" alt="First-time setup wizard" width="27%" align="right" style="float: right"/>
 
 <details>
 <summary><b><img src="https://app.archivebox.io/docs/icons/apple.svg" alt="Apple" height="28px" align="top"/> <code>ArchiveBox Server.app</code></b> (macOS)</summary>
