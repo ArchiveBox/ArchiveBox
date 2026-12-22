@@ -359,8 +359,7 @@
     const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
 
     function useScreenshots() {
-        // Match the header's cluster rate. Only stream below one URL per
-        // 30 seconds, so a cold metrics cache doesn't start a frame stream.
+        // Prefer saved screenshots on busy collections as soon as available.
         const rate = latestMetrics?.throughput?.last_hour;
         return rate == null || rate >= 3600 / 30;
     }
@@ -385,15 +384,16 @@
         canvas.width = canvas.height = 64;
         const ctx = canvas.getContext('2d');
         ctx.drawImage(image, 0, 0, 64, 64);
-        const pixels = new Uint32Array(ctx.getImageData(0, 0, 64, 64).data.buffer);
-        return pixels.some(pixel => pixel !== pixels[0]);
+        const pixels = ctx.getImageData(0, 0, 64, 64).data;
+        // Canvas readback can vary by a few low bits even on a solid surface.
+        return pixels.some((value, i) => Math.abs(value - pixels[i % 4]) > 4);
     }
 
     async function loadScreencastFrame(tab = selectedTab, refresh = false) {
         if (!selectedTab || pendingFrame || !detailsVisible() || !frameOnScreen || !monitor.isConnected) return;
-        // Take one initial live frame even on busy collections. Once visible,
-        // let saved screenshots take over without streaming between captures.
-        if (placeholder.hidden && !refresh && (tab.preview_url ? tab.id === selectedTab.id : useScreenshots())) return;
+        // An open tab may spend its first seconds on about:blank. A busy
+        // collection still needs fresh frames until a screenshot replaces it.
+        if (!refresh && tab.preview_url && viewport.querySelector('img')?.dataset.previewUrl === tab.preview_url) return;
         const first = !placeholder.hidden && !refresh && !pinnedTab;
         const candidates = [tab];
         if (first) {
@@ -409,6 +409,8 @@
             if (!candidate.preview_url || refresh) url.searchParams.set('v', Date.now());
             const image = new Image();
             pendingFrame = image;
+            if (candidate.preview_url) image.dataset.previewUrl = candidate.preview_url;
+            image.fetchPriority = 'high';
             image.alt = candidate.preview_url ? 'Saved screenshot' : 'Live view of the selected server tab';
             image.src = url.href;
             const decoded = await image.decode().then(() => true, () => false);
@@ -543,9 +545,16 @@
             if (!decoded) {
                 pendingFrame?.removeAttribute('src');
                 pendingFrame = null;
-                showPlaceholder(selectedTab && !selectedTab.screencast_url ? 'Waiting for screenshot' : 'Connecting…');
+                // Keep the last live frame under the same URL while its saved
+                // screenshot is being transferred from the capture worker.
+                if (!selectedTab?.preview_url || selectedTab.id !== previous?.id) {
+                    showPlaceholder(selectedTab && !selectedTab.screencast_url ? 'Waiting for screenshot' : 'Connecting…');
+                }
                 if (selectedTab) loadScreencastFrame();
             }
+        } else if (selectedTab?.loaded_at && !previous?.loaded_at && !selectedTab.preview_url) {
+            // Navigation can finish just after the last sample.
+            loadScreencastFrame();
         }
         if (!hasWork) return;
         if (selectedTab) {
@@ -1344,7 +1353,7 @@
         if (openTabs.length > 1 && canFollowTabs() && (!placeholder.hidden || performance.now() >= followUntil)) {
             // Several workers may finish navigation together. Keep the
             // current view for its full turn before following a new load.
-            const live = openTabs.filter(tab => tab.loaded_at && (!useScreenshots() || tab.preview_url));
+            const live = openTabs.filter(tab => tab.loaded_at);
             for (const tab of live) {
                 if (followedLoads.get(tab.id) !== tab.loaded_at && (!next || tab.loaded_at > next.loaded_at)) next = tab;
             }

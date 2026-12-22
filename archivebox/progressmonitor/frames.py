@@ -49,31 +49,33 @@ async def serve_frames(crawl_id, previews, tmp_dir):
                 try:
                     request = cipher.decrypt(event.payload.encode(), ttl=3)
                     nonce, snapshot_id, source = request.decode().split(":")
+                except (ValueError, InvalidToken):
+                    continue
+                # A running hook may not have a JPEG yet. Reply immediately
+                # so the viewer can try another tab without a peer timeout.
+                data = b""
+                try:
                     preview = previews.get(snapshot_id)
-                    if preview is None:
-                        continue
                     # Resolve only the runner's own active snapshot, never an
                     # output path supplied by the requesting web process.
-                    if source in get_screenshot_filenames("screenshot"):
+                    if preview and source in get_screenshot_filenames("screenshot"):
                         # The worker may be the only node with the saved image
                         # until upload finishes. Resize off the capture loop.
                         from archivebox.misc.serve_static import screenshot_thumbnail
 
                         thumbnail = await asyncio.to_thread(screenshot_thumbnail, None, f"screenshot/{source}", preview.root)
-                        if thumbnail is None:
-                            continue
-                        data = thumbnail.content
-                    else:
+                        if thumbnail is not None:
+                            data = thumbnail.content
+                    elif preview:
                         key = hashlib.sha256(os.path.abspath(preview.root).encode()).hexdigest()
                         frame = tmp_dir / "chrome_screencast" / key / "latest.jpg"
                         with frame.open("rb") as image:
-                            if os.fstat(image.fileno()).st_mtime < float(source):
-                                continue
-                            data = image.read(512 * 1024 + 1)
-                    if len(data) > 512 * 1024:
-                        continue
-                except (OSError, ValueError, InvalidToken):
-                    continue
+                            if os.fstat(image.fileno()).st_mtime >= float(source):
+                                data = image.read(512 * 1024 + 1)
+                except (OSError, ValueError):
+                    pass
+                if len(data) > 512 * 1024:
+                    data = b""
                 # NOTIFY has an 8000-byte payload ceiling. A single statement
                 # delivers ordered chunks together without writing table rows.
                 token = cipher.encrypt(nonce.encode() + data).decode()
@@ -113,7 +115,7 @@ def request_frame(crawl_id, snapshot_id, source: float | str):
                         except InvalidToken:
                             break
                         if reply.startswith(nonce.encode()):
-                            return reply[len(nonce) :]
+                            return reply[len(nonce) :] or None
                         break
         finally:
             if not connection.connection.closed:

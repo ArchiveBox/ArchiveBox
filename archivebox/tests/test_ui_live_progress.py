@@ -2186,6 +2186,27 @@ class TestLiveProgressView:
         assert process_entry["status"] == "succeeded"
         assert "pid" not in process_entry
 
+    def test_live_progress_drops_previous_runner_hooks_on_restart(self, client, admin_user, snapshot, real_snapshot_hook_projection):
+        from archivebox.machine.models import Process
+
+        hook, result = real_snapshot_hook_projection
+        runner = Process.objects.create(
+            machine=hook.machine,
+            process_type=Process.TypeChoices.ORCHESTRATOR,
+            status=Process.StatusChoices.EXITED,
+            started_at=hook.started_at,
+            ended_at=hook.ended_at,
+            pid=hook.pid,
+            cmd=["archivebox", "run"],
+        )
+        Process.objects.filter(pk=hook.pk).update(parent=runner)
+        client.force_login(admin_user)
+        data = client.get(reverse("live_progress"), HTTP_HOST=ADMIN_TEST_HOST).json()
+        crawl = next(item for item in data["active_crawls"] if item["id"] == str(snapshot.crawl_id))
+        row = next(item for item in crawl["active_snapshots"] if item["id"] == str(snapshot.id))
+        assert str(hook.id) not in {item["process_id"] for item in row["all_plugins"]}
+        assert snapshot.archiveresult_set.filter(pk=result.pk).exists()
+
     def test_live_progress_times_current_attempt_and_shows_interrupted_capture_waiting(
         self,
         client,

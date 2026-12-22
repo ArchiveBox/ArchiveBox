@@ -735,10 +735,21 @@ def live_progress_view(request, *, authorized_snapshot=None):
         worker_crawl_ids = set(worker_snapshot_crawls.values()) | set(crawls_by_id)
         process_value_fields = ("id", "process_type", "status", "pwd", "cmd", "pid", "exit_code", "started_at", "ended_at", "modified_at")
 
+        # A restart resumes the same snapshot, including its old result rows.
+        # A previous runner's tab closing says nothing about the new browser.
+        # Scope only live progress, leaving saved results and files intact.
+        archiveresult_scope = archiveresult_scope.exclude(
+            process__parent__process_type=Process.TypeChoices.ORCHESTRATOR,
+            process__parent__status=Process.StatusChoices.EXITED,
+        )
+
         def process_scope(ids):
             if not ids:
                 return Process.objects.none()
-            return Process.objects.filter(
+            return Process.objects.exclude(
+                parent__process_type=Process.TypeChoices.ORCHESTRATOR,
+                parent__status=Process.StatusChoices.EXITED,
+            ).filter(
                 pwd__regex="|".join(dict.fromkeys(ids)),
                 process_type__in=[
                     Process.TypeChoices.HOOK,
