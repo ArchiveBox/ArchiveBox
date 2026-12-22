@@ -9,6 +9,7 @@ Actions:
     create  - Create Tags
     list    - List Tags as JSONL (with optional filters)
     update  - Update Tags from stdin JSONL
+    merge   - Merge Tags into one target tag
     delete  - Delete Tags from stdin JSONL
 
 Examples:
@@ -22,6 +23,9 @@ Examples:
 
     # Update (rename tags)
     archivebox tag list --name=oldname | archivebox tag update --name=newname
+
+    # Merge (retire old tags, keep all Snapshot links on the target)
+    archivebox tag merge old-name other-name --into canonical-name --yes
 
     # Delete
     archivebox tag list --name=unused | archivebox tag delete --yes
@@ -146,6 +150,7 @@ def update_tags(name: str | None = None) -> int:
     """
     from archivebox.misc.jsonl import read_stdin, write_record
     from archivebox.core.models import Tag
+    from archivebox.core.tag_util import rename_tag
 
     is_tty = sys.stdout.isatty()
 
@@ -155,6 +160,7 @@ def update_tags(name: str | None = None) -> int:
         return 1
 
     updated_count = 0
+    failed_count = 0
     for record in records:
         tag_id = record.get("id")
         old_name = record.get("name")
@@ -170,8 +176,12 @@ def update_tags(name: str | None = None) -> int:
 
             # Apply updates from CLI flags
             if name:
-                tag.name = name
-                tag.save()
+                try:
+                    tag = rename_tag(tag, name)
+                except ValueError as err:
+                    rprint(f"[red]{err}[/red]", file=sys.stderr)
+                    failed_count += 1
+                    continue
 
             updated_count += 1
 
@@ -182,7 +192,87 @@ def update_tags(name: str | None = None) -> int:
             rprint(f"[yellow]Tag not found: {tag_id or old_name}[/yellow]", file=sys.stderr)
             continue
 
+    if failed_count:
+        rprint(f"[red]Updated {updated_count} tags, {failed_count} failed[/red]", file=sys.stderr)
+        return 1
+
     rprint(f"[green]Updated {updated_count} tags[/green]", file=sys.stderr)
+    return 0
+
+
+# =============================================================================
+# MERGE
+# =============================================================================
+
+
+def merge_tags(tags: Iterable[str] | None = None, into: str = "", yes: bool = False) -> int:
+    """
+    Merge Tags into one target tag.
+
+    Accepts Tag ids or names. One selected tag may be merged into an existing
+    target tag; merging multiple tags may create a new target name.
+
+    Requires --yes flag to confirm merging.
+
+    Exit codes:
+        0: Success
+        1: Invalid input, missing --yes flag, or error
+    """
+    from django.contrib.auth import get_user_model
+    from django.core.exceptions import ValidationError
+
+    from archivebox.base_models.models import get_or_create_system_user_pk
+    from archivebox.core.models import Snapshot, Tag
+    from archivebox.core.tag_merge import MERGE_MAX_TAGS, merge_selected_tags
+    from archivebox.core.tag_util import get_tag_by_ref
+    from archivebox.misc.jsonl import write_record
+
+    is_tty = sys.stdout.isatty()
+    refs = [str(tag).strip() for tag in (tags or []) if str(tag).strip()]
+    if not refs:
+        rprint("[yellow]No tags provided. Pass tag ids or names as arguments.[/yellow]", file=sys.stderr)
+        return 1
+    if not into.strip():
+        rprint("[yellow]Provide a target tag name with --into[/yellow]", file=sys.stderr)
+        return 1
+    if not yes:
+        rprint("[red]Use --yes to confirm merging tags[/red]", file=sys.stderr)
+        return 1
+
+    selected = {}
+    for ref in refs:
+        try:
+            tag = get_tag_by_ref(ref)
+        except (Tag.DoesNotExist, ValidationError):
+            rprint(f"[yellow]Tag not found: {ref}[/yellow]", file=sys.stderr)
+            return 1
+        selected[tag.pk] = tag
+    if len(selected) > MERGE_MAX_TAGS:
+        rprint(f"[yellow]Select at most {MERGE_MAX_TAGS} tags to merge[/yellow]", file=sys.stderr)
+        return 1
+
+    user = get_user_model().objects.get(pk=get_or_create_system_user_pk())
+    try:
+        target, retired_count, snapshot_count = merge_selected_tags(
+            Tag.objects.filter(pk__in=list(selected)),
+            into,
+            user=user,
+            can_create=True,
+            selected_count=str(len(selected)),
+            snapshot_scope=Snapshot.objects.all(),
+            sidebar=len(selected) == 1,
+        )
+    except ValueError as err:
+        rprint(f"[red]{err}[/red]", file=sys.stderr)
+        return 1
+
+    summary = f"Merged into {target.name}: retired {retired_count} tag(s); retained {snapshot_count} Snapshot(s)."
+    rprint(f"[green]{summary}[/green]", file=sys.stderr)
+    if not is_tty:
+        payload = target.to_json()
+        payload["retired_count"] = retired_count
+        payload["snapshot_count"] = snapshot_count
+        write_record(payload)
     return 0
 
 
@@ -285,6 +375,15 @@ def list_cmd(name: str | None, name__icontains: str | None, limit: int | None):
 def update_cmd(name: str | None):
     """Update Tags from stdin JSONL."""
     sys.exit(update_tags(name=name))
+
+
+@main.command("merge")
+@click.argument("tags", nargs=-1)
+@click.option("--into", "into", required=True, help="Target tag name (existing or new)")
+@click.option("--yes", "-y", is_flag=True, help="Confirm merging tags")
+def merge_cmd(tags: tuple, into: str, yes: bool):
+    """Merge Tags into one target tag."""
+    sys.exit(merge_tags(tags, into=into, yes=yes))
 
 
 @main.command("delete")
