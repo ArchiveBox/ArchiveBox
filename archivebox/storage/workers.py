@@ -298,7 +298,10 @@ def upload_claim(capture):
     # Uploads must not occupy the crawler's lease while the bucket is slow.
     # Even a single SQLite collection can run a manual upload alongside the
     # worker. Reserve the writer only for the claim, never during object I/O.
-    key = f"{capture._meta.label_lower}:{capture.pk}"
+    # Django clears the model's PK on deletion. The claim and its
+    # completion notification must always refer to the same capture.
+    pk = capture.pk
+    key = f"{capture._meta.label_lower}:{pk}"
     process = Process.current()
     running = Process.objects.filter(status=Process.StatusChoices.RUNNING)
     owners = running.filter(env__STORAGE_UPLOAD=key)
@@ -319,7 +322,7 @@ def upload_claim(capture):
                 raise RuntimeError(f"Lost upload claim for {key}")
     finally:
         owner.update(env=previous, retry_at=retry_at)
-        notify_storage_upload(capture.pk)
+        notify_storage_upload(pk)
 
 
 def crawl_taken_over(crawl):
@@ -387,18 +390,10 @@ def _upload_capture(capture, storage, since, candidates, stack, previews, automa
         if upgrading or not (root / CONSTANTS.JSONL_INDEX_FILENAME).is_file() and (root / CONSTANTS.JSON_INDEX_FILENAME).is_file():
             if previews:
                 return False
-            if (
-                automatic
-                and capture.downloaded_at
-                and not any(
-                    (path / index).is_file()
-                    for path in (root, *legacy)
-                    for index in (CONSTANTS.JSONL_INDEX_FILENAME, CONSTANTS.JSON_INDEX_FILENAME)
-                )
-            ):
-                return False
             with upload_claim(capture):
-                root = migrate_local(capture)
+                root = migrate_local(capture, automatic=automatic)
+                if root is None:
+                    return False
         if capture.fs_migration_needed or root.is_symlink() or root != capture.output_dir:
             raise ValueError(f"Unverified snapshot layout: {capture.pk}")
     else:
@@ -425,7 +420,7 @@ def _upload_capture(capture, storage, since, candidates, stack, previews, automa
     if automatic and not completed and isinstance(capture, Snapshot) and not marker.exists():
         if captured_on_peer(capture):
             return False
-        if capture.downloaded_at and not (root / CONSTANTS.JSONL_INDEX_FILENAME).is_file():
+        if not (root / CONSTANTS.JSONL_INDEX_FILENAME).is_file():
             if not File.objects.filter(snapshot=capture, path=prefix + CONSTANTS.JSONL_INDEX_FILENAME).exists():
                 return False
     request = {}

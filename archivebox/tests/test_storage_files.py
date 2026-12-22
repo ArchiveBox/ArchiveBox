@@ -44,6 +44,7 @@ def test_upload_reads_one_snapshot_catalog_without_server_cursors(snapshot):
     )
     (snapshot.output_dir / "title").mkdir(parents=True)
     (snapshot.output_dir / "title/title.txt").write_bytes(b"a" * 20)
+    snapshot.write_index_jsonl()
     assert register_snapshots([snapshot], ArchiveResult, File, "default") == set()
     with CaptureQueriesContext(connection) as queries:
         assert register_snapshots([snapshot], ArchiveResult, File, "default") == {snapshot.pk}
@@ -66,6 +67,45 @@ def test_upload_reads_one_snapshot_catalog_without_server_cursors(snapshot):
     assert register_snapshots([snapshot], ArchiveResult, File, "default") == {snapshot.pk}
     assert File.objects.get(snapshot=snapshot, archiveresult=late).size == 37
     assert File.objects.get(snapshot=snapshot, archiveresult=result).pk == entry.pk
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("action", ["backfill", "upload"])
+@pytest.mark.parametrize("version", ["0.9.4", "0.9.5"])
+def test_missing_manifest_never_publishes_partial_capture(snapshot, settings, tmp_path, action, version):
+    import click
+
+    from archivebox.storage.maintenance import update_storage
+
+    bucket = tmp_path / "bucket"
+    settings.STORAGES = {
+        **settings.STORAGES,
+        "archive_remote": {"BACKEND": "django.core.files.storage.FileSystemStorage", "OPTIONS": {"location": bucket}},
+    }
+    # A failed or imported capture can have bytes without a download date,
+    # ArchiveResult or a local index. The directory alone proves nothing.
+    snapshot.fs_version = version
+    snapshot.save(update_fields=["fs_version"])
+    assert snapshot.seal()
+    root = snapshot.output_dir
+    root.mkdir(parents=True)
+    (root / "notes.txt").write_text(snapshot.url)
+    selected = type(snapshot).objects.filter(pk=snapshot.pk)
+    for placeholder in (False, True):
+        if placeholder:
+            (root / "index.jsonl").touch()
+        with pytest.raises(click.ClickException):
+            update_storage(selected, action, batch_size=1)
+        assert not File.objects.filter(snapshot=snapshot).exists()
+        assert not bucket.exists()
+        snapshot.refresh_from_db()
+        assert snapshot.fs_version == version
+    snapshot.write_index_jsonl()
+    update_storage(selected, action, batch_size=1)
+    assert {Path(name).name for name in File.objects.filter(snapshot=snapshot).values_list("path", flat=True)} == {
+        "index.jsonl",
+        "notes.txt",
+    }
 
 
 @pytest.mark.django_db(transaction=True)
@@ -249,6 +289,7 @@ def test_upload_catalog_escapes_incomplete_utf8_in_inventory(snapshot, settings,
     (root / "hashes/hashes.json").write_text(
         json.dumps({"files": [{"path": os.fsdecode(raw), "size": 5}]}),
     )
+    snapshot.write_index_jsonl()
     assert snapshot.seal()
     upload("snapshot", snapshot.pk)
     name = (root / escaped).relative_to(CONSTANTS.ARCHIVE_DIR).as_posix()
@@ -281,6 +322,7 @@ def test_upload_is_explicit_and_local_reads_take_precedence(snapshot, settings, 
     with pytest.raises(type(snapshot).DoesNotExist):
         upload("snapshot", snapshot.pk)
     assert not remote.exists()
+    snapshot.write_index_jsonl()
     assert snapshot.seal()
     ArchiveResult.objects.create(snapshot=snapshot, plugin="title", status="succeeded", output_files={"title.txt": {"size": 5}})
     (path.parent / "alias").symlink_to(path)
@@ -332,6 +374,7 @@ def test_upload_continues_past_slow_object_in_first_batch(snapshot, settings, tm
     (root / "responses").mkdir()
     for i in range(130):
         (root / "responses" / str(i)).write_bytes(image)
+    snapshot.write_index_jsonl()
     assert snapshot.seal()
 
     # Hold a real remote comparison open while the remaining workers publish
@@ -401,6 +444,7 @@ def test_large_upload_checkpoint_writes_scale_with_outputs(snapshot, settings, t
     body = (Path(__file__).parent / "fixtures/redirected-image/image.png").read_bytes()
     for i in range(1025):
         (assets / f"{i}.png").write_bytes(body)
+    snapshot.write_index_jsonl()
     assert snapshot.seal()
     checkpoint = checkpoint_path(storages["archive"], snapshot)
     sizes = []
@@ -481,6 +525,7 @@ def test_worker_uses_seals_and_recovers_late_subprocess_writes(snapshot, setting
     reconcile(storage, verified)
     assert not dest.exists()
     before = timezone.now()
+    snapshot.write_index_jsonl()
     assert snapshot.seal()
     reconcile(storage, verified, since=before)
     assert dest.read_bytes() == b"first"
@@ -533,6 +578,7 @@ def test_remote_restore_releases_database_and_filesystem_locks(snapshot, setting
     output = snapshot.output_dir / "notes.txt"
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(snapshot.url)
+    snapshot.write_index_jsonl()
     assert snapshot.seal()
     reconcile(storages["archive"], {})
     output.unlink()
@@ -658,6 +704,7 @@ def test_cloud_replay_uses_catalog_for_range_head_and_directory(snapshot, client
         status="succeeded",
         output_files={"screenshot.png": {"size": len(original)}},
     )
+    snapshot.write_index_jsonl()
     assert snapshot.seal()
     reconcile(storages["archive"], {})
     remote = tmp_path / "bucket" / output.relative_to(CONSTANTS.ARCHIVE_DIR)
@@ -743,6 +790,7 @@ def test_restart_skips_completed_files_after_partial_failure(snapshot, settings,
     (root / "one").write_bytes(b"new")
     (remote / "one").write_bytes(b"old")
     (root / "two").write_bytes(b"two")
+    snapshot.write_index_jsonl()
     assert snapshot.seal()
     reconcile(storage, {})
     assert "FileExistsError" in caplog.text
@@ -783,6 +831,7 @@ def test_cache_reclaims_uploaded_sealed_outputs_without_remote_io(snapshot, sett
         status="succeeded",
         output_files={"Preview.png": {"size": len(original)}},
     )
+    snapshot.write_index_jsonl()
     assert snapshot.seal()
     reconcile(storage, {})
     remote = bucket / output.relative_to(CONSTANTS.ARCHIVE_DIR)
@@ -847,6 +896,7 @@ def test_eviction_rechecks_snapshot_and_catalog_together(snapshot, settings, tmp
         status="succeeded",
         output_files={name: {"size": len(data)} for name, data in files.items()},
     )
+    snapshot.write_index_jsonl()
     assert snapshot.seal()
     reconcile(storage, {})
     checkpoint = checkpoint_path(storage, snapshot)
@@ -1071,6 +1121,7 @@ def test_late_outputs_share_one_upload_batch_across_checkpointed_files(snapshot,
     responses.mkdir(parents=True, exist_ok=True)
     for i in range(160):
         (responses / f"{i}.txt").write_text(f"{snapshot.url} {i}")
+    snapshot.write_index_jsonl()
     assert snapshot.seal()
     assert upload_capture(snapshot, storage)
     # Use the real filesystem's traversal order. Three changed files span
@@ -1111,6 +1162,7 @@ def test_worker_retries_without_another_seal(snapshot, settings, tmp_path):
     local.write_text(snapshot.url)
     other = local.with_name("description.txt")
     other.write_text("First version")
+    snapshot.write_index_jsonl()
     assert snapshot.seal()
     remote = bucket / local.relative_to(CONSTANTS.ARCHIVE_DIR)
     remote.parent.mkdir(parents=True)
@@ -1200,6 +1252,7 @@ def test_full_walk_prunes_missing_outputs(snapshot, settings, tmp_path):
     path = snapshot.output_dir / "title/title.txt"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(snapshot.url)
+    snapshot.write_index_jsonl()
     assert snapshot.seal()
     upload("snapshot", snapshot.pk)
     checkpoint = checkpoint_path(storages["archive"], snapshot)

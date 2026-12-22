@@ -1270,6 +1270,7 @@ paths = {name: jpeg if name.endswith(".jpg") else image for name in previews + o
 for name in paths:
     (root / name).parent.mkdir(parents=True, exist_ok=True)
     (root / name).write_bytes(paths[name])
+second.write_index_jsonl()
 with upload_claim(first):
     assert second.seal()
     deadline = time.monotonic() + 10
@@ -1344,6 +1345,7 @@ for url in (crawl.urls, "https://www.postgresql.org/about/"):
     path = snapshot.output_dir / "screenshot/screenshot.png"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(image)
+    snapshot.write_index_jsonl()
 assert snapshot.seal()
 """
     )
@@ -1460,6 +1462,7 @@ snapshot = Snapshot.objects.get()
 path = snapshot.output_dir / "title/title.txt"
 path.parent.mkdir(parents=True, exist_ok=True)
 path.write_text(snapshot.url)
+snapshot.write_index_jsonl()
 """
     )
     try:
@@ -1485,6 +1488,7 @@ except UploadBusy:
     other = sibling.output_dir / "title/title.txt"
     other.parent.mkdir(parents=True, exist_ok=True)
     other.write_text(sibling.url)
+    sibling.write_index_jsonl()
     assert sibling.seal() and snapshot.crawl.seal()
     upload("crawl", snapshot.crawl_id)
     assert not (bucket / key).exists()

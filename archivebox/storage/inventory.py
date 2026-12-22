@@ -70,7 +70,7 @@ def snapshot_roots(snapshot):
     return paths
 
 
-def migrate_local(snapshot):
+def migrate_local(snapshot, *, automatic=False):
     """Verify and upgrade the local tree without consulting remote storage."""
     root, *old = snapshot_roots(snapshot)
     base = CONSTANTS.ARCHIVE_DIR
@@ -79,19 +79,17 @@ def migrate_local(snapshot):
             raise ValueError(f"Invalid snapshot directory for {snapshot.pk}")
     if root.is_symlink():
         raise ValueError(f"Unexpected snapshot symlink: {root}")
-    if snapshot.downloaded_at and (snapshot.fs_migration_needed or any(path.is_dir() and not path.is_symlink() for path in old)):
-        if not any(
-            (path / index).is_file() and not (path / index).is_symlink()
-            for path in (root, *old)
-            if not path.is_symlink()
-            for index in (CONSTANTS.JSONL_INDEX_FILENAME, CONSTANTS.JSON_INDEX_FILENAME)
-        ):
-            if not any(path.is_dir() for path in (root, *old)):
-                return root
+    sources = [path for path in old if path.is_dir() and not path.is_symlink()]
+    if sources or snapshot.fs_migration_needed and root.is_dir():
+        # A peer may have cached just a preview. Feeding that directory into
+        # the layout converter would manufacture a manifest from database rows.
+        manifests = (path / name for path in (root, *sources) for name in (CONSTANTS.JSONL_INDEX_FILENAME, CONSTANTS.JSON_INDEX_FILENAME))
+        if not any(path.is_file() and not path.is_symlink() and path.stat().st_size for path in manifests):
+            if automatic:
+                return None
             raise FileNotFoundError(f"Missing local index.jsonl for {snapshot.pk}")
-    for source in old:
-        if source.is_dir() and not source.is_symlink():
-            snapshot.migrate_filesystem_to_current_version(source_dir=source)
+    for source in sources:
+        snapshot.migrate_filesystem_to_current_version(source_dir=source)
     if root.is_dir():
         if snapshot.fs_migration_needed:
             snapshot.migrate_filesystem_to_current_version(source_dir=root)
@@ -116,9 +114,9 @@ def snapshot_files(snapshot, results, *, registered=(), missing_indexes=None, ow
     files.pop(index, None)
     manifest = root / index
     size = manifest.stat().st_size if manifest.is_file() and not manifest.is_symlink() else 0
-    if snapshot.fs_migration_needed or (
-        not size and key not in registered and (snapshot.downloaded_at or missing_indexes is not None and (registered or files))
-    ):
+    # Only the root manifest proves this tree belongs in the catalog.
+    # A late writer on a peer can reuse the producer's registered root.
+    if snapshot.fs_migration_needed or (not size and key not in registered):
         if missing_indexes is not None:
             missing_indexes.append(snapshot.pk)
             return

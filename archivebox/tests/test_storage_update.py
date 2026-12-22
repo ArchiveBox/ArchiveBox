@@ -187,6 +187,7 @@ def test_snapshot_files_without_a_plugin(snapshot, bucket, client):
     root.mkdir(parents=True, exist_ok=True)
     notes = root / "research notes.txt"
     notes.write_text(snapshot.url)
+    snapshot.write_index_jsonl()
     assert snapshot.seal()
     selected = type(snapshot).objects.filter(pk=snapshot.pk)
     update_storage(selected, "backfill", batch_size=1)
@@ -250,6 +251,7 @@ def test_rerun_replaces_only_successful_declared_outputs(snapshot, bucket, tmp_p
         status="succeeded",
         output_files={"title.txt": {"size": path.stat().st_size}},
     )
+    snapshot.write_index_jsonl()
     assert snapshot.seal()
     upload("snapshot", snapshot.pk)
     name = path.relative_to(CONSTANTS.ARCHIVE_DIR).as_posix()
@@ -402,6 +404,7 @@ def test_storage_delete_requires_original_destination(snapshot, bucket, settings
     path = snapshot.output_dir / "title/title.txt"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(snapshot.url)
+    snapshot.write_index_jsonl()
     assert snapshot.seal()
     upload("snapshot", snapshot.pk)
     relative = path.relative_to(CONSTANTS.ARCHIVE_DIR)
@@ -475,6 +478,7 @@ def test_active_upload_defers_deletion_on_default_database(snapshot, bucket, set
     local = snapshot.output_dir / "title/title.txt"
     local.parent.mkdir(parents=True, exist_ok=True)
     local.write_text(snapshot.url)
+    snapshot.write_index_jsonl()
     assert snapshot.seal()
     upload("snapshot", snapshot.pk)
     remote = bucket / local.relative_to(CONSTANTS.ARCHIVE_DIR)
