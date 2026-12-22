@@ -322,6 +322,14 @@
 #progress-monitor .tab :is(svg,img) { flex: none; width: 16px; height: 16px; }
 #progress-monitor .tab svg { fill: none; stroke: currentColor; stroke-width: 2.2; }
 #progress-monitor .tab:hover { background: #ffffff70; }
+#progress-monitor .preview-tab:not([hidden]):has(.tab[aria-selected=false]) + .preview-tab .tab[aria-selected=false]::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    width: 1px;
+    height: 16px;
+    background: #5f63684d;
+}
 #progress-monitor .tab[aria-selected=true] {
     background: white;
     color: #202124;
