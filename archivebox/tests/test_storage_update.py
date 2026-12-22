@@ -1046,3 +1046,107 @@ def test_failed_profile_restore_keeps_previous_template(snapshot, bucket, settin
     with pytest.raises(InvalidToken):
         persona.prepare_runtime_for_crawl(snapshot.crawl)
     assert saved.read_text() == "original"
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("version,layout", [("0.9.0", 1), ("0.9.4", 2), ("0.9.5", 0)])
+def test_reconcile_missing_snapshot_index(snapshot, bucket, tmp_path, version, layout):
+    from django.utils import timezone
+    from archivebox.core.models import ArchiveResult
+    from archivebox.plugins.updates import snapshot_inputs
+    from archivebox.storage.maintenance import reconcile_catalog
+    from archivebox.storage.workers import upload_claim
+
+    snapshot.fs_version = version
+    snapshot.downloaded_at = timezone.now()
+    snapshot.save(update_fields=["fs_version", "downloaded_at"])
+    result = ArchiveResult.objects.create(snapshot=snapshot, plugin="responses", status="succeeded")
+    assert snapshot.seal()
+    before = type(snapshot).objects.values().get(pk=snapshot.pk)
+    root = snapshot.storage_path_candidates()[layout]
+    remote = bucket / root.relative_to(CONSTANTS.ARCHIVE_DIR)
+    (remote / "responses").mkdir(parents=True)
+    (remote / "responses/index.jsonl").write_text(snapshot.url)
+    (remote / "notes.txt").write_text(snapshot.url)
+    rows = File.objects.filter(snapshot=snapshot)
+    key = (remote / "responses/index.jsonl").relative_to(bucket).as_posix()
+    (entry,) = rows.bulk_create([File(snapshot=snapshot, archiveresult=result, path=key, size=len(snapshot.url))])
+    storage = archive_storage()
+    # A plugin's index cannot stand in for the root. Do not import
+    # other outputs from a partial listing while the root is absent.
+    reconcile_catalog(storage)
+    assert rows.get() == entry
+    (remote / "index.jsonl").write_text(snapshot.url)
+    with upload_claim(snapshot):
+        reconcile_catalog(storage)
+        assert rows.get() == entry
+    reconcile_catalog(storage)
+    assert rows.count() == 3
+    assert rows.get(pk=entry.pk).archiveresult == result
+    assert rows.get(path=str((remote / "index.jsonl").relative_to(bucket))).archiveresult is None
+    assert not snapshot.output_dir.exists()
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+    assert snapshot_inputs(snapshot, scratch, lambda name: name == "notes.txt") == scratch
+    assert (scratch / "notes.txt").read_text() == snapshot.url
+    # No orphan discovery under an already complete snapshot.
+    (remote / "unrelated.txt").write_text(snapshot.url)
+    reconcile_catalog(storage)
+    assert rows.count() == 3
+    assert type(snapshot).objects.values().get(pk=snapshot.pk) == before
+
+
+@pytest.mark.django_db(transaction=True)
+def test_cold_backfill_uses_published_files(snapshot, bucket):
+    import click
+    from archivebox.core.models import ArchiveResult
+    from archivebox.storage.maintenance import update_storage
+
+    result = ArchiveResult.objects.create(
+        snapshot=snapshot,
+        plugin="title",
+        status="succeeded",
+        output_files={"title.txt": {"size": 123}, "gone.txt": {"size": 9}},
+    )
+    assert snapshot.seal()
+    selected = type(snapshot).objects.filter(pk=snapshot.pk)
+    remote = bucket / snapshot.output_dir.relative_to(CONSTANTS.ARCHIVE_DIR)
+    (remote / "title").mkdir(parents=True)
+    (remote / "title/title.txt").write_text(snapshot.url)
+    with pytest.raises(click.ClickException, match="index.jsonl"):
+        update_storage(selected, "backfill", batch_size=1)
+    assert not File.objects.filter(snapshot=snapshot).exists()
+    (remote / "index.jsonl").write_text(snapshot.url)
+    for _ in range(2):
+        update_storage(selected, "backfill", batch_size=1)
+    rows = File.objects.filter(snapshot=snapshot)
+    assert rows.count() == 2
+    assert rows.get(archiveresult=result).size == len(snapshot.url)
+    assert rows.get(archiveresult=None).path.name == (remote / "index.jsonl").relative_to(bucket).as_posix()
+
+
+@pytest.mark.django_db(transaction=True)
+def test_reconcile_skips_pending_result_deletion(snapshot, bucket):
+    from django.utils import timezone
+    from archivebox.core.models import ArchiveResult
+    from archivebox.storage.cleanup import drain_deletions
+    from archivebox.storage.maintenance import reconcile_catalog
+
+    snapshot.downloaded_at = timezone.now()
+    snapshot.save(update_fields=["downloaded_at"])
+    result = ArchiveResult.objects.create(snapshot=snapshot, plugin="title", status="succeeded", output_files={"title.txt": {"size": 4}})
+    assert snapshot.seal()
+    remote = bucket / snapshot.output_dir.relative_to(CONSTANTS.ARCHIVE_DIR)
+    (remote / "title").mkdir(parents=True)
+    (remote / "title/title.txt").write_text("gone")
+    (remote / "index.jsonl").write_text(snapshot.url)
+    result.delete()
+    storage = archive_storage()
+    rows = File.objects.filter(snapshot=snapshot)
+    reconcile_catalog(storage)
+    assert (remote / "title/title.txt").exists()
+    assert not rows.exists()
+    drain_deletions(storage)
+    reconcile_catalog(storage)
+    assert not (remote / "title/title.txt").exists()
+    assert rows.get().path.name == (remote / "index.jsonl").relative_to(bucket).as_posix()

@@ -69,11 +69,13 @@ def snapshot_files(snapshot, results, *, registered=(), missing_indexes=None):
         raise ValueError(f"Invalid snapshot directory for {snapshot.pk}")
 
     files = manifest_files(results)
+    has_outputs = bool(files)
     index = CONSTANTS.JSONL_INDEX_FILENAME
     # Only the snapshot owns its root manifest. A hook's inventory can
     # describe a previous version and must never give it a result owner.
     files.pop(index, None)
     index_size = None
+    legacy_index = False
     # This may be a remote mount. Only read the inventory if its directory
     # exists, and never descend into plugin trees to fill historical gaps.
     try:
@@ -103,22 +105,28 @@ def snapshot_files(snapshot, results, *, registered=(), missing_indexes=None):
                         if entry.name == index:
                             index_size = size
                         else:
+                            if entry.name == CONSTANTS.JSON_INDEX_FILENAME and size:
+                                legacy_index = True
                             files[entry.name] = (None, {"size": size})
                     except FileNotFoundError:
                         continue  # Retention can remove an output during the scan.
 
-    # Backfill can reconstruct plugin outputs on a peer with no local files.
-    # Publish the root first so even an interrupted multi-batch registration
+    # Publish the local root first so even an interrupted multi-batch registration
     # cannot leave a downloaded capture with only plugin rows.
     key = f"{prefix}/{index}"
     if index_size:
         yield {"path": key, "snapshot_id": snapshot.pk, "archiveresult_id": None, "size": index_size, "mimetype": guess_mimetype(index)}
-    elif key not in registered and snapshot.downloaded_at and not snapshot.fs_migration_needed:
-        # Backfill may continue with other captures in the page. An uploader
-        # must stop here before it can send any objects for this snapshot.
-        if missing_indexes is not None:
+    elif missing_indexes is not None and not legacy_index and (snapshot.downloaded_at or registered or has_outputs):
+        # On a cold peer a complete catalog is already authoritative. Replaying
+        # historical hook manifests here can resurrect deleted files or invent
+        # a compact path for an object stored under a dashed UUID.
+        if not any(
+            (path / index).relative_to(CONSTANTS.ARCHIVE_DIR).as_posix() in registered for path in snapshot.storage_path_candidates()
+        ):
             missing_indexes.append(snapshot.pk)
-            return
+        return
+    elif key not in registered and snapshot.downloaded_at and not (legacy_index and snapshot.fs_migration_needed):
+        # The uploader must stop before sending any objects for this snapshot.
         raise FileNotFoundError(f"Snapshot {snapshot.pk} has no registered or local {index}")
 
     for name, (owner, info) in files.items():
