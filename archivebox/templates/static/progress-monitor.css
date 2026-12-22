@@ -101,6 +101,8 @@
     line-height: 18px;
     color: var(--metric-ink, #293b4e);
     background: white;
+    background: color-mix(in srgb, currentColor 6%, white);
+    border-color: color-mix(in srgb, currentColor 22%, white);
     white-space: nowrap;
     cursor: help;
     position: relative;
@@ -121,6 +123,7 @@
     opacity: 0.85;
 }
 #progress-monitor #metric-throughput { --metric-ink: #225f9b; }
+#progress-monitor #metric-nodes { --metric-ink: #126550; }
 #metric-nodes-tooltip {
     position: fixed;
     inset: auto;
@@ -144,7 +147,7 @@
 #progress-monitor #metric-storage small { color: #187341; font-size: 0.8em; }
 #progress-monitor #metric-web { --metric-ink: #12637a; }
 #progress-monitor #metric-indexing { --metric-ink: #4f6527; }
-#progress-monitor .metric-badge.stale { color: #875607; }
+#progress-monitor .metric-badge.stale { color: #875607; background: #fff6df; border-color: #f1d59a; }
 #progress-monitor .metric-badge:focus-visible { outline: 2px solid #1c65b6; }
 
 /* Orchestrator Status */
@@ -275,15 +278,17 @@
 }
 #progress-monitor .screencast-panel.visible { display: block; }
 #progress-monitor .screencast-panel [hidden] { display: none; }
+#progress-monitor .chrome-top { background: #dce6f5; border-color: #d6dee9; }
 #progress-monitor .tabs {
     position: relative;
-    gap: 3px;
-    padding: 0 6px;
-    height: 35px;
+    gap: 2px;
+    padding: 0 9px;
+    height: 37px;
     overflow-x: auto;
     scrollbar-width: thin;
 }
 #progress-monitor .tab {
+    position: relative;
     flex: 1 0 100px;
     min-width: 100px;
     max-width: 220px;
@@ -292,22 +297,60 @@
     color: #405366;
     font: inherit;
     cursor: pointer;
-    height: 29px;
+    height: 30px;
+    padding: 5px 10px;
+    gap: 7px;
+    border-radius: 10px 10px 0 0;
     box-sizing: border-box;
 }
-#progress-monitor .tab:hover { background: #edf2f7; }
+#progress-monitor .tab :is(svg,img) { flex: none; width: 14px; height: 14px; }
+#progress-monitor .tab svg { fill: none; stroke: currentColor; stroke-width: 1.8; }
+#progress-monitor .tab:hover { background: #ffffff70; }
 #progress-monitor .tab[aria-selected=true] {
     background: white;
     color: #172c43;
-    box-shadow: inset 0 3px #446b97;
-    font-weight: 600;
+    z-index: 1;
+    font-weight: 500;
+}
+/* Curve the selected tab into the toolbar without adding hit targets. */
+#progress-monitor .tab[aria-selected=true]::before,
+#progress-monitor .tab[aria-selected=true]::after {
+    content: "";
+    position: absolute;
+    bottom: 0;
+    width: 9px;
+    height: 9px;
+    pointer-events: none;
+    background: radial-gradient(circle at top left, transparent 8px, white 8.5px);
+}
+#progress-monitor .tab[aria-selected=true]::before { right: 100%; }
+#progress-monitor .tab[aria-selected=true]::after { left: 100%; transform: scaleX(-1); }
+#progress-monitor .tab[aria-selected=true] svg { color: #2463c1; }
+#progress-monitor .tab-title {
+    text-align: left;
+    font-size: 12px;
 }
 #progress-monitor .tab:focus-visible { outline-offset: -3px; }
-#progress-monitor .toolbar { padding: 6px 8px; }
+#progress-monitor .toolbar { position: relative; padding: 6px 8px; }
+#progress-monitor .toolbar svg {
+    position: absolute;
+    left: 12px;
+    width: 14px;
+    height: 14px;
+    padding: 3px;
+    background: white;
+    border-radius: 50%;
+    pointer-events: none;
+    fill: none;
+    stroke: #34445b;
+    stroke-width: 1.8;
+    stroke-linecap: round;
+}
 #progress-monitor .omnibox {
-    color: #38495c;
-    padding: 4px 10px;
-    font-size: 11px;
+    background: #edf2fa;
+    color: #34445b;
+    padding: 5px 10px 5px 30px;
+    font: 12px/18px system-ui, sans-serif;
     text-decoration: none;
 }
 #progress-monitor .screencast-frame {
@@ -316,7 +359,7 @@
     aspect-ratio: 16 / 9;
     padding: 0;
     background: #f6f8fa;
-    text-decoration: none;
+    text-decoration: none !important;
     overflow: hidden;
 }
 #progress-monitor .screencast-frame img {
@@ -332,14 +375,28 @@
     align-items: center;
     justify-content: center;
     flex-direction: column;
-    gap: 6px;
-    color: #526171;
+    gap: 10px;
+    color: #3a5279;
+    background:
+        radial-gradient(#436eb51a 1px, transparent 1px) center / 16px 16px,
+        linear-gradient(120deg, #f3f0ff, #eef6ff 55%, #e7faf6);
     font-weight: 600;
 }
 #progress-monitor .screencast-placeholder-icon {
-    font-size: 24px;
-    line-height: 1;
+    width: 36px;
+    height: 36px;
+    padding: 8px;
+    border-radius: 14px;
+    background: #fff;
+    box-shadow: 0 3px 12px #3758a21c;
+    fill: none;
+    stroke: #4268ba;
+    stroke-width: 1.6;
+    stroke-linejoin: round;
+    stroke-linecap: round;
 }
+#progress-monitor .screencast-placeholder:not(.finished) .capture-check { display: none; }
+#progress-monitor .screencast-placeholder.finished .screencast-placeholder-icon { stroke: #148166; }
 
 /* Idle Message */
 #progress-monitor .idle-message {
@@ -368,7 +425,11 @@
     cursor: pointer;
     background: white;
 }
-#progress-monitor .crawl-header:hover { background: #f9fafb; }
+#progress-monitor .expanded > .crawl-header {
+    background: linear-gradient(100deg, #f5f8ff, white 56%);
+    box-shadow: inset 3px 0 #5287db;
+}
+#progress-monitor .crawl-header:hover { background: #f3f7fc; }
 #progress-monitor .crawl-header-link {
     flex: 1;
     min-width: 0;
@@ -416,12 +477,22 @@
 #progress-monitor .crawl-badges .crawl-badge {
     padding: 3px 6px;
     border-radius: 3px;
-    background: #f4f6f8;
-    color: #526171;
+    color: #6243a1;
+    background: #f0ecff;
     line-height: 18px;
     font-weight: 400;
 }
-#progress-monitor .crawl-badges a.crawl-badge:hover { background: #e1ebf5; }
+#progress-monitor .crawl-badges :is([href$="#id_max_depth"], [href$="#id_max_urls"]) {
+    color: #225c9f;
+    background: #e5f0ff;
+}
+#progress-monitor .crawl-badges :is([href$="#id_crawl_max_size"], [href$="#id_snapshot_max_size"]) {
+    color: #10685e;
+    background: #dff6f0;
+}
+#progress-monitor .crawl-badges [href$="#id_crawl_timeout"] { color: #8b5109; background: #fff1d6; }
+#progress-monitor .crawl-badges [href$="#id_tags_editor"] { color: #923759; background: #fce9f0; }
+#progress-monitor .crawl-badges a.crawl-badge:hover { box-shadow: inset 0 0 0 1px currentColor; }
 #progress-monitor .crawl-stats .duration-badge {
     padding-inline-start: 10px;
     border-inline-start: 1px solid #d5dde6;
@@ -445,6 +516,9 @@
     font-weight: 650;
     color: #172536;
 }
+#progress-monitor .crawl-stats .active strong { color: #1e60bf; }
+#progress-monitor .crawl-stats .pending strong { color: #9b5b09; }
+#progress-monitor .crawl-stats .done strong { color: #117357; }
 #progress-monitor .crawl-toggle {
     display: grid;
     place-items: center;
@@ -499,10 +573,10 @@
     position: relative;
 }
 #progress-monitor .progress-bar.crawl {
-    background: #267451;
+    background: linear-gradient(90deg, #098675, #33b585);
 }
 #progress-monitor .progress-bar.snapshot {
-    background: #386897;
+    background: linear-gradient(90deg, #585bc9, #3683e5, #21a9c2);
 }
 #progress-monitor .progress-bar.extractor {
     background: linear-gradient(90deg, #8957e5 0%, #a371f7 100%);
@@ -642,6 +716,15 @@
     padding: 8px 14px;
 }
 #progress-monitor .runner-message a { color: #175b9f; }
+#progress-monitor .crawl-queued {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 14px;
+    color: #526171;
+}
+#progress-monitor .crawl-queued a { text-decoration: none !important; }
+#progress-monitor .crawl-queued a:hover { color: #175b9f; }
 #progress-monitor .snapshot-favicon {
     width: 16px;
     height: 16px;
@@ -836,7 +919,8 @@
     background-color: rgba(110, 118, 129, 0.08);
     color: #576678;
 }
-/* Reserve color for state. Counts and limits stay readable while polling. */
+/* Keep the status text alongside the dot so color is never the only cue. */
+#progress-monitor .status-badge.queued { color: #875607; }
 #progress-monitor .status-badge {
     display: inline-flex;
     background: transparent;

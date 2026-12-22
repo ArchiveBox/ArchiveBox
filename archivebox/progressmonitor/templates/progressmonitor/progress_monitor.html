@@ -36,12 +36,20 @@
             <div class="chrome-top">
                 <div class="tabs" role="tablist" aria-label="Server tabs" hidden></div>
                 <div class="toolbar">
+                    <svg viewBox="0 0 24 24" aria-hidden="true">
+                        <path d="M3 7h2m6 0h10M3 17h10m6 0h2"/>
+                        <circle cx="8" cy="7" r="3"/><circle cx="16" cy="17" r="3"/>
+                    </svg>
                     <a class="omnibox screencast-url" data-current-url title="Open snapshot"></a>
                 </div>
             </div>
             <a class="viewport screencast-frame" id="screencast-frame">
                 <span class="screencast-placeholder">
-                    <span class="screencast-placeholder-icon" aria-hidden="true"></span>
+                    <svg class="screencast-placeholder-icon" viewBox="0 0 32 32" aria-hidden="true">
+                        <rect x="2" y="4" width="28" height="24" rx="4"/>
+                        <path d="M2 11h28M6 7.5h.5m3 0h.5m3 0h.5"/>
+                        <path class="capture-check" d="m10 19 4 4 8-8"/>
+                    </svg>
                     <span class="screencast-placeholder-title"></span>
                 </span>
             </a>

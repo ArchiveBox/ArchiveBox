@@ -208,7 +208,7 @@
         if (!url) return '(no URL)';
         try {
             const u = new URL(url);
-            return u.hostname + u.pathname.substring(0, 30) + (u.pathname.length > 30 ? '...' : '');
+            return u.hostname.replace(/^www\./i, '') + (u.pathname === '/' ? '' : u.pathname);
         } catch {
             return String(url).substring(0, 50) + (String(url).length > 50 ? '...' : '');
         }
@@ -329,18 +329,18 @@
             const setup = crawl.setup_plugins || [];
             const ready = (item) => item.status === 'succeeded' && hookText(item).includes('chrome wait');
             if (!setup.some(ready) && setup.some(item => item.status === 'started' && hookText(item).includes('chrome launch'))) {
-                return {crawl, icon: '▣', title: 'Launching browser'};
+                return {crawl, title: 'Launching browser'};
             }
             const snapshots = crawl.active_snapshots || [];
             if (snapshots.some(snapshot => !snapshot.all_plugins?.some(ready)
                 && snapshot.all_plugins?.some(item => item.status === 'started' && isChromeTab(item)))) {
-                return {crawl, icon: '▣', title: 'Opening browser tab'};
+                return {crawl, title: 'Opening browser tab'};
             }
             const snapshot = snapshots.find(row => row.status === 'started'
                 && row.all_plugins?.some(item => item.status === 'succeeded' && isChromeTab(item)));
-            if (snapshot) return {crawl, snapshot, icon: '✓', title: 'Browser finished'};
+            if (snapshot) return {crawl, snapshot, title: 'Browser finished'};
             // A bounded history may omit the launch hook between captures.
-            if (!crawl.started_snapshots) waiting ||= {crawl, icon: '▯', title: 'Waiting for capture'};
+            if (!crawl.started_snapshots) waiting ||= {crawl, title: 'Waiting for capture'};
         }
         return data.active_crawls.some(crawl => crawl.started_snapshots) ? null : waiting;
     }
@@ -360,10 +360,10 @@
     let lastTriedTab;
     const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
 
-    function showPlaceholder(icon, title) {
+    function showPlaceholder(title, finished = false) {
         viewport.querySelector('img')?.remove();
         placeholder.hidden = false;
-        placeholder.querySelector('.screencast-placeholder-icon').textContent = icon;
+        placeholder.classList.toggle('finished', Boolean(finished));
         placeholderTitle.textContent = title;
     }
 
@@ -437,15 +437,23 @@
                 button.setAttribute('role', 'tab');
                 button.setAttribute('aria-controls', viewport.id);
                 button.dataset.targetId = tab.id;
-                button.append(document.createElement('span'));
-                button.firstChild.className = 'tab-title';
+                button.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/></svg><span class="tab-title"></span>';
                 tabs.append(button);
             }
             buttons.delete(tab.id);
+            // Reuse the capture's loaded icon. Never contact the original
+            // site from the viewer or start a request for every tab.
+            const favicon = snapshotMedia.get(tab.id)?.favicon_ready_src;
+            if (favicon && button.firstChild.src !== favicon) {
+                const icon = new Image(14, 14);
+                icon.alt = '';
+                icon.src = favicon;
+                button.firstChild.replaceWith(icon);
+            }
             // Collapsed rows skip the preview cache. Keep an early title we
             // already received while this tab's crawl was expanded.
-            const label = tab.title || button.firstChild.textContent || formatUrl(tab.url);
-            if (button.firstChild.textContent !== label) button.firstChild.textContent = label;
+            const label = (tab.title || button.lastChild.textContent || formatUrl(tab.url)).replace(/^www\./i, '');
+            if (button.lastChild.textContent !== label) button.lastChild.textContent = label;
             button.title = 'Crawl #' + tab.crawl_id.slice(-8) + '\n' + tab.url;
             const active = tab === selectedTab;
             button.setAttribute('aria-selected', String(active));
@@ -466,7 +474,7 @@
             if (!decoded) {
                 pendingFrame?.removeAttribute('src');
                 pendingFrame = null;
-                showPlaceholder('▣', 'Connecting…');
+                showPlaceholder('Connecting…');
                 if (selectedTab) loadScreencastFrame();
             }
         }
@@ -492,7 +500,7 @@
         viewport.title = omnibox.title = finished ? 'Open snapshot' : crawl ? 'Open crawl admin' : '';
         omnibox.textContent = finished ? target.snapshot.full_url || target.snapshot.url
             : crawl ? 'Crawl #' + crawl.id.slice(-8) : 'Waiting for browser';
-        showPlaceholder(target?.icon || '▯', target?.title || 'Waiting for browser');
+        showPlaceholder(target?.title || 'Waiting for browser', finished);
     }
 
     function selectCrawl(id, tabId) {
@@ -732,34 +740,20 @@
             `;
         }
 
-        // Show warning if crawl is stuck (queued but can't start)
+        // Before the runner creates snapshot rows, show the seed in the
+        // same space as a queued URL. The header already shows its status.
         let warningHtml = '';
         if (crawl.status === 'queued' && !crawl.can_start) {
-            warningHtml = `
-                <div style="padding: 8px 14px; background: rgba(248, 81, 73, 0.1); border-top: 1px solid #b4232a; color: #b4232a; font-size: 11px;">
-                    Crawl cannot start: ${crawl.urls_preview ? 'unknown error' : 'no URLs'}
-                </div>
-            `;
-        } else if (crawl.is_paused) {
-            warningHtml = `
-                <div style="padding: 8px 14px; background: rgba(210, 153, 34, 0.1); border-top: 1px solid #885108; color: #885108; font-size: 11px;">
-                    Crawl is paused. Resume it to continue processing queued snapshots.
-                </div>
-            `;
-        } else if (crawl.status === 'queued' && crawl.retry_at_future) {
-            // Queued but retry_at is in future (was claimed by worker, will retry)
-            warningHtml = `
-                <div style="padding: 8px 14px; background: rgba(88, 166, 255, 0.1); border-top: 1px solid #175fa6; color: #175fa6; font-size: 11px;">
-                    Trying in ${crawl.seconds_until_retry || 0}s...${crawl.urls_preview ? ` (${escapeHtml(crawl.urls_preview)})` : ''}
-                </div>
-            `;
-        } else if (crawl.status === 'queued' && crawl.total_snapshots === 0) {
-            // Queued and waiting to be picked up by worker
-            warningHtml = `
-                <div style="padding: 8px 14px; background: rgba(210, 153, 34, 0.1); border-top: 1px solid #885108; color: #885108; font-size: 11px;">
-                    Waiting for the runner to pick up...${crawl.urls_preview ? ` (${escapeHtml(crawl.urls_preview)})` : ''}
-                </div>
-            `;
+            warningHtml = `<div class="runner-message"><a href="${escapeAttr(adminUrl)}">Add URLs to start this crawl</a></div>`;
+        } else if (crawl.status === 'queued' && !crawl.is_paused) {
+            const seed = !crawl.total_snapshots && crawl.urls_preview;
+            const retry = crawl.retry_at_future ? `Retry in ${crawl.seconds_until_retry || 0}s` : '';
+            if (seed || retry) {
+                warningHtml = `<div class="crawl-queued">
+                    ${seed ? `<span class="snapshot-queued-icon"></span><a class="snapshot-queued-label" href="${escapeAttr(adminUrl)}">${escapeHtml(seed)}</a>` : ''}
+                    ${retry}
+                </div>`;
+            }
         } else if (crawl.needs_runner && monitor.dataset.progressScope !== 'snapshot') {
             warningHtml = `
                 <div class="runner-message">
@@ -798,7 +792,7 @@
             crawl.tags?.length ? crawlBadge('<path d="M3 3h9l10 10-9 9L3 12z"/><circle cx="8" cy="8" r="1.4"/>', crawl.tags.join(', '), adminFieldUrl('tags_editor'), 'Edit crawl tags') : '',
         ].join('');
         const countBadge = (count, label) =>
-            `<span class="crawl-badge">${count ? `<strong>${count}</strong>` : '0'} ${label}</span>`;
+            `<span class="crawl-badge ${label}">${count ? `<strong>${count}</strong>` : '0'} ${label}</span>`;
         const statsHtml = [
             countBadge(crawl.started_snapshots, 'active'),
             countBadge(crawl.pending_snapshots, 'pending'),
@@ -839,13 +833,13 @@
                 </div>
                 ${!expanded ? '' : crawl.collapsed ? '<div class="idle-message">Loading crawl progress…</div>' : `
                 ${warningHtml}
-                <div class="crawl-body">
+                ${setupHtml || snapshotsHtml || queuedSnapshotsNote ? `<div class="crawl-body">
                     <div class="snapshot-list">
                         ${setupHtml}
                         ${snapshotsHtml}
                         ${queuedSnapshotsNote}
                     </div>
-                </div>`}
+                </div>` : ''}`}
             </div>
         `;
     }
