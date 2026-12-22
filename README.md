@@ -79,8 +79,8 @@ The goal is to sleep soundly knowing the part of the internet you care about wil
 <sub>. . . . . . . . . . . . . . . . . . . . . . . . . . . .</sub>
 <br/><br/>
 <img src="https://raw.githubusercontent.com/ArchiveBox/ArchiveBox/dev/publicsite/screenshots/snapshot-view-ytdlp-desktop.png" width="22%" alt="yt-dlp — Saved video" align="top">
-<img src="https://archivebox.io/screenshots/snapshot-view-googledocs-desktop.png" width="22%" alt="Google Sheets — Saved spreadsheet" align="top">
-<img src="https://archivebox.io/screenshots/snapshot-view-git-desktop.png" width="22%" alt="Git — Saved repository" align="top">
+<img src="https://raw.githubusercontent.com/ArchiveBox/ArchiveBox/dev/docs/images/snapshot-view-googledocs-desktop.png" width="22%" alt="Google Sheets — Saved spreadsheet" align="top">
+<img src="https://raw.githubusercontent.com/ArchiveBox/ArchiveBox/dev/docs/images/snapshot-view-git-desktop.png" width="22%" alt="Git — Saved repository" align="top">
 <img src="https://extension.archivebox.io/screenshots/popup-desktop.png" width="28.6%" alt="ArchiveBox Browser Extension — Save the current page" align="top"/>
 <br/><br/>
 </div>
@@ -788,7 +788,7 @@ archivebox init</code></pre>
 
 The on-disk layout is optimized to be easy to browse by hand and durable long-term. The main index is a standard <code>index.sqlite3</code> database in the root of the data folder (it can also be <a href="https://github.com/ArchiveBox/ArchiveBox/wiki/Publishing-Your-Archive#2-export-and-host-it-as-static-html">exported as static JSON/HTML</a>). Snapshot data is organized by user, date, domain, and UUID under <code>data/archive/users/</code>.
 
-<img src="https://archivebox.io/screenshots/snapshot-files-desktop.png" alt="Snapshot files" width="400px" align="right" style="float: right"/>
+<img src="https://raw.githubusercontent.com/ArchiveBox/ArchiveBox/dev/docs/images/snapshot-files-desktop.png" alt="Snapshot files" width="400px" align="right" style="float: right"/>
 
 
 <pre lang="bash"><code style="white-space: pre-line">data/
@@ -1064,7 +1064,7 @@ Because ArchiveBox is designed to ingest a large volume of URLs with multiple co
 <img src="https://windows.archivebox.io/screenshots/Add.png" alt="ArchiveBox for Windows — Add URLs" width="210px">
 </td>
 <td>
-<img src="https://archivebox.io/screenshots/snapshot-view-forumdl-desktop.png" alt="ForumDL — Saved discussion" width="210px">
+<img src="https://raw.githubusercontent.com/ArchiveBox/ArchiveBox/dev/docs/images/snapshot-view-forumdl-desktop.png" alt="ForumDL — Saved discussion" width="210px">
 </td>
 <td>
 <img src="https://archivebox.io/screenshots/snapshots-grid-desktop.png" alt="archivebox server list" width="210px">
