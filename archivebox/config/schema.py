@@ -380,6 +380,8 @@ class ArchivingConfig(BaseConfigSet):
             r"|(?:t\.me|telegram\.me)/share/url|(?:api|web)\.whatsapp\.com/send"
             r"|(?:www\.|draft\.)?blogger\.com/(?:comment/delete|share-post)/[0-9]+/[0-9]+"
             r"|github\.com/(?:login|signup|contact/report-(?:content|abuse))"
+            # arXiv includes a hidden placeholder link on paper pages.
+            r"|arxiv\.org/IgnoreMe"
             r"|(?:www\.)?instagram\.com/accounts/login|medium\.com/m/signin|stackoverflow\.com/users/(?:login|signup)"
             r"|(?:www\.)?amazon\.com/ap/(?:signin|register)|data\.amazon\.com/api/marketplaces/[^/?#]+/cart/carts/retail/items"
             r"|www\.googletagmanager\.com/(?:gtag/js|ns\.html)|[^/?#]+/(?:[^/?#]+/)?wp-login\.php"
