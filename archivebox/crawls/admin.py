@@ -520,6 +520,7 @@ class CrawlAdminForm(forms.ModelForm):
         self.initial["url_filters"] = {
             "allowlist": config.get("URL_ALLOWLIST", ""),
             "denylist": config.get("URL_DENYLIST", ""),
+            "default_denylist": config.get("DEFAULT_URL_DENYLIST"),
             "same_domain_only": derived_filter_toggles["same_domain_only"],
             "subpaths_only": derived_filter_toggles["subpaths_only"],
             "only_new": effective_only_new,

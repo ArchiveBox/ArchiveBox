@@ -725,18 +725,28 @@ class Crawl(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelWith
         return self.split_filter_patterns(config.get("URL_ALLOWLIST", ""))
 
     def get_url_denylist(self, *, use_effective_config: bool = False, snapshot=None) -> list[str]:
-        if use_effective_config:
-            config = self.get_current_config(refresh=True)
-        else:
-            config = self.get_current_config()
+        config = self.get_current_config(refresh=use_effective_config)
         if snapshot is not None and snapshot.config:
             config.update(snapshot.config)
+        if use_effective_config:
+            return self.effective_url_denylist(config)
         return self.split_filter_patterns(config.get("URL_DENYLIST", ""))
 
+    @classmethod
+    def effective_url_denylist(cls, config) -> list[str]:
+        from archivebox.config.schema import ArchivingConfig
+
+        # Keep inherited exclusions separate from the editable crawl list.
+        # Older crawls predate the frozen key. An explicit empty value clears it.
+        defaults = config.get("DEFAULT_URL_DENYLIST", ArchivingConfig.model_fields["DEFAULT_URL_DENYLIST"].default)
+        return cls.split_filter_patterns(defaults) + cls.split_filter_patterns(config.get("URL_DENYLIST", ""))
+
     def url_passes_filters(self, url: str, *, depth: int = 0, snapshot=None, use_effective_config: bool = True) -> bool:
-        denylist = self.get_url_denylist(use_effective_config=use_effective_config, snapshot=snapshot)
-        allowlist = self.get_url_allowlist(use_effective_config=use_effective_config, snapshot=snapshot)
-        return self.url_passes_compiled_filters(url, depth=depth, allowlist=allowlist, denylist=denylist)
+        config = self.get_current_config(refresh=use_effective_config)
+        if snapshot is not None and snapshot.config:
+            config.update(snapshot.config)
+        allowlist = self.split_filter_patterns(config.get("URL_ALLOWLIST", ""))
+        return self.url_passes_compiled_filters(url, depth=depth, allowlist=allowlist, denylist=self.effective_url_denylist(config))
 
     def url_passes_compiled_filters(self, url: str, *, depth: int = 0, allowlist: list[str], denylist: list[str]) -> bool:
         if depth > 0 and PAGE_ASSET_URL.match(url):
@@ -1330,7 +1340,7 @@ class Crawl(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelWith
         if parent_snapshot is not None and parent_snapshot.config:
             config.update(parent_snapshot.config)
         allowlist = self.split_filter_patterns(config.get("URL_ALLOWLIST", ""))
-        denylist = self.split_filter_patterns(config.get("URL_DENYLIST", ""))
+        denylist = self.effective_url_denylist(config)
         tag_pattern = self._config_value(config, "TAG_SEPARATOR_PATTERN", r"[,]")
 
         def metadata_score(record: Mapping[str, Any]) -> int:

@@ -217,7 +217,7 @@ data['plugin_config__base__TIMEOUT'] = str(baseline.TIMEOUT + 1)
 form = MachineAdminForm(data, instance=machine)
 assert form.is_valid(), form.errors
 assert form.cleaned_data['config'] == {**stored, 'TIMEOUT': baseline.TIMEOUT + 1}
-for key in ('URL_ALLOWLIST', 'URL_DENYLIST'):
+for key in ('URL_ALLOWLIST', 'URL_DENYLIST', 'DEFAULT_URL_DENYLIST'):
     invalid = QueryDict('', mutable=True)
     invalid.update(MachineAdminForm(instance=machine).initial)
     invalid.update(settings_editor='1', settings_changed=key)

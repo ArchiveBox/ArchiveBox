@@ -35,6 +35,55 @@ def test_page_assets_are_only_snapshotted_when_submitted_directly(admin_user):
     assert {snapshot.url for snapshot in seeds} == set(assets)
 
 
+def test_recursive_discovery_skips_actions_and_embedded_resources(admin_user):
+    crawl = Crawl.objects.create(urls="https://news.ycombinator.com/", max_depth=1, created_by=admin_user)
+    parent = crawl.create_snapshots_from_urls()[0]
+    blocked = [
+        "https://news.ycombinator.com/reply?id=123&goto=item",
+        "https://news.ycombinator.com/fave?id=123",  # codespell:ignore fave
+        "https://old.reddit.com/api/vote",
+        "https://www.reddit.com/r/django/submit/?url=https://archivebox.io",
+        "https://www.reddit.com/message/compose/?to=django",
+        "https://twitter.com/intent/retweet?tweet_id=123",
+        "https://x.com/intent/like?tweet_id=123",
+        "https://x.com/compose/post?in_reply_to=123",
+        "https://bsky.app/intent/compose?text=ArchiveBox",
+        "https://www.facebook.com/sharer/sharer.php?u=https://archivebox.io",
+        "https://www.linkedin.com/sharing/share-offsite/?url=https://archivebox.io",
+        "https://draft.blogger.com/comment/delete/123/456",
+        "https://github.com/login?return_to=ArchiveBox",
+        "https://wordpress.org/wp-login.php?redirect_to=/",
+        "https://en.m.wikipedia.org/w/index.php?title=Archive&action=edit&section=3",
+        "https://archivebox.io/blog/?replytocom=42",
+        "https://avatars.githubusercontent.com/u/123?v=4",
+        "https://secure.gravatar.com/avatar/abc123?s=48",
+        "https://www.googletagmanager.com/gtag/js?id=123",
+        "http://www.w3.org/2000/svg%27%20viewBox=%270",
+        "http://www.w3.org/1999/xhtml",
+        "https://ogp.me/ns/article#",
+    ]
+    allowed = [
+        "https://news.ycombinator.com/item?id=123",
+        "https://news.ycombinator.com/reply-guide",
+        "https://www.reddit.com/r/django/comments/abc123/submit/",
+        "https://x.com/archivebox/status/123",
+        "https://x.com.example.org/intent/like?tweet_id=123",
+        "https://www.facebook.com/share/p/123/",
+        "https://github.com/ArchiveBox/ArchiveBox/actions/runs/123",
+        "https://github.com/ArchiveBox/ArchiveBox/blob/dev/login",
+        "https://github.com/WordPress/WordPress/blob/master/wp-login.php",
+        "https://en.wikipedia.org/w/index.php?title=Archive&action=history",
+        "https://en.wikipedia.org/wiki/Vote",
+        "https://archivebox.io/blog/?next=https://x.com/intent/tweet",
+        "https://archivebox.io/blog/?next=https://fonts.googleapis.com/css",
+        "https://archivebox.io/share/123",
+        "https://www.w3.org/TR/SVG2/",
+        "https://schema.org/Person",
+    ]
+    children = crawl.create_discovered_snapshots(parent, [{"url": url} for url in blocked + allowed], depth=1)
+    assert {child.url for child in children} == set(allowed)
+
+
 def test_default_denylist_excludes_hn_actions_from_discovered_snapshots(admin_user):
     crawl = Crawl.objects.create(
         urls="https://news.ycombinator.com/",

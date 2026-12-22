@@ -351,13 +351,40 @@ class ArchivingConfig(BaseConfigSet):
     def empty_cookie_file_is_unset(cls, value):
         return None if isinstance(value, str) and not value.strip() else value
 
-    URL_DENYLIST: str = Field(
+    # Match action endpoints on their own hosts. Words such as "vote", "share"
+    # and "post" also occur in article paths and nested URLs on unrelated sites.
+    DEFAULT_URL_DENYLIST: str = Field(
         default=(
-            r"\.(gstatic\.com|googleapis\.com/css)(\?.*)?$"
-            r"|^https?://news\.ycombinator\.com/(?:vote|hide)/?(?:[?#]|$)"
+            r"^https?://(?:"
+            r"(?:[\w-]+\.)*(?:gstatic\.com|googleapis\.com/css)|"
+            r"news\.ycombinator\.com/(?:vote|hide|unhide|reply|fave|flag|submitlink|login|logout)"  # codespell:ignore fave
+            r"|(?:(?:www|old|new)\.)?reddit\.com/(?:(?:r/[^/?#]+/)?submit|message/compose|api/(?:vote|save|unsave|hide|unhide|report))"
+            r"|(?:www\.)?(?:twitter|x)\.com/(?:intent/(?:like|favorite|retweet|follow|tweet|post)|compose/(?:tweet|post)|share)"
+            r"|bsky\.app/intent/compose|(?:www\.)?threads\.(?:net|com)/intent/post"
+            r"|(?:www\.|m\.)?facebook\.com/(?:(?:sharer/)?sharer\.php|dialog/share|plugins/(?:like|share_button)\.php)"
+            r"|(?:www\.)?linkedin\.com/(?:shareArticle|sharing/share-offsite)"
+            r"|(?:www\.)?pinterest\.com/pin/create/(?:button|link)"
+            r"|(?:t\.me|telegram\.me)/share/url|(?:api|web)\.whatsapp\.com/send"
+            r"|(?:www\.|draft\.)?blogger\.com/(?:comment/delete|share-post)/[0-9]+/[0-9]+"
+            r"|github\.com/(?:login|signup|contact/report-(?:content|abuse))"
+            r"|(?:www\.)?instagram\.com/accounts/login|medium\.com/m/signin|stackoverflow\.com/users/(?:login|signup)"
+            r"|(?:www\.)?amazon\.com/ap/(?:signin|register)|data\.amazon\.com/api/marketplaces/[^/?#]+/cart/carts/retail/items"
+            r"|www\.googletagmanager\.com/(?:gtag/js|ns\.html)|[^/?#]+/(?:[^/?#]+/)?wp-login\.php"
+            r")/?(?:[?#]|$)"
+            # Older manifests include XML namespaces followed by encoded
+            # quotes from inline SVG. Keep links to specifications eligible.
+            r"|^https?://(?:www\.)?(?:w3\.org/(?:1999/(?:xhtml|xlink|02/22-rdf-syntax-ns)|2000/(?:svg|01/rdf-schema)"
+            r"|1998/Math/MathML|XML/1998/namespace|2001/XMLSchema(?:-instance)?|2005/Atom|TR/[^?#]+\.dtd)"
+            r"|ogp\.me/ns(?:/[\w-]+)?|purl\.org/(?:dc|DC)/(?:elements/1\.[01]|terms)|xmlns\.com/foaf/0\.1"
+            r"|sitemaps\.org/schemas/sitemap/0\.9)/?(?:[?#]|%2[27]|$)"
+            r"|^https?://(?:[\w-]+\.)*(?:wikipedia|wiktionary|wikimedia)\.org/(?:w/index\.php|wiki/[^?#]+)\?(?:[^#]*&)?action=edit\b"
+            r"|^https?://[^?#]+\?(?:[^#]*&)?(?:replytocom|add-to-cart)=[0-9]+(?:[&#]|$)"
+            r"|^https?://(?:avatars\.githubusercontent\.com/(?:u|in)/|(?:[\w-]+\.)?gravatar\.com/avatar/|yt3\.ggpht\.com/|"
+            r"pbs\.twimg\.com/(?:profile_images|card_img|media)/|sponsored-ads\.amazon\.com/clk/|www\.googleadservices\.com/pagead/).+"
         ),
-        alias="URL_BLACKLIST",
+        description="Base URL exclusions inherited from the machine or persona. URL_DENYLIST adds crawl-specific exclusions.",
     )
+    URL_DENYLIST: str = Field(default="", alias="URL_BLACKLIST")
     URL_ALLOWLIST: str | None = Field(default=None, alias="URL_WHITELIST")
 
     DEFAULT_PERSONA: str = Field(default="Default", json_schema_extra={"scope": _SCOPE_CRAWL_EXECUTION})
@@ -415,7 +442,20 @@ class ArchivingConfig(BaseConfigSet):
 
     @property
     def URL_DENYLIST_PTN(self) -> re.Pattern:
-        return re.compile(self.URL_DENYLIST, CONSTANTS.ALLOWDENYLIST_REGEX_FLAGS)
+        patterns = []
+        for line in (self.DEFAULT_URL_DENYLIST + "\n" + self.URL_DENYLIST).splitlines():
+            pattern = line.strip()
+            if not pattern:
+                continue
+            # Each rule is independent. A leading (?i) is illegal after an
+            # alternation and must stay scoped to the line that supplied it.
+            if flags := re.match(r"^\(\?([aimsux]+)\)", pattern):
+                pattern = f"(?{flags[1]}:{pattern[flags.end() :]})"
+            elif re.fullmatch(r"[\w.*:-]+", pattern):
+                prefix = "+" if pattern.startswith("*.") else "*"
+                pattern = rf"^https?://(?:[^/?#:.]+\.){prefix}{re.escape(pattern.removeprefix('*.'))}(?::\d+)?(?:[/?#]|$)"
+            patterns.append(pattern)
+        return re.compile("|".join(patterns) or "(?!)", CONSTANTS.ALLOWDENYLIST_REGEX_FLAGS)
 
 
 class SearchBackendConfig(BaseConfigSet):

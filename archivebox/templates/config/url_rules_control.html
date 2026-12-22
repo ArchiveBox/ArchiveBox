@@ -1,4 +1,4 @@
-<div class="config-url-rules" data-preview-url="{% url 'config-url-rules-preview' %}">
+<div class="config-url-rules" data-preview-url="{% url 'config-url-rules-preview' %}"{% if field.default_denylist != None %} data-default-denylist="{{ field.default_denylist }}"{% endif %}>
     <div class="config-rule-builder">
         <textarea data-rule-entries rows="2" aria-label="Domains or URLs for {{ field.label }}" placeholder="example.com&#10;https://example.org/docs"></textarea>
         <div class="config-rule-toolbar">

@@ -2440,6 +2440,7 @@ class AddView(UserPassesTestMixin, FormView):
             excluded_keys = (
                 host_config_keys()
                 | UI_MANAGED_CONFIG_KEYS
+                | {"DEFAULT_URL_DENYLIST"}
                 | {name.upper() for key, names in _plugin_enabled_input_names() if key in picker_flags for name in names}
             )
             raw_config = redact_sensitive_config(

@@ -69,6 +69,17 @@ def test_url_rule_composer_uses_crawl_filter_semantics(initialized_archive):
         assert [row["allowed"] for row in result["results"]] == [True, False, True, False]
         assert result["results"][1]["reason"] == "denylist"
         assert result["results"][1]["deny_matches"] == ["/Blocked"]
+        result = post(
+            denylist="/extra$",
+            urls="https://x.com/intent/like?tweet_id=123\nhttps://archivebox.io/extra\nhttps://archivebox.io/",
+        )
+        assert [row["allowed"] for row in result["results"]] == [False, False, True]
+        result = post(
+            default_denylist="cdn.archivebox.io",
+            denylist="/extra$",
+            urls="https://cdn.archivebox.io/\nhttps://archivebox.io/extra",
+        )
+        assert [row["allowed"] for row in result["results"]] == [False, False]
         assert post(allowlist="", denylist="", urls="https://elsewhere.test/")["results"][0]["allowed"] is True
         assert post(allowlist="[", denylist="", urls="https://example.com/")["errors"][0]["field"] == "allowlist"
         assert post(allowlist="*.example.com", denylist="", urls="https://a.example.com/")["errors"] == []
@@ -154,6 +165,10 @@ def test_add_rule_composer_and_concurrency_save_existing_values(initialized_arch
             page.get_by_label("Password:", exact=True).fill("testpass123")
             page.get_by_role("button", name="Log in", exact=True).click()
             page.goto(base + "/add/")
+            reply = "https://news.ycombinator.com/reply?id=43113050"
+            page.locator('[name="url"]').fill(f"{reply}\nhttps://news.ycombinator.com/item?id=43113050")
+            expect(page.locator(".detected-url-denied .detected-url-value")).to_have_text(reply)
+            expect(page.locator(".detected-url-denied button")).to_have_count(0)
             page.locator('[name="url"]').fill("https://example.com/docs/article")
             save = page.get_by_role("button", name="Quick Save", exact=True)
             import_urls = page.get_by_role("button", name="Bulk Import", exact=True)
