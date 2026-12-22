@@ -18,16 +18,17 @@
         max-height: 70dvh;
         overflow-y: auto;
         padding-bottom: env(safe-area-inset-bottom);
-        border-top: 1px solid #30363d;
+        border-top: 1px solid #d5dde6;
     }
 }
 #progress-monitor {
-    --progress-surface: linear-gradient(135deg, #0d1117 0%, #161b22 100%);
+    --progress-surface: #f6f8fa;
+    color-scheme: light;
     background: var(--progress-surface);
-    color: #c9d1d9;
+    color: #293b4e;
     font-family: var(--font-family-primary);
     font-size: 12px;
-    border-bottom: 1px solid #30363d;
+    border-bottom: 1px solid #d5dde6;
     position: relative;
     z-index: 100;
 }
@@ -54,7 +55,7 @@
     padding: 8px 16px;
     /* Keep the sticky controls readable over bright live previews. */
     background: var(--progress-surface);
-    border-bottom: 1px solid #30363d;
+    border-bottom: 1px solid #d5dde6;
     position: sticky;
     top: 0;
     z-index: 10;
@@ -94,12 +95,12 @@
     display: inline-flex;
     align-items: center;
     gap: 5px;
-    border: 1px solid #30363d;
+    border: 1px solid #d5dde6;
     border-radius: 4px;
     padding: 2px 5px;
     line-height: 18px;
-    color: var(--metric-ink, #c9d1d9);
-    background: rgba(139, 148, 158, 0.04);
+    color: var(--metric-ink, #293b4e);
+    background: white;
     white-space: nowrap;
     cursor: help;
     position: relative;
@@ -116,32 +117,32 @@
     stroke-linejoin: round;
     opacity: 0.85;
 }
-#progress-monitor #metric-throughput { --metric-ink: #a5c8ea; }
+#progress-monitor #metric-throughput { --metric-ink: #225f9b; }
 #metric-nodes-tooltip {
     position: fixed;
     inset: auto;
     margin: 0;
     max-width: calc(100vw - 40px);
     padding: 8px 12px;
-    border: 1px solid #484f58;
+    border: 1px solid #bcc8d4;
     border-radius: 6px;
-    background: #161b22;
-    box-shadow: 0 4px 16px #0005;
-    color: #e6edf3;
+    background: #fff;
+    box-shadow: 0 4px 16px #23364b20;
+    color: #293b4e;
     white-space: pre-line;
     overflow-wrap: anywhere;
     line-height: 1.7;
     font-variant-numeric: tabular-nums;
 }
-#metric-nodes-tooltip::first-line { color: #a5c8ea; font-weight: 600; }
-#progress-monitor #metric-resources { --metric-ink: #bbc7d5; }
-#progress-monitor #metric-io { --metric-ink: #bcaee0; }
-#progress-monitor #metric-storage { --metric-ink: #93c9b6; }
-#progress-monitor #metric-storage small { color: #3fb950; font-size: 0.8em; }
-#progress-monitor #metric-web { --metric-ink: #9fc7d5; }
-#progress-monitor #metric-indexing { --metric-ink: #adbf9f; }
-#progress-monitor .metric-badge.stale { color: #d29922; }
-#progress-monitor .metric-badge:focus-visible { outline: 2px solid #58a6ff; }
+#metric-nodes-tooltip::first-line { color: #225f9b; font-weight: 600; }
+#progress-monitor #metric-resources { --metric-ink: #405266; }
+#progress-monitor #metric-io { --metric-ink: #6a499a; }
+#progress-monitor #metric-storage { --metric-ink: #176550; }
+#progress-monitor #metric-storage small { color: #187341; font-size: 0.8em; }
+#progress-monitor #metric-web { --metric-ink: #12637a; }
+#progress-monitor #metric-indexing { --metric-ink: #4f6527; }
+#progress-monitor .metric-badge.stale { color: #875607; }
+#progress-monitor .metric-badge:focus-visible { outline: 2px solid #1c65b6; }
 
 /* Orchestrator Status */
 #progress-monitor .orchestrator-status {
@@ -150,12 +151,12 @@
     gap: 6px;
 }
 #progress-monitor .status-icon.running {
-    color: #3fb950;
+    color: #187341;
     animation: download-pulse 2s infinite;
 }
-#progress-monitor .status-icon.idle { color: #7ee787; }
-#progress-monitor .status-icon.stopped { color: #d29922; }
-#progress-monitor .status-icon.error { color: #f85149; }
+#progress-monitor .status-icon.idle { color: #166637; }
+#progress-monitor .status-icon.stopped { color: #875607; }
+#progress-monitor .status-icon.error { color: #b32630; }
 @keyframes download-pulse {
     0%, 100% { opacity: 1; }
     50% { opacity: 0.4; }
@@ -165,8 +166,8 @@
     50% { opacity: 0.6; box-shadow: 0 0 4px #238636; }
 }
 @keyframes idle-pulse {
-    0%, 100% { opacity: 1; box-shadow: 0 0 4px #7ee787; }
-    50% { opacity: 0.65; box-shadow: 0 0 2px #7ee787; }
+    0%, 100% { opacity: 1; box-shadow: 0 0 4px #166637; }
+    50% { opacity: 0.65; box-shadow: 0 0 2px #166637; }
 }
 @keyframes flash {
     0% { transform: scale(1.5); }
@@ -176,8 +177,8 @@
 /* Toggle Button */
 #progress-monitor .toggle-btn {
     background: transparent;
-    border: 1px solid #30363d;
-    color: #8b949e;
+    border: 1px solid #d5dde6;
+    color: #526171;
     cursor: pointer;
     padding: 4px 8px;
     border-radius: 6px;
@@ -192,14 +193,14 @@
     inset: 0;
 }
 #progress-monitor .toggle-btn:hover {
-    background: #21262d;
-    color: #c9d1d9;
-    border-color: #8b949e;
+    background: #e3e9f0;
+    color: #293b4e;
+    border-color: #526171;
 }
 #progress-monitor .crawl-action-btn,
 #progress-monitor .cancel-item-btn {
     background: transparent;
-    border: 1px solid #30363d;
+    border: 1px solid #d5dde6;
     cursor: pointer;
     padding: 2px 6px;
     border-radius: 6px;
@@ -209,38 +210,38 @@
     flex-shrink: 0;
 }
 #progress-monitor .pause-item-btn {
-    color: #d29922;
+    color: #875607;
 }
 #progress-monitor .pause-item-btn:hover {
     background: rgba(210, 153, 34, 0.12);
-    border-color: #d29922;
-    color: #f0b72f;
+    border-color: #875607;
+    color: #854005;
 }
 #progress-monitor .cancel-item-btn {
-    color: #f85149;
+    color: #b32630;
 }
 #progress-monitor .cancel-item-btn:hover {
     background: rgba(248, 81, 73, 0.12);
-    border-color: #f85149;
-    color: #ff7b72;
+    border-color: #b32630;
+    color: #98212a;
 }
 #progress-monitor .crawl-action-btn.is-busy,
 #progress-monitor .cancel-item-btn.is-busy {
     opacity: 0.6;
     cursor: wait;
-    border-color: #6e7681;
-    color: #6e7681;
+    border-color: #576678;
+    color: #576678;
 }
 #progress-monitor .progress-overflow-note a {
-    color: #58a6ff;
+    color: #1c65b6;
 }
 #progress-monitor .progress-overflow-note {
     padding: 8px 12px;
-    color: #8b949e;
+    color: #526171;
     font-size: 11px;
     text-align: center;
-    background: rgba(33, 38, 45, 0.55);
-    border-top: 1px solid #30363d;
+    background: #f6f8fa;
+    border-top: 1px solid #d5dde6;
 }
 
 /* Tree Container */
@@ -264,129 +265,90 @@
     display: none !important;
 }
 
-/* Chrome Screencast */
+/* Use the Chrome plugin's window, tabs and omnibox shared with the agent.
+   Only the selected capture needs a viewport, regardless of the tab count. */
 #progress-monitor .screencast-panel {
     display: none;
-    flex: 0 0 336px;
-    width: 336px;
+    flex: 0 0 clamp(320px, 34%, 490px);
+    min-width: 0;
     position: sticky;
     top: 49px;
-    border: 1px solid rgba(88, 166, 255, 0.5);
-    border-radius: 8px;
-    overflow: hidden;
-    background: #0d1117;
-    box-shadow: 0 12px 34px rgba(1, 4, 9, 0.4), 0 0 0 1px rgba(88, 166, 255, 0.12);
+    border: 1px solid #b7c1cc;
+    border-radius: 10px;
+    background: white;
+    box-shadow: 0 2px 6px #1e293b10;
 }
-#progress-monitor .screencast-panel.visible {
-    min-height: 1px;
-    display: block;
+#progress-monitor .screencast-panel.visible { display: block; }
+#progress-monitor .screencast-panel [hidden] { display: none; }
+#progress-monitor .tabs {
+    position: relative;
+    gap: 3px;
+    padding: 0 6px;
+    height: 35px;
+    overflow-x: auto;
+    scrollbar-width: thin;
+}
+#progress-monitor .tab {
+    flex: 1 0 100px;
+    min-width: 100px;
+    max-width: 220px;
+    border: 0;
+    background: transparent;
+    color: #405366;
+    font: inherit;
+    cursor: pointer;
+    height: 29px;
+    box-sizing: border-box;
+}
+#progress-monitor .tab:hover { background: #edf2f7; }
+#progress-monitor .tab[aria-selected=true] {
+    background: white;
+    color: #172c43;
+    box-shadow: inset 0 3px #446b97;
+    font-weight: 600;
+}
+#progress-monitor .tab:focus-visible { outline-offset: -3px; }
+#progress-monitor .toolbar { padding: 6px 8px; }
+#progress-monitor .omnibox {
+    color: #38495c;
+    padding: 4px 10px;
+    font-size: 11px;
+    text-decoration: none;
 }
 #progress-monitor .screencast-frame {
     display: block;
-    width: 100%;
-    height: 310px;
-    background: #010409;
-    color: #6e7681;
+    min-height: 0;
+    aspect-ratio: 16 / 9;
+    padding: 0;
+    background: #f6f8fa;
     text-decoration: none;
     overflow: hidden;
 }
 #progress-monitor .screencast-frame img {
     display: block;
-    width: 120%;
+    width: 100%;
     height: 100%;
-    margin-left: -10%;
     object-fit: cover;
     object-position: top center;
-    background: #ffffff;
-    opacity: 1 !important;
 }
 #progress-monitor .screencast-placeholder {
     display: flex;
-    width: 100%;
     height: 100%;
     align-items: center;
     justify-content: center;
     flex-direction: column;
     gap: 6px;
-    text-align: center;
-    color: #8b949e;
-    background: #010409;
+    color: #526171;
+    font-weight: 600;
 }
 #progress-monitor .screencast-placeholder-icon {
-    color: #c9d1d9;
-    font-size: 32px;
-    font-weight: 700;
+    font-size: 24px;
     line-height: 1;
-}
-#progress-monitor .screencast-placeholder.launching .screencast-placeholder-icon {
-    color: #d29922;
-}
-#progress-monitor .screencast-placeholder-title {
-    color: #f0f6fc;
-    font-size: 13px;
-    font-weight: 700;
-    line-height: 1.25;
-}
-#progress-monitor .screencast-placeholder-subtitle {
-    max-width: 260px;
-    color: #8b949e;
-    font-size: 11px;
-    line-height: 1.35;
-}
-#progress-monitor .screencast-caption {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    padding: 8px 10px;
-    border-top: 1px solid #21262d;
-    background: rgba(13, 17, 23, 0.96);
-    color: inherit;
-    text-decoration: none;
-}
-#progress-monitor .screencast-dot {
-    width: 7px;
-    height: 7px;
-    border-radius: 50%;
-    flex: 0 0 7px;
-    background: #3fb950;
-    box-shadow: 0 0 8px rgba(63, 185, 80, 0.9);
-}
-#progress-monitor .screencast-dot.not-launched,
-#progress-monitor .screencast-dot.finished {
-    background: #6e7681;
-    box-shadow: none;
-}
-#progress-monitor .screencast-dot.launching {
-    background: #d29922;
-    box-shadow: 0 0 8px rgba(210, 153, 34, 0.8);
-}
-#progress-monitor .screencast-text {
-    min-width: 0;
-}
-#progress-monitor .screencast-title {
-    display: block;
-    color: #f0f6fc;
-    font-size: 12px;
-    font-weight: 600;
-    line-height: 1.25;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-}
-#progress-monitor .screencast-url {
-    display: block;
-    color: #8b949e;
-    font-family: 'Monaco', 'Menlo', 'Ubuntu Mono', monospace;
-    font-size: 10px;
-    line-height: 1.25;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
 }
 
 /* Idle Message */
 #progress-monitor .idle-message {
-    color: #8b949e;
+    color: #526171;
     font-style: normal;
     padding: 8px 0;
     text-align: center;
@@ -394,18 +356,20 @@
 
 /* Crawl Item */
 #progress-monitor .crawl-item {
-    background: #161b22;
-    border: 1px solid #30363d;
+    background: #fff;
+    border: 1px solid #d5dde6;
     border-radius: 8px;
-    margin-bottom: 9px;
+    margin-bottom: 6px;
+    container-type: inline-size;
     overflow: hidden;
 }
 #progress-monitor .crawl-header {
     display: flex;
     align-items: flex-start;
     gap: 10px;
-    padding: 8px 12px;
-    background: rgba(0,0,0,0.2);
+    padding: 8px 10px;
+    cursor: pointer;
+    background: white;
 }
 #progress-monitor .crawl-header:hover {
     background: rgba(88, 166, 255, 0.1);
@@ -414,7 +378,7 @@
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 12px;
+    gap: 6px;
     flex: 1;
     min-width: 0;
     cursor: pointer;
@@ -442,7 +406,7 @@
 }
 #progress-monitor .crawl-label {
     font-weight: 600;
-    color: #f0f6fc;
+    color: #1c2c3b;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -463,7 +427,7 @@
     border-radius: 999px;
     font-size: 11px;
     line-height: 1.35;
-    color: #c9d1d9;
+    color: #293b4e;
     background: rgba(110, 118, 129, 0.16);
     border: 1px solid rgba(110, 118, 129, 0.22);
     white-space: normal;
@@ -475,15 +439,16 @@
 }
 #progress-monitor a.crawl-badge:hover {
     border-color: currentColor;
-    filter: brightness(1.14);
+    filter: brightness(0.96);
 }
 #progress-monitor .crawl-badge strong {
     flex-shrink: 0;
-    color: #8b949e;
+    color: #526171;
     font-weight: 600;
 }
 #progress-monitor .crawl-title-link {
-    display: inline-block;
+    display: block;
+    width: fit-content;
     max-width: 100%;
     color: inherit;
     text-decoration: none !important;
@@ -492,30 +457,30 @@
     text-overflow: ellipsis;
 }
 #progress-monitor .crawl-title-link:hover {
-    color: #79c0ff;
+    color: #175b9f;
 }
 #progress-monitor .crawl-badge.persona {
-    color: #d2a8ff;
+    color: #68369b;
     background: rgba(163, 113, 247, 0.16);
     border-color: rgba(163, 113, 247, 0.28);
 }
 #progress-monitor .crawl-badge.limit {
-    color: #79c0ff;
+    color: #175b9f;
     background: rgba(88, 166, 255, 0.13);
     border-color: rgba(88, 166, 255, 0.24);
 }
 #progress-monitor .crawl-badge.size {
-    color: #ffa657;
+    color: #944605;
     background: rgba(240, 136, 62, 0.13);
     border-color: rgba(240, 136, 62, 0.24);
 }
 #progress-monitor .crawl-badge.count {
-    color: #7ee787;
+    color: #166637;
     background: rgba(63, 185, 80, 0.13);
     border-color: rgba(63, 185, 80, 0.24);
 }
 #progress-monitor .crawl-badge.tag {
-    color: #a5d6ff;
+    color: #194f96;
     background: rgba(31, 111, 235, 0.16);
     border-color: rgba(31, 111, 235, 0.28);
 }
@@ -523,14 +488,53 @@
     display: flex;
     gap: 6px;
     flex-wrap: wrap;
-    justify-content: flex-end;
+    align-items: center;
     font-size: 11px;
+}
+
+#progress-monitor .crawl-toggle {
+    display: grid;
+    place-items: center;
+    width: 22px;
+    height: 22px;
+    flex: none;
+    border-radius: 5px;
+    border: none;
+    background: transparent;
+    color: #43576d;
+    cursor: pointer;
+    padding: 0;
+}
+#progress-monitor .crawl-toggle::before {
+    content: "";
+    width: 6px;
+    height: 6px;
+    border: solid currentColor;
+    border-width: 0 2px 2px 0;
+    transform: rotate(-45deg);
+}
+#progress-monitor .crawl-toggle[aria-expanded=true]::before { transform: rotate(45deg); }
+#progress-monitor .crawl-toggle:hover { background: #e1ebf5; }
+#progress-monitor .compact .crawl-header { align-items: center; padding-block: 6px; }
+#progress-monitor .compact .crawl-info { flex: 1 1 180px; }
+#progress-monitor .compact .crawl-stats {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: thin;
+    min-width: 0;
+}
+#progress-monitor .compact .crawl-stats > * { flex: none; white-space: nowrap; }
+#progress-monitor .compact .crawl-progress { padding: 0; border: 0; }
+#progress-monitor .compact .progress-bar-container { height: 2px; }
+@container (max-width: 745px) {
+    #progress-monitor .compact .crawl-info { flex-basis: 100%; }
+    #progress-monitor .compact .crawl-header { align-items: flex-start; }
 }
 
 /* Progress Bar */
 #progress-monitor .progress-bar-container {
     height: 4px;
-    background: #21262d;
+    background: #e3e9f0;
     border-radius: 2px;
     overflow: hidden;
     position: relative;
@@ -542,16 +546,16 @@
     position: relative;
 }
 #progress-monitor .progress-bar.crawl {
-    background: linear-gradient(90deg, #238636 0%, #3fb950 100%);
+    background: linear-gradient(90deg, #238636 0%, #187341 100%);
 }
 #progress-monitor .progress-bar.snapshot {
-    background: linear-gradient(90deg, #1f6feb 0%, #58a6ff 100%);
+    background: linear-gradient(90deg, #1f6feb 0%, #1c65b6 100%);
 }
 #progress-monitor .progress-bar.extractor {
     background: linear-gradient(90deg, #8957e5 0%, #a371f7 100%);
 }
 #progress-monitor .progress-bar.indeterminate {
-    background: linear-gradient(90deg, transparent 0%, #58a6ff 50%, transparent 100%);
+    background: linear-gradient(90deg, transparent 0%, #1c65b6 50%, transparent 100%);
     animation: indeterminate 1.5s infinite linear;
     width: 30% !important;
 }
@@ -565,8 +569,8 @@
     padding: 0 14px 14px;
 }
 #progress-monitor .crawl-progress {
-    padding: 10px 14px;
-    border-bottom: 1px solid #21262d;
+    padding: 0 14px 6px;
+    border-bottom: 1px solid #e3e9f0;
 }
 
 /* Snapshot List */
@@ -574,8 +578,8 @@
     margin-top: 8px;
 }
 #progress-monitor .snapshot-item {
-    background: #0d1117;
-    border: 1px solid #21262d;
+    background: #fff;
+    border: 1px solid #e3e9f0;
     border-radius: 6px;
     margin-bottom: 8px;
     overflow: hidden;
@@ -606,7 +610,7 @@
     font-size: 14px;
     width: 18px;
     text-align: center;
-    color: #58a6ff;
+    color: #1c65b6;
 }
 #progress-monitor .snapshot-preview {
     display: flex;
@@ -617,14 +621,14 @@
     height: 52px;
     flex: 0 0 84px;
     border-radius: 6px;
-    border: 1px solid #30363d;
-    background: #161b22;
-    color: #6e7681;
+    border: 1px solid #d5dde6;
+    background: #fff;
+    color: #576678;
     overflow: hidden;
     text-decoration: none;
 }
 #progress-monitor .snapshot-preview:hover {
-    border-color: #58a6ff;
+    border-color: #1c65b6;
     box-shadow: 0 0 0 1px rgba(88, 166, 255, 0.2);
 }
 #progress-monitor .snapshot-preview img {
@@ -656,9 +660,23 @@
     display: flex;
     align-items: center;
     position: relative;
-    padding-left: 23px;
+
     min-width: 0;
 }
+#progress-monitor .snapshot-title-line:has(.snapshot-favicon) { padding-left: 23px; }
+#progress-monitor .snapshot-header a.snapshot-header-link,
+#progress-monitor .snapshot-header a.snapshot-preview,
+#progress-monitor .toolbar a.omnibox {
+    text-decoration: none !important;
+}
+#progress-monitor .snapshot-header-link:hover .snapshot-title { color: #175b9f; }
+#progress-monitor .snapshot-preview canvas { width: 100%; height: 100%; }
+#progress-monitor .runner-message {
+    background: #f0f6fc;
+    color: #38495c;
+    padding: 8px 14px;
+}
+#progress-monitor .runner-message a { color: #175b9f; }
 #progress-monitor .snapshot-favicon {
     width: 16px;
     height: 16px;
@@ -667,12 +685,13 @@
     top: 50%;
     transform: translateY(-50%);
     border-radius: 3px;
-    object-fit: contain;
+    object-fit: cover;
+    object-position: top center;
     background: #fff;
     flex: 0 0 16px;
 }
 #progress-monitor .snapshot-title {
-    color: #f0f6fc;
+    color: #1c2c3b;
     font-size: 12px;
     font-weight: 600;
     line-height: 1.3;
@@ -683,14 +702,14 @@
 #progress-monitor .snapshot-url {
     font-family: 'Monaco', 'Menlo', 'Ubuntu Mono', monospace;
     font-size: 11px;
-    color: #c9d1d9;
+    color: #293b4e;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
 }
 #progress-monitor .snapshot-meta {
     font-size: 10px;
-    color: #8b949e;
+    color: #526171;
     margin-top: 2px;
 }
 #progress-monitor .snapshot-progress {
@@ -713,9 +732,9 @@
     flex: 0 0 14px;
     width: 14px;
     height: 14px;
-    border: 1px solid #30363d;
+    border: 1px solid #d5dde6;
     border-radius: 3px;
-    background: #161b22;
+    background: #fff;
 }
 #progress-monitor .snapshot-queued-label {
     flex: 1;
@@ -723,7 +742,7 @@
     font-family: 'Monaco', 'Menlo', 'Ubuntu Mono', monospace;
     font-size: 11px;
     line-height: 18px;
-    color: #6e7681;
+    color: #576678;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -733,9 +752,10 @@
    running hook's growing duration or a new hook never reflows the rest;
    new hooks are appended in the order they first appear. */
 #progress-monitor .extractor-list {
-    padding: 8px 12px;
-    background: rgba(0,0,0,0.2);
-    border-top: 1px solid #21262d;
+    padding: 8px 10px;
+    cursor: pointer;
+    background: white;
+    border-top: 1px solid #e3e9f0;
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
     gap: 4px;
@@ -752,8 +772,8 @@
     font-family: 'Monaco', 'Menlo', 'Ubuntu Mono', monospace;
     font-size: 10px;
     line-height: 12px;
-    background-color: #161b22;
-    color: #8b949e;
+    background-color: #eef2f6;
+    color: #526171;
     overflow: hidden;
     white-space: normal;
     text-decoration: none;
@@ -764,8 +784,8 @@
     from { opacity: 0; transform: translateY(3px); }
 }
 #progress-monitor .extractor-badge[href]:hover {
-    background-color: #30363d;
-    color: #f0f6fc;
+    background-color: #d5dde6;
+    color: #1c2c3b;
 }
 /* Django's base.css underlines links via a (1,1,2)-specificity :not() rule. */
 #progress-monitor .extractor-list a.extractor-badge {
@@ -807,7 +827,7 @@
 #progress-monitor .extractor-badge .badge-time {
     flex: 0 0 auto;
     font-variant-numeric: tabular-nums;
-    opacity: 0.75;
+    opacity: 0.92;
 }
 /* Duration on a log scale (--hook-scale 0..1) as a hairline along the
    bottom, so slow hooks still stand out at a glance. It only ever grows. */
@@ -828,32 +848,32 @@
    capture, so while running they recede to a faint amber. */
 #progress-monitor .extractor-badge.started {
     background-color: rgba(240, 183, 47, 0.22);
-    color: #f5c451;
+    color: #754400;
     font-weight: 600;
     box-shadow: inset 0 0 0 1px rgba(240, 183, 47, 0.8), 0 0 10px rgba(240, 183, 47, 0.25);
 }
 #progress-monitor .extractor-badge.started.bg {
     background-color: rgba(210, 153, 34, 0.05);
-    color: rgba(210, 153, 34, 0.5);
+    color: #805409;
     font-weight: normal;
     box-shadow: none;
 }
 #progress-monitor .extractor-badge.succeeded {
     background-color: rgba(63, 185, 80, 0.1);
-    color: #3fb950;
+    color: #187341;
 }
 #progress-monitor .extractor-badge.failed {
     background-color: rgba(248, 81, 73, 0.12);
-    color: #f85149;
+    color: #b32630;
 }
 #progress-monitor .extractor-badge.backoff {
     background-color: rgba(210, 153, 34, 0.08);
-    color: #b8860b;
+    color: #86520b;
 }
 #progress-monitor .extractor-badge.skipped,
 #progress-monitor .extractor-badge.noresults {
     background-color: rgba(110, 118, 129, 0.08);
-    color: #6e7681;
+    color: #576678;
 }
 /* Status Badge */
 #progress-monitor .status-badge {
@@ -865,34 +885,34 @@
     letter-spacing: 0.3px;
 }
 #progress-monitor .status-badge.queued {
-    background: #21262d;
-    color: #8b949e;
+    background: #e3e9f0;
+    color: #526171;
 }
 #progress-monitor .status-badge.started {
     background: rgba(210, 153, 34, 0.2);
-    color: #d29922;
+    color: #875607;
 }
 #progress-monitor .status-badge.paused {
     background: rgba(88, 166, 255, 0.18);
-    color: #58a6ff;
+    color: #1c65b6;
 }
 #progress-monitor .status-badge.sealed,
 #progress-monitor .status-badge.succeeded {
     background: rgba(63, 185, 80, 0.2);
-    color: #3fb950;
+    color: #187341;
 }
 #progress-monitor .status-badge.failed {
     background: rgba(248, 81, 73, 0.2);
-    color: #f85149;
+    color: #b32630;
 }
 #progress-monitor .status-badge.interrupted,
 #progress-monitor .status-badge.backoff {
     background: rgba(210, 153, 34, 0.15);
-    color: #b8860b;
+    color: #86520b;
 }
 #progress-monitor .status-badge.unknown {
-    background: #21262d;
-    color: #6e7681;
+    background: #e3e9f0;
+    color: #576678;
 }
 #progress-monitor .duration-badge {
     flex-shrink: 0;
@@ -900,7 +920,7 @@
     padding: 2px 6px;
     border-radius: 10px;
     background: rgba(88, 166, 255, 0.12);
-    color: #a5d6ff;
+    color: #194f96;
     border: 1px solid rgba(88, 166, 255, 0.2);
     font-size: 10px;
     font-weight: 600;
@@ -918,7 +938,7 @@
     border-radius: 999px;
     font-size: 10px;
     font-weight: 600;
-    color: #8b949e;
+    color: #526171;
     background: rgba(148, 163, 184, 0.12);
     border: 1px solid rgba(148, 163, 184, 0.2);
     font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
@@ -950,39 +970,13 @@
     #progress-monitor .screencast-panel {
         position: static;
         order: -1;
-        width: min(100%, 336px);
+        width: min(100%, 430px);
         flex-basis: auto;
         align-self: center;
     }
     #progress-monitor .crawl-header {
-        align-items: flex-start;
-        gap: 8px;
-        padding: 8px;
-    }
-    #progress-monitor .crawl-header-link {
-        display: grid;
-        grid-template-columns: minmax(0, 1fr) auto auto auto;
-        align-items: start;
-        gap: 8px;
-        width: 100%;
-    }
-    #progress-monitor .crawl-info {
-        grid-column: 1 / -1;
-        width: 100%;
-    }
-    #progress-monitor .crawl-label {
-        max-width: 100%;
-    }
-    #progress-monitor .crawl-badges,
-    #progress-monitor .crawl-stats {
-        justify-content: flex-start;
-        min-width: 0;
-    }
-    #progress-monitor .crawl-badge {
-        max-width: 100%;
-    }
-    #progress-monitor .crawl-stats {
-        grid-column: 1 / 2;
+        gap: 5px;
+        padding: 7px 6px;
     }
     #progress-monitor .crawl-body {
         padding: 0 8px 10px;
@@ -1044,27 +1038,6 @@
         width: 100%;
         align-self: stretch;
     }
-    #progress-monitor .screencast-frame {
-        height: 300px;
-    }
-    #progress-monitor .crawl-header {
-        display: grid;
-        grid-template-columns: minmax(0, 1fr) auto auto;
-        padding: 8px;
-    }
-    #progress-monitor .crawl-header-link {
-        grid-template-columns: minmax(0, 1fr);
-    }
-    #progress-monitor .crawl-stats {
-        grid-column: auto;
-    }
-    #progress-monitor .crawl-title-link {
-        white-space: normal;
-        line-height: 1.35;
-    }
-    #progress-monitor .crawl-badges {
-        gap: 4px;
-    }
     #progress-monitor .crawl-badge {
         max-width: 100%;
         min-width: 0;
@@ -1098,4 +1071,11 @@
         padding: 7px 8px;
         grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
     }
+}
+#progress-monitor .snapshot-title.snapshot-url {
+    display: block;
+    white-space: nowrap;
+    font: inherit;
+    font-weight: 600;
+    line-height: 1.3;
 }

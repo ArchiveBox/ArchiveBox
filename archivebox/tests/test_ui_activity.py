@@ -66,3 +66,50 @@ def test_activity_expands_without_changing_desktop_preference(admin_user, live_s
 
     crawl.refresh_from_db()
     assert crawl.is_paused
+
+
+@pytest.mark.django_db(transaction=True)
+def test_parallel_crawls_start_compact_and_keep_selection(admin_user, live_server, browser_runtime):
+    from archivebox.core.models import Snapshot
+    from archivebox.crawls.models import Crawl
+    from archivebox.machine.models import Machine
+
+    port = urlsplit(live_server.url).port
+    machine = Machine.current()
+    machine.config = {**machine.config, "BASE_URL": f"http://archivebox.localhost:{port}"}
+    machine.save(update_fields=["config"])
+    for url in ["https://news.ycombinator.com/", "https://archive.org/", "https://www.python.org/", "https://www.djangoproject.com/"]:
+        crawl = Crawl.objects.create(urls=url, created_by=admin_user, status=Crawl.StatusChoices.STARTED)
+        Snapshot.objects.create(crawl=crawl, url=url)
+
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(executable_path=str(browser_runtime["chrome_binary"]), args=browser_runtime["chrome_args"])
+        page = browser.new_page(viewport={"width": 1440, "height": 900})
+        page.goto(f"http://admin.archivebox.localhost:{port}/admin/login/?next=/admin/activity/")
+        page.locator("#id_username").fill(admin_user.username)
+        page.locator("#id_password").fill("testpassword")
+        page.locator('input[type="submit"]').click()
+        cards = page.locator(".crawl-item")
+        expect(cards).to_have_count(4)
+        expect(cards.locator(".snapshot-item")).to_have_count(0)
+        expect(cards.locator(".crawl-toggle[aria-expanded=false]")).to_have_count(4)
+        for width in (1440, 390):
+            page.set_viewport_size({"width": width, "height": 900})
+            assert cards.first.evaluate("""el => {
+                const badges = el.querySelectorAll('.crawl-badge, .duration-badge, .status-badge');
+                const centers = Array.from(badges, badge => {
+                    const box = badge.getBoundingClientRect();
+                    return box.top + box.height / 2;
+                });
+                return centers.length >= 5 && Math.max(...centers) - Math.min(...centers) < 1
+                    && el.scrollWidth <= el.clientWidth;
+            }""")
+        cards.last.locator(".crawl-toggle").click()
+        expect(cards.last.locator(".snapshot-item")).to_have_count(1)
+        with page.expect_response(lambda r: urlsplit(r.url).path == "/progress.json") as poll:
+            pass
+        assert sum(len(row["active_snapshots"]) for row in poll.value.json()["active_crawls"]) == 1
+        expect(cards.last.locator(".snapshot-item")).to_be_visible()
+        cards.last.locator(".crawl-toggle").press("Enter")
+        expect(cards.locator(".snapshot-item")).to_have_count(0)
+        browser.close()

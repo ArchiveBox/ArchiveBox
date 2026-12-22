@@ -331,6 +331,7 @@ def test_large_crawl_cached_progress_workload(client, admin_user, crawl):
     ("queued", "completed", "label"),
     [
         (15, 60, "15 queued (~15min)"),
+        (15, 290, "15 queued (~4min)"),
         (870, 60, "870 queued (~14hr 30min)"),
         (1501, 60, "1,501 queued (~1d 1hr 1min)"),
         (15, 56, "15 queued (~17min)"),
@@ -379,6 +380,10 @@ def test_queue_eta_from_real_completion_rate(admin_user, crawl, live_server, bro
             expect(page.locator("#orchestrator-text")).to_have_text(f"0 - {label}")
             expect(page.locator("#metric-throughput")).to_be_visible()
             expect(page.locator("#metric-throughput")).to_contain_text(f"{completed} URLs/hr")
+            if completed:
+                expect(page.locator("#metric-throughput")).to_contain_text(f"~{round(3600 / completed)}s/URL")
+            else:
+                expect(page.locator("#metric-throughput")).to_have_text("0 URLs/hr")
         finally:
             browser.close()
 

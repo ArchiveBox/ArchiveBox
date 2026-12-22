@@ -1146,6 +1146,7 @@ class SnapshotAdmin(SearchResultsAdminMixin, ConfigEditorMixin, BaseModelAdmin):
             path("export-jobs/<str:process_id>/next/", self.export_job_view, {"action": "next"}, name="core_snapshot_export_next"),
             path("grid/", self.admin_site.admin_view(self.grid_view), name="grid"),
             path("search-stream/", self.admin_site.admin_view(self.search_stream_view), name="core_snapshot_search_stream"),
+            path("<str:object_id>/preview/", self.admin_site.admin_view(self.preview_view), name="core_snapshot_preview"),
             path(
                 "<path:object_id>/preview/<str:plugin>/<path:filename>",
                 self.admin_site.admin_view(self.preview_view, cacheable=True),
@@ -1179,7 +1180,7 @@ class SnapshotAdmin(SearchResultsAdminMixin, ConfigEditorMixin, BaseModelAdmin):
         count = Folder.move_snapshots(queryset, folder.pk if folder else None)
         self.message_user(request, f"Moved {count} snapshot(s) to {folder.name if folder else 'No folder'}.")
 
-    def preview_view(self, request, object_id, plugin, filename):
+    def preview_view(self, request, object_id, plugin=None, filename=None):
         """Serve a saved image output from the authenticated admin origin."""
         # Modern storage paths use the crawl owner's username. Loading the
         # whole crawl here would reread every seed URL for every thumbnail.
@@ -1191,12 +1192,23 @@ class SnapshotAdmin(SearchResultsAdminMixin, ConfigEditorMixin, BaseModelAdmin):
             "modified_at",
             "bookmarked_at",
             "fs_version",
+            "status",
             "permissions",
             "crawl__created_by__username",
         )
         snapshot = get_object_or_404(snapshots, pk=object_id)
         if not self.has_view_or_change_permission(request, snapshot):
             raise PermissionDenied
+        if plugin is None:
+            import base64
+            from django.http import HttpResponse
+
+            # SnapshotPreview already decoded and re-encoded the cover as
+            # JPEG. Serve it once per change, outside the polling payload.
+            _, _, cover = snapshot.live_preview
+            if snapshot.status != Snapshot.StatusChoices.STARTED or not cover.startswith("data:image/jpeg;base64,"):
+                raise Http404("Snapshot preview unavailable")
+            return HttpResponse(base64.b64decode(cover.partition(",")[2]), content_type="image/jpeg")
         results = (
             snapshot.archiveresult_set.filter(plugin=plugin, status=ArchiveResult.StatusChoices.SUCCEEDED)
             .only("plugin", "output_files", "output_str")

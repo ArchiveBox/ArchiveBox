@@ -354,7 +354,10 @@ CACHES = {
     # on local scratch without letting scrolling evict search results.
     "thumbnails": {
         "BACKEND": "django.core.cache.backends.filebased.FileBasedCache",
-        "LOCATION": CONFIG.TMP_DIR / "thumbnails",
+        # The web process and the capture can be on different nodes. Use
+        # the collection's temporary directory for these snapshot-keyed
+        # previews, keeping sockets and other runtime state per machine.
+        "LOCATION": (CONFIG.TMP_DIR.parent if CONFIG.TMP_DIR == CONSTANTS.DEFAULT_TMP_DIR else CONFIG.TMP_DIR) / "thumbnails",
         "KEY_PREFIX": hashlib.sha256(str(CONSTANTS.DATA_DIR).encode()).hexdigest(),
         "OPTIONS": {"MAX_ENTRIES": 256},
     },

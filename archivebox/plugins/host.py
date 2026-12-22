@@ -163,10 +163,23 @@ class ArchiveBoxHost:
             directories = crawl.output_dir_candidates
             config = get_config(crawl=crawl, resolve_plugins=False)
             context = {"id": str(crawl.id)}
+        tmp_dir = config.TMP_DIR
+        if snapshot_id is not None and request.GET.get("machine"):
+            import re
+            from archivebox.config.constants import CONSTANTS
+
+            # A load balancer can send the JPEG request to a different node.
+            # Only substitute a machine prefix in a machine-scoped runtime
+            # directory. The authorized snapshot still determines the file.
+            machine = request.GET["machine"]
+            if not re.fullmatch(r"[0-9a-f]{8}", machine):
+                raise Http404("Invalid machine")
+            if tmp_dir.name == CONSTANTS.MACHINE_ID:
+                tmp_dir = tmp_dir.with_name(machine)
         return {
             **context,
             "output_dirs": [str(path) for path in directories],
-            "tmp_dir": str(config.TMP_DIR),
+            "tmp_dir": str(tmp_dir),
         }
 
     def websocket_request(self, scope):

@@ -313,292 +313,197 @@
         });
     }
 
-    function activeScreencastTarget(data) {
+    function browserPlaceholder(data) {
         const hookText = (item) => `${item.plugin || ''} ${item.hook_name || ''} ${item.label || ''}`.toLowerCase();
         const isChromeTab = (item) => item.plugin === 'chrome' && hookText(item).includes('chrome tab');
-        let fallback = null;
         let waiting = null;
-        for (const crawl of data.active_crawls || []) {
-            for (const snapshot of crawl.active_snapshots || []) {
-                if (!Array.isArray(snapshot) && snapshot.screencast_url) {
-                    return {type: 'frame', crawl, snapshot};
-                }
+        for (const crawl of data.active_crawls) {
+            const setup = crawl.setup_plugins || [];
+            const ready = (item) => item.status === 'succeeded' && hookText(item).includes('chrome wait');
+            if (!setup.some(ready) && setup.some(item => item.status === 'started' && hookText(item).includes('chrome launch'))) {
+                return {crawl, icon: '▣', title: 'Launching browser'};
             }
+            const snapshots = crawl.active_snapshots || [];
+            if (snapshots.some(snapshot => !snapshot.all_plugins?.some(ready)
+                && snapshot.all_plugins?.some(item => item.status === 'started' && isChromeTab(item)))) {
+                return {crawl, icon: '▣', title: 'Opening browser tab'};
+            }
+            const snapshot = snapshots.find(row => row.status === 'started'
+                && row.all_plugins?.some(item => item.status === 'succeeded' && isChromeTab(item)));
+            if (snapshot) return {crawl, snapshot, icon: '✓', title: 'Browser finished'};
+            // A bounded history may omit the launch hook between captures.
+            if (!crawl.started_snapshots) waiting ||= {crawl, icon: '▯', title: 'Waiting for capture'};
         }
-        for (const crawl of data.active_crawls || []) {
-            if (fallback) continue;
-
-            const setupPlugins = crawl.setup_plugins || [];
-            const browserReady = setupPlugins.some((item) => (
-                item.status === 'succeeded' && hookText(item).includes('chrome wait')
-            ));
-            if (!browserReady && setupPlugins.some((item) => item.status === 'started' && hookText(item).includes('chrome launch'))) {
-                fallback = {
-                    type: 'placeholder',
-                    crawl,
-                    state: 'launching',
-                    icon: '▣',
-                    title: 'Launching browser',
-                    subtitle: 'Chrome is starting and publishing its CDP session.',
-                };
-                continue;
-            }
-            const openingSnapshot = (crawl.active_snapshots || []).find((snapshot) => {
-                if (Array.isArray(snapshot)) return false;
-                const plugins = snapshot.all_plugins || [];
-                const tabReady = plugins.some((item) => (
-                    item.status === 'succeeded' && hookText(item).includes('chrome wait')
-                ));
-                return !tabReady && plugins.some((item) => (
-                    item.status === 'started' && isChromeTab(item)
-                ));
-            });
-            if (openingSnapshot) {
-                fallback = {
-                    type: 'placeholder',
-                    crawl,
-                    snapshot: openingSnapshot,
-                    state: 'launching',
-                    icon: '▣',
-                    title: 'Opening browser tab',
-                    subtitle: 'The snapshot tab is being attached for capture.',
-                };
-                continue;
-            }
-            const finishedSnapshot = (crawl.active_snapshots || []).find((snapshot) => (
-                !Array.isArray(snapshot) && snapshot.status === 'started' &&
-                (snapshot.all_plugins || []).some((item) => item.status === 'succeeded' && isChromeTab(item))
-            ));
-            if (finishedSnapshot) {
-                fallback = {
-                    type: 'placeholder',
-                    crawl,
-                    snapshot: finishedSnapshot,
-                    state: 'finished',
-                    icon: '✓',
-                    title: 'Browser finished',
-                };
-                continue;
-            }
-            // Setup history is deliberately bounded by the API. Its missing
-            // launch hook cannot prove Chrome never ran, particularly between
-            // snapshots in a long crawl. Prefer an active browser over an idle
-            // crawl while retaining the explicit launch/finish states above.
-            if (!crawl.started_snapshots) {
-                waiting ||= {
-                    type: 'placeholder', crawl, state: 'not-launched', icon: '▯',
-                    title: 'Waiting for capture',
-                };
-            }
-        }
-        return fallback || ((data.active_crawls || []).some(crawl => crawl.started_snapshots) ? null : waiting);
+        return data.active_crawls.some(crawl => crawl.started_snapshots) ? null : waiting;
     }
 
-    function updateScreencastPanel(data) {
-        const hasWork = (data.active_crawls || []).length > 0 ||
-            (data.crawls_queued || 0) > 0 ||
-            (data.crawls_active || 0) > 0 ||
-            (data.snapshots_queued || 0) > 0 ||
-            (data.snapshots_active || 0) > 0;
-        // Only a live snapshot target (set below) keeps the frame timer running.
-        delete screencastPanel.dataset.desiredFrameKey;
-        let target = activeScreencastTarget(data);
-        if (!target) {
-            const currentFrame = screencastPanel.querySelector('.screencast-frame img');
-            if (
-                hasWork &&
-                screencastPanel.dataset.mode === 'frame' &&
-                currentFrame?.getAttribute('src') &&
-                currentFrame.complete &&
-                currentFrame.naturalWidth > 0
-            ) {
-                screencastPanel.classList.add('visible');
-                currentFrame.style.opacity = '1';
-                return;
-            }
-            if (!hasWork) {
-                screencastPanel.classList.remove('visible');
-                screencastPanel.dataset.mode = '';
-                screencastPanel.innerHTML = '';
-                return;
-            }
-            target = {
-                type: 'placeholder',
-                state: 'not-launched',
-                icon: '▯',
-                title: 'Waiting for browser',
-                subtitle: 'Live preview will appear whenever Chrome is active.',
-            };
+    const tabs = screencastPanel.querySelector('.tabs');
+    const omnibox = screencastPanel.querySelector('.omnibox');
+    const viewport = screencastPanel.querySelector('.viewport');
+    const placeholder = viewport.querySelector('.screencast-placeholder');
+    const placeholderTitle = placeholder.querySelector('.screencast-placeholder-title');
+    let latestTree;
+    let expandedCrawl = 'auto';
+    let selectedTab;
+    let frameKey = '';
+    let pendingFrame;
+
+    function showPlaceholder(icon, title) {
+        viewport.querySelector('img')?.remove();
+        placeholder.hidden = false;
+        placeholder.querySelector('.screencast-placeholder-icon').textContent = icon;
+        placeholderTitle.textContent = title;
+    }
+
+    // Keep only the selected tab decoding. A delayed response from an older
+    // selection must never paint under a different URL, even after A → B → A.
+    async function loadScreencastFrame() {
+        if (!selectedTab || pendingFrame || !detailsVisible() || !frameOnScreen || !monitor.isConnected) return;
+        const url = new URL(selectedTab.screencast_url, location.href);
+        url.searchParams.set('v', Date.now());
+        const image = new Image();
+        pendingFrame = image;
+        image.alt = 'Live view of the selected server tab';
+        image.src = url.href;
+        try {
+            await image.decode();
+            if (pendingFrame !== image || !detailsVisible() || !frameOnScreen || !monitor.isConnected) return;
+            const previous = viewport.querySelector('img');
+            if (previous) previous.replaceWith(image);
+            else viewport.append(image);
+            placeholder.hidden = true;
+            paintLivePreview(image);
+        } catch {
+            // A live hook may be listed before Chrome publishes its first JPEG.
+            if (pendingFrame === image && !placeholder.hidden) placeholderTitle.textContent = 'Waiting for frame';
+        } finally {
+            if (pendingFrame === image) pendingFrame = null;
         }
-        if (target.type === 'placeholder') {
-            const currentFrame = screencastPanel.querySelector('.screencast-frame img');
-            if (
-                screencastPanel.dataset.mode === 'frame' &&
-                currentFrame?.getAttribute('src') &&
-                currentFrame.complete &&
-                currentFrame.naturalWidth > 0
-            ) {
-                screencastPanel.classList.add('visible');
-                currentFrame.style.opacity = '1';
-                if (target.state === 'finished' && screencastPanel.dataset.currentFrameKey === `${target.crawl?.id || ''}|${target.snapshot.id}`) {
-                    screencastPanel.querySelector('.screencast-dot')?.classList.add('finished');
-                }
-                return;
+    }
+
+    // Reuse the already decoded frame while waiting for a saved preview.
+    // A second image URL here would double the selected tab's frame traffic.
+    function paintLivePreview(image) {
+        if (!image || !selectedTab) return;
+        const preview = crawlTree.querySelector(`[data-snapshot-id="${selectedTab.id}"] .snapshot-preview.placeholder`);
+        if (!preview) return;
+        let canvas = preview.querySelector('canvas');
+        if (!canvas) {
+            canvas = document.createElement('canvas');
+            canvas.width = 168;
+            canvas.height = 104;
+            preview.replaceChildren(canvas);
+        }
+        const scale = Math.max(canvas.width / image.naturalWidth, canvas.height / image.naturalHeight);
+        const width = image.naturalWidth * scale;
+        canvas.getContext('2d').drawImage(image, (canvas.width - width) / 2, 0, width, image.naturalHeight * scale);
+    }
+
+    function updateScreencastPanel(data, preferredId) {
+        const previews = data.screencasts || [];
+        const previous = selectedTab;
+        selectedTab = previews.find(tab => tab.id === (preferredId || previous?.id))
+            || previews.find(tab => tab.crawl_id === expandedCrawl) || previews[0];
+        const hasWork = data.active_crawls.length || data.crawls_queued || data.crawls_active || data.snapshots_queued || data.snapshots_active;
+        screencastPanel.classList.toggle('visible', Boolean(hasWork));
+        tabs.hidden = !selectedTab;
+        // Reconcile by snapshot ID, not URL, PID or tab position. Different
+        // machines can be visiting the same address in different personas.
+        const buttons = new Map(Array.from(tabs.children, button => [button.dataset.targetId, button]));
+        for (const tab of previews) {
+            let button = buttons.get(tab.id);
+            if (!button) {
+                button = document.createElement('button');
+                button.type = 'button';
+                button.className = 'tab';
+                button.setAttribute('role', 'tab');
+                button.setAttribute('aria-controls', viewport.id);
+                button.dataset.targetId = tab.id;
+                button.append(document.createElement('span'));
+                button.firstChild.className = 'tab-title';
+                tabs.append(button);
             }
-            const crawlUrl = target.crawl?.id ? `/admin/crawls/crawl/${target.crawl.id}/change/` : '/admin/';
-            const finished = target.state === 'finished';
-            const targetUrl = finished && target.snapshot.view_url ? target.snapshot.view_url : crawlUrl;
-            const targetLabel = finished ? (target.snapshot.full_url || target.snapshot.url || '')
-                : target.crawl ? `Crawl #${target.crawl.id.slice(-8)}` : '';
-            const linkTitle = finished ? 'Open snapshot' : 'Open crawl admin';
-            const placeholderKey = [target.state, target.title, target.subtitle, targetUrl, targetLabel].join('|');
-            if (screencastPanel.dataset.mode === 'placeholder' && screencastPanel.dataset.key === placeholderKey) {
-                return;
-            }
-            screencastPanel.dataset.mode = 'placeholder';
-            screencastPanel.dataset.key = placeholderKey;
-            screencastPanel.classList.add('visible');
-            screencastPanel.innerHTML = `
-                <a class="screencast-frame" href="${escapeAttr(targetUrl)}" title="${linkTitle}">
-                    <span class="screencast-placeholder ${escapeAttr(target.state)}">
-                        <span class="screencast-placeholder-icon">${escapeHtml(target.icon)}</span>
-                        <span class="screencast-placeholder-title">${escapeHtml(target.title)}</span>
-                        ${target.subtitle ? `<span class="screencast-placeholder-subtitle">${escapeHtml(target.subtitle)}</span>` : ''}
-                    </span>
-                </a>
-                <a class="screencast-caption" href="${escapeAttr(targetUrl)}" title="${linkTitle}">
-                    <span class="screencast-dot ${escapeAttr(target.state)}"></span>
-                    <span class="screencast-text">
-                        <span class="screencast-title">${escapeHtml(target.title)}</span>
-                        <span class="screencast-url">${escapeHtml(targetLabel)}</span>
-                    </span>
-                </a>
-            `;
+            buttons.delete(tab.id);
+            // Collapsed rows skip the preview cache. Keep an early title we
+            // already received while this tab's crawl was expanded.
+            const label = tab.title || button.firstChild.textContent || formatUrl(tab.url);
+            if (button.firstChild.textContent !== label) button.firstChild.textContent = label;
+            button.title = 'Crawl #' + tab.crawl_id.slice(-8) + '\n' + tab.url;
+            const active = tab === selectedTab;
+            button.setAttribute('aria-selected', String(active));
+            button.tabIndex = active ? 0 : -1;
+        }
+        for (const button of buttons.values()) button.remove();
+        if (selectedTab && selectedTab.id !== previous?.id) {
+            const active = tabs.querySelector('[aria-selected=true]');
+            tabs.scrollLeft = active.offsetLeft - (tabs.clientWidth - active.offsetWidth) / 2;
+        }
+        // The cache buster changes every poll. Only switching the capture
+        // attempt should clear the decoded image and cancel an in-flight load.
+        const nextKey = selectedTab ? selectedTab.id + ':' + new URL(selectedTab.screencast_url, location.href).searchParams.get('after') : '';
+        if (nextKey !== frameKey) {
+            frameKey = nextKey;
+            pendingFrame?.removeAttribute('src');
+            pendingFrame = null;
+            showPlaceholder('▣', 'Connecting…');
+            if (selectedTab) loadScreencastFrame();
+        }
+        if (!hasWork) return;
+        if (selectedTab) {
+            viewport.href = selectedTab.screencast_link;
+            viewport.title = 'Open active snapshot';
+            omnibox.textContent = selectedTab.url;
+            omnibox.href = data.is_admin && monitor.dataset.progressScope !== 'snapshot'
+                ? '/admin/core/snapshot/' + selectedTab.id + '/change/' : viewport.href;
+            omnibox.title = selectedTab.url;
             return;
         }
-        // Give the preview a layout box before the first image is requested;
-        // otherwise a panel below the visible tree could keep fetching frames.
-        screencastPanel.classList.add('visible');
-        if (!frameOnScreen) return;
-        screencastPanel.querySelector('.screencast-dot')?.classList.remove('finished');
-        const snapshot = target.snapshot;
-        const adminUrl = snapshot.admin_url || `/admin/core/snapshot/${snapshot.id || 'unknown'}/change/`;
-        const linkUrl = snapshot.screencast_link || snapshot.view_url || adminUrl;
-        const titleText = snapshot.title || formatUrl(snapshot.full_url || snapshot.url);
-        const urlText = snapshot.full_url || snapshot.url || '';
-        const newUrl = snapshot.screencast_url;
-        const snapshotKey = `${target.crawl?.id || ''}|${snapshot.id || ''}`;
-        screencastPanel.dataset.desiredFrameKey = snapshotKey;
-        screencastPanel.dataset.frameUrl = newUrl;
-
-        if (screencastPanel.dataset.mode !== 'frame' && !screencastPanel.querySelector('.screencast-frame img')?.getAttribute('src')) {
-            if (screencastPanel.dataset.pendingFrameSrc) return;
-            screencastPanel.dataset.pendingFrameSrc = newUrl;
-            screencastPanel.dataset.pendingFrameKey = snapshotKey;
-            const firstFrame = new Image();
-            firstFrame.decoding = 'async';
-            firstFrame.onload = () => {
-                (firstFrame.decode ? firstFrame.decode() : Promise.resolve()).catch(() => {}).finally(() => {
-                    if (screencastPanel.dataset.pendingFrameSrc !== newUrl) return;
-                    delete screencastPanel.dataset.pendingFrameSrc;
-                    delete screencastPanel.dataset.pendingFrameKey;
-                    if (!detailsVisible() || !frameOnScreen || screencastPanel.dataset.desiredFrameKey !== snapshotKey) return;
-                    screencastPanel.dataset.mode = 'frame';
-                    screencastPanel.dataset.key = '';
-                    screencastPanel.dataset.currentFrameSrc = newUrl;
-                    screencastPanel.dataset.currentFrameKey = snapshotKey;
-                    screencastPanel.innerHTML = `
-                        <a class="screencast-frame" href="${escapeAttr(linkUrl)}" title="Open active snapshot">
-                            <img src="${escapeAttr(newUrl)}" alt="" decoding="async" loading="eager">
-                        </a>
-                        <a class="screencast-caption" href="${escapeAttr(adminUrl)}" title="Open snapshot admin">
-                            <span class="screencast-dot"></span>
-                            <span class="screencast-text">
-                                <span class="screencast-title">${escapeHtml(titleText)}</span>
-                                <span class="screencast-url">${escapeHtml(urlText)}</span>
-                            </span>
-                        </a>
-                    `;
-                    screencastPanel.classList.add('visible');
-                });
-            };
-            firstFrame.onerror = () => {
-                if (screencastPanel.dataset.pendingFrameSrc === newUrl) {
-                    delete screencastPanel.dataset.pendingFrameSrc;
-                    delete screencastPanel.dataset.pendingFrameKey;
-                }
-            };
-            firstFrame.src = newUrl;
-            return;
+        const target = browserPlaceholder(data);
+        const finished = target?.snapshot;
+        const crawl = target?.crawl;
+        const url = finished ? target.snapshot.view_url : crawl ? '/admin/crawls/crawl/' + crawl.id + '/change/' : '';
+        if (url) viewport.href = omnibox.href = url;
+        else {
+            viewport.removeAttribute('href');
+            omnibox.removeAttribute('href');
         }
-
-        if (screencastPanel.dataset.mode !== 'frame') {
-            screencastPanel.dataset.mode = 'frame';
-            screencastPanel.dataset.key = '';
-            screencastPanel.innerHTML = `
-                <a class="screencast-frame" href="" title="Open active snapshot">
-                    <img src="" alt="" decoding="async" loading="eager">
-                </a>
-                <a class="screencast-caption" href="" title="Open snapshot admin">
-                    <span class="screencast-dot"></span>
-                    <span class="screencast-text">
-                        <span class="screencast-title"></span>
-                        <span class="screencast-url"></span>
-                    </span>
-                </a>
-            `;
-        }
-        const frameLink = screencastPanel.querySelector('.screencast-frame');
-        const captionLink = screencastPanel.querySelector('.screencast-caption');
-        const img = screencastPanel.querySelector('.screencast-frame img');
-        const titleEl = screencastPanel.querySelector('.screencast-title');
-        const urlEl = screencastPanel.querySelector('.screencast-url');
-        frameLink.href = linkUrl;
-        captionLink.href = adminUrl;
-        titleEl.textContent = titleText;
-        urlEl.textContent = urlText;
-        if (img.getAttribute('src')) {
-            img.style.opacity = '1';
-            screencastPanel.classList.add('visible');
-        }
-        if (screencastPanel.dataset.currentFrameKey !== snapshotKey) loadScreencastFrame(newUrl, snapshotKey);
+        viewport.title = omnibox.title = finished ? 'Open snapshot' : crawl ? 'Open crawl admin' : '';
+        omnibox.textContent = finished ? target.snapshot.full_url || target.snapshot.url
+            : crawl ? 'Crawl #' + crawl.id.slice(-8) : 'Waiting for browser';
+        showPlaceholder(target?.icon || '▯', target?.title || 'Waiting for browser');
     }
 
-    // Swap in the next frame only once it has decoded, so the panel never flashes.
-    function loadScreencastFrame(newUrl, snapshotKey) {
-        if (screencastPanel.dataset.currentFrameSrc === newUrl || screencastPanel.dataset.pendingFrameSrc) return;
-        screencastPanel.dataset.pendingFrameSrc = newUrl;
-        screencastPanel.dataset.pendingFrameKey = snapshotKey;
-        const nextFrame = new Image();
-        nextFrame.decoding = 'async';
-        nextFrame.onload = () => {
-            (nextFrame.decode ? nextFrame.decode() : Promise.resolve()).catch(() => {}).finally(() => {
-                if (screencastPanel.dataset.pendingFrameSrc !== newUrl) return;
-                delete screencastPanel.dataset.pendingFrameSrc;
-                delete screencastPanel.dataset.pendingFrameKey;
-                if (!detailsVisible() || !frameOnScreen || screencastPanel.dataset.desiredFrameKey !== snapshotKey) return;
-                const currentImg = screencastPanel.querySelector('.screencast-frame img');
-                if (!currentImg) return;
-                nextFrame.alt = '';
-                nextFrame.loading = 'eager';
-                nextFrame.style.opacity = '1';
-                currentImg.replaceWith(nextFrame);
-                screencastPanel.dataset.currentFrameSrc = newUrl;
-                screencastPanel.dataset.currentFrameKey = snapshotKey;
-                screencastPanel.classList.add('visible');
-            });
-        };
-        nextFrame.onerror = () => {
-            if (screencastPanel.dataset.pendingFrameSrc === newUrl) {
-                delete screencastPanel.dataset.pendingFrameSrc;
-                delete screencastPanel.dataset.pendingFrameKey;
-                if (!screencastPanel.querySelector('.screencast-frame img')?.getAttribute('src')) {
-                    screencastPanel.classList.remove('visible');
-                }
-            }
-        };
-        nextFrame.src = newUrl;
+    function selectCrawl(id, tabId) {
+        const changed = id !== expandedCrawl;
+        expandedCrawl = id;
+        updateScreencastPanel(latestTree, tabId);
+        if (changed) {
+            expandedSnapshotBucket = '';
+            expansionFocus = null;
+            renderTree(latestTree);
+            fetchProgress();
+        }
+        if (tabId) {
+            const card = crawlTree.querySelector('[data-crawl-id="' + id + '"]');
+            if (card) treeContainer.scrollTop += card.getBoundingClientRect().top - treeContainer.getBoundingClientRect().top;
+        }
     }
+
+    tabs.addEventListener('click', event => {
+        const button = event.target.closest('[role=tab]');
+        if (!button) return;
+        const tab = latestTree.screencasts.find(item => item.id === button.dataset.targetId);
+        if (tab) selectCrawl(tab.crawl_id, tab.id);
+    });
+    tabs.addEventListener('keydown', event => {
+        const index = Array.from(tabs.children).indexOf(event.target);
+        const count = tabs.childElementCount;
+        const next = {ArrowLeft: (index + count - 1) % count, ArrowRight: (index + 1) % count, Home: 0, End: count - 1}[event.key];
+        if (next == null) return;
+        event.preventDefault();
+        tabs.children[next].focus({preventScroll: true});
+        tabs.children[next].click();
+    });
 
     function renderExtractor(extractor, hookKey) {
         const status = extractor.status || 'queued';
@@ -644,7 +549,7 @@
                 status: snapshot[3] || 'queued',
             };
         }
-        const statusIcon = snapshot.status === 'started' ? '▤' : '▢';
+        const statusIcon = '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/></svg>';
         const adminUrl = snapshot.admin_url || `/admin/core/snapshot/${snapshot.id || 'unknown'}/change/`;
         // Started captures can be cancelled too: sealing them makes the
         // runner's next lease renewal fail and stop that capture.
@@ -681,8 +586,8 @@
         }
         const snapshotPidHtml = snapshot.worker_pid ? `<span class="pid-label compact">pid ${snapshot.worker_pid}</span>` : '';
         const snapshotDurationHtml = renderDurationBadge(snapshot.started);
-        const titleText = snapshot.title || formatUrl(snapshot.full_url || snapshot.url);
         const urlText = snapshot.full_url || snapshot.url || '';
+        const titleText = snapshot.title || urlText;
         const media = stableSnapshotMedia(snapshot);
         const faviconHtml = media.favicon_ready_src
             ? `<img class="snapshot-favicon" data-stable-media="favicon" data-media-url="${escapeAttr(media.favicon_ready_url)}" src="${escapeAttr(media.favicon_ready_src)}" alt="" decoding="async" loading="lazy" onload="this.dataset.loaded='1'" onerror="failedProgressImage(this)">`
@@ -691,7 +596,7 @@
         const previewMediaUrl = media.preview_ready_src ? media.preview_ready_url : media.favicon_ready_url;
         const previewHtml = previewSrc
             ? `<a class="snapshot-preview" data-stable-media="preview" data-media-url="${escapeAttr(previewMediaUrl)}" href="${escapeAttr(media.preview_link || snapshot.view_url || adminUrl)}" title="Open snapshot output"><img src="${escapeAttr(previewSrc)}" alt="" decoding="async" loading="lazy" onload="this.dataset.loaded='1'" onerror="failedProgressImage(this)"><span class="snapshot-preview-loading">▤</span></a>`
-            : `<a class="snapshot-preview placeholder" href="${escapeAttr(snapshot.view_url || adminUrl)}" title="Open snapshot"><span>${statusIcon}</span></a>`;
+            : `<a class="snapshot-preview placeholder" data-stable-media="placeholder" href="${escapeAttr(snapshot.view_url || adminUrl)}" title="Open snapshot">${statusIcon}</a>`;
 
         let extractorHtml = '';
         if (snapshot.all_plugins && snapshot.all_plugins.length > 0) {
@@ -708,7 +613,7 @@
         const isInterrupted = snapshot.worker_state === 'interrupted';
         const snapshotBadge = isInterrupted ? 'interrupted' : (snapshot.status || 'unknown');
         const snapshotMeta = isInterrupted
-            ? '<span style="color:#d29922">Interrupted, waiting to be captured again from scratch</span>'
+            ? '<span style="color:#885108">Interrupted, waiting to be captured again from scratch</span>'
             : (snapshot.total_plugins || 0) > 0
             ? processOnly
                 ? runningProcessCount > 0
@@ -717,14 +622,14 @@
                         ? `${failedProcessCount} setup hook${failedProcessCount === 1 ? '' : 's'} failed`
                         : `${snapshot.completed_plugins || 0}/${snapshot.total_plugins || 0} setup hooks`
                 : hasProcessEntries
-                    ? `${snapshot.completed_plugins || 0}/${snapshot.total_plugins || 0} tasks${(snapshot.failed_plugins || 0) > 0 ? ` <span style="color:#f85149">(${snapshot.failed_plugins} failed)</span>` : ''}${runningProcessCount > 0 ? ` <span style="color:#d29922">(${runningProcessCount} hooks running)</span>` : ''}`
-                    : `${snapshot.completed_plugins || 0}/${snapshot.total_plugins || 0} extractors${(snapshot.failed_plugins || 0) > 0 ? ` <span style="color:#f85149">(${snapshot.failed_plugins} failed)</span>` : ''}`
+                    ? `${snapshot.completed_plugins || 0}/${snapshot.total_plugins || 0} tasks${(snapshot.failed_plugins || 0) > 0 ? ` <span style="color:#b4232a">(${snapshot.failed_plugins} failed)</span>` : ''}${runningProcessCount > 0 ? ` <span style="color:#885108">(${runningProcessCount} hooks running)</span>` : ''}`
+                    : `${snapshot.completed_plugins || 0}/${snapshot.total_plugins || 0} extractors${(snapshot.failed_plugins || 0) > 0 ? ` <span style="color:#b4232a">(${snapshot.failed_plugins} failed)</span>` : ''}`
             : snapshot.worker_state === 'crashed'
-                ? '<span style="color:#f85149">Worker stopped before extractors started</span>'
+                ? '<span style="color:#b4232a">Worker stopped before extractors started</span>'
                 : snapshot.worker_state === 'stalled'
-                    ? '<span style="color:#d29922">Waiting for runner to resume</span>'
+                    ? '<span style="color:#885108">Waiting for runner to resume</span>'
                     : snapshot.worker_state === 'cancelled'
-                        ? '<span style="color:#8b949e">Cancelled before completion</span>'
+                        ? '<span style="color:#526171">Cancelled before completion</span>'
                         : 'Waiting for extractors...';
 
         return `
@@ -735,9 +640,9 @@
                         <div class="snapshot-info">
                             <div class="snapshot-title-line">
                                 ${faviconHtml}
-                                <span class="snapshot-title">${escapeHtml(titleText)}</span>
+                                <span class="snapshot-title ${titleText === urlText ? 'snapshot-url' : ''}">${escapeHtml(titleText)}</span>
                             </div>
-                            <div class="snapshot-url">${escapeHtml(urlText)}</div>
+                            ${titleText !== urlText ? `<div class="snapshot-url">${escapeHtml(urlText)}</div>` : ''}
                             <div class="snapshot-meta">
                                 ${snapshotMeta}
                             </div>
@@ -760,6 +665,7 @@
     }
 
     function renderCrawl(crawl) {
+        const expanded = expandedCrawl === 'auto' ? !crawl.collapsed : expandedCrawl === crawl.id;
         const adminUrl = `/admin/crawls/crawl/${crawl.id || 'unknown'}/change/`;
         const adminFieldUrl = (fieldName) => `${adminUrl}#id_${fieldName}`;
         const crawlBadge = (className, label, value, href, title) => {
@@ -786,12 +692,12 @@
         const crawlDurationHtml = renderDurationBadge(crawl.started);
 
         let snapshotsHtml = '';
-        if (crawl.active_snapshots && crawl.active_snapshots.length > 0) {
+        if (expanded && crawl.active_snapshots && crawl.active_snapshots.length > 0) {
             snapshotsHtml = crawl.active_snapshots.map(s => renderSnapshot(s, crawl.id)).join('');
         }
         const queuedSnapshotsNote = renderOverflowNotes(crawl.hidden_snapshots, 'snapshot', crawlId);
         let setupHtml = '';
-        if (crawl.setup_plugins && crawl.setup_plugins.length > 0) {
+        if (expanded && crawl.setup_plugins && crawl.setup_plugins.length > 0) {
             setupHtml = `
                 <div class="snapshot-item">
                     <div class="snapshot-header">
@@ -811,39 +717,40 @@
         let warningHtml = '';
         if (crawl.status === 'queued' && !crawl.can_start) {
             warningHtml = `
-                <div style="padding: 8px 14px; background: rgba(248, 81, 73, 0.1); border-top: 1px solid #f85149; color: #f85149; font-size: 11px;">
+                <div style="padding: 8px 14px; background: rgba(248, 81, 73, 0.1); border-top: 1px solid #b4232a; color: #b4232a; font-size: 11px;">
                     Crawl cannot start: ${crawl.urls_preview ? 'unknown error' : 'no URLs'}
                 </div>
             `;
         } else if (crawl.is_paused) {
             warningHtml = `
-                <div style="padding: 8px 14px; background: rgba(210, 153, 34, 0.1); border-top: 1px solid #d29922; color: #d29922; font-size: 11px;">
+                <div style="padding: 8px 14px; background: rgba(210, 153, 34, 0.1); border-top: 1px solid #885108; color: #885108; font-size: 11px;">
                     Crawl is paused. Resume it to continue processing queued snapshots.
                 </div>
             `;
         } else if (crawl.status === 'queued' && crawl.retry_at_future) {
             // Queued but retry_at is in future (was claimed by worker, will retry)
             warningHtml = `
-                <div style="padding: 8px 14px; background: rgba(88, 166, 255, 0.1); border-top: 1px solid #58a6ff; color: #58a6ff; font-size: 11px;">
+                <div style="padding: 8px 14px; background: rgba(88, 166, 255, 0.1); border-top: 1px solid #175fa6; color: #175fa6; font-size: 11px;">
                     Trying in ${crawl.seconds_until_retry || 0}s...${crawl.urls_preview ? ` (${escapeHtml(crawl.urls_preview)})` : ''}
                 </div>
             `;
         } else if (crawl.status === 'queued' && crawl.total_snapshots === 0) {
             // Queued and waiting to be picked up by worker
             warningHtml = `
-                <div style="padding: 8px 14px; background: rgba(210, 153, 34, 0.1); border-top: 1px solid #d29922; color: #d29922; font-size: 11px;">
+                <div style="padding: 8px 14px; background: rgba(210, 153, 34, 0.1); border-top: 1px solid #885108; color: #885108; font-size: 11px;">
                     Waiting for the runner to pick up...${crawl.urls_preview ? ` (${escapeHtml(crawl.urls_preview)})` : ''}
                 </div>
             `;
-        } else if (crawl.status === 'started' && crawl.worker_state === 'crashed') {
+        } else if (crawl.needs_runner && monitor.dataset.progressScope !== 'snapshot') {
             warningHtml = `
-                <div style="padding: 8px 14px; background: rgba(248, 81, 73, 0.1); border-top: 1px solid #f85149; color: #f85149; font-size: 11px;">
-                    Runner stopped with ${crawl.started_snapshots || 0} active and ${crawl.pending_snapshots || 0} pending snapshots. It will resume when the runner starts again.
+                <div class="runner-message">
+                    Waiting for a runner. Start <code>archivebox run</code> in the collection directory to resume.
+                    <a href="/admin/environment/logs/">View logs</a>
                 </div>
             `;
         } else if (crawl.worker_state === 'cancelled') {
             warningHtml = `
-                <div style="padding: 8px 14px; background: rgba(139, 148, 158, 0.1); border-top: 1px solid #6e7681; color: #8b949e; font-size: 11px;">
+                <div style="padding: 8px 14px; background: rgba(139, 148, 158, 0.1); border-top: 1px solid #6e7681; color: #526171; font-size: 11px;">
                     Crawl was cancelled. ${crawl.cancelled_snapshots || 0} snapshot${(crawl.cancelled_snapshots || 0) === 1 ? '' : 's'} stopped before completion.
                 </div>
             `;
@@ -874,19 +781,20 @@
         ].join('');
 
         return `
-            <div class="crawl-item" data-crawl-id="${crawl.id || 'unknown'}">
+            <div class="crawl-item ${expanded ? 'expanded' : 'compact'}" data-crawl-id="${crawl.id || 'unknown'}">
                 <div class="crawl-header">
+                    <button type="button" class="crawl-toggle" aria-expanded="${expanded}" aria-label="${expanded ? 'Collapse' : 'Expand'} crawl #${crawlShortId}"></button>
                     <div class="crawl-header-link">
                         <div class="crawl-info">
                             <a class="crawl-label crawl-title-link" href="${escapeAttr(adminUrl)}">Crawl #${escapeHtml(crawlShortId)} ${escapeHtml(startedDate)} started by ${escapeHtml(crawl.created_by || 'unknown')}</a>
-                            <div class="crawl-badges">${crawlBadges}</div>
+                            ${expanded && !crawl.collapsed ? `<div class="crawl-badges">${crawlBadges}</div>` : ''}
                         </div>
                         <div class="crawl-stats">
                             ${statsHtml}
+                            ${crawlPidHtml}
+                            ${crawlDurationHtml}
+                            <span class="status-badge ${crawl.status || 'unknown'}">${crawl.is_paused ? 'paused' : (crawl.status || 'unknown')}</span>
                         </div>
-                        ${crawlPidHtml}
-                        ${crawlDurationHtml}
-                        <span class="status-badge ${crawl.status || 'unknown'}">${crawl.is_paused ? 'paused' : (crawl.status || 'unknown')}</span>
                     </div>
                     ${pauseBtn}
                     ${cancelBtn}
@@ -897,6 +805,7 @@
                              style="width: ${crawl.progress || 0}%"></div>
                     </div>
                 </div>
+                ${!expanded ? '' : crawl.collapsed ? '<div class="idle-message">Loading crawl progress…</div>' : `
                 ${warningHtml}
                 <div class="crawl-body">
                     <div class="snapshot-list">
@@ -904,7 +813,7 @@
                         ${snapshotsHtml}
                         ${queuedSnapshotsNote}
                     </div>
-                </div>
+                </div>`}
             </div>
         `;
     }
@@ -1004,8 +913,10 @@
         // The rolling hour remains meaningful between crawls and on compact
         // polls that omit the worker inventory.
         document.getElementById('metric-throughput').hidden = !rate;
-        metricBadge('throughput', rate ? `${rate.last_hour} URLs/hr${rate.last_hour ? ` ~${shortNumber(60 / rate.last_hour)}min/ea` : ''}` : 'URLs/hr —',
-            rate ? `${rate.last_30_minutes} finished in the last 30 minutes. Rolling hour for this view; minutes/snapshot is the completion interval, not individual capture duration. Partial captures count; cancelled snapshots without a completion time do not. ${sampled(metrics.sampled_at)}` : sampled(null), stale, [metrics?.sampled_at]);
+        const seconds = 3600 / rate?.last_hour;
+        const interval = seconds >= 1 ? Math.round(seconds) : seconds < 0.1 ? '<0.1' : shortNumber(seconds);
+        metricBadge('throughput', rate ? `${rate.last_hour} URLs/hr${rate.last_hour ? ` ~${interval}s/URL` : ''}` : 'URLs/hr —',
+            rate ? `${rate.last_30_minutes} finished in the last 30 minutes. Seconds per URL averages the time between completions over the last hour. ${sampled(metrics.sampled_at)}` : sampled(null), stale, [metrics?.sampled_at]);
         const nodes = !stale && metrics?.nodes;
         nodeBadge?.toggleAttribute('hidden', !nodes);
         if (nodes) metricBadge('nodes', nodes.label, nodes.title, nodes.warning);
@@ -1065,7 +976,7 @@
         // A passive poll can have fresh runner status without a queue sample.
         const status = document.getElementById('metric-status');
         if (data.snapshots_queued == null) {
-            setOrchestratorState(data.orchestrator_running ? 'idle' : 'stopped', data.orchestrator_running ? 'Runner online' : 'Runner stopped');
+            setOrchestratorState(data.orchestrator_running ? 'idle' : 'stopped', data.orchestrator_running ? 'Runner online' : 'Waiting for activity');
             status.title = 'Runner status from the latest background check.';
             status.setAttribute('aria-label', status.textContent.trim());
             return;
@@ -1077,7 +988,7 @@
         if (hasWorkers) {
             setOrchestratorState('running', 'Running');
         } else if (!data.orchestrator_running) {
-            setOrchestratorState('stopped', 'Runner stopped');
+            setOrchestratorState('stopped', 'Waiting for activity');
         } else {
             setOrchestratorState('idle', 'Idle');
         }
@@ -1096,7 +1007,7 @@
             queueEta = ` (~${parts.join(' ')})`;
         }
         document.getElementById('orchestrator-text').textContent = `${count(data.snapshots_active)} - ${count(data.snapshots_queued)} queued${queueEta}`;
-        status.title = `${hasWorkers ? 'Running' : data.orchestrator_running ? 'Idle' : 'Runner stopped'}. Snapshots: ${count(data.snapshots_active)} active, ${count(data.snapshots_queued)} queued. Crawl Jobs: ${count(data.crawls_active)} active, ${count(data.crawls_queued)} queued. Downloads: ${count(data.downloads_active)} active, ${count(data.downloads_queued)} queued.${data.orchestrator_pid ? ` Runner PID ${data.orchestrator_pid}.` : ''}`;
+        status.title = `${hasWorkers ? 'Running' : data.orchestrator_running ? 'Idle' : 'Waiting for activity'}. Snapshots: ${count(data.snapshots_active)} active, ${count(data.snapshots_queued)} queued. Crawl Jobs: ${count(data.crawls_active)} active, ${count(data.crawls_queued)} queued. Downloads: ${count(data.downloads_active)} active, ${count(data.downloads_queued)} queued.${data.orchestrator_pid ? ` Runner PID ${data.orchestrator_pid}.` : ''}`;
         if (data.total_workers == null) {
             status.title = `Snapshots: ${count(data.snapshots_active)} active, ${count(data.snapshots_queued)} queued. Expand for live worker counts.`;
         }
@@ -1109,9 +1020,18 @@
         if (!data.active_crawls || !detailsVisible()) return;
 
         badgeIcons = new Map(Object.entries(data.badge_icons || {}));
+        latestTree = data;
+        // Keep media across polls, but release finished and collapsed cards.
+        const visibleIds = new Set(data.active_crawls.flatMap(crawl => crawl.active_snapshots.map(snapshot => snapshot.id)));
+        for (const id of snapshotMedia.keys()) {
+            if (!visibleIds.has(id)) snapshotMedia.delete(id);
+        }
+        if (expandedCrawl && !data.active_crawls.some(crawl => crawl.id === expandedCrawl)) expandedCrawl = 'auto';
         updateScreencastPanel(data);
+        renderTree(data);
+    }
 
-        // Render crawl tree
+    function renderTree(data) {
         if (data.active_crawls.length > 0) {
             idleMessage.style.display = 'none';
             const queuedCrawlsNote = renderOverflowNotes(data.hidden_crawls, 'crawl');
@@ -1128,10 +1048,11 @@
             // Build the URL for recent crawls (last 24 hours)
             var yesterday = new Date(Date.now() - 24*60*60*1000).toISOString().split('T')[0];
             var recentUrl = '/admin/crawls/crawl/?created_at__gte=' + yesterday + '&o=-1';
-            idleMessage.innerHTML = `No active crawls (${data.crawls_queued || 0} pending, ${data.crawls_active || 0} started, <a href="${recentUrl}" style="color: #58a6ff;">${data.crawls_recent || 0} recent</a>)`;
+            idleMessage.innerHTML = `No active crawls (${data.crawls_queued || 0} pending, ${data.crawls_active || 0} started, <a href="${recentUrl}" style="color: #175fa6;">${data.crawls_recent || 0} recent</a>)`;
             replaceCrawlTree('');
         }
 
+        paintLivePreview(viewport.querySelector('img'));
         pruneHookState();
         updateDurationBadges();
     }
@@ -1171,6 +1092,8 @@
         // other tabs can otherwise wait on its entry lock despite no-store responses.
         const omittedTree = !detailsVisible();
         const requestedBucket = expandedSnapshotBucket;
+        const requestedCrawl = expandedCrawl;
+        const selectionChanged = () => requestedBucket !== expandedSnapshotBucket || requestedCrawl !== expandedCrawl;
         const requestUrl = new URL(progressEndpoint);
         const sampledAt = Math.min(latestMetrics?.sampled_at || 0, latestCollection?.sampled_at || 0);
         if (!sampledAt || serverNowMs() / 1000 - sampledAt >= 60) requestUrl.searchParams.set('metrics', '1');
@@ -1178,7 +1101,10 @@
         if (rows?.length) requestUrl.searchParams.set('rows', rows);
         if (backgroundPolling) requestUrl.searchParams.set('background', '1');
         if (omittedTree) requestUrl.searchParams.set('tree', '0');
-        else if (requestedBucket) requestUrl.searchParams.set('more_snapshots', requestedBucket);
+        else {
+            requestUrl.searchParams.set('expanded_crawl', requestedCrawl);
+            if (requestedBucket) requestUrl.searchParams.set('more_snapshots', requestedBucket);
+        }
         fetch(requestUrl, { credentials: 'same-origin', cache: 'no-store' })
             .then(response => {
                 httpStatus = response.status;
@@ -1196,7 +1122,7 @@
                     console.error('Progress API error:', data.error, data.traceback);
                     setOrchestratorState('error', 'Backend not responding');
                     idleMessage.textContent = 'API Error: ' + data.error;
-                    idleMessage.style.color = '#f85149';
+                    idleMessage.style.color = '#b4232a';
                     return;
                 }
                 if (data.rows) window.archiveboxLibraryLayout.updateRows(data.rows);
@@ -1213,7 +1139,7 @@
                     window.location.reload();
                     return;
                 }
-                if (!omittedTree && requestedBucket !== expandedSnapshotBucket) return;
+                if (!omittedTree && selectionChanged()) return;
                 const restoreExpansionFocus = expansionFocus && document.activeElement === expansionFocus.link;
                 updateProgress(data);
                 if (rows?.length && performance.now() < 4500) setPollingDelay(1000);
@@ -1236,12 +1162,12 @@
                 metricBadge('web', httpStatus ? `Web HTTP ${httpStatus}` : 'Web unavailable', `Last progress request failed after ${Math.round(performance.now() - requestStarted)} ms. ${new Date().toLocaleTimeString()}.`, true);
                 setOrchestratorState('error', 'Backend not responding');
                 idleMessage.textContent = 'Fetch Error: ' + error.message;
-                idleMessage.style.color = '#f85149';
+                idleMessage.style.color = '#b4232a';
             })
             .finally(() => {
                 progressRequestInFlight = false;
                 // Expanded while a tree-less poll was in flight: load the tree now.
-                if (detailsVisible() && pollInterval && (omittedTree || requestedBucket !== expandedSnapshotBucket)) fetchProgress();
+                if (detailsVisible() && pollInterval && (omittedTree || selectionChanged())) fetchProgress();
             });
     }
 
@@ -1254,12 +1180,7 @@
             clearInterval(screencastFrameInterval);
             return;
         }
-        if (!detailsVisible() || !frameOnScreen || screencastPanel.dataset.mode !== 'frame') return;
-        const currentSrc = screencastPanel.dataset.frameUrl;
-        if (!currentSrc || screencastPanel.dataset.currentFrameKey !== screencastPanel.dataset.desiredFrameKey) return;
-        const nextUrl = new URL(currentSrc, window.location.href);
-        nextUrl.searchParams.set('v', Date.now().toString());
-        loadScreencastFrame(nextUrl.toString(), screencastPanel.dataset.desiredFrameKey);
+        loadScreencastFrame();
     }, screencastFrameMs);
 
     function startPolling() {
@@ -1361,6 +1282,14 @@
     });
 
     crawlTree.addEventListener('click', function(event) {
+        const header = event.target.closest('.crawl-header');
+        if (header && !event.target.closest('a, button:not(.crawl-toggle)')) {
+            const id = header.closest('.crawl-item').dataset.crawlId;
+            const opening = header.querySelector('.crawl-toggle').getAttribute('aria-expanded') === 'false';
+            const tab = latestTree.screencasts?.find(item => item.crawl_id === id);
+            selectCrawl(opening ? id : '', opening ? tab?.id : undefined);
+            return;
+        }
         const expansion = event.target.closest('a[data-expand-progress-snapshots]');
         if (expansion && event.button === 0 && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
             event.preventDefault();
@@ -1430,7 +1359,6 @@
         }
         const previousMode = pollMode;
         pollMode = mode;
-        if (mode !== 'detail') delete screencastPanel.dataset.desiredFrameKey;
         if (mode !== 'away') {
             resumeVisiblePolling();
         } else if (!awayTimer && !backgroundPolling) {
@@ -1458,6 +1386,7 @@
             else onScreen = visible;
         }
         visibilityChanged();
+        if (frameOnScreen && selectedTab && !placeholder.hidden) loadScreencastFrame();
     }, { threshold: [0, 0.001] });
     viewportObserver.observe(monitor);
     viewportObserver.observe(detailPanel);
