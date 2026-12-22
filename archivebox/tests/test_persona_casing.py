@@ -159,6 +159,9 @@ def test_extension_sync_reuses_persona_case(client, api_headers):
 
 @pytest.mark.django_db(transaction=True)
 def test_admin_duplicate_name_identifies_existing_record_and_directory(admin_client, admin_user):
+    # Transactional tests flush seeded rows between cases. Exercise the same
+    # two profiles whether this case runs first on a worker or after a flush.
+    anonymous = Persona.get_or_create_named("Anonymous", defaults={"config": {"PERMISSIONS": "public"}})
     original = Persona.objects.create(name="personal", created_by=admin_user)
     original.ensure_dirs()
     response = admin_client.post(
@@ -176,7 +179,7 @@ def test_admin_duplicate_name_identifies_existing_record_and_directory(admin_cli
     assert response.status_code == 200
     assert str(original.pk).encode() in response.content
     assert str(original.path).encode() in response.content
-    assert list(Persona.objects.values_list("id", "name")) == [(original.id, "personal")]
+    assert set(Persona.objects.values_list("id", "name")) == {(anonymous.id, "Anonymous"), (original.id, "personal")}
 
 
 @pytest.mark.django_db(transaction=True)
