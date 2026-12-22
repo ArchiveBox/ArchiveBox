@@ -385,25 +385,26 @@ def test_large_crawl_cached_progress_workload(client, admin_user, crawl):
 
 
 @pytest.mark.parametrize(
-    ("queued", "completed", "label"),
+    ("active", "queued", "completed", "label"),
     [
-        (15, 60, "15 queued (~15min)"),
-        (15, 290, "15 queued (~4min)"),
-        (870, 60, "870 queued (~14hr 30min)"),
-        (1501, 60, "1,501 queued (~1d 1hr 1min)"),
-        (15, 56, "15 queued (~17min)"),
-        (15, 0, "15 queued"),
-        (0, 60, "0 queued"),
+        (1, 15, 60, "1 - 15 queued (~15min)"),
+        (1, 15, 290, "1 - 15 queued (~4min)"),
+        (1, 870, 60, "1 - 870 queued (~14hr 30min)"),
+        (1, 1501, 60, "1 - 1,501 queued (~1d 1hr 1min)"),
+        (0, 15, 56, "0 - 15 queued (~17min)"),
+        (0, 15, 0, "0 - 15 queued"),
+        (1, 0, 60, "1 - 0 queued"),
+        (0, 0, 2, "0 queued"),
     ],
 )
-def test_queue_eta_from_real_completion_rate(admin_user, crawl, live_server, browser_runtime, queued, completed, label):
+def test_queue_eta_from_real_completion_rate(admin_user, crawl, live_server, browser_runtime, active, queued, completed, label):
     from urllib.parse import urlsplit
     from playwright.sync_api import sync_playwright, expect
-    from archivebox.core.models import Snapshot
-    from archivebox.machine.models import Machine
+    from archivebox.core.models import ArchiveResult, Snapshot
+    from archivebox.machine.models import Machine, Process
 
     now = timezone.now()
-    Snapshot.objects.bulk_create(
+    snapshots = Snapshot.objects.bulk_create(
         [
             Snapshot(
                 crawl=crawl,
@@ -415,6 +416,25 @@ def test_queue_eta_from_real_completion_rate(admin_user, crawl, live_server, bro
             for index in range(completed + queued)
         ],
     )
+    if active:
+        capture = Snapshot.objects.create(crawl=crawl, url="https://archivebox.io/tests/", status="started")
+        Process.objects.create(
+            machine=Machine.current(),
+            process_type="binary",
+            pwd=str(capture.output_dir),
+            status="running",
+            started_at=now,
+        )
+    # Navigation failures remain in the rolling sample after the queue drains.
+    for snapshot in snapshots[: min(completed, 2)]:
+        ArchiveResult.objects.create(
+            snapshot=snapshot,
+            plugin="chrome",
+            hook_name="on_Snapshot__30_chrome_navigate",
+            status="failed",
+            start_ts=snapshot.downloaded_at,
+            end_ts=snapshot.downloaded_at,
+        )
     cache.clear()
     assert await_metrics(admin_user)["throughput"]["last_hour"] == completed
     port = urlsplit(live_server.url).port
@@ -434,13 +454,16 @@ def test_queue_eta_from_real_completion_rate(admin_user, crawl, live_server, bro
             page.locator("#id_password").fill("testpassword")
             page.locator('input[type="submit"]').click()
             page.wait_for_url(f"{origin}/admin/")
-            expect(page.locator("#orchestrator-text")).to_have_text(f"0 - {label}")
-            expect(page.locator("#metric-throughput")).to_be_visible()
-            expect(page.locator("#metric-throughput")).to_contain_text(f"{completed} URLs/hr")
-            if completed:
-                expect(page.locator("#metric-throughput")).to_contain_text(f"~{round(3600 / completed)}s/URL")
+            expect(page.locator("#orchestrator-text")).to_have_text(label)
+            rate = page.locator("#metric-throughput")
+            expect(rate).to_be_visible()
+            if active and completed:
+                expect(rate).to_have_text(f"{completed} URLs/hr ~{round(3600 / completed)}s/URL")
             else:
-                expect(page.locator("#metric-throughput")).to_have_text("0 URLs/hr")
+                expect(rate).to_have_text("0 URLs/hr")
+            if completed:
+                assert f"{completed} attempts, 2 Chrome navigation failures" in rate.get_attribute("title")
+                assert "stale" not in rate.get_attribute("class").split()
         finally:
             browser.close()
 

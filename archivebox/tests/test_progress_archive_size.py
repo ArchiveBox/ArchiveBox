@@ -126,13 +126,13 @@ def test_progress_archive_size_browser(live_server, admin_user, snapshot, browse
         page.get_by_role("button", name="Log in", exact=True).click()
         expect(page.locator("#user-tools .navbar-archive-size")).to_have_count(0)
         # The fixture has a STARTED row but no live hook; it is not an active capture.
-        expect(page.locator("#orchestrator-text")).to_have_text("0 - 0 queued")
+        expect(page.locator("#orchestrator-text")).to_have_text("0 queued")
         expect(page.locator("svg#orchestrator-dot path")).to_have_attribute("d", "M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5")
         estimate = page.locator("#metric-storage")
         expect(estimate).to_be_visible()
         expect(estimate).to_contain_text("54 GB (")
         expect(estimate.locator("small")).to_contain_text(" free)")
-        assert estimate.locator("small").evaluate("el => getComputedStyle(el).color") == "rgb(63, 185, 80)"
+        assert estimate.locator("small").evaluate("el => getComputedStyle(el).color") == "rgb(24, 115, 65)"
         assert estimate.locator("small").evaluate(
             "el => parseFloat(getComputedStyle(el).fontSize) < parseFloat(getComputedStyle(el.parentElement).fontSize)",
         )

@@ -1054,7 +1054,9 @@
         const stale = !metrics || age(metrics.sampled_at) > 180;
         const system = metrics?.system || {};
         const systemStale = !system.sampled_at || age(system.sampled_at) > 180;
-        const sample = [metrics?.sampled_at, system.sampled_at, data.collection?.sampled_at, stale, systemStale].join(':');
+        // Captures can stop or resume between minute-long throughput samples.
+        const idle = data.snapshots_active === 0;
+        const sample = [metrics?.sampled_at, system.sampled_at, data.collection?.sampled_at, stale, systemStale, idle].join(':');
         // Samples change about once a minute. Keep their DOM and formatting
         // between capture polls; refresh relative age when a badge is inspected.
         if (sample === renderedMetricsSample) return;
@@ -1063,14 +1065,13 @@
         const gb = (value, compact = false) => value == null ? '—' : value >= 1e12 ? `${shortNumber(value / 1e12)} TB` : `${Number((value / 1e9).toFixed(compact ? (value < 10e9 ? 1 : 0) : 2))} GB`;
         const sampled = ts => ts ? `Sampled ${age(ts)} seconds ago; refreshes about once a minute.` : 'Waiting for a background sample.';
         const rate = metrics?.throughput;
-        // The rolling hour remains meaningful between crawls and on compact
-        // polls that omit the worker inventory.
+        // Keep the rolling hour for the tooltip and queue ETA even when idle.
         document.getElementById('metric-throughput').hidden = !rate;
-        const seconds = 3600 / rate?.last_hour;
+        const hourly = idle ? 0 : rate?.last_hour;
+        const seconds = 3600 / hourly;
         const interval = seconds >= 1 ? Math.round(seconds) : seconds < 0.1 ? '<0.1' : shortNumber(seconds);
-        const errors = rate?.navigation_failures || 0;
-        metricBadge('throughput', rate ? `${rate.last_hour} URLs/hr${rate.last_hour ? ` ~${interval}s/URL` : ''}${errors ? ` · ${errors} failed load${errors === 1 ? '' : 's'}` : ''}` : 'URLs/hr —',
-            rate ? `${rate.last_30_minutes} attempts finished in the last 30 minutes. ${errors} Chrome navigation failures in the last hour. Seconds per URL averages the time between attempts. ${sampled(metrics.sampled_at)}` : sampled(null), stale || errors > 0, [metrics?.sampled_at]);
+        metricBadge('throughput', rate ? `${hourly} URLs/hr${hourly ? ` ~${interval}s/URL` : ''}` : 'URLs/hr —',
+            rate ? `Last hour · ${rate.last_hour} attempts, ${rate.navigation_failures || 0} Chrome navigation failures. Last 30 minutes · ${rate.last_30_minutes} attempts. ${sampled(metrics.sampled_at)}` : sampled(null), stale, [metrics?.sampled_at]);
         const nodes = !stale && metrics?.nodes;
         nodeBadge?.toggleAttribute('hidden', !nodes);
         if (nodes) metricBadge('nodes', nodes.label, nodes.title, nodes.warning);
@@ -1161,7 +1162,8 @@
             ].filter(([value]) => value > 0).map(([value, unit]) => `${value}${unit}`);
             queueEta = ` (~${parts.join(' ')})`;
         }
-        document.getElementById('orchestrator-text').textContent = `${count(data.snapshots_active)} - ${count(data.snapshots_queued)} queued${queueEta}`;
+        document.getElementById('orchestrator-text').textContent = data.snapshots_active === 0 && data.snapshots_queued === 0
+            ? '0 queued' : `${count(data.snapshots_active)} - ${count(data.snapshots_queued)} queued${queueEta}`;
         status.title = `${hasWorkers ? 'Running' : data.orchestrator_running ? 'Idle' : 'Waiting for activity'}. Snapshots: ${count(data.snapshots_active)} active, ${count(data.snapshots_queued)} queued. Crawl Jobs: ${count(data.crawls_active)} active, ${count(data.crawls_queued)} queued. Downloads: ${count(data.downloads_active)} active, ${count(data.downloads_queued)} queued.${data.orchestrator_pid ? ` Runner PID ${data.orchestrator_pid}.` : ''}`;
         if (data.total_workers == null) {
             status.title = `Snapshots: ${count(data.snapshots_active)} active, ${count(data.snapshots_queued)} queued. Expand for live worker counts.`;
