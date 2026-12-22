@@ -1792,7 +1792,9 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
             self.refresh_from_db()
             parent_status = Crawl.objects.filter(id=self.crawl_id).values_list("status", flat=True).first()
             if parent_status == Crawl.StatusChoices.SEALED and self.status != self.StatusChoices.SEALED:
-                self.cancel()
+                # We just claimed the child for cleanup. Its future retry_at
+                # belongs to us, so there is no downloader to signal.
+                self._finalize_cancel()
             return True
 
         if parent_status == Crawl.StatusChoices.PAUSED and self.status not in (self.StatusChoices.PAUSED, self.StatusChoices.SEALED):
@@ -1907,30 +1909,34 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
         return False
 
     def cancel(self) -> None:
-        if self.status != self.StatusChoices.SEALED:
-            # Close admission immediately, but keep the live lease until the
-            # owner has killed its hooks and published the partial capture.
-            # Cleaning up here would unlink the PID files needed to stop them,
-            # and another server may not even have this snapshot on disk.
-            if self.status == self.StatusChoices.STARTED and self.retry_at and self.retry_at > timezone.now():
-                self.safe_update({"status": self.StatusChoices.SEALED}, extra_filter={"status": self.StatusChoices.STARTED})
-                return
-            # Explicit cancellation also accepts old, partially captured rows
-            # with no live downloader. Preserve their existing metadata cleanup
-            # before the seal; normal execution instead does this in abx-dl's
-            # cleanup phase. This removes stale archive metadata, not processes:
-            # only the downloader owns stopping its running hooks.
-            never_started = (
-                self.status == self.StatusChoices.QUEUED
-                and self.downloaded_at is None
-                and not self.output_size
-                and not self.archiveresult_set.exists()
-            )
-            # Untouched bulk queue entries have nothing to reconcile. In
-            # particular, cancellation must not stat/glob remote archive paths.
-            if not never_started:
-                self.finalize_output_metadata()
-            self.seal()
+        if self.status == self.StatusChoices.SEALED:
+            return
+        # Close admission immediately, but keep the live lease until the
+        # owner has killed its hooks and published the partial capture.
+        # Cleaning up here would unlink the PID files needed to stop them,
+        # and another server may not even have this snapshot on disk.
+        if self.status == self.StatusChoices.STARTED and self.retry_at and self.retry_at > timezone.now():
+            self.safe_update({"status": self.StatusChoices.SEALED}, extra_filter={"status": self.StatusChoices.STARTED})
+            return
+        self._finalize_cancel()
+
+    def _finalize_cancel(self) -> None:
+        # Explicit cancellation also accepts old, partially captured rows
+        # with no live downloader. Preserve their existing metadata cleanup
+        # before the seal; normal execution instead does this in abx-dl's
+        # cleanup phase. This removes stale archive metadata, not processes:
+        # only the downloader owns stopping its running hooks.
+        never_started = (
+            self.status == self.StatusChoices.QUEUED
+            and self.downloaded_at is None
+            and not self.output_size
+            and not self.archiveresult_set.exists()
+        )
+        # Untouched bulk queue entries have nothing to reconcile. In
+        # particular, cancellation must not stat/glob remote archive paths.
+        if not never_started:
+            self.finalize_output_metadata()
+        self.seal()
 
     def get_delete_after_config_value(self):
         from archivebox.config.common import resolve_delete_after_config_value
