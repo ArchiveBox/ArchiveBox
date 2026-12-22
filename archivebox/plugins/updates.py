@@ -61,7 +61,19 @@ def snapshot_inputs(snapshot, scratch, accepts):
             return root
         if snapshot.downloaded_at is None and not root.is_dir():
             return metadata()
-    if "index.jsonl" not in files or active_upload(f"core.snapshot:{snapshot.pk}"):
+    upload = f"core.snapshot:{snapshot.pk}"
+    if "index.jsonl" not in files and not active_upload(upload):
+        from archivebox.storage.maintenance import remote_files
+
+        # Older inventories built from hook outputs omit the root manifest
+        # and sometimes article files too. List only this capture, without
+        # repairing the catalog or treating a preview as a complete upload.
+        links = set()
+        base = prefix + "/"
+        published = {key.removeprefix(base): size for key, size in remote_files(storage.remote, base, links=links)}
+        published.update((name, size) for name, size in files.items() if base + name in links and name not in published)
+        files = published
+    if "index.jsonl" not in files or active_upload(upload):
         raise FileNotFoundError(f"Snapshot not published: {snapshot.pk}")
 
     def stage(name):
