@@ -95,7 +95,7 @@ def test_direct_url_crawl_measures_first_snapshot_before_parallel_admission(
     recursive_test_site,
     cached_abxpkg_lib_dir,
 ):
-    """A real three-URL capture must not launch all Chrome hook trees at once."""
+    """urls-one-by-one measures the first capture before admitting the next two."""
     urls = [recursive_test_site["root_url"], *recursive_test_site["child_urls"][:2]]
     env = os.environ.copy()
     env.update(
@@ -108,6 +108,7 @@ def test_direct_url_crawl_measures_first_snapshot_before_parallel_admission(
             "CHROME_HEADLESS": "true",
             "CHROME_SANDBOX": "false",
             "CHROME_ISOLATION": "crawl",
+            "CRAWL_ALGORITHM": "urls-one-by-one",
             "CRAWL_MAX_CONCURRENT_SNAPSHOTS": "3",
             "TIMEOUT": "90",
         },
@@ -287,7 +288,8 @@ def test_parallel_capture_growth_is_not_reused_as_one_snapshot_cost(heavy_overla
     assert ArchiveResult.objects.filter(snapshot=next_snapshot, plugin="parse_txt_urls", status="succeeded").count() == 1
 
 
-def test_parser_queues_links_from_disk_without_duplicate_stdout_events():
+@pytest.mark.parametrize("algorithm", ["urls-one-by-one", "urls-all-at-once"])
+def test_parser_queues_links_once_with_or_without_streaming(algorithm):
     import json
 
     from abx_dl.events import ProcessStdoutEvent
@@ -295,7 +297,7 @@ def test_parser_queues_links_from_disk_without_duplicate_stdout_events():
     crawl = Crawl.objects.create(
         urls="https://archivebox.io/",
         max_depth=1,
-        config={"PLUGINS": "parse_txt_urls"},
+        config={"PLUGINS": "parse_txt_urls", "CRAWL_ALGORITHM": algorithm},
         created_by_id=get_or_create_system_user_pk(),
     )
     root = Snapshot.objects.create(crawl=crawl, url=crawl.urls)
@@ -312,5 +314,13 @@ def test_parser_queues_links_from_disk_without_duplicate_stdout_events():
     assert result.status == ArchiveResult.StatusChoices.SUCCEEDED
     log = [json.loads(line) for line in result.process.stdout.splitlines() if line.startswith("{")]
     assert {record["url"] for record in log if record["type"] == "Snapshot"} == links
-    assert set(Snapshot.objects.filter(crawl=crawl, parent_snapshot=root, depth=1).values_list("url", flat=True)) == links
-    assert [json.loads(line)["type"] for line in streamed if line.startswith("{")] == ["ArchiveResult"]
+    children = Snapshot.objects.filter(crawl=crawl, parent_snapshot=root, depth=1).values_list("url", flat=True)
+    assert sorted(children) == sorted(links)
+    # Both modes save the full output. Only urls-all-at-once also projects
+    # each link as it arrives, before the final manifest is consumed.
+    events = [json.loads(line) for line in streamed if line.startswith("{")]
+    if algorithm == "urls-one-by-one":
+        assert [event["type"] for event in events] == ["ArchiveResult"]
+    else:
+        assert [event["type"] for event in events] == ["Snapshot", "Snapshot", "ArchiveResult"]
+        assert {event["url"] for event in events[:-1]} == links
