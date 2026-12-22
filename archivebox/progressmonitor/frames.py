@@ -1,0 +1,109 @@
+"""On-demand live frames for capture workers with node-local temporary storage."""
+
+import base64
+import hashlib
+import logging
+import os
+import time
+from contextlib import aclosing, closing
+from uuid import uuid4
+
+from cryptography.fernet import Fernet, InvalidToken
+from django.conf import settings
+from django.db import connection
+
+
+def _cipher():
+    # PostgreSQL notifications can be observed by other database clients.
+    # Both ends already share the collection secret. Keep private captures
+    # authenticated and encrypted even in transit between trusted nodes.
+    key = hashlib.sha256(f"archivebox.screencast:{settings.SECRET_KEY}".encode()).digest()
+    return Fernet(base64.urlsafe_b64encode(key))
+
+
+async def serve_frames(crawl_id, previews, tmp_dir):
+    """One subscription per active crawl, never one per tab or page viewer."""
+
+    import psycopg
+
+    params = connection.settings_dict
+    cipher = _cipher()
+    try:
+        async with await psycopg.AsyncConnection.connect(
+            dbname=params["NAME"],
+            user=params["USER"],
+            password=params["PASSWORD"] or None,
+            host=params["HOST"],
+            port=params["PORT"],
+            autocommit=True,
+            connect_timeout=3,
+        ) as db:
+            await db.execute(f"LISTEN abx_frames_{crawl_id.hex}")
+            while True:
+                # Release psycopg's notification iterator before executing
+                # the reply on the same connection.
+                async with aclosing(db.notifies(stop_after=1)) as notifications:
+                    event = await anext(notifications)
+                try:
+                    request = cipher.decrypt(event.payload.encode(), ttl=3)
+                    nonce, snapshot_id, after = request.decode().split(":")
+                    preview = previews.get(snapshot_id)
+                    if preview is None:
+                        continue
+                    # Resolve only the runner's own active snapshot, never an
+                    # output path supplied by the requesting web process.
+                    key = hashlib.sha256(os.path.abspath(preview.root).encode()).hexdigest()
+                    frame = tmp_dir / "chrome_screencast" / key / "latest.jpg"
+                    with frame.open("rb") as image:
+                        if os.fstat(image.fileno()).st_mtime < float(after):
+                            continue
+                        data = image.read(512 * 1024 + 1)
+                    if len(data) > 512 * 1024:
+                        continue
+                except (OSError, ValueError, InvalidToken):
+                    continue
+                # NOTIFY has an 8000-byte payload ceiling. A single statement
+                # delivers ordered chunks together without writing table rows.
+                token = cipher.encrypt(nonce.encode() + data).decode()
+                await db.execute(
+                    "SELECT pg_notify(%s, i::text || ':' || substr(%s, i, 7800)) FROM generate_series(1, %s, 7800) i",
+                    (f"abx_reply_{nonce}", token, len(token) + 1),
+                )
+    except psycopg.Error:
+        logging.getLogger(__name__).exception("Live frame subscription disconnected")
+
+
+def request_frame(crawl_id, snapshot_id, after):
+    """Fetch only the selected tab. Unavailable peers never stall progress polling."""
+    cipher = _cipher()
+    nonce = uuid4().hex
+    channel = f"abx_reply_{nonce}"
+    request = cipher.encrypt(f"{nonce}:{snapshot_id.hex}:{after}".encode()).decode()
+    with connection.cursor() as cursor:
+        cursor.execute(f"LISTEN {channel}")
+        try:
+            cursor.execute("SELECT pg_notify(%s, %s)", [f"abx_frames_{crawl_id.hex}", request])
+            deadline = time.monotonic() + 0.5
+            token = bytearray()
+            with closing(connection.connection.notifies(timeout=0.5)) as notifications:
+                for event in notifications:
+                    if time.monotonic() > deadline or len(token) > 700000:
+                        break
+                    if event.channel != channel:
+                        continue
+                    offset, _, chunk = event.payload.partition(":")
+                    if offset != str(len(token) + 1):
+                        break
+                    token.extend(chunk.encode())
+                    if len(chunk) < 7800:
+                        try:
+                            reply = cipher.decrypt(bytes(token), ttl=3)
+                        except InvalidToken:
+                            break
+                        if reply.startswith(nonce.encode()):
+                            return reply[len(nonce) :]
+                        break
+        finally:
+            if not connection.connection.closed:
+                cursor.execute(f"UNLISTEN {channel}")
+    return None

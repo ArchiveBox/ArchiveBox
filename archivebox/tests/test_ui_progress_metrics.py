@@ -78,6 +78,25 @@ def test_metrics_scope_finished_attempts_and_cached_read_only_access(admin_user,
     assert await_metrics(admin_user)["throughput"] == {"last_hour": 2, "last_30_minutes": 1}
 
 
+def test_navigation_failures_count_pages_once(admin_user, snapshot):
+    from archivebox.core.models import ArchiveResult, Snapshot
+
+    now = timezone.now()
+    Snapshot.objects.filter(pk=snapshot.pk).update(status="sealed", downloaded_at=now)
+    for plugin, hook in [("chrome", "30_chrome_navigate"), ("screenshot", "50_screenshot"), ("dom", "51_dom")]:
+        ArchiveResult.objects.create(
+            snapshot=snapshot,
+            plugin=plugin,
+            hook_name=f"on_Snapshot__{hook}",
+            status="failed",
+            start_ts=now,
+            end_ts=now,
+        )
+    cache.clear()
+    rate = await_metrics(admin_user, snapshot_id=str(snapshot.pk))["throughput"]
+    assert rate == {"last_hour": 1, "last_30_minutes": 1, "navigation_failures": 1}
+
+
 def test_live_system_stats_reads_real_counters_without_database(tmp_path):
     from archivebox.machine.detect import get_live_system_stats
 

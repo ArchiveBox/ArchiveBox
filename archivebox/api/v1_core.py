@@ -1025,6 +1025,27 @@ def get_snapshots(request: HttpRequest, response: HttpResponse, filters: Query[S
         return apply_snapshot_search(queryset, query, search_mode="meta", config=runtime_config, include_id_matches=True)
 
 
+@router.get("/snapshot/{snapshot_id}/peer/screencast.jpg", auth=None, url_name="peer_screencast")
+def peer_screencast(request: HttpRequest, snapshot_id: UUID, after: float):
+    """Authorize the full snapshot ID here before asking its runner for a live JPEG."""
+    from archivebox.core.permissions import can_view_snapshot
+    from archivebox.misc.db import is_postgres
+    from archivebox.progressmonitor.frames import request_frame
+
+    authenticated_user_from_request(request)
+    snapshot = Snapshot.objects.only("permissions", "crawl_id").filter(pk=snapshot_id, status=Snapshot.StatusChoices.STARTED).first()
+    if not is_postgres() or not snapshot or not can_view_snapshot(request, snapshot) or not math.isfinite(after):
+        raise HttpError(404, "Snapshot not found")
+    frame = request_frame(snapshot.crawl_id, snapshot.pk, after)
+    if not frame:
+        raise HttpError(404, "No frame for this capture yet")
+    return HttpResponse(
+        frame,
+        content_type="image/jpeg",
+        headers={"Cache-Control": "no-store, no-cache, max-age=0, must-revalidate", "X-Content-Type-Options": "nosniff"},
+    )
+
+
 @router.get("/snapshot/{snapshot_id}", response=SnapshotSchema, url_name="get_snapshot")
 def get_snapshot(request: HttpRequest, snapshot_id: str, with_archiveresults: bool = True):
     """Get a specific Snapshot by id."""

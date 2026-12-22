@@ -443,7 +443,13 @@ def live_progress_view(request, *, authorized_snapshot=None):
             _rank, started_at, plugin, machine = preview
             # File existence/freshness belongs to the image request, never to
             # the one-second JSON poll (archive storage may be remote).
-            path = reverse(preview_routes[plugin], kwargs={"snapshot_id": snapshot_id})
+            from archivebox.config.constants import CONSTANTS
+            from archivebox.misc.db import is_postgres
+
+            route = preview_routes[plugin]
+            if plugin == "chrome_screencast" and machine != CONSTANTS.MACHINE_ID and is_postgres():
+                route = "api-1:peer_screencast"
+            path = reverse(route, kwargs={"snapshot_id": snapshot_id})
             rel = f"{path}?v={int(now.timestamp())}&after={started_at.timestamp()}&machine={machine}"
             return f"{api_base}{rel}" if api_base else rel
 

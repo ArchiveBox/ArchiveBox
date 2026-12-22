@@ -1835,11 +1835,22 @@ class CrawlRunner:
             event_handler_slow_timeout=slow_warning_timeout(crawl_lifecycle_timeout),
         )
         self.root_crawl_event_id = crawl_event.event_id
+        from archivebox.misc.db import is_postgres
+        from archivebox.progressmonitor.frames import serve_frames
+
+        # Workers on other hosts cannot see this runner's temporary frames.
+        # A preview is optional and must never hold up capture or shutdown.
+        frames = None
+        if is_postgres() and "chrome_screencast" in plugins:
+            frames = asyncio.create_task(serve_frames(self.crawl.pk, self.results.previews, self.base_config.TMP_DIR))
         cancel_watcher = self._cancel_watcher = asyncio.create_task(self.watch_for_cancelled_crawl(crawl_event))
         try:
             await _run_event_now(self.bus.emit(crawl_event), None)
         finally:
             cancel_watcher.cancel()
+            if frames:
+                frames.cancel()
+                await asyncio.gather(frames, return_exceptions=True)
             await asyncio.gather(cancel_watcher, return_exceptions=True)
             self._cancel_watcher = None
         if await self.crawl_is_cancelled():
@@ -1877,6 +1888,22 @@ class CrawlRunner:
                 return
             if snapshot["status"] == "sealed":
                 await sync_to_async(run_snapshot_maintenance, thread_sensitive=True)(snapshot_id)
+                return
+            # Old queues may predate discovery filters (e.g. YouTube player
+            # probes). Respect frozen overrides and never suppress an explicit
+            # seed or a re-capture. A skipped URL has no downloaded_at.
+            row = snapshot["_snapshot"]
+            if (
+                row.depth
+                and not row.downloaded_at
+                and not row.crawl.url_passes_filters(
+                    row.url,
+                    depth=row.depth,
+                    snapshot=row,
+                    use_effective_config=False,
+                )
+            ):
+                await sync_to_async(row.seal, thread_sensitive=True)()
                 return
             config = normalize_runtime_config(snapshot["config"])
             # An explicitly empty selection must not fall back to the crawl.

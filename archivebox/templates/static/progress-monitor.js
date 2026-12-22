@@ -356,6 +356,9 @@
     let selectedTab;
     let frameKey = '';
     let pendingFrame;
+    let followUntil = 0;
+    let lastTriedTab;
+    const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
 
     function showPlaceholder(icon, title) {
         viewport.querySelector('img')?.remove();
@@ -366,9 +369,9 @@
 
     // Keep only the selected tab decoding. A delayed response from an older
     // selection must never paint under a different URL, even after A → B → A.
-    async function loadScreencastFrame() {
+    async function loadScreencastFrame(tab = selectedTab) {
         if (!selectedTab || pendingFrame || !detailsVisible() || !frameOnScreen || !monitor.isConnected) return;
-        const url = new URL(selectedTab.screencast_url, location.href);
+        const url = new URL(tab.screencast_url, location.href);
         url.searchParams.set('v', Date.now());
         const image = new Image();
         pendingFrame = image;
@@ -377,6 +380,12 @@
         try {
             await image.decode();
             if (pendingFrame !== image || !detailsVisible() || !frameOnScreen || !monitor.isConnected) return;
+            // Switch the label and image together. A new tab may still be
+            // starting Chrome, so keep the current frame until decode succeeds.
+            if (tab.id !== selectedTab.id) {
+                if (!latestTree.screencasts?.some(item => item.id === tab.id) || (expandedCrawl && expandedCrawl !== 'auto')) return;
+                updateScreencastPanel(latestTree, tab.id, true);
+            }
             const previous = viewport.querySelector('img');
             if (previous) previous.replaceWith(image);
             else viewport.append(image);
@@ -408,7 +417,7 @@
         canvas.getContext('2d').drawImage(image, (canvas.width - width) / 2, 0, width, image.naturalHeight * scale);
     }
 
-    function updateScreencastPanel(data, preferredId) {
+    function updateScreencastPanel(data, preferredId, decoded = false) {
         const previews = data.screencasts || [];
         const previous = selectedTab;
         selectedTab = previews.find(tab => tab.id === (preferredId || previous?.id))
@@ -452,10 +461,14 @@
         const nextKey = selectedTab ? selectedTab.id + ':' + new URL(selectedTab.screencast_url, location.href).searchParams.get('after') : '';
         if (nextKey !== frameKey) {
             frameKey = nextKey;
-            pendingFrame?.removeAttribute('src');
-            pendingFrame = null;
-            showPlaceholder('▣', 'Connecting…');
-            if (selectedTab) loadScreencastFrame();
+            followUntil = performance.now() + 3000;
+            lastTriedTab = selectedTab?.id;
+            if (!decoded) {
+                pendingFrame?.removeAttribute('src');
+                pendingFrame = null;
+                showPlaceholder('▣', 'Connecting…');
+                if (selectedTab) loadScreencastFrame();
+            }
         }
         if (!hasWork) return;
         if (selectedTab) {
@@ -938,8 +951,9 @@
         document.getElementById('metric-throughput').hidden = !rate;
         const seconds = 3600 / rate?.last_hour;
         const interval = seconds >= 1 ? Math.round(seconds) : seconds < 0.1 ? '<0.1' : shortNumber(seconds);
-        metricBadge('throughput', rate ? `${rate.last_hour} URLs/hr${rate.last_hour ? ` ~${interval}s/URL` : ''}` : 'URLs/hr —',
-            rate ? `${rate.last_30_minutes} finished in the last 30 minutes. Seconds per URL averages the time between completions over the last hour. ${sampled(metrics.sampled_at)}` : sampled(null), stale, [metrics?.sampled_at]);
+        const errors = rate?.navigation_failures || 0;
+        metricBadge('throughput', rate ? `${rate.last_hour} URLs/hr${rate.last_hour ? ` ~${interval}s/URL` : ''}${errors ? ` · ${errors} failed load${errors === 1 ? '' : 's'}` : ''}` : 'URLs/hr —',
+            rate ? `${rate.last_30_minutes} attempts finished in the last 30 minutes. ${errors} Chrome navigation failures in the last hour. Seconds per URL averages the time between attempts. ${sampled(metrics.sampled_at)}` : sampled(null), stale || errors > 0, [metrics?.sampled_at]);
         const nodes = !stale && metrics?.nodes;
         nodeBadge?.toggleAttribute('hidden', !nodes);
         if (nodes) metricBadge('nodes', nodes.label, nodes.title, nodes.warning);
@@ -1203,7 +1217,19 @@
             clearInterval(screencastFrameInterval);
             return;
         }
-        loadScreencastFrame();
+        // Follow active tabs until the viewer chooses one. Use the existing
+        // single image request, including while changing tabs.
+        const live = latestTree?.screencasts;
+        if (selectedTab && (!expandedCrawl || expandedCrawl === 'auto') && live?.length > 1 && !reducedMotion.matches && !pendingFrame
+            && performance.now() >= followUntil && !screencastPanel.matches(':hover, :focus-within')) {
+            // Advance even when a tab has no frames, so it cannot starve the rest.
+            const index = live.findIndex(tab => tab.id === lastTriedTab);
+            const next = live[(index + 1) % live.length];
+            lastTriedTab = next.id;
+            loadScreencastFrame(next);
+        } else {
+            loadScreencastFrame();
+        }
     }, screencastFrameMs);
 
     function startPolling() {

@@ -12,7 +12,7 @@ from time import time
 from atomicwrites import atomic_write
 from django.core.cache import cache
 from django.db import close_old_connections, connections
-from django.db.models import Count, Q
+from django.db.models import Count, Exists, OuterRef, Q
 from django.utils import timezone
 
 from archivebox.config.constants import CONSTANTS
@@ -94,7 +94,7 @@ def progress_metrics(user, *, crawl_id=None, snapshot_id=None, system_only=False
         def refresh():
             try:
                 close_old_connections()
-                from archivebox.core.models import Snapshot
+                from archivebox.core.models import ArchiveResult, Snapshot
 
                 if not system_only:
                     now = timezone.now()
@@ -107,10 +107,23 @@ def progress_metrics(user, *, crawl_id=None, snapshot_id=None, system_only=False
                         scope = scope.filter(crawl_id=crawl_id)
                     if snapshot_id:
                         scope = scope.filter(pk=snapshot_id)
+                    # One rejected navigation may fail many dependent hooks.
+                    # Count it once against this hour's snapshots. Keep the
+                    # check in the background sample, never the polling path.
+                    failed_load = ArchiveResult.objects.filter(
+                        snapshot_id=OuterRef("pk"),
+                        plugin="chrome",
+                        hook_name__contains="chrome_navigate",
+                        status=ArchiveResult.StatusChoices.FAILED,
+                        end_ts__gte=now - timedelta(hours=1),
+                    )
                     throughput = scope.aggregate(
+                        navigation_failures=Count("downloaded_at", filter=Exists(failed_load)),
                         last_hour=Count("downloaded_at"),
                         last_30_minutes=Count("downloaded_at", filter=Q(downloaded_at__gte=now - timedelta(minutes=30))),
                     )
+                    if not throughput["navigation_failures"]:
+                        del throughput["navigation_failures"]
                     nodes = recent_nodes(now) if owner_id is None else None
                 system = cache.get("progress-system-metrics")
                 if system is None or time() - system["sampled_at"] >= REFRESH_SECONDS:
