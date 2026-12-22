@@ -31,9 +31,9 @@
             data-config-key="{{ field.key }}"{% include 'plugins/config_quantity_attrs.html' %}
             name="{{ field.input_name }}"
             id="id_{{ field.input_name }}"{% if field.description %} aria-describedby="help_{{ field.input_name }}"{% endif %}
-            rows="3"
+            rows="{{ field.json_rows|default:3 }}"
             spellcheck="false"
-            {% if field.is_sensitive %}placeholder="Leave blank to keep current value"{% endif %}
+            {% if field.is_sensitive %}placeholder="Leave blank to keep current value"{% else %}placeholder="{{ field.default }}"{% endif %}
         >{{ field.value }}</textarea>
     {% else %}
         <input

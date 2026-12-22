@@ -328,22 +328,6 @@ class ArchivingConfig(BaseConfigSet):
     )
     INDEX_ONLY: bool = Field(default=False, json_schema_extra={"x-advanced": True})
 
-    BANDWIDTH_RATE_LIMITS: dict[str, float] = Field(
-        default_factory=dict,
-        description="Minimum seconds between captures per domain and public IP. Use * for the default and 0 for unlimited.",
-        json_schema_extra={"scope": _SCOPE_CRAWL_EXECUTION},
-    )
-
-    @field_validator("BANDWIDTH_RATE_LIMITS")
-    @classmethod
-    def validate_rate_limits(cls, values):
-        from datetime import UTC, datetime
-
-        maximum = (datetime.max.replace(tzinfo=UTC) - datetime.now(UTC)).total_seconds()
-        if any(not 0 <= value < maximum for value in values.values()):
-            raise ValueError("Capture intervals must be nonnegative seconds within the scheduling range")
-        return {key.lower().rstrip("."): value for key, value in values.items()}
-
     TIMEOUT: int = Field(default=10 * 60)
     CRAWL_MAX_URLS: int = Field(
         default=1_000,

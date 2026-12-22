@@ -157,6 +157,19 @@ _MACHINE_ONLY_PLUGIN_RUNTIME_KEYS = frozenset(
 
 
 @cache
+def plugin_execution_maps():
+    """App plugins can share execution settings between Machines and Personas."""
+    from .schema import PLUGIN_CONFIG_SCHEMAS, SYSTEM_PLUGIN_NAMES
+
+    return {
+        key: prop
+        for name in SYSTEM_PLUGIN_NAMES
+        for key, prop in PLUGIN_CONFIG_SCHEMAS.get(name, {}).get("properties", {}).items()
+        if prop.get("type") == "object" and prop.get("x-scope") == _SCOPE_CRAWL_EXECUTION
+    }
+
+
+@cache
 def machine_only_config_keys() -> frozenset[str]:
     """Machine owns service settings, not shared capture dependencies."""
     from .schema import PLUGIN_CONFIG_SCHEMAS, SYSTEM_PLUGIN_NAMES
@@ -166,7 +179,11 @@ def machine_only_config_keys() -> frozenset[str]:
     return (
         _MACHINE_ONLY_CORE_KEYS
         | _MACHINE_ONLY_PLUGIN_RUNTIME_KEYS
-        | frozenset(input_name for key in owned.keys() - shared.keys() for input_name in (key, *(owned[key].get("x-aliases") or ())))
+        | frozenset(
+            input_name
+            for key in owned.keys() - shared.keys() - plugin_execution_maps().keys()
+            for input_name in (key, *(owned[key].get("x-aliases") or ()))
+        )
     )
 
 
@@ -915,6 +932,7 @@ def get_config(
     Explicit environment settings win at execution time. When freezing a
     crawl, omit this node's environment so it stays local to this process.
     """
+    from pydantic._internal._utils import deep_update
     from .configset import RUNTIME_REPORTING_CONFIG_KEYS, BaseConfigSet, decode_config_inputs
     from .constants import CONSTANTS
     from .schema import _BOOL_ADAPTER, ArchiveBoxBaseConfig, ArchiveBoxConfig
@@ -1007,8 +1025,6 @@ def get_config(
             base_config_payload.update(dict(base_config))
         config_data.update(normalize_runtime_config(base_config_payload, exclude_runtime_derived=True, json_safe=False))
     else:
-        from pydantic._internal._utils import deep_update
-
         inputs = deep_update(decode_config_inputs(ArchiveBoxConfig, persisted), env)
         legacy_permissions = permissions_from_legacy_public_flags(inputs)
         if legacy_permissions:
@@ -1050,11 +1066,11 @@ def get_config(
                 for key, value in persona_config.items()
                 if scope_by_key.get(key) == _SCOPE_CRAWL_EXECUTION or key not in crawl_keys
             }
-        # A Persona can override one domain without discarding Machine defaults.
-        limits = persona_config.get("BANDWIDTH_RATE_LIMITS")
-        machine_limits = scope_overrides.get("BANDWIDTH_RATE_LIMITS", config_data.get("BANDWIDTH_RATE_LIMITS"))
-        if isinstance(limits, dict) and isinstance(machine_limits, dict):
-            persona_config["BANDWIDTH_RATE_LIMITS"] = {**machine_limits, **limits}
+        # Merge individual overrides so an unrelated Machine setting survives.
+        for key in plugin_execution_maps().keys() & persona_config.keys():
+            base = scope_overrides.get(key, config_data.get(key))
+            if isinstance(base, dict) and isinstance(persona_config[key], dict):
+                persona_config[key] = deep_update(base, persona_config[key])
         scope_overrides.update(persona_config)
 
     if crawl is not None and crawl.config and not crawl_config_base:
@@ -1144,6 +1160,10 @@ def get_config(
                     config_data.pop(enabled_key, None)
 
     config_data = decode_config_inputs(ArchiveBoxConfig, config_data)
+
+    for key, prop in plugin_execution_maps().items():
+        if isinstance(values := config_data.get(key), dict):
+            config_data[key] = deep_update(prop.get("default", {}), values)
 
     config = ArchiveBoxConfig.model_validate(config_data)
     if config.SERVER_SECURITY_MODE == "auto":

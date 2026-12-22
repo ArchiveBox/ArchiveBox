@@ -635,30 +635,59 @@ class ArchiveBoxHost:
         self._require_collection_admin(request)
         return {url: domain_label_from_key(key) for url in urls[:256] if (key := domain_key_from_url(url))}
 
+    def save_plugin_config(self, request, plugin, values):
+        from archivebox.config.schema import PLUGIN_CONFIG_SCHEMAS
+        from archivebox.machine.models import Machine
+
+        self._require_collection_admin(request)
+        if not values.keys() <= PLUGIN_CONFIG_SCHEMAS[plugin]["properties"].keys():
+            raise ValueError("Unknown plugin setting")
+        # Another server worker may have edited unrelated settings since startup.
+        machine = Machine.current_readonly() or Machine.current()
+        machine.config = {**(machine.config or {}), **values}
+        machine.save(update_fields=["config", "modified_at"])
+
     @staticmethod
-    def recent_snapshot_starts(*, display=False):
-        """Read at most 512 recent hook rows before joining their network identity."""
+    def recent_hook_starts(seconds, *, persona_setting=None):
+        """Read recent hook counts and any outstanding server deadlines."""
+        from datetime import timedelta
+        from django.db import DatabaseError, connections
+        from django.db.models import Count, Min, Max, Q
+        from django.utils import timezone
         from archivebox.core.domain_grouping import domain_label_from_key
         from archivebox.core.models import ArchiveResult
 
-        recent = ArchiveResult.objects.filter(start_ts__isnull=False).order_by("-start_ts", "-id").values("pk")[:512]
-        # A capture launches several processes. Count it once, at its first
-        # observed start, even when a later renderer or parser finishes much later.
-        fields = ["snapshot_id", "snapshot__reversed_domain", "process__iface__ip_public", "start_ts", "retry_at"]
-        if display:
-            fields += ["snapshot__crawl__persona__name", "snapshot__crawl__persona__config__BANDWIDTH_RATE_LIMITS"]
-        starts = {}
-        for pk, key, ip, start, retry, *persona in ArchiveResult.objects.filter(pk__in=recent).order_by().values_list(*fields):
-            if not ip or ip == "127.0.0.1" or not key:
-                continue
-            item = starts.get((pk, ip))
-            if item is None:
-                item = starts[pk, ip] = [ip, domain_label_from_key(key), start.timestamp(), 0, *persona]
-            else:
-                item[2] = min(item[2], start.timestamp())
-            if retry:
-                item[3] = max(item[3], retry.timestamp())
-        return starts.values()
+        now = timezone.now()
+        recent = Q(start_ts__gt=now - timedelta(seconds=seconds))
+        fields = ["process__iface__ip_public", "snapshot__reversed_domain"]
+        if persona_setting:
+            fields += ["snapshot__crawl__persona__name", f"snapshot__crawl__persona__config__{persona_setting}"]
+        # Both timestamps are indexed. Aggregate before crossing the DB boundary
+        # and exclude URL filter decisions, which never spawned a hook process.
+        query = ArchiveResult.objects.filter(recent | Q(retry_at__gt=now), process_id__isnull=False).order_by().values_list(*fields)
+        # The bandwidth reader runs outside Django's request lifecycle. Close
+        # its own connection after materializing the batch, never the UI's.
+        try:
+            rows = list(query.annotate(total=Count("id", filter=recent), first=Min("start_ts", filter=recent), until=Max("retry_at")))
+        except DatabaseError:
+            if persona_setting:
+                raise
+            return []
+        finally:
+            if not persona_setting:
+                connections.close_all()
+        return [
+            (
+                ip,
+                domain_label_from_key(key),
+                count,
+                first.timestamp() if first else now.timestamp(),
+                until.timestamp() if until else 0,
+                *persona,
+            )
+            for ip, key, *persona, count, first, until in rows
+            if key
+        ]
 
     def process_records(self, request, *, after=None, ids=(), limit=128):
         """Bounded current-machine processes plus newly created lifecycle rows."""

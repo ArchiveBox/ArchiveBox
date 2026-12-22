@@ -3402,11 +3402,15 @@ def run_pending_crawls(
                 if now_monotonic - orchestrator_started_at >= 3600.0 and now_monotonic - last_optimize_at >= 86400.0:
                     run_db_optimize()
                     last_optimize_at = now_monotonic
-            elif crawl_id and Process.current().root.process_type == Process.TypeChoices.ADD:
-                # Foreground add waits for its crawl. Exiting here would make
-                # the parent respawn a fresh runner for every idle pass.
+            elif crawl_id:
+                # A foreground add can borrow the server's supervisor, so its
+                # process root can be SERVER. Exiting would respawn on every idle pass.
+                from archivebox.core.takeover_util import foreground_runner_owner
                 from archivebox.crawls.base_algorithm import deferred_crawls
 
+                owner = foreground_runner_owner(data_dir=CONSTANTS.DATA_DIR)
+                if owner is None or owner.process_type != Process.TypeChoices.ADD:
+                    return 0
                 next_due = (
                     Snapshot.objects.filter(crawl_id=crawl_id, status=Snapshot.StatusChoices.QUEUED)
                     .order_by("retry_at")
