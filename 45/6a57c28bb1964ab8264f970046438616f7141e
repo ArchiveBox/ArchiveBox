@@ -1,0 +1,29 @@
+archivebox/tests/test_release_workflow.py
+  s_a229c5e6d7a13b::t_7e7aee088d9cd6 185,326,332-357,359,361-363,376,387,394-396
+  s_a229c5e6d7a13b::t_cbc875a489db31 397-407
+.github/workflows/ci.yml
+  s_a229c5e6d7a13b::t_255198b1d10478 190
+  s_a229c5e6d7a13b::t_4013b161be5ca7 97,157-189,191-204,216,228-229,242-246
+.github/actions/setup-docker/action.yml
+  s_a229c5e6d7a13b::t_310113a753db0b 1-78
+.github/actions/validate-docker/action.yml
+  s_a229c5e6d7a13b::t_d1e2f5ead9d2f9 1-243
+.github/workflows/docker.yml
+  s_a229c5e6d7a13b::t_b358ce1de10544 11-14,79,432-435,437-440
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "456a57c28bb1964ab8264f970046438616f7141e",
+  "prompts": {},
+  "sessions": {
+    "s_a229c5e6d7a13b": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a29cdc-5454-74c3-a8b2-c7640adaf946",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
