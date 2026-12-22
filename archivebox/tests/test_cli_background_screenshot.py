@@ -92,6 +92,10 @@ def test_downloads_are_hashed_after_cleanup(initialized_archive, recursive_test_
                 "SELECT (SELECT min(start_ts) FROM core_archiveresult WHERE plugin='wget') < "
                 "(SELECT min(ended_at) FROM machine_process WHERE cmd LIKE '%on_CrawlSetup__91_chrome_wait%')",
             ).fetchone() == (1,)
+            assert db.execute(
+                "SELECT (SELECT min(start_ts) FROM core_archiveresult WHERE plugin='wget') < "
+                "(SELECT min(started_at) FROM machine_process WHERE process_type='binary' AND pwd LIKE '%/chrome')",
+            ).fetchone() == (1,)
     manifests = list((initialized_archive / "archive" / "users").glob("*/snapshots/**/hashes/hashes.json"))
     assert len(manifests) == len(urls)
     for manifest in manifests:

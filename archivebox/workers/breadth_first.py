@@ -33,6 +33,7 @@ class PluginQueues:
         self.waiting: dict[str, dict[BreadthFirstSnapshotService, asyncio.Event]] = {name: {} for name in limits}
         self.depth, self.window, self.full = depth, window, False
         self.refill = asyncio.Event()
+        self.start_setup = asyncio.Event()
         self.setup: asyncio.Task | None = None
         # Recursive pages can download while the parent holds a tab. Still
         # serialize each kind of work per host, without hoarding global slots.
@@ -89,7 +90,18 @@ class BreadthFirstCrawlService(CrawlService):
         self.queues, self.install = queues, install
 
     async def on_CrawlSetupEvent(self, event):
+        async def on_started(event: events.ProcessStartedEvent):
+            self.queues.start_setup.set()
+
         async def setup():
+            # Building every binary's environment occupies this event loop.
+            # Give the first producer a chance to spawn, without waiting for
+            # its stdout, network response or successful completion.
+            listener = self.bus.on(events.ProcessStartedEvent, on_started)
+            try:
+                await self.queues.start_setup.wait()
+            finally:
+                self.bus.off(events.ProcessStartedEvent, listener)
             await self.install()
             async with asyncio.timeout(event.event_timeout):
                 await super(BreadthFirstCrawlService, self).on_CrawlSetupEvent(event)
@@ -101,6 +113,7 @@ class BreadthFirstCrawlService(CrawlService):
         # Finish its launches before the normal service tears them down.
         try:
             if self.queues.setup:
+                self.queues.start_setup.set()
                 await self.queues.setup
         finally:
             await super().on_CrawlCleanupEvent(event)
@@ -285,6 +298,12 @@ class BreadthFirstSnapshotService(SnapshotService):
                 # is occupied. Gate unrelated downloads on its admission.
                 start_downloads(event, producers=True)
                 if self.queues.setup:
+                    # A disabled, skipped or failed launch may never spawn.
+                    if not self.launches:
+                        self.queues.start_setup.set()
+                    elif not self.queues.start_setup.is_set():
+                        for task in self.launches.values():
+                            task.add_done_callback(lambda _: self.queues.start_setup.set())
                     if not await self.wait_for_turn(event, asyncio.shield(self.queues.setup)) or await self.should_abort():
                         return
                 if plugin.name not in self.queues.shared:
