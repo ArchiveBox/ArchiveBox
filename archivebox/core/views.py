@@ -1034,6 +1034,16 @@ def _plugin_full_preview_response(
     """Render an explicit plugin full template as a trusted preview wrapper."""
     path_parts = Path(rel_path).parts
     plugin = get_plugin_name(result.plugin) if result else (path_parts[0] if len(path_parts) > 1 else "")
+    # Vidgrid selects the largest saved video, which can be a secondary
+    # playlist entry or a file saved by another extractor.
+    video_preview = request.GET.get("preview") == "ytdlp"
+    if video_preview and Path(rel_path).suffix.lower() not in CONSTANTS.VIDEO_FILE_EXTS:
+        # The grid also includes extensionless responses identified by their saved MIME type.
+        files = result.output_file_map() if result else {}
+        info = files.get(rel_path) or files.get(rel_path.removeprefix(f"{plugin}/"), {})
+        video_preview = str(info.get("mimetype")).lower().startswith("video/")
+    if video_preview:
+        plugin = "ytdlp"
     if not plugin:
         return None
 
@@ -1048,7 +1058,7 @@ def _plugin_full_preview_response(
 
     # A full viewer owns the main document and its alternate formats (for
     # example content.md/content.txt), not every file in an exported folder.
-    if result and (main_output := result.embed_path()):
+    if result and not video_preview and (main_output := result.embed_path()):
         from archivebox.plugins.discovery import get_screenshot_filenames
 
         # A legacy viewport link still opens the whole capture. The raw
@@ -1080,7 +1090,8 @@ def _plugin_full_preview_response(
     raw_query = request.GET.copy()
     raw_query.pop("preview", None)
     raw_query.pop("titlebar", None)
-    output_url = request.path
+    # Match encodeURIComponent on playlist paths, including literal ? and # in filenames.
+    output_url = quote(request.path, safe="/!~*'()") if video_preview else request.path
     # A full viewer opened through an old PNG bookmark needs the resolved
     # image URL, including the snapshot prefix on single-host installations.
     if plugin == "screenshot" and output_url.endswith("/screenshot.png") and Path(rel_path).name in {"screenshot.jpg", "screenshot-1.png"}:
@@ -1095,6 +1106,7 @@ def _plugin_full_preview_response(
             snapshot,
             rel_path,
             result,
+            plugin=plugin,
             output_url=output_url,
             snapshot_details_url=build_snapshot_detail_url(snapshot, request=request),
             context={"request": request},

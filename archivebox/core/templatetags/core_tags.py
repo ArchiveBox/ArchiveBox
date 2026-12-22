@@ -1372,9 +1372,9 @@ def _viewer_template(source, context):
     return re.sub(r"<script(?=[\s>])", '<script nonce="{{ request.archivebox_viewer_nonce }}"', source, flags=re.I)
 
 
-def render_plugin_full_document(snapshot, rel_path, result, *, output_url, snapshot_details_url, context=None, fallback=False):
+def render_plugin_full_document(snapshot, rel_path, result, *, output_url, snapshot_details_url, context=None, fallback=False, plugin=None):
     """Render the installed full template for either live or portable previews."""
-    plugin = get_plugin_name(result.plugin) if result else Path(rel_path).parts[0]
+    plugin = plugin or (get_plugin_name(result.plugin) if result else Path(rel_path).parts[0])
     source = get_plugin_template(plugin, "full", fallback=fallback)
     if not source:
         return ""
