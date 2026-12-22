@@ -31,7 +31,6 @@ export ABXPKG_LIB_DIR="${ABXPKG_LIB_DIR:-/opt/archivebox/lib}"
 export ARCHIVEBOX_USER="${ARCHIVEBOX_USER:-archivebox}"
 export PERSONAS_DIR="${PERSONAS_DIR:-$DATA_DIR/personas}"
 export PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-$ABXPKG_LIB_DIR/playwright/cache}"
-export ABXPKG_ENV_ROOT="${ABXPKG_ENV_ROOT:-$TMP_DIR/env}"
 # Docker expands ENV at build time. Relocate its defaults with TMP_DIR,
 # while keeping explicit home and XDG mounts intact.
 if [[ "${HOME:-}" == /tmp/archivebox/home ]]; then HOME="$TMP_DIR/home"; fi
@@ -317,6 +316,11 @@ ensure_runtime_tmp_tree
 ensure_dir "$ABXPKG_LIB_DIR" optional
 ensure_dir "$ABXPKG_LIB_DIR/env" optional
 ensure_dir "$ABXPKG_LIB_DIR/env/bin" optional
+# Use the plans baked by archivebox install. An unconditional scratch root
+# hides them from abxpkg even on a normal writable Docker filesystem.
+if [[ -z "${ABXPKG_ENV_ROOT:-}" ]] && ! paths_are_accessible dir "$ABXPKG_LIB_DIR/env" "$ABXPKG_LIB_DIR/env/bin"; then
+    export ABXPKG_ENV_ROOT="$TMP_DIR/env"
+fi
 # abxpkg writes small derived.env projections per provider and package. Repair
 # only those directories and files; package/cache contents can be large.
 for provider_dir in "$ABXPKG_LIB_DIR"/*; do

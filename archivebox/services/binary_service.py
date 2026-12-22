@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 from collections.abc import Mapping
+from datetime import datetime
 from pathlib import Path
 from itertools import batched
 from typing import Any
@@ -25,12 +26,18 @@ class ArchiveBoxBinaryService(BaseService):
     LISTENS_TO = [BinaryRequestEvent, BinaryEvent]
     EMITS: list[type[BaseEvent]] = []
 
-    def __init__(self, bus: EventBus):
+    def __init__(self, bus: EventBus, *, crawl: bool = False):
         super().__init__(bus)
+        self.crawl = crawl
+        self.installed: set[tuple[str, str, str, str]] | None = None
         self.process_ids_by_request_id: dict[str, str] = {}
         self.install_error: BinaryInstallError | None = None
         self._missing_finalize_tasks: set[asyncio.Task] = set()
-        self.bus.on(BinaryRequestEvent, self.on_BinaryRequestEvent__project_process)
+        # Explicit install and queue requests have their own lifecycle. During
+        # a crawl, abxpkg first validates the actual local tool. Reusing that
+        # installation must not manufacture another install process.
+        if not crawl:
+            self.bus.on(BinaryRequestEvent, self.on_BinaryRequestEvent__project_process)
         self.bus.on(BinaryRequestEvent, self.on_BinaryRequestEvent__schedule_missing_finalize)
         self.bus.on(BinaryEvent, self.on_BinaryEvent__finalize_process)
 
@@ -42,7 +49,7 @@ class ArchiveBoxBinaryService(BaseService):
         if not binary_name:
             return
         binary = await self._get_or_create_binary(machine, binary_name, request)
-        started_at = timezone.now()
+        started_at = datetime.fromisoformat(request.event_started_at) if request.event_started_at else timezone.now()
         output_dir = self._process_output_dir(binary, request)
         await sync_to_async(output_dir.mkdir, thread_sensitive=True)(parents=True, exist_ok=True)
         process = await Process.objects.acreate(
@@ -68,7 +75,7 @@ class ArchiveBoxBinaryService(BaseService):
         self.process_ids_by_request_id[request.event_id] = str(process.id)
 
     async def on_BinaryEvent__finalize_process(self, event: BinaryEvent) -> None:
-        from archivebox.machine.models import Binary, Process, _canonical_binary_name
+        from archivebox.machine.models import Binary, Machine, Process, _canonical_binary_name
 
         request = await self.bus.find(
             BinaryRequestEvent,
@@ -77,13 +84,23 @@ class ArchiveBoxBinaryService(BaseService):
             where=lambda candidate: self.bus.event_is_child_of(event, candidate),
         )
         request = request if isinstance(request, BinaryRequestEvent) else None
+        binary_name = _canonical_binary_name(event.name)
+        if self.crawl and request is not None:
+            # One read per crawl, solely for DB projection. The resolver still
+            # owns cache invalidation, overrides, versions and executable paths.
+            if self.installed is None:
+                machine = await sync_to_async(Machine.current, thread_sensitive=True)()
+                rows = Binary.objects.filter(machine=machine, status=Binary.StatusChoices.INSTALLED, retry_at=None)
+                self.installed = {row async for row in rows.values_list("name", "abspath", "version", "sha256")}
+            if (binary_name, resolve_env_projection(event.abspath), event.version, event.sha256) in self.installed:
+                return
+            await self.on_BinaryRequestEvent__project_process(request)
         process_id = self.process_ids_by_request_id.get(request.event_id, "") if request is not None else ""
         if not process_id:
             return
         process = await Process.objects.filter(id=process_id).select_related("binary").afirst()
         if process is None:
             return
-        binary_name = _canonical_binary_name(event.name)
         binary = process.binary
         if binary is not None and binary_name:
             binary.abspath = event.abspath
@@ -97,6 +114,8 @@ class ArchiveBoxBinaryService(BaseService):
             binary.retry_at = None
             try:
                 await sync_to_async(self._save_resolved_binary, thread_sensitive=True)(binary)
+                if self.installed is not None:
+                    self.installed.add((binary.name, binary.abspath, binary.version, binary.sha256))
             except Exception as error:
                 await self._finalize_missing_process(request, error=f"{type(error).__name__}: {error}")
                 raise
@@ -198,6 +217,8 @@ class ArchiveBoxBinaryService(BaseService):
     async def _finalize_missing_process(self, request: BinaryRequestEvent, *, error: str = "") -> None:
         from archivebox.machine.models import Process, _canonical_binary_name
 
+        if self.crawl and request.event_id not in self.process_ids_by_request_id:
+            await self.on_BinaryRequestEvent__project_process(request)
         process_id = self.process_ids_by_request_id.pop(request.event_id, "")
         if not process_id:
             return

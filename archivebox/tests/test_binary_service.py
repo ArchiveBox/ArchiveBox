@@ -458,3 +458,28 @@ def test_hook_resolution_preserves_registered_binary_installations(
         assert recovered.retry_at is None
         assert recovered.binprovider
         assert recovered.process_set.count() == previous_attempts + 1
+
+
+def test_warm_crawl_reuses_installed_binary(initialized_archive, recursive_test_site, hermetic_lib_dir):
+    from archivebox.core.models import Snapshot
+    from archivebox.tests.conftest import cli_env
+
+    env = cli_env(wget=True, ABXPKG_LIB_DIR=str(hermetic_lib_dir))
+    for attempt in range(2):
+        result = run_archivebox_cmd(
+            ["add", "--no-only-new", "--plugins=wget", recursive_test_site["root_url"]],
+            cwd=initialized_archive,
+            env=env,
+            timeout=120,
+        )
+        assert result.returncode == 0, result.stdout + result.stderr
+        with use_archivebox_db(initialized_archive):
+            assert (
+                Snapshot.objects.filter(archiveresult__plugin="wget", archiveresult__status="succeeded").distinct().count() == attempt + 1
+            )
+            installs = Process.objects.filter(process_type=Process.TypeChoices.BINARY, binary__name="wget")
+            assert installs.filter(exit_code=0).exists()
+            if not attempt:
+                first_ids = set(installs.values_list("id", flat=True))
+            else:
+                assert set(installs.values_list("id", flat=True)) == first_ids

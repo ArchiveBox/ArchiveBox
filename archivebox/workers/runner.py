@@ -325,7 +325,7 @@ class CrawlRunner:
         )
         self.process_service.stdout_filter = _stream_hook_stdout
         self.persisted_process_service = PersistedProcessService(self.bus)
-        self.binary_process_service = ArchiveBoxBinaryService(self.bus)
+        self.binary_process_service = ArchiveBoxBinaryService(self.bus, crawl=True)
         BinaryService(self.bus)
         TagService(self.bus)
         CrawlService(self.bus, crawl_id=str(crawl.id))
