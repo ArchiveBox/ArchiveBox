@@ -338,6 +338,7 @@ class ListResult:
     # Undecoded JSON for link resolution and multi-hook size deduplication.
     output_files_json: str | None = None
     has_saved_output: int | bool | None = None
+    hook_name: str = ""
     _embed_path: Any = _UNRESOLVED
     _output_files: dict[str, dict[str, Any]] | None = None
     _retain_output_files: bool = True
@@ -381,7 +382,10 @@ class SnapshotListResults:
 
     @property
     def status_counts(self) -> Counter[str]:
-        return Counter(result.status for result in self.results)
+        # UUIDv7 order puts a later report last. Count the current status
+        # once per hook even when it saved several independently usable files.
+        latest = {(r.plugin, r.hook_name): r.status for r in self.results}
+        return Counter(latest.values())
 
     @property
     def output_sizes(self) -> dict[str, int]:
@@ -558,6 +562,7 @@ def load_snapshot_list_results(
                 output_field=IntegerField(),
             ),
         )
+    columns = (*columns, "hook_name")
     if connection.vendor == "sqlite":
         # sqlite3 releases/reacquires the GIL for every fetched row. A page
         # with thousands of hooks is cheap alone but stalls concurrent request
@@ -585,7 +590,7 @@ def load_snapshot_list_results(
         batches = ((row[0].replace("-", ""), (row[1:],)) for row in rows)
     for snapshot_id, batch in batches:
         summary = summaries[snapshot_id]
-        for result_id, plugin, status, output_size, output_str, output_files_json, has_saved_output in batch:
+        for result_id, plugin, status, output_size, output_str, output_files_json, has_saved_output, hook_name in batch:
             if not plugin:
                 summary.unnamed_status_counts[status] += 1
                 continue
@@ -600,6 +605,7 @@ def load_snapshot_list_results(
                     output_str,
                     output_files_json,
                     has_saved_output,
+                    hook_name,
                 ),
             )
 
@@ -611,7 +617,7 @@ def load_snapshot_list_results(
             # Only siblings reuse the parsed map to deduplicate shared files.
             result._retain_output_files = plugin_counts[result.plugin] > 1
         if images_only:
-            summary.thumbnail_image_paths = tuple(snapshot_thumbnail_image_paths(summary.results, screenshots_only=True))
+            summary.thumbnail_image_paths = tuple(snapshot_thumbnail_image_paths(reversed(summary.results), screenshots_only=True))
         elif (card_row := snapshot_thumbnail_result(summary.results)) is not None:
             summary.thumbnail_result = _archive_result_from_row(card_row)
             # Card URLs may read result.snapshot; share the page's loaded parent.

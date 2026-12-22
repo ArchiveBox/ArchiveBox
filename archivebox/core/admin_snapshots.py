@@ -1808,7 +1808,15 @@ class SnapshotAdmin(SearchResultsAdminMixin, ConfigEditorMixin, BaseModelAdmin):
             # Legacy results can have saved files without a stored byte count.
             # The anchor checks below establish availability from the manifest
             # or legacy output path without reading the archive filesystem.
-            plugins_with_output.setdefault(result.plugin, result)
+            # A later report may be empty. Leave earlier usable captures
+            # eligible without resolving every single-result plugin twice.
+            if previous := plugins_with_output.get(result.plugin):
+                if isinstance(previous, ArchiveResult):
+                    if previous.embed_path():
+                        continue
+                elif previous.icon_anchor():
+                    continue
+            plugins_with_output[result.plugin] = result
 
         if not plugins_with_output:
             return ""

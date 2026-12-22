@@ -1798,9 +1798,11 @@ def _serve_static_response(
         and not content_type.startswith("image/svg+xml")
     )
     preview_as_image_html = bool(request.GET.get("preview")) and not thumbnail and content_type.startswith("image/")
-    # Respect the If-Modified-Since header for non-markdown responses.
+    # If-None-Match takes precedence. A replacement can share the old file's
+    # second-resolution mtime even though its result and ETag have changed.
     if (
         check_modified_since
+        and not request.META.get("HTTP_IF_NONE_MATCH")
         and not request.GET.get("preview")
         and not enrich_document
         and not content_type.startswith(("text/plain", "text/html"))

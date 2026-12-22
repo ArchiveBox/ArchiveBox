@@ -467,10 +467,10 @@ def _manifests_shipped(captured_queries):
             # complete batches, including unchanged manifest projection rules.
             batches = [(snapshot_id, json.loads(batch)) for snapshot_id, batch in rows]
             assert len(batches) == len({snapshot_id for snapshot_id, _ in batches})
-            assert all(batch and all(len(row) == 7 for row in batch) for _, batch in batches)
+            assert all(batch and all(len(row) == 8 for row in batch) for _, batch in batches)
             rows = [(snapshot_id, *row) for snapshot_id, batch in batches for row in batch]
-            owners = ArchiveResult.objects.filter(pk__in=[row[1] for row in rows]).values_list("id", "snapshot_id")
-            assert {row[1]: row[0] for row in rows} == {pk.hex: owner.hex for pk, owner in owners}
+            owners = ArchiveResult.objects.filter(pk__in=[row[1] for row in rows]).values_list("id", "snapshot_id", "hook_name")
+            assert {row[1]: (row[0], row[8]) for row in rows} == {pk.hex: (owner.hex, hook) for pk, owner, hook in owners}
         # values_list order: snapshot_id, id, plugin, status, output_size, output_str, output_files
         return {(row[2], row[3]): row[6] for row in rows}
 
@@ -918,4 +918,13 @@ def test_public_progress_shares_the_list_bar_and_only_sends_changed_outputs(clie
     assert "screenshot/screenshot.png" in url and 'data-tooltip="Images"' in files
     refresh = client.get(f"/progress.json?rows={started.pk}:{version}", HTTP_HOST=WEB_TEST_HOST)
     assert refresh.json()[str(started.pk)] == [status, bar, title, "", None, version, kind]
+    # A second capture can replace the bytes at the same path. Only its
+    # publication should refresh the image, not unrelated successful outputs.
+    _result(started, "title", output_str="SQLite")
+    changed = client.get(f"/progress.json?rows={started.pk}:{version}", HTTP_HOST=WEB_TEST_HOST).json()[str(started.pk)]
+    assert changed[3] == "" and changed[4] is not None
+    _result(started, "screenshot", hook="55", output_str="screenshot/screenshot.png", output_files={"screenshot.png": {"size": 4096}})
+    updated = client.get(f"/progress.json?rows={started.pk}:{changed[5]}", HTTP_HOST=WEB_TEST_HOST).json()[str(started.pk)]
+    assert "screenshot/screenshot.png" in updated[3] and updated[3] != url
+    assert client.get(f"/progress.json?rows={started.pk}:{updated[5]}", HTTP_HOST=WEB_TEST_HOST).json()[str(started.pk)][3:5] == ["", None]
     assert client.get(f"/progress.json?poll=1&rows={started.pk}", HTTP_HOST=WEB_TEST_HOST).status_code == 403

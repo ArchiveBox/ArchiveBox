@@ -222,18 +222,25 @@ def _list_progress(request, *, public=False):
             continue
         summary = summaries[row.pk]
         row._admin_output_results = summary.results
-        counts = row._admin_progress_stats = row.get_progress_stats(counts=summary.status_counts)
+        row._admin_progress_stats = row.get_progress_stats(counts=summary.status_counts)
         _, title, path = row.live_preview
-        # An unrelated successful hook should never retransmit a cover.
+        # The bar counts hooks. The file pile counts saved results and can
+        # change when an already-completed hook publishes another output.
         old_count, _, old_image = keys[str(row.pk)].partition(":")
-        count = str(counts["succeeded"])
+        saved_results = [item for item in summary.results if item.status == "succeeded"]
+        count = str(len(saved_results))
         kind = "image"
+        revision = ""
         if summary.thumbnail_image_paths:
             name, saved = summary.thumbnail_image_paths[0]
             if name in primary:
                 kind, path = "primary_preview", saved
             elif not path:
                 path = saved
+            if path == saved:
+                # A new screenshot can reuse the previous filename. Only
+                # this plugin's results should invalidate the cached cover.
+                revision = max(item.id for item in saved_results if item.plugin == name)
         elif not path:
             # Request a single existing card in its isolated snapshot origin.
             # Text-only cards shouldn't displace a real page image.
@@ -241,15 +248,18 @@ def _list_progress(request, *, public=False):
             card = next((available[name] for name in cards if name in available), None)
             if card and card.plugin in get_snapshot_role_names("list_icon"):
                 path = card.embed_path() or path
+                revision = card.id
             elif card:
                 kind = "card"
                 context = {"request": request, "card_is_thumbnail": True, "card_modified_at": row.created_at}
                 path = plugin_card(context, _archive_result_from_row(card))
-        image = sha256(path.encode()).hexdigest()[:12] if path else ""
+        image = sha256((revision + path).encode()).hexdigest()[:12] if path else ""
         if image == old_image:
             path = ""
         elif path and kind in {"image", "primary_preview"} and not path.startswith("data:image/jpeg;"):
             path = build_snapshot_url(str(row.pk), path, request=request, config=request.archivebox_config)
+            if revision:
+                path += f"?_abx_rev={revision}"
         files = admin.files(row) if count != old_count else None
         # A preview can arrive before the first hook starts. Do not assign
         # a completion percentage until the runner knows the actual hook count.
@@ -502,9 +512,9 @@ def live_progress_view(request, *, authorized_snapshot=None):
                 return reverse(
                     "admin:core_snapshot_preview",
                     args=(snapshot["id"], result.plugin, path.removeprefix(f"{result.plugin}/")),
-                    query={"thumbnail": 1},
+                    query={"thumbnail": 1, "v": str(result.id)},
                 )
-            return snapshot_output_url(snapshot, path)
+            return snapshot_output_url(snapshot, path) + f"?_abx_rev={result.id}"
 
         preview_routes = {}
         for name in get_snapshot_role_names("live_preview"):
@@ -957,7 +967,7 @@ def live_progress_view(request, *, authorized_snapshot=None):
                     "process__started_at",
                     "process__timeout",
                 )
-                .order_by("snapshot_id", "start_ts", "created_at")
+                .order_by("snapshot_id", "id")
             )
             for archiveresult in displayed_archiveresults:
                 archiveresults_by_snapshot.setdefault(str(archiveresult.snapshot_id), []).append(archiveresult)
@@ -1152,6 +1162,12 @@ def live_progress_view(request, *, authorized_snapshot=None):
                         if ar.status in ArchiveResult.FINAL_STATES or ar.start_ts is None or ar.start_ts >= attempt_started_at
                     ]
 
+                # Keep earlier successful outputs available for previews, but
+                # count and display just the latest result for each hook.
+                latest_results = {(ar.plugin, ar.hook_name): ar for ar in snapshot_results}
+                favicon_result = get_snapshot_role_result(snapshot_results, "list_icon")
+                screenshot_result = get_snapshot_role_result(snapshot_results, "primary_preview")
+
                 # Share each path within this response; subsequent requests read
                 # fresh rows, including partial saves that do not touch modified_at.
                 # Error/no-results messages can contain dots without naming a
@@ -1161,15 +1177,18 @@ def live_progress_view(request, *, authorized_snapshot=None):
                     ar.id: ar.embed_path_db(output_file_map=ar.output_files)
                     if ar.output_files or ar.status == ArchiveResult.StatusChoices.SUCCEEDED
                     else None
-                    for ar in snapshot_results
+                    for ar in latest_results.values()
                 }
+                for preview in (favicon_result, screenshot_result):
+                    if preview is not None and preview.id not in output_paths:
+                        output_paths[preview.id] = preview.embed_path_db(output_file_map=preview.output_files)
 
                 plugin_progress_values: list[int] = []
                 all_plugins: list[dict[str, object]] = []
                 # Report only the network code. Hook text may also contain a
                 # signed destination URL, credentials or a full traceback.
                 navigation_error = ""
-                for result in snapshot_results:
+                for result in latest_results.values():
                     if (
                         result.status == ArchiveResult.StatusChoices.FAILED
                         and result.plugin == "chrome"
@@ -1178,7 +1197,7 @@ def live_progress_view(request, *, authorized_snapshot=None):
                         if match := re.search(r"\b(?:net::)?(ERR_[A-Z0-9_]+|HTTP [45]\d\d)\b", result.output_str or ""):
                             navigation_error = match[1]
                             break
-                seen_plugin_keys: set[str] = set()
+                seen_process_ids = {str(ar.process_id) for ar in snapshot_results if ar.process_id}
                 snapshot_title = (
                     str(snapshot["title"] or "")
                     if snapshot["status"] == Snapshot.StatusChoices.QUEUED
@@ -1206,13 +1225,12 @@ def live_progress_view(request, *, authorized_snapshot=None):
                 if not snapshot_title and title_result is not None:
                     snapshot_title = Snapshot._normalize_title_candidate(title_result.output_str, snapshot_url=snapshot["url"])
                 snapshot_title = snapshot_title or early_title
-                snapshot_favicon_url = favicon_url(snapshot, get_snapshot_role_result(snapshot_results, "list_icon"), output_paths)
-                screenshot_result = get_snapshot_role_result(snapshot_results, "primary_preview")
+                snapshot_favicon_url = favicon_url(snapshot, favicon_result, output_paths)
                 if screenshot_result is not None:
                     snapshot_preview_link = snapshot_view_url(snapshot)
                     screenshot_path = output_paths[screenshot_result.id] or get_plugin_default_output_path(screenshot_result.plugin)
                     if screenshot_path:
-                        snapshot_preview_url = snapshot_output_url(snapshot, screenshot_path)
+                        snapshot_preview_url = snapshot_output_url(snapshot, screenshot_path) + f"?_abx_rev={screenshot_result.id}"
                         snapshot_preview_link = snapshot_view_url(snapshot, screenshot_path)
                     if snapshot_favicon_url:
                         snapshot_fallback_urls.append(snapshot_favicon_url)
@@ -1245,7 +1263,7 @@ def live_progress_view(request, *, authorized_snapshot=None):
                     }
                     return (status_order.get(ar.status, 5), ar.plugin, ar.hook_name or "")
 
-                for ar in sorted(snapshot_results, key=plugin_sort_key):
+                for ar in sorted(latest_results.values(), key=plugin_sort_key):
                     status = ar.status
                     process = ar.process_record
                     progress_value = 0
@@ -1304,15 +1322,20 @@ def live_progress_view(request, *, authorized_snapshot=None):
                         plugin_payload["elapsed"] = round(max(0.0, (ar.end_ts - ar.start_ts).total_seconds()), 1)
                     plugin_payload["source"] = "archiveresult"
                     all_plugins.append(plugin_payload)
-                    seen_plugin_keys.add(str(process.id) if process else f"{ar.plugin}:{hook_name}")
 
                 for proc_payload, proc_started_at in process_records_by_snapshot.get(str(snapshot["id"]), []):
                     if not is_current_run_timestamp(proc_started_at, snapshot_process_started_at):
                         continue
-                    proc_key = str(proc_payload.get("process_id") or f"{proc_payload.get('plugin')}:{proc_payload.get('hook_name')}")
-                    if proc_key in seen_plugin_keys:
+                    # Process commands include the executable extension, while
+                    # abx-dl reports the hook's filename stem.
+                    name = str(proc_payload["hook_name"])
+                    plugin = proc_payload["plugin"]
+                    if (
+                        proc_payload["process_id"] in seen_process_ids
+                        or (plugin, name) in latest_results
+                        or (plugin, name.rsplit(".", 1)[0]) in latest_results
+                    ):
                         continue
-                    seen_plugin_keys.add(proc_key)
                     all_plugins.append(proc_payload)
 
                     proc_status = proc_payload.get("status")
@@ -1603,7 +1626,7 @@ def live_progress_view(request, *, authorized_snapshot=None):
                                 query={"thumbnail": 1, "v": loaded_at[key]},
                             )
                             if admin_previews
-                            else snapshot_output_url(row, path)
+                            else snapshot_output_url(row, path) + f"?v={loaded_at[key]}"
                         )
                     # Wget can publish a page cover well before Chrome's
                     # listeners attach. Fetch it on demand, never in this poll.
