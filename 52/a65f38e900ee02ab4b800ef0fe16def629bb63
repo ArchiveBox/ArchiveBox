@@ -1,0 +1,67 @@
+archivebox/api/rule_runs.py
+  s_37f0b048a8ac91::t_2845b161b43b25 1-328
+archivebox/api/snapshot_rules.py
+  s_37f0b048a8ac91::t_15f2bae148a2a1 4-5,10-12,24-25,85-86,89-101,103,115,124-138,145-148,199-217
+archivebox/api/webhook_actions.py
+  s_37f0b048a8ac91::t_3fec274144b3e6 269-283,288-289,291,305,315,415-458
+archivebox/api/webhook_events.py
+  s_37f0b048a8ac91::t_05c05eb94a75bc 246-255,274
+archivebox/api/webhook_urls.py
+  s_37f0b048a8ac91::t_3f77fe0a68939e 12-14
+archivebox/api/webhook_views.py
+  s_37f0b048a8ac91::t_17d8ddf350a851 9,14,22,25,63,95,229-230,233-271
+archivebox/api/webhooks.py
+  s_37f0b048a8ac91::t_1e557b2f0a38bf 139,143-151
+archivebox/core/admin_folders.py
+  s_37f0b048a8ac91::t_a796f4a738f4a2 11,20,31,34,51,54,375,393
+archivebox/core/smart_folders.py
+  s_37f0b048a8ac91::t_467491c17ef92c 464,468
+archivebox/core/sqlite_backend/base.py
+  s_37f0b048a8ac91::t_015eeed1d604c6 19-28,322
+archivebox/misc/db.py
+  s_37f0b048a8ac91::t_a91f10cb517ea0 36-71
+archivebox/templates/api/webhooks.html
+  s_d23419ef57a14f::t_2959131034d4f9 16,31-37
+archivebox/templates/static/api/webhooks.css
+  s_d23419ef57a14f::t_e263f8223fb81a 358,575,588-589,598,689,1096-1122
+archivebox/templates/static/api/webhooks.js
+  s_d23419ef57a14f::t_7b352a9f52b9a1 44,52,145,493,499-500,743-749,751,772-778,781-782,784,805-823,825-838,844,848-889,893,916,935
+archivebox/tests/fixtures/rules/cabbage.json
+  s_37f0b048a8ac91::t_e81c3c4a7374ba 1-134
+archivebox/tests/test_rule_runs.py
+  s_37f0b048a8ac91::t_36a2a01f8c837a 1-395
+archivebox/tests/test_snapshot_membership_rules.py
+  s_d23419ef57a14f::t_8051ed7987cad5 297-299,348-350,354-359
+archivebox/tests/test_webhook_events.py
+  s_37f0b048a8ac91::t_bd59c09b0b16d5 188-191
+docs/Contents.rst
+  s_37f0b048a8ac91::t_26cf21a2b82afc 43
+docs/Rules-Engine.md
+  s_d23419ef57a14f::t_0922c53cbff65a 1-91
+docs/_Sidebar.md
+  s_37f0b048a8ac91::t_1ce1c3aa5bafb0 35
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "52a65f38e900ee02ab4b800ef0fe16def629bb63",
+  "prompts": {},
+  "sessions": {
+    "s_37f0b048a8ac91": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a29f04-cdc5-7cd0-82eb-0fa2a9ee325c",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    },
+    "s_d23419ef57a14f": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a29f44-3f42-7ae2-8727-b615b7cef8c3",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
