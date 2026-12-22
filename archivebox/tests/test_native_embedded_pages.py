@@ -72,7 +72,7 @@ def test_native_add_header_and_tip_dismissal(admin_user, live_server, browser_ru
 
 
 @pytest.mark.django_db(transaction=True)
-@pytest.mark.parametrize("platform", ["ios", "android", "browser", "desktop"])
+@pytest.mark.parametrize("platform", ["ios", "android", "browser", "desktop", "windows", "macos", "electron"])
 def test_server_owns_native_header_and_progress(platform, admin_user, snapshot, live_server, browser_runtime, tmp_path):
     from archivebox.machine.models import Machine
 
@@ -89,11 +89,17 @@ def test_server_owns_native_header_and_progress(platform, admin_user, snapshot, 
         "android": "Mozilla/5.0 (Linux; Android 16) ArchiveBoxNative/Android",
         "browser": "Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X)",
         "desktop": "Mozilla/5.0 (X11; Linux x86_64)",
+        "macos": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) ArchiveBoxNative/macOS",
+        "electron": "Mozilla/5.0 (X11; Linux x86_64) Electron/45.0 ArchiveBoxNative/Electron",
+        "windows": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) ArchiveBoxNative/Windows",
     }[platform]
 
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(executable_path=str(browser_runtime["chrome_binary"]), args=browser_runtime["chrome_args"])
-        page = browser.new_page(viewport={"width": 1280 if platform == "desktop" else 440, "height": 844}, user_agent=user_agent)
+        page = browser.new_page(
+            viewport={"width": 1280 if platform in ("desktop", "windows", "macos", "electron") else 440, "height": 844},
+            user_agent=user_agent,
+        )
         page.add_init_script(
             "window.webkit = {messageHandlers: {archiveBoxNativeHeader: {postMessage(value) { window.testNativeHeaderReady = value; }}}};",
         )
@@ -104,10 +110,14 @@ def test_server_owns_native_header_and_progress(platform, admin_user, snapshot, 
         page.wait_for_url("**/admin/domains/")
         monitor = page.locator("#progress-monitor")
         expect(monitor).to_have_count(1)
-        if platform in ("browser", "desktop"):
+        if platform in ("browser", "desktop", "windows", "macos", "electron"):
             expect(monitor).to_be_visible()
             expect(page.locator("#branding a")).not_to_have_attribute("href", "archivebox://back")
             assert page.evaluate("window.testNativeHeaderReady") is None
+            if platform in ("windows", "macos"):
+                expect(page.locator("#header .breadcrumbs")).to_contain_text("Domains")
+                expect(page.locator("#header .breadcrumbs")).to_be_visible()
+                expect(page.locator('a[href="archivebox://back"]')).to_have_count(0)
         else:
             expect(monitor).to_be_hidden()
             if platform == "ios":
@@ -140,7 +150,7 @@ def test_server_owns_native_header_and_progress(platform, admin_user, snapshot, 
         if platform in ("ios", "android"):
             expect(page.locator("#progress-monitor")).to_be_hidden()
         page.locator(".header-top").screenshot(path=str(tmp_path / f"replay-{platform}.png"))
-        if platform in ("ios", "android"):
+        if platform in ("ios", "android", "windows", "macos", "electron"):
             page.goto(f"{admin}/admin/activity/")
             expect(page.locator("#progress-monitor")).to_be_visible()
             back = page.get_by_role("link", name="Back", exact=True)

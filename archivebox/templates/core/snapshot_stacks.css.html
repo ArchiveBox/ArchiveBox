@@ -252,6 +252,22 @@
     display: inline;
     font-size: 9px;
 }
+/* The Windows VM reuses the saved screenshot and article text instead
+   of requesting duplicate card documents for these previews. */
+html.archivebox-windows-app .stack-browser .thumbnail-wrapper img {
+    display: block;
+    object-position: top;
+}
+html.archivebox-windows-app .stack-browser [data-plugin-name="readability"] .thumbnail-wrapper p {
+    margin: 0;
+    padding: 7px 10px;
+    height: 100%;
+    overflow: hidden;
+    overflow-wrap: anywhere;
+    white-space: pre-line;
+    text-align: start;
+    font: 11px/1.4 Georgia, serif;
+}
 .stack-browser .thumb-card .thumbnail-wrapper {
     display: block;
     height: 130px!important;
