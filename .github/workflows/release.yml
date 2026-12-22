@@ -230,11 +230,18 @@ jobs:
           RELEASE_DISTRIBUTIONS_DIR: ${{ runner.temp }}/python-distributions
         run: ./bin/release.sh
 
-      - name: Confirm this tested commit owns the release tag
+      - name: Determine whether to cascade after image promotion
         id: release-state
         shell: bash
         run: |
           set -Eeuo pipefail
+          # A newer dev commit can supersede the Python release while this
+          # tested image still advances :dev. The cascade waits for both
+          # registries and checks the promoted digest before notifying apps.
+          if [[ "$RELEASE_BRANCH" == dev ]]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           TARGET=""
           while read -r sha _; do
             TARGET="$sha"
