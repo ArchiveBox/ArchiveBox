@@ -1164,6 +1164,27 @@ def test_incomplete_restore_keeps_catalog_migration_discoverable(snapshot, bucke
 
 
 @pytest.mark.django_db(transaction=True)
+def test_pending_catalog_page_skips_snapshot_migrated_by_peer(snapshot, bucket, settings):
+    from archivebox.storage.maintenance import missing_indexes, rescan_snapshot
+    from archivebox.storage.workers import UploadBusy
+
+    settings.ARCHIVE_STORAGE_UPLOAD = True
+    snapshot.fs_version = "0.9.0"
+    snapshot.save(update_fields=["fs_version"])
+    assert snapshot.seal()
+    stale = next(item for item in missing_indexes() if item.pk == snapshot.pk)
+    old = bucket / snapshot.timestamp
+    old.mkdir(parents=True)
+    (old / "index.jsonl").write_text(snapshot.url)
+    storage = archive_storage()
+    assert rescan_snapshot(snapshot, storage, migrate=True)
+    # Another node already completed this item while the rest of the
+    # catalog page was processing. Reject it at claim time, before LIST.
+    with pytest.raises(UploadBusy):
+        rescan_snapshot(stale, storage, migrate=True)
+
+
+@pytest.mark.django_db(transaction=True)
 def test_catalog_recovers_legacy_capture_without_download_metadata(snapshot, bucket, settings):
     import json
 

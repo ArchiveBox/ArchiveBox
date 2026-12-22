@@ -288,6 +288,7 @@ def active_upload(key):
 
 @contextmanager
 def upload_claim(capture):
+    from archivebox.core.models import Snapshot
     from archivebox.misc.db import notify_storage_upload, sqlite_immediate_transaction_mode
     from django.db import transaction
     from django.db.models.functions import Now
@@ -305,8 +306,13 @@ def upload_claim(capture):
     process = Process.current()
     running = Process.objects.filter(status=Process.StatusChoices.RUNNING)
     owners = running.filter(env__STORAGE_UPLOAD=key)
+    eligible = settled(type(capture)).filter(pk=pk)
+    # A slow copy can leave the rest of a catalog page stale for minutes.
+    # Don't list or move keys for an old layout a peer already retired.
+    if isinstance(capture, Snapshot):
+        eligible = eligible.filter(fs_version=capture.fs_version)
     with sqlite_immediate_transaction_mode("default"), transaction.atomic():
-        if not settled(type(capture)).select_for_update(no_key=True).filter(pk=capture.pk).exists():
+        if not eligible.select_for_update(no_key=True).exists():
             raise UploadBusy(key)
         if owners.select_for_update().exists() and owners.filter(retry_at__gt=Now()).exists():
             raise UploadBusy(key)

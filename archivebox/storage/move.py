@@ -3,7 +3,7 @@
 import hashlib
 import os
 import re
-from concurrent.futures import wait
+from concurrent.futures import FIRST_COMPLETED, wait
 from contextlib import closing
 from itertools import batched
 from pathlib import Path
@@ -119,16 +119,28 @@ def move_snapshot(remote, prefixes, *, check, require_index):
 
     # Check all known conflicts before starting any copy. If interrupted,
     # already verified destination objects become no-ops on the next pass.
-    for batch in batched(plan.items(), 64):
-        check()
-        if s3:
-            futures = [_small_s3_uploads.submit(copy, obj, name) for name, obj in batch]
-            wait(futures)
-            for future in futures:
-                future.result()
-        else:
-            for name, obj in batch:
+    pending = set()
+    try:
+        for i, (name, obj) in enumerate(plan.items()):
+            # Keep the same bounded window and claim checks, but refill idle
+            # workers immediately. A slow B2 copy used to block the next 64.
+            if len(pending) == 64:
+                done, pending = wait(pending, return_when=FIRST_COMPLETED)
+                for future in done:
+                    future.result()
+            if i % 64 == 0:
+                check()
+            if s3:
+                pending.add(_small_s3_uploads.submit(copy, obj, name))
+            else:
                 copy(obj, name)
+        for future in pending:
+            future.result()
+    finally:
+        # Never release the upload claim with copies still in flight.
+        for future in pending:
+            future.cancel()
+        wait(pending)
     published = listing(target)
     for name, obj in plan.items():
         verify(obj, published[name])

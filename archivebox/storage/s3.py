@@ -34,6 +34,8 @@ from .backends import valid_name
 # Multipart and small-file transfers run on many SDK threads. Share one
 # Django connection for their checks, leaving the transfers parallel.
 _write_checks = ThreadPoolExecutor(max_workers=1, thread_name_prefix="s3-write-check")
+_check_lock = Lock()
+_pending_check = None
 
 
 def parse_s3_timestamp(value):
@@ -149,10 +151,17 @@ class ArchiveS3Storage(S3Storage):
 
     @staticmethod
     def _check_write(model, **kwargs):
+        global _pending_check
         if model.http["method"] not in ("GET", "HEAD"):
             from archivebox.misc.db import require_writable
 
-            _write_checks.submit(require_writable).result()
+            # A burst of transfers can share a check that hasn't started yet.
+            # Never reuse an earlier DB observation, even for a single write.
+            with _check_lock:
+                if _pending_check is None or _pending_check.running() or _pending_check.done():
+                    _pending_check = _write_checks.submit(require_writable)
+                check = _pending_check
+            check.result()
 
     @staticmethod
     def _create_only(params, **kwargs):
