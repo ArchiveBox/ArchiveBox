@@ -726,11 +726,14 @@ def system_warnings_banner(context):
        (the kernel's own sustained-load EMA, so no rolling buffer of ours is
        needed).
 
-    Config/security warnings come first because they affect correctness +
+    A read-only upgrade takes priority on every page. Otherwise,
+    config/security warnings come first because they affect correctness +
     security and need explicit operator action; host-health warnings come
     after and reuse ``machine.detect.get_host_stats`` (the same function that
     populates the Machine admin page), cached for 30s.
     """
+    if warning := getattr(context.get("request"), "migration_warning", ""):
+        return {"mode": "read_only", "warning": warning}
     if context.get("first_admin_setup"):
         return {"mode": ""}
 
@@ -1844,7 +1847,8 @@ def api_token(context) -> str:
 
     request = context.get("request")
     user = request.user
-    if not user or not user.is_authenticated:
+    # Even rendering the admin can otherwise insert a new API token.
+    if not user or not user.is_authenticated or getattr(request, "migration_warning", ""):
         return ""
 
     cached = getattr(request, "_template_api_token", None)

@@ -517,6 +517,71 @@ assert remote.is_running
 
 
 @pytest.mark.parametrize("engine", ["sqlite", "postgres"])
+def test_site_read_only_during_migration_and_version_drift(request, tmp_path, engine):
+    if engine == "postgres":
+        env = pg_cli_env(request.getfixturevalue("pg_server"), unique_dbname())
+    else:
+        env = cli_env(ARCHIVEBOX_DATABASE_ENGINE="sqlite", ARCHIVEBOX_DATABASE_NAME=str(tmp_path / "shared.sqlite3"))
+    run_archivebox_cmd(["init", "--quick"], cwd=tmp_path, env=env, check=True, timeout=300)
+    check = """
+from django.contrib.auth import get_user_model
+from django.core.management import call_command
+from django.db import connection
+from django.db.migrations.recorder import MigrationRecorder
+from django.test import Client
+from archivebox.api.models import APIToken
+from archivebox.core.models import Snapshot, Tag
+from archivebox.crawls.models import Crawl
+from archivebox.misc.db import apply_migrations, migration_lock
+
+admin = get_user_model().objects.create_superuser('operator', password='test-login')
+client = Client(HTTP_HOST='admin.archivebox.localhost:8000')
+assert client.login(username=admin.username, password='test-login')
+def create():
+    return client.post('/api/v1/core/tags/create/', {'name': 'migration-test'}, content_type='application/json')
+
+def read_only(message):
+    response = create()
+    assert response.status_code == 503, (response.status_code, response.content[:300])
+    assert 'read-only' in response.json()['detail']
+    assert response['Retry-After']
+    assert client.post('/add/').status_code == 503
+    assert client.get('/web/https://news.ycombinator.com/').status_code == 503
+    assert not Snapshot.objects.exists() and not Crawl.objects.exists()
+    assert client.get('/health/').content == b'OK'
+    page = client.get('/admin/core/snapshot/')
+    assert page.status_code == 200, (page.status_code, page.get('Location'))
+    assert b'archivebox-system-warning-banner' in page.content and message in page.content, page.content[:300]
+    assert not Tag.objects.filter(name='migration-test').exists()
+    assert not APIToken.objects.filter(created_by=admin).exists()
+
+with migration_lock():
+    read_only(b'Database migration in progress')
+# Keep serving from the same worker after the migrating process exits.
+call_command('migrate', 'crawls', '0020_crawl_folder', interactive=False, verbosity=0)
+read_only(b'Database upgrade pending')
+call_command('migrate', interactive=False, verbosity=0)
+recorder = MigrationRecorder(connection)
+recorder.record_applied('core', '9999_next_release')
+read_only(b'Server upgrade pending')
+try:
+    apply_migrations()
+except RuntimeError as error:
+    assert 'core.9999_next_release' in str(error)
+else:
+    raise AssertionError('An older init accepted a schema upgraded while it waited')
+recorder.record_unapplied('core', '9999_next_release')
+response = create()
+assert response.status_code == 200, (response.status_code, response.content[:300])
+assert Tag.objects.filter(name='migration-test').exists()
+page = client.get('/admin/core/snapshot/')
+assert page.status_code == 200 and b'upgrade pending' not in page.content
+"""
+    result = run_archivebox_cmd(["manage", "shell", "-c", check], cwd=tmp_path, env=env, timeout=120)
+    assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.parametrize("engine", ["sqlite", "postgres"])
 def test_shared_crawl_uses_capturing_machine_concurrency(request, tmp_path, engine):
     dbname = unique_dbname()
     nodes = []

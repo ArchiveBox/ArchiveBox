@@ -7,6 +7,7 @@ Post-bootstrap: requires archivebox.config constants and uses Django lazily
 
 __package__ = "archivebox.misc"
 
+from functools import lru_cache
 from io import StringIO
 from pathlib import Path
 from typing import TextIO
@@ -530,6 +531,56 @@ def retry_sqlite_locks(action: Callable[[], Any], *, label: str, stderr: TextIO 
 
 
 @contextmanager
+def read_only_connection():
+    """Protect incidental writes during view rendering without a long transaction."""
+    from django.db import connection
+
+    with connection.cursor() as cursor:
+        if connection.vendor == "postgresql":
+            cursor.execute("SET default_transaction_read_only = on")
+            restore = "RESET default_transaction_read_only"
+        else:
+            cursor.execute("PRAGMA query_only")
+            restore = "PRAGMA query_only = ON" if cursor.fetchone()[0] else "PRAGMA query_only = OFF"
+            cursor.execute("PRAGMA query_only = ON")
+        try:
+            yield
+        finally:
+            # The next request may reuse this connection after the upgrade.
+            cursor.execute(restore)
+
+
+def migration_in_progress() -> bool:
+    """Observe the existing migrate lock without joining the queue of migrators."""
+    from django.db import connection
+
+    if connection.vendor == "postgresql":
+        # The one-bigint advisory key is exposed in pg_locks as two unsigned
+        # halves. hashtext returns a signed int32, so its high half sign-extends.
+        with connection.cursor() as cursor:
+            cursor.execute("""
+                SELECT EXISTS (
+                    SELECT FROM pg_locks
+                    WHERE locktype = 'advisory' AND granted AND objsubid = 1
+                      AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
+                      AND classid = (hashtext('archivebox.migrate') >> 31)::oid
+                      AND objid = hashtext('archivebox.migrate')::oid
+                )
+            """)
+            return cursor.fetchone()[0]
+
+    # The file survives a crash. Only the kernel lock means work is active.
+    try:
+        with Path(connection.settings_dict["NAME"]).resolve().with_name("migrate.lock").open("rb") as lock_file:
+            fcntl.flock(lock_file, fcntl.LOCK_SH | fcntl.LOCK_NB)
+    except FileNotFoundError:
+        return False
+    except BlockingIOError:
+        return True
+    return False
+
+
+@contextmanager
 def migration_lock(stdout: TextIO | None = None):
     from rich.console import Console
 
@@ -714,27 +765,15 @@ HISTORICAL_GHOST_MIGRATIONS: frozenset[tuple[str, str]] = frozenset(
 )
 
 
-@enforce_types
-def migration_state(
-    out_dir: Path = CONSTANTS.DATA_DIR,
-    *,
-    record_replacements: bool = False,
-) -> tuple[list[str], list[str], dict[str, str]]:
-    """Cheaply compare migration files to django_migrations without invoking migrate."""
+@lru_cache(maxsize=1)
+def _migration_files(app_labels):
+    # A running process serves the build it imported, even when a different
+    # image has already upgraded the collection.
     from importlib import import_module
     from pkgutil import iter_modules
 
-    from django.apps import apps
-    from django.db import connection
     from django.db.migrations.loader import MigrationLoader
-    from django.db.migrations.recorder import MigrationRecorder
 
-    app_labels = {app_config.label for app_config in apps.get_app_configs()}
-    recorded = retry_sqlite_locks(
-        lambda: set(MigrationRecorder(connection).applied_migrations()),
-        label="checking applied migrations",
-    )
-    recorded = {(app, name) for app, name in recorded if app in app_labels}
     disk_names = set()
     for app_label in app_labels:
         module_name, explicit = MigrationLoader.migrations_module(app_label)
@@ -751,6 +790,36 @@ def migration_state(
         disk_names.update(
             (app_label, name) for _, name, is_package in iter_modules(module.__path__) if not is_package and name[0] not in "_~"
         )
+    return disk_names
+
+
+@enforce_types
+def migration_state(
+    out_dir: Path = CONSTANTS.DATA_DIR,
+    *,
+    record_replacements: bool = False,
+    serving: bool = False,
+) -> tuple[list[str], list[str], dict[str, str]]:
+    """Cheaply compare migration files to django_migrations without invoking migrate."""
+    from django.apps import apps
+    from django.db import connection
+    from django.db.migrations.loader import MigrationLoader
+    from django.db.migrations.recorder import MigrationRecorder
+
+    app_labels = frozenset(app_config.label for app_config in apps.get_app_configs())
+    if serving:
+        # A running server already has django_migrations. Read only the two
+        # columns we compare, without introspecting tables or retrying locks.
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT app, name FROM django_migrations")
+            recorded = set(cursor.fetchall())
+    else:
+        recorded = retry_sqlite_locks(
+            lambda: set(MigrationRecorder(connection).applied_migrations()),
+            label="checking applied migrations",
+        )
+    recorded = {(app, name) for app, name in recorded if app in app_labels}
+    disk_names = _migration_files(app_labels)
 
     # The usual startup has every shipped migration recorded, including the
     # squash and its originals. Listing names proves no work is pending without
@@ -764,10 +833,10 @@ def migration_state(
     # collection uses the squash, a partial upgrade uses the originals, and a
     # completed original chain already satisfies its replacement. Comparing
     # filenames alone would repeatedly try to migrate healthy collections.
-    loader = retry_sqlite_locks(
-        lambda: MigrationLoader(connection, ignore_no_migrations=True),
-        label="checking applied migrations",
-    )
+    def load_graph():
+        return MigrationLoader(connection, ignore_no_migrations=True)
+
+    loader = load_graph() if serving else retry_sqlite_locks(load_graph, label="checking applied migrations")
     applied = set(loader.applied_migrations)
     disk_migrations: set[tuple[str, str]] = set()
     # Names that any current migration declares it ``replaces=``. Whether or
@@ -876,7 +945,10 @@ def apply_migrations(
         # A completed original chain still needs Django's replacement record.
         # Keep init's no-schema-work fast path, but finish that bookkeeping so
         # the next server start can compare filenames without loading the graph.
-        pending, _, _ = migration_state(out_dir=out_dir, record_replacements=True)
+        pending, missing, _ = migration_state(out_dir=out_dir, record_replacements=True)
+        # A newer node may have finished upgrading while this init waited.
+        if missing:
+            raise RuntimeError(f"Database upgraded by a newer ArchiveBox release: {missing[0]}")
         if not pending:
             return []
         if recorded := _record_label_only_migrations():

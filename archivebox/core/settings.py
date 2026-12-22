@@ -105,6 +105,7 @@ MIDDLEWARE = [
     "archivebox.api.webhook_events.WebhookActionMiddleware",
     "django.middleware.security.SecurityMiddleware",
     "archivebox.core.middleware.HealthCheckMiddleware",
+    "archivebox.core.middleware.MigrationMiddleware",
     "archivebox.core.middleware.TimezoneMiddleware",
     "archivebox.core.middleware.CacheControlMiddleware",
     "archivebox.core.middleware.UIGZipMiddleware",

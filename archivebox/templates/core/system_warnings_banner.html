@@ -15,7 +15,8 @@
               max-width:90vw;letter-spacing:.3px;text-transform:uppercase;">
     <span style="display:inline-block;background:#fff;color:{% if mode == 'unsafe' %}#aa1e55{% else %}#dc2626{% endif %};
                  border-radius:3px;padding:1px 5px;margin-right:6px;font-weight:800;">
-      {% if mode == "low_disk" %}⚠ low disk
+      {% if mode == "read_only" %}⚠ read-only
+      {% elif mode == "low_disk" %}⚠ low disk
       {% elif mode == "high_memory" %}⚠ high memory
       {% elif mode == "high_load" %}⚠ high load
       {% elif mode == "unsafe" %}⚠ unsafe
@@ -23,7 +24,9 @@
       {% else %}⚠ base_url not set{% endif %}
     </span>
 
-    {% if mode == "low_disk" %}
+    {% if mode == "read_only" %}
+      {{ warning }}
+    {% elif mode == "low_disk" %}
       Only <code style="background:#000;color:#fff;padding:1px 6px;border-radius:3px;font:700 11px/1.3 ui-monospace,Menlo,Consolas,monospace;text-transform:none;">{{ free_gb }} GiB</code>
       free on <code style="background:#000;color:#fff;padding:1px 6px;border-radius:3px;font:700 11px/1.3 ui-monospace,Menlo,Consolas,monospace;text-transform:none;">DATA_DIR</code>
       — new captures wait for 1 GiB free.

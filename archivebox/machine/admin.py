@@ -145,7 +145,7 @@ class MachineModelAdmin(BaseModelAdmin):
 
 class MachineAdmin(ConfigEditorMixin, MachineModelAdmin):
     def change_view(self, request, object_id, form_url="", extra_context=None):
-        if request.method == "GET" and self.has_change_permission(request):
+        if request.method == "GET" and not getattr(request, "migration_warning", "") and self.has_change_permission(request):
             from archivebox.config.collection import sync_machine_and_file
 
             # A load-balanced request may edit a peer. Only reconcile the
