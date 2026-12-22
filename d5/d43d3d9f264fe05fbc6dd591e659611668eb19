@@ -1,0 +1,33 @@
+archivebox/api/migrations/0010_tag_blocked_snapshots.py
+  s_d23419ef57a14f::t_f29e1c8ae9cb94 15-29,33-34,40-41,45-46,48
+archivebox/api/snapshot_rules.py
+  s_d23419ef57a14f::t_5e4d0c04b0162a 58-62
+archivebox/tests/test_default_rules.py
+  s_37f0b048a8ac91::t_b1ed2969e0b6fc 30-32,34-35,38,43-45,480-487,536,538
+archivebox/tests/test_settings_signal_webhooks.py
+  s_37f0b048a8ac91::t_6e441ebc24bc3d 54,58-67,75-76,78-81
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "d5d43d3d9f264fe05fbc6dd591e659611668eb19",
+  "prompts": {},
+  "sessions": {
+    "s_37f0b048a8ac91": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a29f04-cdc5-7cd0-82eb-0fa2a9ee325c",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    },
+    "s_d23419ef57a14f": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a29f44-3f42-7ae2-8727-b615b7cef8c3",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
