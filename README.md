@@ -78,7 +78,7 @@ The goal is to sleep soundly knowing the part of the internet you care about wil
 <br/>
 <sub>. . . . . . . . . . . . . . . . . . . . . . . . . . . .</sub>
 <br/><br/>
-<img src="https://raw.githubusercontent.com/ArchiveBox/ArchiveBox/dev/publicsite/screenshots/snapshot-view-ytdlp-desktop.png" width="22%" alt="yt-dlp — Saved video" align="top">
+<img src="https://raw.githubusercontent.com/ArchiveBox/ArchiveBox/dev/docs/images/snapshot-view-ytdlp-desktop.png" width="22%" alt="yt-dlp — Sprite Fright with subtitles, playlist and metadata" align="top">
 <img src="https://raw.githubusercontent.com/ArchiveBox/ArchiveBox/dev/docs/images/snapshot-view-googledocs-desktop.png" width="22%" alt="Google Sheets — Saved spreadsheet" align="top">
 <img src="https://raw.githubusercontent.com/ArchiveBox/ArchiveBox/dev/docs/images/snapshot-view-git-desktop.png" width="22%" alt="Git — Saved repository" align="top">
 <img src="https://extension.archivebox.io/screenshots/popup-desktop.png" width="28.6%" alt="ArchiveBox Browser Extension — Save the current page" align="top"/>
@@ -605,7 +605,7 @@ docker run -it -v $PWD:/data archivebox/archivebox:dev add --depth=1 'https://ex
   <i>Instructions: <a href="https://getpocket.com/export">Pocket</a>, <a href="https://pinboard.in/export/">Pinboard</a>, <a href="https://www.instapaper.com/user">Instapaper</a>, <a href="https://shaarli.readthedocs.io/en/master/Usage/#importexport">Shaarli</a>, <a href="https://www.groovypost.com/howto/howto/export-delicious-bookmarks-xml/">Delicious</a>, <a href="https://github.com/csu/export-saved-reddit">Reddit Saved</a>, <a href="https://doc.wallabag.org/en/user/import/wallabagv2.html">Wallabag</a>, <a href="http://help.unmark.it/import-export">Unmark.it</a>, <a href="https://www.addictivetips.com/web/onetab-save-close-all-chrome-tabs-to-restore-export-or-import/">OneTab</a>, <a href="https://github.com/ArchiveBox/ArchiveBox/issues/648">Firefox Sync</a>, <a href="https://github.com/ArchiveBox/ArchiveBox/wiki/Quickstart#2-get-your-list-of-urls-to-archive">and more...</a></i>
 
 
-<img src="https://extension.archivebox.io/screenshots/import-bookmarks-desktop.png" alt="ArchiveBox Browser Extension — Import bookmarks" width="330px" align="right" style="float: right"/>
+<img src="https://raw.githubusercontent.com/ArchiveBox/ArchiveBox/dev/docs/images/add-bulk-import.png" alt="Add URLs — Bulk Import" width="330px" align="right" style="float: right"/>
 
 
 ```bash
