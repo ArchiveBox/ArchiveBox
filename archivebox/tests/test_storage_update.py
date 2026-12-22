@@ -41,7 +41,12 @@ def test_index_only_reads_remote_files_without_restoring_or_rewriting(snapshot, 
     selected = type(snapshot).objects.filter(pk=snapshot.pk)
     (remote / "readability").mkdir(parents=True)
     (remote / "readability/article.txt").write_text("Clementine")
-    rescan_snapshot(snapshot, storages["archive"])
+    with pytest.raises(FileNotFoundError, match="index.jsonl"):
+        rescan_snapshot(snapshot, storages["archive"])
+    assert not File.objects.filter(snapshot=snapshot).exists()
+    # Reproduce the partial inventory created by the old manifest importer.
+    article = remote / "readability/article.txt"
+    File.objects.bulk_create([File(snapshot=snapshot, path=article.relative_to(bucket).as_posix(), size=article.stat().st_size)])
     # The manifest exists in the bucket but has no File row. Only an
     # explicit rescan or the uploader can publish it to other nodes.
     (remote / "index.jsonl").write_text(json.dumps(snapshot.to_json()) + "\n")
@@ -79,6 +84,7 @@ def test_rescan_commits_large_inventories_in_batches(snapshot, bucket):
     assert snapshot.seal()
     remote = bucket / snapshot.output_dir.relative_to(CONSTANTS.ARCHIVE_DIR) / "references"
     remote.mkdir(parents=True)
+    (remote.parent / "index.jsonl").write_text(snapshot.url)
     source = bucket / "notes.txt"
     source.write_text(snapshot.url)
     for number in range(1001):
@@ -91,7 +97,8 @@ def test_rescan_commits_large_inventories_in_batches(snapshot, bucket):
             rescan_snapshot(snapshot, storages["archive"])
         assert sum(query["sql"] == "COMMIT" for query in queries) >= 3
         rows = File.objects.filter(snapshot=snapshot)
-        assert rows.count() == rows.filter(size=source.stat().st_size).count() == 1001
+        assert rows.count() == 1002
+        assert rows.filter(path__endswith=".txt", size=source.stat().st_size).count() == 1001
         prefix = remote.relative_to(bucket).as_posix()
         assert dict(archive_storage().children(prefix)) == {f"{n}.txt": source.stat().st_size for n in range(1001)}
 
@@ -105,6 +112,8 @@ def test_storage_update(snapshot, bucket):
     prefix = root.relative_to(CONSTANTS.ARCHIVE_DIR)
     remote = bucket / prefix / "wget"
     remote.mkdir(parents=True)
+    (remote.parent / "index.jsonl").write_text(snapshot.url)
+    result = snapshot.archiveresult_set.create(plugin="wget", status="succeeded", output_files={"index.html": {}})
     asset = Path(__file__).resolve().parents[2] / "publicsite/assets/icon.png"
     (remote / asset.name).write_bytes(asset.read_bytes())
     (remote / "index.html").write_text(snapshot.url)
@@ -118,6 +127,7 @@ def test_storage_update(snapshot, bucket):
         update_storage(rows, "rescan", batch_size=1)
     # Historical catalogs can contain two rows for a single object.
     key = str(prefix / "wget/index.html")
+    assert File.objects.get(snapshot=snapshot, path=key).archiveresult == result
     File.objects.bulk_create([File(snapshot=snapshot, path=key, size=0)])
     update_storage(rows, "rescan", batch_size=1)
     assert File.objects.filter(snapshot=snapshot, path=key, size=(remote / "index.html").stat().st_size).count() == 2
@@ -145,6 +155,7 @@ def test_snapshot_delete_batches_catalog_and_queues_every_key(snapshot, bucket):
     assert snapshot.seal()
     remote = bucket / snapshot.output_dir.relative_to(CONSTANTS.ARCHIVE_DIR) / "attachments"
     remote.mkdir(parents=True)
+    (remote.parent / "index.jsonl").write_text(snapshot.url)
     for number in range(1001):
         (remote / f"{number}.txt").write_text(snapshot.url)
     rescan_snapshot(snapshot, storages["archive"])
@@ -152,12 +163,13 @@ def test_snapshot_delete_batches_catalog_and_queues_every_key(snapshot, bucket):
     with CaptureQueriesContext(connection) as queries:
         total, counts = snapshot.delete()
     assert sum(query["sql"] == "COMMIT" for query in queries) >= 4
-    assert counts["storage.File"] == 1001 and total == sum(counts.values())
+    assert counts["storage.File"] == 1002 and total == sum(counts.values())
     assert not File.objects.filter(snapshot_id=pk).exists()
     assert Process.objects.filter(worker_type="storage-delete", status="queued").count() == 3
     assert len(list(remote.iterdir())) == 1001
     drain_deletions(storages["archive"])
     assert not list(remote.iterdir())
+    assert not (remote.parent / "index.jsonl").exists()
 
 
 @pytest.mark.django_db(transaction=True)
@@ -362,6 +374,13 @@ def test_storage_migrate_remote_legacy(snapshot, bucket):
     remote = bucket / legacy / "title/title.txt"
     remote.parent.mkdir(parents=True)
     remote.write_text(snapshot.url)
+    import click
+
+    with pytest.raises(click.ClickException):
+        update_storage(selected, "migrate", batch_size=1)
+    assert remote.read_text() == snapshot.url
+    assert not File.objects.filter(snapshot=snapshot).exists()
+    (bucket / legacy / "index.jsonl").write_text(snapshot.url)
     for _ in range(2):
         update_storage(selected, "migrate", batch_size=1)
         snapshot.refresh_from_db()
@@ -1110,7 +1129,7 @@ def test_reconcile_missing_snapshot_index(snapshot, bucket, tmp_path, version, l
 
 @pytest.mark.django_db(transaction=True)
 def test_incomplete_restore_keeps_catalog_migration_discoverable(snapshot, bucket, settings):
-    from archivebox.storage.maintenance import missing_indexes, reconcile_snapshot
+    from archivebox.storage.maintenance import missing_indexes, rescan_snapshot
 
     settings.ARCHIVE_STORAGE_UPLOAD = True
     assert snapshot.seal()
@@ -1126,14 +1145,14 @@ def test_incomplete_restore_keeps_catalog_migration_discoverable(snapshot, bucke
     (current / "title").write_text("occupied")
     storage = archive_storage()
     with pytest.raises(FileExistsError):
-        reconcile_snapshot(snapshot, storage, migrate=True)
+        rescan_snapshot(snapshot, storage, migrate=True, restore=True)
     snapshot.refresh_from_db()
     rows = File.objects.filter(snapshot=snapshot)
     assert rows.count() == 2 and rows.filter(path__endswith="/index.jsonl").exists()
     assert snapshot.fs_version == "0.9.4"
     assert snapshot.pk in {row.pk for row in missing_indexes()}
     (current / "title").unlink()
-    assert reconcile_snapshot(snapshot, storage, migrate=True)
+    assert rescan_snapshot(snapshot, storage, migrate=True, restore=True)
     snapshot.refresh_from_db()
     assert not snapshot.fs_migration_needed
     assert (current / "title/title.txt").read_text() == snapshot.url
@@ -1267,7 +1286,7 @@ def test_upload_migrates_before_registering(snapshot, bucket, version):
 
 @pytest.mark.django_db(transaction=True)
 def test_remote_migration_conflict_and_resume(snapshot, bucket, settings):
-    from archivebox.storage.maintenance import reconcile_snapshot, rescan_snapshot
+    from archivebox.storage.maintenance import reconcile_catalog, rescan_snapshot
 
     snapshot.fs_version = "0.7.2"
     snapshot.save(update_fields=["fs_version"])
@@ -1281,12 +1300,14 @@ def test_remote_migration_conflict_and_resume(snapshot, bucket, settings):
     (current / "content").write_text("other")
     storage = archive_storage()
     settings.ARCHIVE_STORAGE_UPLOAD = False
-    assert not reconcile_snapshot(snapshot, storage)
+    reconcile_catalog(storage)
+    assert not File.objects.filter(snapshot=snapshot).exists()
+    assert (old / "content").read_text() == "first"
     with pytest.raises(ValueError, match="requires storage migration"):
         rescan_snapshot(snapshot, storage)
     settings.ARCHIVE_STORAGE_UPLOAD = True
     with pytest.raises(FileExistsError):
-        reconcile_snapshot(snapshot, storage)
+        rescan_snapshot(snapshot, storage, migrate=True)
     snapshot.refresh_from_db()
     assert snapshot.fs_migration_needed
     assert not File.objects.filter(snapshot=snapshot).exists()
@@ -1294,7 +1315,7 @@ def test_remote_migration_conflict_and_resume(snapshot, bucket, settings):
     assert (current / "content").read_text() == "other"
     assert not (current / "index.json").exists()
     (current / "content").write_text("first")
-    assert reconcile_snapshot(snapshot, storage)
+    assert rescan_snapshot(snapshot, storage, migrate=True)
     assert not list(old.iterdir())
     assert (current / "content").read_text() == "first"
     assert (current / "index.json").read_text() == "{}"

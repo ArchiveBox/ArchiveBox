@@ -12,7 +12,7 @@ from archivebox.config.constants import CONSTANTS
 from archivebox.misc.db import sqlite_immediate_transaction_mode
 
 from .backends import archive_storage, valid_name
-from .inventory import insert_files, manifest_files, snapshot_roots
+from .inventory import insert_files, manifest_files, move_file_rows, snapshot_roots
 from .models import File
 
 logger = logging.getLogger(__name__)
@@ -45,24 +45,9 @@ def remote_files(remote, prefix, *, links=None, listed=None):
                 yield directory + child, remote.size(directory + child)
 
 
-def snapshot_inventory(snapshot, storage):
-    # A remote rescan may never register a timestamp or dashed path, even
-    # temporarily. Migration lists the physical source without using File.
-    if snapshot.fs_migration_needed:
-        raise ValueError(f"Snapshot {snapshot.pk} requires storage migration")
-    prefix = snapshot_roots(snapshot)[0].relative_to(CONSTANTS.ARCHIVE_DIR).as_posix() + "/"
-    remote = storage.remote
-    if hasattr(remote, "snapshot_root") and remote.snapshot_root(prefix[:-1]) != prefix[:-1]:
-        raise ValueError(f"Snapshot {snapshot.pk} requires storage migration")
-    links = set()
-    sizes = dict(remote_files(remote, prefix, links=links))
-    if snapshot.downloaded_at and not sizes.get(prefix + CONSTANTS.JSONL_INDEX_FILENAME):
-        raise FileNotFoundError(f"Missing index.jsonl for {snapshot.pk}")
-    return prefix, sizes, links
-
-
-def reconcile_snapshot(snapshot, storage, *, migrate=False):
-    from django.conf import settings
+def rescan_snapshot(snapshot, storage, *, migrate=False, restore=False):
+    """Register one verified listing under the same claim as uploads and moves."""
+    from archivebox.misc.progress import observe_layout
     from django.utils import timezone
     from .move import move_snapshot
     from .workers import settled, upload_claim
@@ -83,17 +68,16 @@ def reconcile_snapshot(snapshot, storage, *, migrate=False):
             if lost.is_set() or not live.exists():
                 raise OSError(f"Snapshot {snapshot.pk} changed during migration")
 
-        check()
         listed = None
-        if migrate or settings.ARCHIVE_STORAGE_UPLOAD:
-            listed = move_snapshot(remote, prefixes, check=check, require_index=not migrate)
+        if migrate:
+            listed = move_snapshot(remote, prefixes, check=check, require_index=True)
         elif snapshot.fs_migration_needed or hasattr(remote, "snapshot_root") and remote.snapshot_root(prefix[:-1]) != prefix[:-1]:
-            return False
+            raise ValueError(f"Snapshot {snapshot.pk} requires storage migration")
         links = set()
         sizes = dict(remote_files(remote, prefix, links=links, listed=listed))
         index = prefix + CONSTANTS.JSONL_INDEX_FILENAME
         legacy = prefix + CONSTANTS.JSON_INDEX_FILENAME
-        if index not in sizes and sizes.get(legacy) and (migrate or settings.ARCHIVE_STORAGE_UPLOAD):
+        if migrate and index not in sizes and sizes.get(legacy):
             # Convert only the small legacy manifest. The actual outputs
             # stay in object storage throughout the layout migration.
             import tempfile
@@ -111,62 +95,62 @@ def reconcile_snapshot(snapshot, storage, *, migrate=False):
                     if remote.save(index, DjangoFile(body)) != index:
                         raise FileExistsError(index)
                 sizes[index] = remote.size(index)
-        if not sizes.get(index) and not (migrate and sizes and not snapshot.downloaded_at):
-            return False
-        check()
+        # A first upload starts with an empty destination. Never register
+        # a partial tree just because the snapshot lacks a download date.
+        if migrate and not sizes and not links:
+            return None
+        if not sizes.get(index):
+            raise FileNotFoundError(f"Missing index.jsonl for {snapshot.pk}")
+        observe_layout("Storage", snapshot._fs_current_version())
+        recorded_links = register_inventory(snapshot, prefix, sizes, links, lost, live)
+        if restore:
+            # Catalog rows may outlive temporary files removed before upload.
+            # Restore the listed objects and recorded links from this exact
+            # inventory. A failed read of any of them must still fail the command.
+            for name in sizes:
+                storage.restore(name, recorded=False)
+            for name in recorded_links:
+                storage.restore(name, recorded=False)
         # A compact root may already be registered on an older snapshot.
         # Publish the version last so an interrupted batch stays discoverable.
-        rescan_snapshot(snapshot, storage, restore=migrate, inventory=(prefix, sizes, links), claim=lost)
         if snapshot.fs_migration_needed:
             now = timezone.now()
             if lost.is_set() or not live.update(fs_version=snapshot._fs_current_version(), modified_at=now):
                 raise OSError(f"Snapshot {snapshot.pk} changed during migration")
             snapshot.fs_version = snapshot._fs_current_version()
             snapshot.modified_at = now
-        return True
+        return prefix.rstrip("/")
 
 
-def rescan_snapshot(snapshot, storage, *, restore=False, inventory=None, claim=None):
-    from archivebox.misc.progress import observe_layout
-    from .workers import active_upload, settled
-
-    repair = inventory is not None
-    prefix, sizes, links = inventory or snapshot_inventory(snapshot, storage)
-    if sizes:
-        observe_layout("Storage", snapshot._fs_current_version())
+def register_inventory(snapshot, prefix, sizes, links, claim, live):
+    index = prefix + CONSTANTS.JSONL_INDEX_FILENAME
     # Finish reading before writing. Django wraps even a batched bulk_update
     # in a single transaction, so commit each group independently.
     rows = File.objects.filter(snapshot=snapshot)
     seen = set()
+    recorded_links = set()
     changes = []
-    if repair:
-        from .inventory import move_file_rows
-
-        # A moved link verifies its logical path, but its body only contains
-        # a relative target. Preserve the recorded size for those rows.
-        move_file_rows(snapshot, sizes.keys() | links, claim=claim)
+    # Links verify a path, but their stored size describes the link itself.
+    move_file_rows(snapshot, sizes.keys() | links, claim=claim)
     for pk, name, previous in rows.values_list("pk", "path", "size").iterator():
         if name in sizes:
             seen.add(name)
             if sizes[name] != previous:
                 changes.append((pk, name, sizes[name]))
+        elif name in links:
+            recorded_links.add(name)
     changes.extend((None, name, size) for name, size in sizes.items() if name not in seen)
     owners = {}
-    if repair:
-        # Only attach owners to objects actually present. A crash before the
-        # last batch leaves the missing root discoverable on the next pass.
-        index = prefix + CONSTANTS.JSONL_INDEX_FILENAME
-        changes.sort(key=lambda change: change[1] == index)
-        plugins = {name[len(prefix) :].split("/", 1)[0] for pk, name, _ in changes if pk is None and "/" in name[len(prefix) :]}
-        if plugins:
-            results = snapshot.archiveresult_set.filter(plugin__in=plugins).order_by(F("end_ts").desc(nulls_last=True), "-pk")
-            owners = manifest_files(results.values_list("pk", "plugin", "output_files"))
-            owners.pop(CONSTANTS.JSONL_INDEX_FILENAME, None)
+    changes.sort(key=lambda change: change[1] == index)
+    plugins = {name[len(prefix) :].split("/", 1)[0] for pk, name, _ in changes if pk is None and "/" in name[len(prefix) :]}
+    if plugins:
+        results = snapshot.archiveresult_set.filter(plugin__in=plugins).order_by(F("end_ts").desc(nulls_last=True), "-pk")
+        owners = manifest_files(results.values_list("pk", "plugin", "output_files"))
+        owners.pop(CONSTANTS.JSONL_INDEX_FILENAME, None)
 
     using = rows.db
     connection = connections[using]
-    # A restore still needs the busy check when the catalog already matches.
-    for batch in batched(changes, 500) if changes else [()]:
+    for batch in batched(changes, 500):
         updates = [(size, pk) for pk, name, size in batch if pk is not None]
         missing = {
             name: dict(
@@ -180,12 +164,7 @@ def rescan_snapshot(snapshot, storage, *, restore=False, inventory=None, claim=N
             if pk is None
         }
         with sqlite_immediate_transaction_mode(using), transaction.atomic(using=using):
-            live = settled(type(snapshot)).filter(pk=snapshot.pk, fs_version=snapshot.fs_version)
-            if repair:
-                live = live.filter(modified_at=snapshot.modified_at, crawl_id=snapshot.crawl_id)
-            if not live.select_for_update().exists() or (
-                claim.is_set() if claim is not None else active_upload(f"core.snapshot:{snapshot.pk}")
-            ):
+            if claim.is_set() or not live.select_for_update().exists():
                 raise OSError(f"Snapshot {snapshot.pk} is busy")
             if missing:
                 # A backfill may have registered these names during the listing.
@@ -203,18 +182,7 @@ def rescan_snapshot(snapshot, storage, *, restore=False, inventory=None, claim=N
                     )
             elif updates:
                 rows.bulk_update([File(pk=pk, size=size) for size, pk in updates], ["size"])
-    if restore:
-        # Catalog rows may outlive temporary files removed before upload.
-        # Restore the listed objects and recorded links from this exact
-        # inventory. A failed read of any of them must still fail the command.
-        for name in sizes:
-            storage.restore(name, recorded=False)
-        if links:
-            for name, _ in storage.children(prefix):
-                key = prefix + name
-                if key in links and key not in sizes:
-                    storage.restore(key, recorded=False)
-    return prefix.rstrip("/")
+    return recorded_links
 
 
 def pending_deletions():
@@ -283,12 +251,15 @@ def missing_indexes():
 
 
 def reconcile_catalog(storage):
+    from django.conf import settings
     from .workers import UploadBusy
 
     repaired = missing = 0
     for snapshot in missing_indexes():
         try:
-            if reconcile_snapshot(snapshot, storage):
+            if snapshot.fs_migration_needed and not settings.ARCHIVE_STORAGE_UPLOAD:
+                continue
+            if rescan_snapshot(snapshot, storage, migrate=settings.ARCHIVE_STORAGE_UPLOAD):
                 repaired += 1
                 if repaired % 100 == 0:
                     logger.info("Storage catalog reconciled %d snapshots", repaired)
@@ -355,7 +326,7 @@ def update_storage(snapshots, action, *, batch_size):
                 from .inventory import migrate_local
 
                 migrate_local(snapshot)
-                if not reconcile_snapshot(snapshot, storage, migrate=True) and not snapshot.output_dir.is_dir():
+                if not rescan_snapshot(snapshot, storage, migrate=True, restore=True) and not snapshot.output_dir.is_dir():
                     raise FileNotFoundError(snapshot.pk)
             if action in ("upload", "migrate"):
                 if upload_capture(snapshot, storage):
