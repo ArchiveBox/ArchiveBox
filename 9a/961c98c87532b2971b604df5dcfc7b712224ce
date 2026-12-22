@@ -1,0 +1,21 @@
+.github/manual-screenshot-captures.json
+  s_b04ac69eb66b2e::t_4914bb80072d3b 79,81-83
+bin/collect_ui_screenshots.sh
+  s_b04ac69eb66b2e::t_022068cd68817a 749-750,760
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "9a961c98c87532b2971b604df5dcfc7b712224ce",
+  "prompts": {},
+  "sessions": {
+    "s_b04ac69eb66b2e": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a29d20-a616-7503-9762-3436572eee9f",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
