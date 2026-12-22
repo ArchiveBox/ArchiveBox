@@ -280,6 +280,10 @@ def painted_http_server():
             """
             if self.path in ("/?capture=1", "/?capture=2"):
                 index = self.path[-1]
+                if index == "1":
+                    # A render-blocking stylesheet keeps the first Chrome
+                    # surface blank while the other tab can already paint.
+                    body = body.replace(b"</head>", b'<link rel="stylesheet" href="/pending-image/1"></head>')
                 body = body.replace(b"</body>", f'<img src="/pending-image/{index}" alt=""></body>'.encode())
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
@@ -1251,6 +1255,8 @@ class TestLiveProgressView:
     def test_live_progress_keeps_concurrent_snapshot_frames_separate(
         self,
         client,
+        live_server,
+        browser_runtime,
         admin_user,
         crawl,
         painted_http_server,
@@ -1260,6 +1266,9 @@ class TestLiveProgressView:
         import hashlib
 
         import psutil
+        from PIL import Image
+        from playwright.sync_api import expect, sync_playwright
+        from urllib.parse import urlsplit
 
         from archivebox.config.common import get_config
         from archivebox.core.models import Snapshot
@@ -1269,7 +1278,8 @@ class TestLiveProgressView:
 
         resolve_abxpkg_chrome_env(cached_abxpkg_lib_dir)
         machine = Machine.current()
-        machine.config = {**machine.config, "TMP_DIR": str(tmp_path / "local-runtime")}
+        port = urlsplit(live_server.url).port
+        machine.config = {**machine.config, "TMP_DIR": str(tmp_path / "local-runtime"), "BASE_URL": f"http://archivebox.localhost:{port}"}
         machine.save(update_fields=["config"])
         config = {
             "PLUGINS": "chrome,chrome_screencast",
@@ -1284,14 +1294,17 @@ class TestLiveProgressView:
             "TIMEOUT": 90,
         }
         Crawl.objects.filter(pk=crawl.pk).update(status=Crawl.StatusChoices.STARTED, retry_at=timezone.now(), config=config)
+        # Breadth-first crawls serialize URLs on a host. Reach the same
+        # HTTP barrier via two hosts so both real Chrome tabs can paint.
+        urls = [painted_http_server.url] * 2 + [painted_http_server.url.replace("127.0.0.1", "localhost")]
         snapshots = [
             Snapshot.objects.create(
                 crawl=crawl,
-                url=f"{painted_http_server.url}?capture={index}",
+                url=f"{url}?capture={index}",
                 config=config,
                 retry_at=timezone.now(),
             )
-            for index in range(3)
+            for index, url in enumerate(urls)
         ]
         # The first capture must finish even if the runner starts out serial.
         # The remaining two hold their load events at the HTTP server so
@@ -1319,7 +1332,12 @@ class TestLiveProgressView:
             active = list(zip(snapshots[1:], frames[1:], strict=True))
 
             def both_captures_are_waiting():
-                return all(event.is_set() for event in painted_http_server.pending_images) and all(frame.is_file() for _, frame in active)
+                if not all(event.is_set() for event in painted_http_server.pending_images) or not all(
+                    frame.is_file() for _, frame in active
+                ):
+                    return False
+                with Image.open(frames[2]) as painted:
+                    return any(low != high for low, high in painted.getextrema())
 
             while time.monotonic() < deadline and not both_captures_are_waiting():
                 assert not errors, errors
@@ -1346,7 +1364,7 @@ class TestLiveProgressView:
             assert all(writer.status() == psutil.STATUS_STOPPED for writer in writers)
             assert all(frame.read_bytes().startswith(b"\xff\xd8\xff") for _, frame in active)
             client.force_login(admin_user)
-            response = client.get("/progress.json", HTTP_HOST=ADMIN_TEST_HOST)
+            response = client.get("/progress.json", HTTP_HOST=f"admin.archivebox.localhost:{port}")
             assert response.status_code == 200, response.content
             active_crawl = next(item for item in response.json()["active_crawls"] if item["id"] == str(crawl.pk))
             # Queued rows use the public progress API's compact list form.
@@ -1356,12 +1374,42 @@ class TestLiveProgressView:
                 assert rows[str(snapshot.pk)]["status"] == "started"
                 url = rows[str(snapshot.pk)]["screencast_url"]
                 assert url.split("?")[0] == f"/api/v1/core/snapshot/{snapshot.pk}/screencast.jpg"
-                image = client.get(url, HTTP_HOST=ADMIN_TEST_HOST)
+                image = client.get(url, HTTP_HOST=f"admin.archivebox.localhost:{port}")
                 assert image.status_code == 200
                 assert b"".join(image.streaming_content) == frame.read_bytes()
                 urls.append(url)
             assert len(set(urls)) == 2
             assert active_crawl["screencast_url"] in urls
+            # Both tabs have frames, but neither has completed navigation.
+            # Even a busy collection needs an initial frame before screenshots exist.
+            busy = client.get(
+                "/progress.json",
+                {"screenshots": "1", "expanded_crawl": ""},
+                HTTP_HOST=f"admin.archivebox.localhost:{port}",
+            ).json()
+            assert {tab["id"]: tab["screencast_url"].split("?")[0] for tab in busy["screencasts"]} == {
+                str(snapshot.pk): rows[str(snapshot.pk)]["screencast_url"].split("?")[0] for snapshot, _ in active
+            }
+            with Image.open(frames[1]) as blank:
+                assert all(low == high for low, high in blank.getextrema())
+            with sync_playwright() as playwright:
+                browser = playwright.chromium.launch(
+                    executable_path=str(browser_runtime["chrome_binary"]),
+                    args=browser_runtime["chrome_args"],
+                )
+                page = browser.new_page(viewport={"width": 1440, "height": 900}, reduced_motion="reduce")
+                page.goto(f"http://admin.archivebox.localhost:{port}/admin/login/?next=/admin/")
+                page.locator("#id_username").fill(admin_user.username)
+                page.locator("#id_password").fill("testpassword")
+                page.locator('input[type="submit"]').click()
+                toggle = page.locator("#progress-collapse")
+                if toggle.get_attribute("aria-expanded") == "false":
+                    toggle.click()
+                pane = page.locator("#screencast-panel")
+                expect(pane.locator(".viewport img")).to_be_visible()
+                expect(pane.locator(".omnibox")).to_have_text(snapshots[2].url)
+                assert str(snapshots[2].pk) in pane.locator(".viewport img").get_attribute("src")
+                browser.close()
         finally:
             try:
                 for writer in writers:
@@ -1827,6 +1875,13 @@ class TestLiveProgressView:
         assert len(active_crawl["active_snapshots"]) == 20
         assert active_crawl["active_snapshots"][0]["id"] == str(snapshot.pk)
         assert active_crawl["active_snapshots"][0]["worker_state"] == "running"
+
+        visible = [item["id"] for item in active_crawl["active_snapshots"]]
+        parked = Snapshot.objects.filter(crawl=snapshot.crawl).exclude(pk__in=visible).first()
+        Snapshot.objects.filter(pk=parked.pk).update(modified_at=timezone.now())
+        updated = client.get(reverse("live_progress"), {"expanded_crawl": str(snapshot.crawl_id)}, HTTP_HOST=ADMIN_TEST_HOST).json()
+        refreshed = next(item for item in updated["active_crawls"] if item["id"] == str(snapshot.crawl_id))
+        assert [item["id"] for item in refreshed["active_snapshots"]] == visible
 
     def test_live_progress_keeps_started_snapshots_in_a_stable_order_while_heartbeats_move_modified_at(
         self,

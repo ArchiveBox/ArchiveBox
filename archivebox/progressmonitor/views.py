@@ -455,11 +455,12 @@ def live_progress_view(request, *, authorized_snapshot=None):
             _rank, started_at, plugin, machine = preview
             # File existence/freshness belongs to the image request, never to
             # the one-second JSON poll (archive storage may be remote).
-            from archivebox.config.constants import CONSTANTS
             from archivebox.misc.db import is_postgres
 
             route = preview_routes[plugin]
-            if plugin == "chrome_screencast" and machine != CONSTANTS.MACHINE_ID and is_postgres():
+            # The balancer can send the JPEG request to a different server
+            # than this poll. Address the runner even when this poll is local.
+            if plugin == "chrome_screencast" and is_postgres():
                 route = "api-1:peer_screencast"
             path = reverse(route, kwargs={"snapshot_id": snapshot_id})
             rel = f"{path}?v={int(now.timestamp())}&after={started_at.timestamp()}&machine={machine}"
@@ -807,9 +808,9 @@ def live_progress_view(request, *, authorized_snapshot=None):
         snapshots = []
         for rows, limit, total in started_windows:
             if total > limit and running_snapshot_ids:
-                rows = rows.alias(live=Q(pk__in=running_snapshot_ids)).order_by("-live", "-modified_at")
+                rows = rows.alias(live=Q(pk__in=running_snapshot_ids)).order_by("-live", "id")
             else:
-                rows = rows.order_by("-modified_at")
+                rows = rows.order_by("id" if expanded_crawl is not None else "-modified_at")
             snapshots.extend(sorted(rows.values(*started_snapshot_fields)[:limit], key=lambda row: row["id_str"]))
         snapshots.extend(queued_snapshots)
         for snapshot in snapshots:
@@ -1432,7 +1433,7 @@ def live_progress_view(request, *, authorized_snapshot=None):
                         screenshots[key] = (result.plugin, path)
                 if screenshots:
                     preview_ids.add(max(loaded_at, key=loaded_at.get))
-            elif running_previews:
+            if running_previews and not screenshots:
                 # A cast starts before Chrome navigates. Even with every crawl
                 # collapsed, fetch just the last successful load per live tab.
                 # Ignore results from an earlier attempt at the same snapshot.
@@ -1494,7 +1495,7 @@ def live_progress_view(request, *, authorized_snapshot=None):
                             "crawl_id": str(row["crawl_id"]),
                             "title": row["title"] or live_previews.get(f"live:{key}", (0, "", ""))[1],
                             "url": row["url"],
-                            "screencast_url": "" if screenshots_only else screencast_frame_url(key),
+                            "screencast_url": "" if image_url else screencast_frame_url(key),
                             "preview_url": image_url,
                             "loaded_at": loaded_at.get(key),
                             "screencast_link": snapshot_view_url(row),

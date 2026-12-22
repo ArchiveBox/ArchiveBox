@@ -350,6 +350,7 @@
     let expandedCrawl = 'auto';
     let settingsCrawl = '';
     let selectedTab;
+    let pinnedTab;
     let frameKey = '';
     let pendingFrame;
     let followUntil = 0;
@@ -376,42 +377,61 @@
         placeholderTitle.textContent = title;
     }
 
-    // Keep only the selected tab decoding. A delayed response from an older
-    // selection must never paint under a different URL, even after A → B → A.
+    // An attached Chrome target can send valid JPEGs of its initial background
+    // (light or dark) for the whole network wait. Conversely a page can paint
+    // long before its load event. Check the first decoded surface only.
+    function hasPaint(image) {
+        const canvas = document.createElement('canvas');
+        canvas.width = canvas.height = 64;
+        const ctx = canvas.getContext('2d');
+        ctx.drawImage(image, 0, 0, 64, 64);
+        const pixels = new Uint32Array(ctx.getImageData(0, 0, 64, 64).data.buffer);
+        return pixels.some(pixel => pixel !== pixels[0]);
+    }
+
     async function loadScreencastFrame(tab = selectedTab, refresh = false) {
         if (!selectedTab || pendingFrame || !detailsVisible() || !frameOnScreen || !monitor.isConnected) return;
-        const source = tab.preview_url || tab.screencast_url;
-        if (!source || (tab.screencast_url && useScreenshots())) return;
-        // A new capture clears the viewport. Between captures the same
-        // saved image needs no frame polling or repeated decoding.
-        if (tab.preview_url && !refresh && tab.id === selectedTab.id && placeholder.hidden) return;
-        const url = new URL(source, location.href);
-        if (!tab.preview_url || refresh) url.searchParams.set('v', Date.now());
-        const image = new Image();
-        pendingFrame = image;
-        image.alt = tab.preview_url ? 'Saved screenshot' : 'Live view of the selected server tab';
-        image.src = url.href;
-        try {
-            await image.decode();
-            if (pendingFrame !== image || !detailsVisible() || !frameOnScreen || !monitor.isConnected) return;
-            // Switch the label and image together. A new tab may still be
-            // starting Chrome, so keep the current frame until decode succeeds.
-            if (tab.id !== selectedTab.id) {
-                if (!canFollowTabs() || !openTabs.some(item => item.id === tab.id && item.loaded_at === tab.loaded_at)) return;
-                updateScreencastPanel(latestTree, tab.id, true);
+        // Take one initial live frame even on busy collections. Once visible,
+        // let saved screenshots take over without streaming between captures.
+        if (placeholder.hidden && !refresh && (tab.preview_url ? tab.id === selectedTab.id : useScreenshots())) return;
+        const first = !placeholder.hidden && !refresh && !pinnedTab;
+        const candidates = [tab];
+        if (first) {
+            candidates.push(...openTabs.filter(other => other.id !== tab.id &&
+                (!expandedCrawl || expandedCrawl === 'auto' || other.crawl_id === tab.crawl_id)));
+        }
+        // Decode one at a time and stop on first paint. A tab click or a new
+        // capture invalidates the outstanding request, even after A → B → A.
+        for (const candidate of candidates) {
+            const source = candidate.preview_url || candidate.screencast_url;
+            if (!source) continue;
+            const url = new URL(source, location.href);
+            if (!candidate.preview_url || refresh) url.searchParams.set('v', Date.now());
+            const image = new Image();
+            pendingFrame = image;
+            image.alt = candidate.preview_url ? 'Saved screenshot' : 'Live view of the selected server tab';
+            image.src = url.href;
+            const decoded = await image.decode().then(() => true, () => false);
+            if (pendingFrame !== image) return;
+            pendingFrame = null;
+            if (!detailsVisible() || !frameOnScreen || !monitor.isConnected) return;
+            if (!decoded) continue;
+            if ((!placeholder.hidden || candidate.id !== selectedTab.id) && candidate.screencast_url &&
+                url.origin === location.origin && !hasPaint(image)) continue;
+            if (candidate.id !== selectedTab.id) {
+                if (pinnedTab || (!first && !canFollowTabs())) return;
+                if (!openTabs.some(item => item.id === candidate.id && item.loaded_at === candidate.loaded_at)) continue;
+                updateScreencastPanel(latestTree, candidate.id, true);
             }
             const previous = viewport.querySelector('img');
             if (previous) previous.replaceWith(image);
             else viewport.append(image);
             placeholder.hidden = true;
-            if (tab.loaded_at) followedLoads.set(tab.id, tab.loaded_at);
+            if (candidate.loaded_at) followedLoads.set(candidate.id, candidate.loaded_at);
             paintLivePreview(image);
-        } catch {
-            // A live hook may be listed before Chrome publishes its first JPEG.
-            if (pendingFrame === image && !placeholder.hidden) placeholderTitle.textContent = tab.preview_url ? 'Waiting for screenshot' : 'Waiting for frame';
-        } finally {
-            if (pendingFrame === image) pendingFrame = null;
+            return;
         }
+        if (!placeholder.hidden) placeholderTitle.textContent = tab.preview_url ? 'Waiting for screenshot' : 'Waiting for frame';
     }
 
     // Reuse the already decoded frame while waiting for a saved preview.
@@ -492,9 +512,15 @@
             picker.querySelector(`option[value="${button.dataset.targetId}"]`).remove();
             button.parentElement.remove();
         }
-        selectedTab = openTabs.find(tab => tab.id === (preferredId || previous?.id))
-            || openTabs.find(tab => tab.crawl_id === expandedCrawl)
-            || openTabs.reduce((latest, tab) => (tab.loaded_at || 0) > (latest?.loaded_at || 0) ? tab : latest, openTabs[0]);
+        // Chrome attaches to about:blank before navigation. An open tab
+        // alone says nothing about which page has actually loaded.
+        const inCrawl = openTabs.filter(tab => tab.crawl_id === expandedCrawl);
+        const candidates = inCrawl.length ? inCrawl : openTabs;
+        const ready = candidates.reduce((latest, tab) => (tab.loaded_at || 0) > (latest?.loaded_at || 0) ? tab : latest, null);
+        const previousTab = candidates.find(tab => tab.id === previous?.id);
+        if (!openTabs.some(tab => tab.id === pinnedTab)) pinnedTab = null;
+        selectedTab = openTabs.find(tab => tab.id === (preferredId || pinnedTab))
+            || (placeholder.hidden && previousTab) || ready || previousTab || candidates[0];
         refreshFrame.disabled = !(selectedTab?.screencast_url || selectedTab?.preview_url);
         for (const button of tabs.querySelectorAll('.tab')) {
             const active = button.dataset.targetId === selectedTab?.id;
@@ -547,6 +573,7 @@
     }
 
     function selectCrawl(id, tabId) {
+        pinnedTab = tabId;
         const changed = id !== expandedCrawl;
         expandedCrawl = id;
         updateScreencastPanel(latestTree, tabId);
@@ -1139,6 +1166,12 @@
         if (!data.active_crawls || !detailsVisible()) return;
 
         badgeIcons = new Map(Object.entries(data.badge_icons || {}));
+        // Rank running hooks first on entry. Subsequent hook starts and
+        // exits must not move a surviving card out from under the pointer.
+        const positions = new Map((latestTree?.active_crawls || []).flatMap(c => c.active_snapshots)
+            .map((row, index) => [row.id || row[0], index]));
+        const rank = row => Array.isArray(row) ? Infinity : positions.get(row.id) ?? positions.size;
+        for (const crawl of data.active_crawls) crawl.active_snapshots.sort((a, b) => rank(a) - rank(b));
         latestTree = data;
         // Keep media across polls, but release finished and collapsed cards.
         const visibleIds = new Set(data.active_crawls.flatMap(crawl => crawl.active_snapshots.map(snapshot => snapshot.id)));
@@ -1308,10 +1341,10 @@
         }
         if (pendingFrame || !selectedTab || !frameOnScreen || !detailsVisible()) return;
         let next;
-        if (openTabs.length > 1 && canFollowTabs()) {
-            // Several workers may finish navigation in the same poll. Give
-            // each load a turn at the normal frame rate, newest first.
-            const live = openTabs.filter(tab => tab.loaded_at);
+        if (openTabs.length > 1 && canFollowTabs() && (!placeholder.hidden || performance.now() >= followUntil)) {
+            // Several workers may finish navigation together. Keep the
+            // current view for its full turn before following a new load.
+            const live = openTabs.filter(tab => tab.loaded_at && (!useScreenshots() || tab.preview_url));
             for (const tab of live) {
                 if (followedLoads.get(tab.id) !== tab.loaded_at && (!next || tab.loaded_at > next.loaded_at)) next = tab;
             }
@@ -1319,7 +1352,7 @@
                 // A missing JPEG must not block the other loads. Rotation
                 // below will revisit this tab while the cast is still live.
                 followedLoads.set(next.id, next.loaded_at);
-            } else if (selectedTab.screencast_url && live.length && performance.now() >= followUntil) {
+            } else if (selectedTab.screencast_url && live.length) {
                 const index = live.findIndex(tab => tab.id === lastTriedTab);
                 next = live[(index + 1) % live.length];
             }
@@ -1448,8 +1481,7 @@
         if (header && !event.target.closest('a, button:not(.crawl-toggle)')) {
             const id = header.closest('.crawl-item').dataset.crawlId;
             const opening = header.querySelector('.crawl-toggle').getAttribute('aria-expanded') === 'false';
-            const tab = latestTree.screencasts?.find(item => item.crawl_id === id);
-            selectCrawl(opening ? id : '', opening ? tab?.id : undefined);
+            selectCrawl(opening ? id : '');
             return;
         }
         const expansion = event.target.closest('a[data-expand-progress-snapshots]');
