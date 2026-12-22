@@ -16,7 +16,7 @@
 
 **ArchiveBox is a self-hosted app that lets you preserve content from websites in a variety of formats.**
 
-<img src="https://windows.archivebox.io/screenshots/Outputs.png" alt="Snapshot detail page with saved outputs" width="42%" align="right" style="float: right"/>
+<img src="https://app.archivebox.io/screenshots/images/macos/snapshot-detail.png" alt="Snapshot detail page with saved outputs" width="42%" align="right" style="float: right"/>
 
 We aim to make your data immediately useful, and kept in formats that other programs can read directly. As output, we save standard HTML, PNG, PDF, TXT, JSON, WARC, SQLite, all guaranteed to be readable for decades to come. ArchiveBox also has a CLI, REST API, and webhooks so you can set up integrations with other services.
 
@@ -1093,7 +1093,7 @@ Because ArchiveBox is designed to ingest a large volume of URLs with multiple co
 </tr>
 <tr>
 <td>
-<img src="https://windows.archivebox.io/screenshots/Snapshots.png" alt="ArchiveBox for Windows — Library" width="210px">
+<img src="https://windows.archivebox.io/screenshots/Add.png" alt="ArchiveBox for Windows — Add URLs" width="210px">
 </td>
 <td>
 <img src="https://archivebox.io/screenshots/snapshot-view-forumdl-desktop.png" alt="ForumDL — Saved discussion" width="210px">
