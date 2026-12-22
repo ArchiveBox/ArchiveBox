@@ -59,13 +59,15 @@ def test_original_replay_and_export_use_declared_saved_outputs(client, saved_sit
         assert (snapshot.output_dir / plugin / "content.html").read_bytes() == body
 
 
-def test_wget_mirror_resources_use_native_snapshot_replay(client, crawl, httpserver, tmp_path):
+def test_wget_mirror_resources_use_native_snapshot_replay(admin_client, crawl, httpserver, tmp_path):
     import os
     from urllib.parse import urlsplit
 
     from abx_plugins.plugins.base.testing import install_required_binary_from_config, run_hook_and_parse
+    from django.test import Client
+
     from archivebox.core.models import Snapshot
-    from archivebox.core.routes_util import build_snapshot_url
+    from archivebox.core.routes_util import build_snapshot_url, get_admin_host
 
     body = b"body { color: rebeccapurple; }"
     httpserver.expect_request("/").respond_with_data(
@@ -83,6 +85,16 @@ def test_wget_mirror_resources_use_native_snapshot_replay(client, crawl, httpser
     css = next((snapshot.output_dir / "wget").rglob("style.css"))
     assert css.read_bytes() == body
     target = urlsplit(build_snapshot_url(str(snapshot.pk), "style.css"))
+    # Local captures are private, so obtain the same replay grant as the viewer.
+    assert snapshot.permissions == "private"
+    grant = admin_client.get(
+        f"/admin/core/snapshot/replay-auth/?snapshot={snapshot.pk}&next={target.path}",
+        HTTP_HOST=get_admin_host(),
+    )
+    assert grant.status_code == 302
+    approved = urlsplit(grant["Location"])
+    client = Client()
+    assert client.get(f"{approved.path}?{approved.query}", HTTP_HOST=approved.netloc).status_code == 302
     response = client.get(target.path, HTTP_HOST=target.netloc)
     assert response.status_code == 200, (response.status_code, record, css)
     assert b"".join(response.streaming_content) == body

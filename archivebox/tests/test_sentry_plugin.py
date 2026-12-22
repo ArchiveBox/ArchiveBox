@@ -470,7 +470,7 @@ print(json.dumps(ids))
     assert all(span.end_time_unix_nano > span.start_time_unix_nano for span in server_spans)
 
 
-def test_sentry_replay_phases_annotate_the_existing_http_span(initialized_archive, httpserver, recursive_test_site):
+def test_sentry_replay_phases_annotate_the_existing_http_span(initialized_archive, httpserver):
     httpserver.expect_request("/api/1/envelope/", method="POST").respond_with_json({})
     httpserver.expect_request("/api/1/integration/otlp/v1/traces/", method="POST").respond_with_data(
         b"",
@@ -497,7 +497,7 @@ from archivebox.crawls.models import Crawl
 from archivebox.misc.replay_open import scan_directory_entries
 from archivebox.misc.serve_static import _open_archive_path, _render_directory_index, _resolve_contained_path
 
-url = os.environ['REPLAY_TEST_CAPTURE_URL']
+url = 'https://news.ycombinator.com/'
 user = get_user_model().objects.create_user(username='sentry-replay')
 crawl = Crawl.objects.create(urls=url, created_by=user)
 snapshot = Snapshot.objects.create(url=url, crawl=crawl, config={'PERMISSIONS': 'public'})
@@ -631,7 +631,6 @@ print(json.dumps(span_ids))
             "SENTRY_ENABLED": "true",
             "SENTRY_DSN": httpserver.url_for("/1").replace("http://", "http://public@"),
             "SENTRY_TRACES_SAMPLE_RATE": "1",
-            "REPLAY_TEST_CAPTURE_URL": recursive_test_site["root_url"],
         },
         timeout=80,
         check=False,

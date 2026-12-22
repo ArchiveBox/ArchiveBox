@@ -254,7 +254,7 @@ def test_legacy_proof_cards_and_viewers_on_canonical_snapshot_origin(snapshot, l
         results[plugin] = result
     assert {output["name"] for output in snapshot.get_html_details_context()["archiveresults"]} >= set(paths)
 
-    other = Snapshot.objects.create(url="https://other.example", crawl=snapshot.crawl)
+    other = Snapshot.objects.create(url="https://news.ycombinator.com/", crawl=snapshot.crawl)
     other.permissions = "public"
     other.save(update_fields=["permissions"])
     foreign_path = (

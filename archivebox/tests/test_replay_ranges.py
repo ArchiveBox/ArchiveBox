@@ -4,20 +4,20 @@ import hashlib
 import os
 import zipfile
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import urlencode, urlsplit
 
 import pytest
 from abx_plugins import get_plugins_dir
 from playwright.sync_api import sync_playwright
 
 from archivebox.core.models import ArchiveResult
-from archivebox.core.routes_util import build_snapshot_url
+from archivebox.core.routes_util import build_snapshot_url, get_admin_host
 from archivebox.machine.models import Machine
 from archivebox.tests.conftest import resolve_abxpkg_binary_env
 
 
 @pytest.mark.django_db(transaction=True)
-def test_replay_ranges_share_reads_preserve_bytes_and_recover(snapshot, live_server, browser_runtime):
+def test_replay_ranges_share_reads_preserve_bytes_and_recover(snapshot, admin_client, live_server, browser_runtime):
     resolve_abxpkg_binary_env(browser_runtime["lib_dir"], deps_from=Path(get_plugins_dir()) / "archivewebpage/config.json")
     port = urlsplit(live_server.url).port
     machine = Machine.current()
@@ -52,6 +52,11 @@ def test_replay_ranges_share_reads_preserve_bytes_and_recover(snapshot, live_ser
         output_files={output.name: {"size": len(raw), "mimetype": "application/wacz"}},
     )
     url = build_snapshot_url(str(snapshot.id), "archivewebpage/archivewebpage.wacz") + "?preview=1"
+    # The recorded page runs on localhost, so the browser needs a private replay grant.
+    assert snapshot.permissions == "private"
+    params = urlencode({"snapshot": snapshot.id, "next": urlsplit(url)._replace(scheme="", netloc="").geturl()})
+    grant = admin_client.get(f"/admin/core/snapshot/replay-auth/?{params}", HTTP_HOST=get_admin_host())
+    assert grant.status_code == 302
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(
             executable_path=str(browser_runtime["chrome_binary"]),
@@ -67,7 +72,8 @@ def test_replay_ranges_share_reads_preserve_bytes_and_recover(snapshot, live_ser
                 ),
             )
             page = context.new_page()
-            page.goto(url, wait_until="load")
+            page.goto(grant["Location"], wait_until="load")
+            assert page.url == url
             page.wait_for_function("window.archiveboxReplayReady && !window.archiveboxReplayError")
             replay = next(frame for frame in page.frames if "/replay/w/" in frame.url)
             assert "Outside iframe" in replay.locator("body").inner_text()

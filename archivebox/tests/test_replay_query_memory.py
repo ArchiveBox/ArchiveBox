@@ -30,14 +30,14 @@ def test_replay_candidates_do_not_duplicate_crawl_intake(archivebox_daemon_serve
     saved = b"The newest public capture, not the newer private capture.\n"
     with use_archivebox_db(server.data_dir):
         owner_user = get_user_model().objects.create_user(username="replay-memory-owner")
-        crawl = Crawl.objects.create(urls="https://memory.example/", created_by=owner_user, status="sealed", retry_at=None)
+        crawl = Crawl.objects.create(urls="https://news.ycombinator.com/", created_by=owner_user, status="sealed", retry_at=None)
         bookmarked_at = timezone.now().replace(hour=0, minute=0, second=0, microsecond=0)
         # Different domains exercise the owner alias's Python-side filtering.
         # Original-domain replay still has 128 matching candidates to examine.
         snapshots = [
             Snapshot(
                 crawl=crawl,
-                url=f"https://{'memory.example' if index < 128 else 'other.example'}/item/{index}",
+                url=f"https://{'news.ycombinator.com' if index < 128 else 'www.djangoproject.com'}/item/{index}",
                 timestamp=str(1700000000 + index),
                 bookmarked_at=bookmarked_at + timedelta(seconds=index),
                 status="sealed",
@@ -50,7 +50,7 @@ def test_replay_candidates_do_not_duplicate_crawl_intake(archivebox_daemon_serve
         selected = snapshots[127]
         private = Snapshot.objects.create(
             crawl=crawl,
-            url="https://memory.example/private",
+            url="https://news.ycombinator.com/private",
             timestamp="1700001000",
             bookmarked_at=bookmarked_at + timedelta(seconds=1000),
             status="sealed",
@@ -58,21 +58,21 @@ def test_replay_candidates_do_not_duplicate_crawl_intake(archivebox_daemon_serve
             config={"PERMISSIONS": "private"},
         )
         for snapshot, content in ((selected, saved), (private, b"Private capture must not be selected.\n")):
-            payload = snapshot.output_dir / "responses" / "memory.example" / "probe.txt"
+            payload = snapshot.output_dir / "responses" / "news.ycombinator.com" / "probe.txt"
             payload.parent.mkdir(parents=True)
             payload.write_bytes(content)
         owner = "web" if crawl.created_by.username == "system" else crawl.created_by.username
         snapshot_host = get_snapshot_host(str(selected.id), overrides={"BASE_URL": "http://archivebox.localhost"})
-        replay_path = "/responses/memory.example/probe.txt"
+        replay_path = "/responses/news.ycombinator.com/probe.txt"
         if route.startswith("legacy-"):
-            path = "/archive/170000" if route == "legacy-timestamp" else "/archive/memory.example"
+            path = "/archive/170000" if route == "legacy-timestamp" else "/archive/news.ycombinator.com"
             expected_location = None
         elif route == "original-domain":
-            path = "/original/memory.example/probe.txt"
+            path = "/original/news.ycombinator.com/probe.txt"
             expected_location = f"http://{snapshot_host}{replay_path}"
         else:
             date_prefix = f"{bookmarked_at:%Y%m%d}/" if route == "owner-date-domain" else ""
-            path = f"/{owner}/{date_prefix}memory.example"
+            path = f"/{owner}/{date_prefix}news.ycombinator.com"
             expected_location = f"/{selected.archive_path_from_db}"
         crawl_id = crawl.id
 
@@ -134,16 +134,16 @@ def test_replay_candidates_do_not_duplicate_crawl_intake(archivebox_daemon_serve
 
 
 @pytest.mark.django_db(transaction=True)
-@pytest.mark.parametrize("domain", ["memory.example", "absent.example"])
+@pytest.mark.parametrize("domain", ["news.ycombinator.com", "absent.example"])
 def test_owner_domain_lookup_keeps_large_history_bounded(archivebox_daemon_server, domain):
     server = archivebox_daemon_server(SEARCH_BACKEND_ENGINE="sqlite", BASE_URL="http://archivebox.localhost")
     worker = psutil.Process(server.wait_for_workers(("worker_uvicorn",))["worker_uvicorn"]["pid"])
     with use_archivebox_db(server.data_dir):
         owner = get_user_model().objects.create_user(username="large-history-owner")
-        crawl = Crawl.objects.create(created_by=owner, urls="https://memory.example/", status="sealed", retry_at=None)
+        crawl = Crawl.objects.create(created_by=owner, urls="https://news.ycombinator.com/", status="sealed", retry_at=None)
         selected = Snapshot.objects.create(
             crawl=crawl,
-            url="https://memory.example/newest",
+            url="https://news.ycombinator.com/newest",
             timestamp="1700000000",
             bookmarked_at=timezone.now(),
             status="sealed",
@@ -166,7 +166,7 @@ def test_owner_domain_lookup_keeps_large_history_bounded(archivebox_daemon_serve
                 [
                     Snapshot(
                         crawl_id=crawl_id,
-                        url=f"https://history.example/item/{index}",
+                        url=f"https://1.1.1.1/item/{index}",
                         timestamp=str(1700000001 + index),
                         bookmarked_at=older,
                         status="sealed",

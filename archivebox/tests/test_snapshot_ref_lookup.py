@@ -119,11 +119,12 @@ def test_unknown_short_numeric_snapshot_reference_returns_404(client):
 def test_legacy_archive_incomplete_ids_use_discovery_permissions(client, crawl, django_user_model, viewer, permissions, numeric):
     snapshot = Snapshot.objects.create(
         id=uuid.UUID("12345678912371238123456789123456" if numeric else "12345678abcd7abc8abcabcdef012345"),
-        url="https://legacy-hidden.example/secret",
+        url="https://archivebox.io/legacy-hidden/secret",
         title="Legacy hidden capture",
         crawl=crawl,
         config={"PERMISSIONS": permissions},
     )
+    assert snapshot.permissions == permissions
     if viewer != "anonymous":
         user = django_user_model.objects.create_user(username="legacy-viewer", password="testpassword", is_staff=viewer == "staff")
         assert client.login(username=user.username, password="testpassword")
@@ -192,13 +193,14 @@ def test_legacy_archive_ambiguous_ids_only_list_discoverable_snapshots(client, c
         Snapshot.objects.create(
             id=uuid.UUID(f"12345678abcd7abc8abc{index:012x}"),
             timestamp=f"1792583912.{index:06d}",
-            url=f"https://legacy-{index}.example/secret",
+            url=f"https://archivebox.io/legacy-{index}/secret",
             title=f"Legacy capture {index}",
             crawl=crawl,
             config={"PERMISSIONS": permissions},
         )
         for index, permissions in enumerate(["public"] * public_count + ["unlisted", "private"], start=1)
     ]
+    assert [snapshot.permissions for snapshot in snapshots] == ["public"] * public_count + ["unlisted", "private"]
     if viewer != "anonymous":
         user = django_user_model.objects.create_user(username="legacy-viewer", password="testpassword", is_staff=viewer == "staff")
         if viewer == "owner":
@@ -207,7 +209,7 @@ def test_legacy_archive_ambiguous_ids_only_list_discoverable_snapshots(client, c
         assert client.login(username=user.username, password="testpassword")
 
     privileged = viewer == "staff" and host.startswith("admin.")
-    for reference in ("12345678", "12345678abcd", "1792583912", "legacy-"):
+    for reference in ("12345678", "12345678abcd", "1792583912", "archivebox.io"):
         response = client.get(f"/archive/{reference}", HTTP_HOST=host)
         assert "private" in response.headers["Cache-Control"]
         assert "no-store" in response.headers["Cache-Control"]
