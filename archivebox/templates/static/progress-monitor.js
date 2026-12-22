@@ -339,6 +339,11 @@
     }
 
     const tabs = screencastPanel.querySelector('.tabs');
+    const picker = screencastPanel.querySelector('.open-preview select');
+    const previousTab = screencastPanel.querySelector('.previous-tab');
+    const nextTab = screencastPanel.querySelector('.next-tab');
+    const refreshFrame = screencastPanel.querySelector('.refresh-frame');
+    let openTabs = [];
     const omnibox = screencastPanel.querySelector('.omnibox');
     const viewport = screencastPanel.querySelector('.viewport');
     const placeholder = viewport.querySelector('.screencast-placeholder');
@@ -376,7 +381,7 @@
             // Switch the label and image together. A new tab may still be
             // starting Chrome, so keep the current frame until decode succeeds.
             if (tab.id !== selectedTab.id) {
-                if (!latestTree.screencasts?.some(item => item.id === tab.id) || (expandedCrawl && expandedCrawl !== 'auto')) return;
+                if (!openTabs.some(item => item.id === tab.id) || (expandedCrawl && expandedCrawl !== 'auto')) return;
                 updateScreencastPanel(latestTree, tab.id, true);
             }
             const previous = viewport.querySelector('img');
@@ -413,14 +418,13 @@
     function updateScreencastPanel(data, preferredId, decoded = false) {
         const previews = data.screencasts || [];
         const previous = selectedTab;
-        selectedTab = previews.find(tab => tab.id === (preferredId || previous?.id))
-            || previews.find(tab => tab.crawl_id === expandedCrawl) || previews[0];
         const hasWork = data.active_crawls.length || data.crawls_queued || data.crawls_active || data.snapshots_queued || data.snapshots_active;
         screencastPanel.classList.toggle('visible', Boolean(hasWork));
-        tabs.hidden = !selectedTab;
+        tabs.parentElement.hidden = !previews.length;
         // Reconcile by snapshot ID, not URL, PID or tab position. Different
         // machines can be visiting the same address in different personas.
-        const buttons = new Map(Array.from(tabs.children, button => [button.dataset.targetId, button]));
+        const buttons = new Map(Array.from(tabs.querySelectorAll('.tab'), button => [button.dataset.targetId, button]));
+        openTabs = [];
         for (const tab of previews) {
             let button = buttons.get(tab.id);
             if (!button) {
@@ -430,8 +434,18 @@
                 button.setAttribute('role', 'tab');
                 button.setAttribute('aria-controls', viewport.id);
                 button.dataset.targetId = tab.id;
-                button.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/></svg><span class="tab-title"></span>';
-                tabs.append(button);
+                button.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9.5"/><circle cx="12" cy="12" r="4"/><path d="M12 8h8.6M8.5 14l-4.3-7.5M15.5 14l-4.3 7.5"/></svg><span class="tab-title"></span>';
+                const group = document.createElement('div');
+                group.className = 'preview-tab';
+                group.setAttribute('role', 'presentation');
+                const close = document.createElement('button');
+                close.type = 'button';
+                close.className = 'close-preview';
+                close.title = 'Hide preview';
+                close.innerHTML = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 4 8 8m0-8-8 8"/></svg>';
+                group.append(button, close);
+                tabs.append(group);
+                picker.add(new Option('', tab.id));
             }
             buttons.delete(tab.id);
             // Reuse the capture's loaded icon. Never contact the original
@@ -445,16 +459,34 @@
             }
             // Collapsed rows skip the preview cache. Keep an early title we
             // already received while this tab's crawl was expanded.
-            const label = (tab.title || button.lastChild.textContent || formatUrl(tab.url)).replace(/^www\./i, '');
-            if (button.lastChild.textContent !== label) button.lastChild.textContent = label;
+            const title = tab.title === tab.url ? '' : tab.title;
+            const label = (title || button.lastChild.textContent || formatUrl(tab.url)).replace(/^www\./i, '');
+            if (button.lastChild.textContent !== label) {
+                button.lastChild.textContent = label;
+                button.nextElementSibling.setAttribute('aria-label', 'Hide preview for ' + label);
+                picker.querySelector(`option[value="${tab.id}"]`).textContent = label;
+            }
             button.title = 'Crawl #' + tab.crawl_id.slice(-8) + '\n' + tab.url;
-            const active = tab === selectedTab;
+            if (tab.id === preferredId) button.parentElement.hidden = false;
+            if (!button.parentElement.hidden) openTabs.push(tab);
+        }
+        for (const button of buttons.values()) {
+            picker.querySelector(`option[value="${button.dataset.targetId}"]`).remove();
+            button.parentElement.remove();
+        }
+        selectedTab = openTabs.find(tab => tab.id === (preferredId || previous?.id))
+            || openTabs.find(tab => tab.crawl_id === expandedCrawl) || openTabs[0];
+        const index = openTabs.indexOf(selectedTab);
+        previousTab.disabled = index <= 0;
+        nextTab.disabled = index < 0 || index === openTabs.length - 1;
+        refreshFrame.disabled = !selectedTab;
+        for (const button of tabs.querySelectorAll('.tab')) {
+            const active = button.dataset.targetId === selectedTab?.id;
             button.setAttribute('aria-selected', String(active));
             button.tabIndex = active ? 0 : -1;
         }
-        for (const button of buttons.values()) button.remove();
         if (selectedTab && selectedTab.id !== previous?.id) {
-            const active = tabs.querySelector('[aria-selected=true]');
+            const active = tabs.querySelector('[aria-selected=true]').parentElement;
             tabs.scrollLeft = active.offsetLeft - (tabs.clientWidth - active.offsetWidth) / 2;
         }
         // The cache buster changes every poll. Only switching the capture
@@ -481,7 +513,7 @@
             omnibox.title = selectedTab.url;
             return;
         }
-        const target = browserPlaceholder(data);
+        const target = previews.length ? {title: 'Open a live tab with +'} : browserPlaceholder(data);
         const finished = target?.snapshot;
         const crawl = target?.crawl;
         const url = finished ? target.snapshot.view_url : crawl ? '/admin/crawls/crawl/' + crawl.id + '/change/' : '';
@@ -513,20 +545,45 @@
         }
     }
 
+    // These controls only change the viewer. The capture worker owns the
+    // real Chrome session, including its current page and navigation history.
+    picker.addEventListener('change', () => {
+        const tab = latestTree.screencasts?.find(item => item.id === picker.value);
+        picker.selectedIndex = 0;
+        if (tab) selectCrawl(tab.crawl_id, tab.id);
+    });
+    function moveTab(offset) {
+        const tab = openTabs[openTabs.indexOf(selectedTab) + offset];
+        if (tab) selectCrawl(tab.crawl_id, tab.id);
+    }
+    previousTab.addEventListener('click', () => moveTab(-1));
+    nextTab.addEventListener('click', () => moveTab(1));
+    refreshFrame.addEventListener('click', () => loadScreencastFrame());
     tabs.addEventListener('click', event => {
+        const close = event.target.closest('.close-preview');
+        if (close) {
+            close.parentElement.hidden = true;
+            if (close.previousElementSibling.dataset.targetId === selectedTab?.id) {
+                if (openTabs.length === 1) selectCrawl('');
+                else moveTab(nextTab.disabled ? -1 : 1);
+            } else updateScreencastPanel(latestTree);
+            return;
+        }
         const button = event.target.closest('[role=tab]');
         if (!button) return;
         const tab = latestTree.screencasts.find(item => item.id === button.dataset.targetId);
         if (tab) selectCrawl(tab.crawl_id, tab.id);
     });
     tabs.addEventListener('keydown', event => {
-        const index = Array.from(tabs.children).indexOf(event.target);
-        const count = tabs.childElementCount;
+        const visible = Array.from(tabs.querySelectorAll('.preview-tab:not([hidden]) .tab'));
+        const index = visible.indexOf(event.target);
+        if (index < 0) return;
+        const count = visible.length;
         const next = {ArrowLeft: (index + count - 1) % count, ArrowRight: (index + 1) % count, Home: 0, End: count - 1}[event.key];
         if (next == null) return;
         event.preventDefault();
-        tabs.children[next].focus({preventScroll: true});
-        tabs.children[next].click();
+        visible[next].focus({preventScroll: true});
+        visible[next].click();
     });
 
     function renderExtractor(extractor, hookKey) {
@@ -1210,7 +1267,7 @@
         }
         // Follow active tabs until the viewer chooses one. Use the existing
         // single image request, including while changing tabs.
-        const live = latestTree?.screencasts;
+        const live = openTabs;
         if (selectedTab && (!expandedCrawl || expandedCrawl === 'auto') && live?.length > 1 && !reducedMotion.matches && !pendingFrame
             && performance.now() >= followUntil && !screencastPanel.matches(':hover, :focus-within')) {
             // Advance even when a tab has no frames, so it cannot starve the rest.

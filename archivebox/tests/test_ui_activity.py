@@ -31,7 +31,6 @@ def test_activity_expands_without_changing_desktop_preference(admin_user, live_s
     machine = Machine.current()
     machine.config = {**machine.config, "BASE_URL": f"http://archivebox.localhost:{port}"}
     machine.save(update_fields=["config"])
-    crawl = Crawl.objects.create(urls="https://example.com/activity-control", created_by=admin_user)
 
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(executable_path=str(browser_runtime["chrome_binary"]), args=browser_runtime["chrome_args"])
@@ -52,8 +51,23 @@ def test_activity_expands_without_changing_desktop_preference(admin_user, live_s
         expect(page.locator("#progress-monitor .progress-content")).to_be_visible()
         expect(page.locator("#progress-collapse")).to_be_hidden()
         assert page.locator("#header").count() == 0
+        # An empty poll follows a separate rendering path from a populated tree.
+        expect(page.locator("#idle-message")).to_contain_text("No active crawls")
+        created = page.request.post(
+            f"{origin}/api/v1/crawls/crawls",
+            headers={
+                "X-ArchiveBox-API-Key": page.evaluate("window.ARCHIVEBOX_API_KEY"),
+                "X-CSRFToken": page.locator("[name=csrfmiddlewaretoken]").first.input_value(),
+                "Referer": page.url,
+            },
+            data={"urls": ["https://www.python.org/community/"]},
+        )
+        assert created.ok, created.text()
+        crawl_id = created.json()["id"]
+        expect(page.get_by_title("Pause crawl")).to_be_visible()
+        expect(page.locator("#idle-message")).to_be_hidden()
         with page.expect_response(
-            lambda response: response.request.method == "PATCH" and f"/api/v1/crawls/crawl/{crawl.pk}" in response.url,
+            lambda response: response.request.method == "PATCH" and f"/api/v1/crawls/crawl/{crawl_id}" in response.url,
         ) as paused:
             page.get_by_title("Pause crawl").click()
         assert paused.value.ok
@@ -64,7 +78,7 @@ def test_activity_expands_without_changing_desktop_preference(admin_user, live_s
         expect(page.locator("#progress-collapse")).to_have_attribute("aria-expanded", "false")
         browser.close()
 
-    crawl.refresh_from_db()
+    crawl = Crawl.objects.get(pk=crawl_id)
     assert crawl.is_paused
 
 

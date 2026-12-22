@@ -34,12 +34,23 @@
         </div>
         <aside class="screencast-panel chrome-window" id="screencast-panel" aria-label="Live browser screencast">
             <div class="chrome-top">
-                <div class="tabs" role="tablist" aria-label="Server tabs" hidden></div>
+                <div class="tab-strip" hidden>
+                    <div class="tabs" role="tablist" aria-label="Server tabs"></div>
+                    <label class="open-preview" title="Open a live tab">
+                        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M12 5v14"/></svg>
+                        <select aria-label="Open a live tab"><option value="" disabled selected>Open a live tab</option></select>
+                    </label>
+                </div>
                 <div class="toolbar">
-                    <svg viewBox="0 0 24 24" aria-hidden="true">
-                        <path d="M3 7h2m6 0h10M3 17h10m6 0h2"/>
-                        <circle cx="8" cy="7" r="3"/><circle cx="16" cy="17" r="3"/>
-                    </svg>
+                    <button type="button" class="previous-tab" aria-label="Previous tab" title="Previous tab" disabled>
+                        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12H4m8-8-8 8 8 8"/></svg>
+                    </button>
+                    <button type="button" class="next-tab" aria-label="Next tab" title="Next tab" disabled>
+                        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h16m-8-8 8 8-8 8"/></svg>
+                    </button>
+                    <button type="button" class="refresh-frame" aria-label="Refresh preview" title="Refresh preview" disabled>
+                        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10a8 8 0 1 0 0 5M20 4v6h-6"/></svg>
+                    </button>
                     <a class="omnibox screencast-url" data-current-url title="Open snapshot"></a>
                 </div>
             </div>

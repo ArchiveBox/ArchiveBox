@@ -278,39 +278,52 @@
 }
 #progress-monitor .screencast-panel.visible { display: block; }
 #progress-monitor .screencast-panel [hidden] { display: none; }
-#progress-monitor .chrome-top { background: #dce6f5; border-color: #d6dee9; }
+#progress-monitor .chrome-top { background: #dee1e6; border-color: #d6d9dd; }
+#progress-monitor .tab-strip {
+    display: flex;
+    align-items: center;
+    padding: 8px 8px 0 0;
+}
 #progress-monitor .tabs {
     position: relative;
-    gap: 2px;
+    min-width: 0;
+    gap: 0;
     padding: 0 9px;
-    height: 37px;
+    height: 35px;
     overflow-x: auto;
-    scrollbar-width: thin;
+    overflow-y: hidden;
+    scrollbar-width: none;
+}
+#progress-monitor .preview-tab {
+    position: relative;
+    flex: 1 0 132px;
+    min-width: 132px;
+    width: 260px;
+    height: 100%;
 }
 #progress-monitor .tab {
     position: relative;
-    flex: 1 0 100px;
-    min-width: 100px;
-    max-width: 220px;
+    width: 100%;
+    min-width: 0;
+    max-width: none;
+    height: 100%;
+    padding: 6px 32px 6px 14px;
+    gap: 9px;
     border: 0;
-    background: transparent;
-    color: #405366;
-    font: inherit;
-    cursor: pointer;
-    height: 30px;
-    padding: 5px 10px;
-    gap: 7px;
     border-radius: 10px 10px 0 0;
     box-sizing: border-box;
+    background: transparent;
+    color: #3c4043;
+    font: 400 13px/18px system-ui, sans-serif;
+    cursor: pointer;
 }
-#progress-monitor .tab :is(svg,img) { flex: none; width: 14px; height: 14px; }
-#progress-monitor .tab svg { fill: none; stroke: currentColor; stroke-width: 1.8; }
+#progress-monitor .tab :is(svg,img) { flex: none; width: 16px; height: 16px; }
+#progress-monitor .tab svg { fill: none; stroke: currentColor; stroke-width: 2.2; }
 #progress-monitor .tab:hover { background: #ffffff70; }
 #progress-monitor .tab[aria-selected=true] {
     background: white;
-    color: #172c43;
+    color: #202124;
     z-index: 1;
-    font-weight: 500;
 }
 /* Curve the selected tab into the toolbar without adding hit targets. */
 #progress-monitor .tab[aria-selected=true]::before,
@@ -325,33 +338,78 @@
 }
 #progress-monitor .tab[aria-selected=true]::before { right: 100%; }
 #progress-monitor .tab[aria-selected=true]::after { left: 100%; transform: scaleX(-1); }
-#progress-monitor .tab[aria-selected=true] svg { color: #2463c1; }
-#progress-monitor .tab-title {
-    text-align: left;
-    font-size: 12px;
-}
+#progress-monitor .tab-title { text-align: left; }
 #progress-monitor .tab:focus-visible { outline-offset: -3px; }
-#progress-monitor .toolbar { position: relative; padding: 6px 8px; }
-#progress-monitor .toolbar svg {
-    position: absolute;
-    left: 12px;
-    width: 14px;
-    height: 14px;
-    padding: 3px;
-    background: white;
+#progress-monitor .toolbar { padding: 5px 9px 5px 4px; gap: 2px; }
+#progress-monitor .chrome-top :is(.toolbar button, .close-preview, .open-preview) {
+    display: grid;
+    place-items: center;
+    flex: none;
+    width: 32px;
+    height: 32px;
+    margin: 0;
+    padding: 0;
+    background: transparent;
+    border: 0;
     border-radius: 50%;
-    pointer-events: none;
-    fill: none;
-    stroke: #34445b;
-    stroke-width: 1.8;
-    stroke-linecap: round;
+    color: #5f6368;
+    cursor: pointer;
 }
+#progress-monitor .chrome-top button.close-preview {
+    position: absolute;
+    top: 8px;
+    right: 8px;
+    width: 19px;
+    height: 19px;
+    z-index: 2;
+}
+#progress-monitor .chrome-top label.open-preview {
+    position: relative;
+    color: #35383c;
+    width: 28px;
+    height: 28px;
+}
+#progress-monitor .open-preview select {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    min-width: 0;
+    height: 100%;
+    opacity: 0;
+    cursor: pointer;
+}
+#progress-monitor .open-preview:focus-within { outline: 2px solid #3575c9; }
+#progress-monitor .chrome-top :is(.toolbar button:enabled, .close-preview, .open-preview):hover {
+    background: #20212412;
+}
+#progress-monitor .chrome-top .toolbar button:disabled { color: #bdc1c6; cursor: default; }
+#progress-monitor .chrome-top :is(.toolbar button, .close-preview, .open-preview) svg {
+    width: 20px;
+    height: 20px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2.3;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+}
+#progress-monitor .chrome-top button.close-preview svg { width: 14px; height: 14px; stroke-width: 1.8; }
 #progress-monitor .omnibox {
-    background: #edf2fa;
-    color: #34445b;
-    padding: 5px 10px 5px 30px;
-    font: 12px/18px system-ui, sans-serif;
+    margin-left: 4px;
+    background: #f1f3f4;
+    color: #3c4043;
+    padding: 6px 12px;
+    font: 13px/19px system-ui, sans-serif;
     text-decoration: none;
+}
+#progress-monitor .omnibox:hover { background: #e8eaed; }
+#progress-monitor .omnibox[href]::before {
+    content: "";
+    display: inline-block;
+    width: 16px;
+    height: 16px;
+    vertical-align: -3px;
+    margin-right: 8px;
+    background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%235f6368' stroke-width='1.5'%3E%3Ccircle cx='8' cy='8' r='6'/%3E%3Cpath d='M8 4.5V6M8 7.5v4'/%3E%3C/svg%3E") center/contain no-repeat;
 }
 #progress-monitor .screencast-frame {
     display: block;
