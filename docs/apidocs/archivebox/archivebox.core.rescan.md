@@ -97,14 +97,14 @@
 ```
 ````
 
-````{py:function} _reconcile_directory(directory: pathlib.Path, *, repair_unattributed_size: bool = False) -> str
+````{py:function} _reconcile_directory(directory: pathlib.Path) -> str
 :canonical: archivebox.core.rescan._reconcile_directory
 
 ```{autodoc2-docstring} archivebox.core.rescan._reconcile_directory
 ```
 ````
 
-````{py:function} reconcile_known_snapshots(snapshots, wait_for_turn=None, *, repair_unattributed_size=False)
+````{py:function} reconcile_known_snapshots(snapshots, wait_for_turn=None)
 :canonical: archivebox.core.rescan.reconcile_known_snapshots
 
 ```{autodoc2-docstring} archivebox.core.rescan.reconcile_known_snapshots

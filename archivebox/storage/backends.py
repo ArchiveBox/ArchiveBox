@@ -1,5 +1,6 @@
 import os
 import tempfile
+from contextlib import contextmanager
 from datetime import timedelta
 from functools import cache, cached_property
 from pathlib import Path
@@ -202,6 +203,30 @@ class ArchiveStorage(FileSystemStorage):
                     (directories if entry.endswith("/") else names).add(name)
         return sorted(directories), sorted(names)
 
+    def chunks(self, name):
+        """Read a sequential stream without restoring it into the local archive."""
+        try:
+            source = super().open(name, "rb")
+        except FileNotFoundError:
+            with _downloads, self._remote_chunks(name) as chunks:
+                yield from chunks
+        else:
+            with source:
+                yield from source.chunks()
+
+    @contextmanager
+    def _remote_chunks(self, name):
+        from .s3 import ArchiveS3Storage
+
+        backend = self.remote
+        if backend is None:
+            raise FileNotFoundError(name)
+        # django-storages issues two HEADs and spools the GET. A sequential
+        # reader can stream a single GET unless it needs decoding or options.
+        stream = isinstance(backend, ArchiveS3Storage) and not backend.gzip and not backend.get_object_parameters(name)
+        with read_remote(name, lambda: backend.open_body(name) if stream else backend.open(name, "rb")) as remote:
+            yield remote.iter_chunks(chunk_size=1024 * 1024) if stream else remote.chunks()
+
     def restore(self, name, *, recorded=True):
         """Publish a complete file only if a local producer hasn't beaten us."""
         path = Path(self.path(name))
@@ -221,23 +246,14 @@ class ArchiveStorage(FileSystemStorage):
         with _downloads:
             if path.is_file():
                 return path
-            backend = self.remote
-            if backend is None:
-                raise FileNotFoundError(name)
-            from .s3 import ArchiveS3Storage
-
-            # django-storages issues two HEADs, then spools the entire GET
-            # before we can copy it into our own temporary file. Restore the
-            # body directly, preserving configured decoding and request options.
-            stream = isinstance(backend, ArchiveS3Storage) and not backend.gzip and not backend.get_object_parameters(name)
-            with read_remote(name, lambda: backend.open_body(name) if stream else backend.open(name, "rb")) as remote:
+            with self._remote_chunks(name) as chunks:
                 parent = path.parent
                 # mkdir can block on the parent inode even if the directory already exists.
                 if not parent.is_dir():
                     parent.mkdir(parents=True, exist_ok=True)
                 with tempfile.NamedTemporaryFile(dir=parent, prefix=".archivebox-", delete=False) as tmp:
                     try:
-                        for chunk in remote.iter_chunks(chunk_size=1024 * 1024) if stream else remote.chunks():
+                        for chunk in chunks:
                             tmp.write(chunk)
                         tmp.close()
                         try:
@@ -251,7 +267,8 @@ class ArchiveStorage(FileSystemStorage):
 
 
 # Reserve capacity for local work even while the bucket is unreachable.
-_downloads = BoundedSemaphore(4)
+DOWNLOAD_WORKERS = 4
+_downloads = BoundedSemaphore(DOWNLOAD_WORKERS)
 
 
 def restore_snapshot(snapshot, prefix=""):

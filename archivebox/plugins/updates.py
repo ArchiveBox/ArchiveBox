@@ -4,9 +4,9 @@ import asyncio
 import json
 import logging
 import re
-import shutil
 import sys
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from itertools import islice
 from pathlib import Path
@@ -33,7 +33,7 @@ def get_update_jobs():
 def snapshot_inputs(snapshot, scratch, accepts):
     from django.conf import settings
     from archivebox.config.constants import CONSTANTS
-    from archivebox.storage.backends import archive_storage, valid_name
+    from archivebox.storage.backends import DOWNLOAD_WORKERS, archive_storage, valid_name
     from archivebox.storage.workers import active_upload
 
     root = snapshot.output_dir
@@ -63,12 +63,25 @@ def snapshot_inputs(snapshot, scratch, accepts):
             return metadata()
     if "index.jsonl" not in files or active_upload(f"core.snapshot:{snapshot.pk}"):
         raise FileNotFoundError(f"Snapshot not published: {snapshot.pk}")
-    for name, size in files.items():
-        if size and valid_name(name) and accepts(name):
-            target = scratch / name
-            target.parent.mkdir(parents=True, exist_ok=True)
-            with storage.open(f"{prefix}/{name}") as source, target.open("wb") as output:
-                shutil.copyfileobj(source, output)
+
+    def stage(name):
+        from django.db import connections
+
+        key = f"{prefix}/{name}"
+        target = scratch / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            with target.open("wb") as output:
+                output.writelines(storage.chunks(key))
+        finally:
+            # A miss may check the publisher's lease on this worker thread.
+            connections.close_all()
+
+    # Cold captures often have dozens of small files. Overlap their GETs
+    # within the same budget as replay and finish all reads before cleanup.
+    names = (name for name, size in files.items() if size and valid_name(name) and accepts(name))
+    with ThreadPoolExecutor(max_workers=DOWNLOAD_WORKERS) as pool:
+        list(pool.map(stage, names))
     return scratch
 
 

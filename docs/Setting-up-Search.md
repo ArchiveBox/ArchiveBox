@@ -71,7 +71,7 @@ Run the same commands as `docker compose run --rm archivebox ...` when using Doc
 #### Check a missing content result
 
 - Choose a word that appears in a saved document but not in its URL, title, or tags. Run `archivebox search --search=contents:sonic 'knownword'`. If Sonic is discovered and enabled, this checks the Sonic index without including database metadata matches. If ArchiveBox does not discover the Sonic plugin, the qualifier becomes plain `contents`. Check that `contents:sonic` appears in the search mode picker, then check the Sonic service connection if it is listed but the query reports unavailable content.
-- `archivebox update --index-only` queues sealed snapshots without a completed indexing result for the selected plugin. Zero candidates does not verify that Sonic still contains those entries. Check a known content hit or inspect the index before scheduling a large rebuild.
+- `archivebox update --index-only` checks the selected sealed snapshots against the local Sonic index and adds missing documents. Run it on each node whose index needs repair.
 
 *Fore more detailed instructions [see here](https://github.com/ArchiveBox/ArchiveBox/issues/956#issuecomment-1320587158)...*
 

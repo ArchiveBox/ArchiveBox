@@ -132,7 +132,7 @@ def test_merged_capture_can_rebuild_destination_search_index(initialized_archive
         assert result.pk == result_id
         assert result.status == "succeeded"
         indexed_at = result.modified_at
-    # Later rescans and search backfills must not rerun a completed local index.
+    # Rescanning and indexing again must preserve the existing local entry.
     run_archivebox_cmd(["update", "--rescan", "--index-only"], cwd=destination, env=search_env, check=True)
     with use_archivebox_db(destination):
         assert ArchiveResult.objects.get(pk=result_id).modified_at == indexed_at
@@ -492,7 +492,7 @@ def test_update_preserves_snapshot_count(initialized_archive):
 
 
 def test_update_seals_migrated_snapshots(initialized_archive):
-    """Test that migrate-only update reconciles snapshots without search backfill."""
+    """A filesystem migration leaves search indexes alone."""
     env = cli_env(disable_extractors=True)
 
     run_archivebox_cmd(
