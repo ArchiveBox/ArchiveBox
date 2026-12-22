@@ -115,6 +115,38 @@ def test_recursive_discovery_skips_actions_and_embedded_resources(admin_user):
     assert {child.url for child in children} == set(allowed)
 
 
+def test_extensionless_resources_and_telemetry_never_consume_snapshot_slots(admin_user):
+    crawl = Crawl.objects.create(urls="https://en.wikipedia.org/wiki/Archiving", created_by=admin_user, max_depth=1)
+    parent = crawl.create_snapshots_from_urls()[0]
+    excluded = [
+        "https://rr1---sn-nvopjoxu-nwjs.googlevideo.com/initplayback?source=youtube",
+        "https://s.youtube.com/api/stats/watchtime?cl=1",
+        "https://www.youtube.com/ytcs/adinteraction?xi=1",
+        "https://sponsored-ads.amazon.com/imp?p=1",
+        "https://ad.doubleclick.net/ddm/trackimp/123",  # codespell:ignore doubleclick
+        "https://fonts.googleapis.com/css2?family=Inter",
+        "https://en.wikipedia.org/w/load.php?lang=en&modules=startup",
+        "https://wikimedia.org/api/rest_v1/media/math/render/svg/123abc",
+        "https://www.redditstatic.com/js/concat?chunks=main",
+        "https://qsbr.cf2.quoracdn.net/-4-ans_frontend-relay-rspack-27-7ddc0bfc62f853cf.webpack",
+        "https://archivebox.io/_next/image?url=%2Flogo.png&w=256&q=80",
+        "https://archivebox.io/cdn-cgi/l/email-protection#abc123",
+        "https://ma.tt/wp-comments-post.php",
+        "https://newassets.hcaptcha.com/captcha/v1/123/static/hcaptcha.html",
+        "https://ma.tt/wp-json/oembed/1.0/embed?url=https://ma.tt/",
+    ]
+    pages = [
+        "https://www.youtube.com/watch?v=JyvoN1hIqRo",
+        "https://www.youtube.com/redirect?q=https://archivebox.io",
+        "https://en.wikipedia.org/wiki/ResourceLoader",
+        "https://github.com/vercel/next.js/discussions/123",
+        "https://ma.tt/wp-content/uploads/2024/paper.pdf",
+        "https://archivebox.io/?next=https://fonts.googleapis.com/css2?family=Inter",
+    ]
+    records = [{"url": url} for url in excluded + pages]
+    assert {s.url for s in crawl.create_discovered_snapshots(parent, records, depth=1)} == set(pages)
+
+
 def test_default_denylist_excludes_hn_actions_from_discovered_snapshots(admin_user):
     crawl = Crawl.objects.create(
         urls="https://news.ycombinator.com/",

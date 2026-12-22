@@ -356,7 +356,7 @@ class ArchivingConfig(BaseConfigSet):
     DEFAULT_URL_DENYLIST: str = Field(
         default=(
             r"^https?://(?:"
-            r"(?:[\w-]+\.)*(?:gstatic\.com|googleapis\.com/css)|"
+            r"(?:[\w-]+\.)*(?:gstatic\.com|googleapis\.com/css)|fonts\.googleapis\.com/(?:css2|icon)|"
             r"news\.ycombinator\.com/(?:vote|hide|unhide|reply|fave|flag|submitlink|login|logout)"  # codespell:ignore fave
             r"|(?:(?:www|old|new)\.)?reddit\.com/(?:(?:r/[^/?#]+/)?submit|message/compose|api/(?:vote|save|unsave|hide|unhide|report))"
             # Only the analytics button is disposable. Quotes, replies and
@@ -378,6 +378,26 @@ class ArchivingConfig(BaseConfigSet):
             r"|(?:www\.)?instagram\.com/accounts/login|medium\.com/m/signin|stackoverflow\.com/users/(?:login|signup)"
             r"|(?:www\.)?amazon\.com/ap/(?:signin|register)|data\.amazon\.com/api/marketplaces/[^/?#]+/cart/carts/retail/items"
             r"|www\.googletagmanager\.com/(?:gtag/js|ns\.html)|[^/?#]+/(?:[^/?#]+/)?wp-login\.php"
+            # These are player probes and telemetry. Leave media streams,
+            # captions, and redirect links to actual destinations eligible.
+            r"|[\w.-]+\.googlevideo\.com/(?:initplayback|generate_204)"
+            r"|(?:(?:www|m|s)\.)?youtube\.com/(?:ytcs/(?:adinteraction|adview)|pcs/activeview|generate_204|"
+            r"api/stats/(?:ads|atr|delayplay|playback|qoe|watchtime))"
+            r"|sponsored-ads\.amazon\.com/(?:imp|px)|ad\.doubleclick\.net/ddm/(?:activity|trackimp)/[^?#]*"  # codespell:ignore doubleclick
+            r"|ade\.googlesyndication\.com/ddm/activity(?:_ext)?/[^?#]*|pagead2\.googlesyndication\.com/activeview_ext"
+            r"|newassets\.hcaptcha\.com/captcha/[^?#]+/static/hcaptcha\.html"
+            r"|[^/?#]+/cdn-cgi/l/email-protection|[^/?#]+/(?:[^/?#]+/)?wp-comments-post\.php"
+            # Extensionless assets are easy to confuse with pages. Match the
+            # resource endpoint and its parameters, not whole CDN domains.
+            r"|(?:www\.)?redditstatic\.com/js/concat|qsbr\.cf2\.quoracdn\.net/[^?#]+\.webpack"
+            r"|combo\.staticflickr\.com/zz/combo(?=\?[^#]*\.(?:js|css)(?:&|$))"
+            r"|(?:[\w-]+\.)*(?:wikipedia|wiktionary|wikimedia)\.org/w/load\.php(?=\?(?:[^#]*&)?modules=)"
+            r"|wikimedia\.org/api/rest_v1/media/math/render/(?:svg|png)/[0-9a-f]+"
+            r"|[^?#]+/_next/image(?=\?(?:[^#]*&)?url=)(?=\?(?:[^#]*&)?w=[0-9]+)"
+            r"|[^/?#]+/cdn-cgi/(?:image|imagedelivery)/[^?#]+"
+            r"|[^/?#]+/dims[0-9]+/default/[^?#]*/(?:crop|resize)/[^?#]+(?=\?(?:[^#]*&)?url=)"
+            r"|opengraph\.githubassets\.com/[0-9a-f]+/[^?#]+|camo\.githubusercontent\.com/[0-9a-f]{40,64}/[0-9a-f]+"
+            r"|(?:[^?#]+/wp-json/oembed/1\.0/embed|publish\.(?:x|twitter)\.com/oembed|(?:www\.)?youtube\.com/oembed)(?=\?(?:[^#]*&)?url=)"
             r")/?(?:[?#]|$)"
             # Older manifests include XML namespaces followed by encoded
             # quotes from inline SVG. Keep links to specifications eligible.
