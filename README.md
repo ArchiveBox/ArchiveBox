@@ -16,6 +16,8 @@
 
 **ArchiveBox is a self-hosted app that lets you preserve content from websites in a variety of formats.**
 
+<img src="https://windows.archivebox.io/screenshots/Outputs.png" alt="Snapshot detail page with saved outputs" width="42%" align="right" style="float: right"/>
+
 We aim to make your data immediately useful, and kept in formats that other programs can read directly. As output, we save standard HTML, PNG, PDF, TXT, JSON, WARC, SQLite, all guaranteed to be readable for decades to come. ArchiveBox also has a CLI, REST API, and webhooks so you can set up integrations with other services.
 
 Without active preservation effort, everything on the internet eventually disappears or degrades.
@@ -31,12 +33,12 @@ Without active preservation effort, everything on the internet eventually disapp
 <hr/>
 <br/>
 
+<img src="https://archivebox.io/screenshots/add-urls-tablet.png" alt="Add URLs to Your Archive" width="25%" align="right" style="float: right"/>
+
 📥 **You can feed ArchiveBox URLs one at a time, or schedule regular imports** from your bookmarks or history, social media feeds or RSS, link-saving services like Pocket/Pinboard, our [Browser Extension](https://github.com/ArchiveBox/archivebox-browser-extension), and more.  
 <sub>See <a href="#input-formats">Input Formats</a> for a full list of supported input formats...</sub>
 
 <br/>
-
-<img src="https://archivebox.io/screenshots/snapshot-admin-detail-tablet.png" alt="snapshot detail page" align="right" width="190px" style="float: right"/>
 
 **It saves snapshots of the URLs you feed it in several redundant formats.**  
 It also detects any content featured *inside* pages & extracts it out into a folder:
@@ -76,9 +78,9 @@ The goal is to sleep soundly knowing the part of the internet you care about wil
 <br/>
 <sub>. . . . . . . . . . . . . . . . . . . . . . . . . . . .</sub>
 <br/><br/>
-<img src="https://windows.archivebox.io/screenshots/WACZ.png" width="22%" alt="ArchiveBox for Windows — ArchiveWeb.page" align="top">
-<img src="https://plugins.archivebox.io/screenshots/responses/snapshot-view-responses-desktop.png" width="22%" alt="Responses — Snapshot view" align="top">
-<img src="https://archivebox.io/screenshots/snapshots-grid-desktop.png" width="22%" alt="server snapshot admin screenshot" align="top">
+<img src="https://raw.githubusercontent.com/ArchiveBox/ArchiveBox/dev/publicsite/screenshots/snapshot-view-ytdlp-desktop.png" width="22%" alt="yt-dlp — Saved video" align="top">
+<img src="https://archivebox.io/screenshots/snapshot-view-googledocs-desktop.png" width="22%" alt="Google Sheets — Saved spreadsheet" align="top">
+<img src="https://archivebox.io/screenshots/snapshot-view-git-desktop.png" width="22%" alt="Git — Saved repository" align="top">
 <img src="https://extension.archivebox.io/screenshots/popup-desktop.png" width="28.6%" alt="ArchiveBox Browser Extension — Save the current page" align="top"/>
 <br/><br/>
 </div>
@@ -111,6 +113,8 @@ The goal is to sleep soundly knowing the part of the internet you care about wil
 <br/>
 
 #### ✳️&nbsp; Easy Setup
+
+<img src="https://archivebox.io/screenshots/first-time-setup-wizard-tablet.png" alt="First-time setup wizard" width="27%" align="right" style="float: right"/>
 
 <details>
 <summary><b><img src="https://app.archivebox.io/docs/icons/apple.svg" alt="Apple" height="28px" align="top"/> <code>ArchiveBox Server.app</code></b> (macOS)</summary>
@@ -633,7 +637,7 @@ docker run -it -v $PWD:/data archivebox/archivebox:dev add --depth=1 'https://ex
   <i>Instructions: <a href="https://getpocket.com/export">Pocket</a>, <a href="https://pinboard.in/export/">Pinboard</a>, <a href="https://www.instapaper.com/user">Instapaper</a>, <a href="https://shaarli.readthedocs.io/en/master/Usage/#importexport">Shaarli</a>, <a href="https://www.groovypost.com/howto/howto/export-delicious-bookmarks-xml/">Delicious</a>, <a href="https://github.com/csu/export-saved-reddit">Reddit Saved</a>, <a href="https://doc.wallabag.org/en/user/import/wallabagv2.html">Wallabag</a>, <a href="http://help.unmark.it/import-export">Unmark.it</a>, <a href="https://www.addictivetips.com/web/onetab-save-close-all-chrome-tabs-to-restore-export-or-import/">OneTab</a>, <a href="https://github.com/ArchiveBox/ArchiveBox/issues/648">Firefox Sync</a>, <a href="https://github.com/ArchiveBox/ArchiveBox/wiki/Quickstart#2-get-your-list-of-urls-to-archive">and more...</a></i>
 
 
-<img src="https://archivebox.io/screenshots/add-urls-desktop.png" alt="Add URLs" width="330px" align="right" style="float: right"/>
+<img src="https://extension.archivebox.io/screenshots/import-bookmarks-desktop.png" alt="ArchiveBox Browser Extension — Import bookmarks" width="330px" align="right" style="float: right"/>
 
 
 ```bash
@@ -659,7 +663,7 @@ See the [Usage: CLI](https://github.com/ArchiveBox/ArchiveBox/wiki/Usage#cli-usa
 
 ## Output Formats: What ArchiveBox saves for each URL
 
-<img src="https://archivebox.io/screenshots/snapshot-view-pdf-desktop.png" alt="Snapshot view — PDF" width="330px" align="right" style="float: right"/>
+<img src="https://plugins.archivebox.io/screenshots/recipes/snapshot-view-recipes-desktop.png" alt="Recipes — Easy pancakes" width="330px" align="right" style="float: right"/>
 
 
 For each web page added, ArchiveBox creates a Snapshot folder and preserves its content as ordinary files inside the folder (e.g. HTML, PDF, PNG, JSON, etc.).
@@ -693,7 +697,7 @@ It uses all available methods out-of-the-box, but you can disable extractors and
 
 ## Configuration
 
-<img src="https://archivebox.io/screenshots/configuration-desktop.png" alt="Configuration" width="330px" align="right" style="float: right"/>
+<img src="https://archivebox.io/screenshots/persona-detail-desktop.png" alt="Persona settings and plugins" width="330px" align="right" style="float: right"/>
 
 ArchiveBox can be configured via environment variables, by using the `archivebox config` CLI, or by editing `./ArchiveBox.conf`.
 <br/>
@@ -1025,6 +1029,8 @@ snapshot. <code>Redo</code> reruns extraction on the selected snapshot in place.
 
 ### Storage Requirements
 
+<img src="https://raw.githubusercontent.com/ArchiveBox/ArchiveBox/dev/docs/screenshots/storage/storage-provider.png" alt="Storage setup" width="28%" align="right" style="float: right"/>
+
 Because ArchiveBox is designed to ingest a large volume of URLs with multiple copies of each URL stored by different 3rd-party tools, it can be quite disk-space intensive. There are also some special requirements when using filesystems like NFS/SMB/FUSE.
 
 <br/>
@@ -1090,13 +1096,13 @@ Because ArchiveBox is designed to ingest a large volume of URLs with multiple co
 <img src="https://windows.archivebox.io/screenshots/Snapshots.png" alt="ArchiveBox for Windows — Library" width="210px">
 </td>
 <td>
-<img src="https://archivebox.io/screenshots/snapshot-view-capture-in-progress-desktop.png" alt="Snapshot view — Capture in progress" width="210px">
+<img src="https://archivebox.io/screenshots/snapshot-view-forumdl-desktop.png" alt="ForumDL — Saved discussion" width="210px">
 </td>
 <td>
-<img src="https://archivebox.io/screenshots/snapshots-table-desktop.png" alt="archivebox server list" width="210px">
+<img src="https://archivebox.io/screenshots/snapshots-grid-desktop.png" alt="archivebox server list" width="210px">
 </td>
 <td>
-<img src="https://archivebox.io/screenshots/snapshot-view-singlefile-desktop.png" alt="archivebox server detail" width="210px">
+<img src="https://archivebox.io/screenshots/snapshot-admin-detail-desktop.png" alt="archivebox server detail" width="210px">
 </td>
 </tr>
 </tbody>
