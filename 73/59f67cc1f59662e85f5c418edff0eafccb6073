@@ -1,0 +1,66 @@
+archivebox/templates/config/fields/DISCOVERED_URL_DENYLIST.html
+  s_f67a35cccee7ec::t_409620835905a8 1-3
+archivebox/templates/config/url_rules_control.html
+  s_f67a35cccee7ec::t_409620835905a8 1
+  s_f67a35cccee7ec::t_f2cc02a03f4cb1 2,4-7,9-35,38
+archivebox/config/rule_views.py
+  s_f67a35cccee7ec::t_409620835905a8 79
+  s_f67a35cccee7ec::t_4d80d093c85581 7-9,12,14,59-62,73-78,80-87,100,113-116
+  s_f67a35cccee7ec::t_cb47d8597700b8 117-120
+archivebox/plugins/forms.py
+  s_f67a35cccee7ec::t_409620835905a8 320-322
+archivebox/core/urls.py
+  s_f67a35cccee7ec::t_409620835905a8 33,47
+archivebox/tests/test_config_URL_filters.py
+  s_f67a35cccee7ec::t_0733cdeccd7606 11-44
+archivebox/config/schema.py
+  s_f67a35cccee7ec::t_a0fbd327efe8a9 426-427,429-438
+archivebox/config/url_presets.py
+  s_f67a35cccee7ec::t_6973ec1f7fb1bc 1-56
+archivebox/core/forms.py
+  s_f67a35cccee7ec::t_fa6d2268516656 94-115,269
+archivebox/core/widgets.py
+  s_f67a35cccee7ec::t_73c918e286f1f2 469,670,710
+archivebox/crawls/admin.py
+  s_f67a35cccee7ec::t_ae2b18f4c37d0d 36-37,516
+archivebox/crawls/models.py
+  s_f67a35cccee7ec::t_a25ed431de013c 677-681,740-741
+archivebox/domains/forms.py
+  s_f67a35cccee7ec::t_b19f31ddd50f8e 12,60
+archivebox/templates/static/add.js
+  s_f67a35cccee7ec::t_37e4ad8d9667e5 91,99-103,482,664-665,668,674-675,1014-1030,1040-1041,1091-1104,1108,1415,1595
+archivebox/templates/static/plugins/config.css
+  s_f67a35cccee7ec::t_df0dfb2de33378 41-43,152
+archivebox/templates/static/plugins/config.js
+  s_f67a35cccee7ec::t_47f06862ddd17e 82-84
+archivebox/templates/static/plugins/url-rules.css
+  s_f67a35cccee7ec::t_c51cb5992cd779 1-35,37-38,48-95
+archivebox/templates/static/plugins/url-rules.js
+  s_f67a35cccee7ec::t_c265f52965a3fe 1-283
+archivebox/templates/static/url-presets.json
+  s_f67a35cccee7ec::t_d18ec1408e938f 1-7470
+archivebox/tests/test_config_rule_composer.py
+  s_f67a35cccee7ec::t_b52a47c2fb41f2 264-289,361-363,366,406,415-419,439-440
+archivebox/tests/test_domain_review_ui.py
+  s_f67a35cccee7ec::t_7a128ad1c53a21 105-111,113
+archivebox/tests/test_ui_system_settings.py
+  s_f67a35cccee7ec::t_92de7de91801b1 231-233,251
+bin/sync_url_presets.ts
+  s_f67a35cccee7ec::t_9271c962bb7100 1-22
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "7359f67cc1f59662e85f5c418edff0eafccb6073",
+  "prompts": {},
+  "sessions": {
+    "s_f67a35cccee7ec": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a29c2c-0296-7c21-be8f-7ff9c027ef37",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
