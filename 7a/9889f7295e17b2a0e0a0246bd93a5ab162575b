@@ -1,0 +1,29 @@
+archivebox/tests/test_plugin_replay_capabilities.py
+  s_d23419ef57a14f::t_40b455b50448e4 62,67-68,70,88-97
+archivebox/tests/test_proof_previews.py
+  s_d23419ef57a14f::t_29ebaee2c6b56e 257
+archivebox/tests/test_replay_query_memory.py
+  s_d23419ef57a14f::t_73a550e819e0b7 33,40,53,61,66,68,71,75,137,143,146,169
+archivebox/tests/test_replay_ranges.py
+  s_d23419ef57a14f::t_5a83a9a1281f86 7,14,20,55-59,75-76
+archivebox/tests/test_sentry_plugin.py
+  s_d23419ef57a14f::t_f8d00b98565100 473,500
+archivebox/tests/test_snapshot_ref_lookup.py
+  s_d23419ef57a14f::t_2c05892212907d 122,127,196,203,212
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "7a9889f7295e17b2a0e0a0246bd93a5ab162575b",
+  "prompts": {},
+  "sessions": {
+    "s_d23419ef57a14f": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a29f44-3f42-7ae2-8727-b615b7cef8c3",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
