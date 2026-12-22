@@ -1,0 +1,19 @@
+archivebox/tests/test_persona_casing.py
+  s_f67a35cccee7ec::t_70d6999bd76957 162-164,182
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "8637ecd932f9118c0f0883bb175226cbdea44476",
+  "prompts": {},
+  "sessions": {
+    "s_f67a35cccee7ec": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a29c2c-0296-7c21-be8f-7ff9c027ef37",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
