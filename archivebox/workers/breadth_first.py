@@ -1,0 +1,245 @@
+"""Per-crawl queues for urls-all-at-once."""
+
+from __future__ import annotations
+
+import asyncio
+import os
+from contextlib import closing, nullcontext
+from urllib.parse import urlsplit
+from weakref import WeakValueDictionary
+
+from asgiref.sync import sync_to_async
+from abx_dl import events
+from abx_dl.execution import iter_plugin_command
+from abx_dl.models import Hook, Plugin
+from abx_dl.services.snapshot_service import SnapshotService
+
+from archivebox.plugins.discovery import get_plugin_app, get_plugin_apps, get_plugin_catalog
+from archivebox.plugins.url_outputs import parse_url_output
+from archivebox.services.snapshot_preview import primary_html
+
+
+class PluginQueues:
+    def __init__(self, plugins, depth: int, window: int):
+        # A snapshot can override PLUGINS. Reserve capacity by installed
+        # plugin, but size the initial burst only for this crawl's selection.
+        catalog = get_plugin_catalog()
+        limits = {name: app.MAX_CONCURRENT_SNAPSHOTS for name, app in get_plugin_apps().items() if hasattr(app, "MAX_CONCURRENT_SNAPSHOTS")}
+        self.shared = {name for name in limits if len(catalog[name].filter_hooks("Snapshot")) > 1}
+        selected = plugins.keys() & limits.keys()
+        self.initial = max(1, sum(max((limits[n] for n in names), default=0) for names in (selected - self.shared, selected & self.shared)))
+        self.slots = {name: asyncio.BoundedSemaphore(limit) for name, limit in limits.items()}
+        self.waiting: dict[str, dict[BreadthFirstSnapshotService, asyncio.Event]] = {name: {} for name in limits}
+        self.depth, self.window, self.full = depth, window, False
+        self.refill = asyncio.Event()
+        # Recursive pages can download while the parent holds a tab. Still
+        # serialize each kind of work per host, without hoarding global slots.
+        self.hosts: WeakValueDictionary[tuple[str, str], asyncio.Lock] = WeakValueDictionary()
+
+    def parked(self) -> int:
+        # A snapshot waiting on its first resource has no active process
+        # once all independent producers have finished.
+        return sum(
+            not s.held and all(t.done() for t in s.launches.values()) and s.hooks[0][0].name == name
+            for name, waiting in self.waiting.items()
+            for s in waiting
+        )
+
+    def wake(self, name: str) -> None:
+        # Independent results can arrive while a snapshot waits. Recompute
+        # priority at dispatch and break ties in insertion order.
+        waiting = self.waiting[name]
+        if waiting and not self.slots[name].locked():
+            # Restore FIFO priority halfway through the attempt budget so
+            # a continuing stream of new URLs cannot starve saved pages.
+            now = asyncio.get_running_loop().time()
+
+            def priority(service):
+                return 0 if now >= service.promote_at else 2 if service.useful else 1
+
+            waiting[min(waiting, key=priority)].set()
+
+    async def acquire(self, name: str, service: BreadthFirstSnapshotService) -> None:
+        if self.depth:
+            lock = self.hosts.setdefault((service.host, name), asyncio.Lock())
+            await lock.acquire()
+            service.locks[name] = lock
+        waiting = self.waiting[name]
+        ready = waiting[service] = asyncio.Event()
+        self.wake(name)
+        try:
+            await ready.wait()
+            await self.slots[name].acquire()
+        finally:
+            # A cancelled waiter must pass its turn to the next snapshot.
+            del waiting[service]
+            self.wake(name)
+
+
+class BreadthFirstSnapshotService(SnapshotService):
+    """Reuse abx-dl's hook handlers, output barriers and single terminal event."""
+
+    def __init__(self, *args, queues: PluginQueues, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.queues = queues
+        self.promote_at = asyncio.get_running_loop().time() + self.snapshot_phase_timeout / 2
+        self.useful: set[str] = set()
+        self.held: set[str] = set()
+        self.host = (urlsplit(self.url).hostname or "").rstrip(".")
+        self.locks: dict[str, asyncio.Lock] = {}
+        self.early_tasks: list[asyncio.Task[None]] = []
+        self.launches: dict[str, asyncio.Task[None]] = {}
+
+    async def on_SnapshotEvent(self, event: events.SnapshotEvent) -> None:
+        async with nullcontext() if self.queues.depth else self.queues.hosts.setdefault((self.host, ""), asyncio.Lock()):
+            try:
+                await super().on_SnapshotEvent(event)
+            finally:
+                # Disabled hooks, pre-spawn failures and interrupted attempts
+                # may have no ProcessCompletedEvent to release their slot.
+                for name in self.held | self.locks.keys():
+                    self.release(name)
+                # Cancelling to_thread only cancels the waiter. Signal the
+                # command iterator and join it before detaching this attempt.
+                if self.early_tasks:
+                    self._abort_signal.set()
+                    await asyncio.gather(*self.early_tasks, return_exceptions=True)
+
+    def release(self, name: str) -> None:
+        if lock := self.locks.pop(name, None):
+            lock.release()
+        if name in self.held:
+            self.held.remove(name)
+            self.queues.slots[name].release()
+            self.queues.wake(name)
+
+    async def on_ProcessStdoutEvent(self, event):
+        if event.line.startswith("{") and '"Snapshot"' in event.line:
+            record = parse_url_output(event.line, event.plugin_name)
+            if record and record["type"] == "Snapshot":
+                return await self.discover([record])
+        await super().on_ProcessStdoutEvent(event)
+
+    async def discover(self, records):
+        from archivebox.services.snapshot_service import _load_discovery_context, _project_discovered_snapshots, _read_discovery_outputs
+
+        @sync_to_async
+        def project():
+            context = _load_discovery_context(self.snapshot.id)
+            if not context or self._abort_signal.is_set():
+                return []
+            created = _project_discovered_snapshots(context, _read_discovery_outputs(context, records=records))
+            self.queues.full = not context[0].crawl.has_remaining_snapshot_capacity()
+            return created
+
+        if not self.queues.full and not self._abort_signal.is_set() and self.snapshot.depth < self.queues.depth and await project():
+            self.queues.refill.set()
+
+    async def parse(self, command, path: str) -> None:
+        # Commands consume one saved input, stream records and never replace
+        # the eventual hook's full manifest. Keep plugin provenance on the host.
+        loop = asyncio.get_running_loop()
+
+        def read():
+            args = {"url": self.url, "source": self.output_dir / path, "depth": self.snapshot.depth}
+            env = {**os.environ, "SNAP_DIR": str(self.output_dir)}
+            with closing(
+                iter_plugin_command(command, arguments=args, env=env, cwd=self.output_dir, stop_event=self._abort_signal),
+            ) as lines:
+                for line in lines:
+                    if self.queues.full:
+                        break
+                    record = parse_url_output(line, command.plugin_name)
+                    if record and record["type"] == "Snapshot":
+                        # Keep at most one pending insert per parser. Closing
+                        # the iterator also reaps the process at the crawl limit.
+                        asyncio.run_coroutine_threadsafe(self.discover([record]), loop).result()
+
+        await asyncio.to_thread(read)
+
+    async def on_ArchiveResultEvent(self, event: events.ArchiveResultEvent) -> None:
+        await super().on_ArchiveResultEvent(event)
+        useful = event.status == "succeeded" and any(output.size for output in event.output_files)
+        path = primary_html(event)
+        if useful and path:
+            if not self.queues.full and self.snapshot.depth < self.queues.depth:
+                for name, (plugin, hook) in {p.name: (p, h) for p, h in self.hooks}.items():
+                    command = self.catalog.command(name, "parse_urls")
+                    if command and await self._should_create_output_dir(plugin, hook):
+                        self.early_tasks.append(asyncio.create_task(self.parse(command, path)))
+        if event.plugin in self.queues.slots or path or event.plugin in self.useful:
+            # A failed exit may correct an earlier successful result.
+            (self.useful.add if useful else self.useful.discard)(event.plugin)
+
+    async def on_ProcessCompletedEvent(self, event: events.ProcessCompletedEvent) -> None:
+        name = event.plugin_name
+        # Only single-hook plugins can return capacity before cleanup.
+        # A multi-hook plugin can still have other live processes.
+        if not event.cancelled and name in self.held and name not in self.queues.shared:
+            self.release(name)
+            if not self.held:
+                self.queues.refill.set()
+        await super().on_ProcessCompletedEvent(event)
+
+    async def on_SnapshotCleanupEvent(self, event: events.SnapshotCleanupEvent) -> None:
+        # Only final cleanup can discard launches whose original position
+        # was skipped. Earlier barriers still need their results.
+        if event.finalize_snapshot:
+            for task in self.launches.values():
+                task.cancel()
+        outcomes = await asyncio.gather(*self.launches.values(), return_exceptions=True)
+        # abx-dl already waits for every writer and result consumer at
+        # this barrier. No second process registry or shutdown order is needed.
+        await super().on_SnapshotCleanupEvent(event)
+        for name in tuple(self.held):
+            self.release(name)
+        # Keep the actual worker awaitable if cleanup itself is cancelled.
+        await asyncio.gather(*(asyncio.shield(task) for task in self.early_tasks))
+        self.early_tasks.clear()
+        # If a launch already failed, cancellation above cannot undo it.
+        # Report the failure after the other processes have been drained.
+        for outcome in outcomes:
+            if isinstance(outcome, Exception):
+                raise outcome
+
+    def can_start_early(self, plugin: Plugin, hook: Hook) -> bool:
+        allow = getattr(get_plugin_app(plugin.name), "can_start_early", None)
+        if plugin.name not in self.queues.slots or not allow or not allow(self.url, self.catalog):
+            return False
+        cfg = plugin.config
+        waits = cfg.required_plugins or cfg.wait_for_background_cleanup or cfg.hook_wait_for_output_groups or cfg.input_url_patterns
+        return hook.is_background and len(plugin.filter_hooks("Snapshot")) == 1 and not waits
+
+    def on_SnapshotEvent__for_hook(self, plugin, hook, patterns, stop):
+        handler = super().on_SnapshotEvent__for_hook
+
+        def start_downloads(event: events.SnapshotEvent, *, producers: bool) -> None:
+            for owner, command in self.hooks:
+                if command is not hook and bool(owner.config.hook_output_groups) == producers and self.can_start_early(owner, command):
+                    self.launches[command.full_name] = asyncio.create_task(launch(event, owner, command))
+
+        async def launch(event: events.SnapshotEvent, owner: Plugin, command: Hook) -> None:
+            name = owner.name
+            if name in self.queues.slots and name not in self.held:
+                # A disabled hook emits no completion to wake the next URL.
+                if await self._runnable_hook_config(owner, command) is None:
+                    return
+                await self.queues.acquire(name, self)
+                self.held.add(name)
+                if command is self.hooks[0][1] and name in self.queues.shared:
+                    start_downloads(event, producers=False)
+            await handler(owner, command, patterns, stop)(event)
+
+        async def run(event: events.SnapshotEvent) -> None:
+            if hook is self.hooks[0][1]:
+                # Run output producers even while the first shared resource
+                # is occupied. Gate unrelated downloads on its admission.
+                start_downloads(event, producers=True)
+                if plugin.name not in self.queues.shared:
+                    start_downloads(event, producers=False)
+            # Rejoin at each original readiness barrier, before any consumer
+            # relying on that producer. The hook executes exactly once.
+            task = self.launches.pop(hook.full_name, None)
+            await (task or launch(event, plugin, hook))
+
+        return run

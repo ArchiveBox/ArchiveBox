@@ -545,6 +545,20 @@ def test_growth_clock_advances_only_when_the_limit_grows():
     assert admission.concurrency_limit(3, pressure=False, now=69) == 3
 
 
+def test_first_io_stall_prevents_initial_plugin_burst():
+    admission = ResourceAdmission()
+    assert admission.concurrency_limit(6, pressure=True, partial_io=True, now=0, initial=12) == 1
+    assert admission.concurrency_limit(6, pressure=False, now=10, initial=12) == 2
+
+
+def test_plugin_concurrency_respects_snapshot_ceiling_and_pressure():
+    admission = ResourceAdmission()
+    assert admission.concurrency_limit(6, pressure=False, now=0, initial=12) == 6
+    assert admission.concurrency_limit(6, pressure=True, now=1, initial=12) == 3
+    assert admission.concurrency_limit(6, pressure=False, now=2, initial=12) == 3
+    assert admission.concurrency_limit(6, pressure=False, now=11, initial=12) == 4
+
+
 def test_memory_observation_ignores_reclaimable_page_cache_of_written_files(tmp_path):
     # Captures write hundreds of MB of output files. Their page cache is
     # reclaimable, so it must not be charged as per-snapshot memory cost.

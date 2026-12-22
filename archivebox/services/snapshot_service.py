@@ -32,7 +32,7 @@ def _load_discovery_context(snapshot_id: str):
     return snapshot, get_config(crawl=crawl, snapshot=snapshot)
 
 
-def _read_discovery_outputs(context, *, plugin: str | None = None):
+def _read_discovery_outputs(context, *, plugin: str | None = None, records=None):
     from archivebox.plugins.hooks import collect_urls_from_plugins
 
     snapshot, effective_config = context
@@ -40,7 +40,7 @@ def _read_discovery_outputs(context, *, plugin: str | None = None):
     discovery_plugins = {name.strip() for name in effective_config.CRAWL_DISCOVERY_PLUGINS.split(",") if name.strip()}
     if plugin is not None and discovery_plugins and plugin not in discovery_plugins:
         return [], {}
-    discovered_urls = collect_urls_from_plugins(Path(snapshot.output_dir), plugin=plugin)
+    discovered_urls = records if records is not None else collect_urls_from_plugins(Path(snapshot.output_dir), plugin=plugin)
     if discovery_plugins:
         # Provenance comes from the containing plugin directory, independently
         # of fields supplied by archived JSONL records.

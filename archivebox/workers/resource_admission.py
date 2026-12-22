@@ -301,17 +301,22 @@ class ResourceAdmission:
         }
         return limit
 
-    def concurrency_limit(self, ceiling: int, *, pressure: bool, now: float, partial_io: bool = False) -> int:
+    def concurrency_limit(self, ceiling: int, *, pressure: bool, now: float, partial_io: bool = False, initial: int = 1) -> int:
         if pressure and partial_io:
             # One busy mount can stall every active task. Keep serial admission
             # until a fresh PSI sample clears, without restarting the growth
             # clock on each poll. A recent hard backoff still takes precedence.
             self._concurrency = 1
+            if self._last_growth == float("-inf"):
+                self._last_growth = now
         elif pressure:
             self._concurrency = max(1, self._concurrency // 2)
             self._last_growth = now
         elif self._concurrency < ceiling and now - self._last_growth >= 10:
-            self._concurrency += 1
+            # With a memory estimate, independent plugin limits can fill
+            # several slots at once. Never jump back up after pressure.
+            target = initial if self._last_growth == float("-inf") else 1
+            self._concurrency = min(ceiling, max(target, self._concurrency + 1))
             self._last_growth = now
         return min(ceiling, self._concurrency)
 
@@ -324,6 +329,7 @@ class ResourceAdmission:
         crawl_id: str | None = None,
         minimum_free: int = 0,
         active_memory: int | None = None,
+        initial: int = 1,
     ) -> int:
         slots, _ = self.snapshot_slot_decision(
             configured,
@@ -332,6 +338,7 @@ class ResourceAdmission:
             crawl_id=crawl_id,
             minimum_free=minimum_free,
             active_memory=active_memory,
+            initial=initial,
         )
         return slots
 
@@ -344,6 +351,7 @@ class ResourceAdmission:
         crawl_id: str | None = None,
         minimum_free: int = 0,
         active_memory: int | None = None,
+        initial: int = 1,
     ) -> tuple[int, str | None]:
         # A partial I/O stall permits one capture. Keep the actual sample for
         # diagnostics even when it only blocks the parallel slots.
@@ -394,6 +402,7 @@ class ResourceAdmission:
             pressure=self._io_stalled,
             now=time.monotonic(),
             partial_io=self._io_stalled,
+            initial=initial,
         )
         slots = max(0, ceiling - active)
         if ceiling != previous_limit or slots < max(0, configured - active):

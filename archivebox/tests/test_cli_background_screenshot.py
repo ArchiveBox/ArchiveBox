@@ -5,6 +5,7 @@ import json
 import os
 import sqlite3
 import subprocess
+from itertools import pairwise
 
 import pytest
 
@@ -46,7 +47,8 @@ def test_cli_crawl_captures_background_screenshots(tmp_path, browser_runtime):
 
 
 @pytest.mark.timeout(180, func_only=True)
-def test_downloads_are_hashed_after_cleanup(initialized_archive, recursive_test_site, browser_runtime):
+@pytest.mark.parametrize("algorithm", ["urls-one-by-one", "urls-all-at-once"])
+def test_downloads_are_hashed_after_cleanup(initialized_archive, recursive_test_site, browser_runtime, algorithm):
     from archivebox.tests.conftest import run_archivebox_cmd, run_queued_crawls
 
     env = {**os.environ, "ABXPKG_LIB_DIR": str(browser_runtime["lib_dir"])}
@@ -54,7 +56,7 @@ def test_downloads_are_hashed_after_cleanup(initialized_archive, recursive_test_
     urls = [recursive_test_site["root_url"], *recursive_test_site["child_urls"][:2]]
     plugins = "--plugins=title,wget,git,headers,staticfile,hashes"
     captured = run_archivebox_cmd(
-        ["add", "--bg", plugins, "--crawl-max-concurrent-snapshots=2", *urls],
+        ["add", "--bg", plugins, "--crawl-max-concurrent-snapshots=2", f"--crawl-algorithm={algorithm}", *urls],
         cwd=initialized_archive,
         env=env,
     )
@@ -63,6 +65,7 @@ def test_downloads_are_hashed_after_cleanup(initialized_archive, recursive_test_
     with sqlite3.connect(initialized_archive / "index.sqlite3") as db:
         snapshots = db.execute("SELECT id, status FROM core_snapshot").fetchall()
         assert len(snapshots) == len(urls)
+        intervals = []
         for snapshot_id, status in snapshots:
             assert status == "sealed"
             rows = db.execute(
@@ -75,8 +78,14 @@ def test_downloads_are_hashed_after_cleanup(initialized_archive, recursive_test_
             assert results["wget"][0] == results["chrome"][0] == results["hashes"][0] == "succeeded"
             assert results["headers"][0] == "succeeded"
             assert results["git"][0] == results["staticfile"][0] == "noresults"
+            intervals.append((min(start for _, _, start, _ in rows), results["hashes"][2]))
             for plugin in ("wget", "git"):
+                if algorithm == "urls-all-at-once":
+                    assert results[plugin][1] < results["chrome"][1]
                 assert results[plugin][2] <= results["hashes"][1]
+    if algorithm == "urls-all-at-once":
+        for earlier, later in pairwise(sorted(intervals)):
+            assert earlier[1] <= later[0]
     manifests = list((initialized_archive / "archive" / "users").glob("*/snapshots/**/hashes/hashes.json"))
     assert len(manifests) == len(urls)
     for manifest in manifests:
@@ -100,6 +109,10 @@ def test_recursive_crawl_hashes_complete_parser_outputs_at_url_limit(initialized
         depths = db.execute("SELECT depth, count(*) FROM core_snapshot WHERE status='sealed' GROUP BY depth").fetchall()
         assert depths == [(0, 1), (1, 3), (2, 1)]
         assert db.execute("SELECT count(*) FROM core_snapshot WHERE url LIKE '%/favicon.ico'").fetchone() == (0,)
+        assert db.execute(
+            "SELECT count(*) FROM core_snapshot s JOIN core_archiveresult r ON r.snapshot_id=s.parent_snapshot_id "
+            "WHERE r.plugin='parse_html_urls' AND s.created_at < r.start_ts",
+        ).fetchone() == (4,)
         # The crawl limit applies to new snapshots, not parser outputs. Its
         # on-disk output must still include even the two unvisited deep URLs.
         assert db.execute(

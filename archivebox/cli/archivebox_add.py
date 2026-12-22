@@ -388,6 +388,11 @@ def add(
     default="0",
     help="Recursively archive linked pages up to N hops away",
 )
+@click.option(
+    "--crawl-algorithm",
+    type=click.Choice(["auto", "urls-one-by-one", "urls-all-at-once"]),
+    help="Schedule captures for this crawl. Auto uses urls-all-at-once at depth 2 or higher.",
+)
 @click.option("--max-urls", type=int, default=None, help="Maximum URLs for this crawl; omitted uses configured defaults (0 = unlimited)")
 @click.option(
     "--crawl-max-size",
@@ -474,6 +479,8 @@ def main(**kwargs):
             only_new = False
         if only_new is not None:
             kwargs["config"] = {"ONLY_NEW": bool(only_new)}
+        if algorithm := kwargs.pop("crawl_algorithm", None):
+            kwargs.setdefault("config", {})["CRAWL_ALGORITHM"] = algorithm
         if extract:
             from archivebox.plugins.discovery import get_plugin_catalog
 
