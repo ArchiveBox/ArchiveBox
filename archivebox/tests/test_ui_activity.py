@@ -93,6 +93,8 @@ def test_parallel_crawls_start_compact_and_keep_selection(admin_user, live_serve
         expect(cards).to_have_count(4)
         expect(cards.locator(".snapshot-item")).to_have_count(0)
         expect(cards.locator(".crawl-toggle[aria-expanded=false]")).to_have_count(4)
+        expect(cards.locator(".status-badge.started")).to_have_count(0)
+        expect(cards.locator(".crawl-progress .progress-bar")).to_have_count(4)
         for width in (1440, 390):
             page.set_viewport_size({"width": width, "height": 900})
             assert cards.first.evaluate("""el => {
@@ -101,7 +103,8 @@ def test_parallel_crawls_start_compact_and_keep_selection(admin_user, live_serve
                     const box = badge.getBoundingClientRect();
                     return box.top + box.height / 2;
                 });
-                return centers.length >= 5 && Math.max(...centers) - Math.min(...centers) < 1
+                return el.querySelectorAll('.crawl-badge').length === 3 && el.querySelector('.duration-badge')
+                    && Math.max(...centers) - Math.min(...centers) < 1
                     && el.scrollWidth <= el.clientWidth;
             }""")
         cards.last.locator(".crawl-toggle").click()

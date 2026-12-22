@@ -595,7 +595,7 @@
     display: flex;
     align-items: center;
     position: relative;
-
+    gap: 8px;
     min-width: 0;
 }
 #progress-monitor .snapshot-title-line:has(.snapshot-favicon) { padding-left: 23px; }
@@ -626,6 +626,7 @@
     flex: 0 0 16px;
 }
 #progress-monitor .snapshot-title {
+    margin-right: auto;
     color: #1c2c3b;
     font-size: 12px;
     font-weight: 600;
@@ -824,7 +825,6 @@
     border-radius: 50%;
     background: currentColor;
 }
-#progress-monitor .status-badge.started { color: #205c96; }
 #progress-monitor .status-badge.sealed,
 #progress-monitor .status-badge.succeeded { color: #186540; }
 #progress-monitor .status-badge.failed { color: #a52a32; }
@@ -875,21 +875,16 @@
         padding: 8px;
     }
     #progress-monitor .snapshot-header {
-        align-items: flex-start;
-        padding: 8px;
+        padding: 5px 8px;
+        gap: 8px;
     }
-    #progress-monitor .snapshot-header-link {
-        min-width: 0;
+    /* Leave the URL its own line. The bar and individual hook cells
+       already convey progress on small screens. */
+    #progress-monitor .snapshot-meta.extractor-count,
+    #progress-monitor .snapshot-title-line .pid-label {
+        display: none;
     }
-    /* The preview is a sibling of this link. Give the capture text its
-       own full-width row, with process/status badges beneath it. */
-    #progress-monitor .snapshot-item[data-snapshot-id]:not(.queued-compact) .snapshot-header-link {
-        flex-wrap: wrap;
-        gap: 4px 8px;
-    }
-    #progress-monitor .snapshot-item[data-snapshot-id]:not(.queued-compact) .snapshot-info {
-        flex: 1 0 100%;
-    }
+    #progress-monitor .snapshot-progress { padding: 0 8px 5px; }
 }
 
 @media (max-width: 520px) {
@@ -938,16 +933,6 @@
         width: 56px;
         height: 42px;
         flex-basis: 56px;
-    }
-    #progress-monitor .snapshot-title-line {
-        align-items: flex-start;
-    }
-    #progress-monitor .snapshot-title {
-        display: -webkit-box;
-        -webkit-box-orient: vertical;
-        -webkit-line-clamp: 2;
-        white-space: normal;
-        overflow-wrap: anywhere;
     }
     #progress-monitor .extractor-list {
         padding: 7px 8px;

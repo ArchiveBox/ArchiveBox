@@ -166,6 +166,14 @@ def test_live_progress_reports_finished_browser_while_snapshot_processing_contin
         writer.submit(finish_browser).result(timeout=10)
         expect(pane.locator(".screencast-placeholder-title")).to_have_text("Browser finished")
         expect(pane.locator(".screencast-url")).to_have_text(snapshot.url)
+        card = page.locator(f'.snapshot-item[data-snapshot-id="{snapshot.pk}"]')
+        expect(card.locator(".snapshot-meta")).to_contain_text("1/1 extractors")
+        expect(card.locator(".status-badge.started")).to_have_count(0)
+        page.set_viewport_size({"width": 390, "height": 844})
+        expect(card.locator(".snapshot-meta")).to_be_hidden()
+        expect(card.locator(".snapshot-progress .progress-bar-container")).to_be_visible()
+        page.set_viewport_size({"width": 1440, "height": 900})
+        expect(card.locator(".snapshot-meta")).to_be_visible()
         expect(pane.locator(".screencast-frame")).not_to_have_attribute("href", f"/admin/crawls/crawl/{crawl.pk}/change/")
         writer.submit(finish_snapshot).result(timeout=10)
         expect(pane.locator(".screencast-placeholder-title")).to_have_text("Waiting for capture")
@@ -443,22 +451,28 @@ class TestLiveProgressView:
                             const header = box('.snapshot-header');
                             const title = box('.snapshot-title');
                             const url = box('.snapshot-url');
-                            const status = box('.status-badge');
+                            const progress = box('.snapshot-progress');
                             return {infoWidth: info.width, linkWidth: link.width,
                                 headerHeight: header.height, titleHeight: title.height,
                                 titleLineHeight: parseFloat(getComputedStyle(card.querySelector('.snapshot-title')).lineHeight),
-                                urlHeight: url.height, statusTop: status.top, infoBottom: info.bottom,
+                                urlHeight: url.height, progressTop: progress.top, infoBottom: info.bottom,
+                                started: !!card.querySelector('.status-badge.started'), metaHeight: box('.snapshot-meta').height,
                                 right: card.getBoundingClientRect().right,
                                 overflow: card.scrollWidth - card.clientWidth};
                         }""")
                         assert layout["overflow"] <= 1, layout
                         assert layout["right"] <= width, layout
                         assert layout["headerHeight"] < 160, layout
-                        assert layout["titleHeight"] <= layout["titleLineHeight"] * 2 + 1, layout
+                        assert layout["titleHeight"] <= layout["titleLineHeight"] + 1, layout
+                        assert not layout["started"], layout
                         assert layout["urlHeight"] < 25, layout
                         if width <= 900:
                             assert layout["infoWidth"] >= layout["linkWidth"] - 1, layout
-                            assert layout["statusTop"] >= layout["infoBottom"], layout
+                            assert layout["progressTop"] >= layout["infoBottom"], layout
+                            assert layout["metaHeight"] == 0, layout
+                            assert layout["headerHeight"] <= 72, layout
+                        else:
+                            assert layout["metaHeight"] > 0, layout
                     if surface == "admin":
                         queued_card = page.locator(f'#progress-monitor .snapshot-item[data-snapshot-id="{queued.pk}"]')
                         expect(queued_card).to_be_visible()

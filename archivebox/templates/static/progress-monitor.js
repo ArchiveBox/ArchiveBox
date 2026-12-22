@@ -122,7 +122,9 @@
         for (const key of ['crawlId', 'snapshotId', 'hookKey', 'stableMedia']) {
             if ((current.dataset[key] || next.dataset[key]) && current.dataset[key] !== next.dataset[key]) return false;
         }
-        return (current.className || '').split(' ')[0] === (next.className || '').split(' ')[0];
+        // SVG icons expose className as an SVGAnimatedString. classList
+        // gives the same first token for HTML and SVG on every poll.
+        return current.classList[0] === next.classList[0];
     }
     function reconcileProgressNode(current, next) {
         if (current.nodeType === Node.TEXT_NODE) {
@@ -228,6 +230,12 @@
         const startedMs = Date.parse(startedAt || '');
         if (!Number.isFinite(startedMs)) return '';
         return formatDuration((serverNowMs() - startedMs) / 1000);
+    }
+
+    function renderStatusBadge(status = 'unknown') {
+        // The progress bar already indicates a running capture.
+        if (status === 'started') return '';
+        return `<span class="status-badge ${escapeAttr(status)}">${escapeHtml(status)}</span>`;
     }
 
     function renderDurationBadge(startedAt) {
@@ -577,7 +585,7 @@
                     <a class="snapshot-header-link" href="${adminUrl}" title="${escapeAttr(queuedTooltip)}">
                         <span class="snapshot-queued-icon"></span>
                         <span class="snapshot-queued-label">${escapeHtml(queuedUrl)}</span>
-                        <span class="status-badge ${queuedBadge}">${queuedBadge}</span>
+                        ${renderStatusBadge(queuedBadge)}
                     </a>
                     ${cancelBtn}
                 </div>
@@ -640,16 +648,16 @@
                         <div class="snapshot-info">
                             <div class="snapshot-title-line">
                                 ${faviconHtml}
-                                <span class="snapshot-title ${titleText === urlText ? 'snapshot-url' : ''}">${escapeHtml(titleText)}</span>
+                                <span class="snapshot-title ${titleText === urlText ? 'snapshot-url' : ''}" title="${escapeAttr(titleText)}">${escapeHtml(titleText)}</span>
+                                ${snapshotPidHtml}
+                                ${snapshotDurationHtml}
                             </div>
                             ${titleText !== urlText ? `<div class="snapshot-url">${escapeHtml(urlText)}</div>` : ''}
-                            <div class="snapshot-meta">
+                            <div class="snapshot-meta${snapshot.total_plugins > 0 ? ' extractor-count' : ''}">
                                 ${snapshotMeta}
                             </div>
                         </div>
-                        ${snapshotPidHtml}
-                        ${snapshotDurationHtml}
-                        <span class="status-badge ${snapshotBadge}">${snapshotBadge}</span>
+                        ${renderStatusBadge(snapshotBadge)}
                     </a>
                     ${cancelBtn}
                 </div>
@@ -793,7 +801,7 @@
                         <div class="crawl-info">
                             <a class="crawl-label crawl-title-link" href="${escapeAttr(adminUrl)}"><strong>Crawl #${escapeHtml(crawlShortId)}</strong> ${escapeHtml(startedDate)} · ${escapeHtml(crawl.created_by || 'unknown')}</a>
                             <div class="crawl-stats">
-                                <span class="status-badge ${crawl.status || 'unknown'}">${crawl.is_paused ? 'paused' : (crawl.status || 'unknown')}</span>
+                                ${renderStatusBadge(crawl.is_paused ? 'paused' : crawl.status)}
                                 ${statsHtml}
                                 ${crawlPidHtml}
                                 ${crawlDurationHtml}
