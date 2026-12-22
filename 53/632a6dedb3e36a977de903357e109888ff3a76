@@ -1,0 +1,44 @@
+archivebox/storage/s3.py
+  s_3edee46b0f31d6::t_4b6dd3584e12b7 11,33-36,134-136,146-151
+  s_3edee46b0f31d6::t_922ba735379687 152
+archivebox/crawls/locks.py
+  s_3edee46b0f31d6::t_19d109bcb9ab62 17,194-196,331-337
+archivebox/misc/checks.py
+  s_3edee46b0f31d6::t_874dcf4a46623d 107,109,112-118
+archivebox/misc/db.py
+  s_3edee46b0f31d6::t_19d109bcb9ab62 19,564,583-597,607-616,618-622,627-628,634-646,650-652,654-655,658-670,673,676-681,910
+  s_3edee46b0f31d6::t_ab3b34af04f967 598-606,617,623-626,629-633,647-649,653,656-657
+  s_3edee46b0f31d6::t_a8265c36bff9f1 682-689,711,715,909,911-915
+archivebox/tests/test_postgres_backend.py
+  s_3edee46b0f31d6::t_0d25bdd4a6a56a 674,678-683,706-707
+  s_3edee46b0f31d6::t_874dcf4a46623d 255-257,567-568,570,580-581,592-673,675-677,684-705,708-717
+  s_3edee46b0f31d6::t_828f589283a29c 718-719
+archivebox/cli/__init__.py
+  s_3edee46b0f31d6::t_874dcf4a46623d 200
+archivebox/config/django.py
+  s_3edee46b0f31d6::t_800451a7d6e4bf 90-93,95-96
+archivebox/core/middleware.py
+  s_3edee46b0f31d6::t_40962a285bb20b 89,96-97,99,103-104
+archivebox/storage/cleanup.py
+  s_3edee46b0f31d6::t_3a31f6a51cc0a9 20,295
+archivebox/storage/workers.py
+  s_3edee46b0f31d6::t_1d1b73d873521e 991,1000-1002,1058-1060
+archivebox/workers/runner.py
+  s_3edee46b0f31d6::t_80d1c31165faf1 59,549-550,2969-2975
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "53632a6dedb3e36a977de903357e109888ff3a76",
+  "prompts": {},
+  "sessions": {
+    "s_3edee46b0f31d6": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a28380-f9c0-78b0-892c-7fe6b1158a07",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
