@@ -668,11 +668,11 @@
         const expanded = expandedCrawl === 'auto' ? !crawl.collapsed : expandedCrawl === crawl.id;
         const adminUrl = `/admin/crawls/crawl/${crawl.id || 'unknown'}/change/`;
         const adminFieldUrl = (fieldName) => `${adminUrl}#id_${fieldName}`;
-        const crawlBadge = (className, label, value, href, title) => {
+        const crawlBadge = (icon, value, href, title) => {
             const tag = href ? 'a' : 'span';
             const hrefAttr = href ? ` href="${escapeAttr(href)}"` : '';
-            const titleAttr = title ? ` title="${escapeAttr(title)}"` : '';
-            return `<${tag} class="crawl-badge ${className}"${hrefAttr}${titleAttr}><strong>${escapeHtml(label)}</strong>${escapeHtml(value)}</${tag}>`;
+            return `<${tag} class="crawl-badge"${hrefAttr} title="${escapeAttr(title)}" aria-label="${escapeAttr(title + ': ' + value)}">
+                <svg viewBox="0 0 24 24" aria-hidden="true">${icon}</svg>${escapeHtml(value)}</${tag}>`;
         };
         const crawlId = (crawl.id || 'unknown').toString();
         const crawlShortId = crawlId === 'unknown' ? 'unknown' : crawlId.slice(-8);
@@ -770,13 +770,13 @@
         const snapshotSizeLimitText = `${crawl.avg_snapshot_size_display || '0 B'} / ${crawl.max_snapshot_size_display || 'unlimited'}`;
         const crawlBadges = [
             // Public snapshot viewers get no persona: it names a private login.
-            crawl.persona ? crawlBadge('persona', 'Persona Config', crawl.persona, crawl.persona_admin_url, 'Edit persona config') : '',
-            crawlBadge('limit', 'depth', crawl.max_depth || 0, adminFieldUrl('max_depth'), 'Edit crawl depth'),
-            crawlBadge('limit', 'URLs', urlLimitText, adminFieldUrl('max_urls'), 'Edit max URLs'),
-            crawlBadge('size', 'crawl size', crawlSizeLimitText, adminFieldUrl('crawl_max_size'), 'Edit max crawl size'),
-            crawlBadge('limit', 'time', crawlTimeoutText, adminFieldUrl('crawl_timeout'), 'Edit max crawl time'),
-            crawlBadge('size', 'avg snap', snapshotSizeLimitText, adminFieldUrl('snapshot_max_size'), 'Edit max snapshot size'),
-            ...(crawl.tags || []).map(tag => `<a class="crawl-badge tag" href="${escapeAttr(adminFieldUrl('tags_editor'))}" title="Edit crawl tags">#${escapeHtml(tag)}</a>`),
+            crawl.persona ? crawlBadge('<circle cx="12" cy="7" r="4"/><path d="M4 21v-2a6 6 0 0 1 6-6h4a6 6 0 0 1 6 6v2"/>', crawl.persona, crawl.persona_admin_url, 'Edit persona config') : '',
+            crawlBadge('<path d="M12 3 2 8l10 5 10-5zM2 12l10 5 10-5M2 16l10 5 10-5"/>', `Depth ${crawl.max_depth || 0}`, adminFieldUrl('max_depth'), 'Edit crawl depth'),
+            crawlBadge('<path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7L12 5m2 6a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7L12 19"/>', urlLimitText, adminFieldUrl('max_urls'), 'Edit max URLs'),
+            crawlBadge('<ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 4 16 4 16 0V5M4 12c0 4 16 4 16 0"/>', crawlSizeLimitText, adminFieldUrl('crawl_max_size'), 'Edit max crawl size'),
+            crawlBadge('<path d="M5 3h14M5 21h14M7 3v4l10 10v4M17 3v4L7 17v4"/>', crawlTimeoutText, adminFieldUrl('crawl_timeout'), 'Edit max crawl time'),
+            crawlBadge('<path d="M5 3h9l5 5v13H5zM14 3v6h5M9 13h6M9 17h4"/>', `Avg ${snapshotSizeLimitText}`, adminFieldUrl('snapshot_max_size'), 'Edit max snapshot size'),
+            crawl.tags?.length ? crawlBadge('<path d="M3 3h9l10 10-9 9L3 12z"/><circle cx="8" cy="8" r="1.4"/>', crawl.tags.join(', '), adminFieldUrl('tags_editor'), 'Edit crawl tags') : '',
         ].join('');
         const statsHtml = [
             `<span class="crawl-badge count"><strong>done</strong>${crawl.completed_snapshots || 0}</span>`,
@@ -791,15 +791,15 @@
                     <button type="button" class="crawl-toggle" aria-expanded="${expanded}" aria-label="${expanded ? 'Collapse' : 'Expand'} crawl #${crawlShortId}"></button>
                     <div class="crawl-header-link">
                         <div class="crawl-info">
-                            <a class="crawl-label crawl-title-link" href="${escapeAttr(adminUrl)}"><strong>Crawl #${escapeHtml(crawlShortId)}</strong> ${escapeHtml(startedDate)} started by ${escapeHtml(crawl.created_by || 'unknown')}</a>
-                            ${expanded && !crawl.collapsed ? `<div class="crawl-badges">${crawlBadges}</div>` : ''}
+                            <a class="crawl-label crawl-title-link" href="${escapeAttr(adminUrl)}"><strong>Crawl #${escapeHtml(crawlShortId)}</strong> ${escapeHtml(startedDate)} · ${escapeHtml(crawl.created_by || 'unknown')}</a>
+                            <div class="crawl-stats">
+                                <span class="status-badge ${crawl.status || 'unknown'}">${crawl.is_paused ? 'paused' : (crawl.status || 'unknown')}</span>
+                                ${statsHtml}
+                                ${crawlPidHtml}
+                                ${crawlDurationHtml}
+                            </div>
                         </div>
-                        <div class="crawl-stats">
-                            ${statsHtml}
-                            ${crawlPidHtml}
-                            ${crawlDurationHtml}
-                            <span class="status-badge ${crawl.status || 'unknown'}">${crawl.is_paused ? 'paused' : (crawl.status || 'unknown')}</span>
-                        </div>
+                        ${expanded && !crawl.collapsed ? `<div class="crawl-badges">${crawlBadges}</div>` : ''}
                     </div>
                     ${pauseBtn}
                     ${cancelBtn}

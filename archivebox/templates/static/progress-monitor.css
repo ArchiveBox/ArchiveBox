@@ -106,7 +106,8 @@
     position: relative;
     z-index: 1;
 }
-#progress-monitor .metric-badge svg {
+#progress-monitor .metric-badge svg,
+#progress-monitor .crawl-badge svg {
     width: 14px;
     height: 14px;
     flex-shrink: 0;
@@ -362,10 +363,6 @@
 }
 #progress-monitor .crawl-header:hover { background: #f9fafb; }
 #progress-monitor .crawl-header-link {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 6px 16px;
     flex: 1;
     min-width: 0;
 }
@@ -378,24 +375,26 @@
     color: #175b9f;
     text-decoration: underline !important;
 }
+/* Keep the title and live counts together. Only the attribution may
+   truncate when the preview takes space from the crawl list. */
 #progress-monitor .crawl-info {
-    /* The tree shares desktop space with the screencast. Reserve a full row
-       for its details instead of squeezing them beside all process badges. */
-    flex: 1 0 100%;
-    min-width: 0;
+    display: flex;
+    align-items: center;
+    gap: 4px 12px;
+    flex-wrap: wrap;
+    min-height: 26px;
 }
 #progress-monitor .crawl-title-link {
-    display: block;
-    width: fit-content;
-    max-width: 100%;
-    color: #536172;
+    flex: 1 1 180px;
+    min-width: 0;
+    color: #627084;
     overflow: hidden;
     white-space: nowrap;
     text-overflow: ellipsis;
 }
 #progress-monitor .crawl-title-link strong {
     color: #172536;
-    font-size: 13px;
+    font-size: 14px;
     font-weight: 600;
     margin-inline-end: 8px;
 }
@@ -406,10 +405,23 @@
     flex-wrap: wrap;
     align-items: center;
 }
-#progress-monitor .crawl-badges { margin-top: 5px; }
+#progress-monitor .crawl-badges { margin-top: 3px; gap: 4px; }
+#progress-monitor .crawl-badges .crawl-badge {
+    padding: 3px 6px;
+    border-radius: 3px;
+    background: #f0f3f6;
+    color: #405267;
+    line-height: 18px;
+    font-weight: 400;
+}
+#progress-monitor .crawl-badges a.crawl-badge:hover { background: #e1ebf5; }
+#progress-monitor .crawl-stats .duration-badge {
+    padding-inline-start: 10px;
+    border-inline-start: 1px solid #d5dde6;
+}
 #progress-monitor .crawl-badge {
     display: inline-flex;
-    align-items: baseline;
+    align-items: center;
     gap: 5px;
     max-width: 100%;
     min-width: 0;
@@ -421,8 +433,6 @@
     color: #586879;
     font-weight: 400;
 }
-#progress-monitor .crawl-badge.tag { margin: 0; padding: 0; background: transparent; color: #255983; }
-#progress-monitor .crawl-stats .status-badge { order: -1; }
 #progress-monitor .crawl-toggle {
     display: grid;
     place-items: center;
@@ -447,7 +457,6 @@
 #progress-monitor .crawl-toggle[aria-expanded=true]::before { transform: rotate(45deg); }
 #progress-monitor .crawl-toggle:hover { background: #e1ebf5; }
 #progress-monitor .compact .crawl-header { align-items: center; padding-block: 6px; }
-#progress-monitor .compact .crawl-info { flex: 1 1 180px; }
 #progress-monitor .compact .crawl-stats {
     flex-wrap: nowrap;
     overflow-x: auto;
@@ -458,7 +467,7 @@
 #progress-monitor .compact .crawl-progress { padding: 0; border: 0; }
 #progress-monitor .compact .progress-bar-container { height: 2px; }
 @container (max-width: 745px) {
-    #progress-monitor .compact .crawl-info { flex-basis: 100%; }
+    #progress-monitor .crawl-title-link { flex-basis: 100%; }
     #progress-monitor .compact .crawl-header { align-items: flex-start; }
 }
 
