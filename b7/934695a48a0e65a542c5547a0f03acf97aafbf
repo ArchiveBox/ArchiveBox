@@ -1,0 +1,51 @@
+archivebox/tests/test_allauth_password_reset.py
+  s_12ffbf1434a2b3::t_44916adc62cfe8 89,91,122
+  s_12ffbf1434a2b3::t_5a75fce1d752bf 45-48,50,54,56-57,90,114,120-121
+  s_12ffbf1434a2b3::t_f4f4e58733cc56 58-60,63,88,95-100,107,115-119,123-130,137-145
+archivebox/templates/static/setup_wizard.css
+  s_12ffbf1434a2b3::t_e23bed8947b7db 36
+  s_12ffbf1434a2b3::t_44916adc62cfe8 44-45
+  s_12ffbf1434a2b3::t_d7d5a8d68e32e7 12
+  s_12ffbf1434a2b3::t_76a9a055376e9f 27
+archivebox/tests/test_server_security_browser.py
+  s_12ffbf1434a2b3::t_76a9a055376e9f 203
+archivebox/templates/admin/login.html
+  s_12ffbf1434a2b3::t_e23bed8947b7db 70
+  s_12ffbf1434a2b3::t_35178a2783d9bd 11,68-69
+  s_12ffbf1434a2b3::t_5a75fce1d752bf 71
+  s_12ffbf1434a2b3::t_85f6549c6f0249 72
+archivebox/templates/core/setup_wizard.html
+  s_12ffbf1434a2b3::t_e23bed8947b7db 127-129
+  s_12ffbf1434a2b3::t_35178a2783d9bd 116-126,130-132
+  s_12ffbf1434a2b3::t_d7d5a8d68e32e7 15,17,111,113,115,133,138-140,156-158,162-164,168-170
+  s_12ffbf1434a2b3::t_acddb61506edc7 11,16,112,161,171
+archivebox/tests/test_ui_admin_config_widget.py
+  s_12ffbf1434a2b3::t_d7d5a8d68e32e7 284-293
+  s_12ffbf1434a2b3::t_76a9a055376e9f 283
+archivebox/core/admin_site.py
+  s_12ffbf1434a2b3::t_5a75fce1d752bf 46,48
+  s_12ffbf1434a2b3::t_e23bed8947b7db 45,47
+  s_12ffbf1434a2b3::t_35178a2783d9bd 42-44,49-50,151
+archivebox/templates/static/setup_wizard.js
+  s_12ffbf1434a2b3::t_35178a2783d9bd 36-40,47-52,68-73,76-78
+  s_12ffbf1434a2b3::t_e23bed8947b7db 74-75
+  s_12ffbf1434a2b3::t_acddb61506edc7 89,128,425,532-533
+  s_12ffbf1434a2b3::t_76a9a055376e9f 527
+  s_12ffbf1434a2b3::t_c7fbdcdc8852f9 79
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "b7934695a48a0e65a542c5547a0f03acf97aafbf",
+  "prompts": {},
+  "sessions": {
+    "s_12ffbf1434a2b3": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a29d19-cefe-77a1-aa41-bc957033b805",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
