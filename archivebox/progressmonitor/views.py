@@ -24,6 +24,7 @@ from archivebox.core.routes_util import build_snapshot_detail_url, build_snapsho
 from archivebox.misc.logging_util import printable_filesize
 from archivebox.plugins.discovery import (
     discover_plugin_configs,
+    get_enabled_plugins,
     get_plugin_catalog,
     get_plugin_default_output_path,
     get_plugin_icon,
@@ -817,6 +818,9 @@ def live_progress_view(request, *, authorized_snapshot=None):
             snapshot["crawl_id"] = str(snapshot.pop("crawl_id_str")).replace("-", "")
         snapshots_by_id = {str(snapshot["id"]): snapshot for snapshot in snapshots}
         displayed_snapshots_by_crawl: dict[str, list[Snapshot]] = {str(crawl_id): [] for crawl_id in active_crawl_ids}
+        # Within each group keep ID order across lease heartbeats. Put
+        # active URLs above the fold even with many parked siblings.
+        snapshots.sort(key=lambda row: row["id"] not in running_snapshot_ids)
         for snapshot in snapshots:
             crawl_snapshots = displayed_snapshots_by_crawl.setdefault(str(snapshot["crawl_id"]), [])
             crawl_snapshots.append(snapshot)
@@ -1016,6 +1020,7 @@ def live_progress_view(request, *, authorized_snapshot=None):
 
             # Get active snapshots for this crawl (already prefetched)
             active_snapshots_for_crawl = []
+            default_selection = None
             for snapshot in displayed_snapshots_by_crawl.get(crawl_id, []):
                 snapshot_run_started_at = snapshot.get("downloaded_at") or snapshot.get("created_at")
                 snapshot_process_started_at = snapshot.get("created_at")
@@ -1078,8 +1083,14 @@ def live_progress_view(request, *, authorized_snapshot=None):
                     selection = parse_plugin_selection(
                         snapshot["config__RETRY_PLUGINS"] or snapshot["config__PLUGINS"] or crawl["config"].get("PLUGINS"),
                     )
-                    if selection:
-                        expected_hooks = _snapshot_hook_count(tuple(selection))
+                    # PLUGINS="" means the crawl's enabled defaults. Counting
+                    # just the first downloads made a parked URL look 100% done
+                    # when another node served the next poll.
+                    if not selection:
+                        if default_selection is None:
+                            default_selection = get_enabled_plugins(config=crawl["config"])
+                        selection = default_selection
+                    expected_hooks = _snapshot_hook_count(tuple(selection))
                 snapshot_favicon_url = ""
                 snapshot_preview_url = ""
                 snapshot_preview_link = ""

@@ -81,7 +81,7 @@ def test_metrics_scope_finished_attempts_and_cached_read_only_access(admin_user,
 def test_progress_uses_frozen_plugin_selection_without_worker_cache(client, admin_user, crawl, snapshot):
     from archivebox.core.models import ArchiveResult, Snapshot
     from archivebox.crawls.models import Crawl
-    from archivebox.plugins.discovery import get_plugin_catalog
+    from archivebox.plugins.discovery import get_enabled_plugins, get_plugin_catalog
 
     catalog = get_plugin_catalog()
     now = timezone.now()
@@ -103,6 +103,17 @@ def test_progress_uses_frozen_plugin_selection_without_worker_cache(client, admi
     assert row["total_plugins"] == sum(len(plugin.filter_hooks("Snapshot")) for plugin in catalog.values())
     assert row["completed_plugins"] == 1
     assert row["progress"] == 100 // row["total_plugins"]
+
+    # The default selection is stored as an empty string. A different
+    # node serving the next poll must know what still has to run.
+    config = {**crawl.config, "PLUGINS": ""}
+    Crawl.objects.filter(pk=crawl.pk).update(config=config)
+    response = client.get("/progress.json", {"snapshot_id": str(snapshot.pk)}, HTTP_HOST=ADMIN_TEST_HOST)
+    row = response.json()["active_crawls"][0]["active_snapshots"][0]
+    expected = len(catalog.hooks("Snapshot", names=get_enabled_plugins(config=config)))
+    assert expected > 1
+    assert row["total_plugins"] == expected
+    assert row["progress"] == 100 // expected
 
 
 def test_navigation_failures_count_pages_once(admin_user, snapshot):

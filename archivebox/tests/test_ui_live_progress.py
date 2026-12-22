@@ -127,7 +127,12 @@ def test_live_progress_reports_finished_browser_while_snapshot_processing_contin
     from archivebox.core.models import ArchiveResult, Snapshot
     from archivebox.crawls.models import Crawl
     from archivebox.machine.models import Machine
+    from archivebox.plugins.discovery import get_enabled_plugins, get_plugin_catalog
 
+    # An empty PLUGINS setting selects the enabled defaults. The one
+    # browser result is only the first of those planned hooks.
+    planned = len(get_plugin_catalog().hooks("Snapshot", names=get_enabled_plugins(config=crawl.config)))
+    assert planned > 1
     port = urlsplit(live_server.url).port
     origin = f"http://admin.archivebox.localhost:{port}"
     machine = Machine.current()
@@ -183,9 +188,10 @@ def test_live_progress_reports_finished_browser_while_snapshot_processing_contin
         disclosure = card.locator(".snapshot-toggle")
         expect(disclosure).to_have_attribute("aria-expanded", "false")
         expect(card.locator(".extractor-list")).to_have_count(0)
+        expect(card.locator(".hook-progress")).to_have_text(f"1/{planned}")
         disclosure.press("Enter")
         expect(disclosure).to_have_attribute("aria-expanded", "true")
-        expect(card.locator(".snapshot-meta")).to_contain_text("1/1 extractors")
+        expect(card.locator(".snapshot-meta")).to_contain_text(f"1/{planned} extractors")
         expect(card.locator(".status-badge.started")).to_have_count(0)
         page.set_viewport_size({"width": 390, "height": 844})
         expect(card.locator(".snapshot-meta")).to_be_hidden()
