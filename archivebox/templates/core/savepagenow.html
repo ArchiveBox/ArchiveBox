@@ -31,7 +31,7 @@
         {% csrf_token %}
         {% if signed_in or auto_submit %}<input type="hidden" name="savepagenow" value="{{ url }}">{% endif %}
         {% if auto_submit %}
-        <input type="hidden" name="save_as" value="{{ auto_submit }}">
+        <input type="hidden" name="save_as" value="anonymous">
         <noscript><button type="submit">Save page</button> {{ url }}</noscript>
         {% else %}
         <header><img src="{% static 'archive.png' %}" width="32" alt=""> ArchiveBox</header>
@@ -44,10 +44,15 @@
         <p>This server requires a login to save pages. Choose how to archive this URL.</p>
         {% endif %}
         <code dir="ltr">{{ url }}</code>
-        <button type="submit" name="save_as" value="default" autofocus>{% if signed_in %}Archive{% else %}Log in and archive{% endif %} with your {{ default_persona }} Persona <kbd>Enter ↵</kbd></button>
+        {% if signed_in %}<input type="hidden" name="confirmed" value="1">{% endif %}
         {% if allow_anonymous %}
-        <button type="submit" name="save_as" value="anonymous">{% if signed_in %}Archive{% else %}Log in and archive{% endif %} as Anonymous and make public</button>
+        <button type="submit" name="save_as" value="anonymous" autofocus>
+            {% if signed_in %}Archive{% else %}Log in and archive{% endif %} as Anonymous and make public <kbd>Enter ↵</kbd>
+        </button>
         {% endif %}
+        <button type="submit" name="save_as" value="default">
+            {% if signed_in %}Archive{% else %}Log in and archive{% endif %} with your {{ default_persona }} Persona
+        </button>
         <a href="{{ choose_url }}">Choose a different Persona</a>
         {% endif %}
     </form>

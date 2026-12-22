@@ -63,7 +63,7 @@ def _run_savepagenow_script(
                     Snapshot.objects.count(),
                 )
             )
-        assert snapshot.crawl.persona.name == ('Default' if {login!r} else 'Anonymous')
+        assert snapshot.crawl.persona.name == 'Anonymous'
         assert snapshot.permissions == 'public'
         assert resp['Location'] == f"http://web.archivebox.localhost:5797/{{snapshot.url_path}}", resp['Location']
 
@@ -207,12 +207,18 @@ def _run_onedomain_api_archive_script(initialized_archive: Path, request_url: st
         form = fromstring(auth_resp.content).forms[0]
         assert form.action == '/add/'
         assert form.fields['savepagenow'] == target_url
-        assert client.post(form.action, dict(form.form_values()), HTTP_HOST='digestbox.io', secure=True, HTTP_ORIGIN='https://other.example').status_code == 403
+        assert b'requestSubmit' not in auth_resp.content
+        assert form.xpath('.//button[@autofocus]/@value') == ['anonymous']
+        assert form.xpath('.//button[@value="default"]')
+        clicked = {{**dict(form.form_values()), 'save_as': 'default'}}
+        assert client.post(form.action, clicked, HTTP_HOST='digestbox.io', secure=True, HTTP_ORIGIN='https://other.example').status_code == 403
         assert not Crawl.objects.exists() and not Snapshot.objects.exists()
-        auth_resp = client.post(form.action, dict(form.form_values()), HTTP_HOST='digestbox.io', secure=True, HTTP_ORIGIN='https://digestbox.io')
+        auth_resp = client.post(form.action, clicked, HTTP_HOST='digestbox.io', secure=True, HTTP_ORIGIN='https://digestbox.io')
         assert auth_resp.status_code == 302, auth_resp.status_code
         snapshot = Snapshot.objects.filter(url=target_url).order_by('-created_at').first()
         assert snapshot is not None
+        assert snapshot.crawl.persona.name == 'Default'
+        assert snapshot.crawl.created_by == user
         assert auth_resp['Location'] == f"https://digestbox.io/{{snapshot.url_path}}", auth_resp['Location']
         """,
     )
@@ -272,6 +278,7 @@ def _run_savepagenow_via_web_host_redirect_script(initialized_archive: Path, req
 
         snapshot = Snapshot.objects.filter(url={expected_url!r}).order_by('-created_at').first()
         assert snapshot is not None
+        assert snapshot.crawl.persona.name == 'Anonymous'
         assert resp2['Location'] == f"http://web.archivebox.localhost:5797/{{snapshot.url_path}}", resp2['Location']
         assert Snapshot.objects.filter(url={expected_url!r}).count() == 1
         """,

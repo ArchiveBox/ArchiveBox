@@ -2392,13 +2392,18 @@ class AddView(UserPassesTestMixin, FormView):
         # A capture may have appeared between the navigation and form submission.
         if not anonymous and (snapshot := self._latest_snapshot_for_url(add_url)):
             return redirect(build_snapshot_detail_url(snapshot, request=request))
-        # Only the shortcut sets anonymous=True on GET. A signed-in choice
-        # must still be eligible at submission time, even after a login round trip.
-        choice = request.POST.get("save_as", "default")
-        if choice == "anonymous":
-            if not self._is_public_target(add_url):
+        # Automatic submissions can only use Anonymous. The Default Persona
+        # needs its own submit button on the signed-in confirmation form.
+        if not anonymous:
+            choice = request.POST.get("save_as")
+            confirmed = request.POST.get("confirmed") == "1"
+            if choice == "anonymous":
+                # DNS may have changed while the user was logging in.
+                if not confirmed and not self._is_public_target(add_url):
+                    return HttpResponseForbidden()
+                anonymous = True
+            elif choice != "default" or not confirmed:
                 return HttpResponseForbidden()
-            anonymous = True
         # A public save must resolve the configured public Persona exactly.
         # The interactive form's fallback to another profile is unsafe here.
         options = {"request": None if anonymous else request, "defer_plugin_groups": True}
@@ -2408,8 +2413,6 @@ class AddView(UserPassesTestMixin, FormView):
             if persona is None:
                 return HttpResponseForbidden()
             name = persona.name
-        elif choice == "preferred":
-            name = self._preferred_persona()
         else:
             # An explicit Default button must not silently use the last Persona
             # selected on /add/, whose preference cookie is scoped to that path.
@@ -2417,7 +2420,7 @@ class AddView(UserPassesTestMixin, FormView):
         defaults_form = SavePageNowForm(initial={"persona": name}, **options)
         if defaults_form.default_persona is None or (anonymous and defaults_form.default_persona != persona):
             return HttpResponseForbidden()
-        if not anonymous and choice == "default" and defaults_form.default_persona.name.casefold() != name.casefold():
+        if not anonymous and defaults_form.default_persona.name.casefold() != name.casefold():
             return HttpResponseForbidden()
         form_data = QueryDict(mutable=True)
         form_data["url"] = add_url
@@ -2853,13 +2856,15 @@ class WebAddView(AddView):
             return HttpResponseForbidden()
         url = self._normalize_add_url(self._requested_url(request, kwargs, args))
         choice = request.POST.get("save_as")
-        if choice not in {"default", "anonymous"} or (
-            choice == "anonymous" and (not self._is_public_target(url) or not self._anonymous_persona())
-        ):
+        if choice not in {"default", "anonymous"} or (choice == "anonymous" and not self._anonymous_persona()):
             return HttpResponseForbidden()
         # Keep the choice out of the archived URL and bind it to this session
         # and destination. A link alone must never select automatic submission.
-        request.session["savepagenow"] = {"url": url, "choice": choice, "time": time.time()}
+        request.session["savepagenow"] = {
+            "url": url,
+            "time": time.time(),
+            "auto_submit": choice == "anonymous" and self._is_public_target(url),
+        }
         next_url = quote(request.get_full_path(), safe="/:")
         return redirect(f"{build_admin_url('/admin/login/', request=request)}?next={next_url}")
 
@@ -2938,8 +2943,9 @@ class WebAddView(AddView):
         returning = pending and pending["url"] == add_url
         if returning:
             del request.session["savepagenow"]
-            if public_target and pending["choice"] == "anonymous" and time.time() - pending["time"] < 600:
-                return render(request, "core/savepagenow.html", {"url": add_url, "auto_submit": "anonymous"})
+            # A LAN save must still wait for confirmation after login.
+            if pending.get("auto_submit") and public_target and time.time() - pending["time"] < 600:
+                return render(request, "core/savepagenow.html", {"url": add_url, "auto_submit": True})
 
         # Check the original navigation. A POST initiated by this page always
         # looks same-origin, even if a different site sent the browser here.
@@ -2952,9 +2958,7 @@ class WebAddView(AddView):
         )
         trusted = site == "none" or (site == "same-origin" and not config.IS_LOWER_SECURITY_MODE)
         if public_target and not returning and signed_in_click and trusted:
-            # Post to the add form's path so its scoped Persona preference
-            # stays off replay URLs and never becomes part of the target URL.
-            return render(request, "core/savepagenow.html", {"url": add_url, "auto_submit": "preferred"})
+            return render(request, "core/savepagenow.html", {"url": add_url, "auto_submit": True})
         # A signed-in user can follow a public link even with guest submissions
         # disabled. An outside site never gets to use their signed-in Persona.
         if public_target and not returning and (config.PUBLIC_ADD_VIEW or signed_in_click):
@@ -2969,7 +2973,7 @@ class WebAddView(AddView):
             {
                 "url": add_url,
                 "public_target": public_target,
-                "allow_anonymous": public_target and self._anonymous_persona() is not None,
+                "allow_anonymous": self._anonymous_persona() is not None,
                 "signed_in": signed_in,
                 "choose_url": choose_url,
                 "default_persona": config.DEFAULT_PERSONA if signed_in else "Default",

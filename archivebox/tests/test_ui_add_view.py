@@ -1418,7 +1418,7 @@ def test_web_add_does_not_fall_back_to_another_public_persona(client, name):
 
 
 @pytest.mark.parametrize("site", ["none", "same-origin"])
-def test_web_add_uses_signed_in_preference_after_csrf_post(admin_user, site):
+def test_web_add_auto_submit_uses_anonymous_despite_private_preference(admin_user, site):
     from urllib.parse import quote
 
     chosen = Persona.objects.create(name="My Private", config={"PERMISSIONS": "private", "TIMEOUT": 87})
@@ -1441,15 +1441,18 @@ def test_web_add_uses_signed_in_preference_after_csrf_post(admin_user, site):
     assert b"requestSubmit" in page.content
     form = fromstring(page.content).forms[0]
     assert form.fields["savepagenow"] == url
+    assert form.fields["save_as"] == "anonymous"
+    for invalid in ("default", "preferred", ""):
+        assert client.post(form.action, {**dict(form.form_values()), "save_as": invalid}, HTTP_HOST=ADMIN_HOST).status_code == 403
     assert client.post(form.action, {"savepagenow": url}, HTTP_HOST=ADMIN_HOST).status_code == 403
     assert not Crawl.objects.exists() and not Snapshot.objects.exists()
     response = client.post(form.action, dict(form.form_values()), HTTP_HOST=ADMIN_HOST)
     assert response.status_code == 302
     snapshot = Snapshot.objects.get(url=url)
-    assert snapshot.crawl.persona == chosen
-    assert snapshot.crawl.created_by == admin_user
-    assert snapshot.crawl.config["TIMEOUT"] == 87
-    assert snapshot.permissions == "private"
+    assert snapshot.crawl.persona.name == "Anonymous"
+    assert snapshot.crawl.created_by != admin_user
+    assert snapshot.crawl.config["TIMEOUT"] != 87
+    assert snapshot.permissions == "public"
     assert client.post(form.action, dict(form.form_values()), HTTP_HOST=ADMIN_HOST)["Location"] == response["Location"]
     assert Crawl.objects.count() == Snapshot.objects.count() == 1
 
@@ -1489,7 +1492,8 @@ def test_web_add_uses_synced_anonymous_persona(client, api_headers, public_add_e
 
 
 @pytest.mark.parametrize("host", ["192.168.1.25", "[::1]", "localhost", "unresolved.invalid"])
-def test_web_add_nonpublic_needs_login_and_explicit_confirmation(admin_user, public_add_enabled, host):
+@pytest.mark.parametrize("choice", ["default", "anonymous"])
+def test_web_add_nonpublic_needs_login_and_explicit_confirmation(admin_user, public_add_enabled, host, choice):
     from urllib.parse import parse_qs, quote, urlsplit
 
     client = Client(enforce_csrf_checks=True)
@@ -1502,16 +1506,18 @@ def test_web_add_nonpublic_needs_login_and_explicit_confirmation(admin_user, pub
     guest = client.get(encoded_path, HTTP_HOST=ADMIN_HOST)
     assert guest.status_code == 200
     assert b"may be on a private network" in guest.content
-    assert b"Anonymous" not in guest.content
+    assert b"Log in and archive as Anonymous and make public" in guest.content
     guest_form = fromstring(guest.content).forms[0]
-    assert guest_form.xpath('.//button[@value="default"]')
-    assert client.post(encoded_path, {**dict(guest_form.form_values()), "save_as": "anonymous"}, HTTP_HOST=ADMIN_HOST).status_code == 403
-    login = client.post(encoded_path, {**dict(guest_form.form_values()), "save_as": "default"}, HTTP_HOST=ADMIN_HOST)
+    assert guest_form.xpath(".//button/@value") == ["anonymous", "default"]
+    assert guest_form.xpath(".//button[@autofocus]/@value") == ["anonymous"]
+    assert client.post(encoded_path, {"save_as": choice}, HTTP_HOST=ADMIN_HOST).status_code == 403
+    login = client.post(encoded_path, {**dict(guest_form.form_values()), "save_as": choice}, HTTP_HOST=ADMIN_HOST)
     assert login.status_code == 302
     location = urlsplit(login["Location"])
     assert location.path == "/admin/login/"
     assert parse_qs(location.query) == {"next": [encoded_path]}
 
+    assert not Crawl.objects.exists() and not Snapshot.objects.exists()
     client.force_login(admin_user)
     for site in ("cross-site", "none", "same-origin"):
         page = client.get(
@@ -1527,20 +1533,27 @@ def test_web_add_nonpublic_needs_login_and_explicit_confirmation(admin_user, pub
         assert "no-store" in page["Cache-Control"]
         form = fromstring(page.content).forms[0]
         assert form.fields["savepagenow"] == url
-        assert form.xpath(".//button[@autofocus]")
+        assert form.xpath(".//button[@autofocus]/@value") == ["anonymous"]
         assert url in form.text_content()
-        assert b"Anonymous" not in page.content
+        assert b"Archive as Anonymous and make public" in page.content
+        assert form.xpath(".//button/@value") == ["anonymous", "default"]
+        assert form.xpath(".//button[kbd]/@value") == ["anonymous"]
         assert b"Archive with your Default Persona" in page.content
         choose = urlsplit(form.xpath(".//a/@href")[0])
         assert choose.path == "/add/" and parse_qs(choose.query) == {"url": [url]}
-    assert client.post(form.action, {**dict(form.form_values()), "save_as": "anonymous"}, HTTP_HOST=ADMIN_HOST).status_code == 403
-    assert client.post(form.action, {"savepagenow": url}, HTTP_HOST=ADMIN_HOST).status_code == 403
+    auto = {"savepagenow": url, "csrfmiddlewaretoken": form.fields["csrfmiddlewaretoken"], "save_as": "anonymous"}
+    assert client.post(form.action, auto, HTTP_HOST=ADMIN_HOST).status_code == 403
+    assert client.post(form.action, {"savepagenow": url, "save_as": choice}, HTTP_HOST=ADMIN_HOST).status_code == 403
     assert not Crawl.objects.exists() and not Snapshot.objects.exists()
-    result = client.post(form.action, dict(form.form_values()), HTTP_HOST=ADMIN_HOST)
+    result = client.post(form.action, {**dict(form.form_values()), "save_as": choice}, HTTP_HOST=ADMIN_HOST)
     assert result.status_code == 302
     snapshot = Snapshot.objects.get(url=url)
-    assert snapshot.crawl.created_by == admin_user
-    assert snapshot.crawl.persona.name == "Default"
+    assert snapshot.crawl.persona.name == choice.title()
+    if choice == "anonymous":
+        assert snapshot.permissions == "public"
+        assert snapshot.crawl.created_by != admin_user
+    else:
+        assert snapshot.crawl.created_by == admin_user
     assert client.get(path, HTTP_HOST=ADMIN_HOST)["Location"] == result["Location"]
     assert Crawl.objects.count() == Snapshot.objects.count() == 1
 
@@ -1576,7 +1589,9 @@ def test_web_public_choice_after_login(admin_user, choice):
     if choice == "default":
         assert form.xpath('.//button[@value="anonymous"]')
         client.cookies["archivebox_add_persona"] = "Anonymous"
-    response = client.post(form.action, dict(form.form_values()), HTTP_HOST=ADMIN_HOST)
+        assert form.xpath(".//button[@autofocus]/@value") == ["anonymous"]
+        assert client.post(form.action, dict(form.form_values()), HTTP_HOST=ADMIN_HOST).status_code == 403
+    response = client.post(form.action, {**dict(form.form_values()), "save_as": choice}, HTTP_HOST=ADMIN_HOST)
     assert response.status_code == 302
     snapshot = Snapshot.objects.get(url=url)
     assert snapshot.crawl.persona.name == choice.title()
