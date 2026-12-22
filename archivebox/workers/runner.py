@@ -1156,7 +1156,7 @@ class CrawlRunner:
 
     def load_run_state(self) -> list[str]:
         from django.conf import settings
-        from archivebox.config.common import get_config
+        from archivebox.config.common import _environment_config, get_config
         from archivebox.core.models import Snapshot
         from archivebox.plugins.discovery import get_enabled_plugins
         from archivebox.machine.models import Machine, NetworkInterface, Process
@@ -1237,10 +1237,16 @@ class CrawlRunner:
                 "created_at",
                 "pk",
             )
+        # get_config resolves these above saved snapshot settings. In that
+        # case the crawl defaults already contain the worker's selection.
+        overridden = "PLUGINS" in self.config_overrides or "PLUGINS" in _environment_config()
         for snapshot_id, retry_plugins, plugins in pending.values_list("id", "config__RETRY_PLUGINS", "config__PLUGINS").iterator():
             if not self.initial_snapshot_ids:
                 snapshot_ids.append(str(snapshot_id))
-            if selection := retry_plugins or parse_plugin_selection(plugins):
+            if self.requested_plugins is not None:
+                continue
+            selection = retry_plugins or (None if overridden else parse_plugin_selection(plugins))
+            if selection:
                 self.setup_plugins.update(selection)
             else:
                 use_defaults = True
