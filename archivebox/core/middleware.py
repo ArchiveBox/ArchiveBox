@@ -76,9 +76,11 @@ def HealthCheckMiddleware(get_response):
 
 
 class MigrationMiddleware:
+    message = "Some actions may not work while site maintenance is in progress."
+
     def __init__(self, get_response):
         self.get_response = get_response
-        self.cached = (float("-inf"), "")
+        self.cached = (float("-inf"), False)
 
     def __call__(self, request):
         from time import monotonic
@@ -89,23 +91,19 @@ class MigrationMiddleware:
         # Replay can issue hundreds of reads per page. Allow a short delay for
         # the banner, but recheck submissions and GETs that can create captures.
         read = request.method in READ_ONLY_METHODS
-        checked, warning = self.cached
+        checked, read_only = self.cached
         now = monotonic()
         if not read or request.path_info.startswith(("/web/", "/admin/core/snapshot/replay-auth/")) or now - checked >= 1:
             try:
-                if migration_in_progress():
-                    warning = "Database migration in progress"
-                else:
-                    pending, newer, _ = migration_state(serving=True)
-                    warning = "Server upgrade pending" if newer else "Database upgrade pending" if pending else ""
+                read_only = migration_in_progress() or any(migration_state(serving=True)[:2])
             except (DatabaseError, OSError):
-                warning = "Database version unavailable"
-            self.cached = now, warning
-        if not warning:
+                return self.unavailable(request)
+            self.cached = now, read_only
+        if not read_only:
             return self.get_response(request)
 
-        request.migration_warning = warning
-        if not read or warning == "Database version unavailable":
+        request.migration_warning = self.message
+        if not read:
             return self.unavailable(request)
         # A GET can write as a side effect, e.g. issuing a replay session.
         with read_only_connection():
@@ -120,11 +118,10 @@ class MigrationMiddleware:
         if getattr(request, "migration_warning", "") and isinstance(exception, DatabaseError):
             return self.unavailable(request)
 
-    @staticmethod
-    def unavailable(request):
+    def unavailable(self, request):
         from django.http import HttpResponse, JsonResponse
 
-        detail = f"ArchiveBox is read-only. {request.migration_warning}."
+        detail = f"[READ-ONLY] {self.message}"
         if request.path.startswith("/api/"):
             response = JsonResponse({"detail": detail}, status=503)
         else:

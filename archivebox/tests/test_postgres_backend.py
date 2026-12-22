@@ -540,30 +540,33 @@ assert client.login(username=admin.username, password='test-login')
 def create():
     return client.post('/api/v1/core/tags/create/', {'name': 'migration-test'}, content_type='application/json')
 
-def read_only(message):
+message = 'Some actions may not work while site maintenance is in progress.'
+def read_only():
     response = create()
     assert response.status_code == 503, (response.status_code, response.content[:300])
-    assert 'read-only' in response.json()['detail']
+    assert response.json()['detail'] == '[READ-ONLY] ' + message
     assert response['Retry-After']
-    assert client.post('/add/').status_code == 503
+    blocked = client.post('/add/')
+    assert blocked.status_code == 503 and blocked.content.decode() == '[READ-ONLY] ' + message
     assert client.get('/web/https://news.ycombinator.com/').status_code == 503
     assert not Snapshot.objects.exists() and not Crawl.objects.exists()
     assert client.get('/health/').content == b'OK'
     page = client.get('/admin/core/snapshot/')
     assert page.status_code == 200, (page.status_code, page.get('Location'))
-    assert b'archivebox-system-warning-banner' in page.content and message in page.content, page.content[:300]
+    assert b'archivebox-system-warning-banner' in page.content and b'READ-ONLY' in page.content
+    assert message.encode() in page.content
     assert not Tag.objects.filter(name='migration-test').exists()
     assert not APIToken.objects.filter(created_by=admin).exists()
 
 with migration_lock():
-    read_only(b'Database migration in progress')
+    read_only()
 # Keep serving from the same worker after the migrating process exits.
 call_command('migrate', 'crawls', '0020_crawl_folder', interactive=False, verbosity=0)
-read_only(b'Database upgrade pending')
+read_only()
 call_command('migrate', interactive=False, verbosity=0)
 recorder = MigrationRecorder(connection)
 recorder.record_applied('core', '9999_next_release')
-read_only(b'Server upgrade pending')
+read_only()
 try:
     apply_migrations()
 except RuntimeError as error:
@@ -575,7 +578,7 @@ response = create()
 assert response.status_code == 200, (response.status_code, response.content[:300])
 assert Tag.objects.filter(name='migration-test').exists()
 page = client.get('/admin/core/snapshot/')
-assert page.status_code == 200 and b'upgrade pending' not in page.content
+assert page.status_code == 200 and message.encode() not in page.content and b'READ-ONLY' not in page.content
 """
     result = run_archivebox_cmd(["manage", "shell", "-c", check], cwd=tmp_path, env=env, timeout=120)
     assert result.returncode == 0, result.stderr
