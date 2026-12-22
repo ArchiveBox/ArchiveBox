@@ -260,7 +260,9 @@ def missing_indexes():
             candidates = {}
             ambiguous = []
             for snapshot in page:
-                if snapshot.has_retry_plugins or not (snapshot.downloaded_at or snapshot.has_files):
+                # Legacy imports can have a real remote manifest with no
+                # download date, output size, results or prior File rows.
+                if snapshot.has_retry_plugins or not (snapshot.fs_migration_needed or snapshot.has_files):
                     continue
                 if snapshot.manifest and not snapshot.fs_migration_needed:
                     if (CONSTANTS.ARCHIVE_DIR / snapshot.manifest).parent in snapshot.storage_path_candidates():

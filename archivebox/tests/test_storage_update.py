@@ -1107,6 +1107,39 @@ def test_reconcile_missing_snapshot_index(snapshot, bucket, tmp_path, version, l
 
 
 @pytest.mark.django_db(transaction=True)
+def test_catalog_recovers_legacy_capture_without_download_metadata(snapshot, bucket, settings):
+    import json
+
+    from archivebox.storage.inventory import snapshot_roots
+    from archivebox.storage.maintenance import reconcile_catalog
+
+    settings.ARCHIVE_STORAGE_UPLOAD = True
+    snapshot.fs_version = "0.9.0"
+    snapshot.save(update_fields=["fs_version"])
+    assert snapshot.seal()
+    assert not snapshot.downloaded_at and not snapshot.output_size
+    current, dashed, _ = (path.relative_to(CONSTANTS.ARCHIVE_DIR) for path in snapshot_roots(snapshot))
+    rows = File.objects.filter(snapshot=snapshot)
+    storage = archive_storage()
+    reconcile_catalog(storage)
+    snapshot.refresh_from_db()
+    assert snapshot.fs_version == "0.9.0" and not rows.exists()
+
+    # Only the real manifest can establish the layout on a cold peer.
+    content = (json.dumps(snapshot.to_json()) + "\n").encode()
+    (bucket / dashed).mkdir(parents=True)
+    (bucket / dashed / "index.jsonl").write_bytes(content)
+    reconcile_catalog(storage)
+    snapshot.refresh_from_db()
+    assert snapshot.fs_version == snapshot._fs_current_version()
+    assert (bucket / current / "index.jsonl").read_bytes() == content
+    assert not (bucket / dashed / "index.jsonl").exists()
+    entry = rows.get()
+    assert entry.path.name == str(current / "index.jsonl") and entry.size == len(content)
+    assert not snapshot.downloaded_at and not snapshot.archiveresult_set.exists()
+
+
+@pytest.mark.django_db(transaction=True)
 def test_cold_backfill_uses_published_files(snapshot, bucket):
     import click
     from archivebox.core.models import ArchiveResult
