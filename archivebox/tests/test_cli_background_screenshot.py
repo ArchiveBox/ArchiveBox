@@ -103,6 +103,46 @@ def test_downloads_are_hashed_after_cleanup(initialized_archive, recursive_test_
 
 
 @pytest.mark.timeout(180, func_only=True)
+def test_next_tab_opens_while_previous_snapshot_is_indexed(initialized_archive, recursive_test_site, browser_runtime):
+    from archivebox.tests.conftest import run_archivebox_cmd, run_queued_crawls
+
+    env = {**os.environ, "ABXPKG_LIB_DIR": str(browser_runtime["lib_dir"]), "SEARCH_BACKEND_SQLITE_ENABLED": "true"}
+    env.update(resolve_abxpkg_chrome_env(browser_runtime["lib_dir"], env))
+    first, second = recursive_test_site["child_urls"][:2]
+    # Use two hosts so the per-host queue doesn't serialize these captures.
+    result = run_archivebox_cmd(
+        [
+            "add",
+            "--bg",
+            "--crawl-algorithm=urls-all-at-once",
+            "--crawl-max-concurrent-snapshots=1",
+            "--plugins=wget,title,dom,readability,htmltotext,trafilatura,hashes,search_backend_sqlite",
+            first,
+            second.replace("127.0.0.1", "localhost"),
+        ],
+        cwd=initialized_archive,
+        env=env,
+    )
+    assert result.returncode == 0, result.stderr
+    run_queued_crawls(initialized_archive, env=env)
+    with sqlite3.connect(initialized_archive / "index.sqlite3") as db:
+        rows = db.execute(
+            "SELECT s.status, tab.started_at, tab.ended_at, hashes.end_ts, idx.start_ts "
+            "FROM core_snapshot s JOIN core_archiveresult r ON r.snapshot_id=s.id "
+            "JOIN machine_process tab ON r.process_id=tab.id "
+            "JOIN core_archiveresult hashes ON hashes.snapshot_id=s.id AND hashes.plugin='hashes' "
+            "JOIN core_archiveresult idx ON idx.snapshot_id=s.id AND idx.plugin='search_backend_sqlite' "
+            "WHERE r.hook_name LIKE '%chrome_tab.daemon.bg' AND r.status='succeeded' "
+            "AND hashes.status='succeeded' AND idx.status='succeeded' ORDER BY tab.started_at",
+        ).fetchall()
+    assert len(rows) == 2
+    for status, opened, closed, hashed, indexed in rows:
+        assert status == "sealed"
+        assert opened < closed <= hashed <= indexed
+    assert rows[1][1] < rows[0][3]
+
+
+@pytest.mark.timeout(180, func_only=True)
 def test_recursive_crawl_hashes_complete_parser_outputs_at_url_limit(initialized_archive, recursive_test_site, browser_runtime):
     from archivebox.tests.conftest import run_archivebox_cmd, run_queued_crawls
 

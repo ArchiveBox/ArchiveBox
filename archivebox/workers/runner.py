@@ -710,7 +710,7 @@ class CrawlRunner:
                     )
                     if queues.depth:
                         self.process_service.stdout_filter = lambda line: not queues.full or _stream_hook_stdout(line)
-                self.snapshot_semaphore = asyncio.Semaphore(window)
+                self.snapshot_semaphore = asyncio.Semaphore(2 * window if self.plugin_queues else window)
                 live_ui = self._create_live_ui()
                 self._live_ui = live_ui
                 with live_ui if live_ui is not None else nullcontext():
@@ -951,7 +951,7 @@ class CrawlRunner:
             growth = max(0, sample.total_bytes - baseline)
             tracked = len(snapshot_ids)
             if self.plugin_queues is not None:
-                tracked = max(1, tracked - self.plugin_queues.parked())
+                tracked = max(1, tracked - self.plugin_queues.parked() - len(self.plugin_queues.finishing))
             peak = growth // max(1, tracked)
             if peak > self._memory_peak_cost:
                 if not self._memory_peak_cost:
@@ -1090,16 +1090,19 @@ class CrawlRunner:
         active_memory = await self._observe_snapshot_memory() if active_snapshot_ids else None
         if any(task.done() for task in self.snapshot_tasks.values()):
             return None
-        active = len(active_snapshot_ids)
-        if self.plugin_queues is not None and (parked := self.plugin_queues.parked()):
-            # Keep idle attempts leased and inside the configured snapshot
-            # window. Their resident memory is already excluded from headroom.
-            # Don't credit it against the remaining active captures' growth.
-            active -= parked
-            active_memory = None
+        capturing = len(active_snapshot_ids)
+        parked = 0
+        if self.plugin_queues is not None:
+            # Keep every task leased. At most one window of closed captures
+            # can finish alongside new ones, so slow indexing backpressures
+            # capture. Never credit their memory to the remaining producers.
+            capturing -= min(self.plugin_queues.window, len(self.plugin_queues.finishing))
+            parked = self.plugin_queues.parked()
+            if self.plugin_queues.finishing or parked:
+                active_memory = None
         available_slots, pressure = resource_admission.snapshot_slot_decision(
             self.max_concurrent_snapshots,
-            active,
+            capturing - parked,
             self._observed_snapshot_cost,
             crawl_id=str(self.crawl.id),
             minimum_free=minimum_free,
@@ -1107,7 +1110,7 @@ class CrawlRunner:
             initial=self.plugin_queues.initial if self.plugin_queues else 1,
         )
         if self.plugin_queues is not None:
-            available_slots = min(available_slots, max(0, self.plugin_queues.window - len(active_snapshot_ids)))
+            available_slots = min(available_slots, max(0, self.plugin_queues.window - capturing))
         return active_snapshot_ids, available_slots, pressure
 
     def pending_snapshot_ids(self, active_snapshot_ids, slots):

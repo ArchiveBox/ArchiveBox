@@ -39,6 +39,7 @@ class PluginQueues:
         self.slots = {name: asyncio.BoundedSemaphore(limit) for name, limit in limits.items()}
         self.waiting: dict[str, dict[BreadthFirstSnapshotService, asyncio.Event]] = {name: {} for name in limits}
         self.depth, self.window, self.full = depth, window, False
+        self.finishing: set[str] = set()
         self.refill = asyncio.Event()
         self.start_setup = asyncio.Event()
         self.setup: asyncio.Task | None = None
@@ -166,6 +167,7 @@ class BreadthFirstSnapshotService(SnapshotService):
         finally:
             # Disabled hooks, pre-spawn failures and interrupted attempts
             # may have no ProcessCompletedEvent to release their slot.
+            self.queues.finishing.discard(self.snapshot.id)
             for name in self.held | self.locks.keys():
                 self.release(name)
             # Cancelling to_thread only cancels the waiter. Signal the
@@ -260,6 +262,11 @@ class BreadthFirstSnapshotService(SnapshotService):
         # abx-dl already waits for every writer and result consumer at
         # this barrier. No second process registry or shutdown order is needed.
         await super().on_SnapshotCleanupEvent(event)
+        # The recorders are closed. Admit a replacement while this same
+        # attempt continues through the ordered saved-file hooks.
+        if self.held & self.queues.shared:
+            self.queues.finishing.add(self.snapshot.id)
+            self.queues.refill.set()
         for name in tuple(self.held):
             self.release(name)
         # Keep the actual worker awaitable if cleanup itself is cancelled.
