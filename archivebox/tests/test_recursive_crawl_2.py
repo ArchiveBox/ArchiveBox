@@ -30,6 +30,8 @@ pytestmark = pytest.mark.django_db(transaction=True)
 def assert_explained_serial_admission(stderr, crawl_id, starts):
     """Require a measured reason for launching serially with two captures due."""
     pressure_reason = r"(?:(?:cpu|memory|io) stalls|cpu quota throttling)"
+    io_scope = r"io_psi_scope=(?:nearest_cgroup|ancestor_cgroup|host)"
+    io_interval = r"(?: io_full_delta_us=\d+ io_full_interval_us=\d+)?"
     pressure_times = [
         datetime.fromisoformat(stamp).replace(tzinfo=timezone.utc)
         for source, suffix in (
@@ -38,7 +40,7 @@ def assert_explained_serial_admission(stderr, crawl_id, starts):
         )
         for stamp in re.findall(
             rf"\[([^]\n]+)\] WARNING archivebox.workers.{source} Capture admission deferred for crawl {re.escape(crawl_id)}: "
-            rf"{pressure_reason}(?:, {pressure_reason})*{suffix}$",
+            rf"{pressure_reason}(?:, {pressure_reason})*(?:; {io_scope} io_full_avg10=\d+\.\d+{io_interval})?{suffix}$",
             stderr,
             re.M,
         )
@@ -58,11 +60,13 @@ def assert_explained_serial_admission(stderr, crawl_id, starts):
             r"\[([^]\n]+)\] INFO archivebox.workers.resource_admission Snapshot admission decision: "
             r"configured=3 adaptive=(\d+) active=(\d+) slots=(\d+) observed_cost=(\d+) available=(\d+) "
             r"active_memory=(?:None|\d+) parallel_available=(None|\d+) pressure=(?:none|"
-            r"io stalls io_psi_scope=(?:nearest_cgroup|ancestor_cgroup|host) io_full_avg10=(\d+\.\d+)"
-            r"(?: io_full_delta_us=\d+ io_full_interval_us=\d+)?)$",
+            rf"io stalls {io_scope} io_full_avg10=(\d+\.\d+){io_interval})$",
             stderr,
             re.M,
         )
+        # A refill poll can run in the same second as a new capture.
+        # A zero-slot decision cannot have launched any of its hooks.
+        if int(slots) > 0
     ]
     assert starts and decisions, stderr
     # The CLI log only has whole seconds. Start with the final capture so a
