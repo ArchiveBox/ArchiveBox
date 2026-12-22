@@ -55,7 +55,9 @@ class Algorithm:
         return self.depth and not self.full
 
     def active(self, tracked):
-        return tracked - self.parked() - len(self.finishing)
+        # Saved-file hooks still contribute to the runner's measured memory.
+        # Only capacity() can discount them once their browser slot is free.
+        return tracked - self.parked()
 
     def capacity(self, tracked, window):
         # Allow at most one extra window of saved-file work. Parked URLs

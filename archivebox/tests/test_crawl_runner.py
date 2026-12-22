@@ -16,9 +16,13 @@ pytestmark = pytest.mark.django_db
 @pytest.mark.parametrize("replacement_mb", [4, 64])
 @pytest.mark.parametrize("first_done", ["lighter", "replacement"])
 def test_runner_relearns_capture_cost_while_slots_refill(crawl, replacement_mb, first_done):
+    from archivebox.config.common import get_config
+    from archivebox.crawls.algorithm_urls_all_at_once import Algorithm
     from archivebox.workers.runner import CrawlRunner, resource_admission
 
     runner = CrawlRunner(crawl)
+    algorithm = Algorithm({}, depth=0, window=2, config=get_config(crawl=crawl))
+    runner.algorithm = algorithm
     previous = resource_admission.observed_snapshot_cost
     children = {}
 
@@ -45,6 +49,7 @@ def test_runner_relearns_capture_cost_while_slots_refill(crawl, replacement_mb, 
         child.stdin.close()
         assert await asyncio.wait_for(runner.snapshot_tasks.pop(name), 10) == 0
         del children[name]
+        algorithm.finishing.discard(name)
         runner._finish_warmup_snapshot(name)
 
     async def measure():
@@ -58,7 +63,12 @@ def test_runner_relearns_capture_cost_while_slots_refill(crawl, replacement_mb, 
             # With continuous work a replacement is already running when
             # the capture responsible for the previous peak exits.
             growth = await start("lighter", 32 * 1024 * 1024)
-            await start("replacement", replacement_mb * 1024 * 1024)
+            # The first child still owns its pages after releasing its tab.
+            # Its replacement must not inherit the entire process tree's cost.
+            algorithm.finishing.add("lighter")
+            combined = await start("replacement", replacement_mb * 1024 * 1024)
+            assert algorithm.capacity(len(runner.snapshot_tasks), 2) == (1, 1)
+            assert runner._memory_peak_cost == max(growth, combined // 2)
             assert runner._observed_snapshot_cost == peak
             # A download can outlive every capture in the adjacent slot.
             # The measured peak must still update in either completion order.
