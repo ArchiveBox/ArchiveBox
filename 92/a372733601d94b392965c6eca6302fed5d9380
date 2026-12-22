@@ -1,0 +1,21 @@
+archivebox/core/admin_site.py
+  s_12ffbf1434a2b3::t_a1ed1db7f94a6d 32,144-148
+archivebox/tests/test_allauth_password_reset.py
+  s_12ffbf1434a2b3::t_11f2a628409571 1-142
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "92a372733601d94b392965c6eca6302fed5d9380",
+  "prompts": {},
+  "sessions": {
+    "s_12ffbf1434a2b3": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a29d19-cefe-77a1-aa41-bc957033b805",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
