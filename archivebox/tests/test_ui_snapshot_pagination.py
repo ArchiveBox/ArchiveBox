@@ -61,13 +61,27 @@ def test_cold_snapshot_list_uses_existing_statistics_for_total_and_page_links(ad
 
 
 def test_pending_layout_uses_the_first_collection_sample(admin_client, paginated_snapshots):
+    from datetime import timedelta
+
     from django.core.cache import caches
+    from django.utils import timezone
     from archivebox.config import CONSTANTS
     from archivebox.core.models import Snapshot
     from archivebox.machine.models import Machine, Process
 
+    from archivebox.tests.test_ui_admin_links import _create_machine
+
     machine = Machine.current()
     Process.objects.create(machine=machine, process_type="server", status="running")
+    # Replaced containers can leave running server rows behind. An idle
+    # server's runner, on the other hand, still renews its heartbeat.
+    retired, idle = _create_machine(), _create_machine()
+    Machine.objects.filter(pk=idle.pk).update(stats={"node": "idle", "archivebox_version": "0.9.5"})
+    past = timezone.now() - timedelta(hours=1)
+    for peer in (retired, idle):
+        server = Process.objects.create(machine=peer, process_type="server", status="running", created_at=past)
+        Process.objects.filter(pk=server.pk).update(modified_at=past)
+    Process.objects.create(machine=idle, process_type="orchestrator", status="running", created_at=past)
     Snapshot.objects.filter(title="Capture 0").update(fs_version="0.9.0")
     caches["progress"].clear()
     try:
@@ -85,7 +99,7 @@ def test_pending_layout_uses_the_first_collection_sample(admin_client, paginated
         assert "archivebox update" not in html and "Stop servers" not in html
         poll = admin_client.get(reverse("live_progress"), {"metrics": "1", "poll": "1"}, HTTP_HOST=ADMIN_TEST_HOST)
         name = machine.stats.get("node") or machine.hostname
-        assert poll.json()["collection"]["nodes"][name] == CONSTANTS.VERSION
+        assert poll.json()["collection"]["nodes"] == {name: CONSTANTS.VERSION, "idle": "0.9.5"}
         sample = poll.json()["collection"]["migration"]
         assert (sample["done"], sample["total"]) == (122, 123)
         assert not sample.get("rate")

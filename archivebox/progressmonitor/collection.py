@@ -13,12 +13,14 @@ a thread does not make a scan free or require switching the database to WAL.
 
 import logging
 from contextvars import copy_context
+from datetime import timedelta
 from threading import Lock, Thread
 from time import time
 
 from django.core.cache import cache, caches
 from django.db import close_old_connections, connections
-from django.db.models import Count, Exists, OuterRef, Q, Sum
+from django.db.models import Count, Exists, OuterRef, Sum
+from django.db.models.functions import Now
 
 
 # This is only a process-local gate for background work, not a DB/file lock.
@@ -132,11 +134,16 @@ def collection_summary(user, *, public=False, refresh=True):
                     if user_id is None:
                         from archivebox.machine.models import Machine, Process
 
-                        # Include idle servers as well as recent runner samples.
-                        # During DDL the admin uses this cached view without
-                        # reaching into the tables being migrated or calling peers.
-                        servers = Process.objects.filter(machine_id=OuterRef("pk"), status="running", process_type="server")
-                        nodes = Machine.objects.filter(Exists(servers) | Q(stats__sampled_at__gte=time() - 300))
+                        # Replaced containers can leave RUNNING rows forever.
+                        # Count new servers immediately, then use the runner's
+                        # existing heartbeat even when it has no crawls to run.
+                        servers = Process.objects.filter(
+                            machine_id=OuterRef("pk"),
+                            status=Process.StatusChoices.RUNNING,
+                            process_type__in=(Process.TypeChoices.SERVER, Process.TypeChoices.ORCHESTRATOR),
+                            modified_at__gte=Now() - timedelta(minutes=5),
+                        )
+                        nodes = Machine.objects.filter(Exists(servers))
                         totals["nodes"] = {
                             (stats or {}).get("node") or host: (stats or {}).get("archivebox_version")
                             for host, stats in nodes.values_list("hostname", "stats")
