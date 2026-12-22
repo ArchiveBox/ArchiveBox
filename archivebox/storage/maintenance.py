@@ -141,15 +141,24 @@ def update_storage(snapshots, action, *, batch_size):
                 "url",
                 "bookmarked_at",
                 "created_at",
+                "downloaded_at",
                 "crawl__created_by__username",
             )
         )
         batch_size = min(64, max(1, batch_size))
-        completed = 0
+        completed = failed = 0
         for page in batched(selected.paged_iterator(chunk_size=batch_size), batch_size):
-            register_snapshots(page, ArchiveResult, File, selected.db)
-            completed += len(page)
+            missing = []
+            register_snapshots(page, ArchiveResult, File, selected.db, missing_indexes=missing)
+            for pk in missing:
+                click.echo(f"Snapshot {pk} has no registered or local index.jsonl", err=True)
+            completed += len(page) - len(missing)
+            failed += len(missing)
             click.echo(f"Registered {completed} snapshots through {page[-1].timestamp}")
+        if failed:
+            raise click.ClickException(
+                f"Missing index.jsonl for {failed} snapshots. Run backfill on the capture node or use --storage rescan for remote files.",
+            )
         click.echo(f"Storage backfill completed for {completed} snapshots")
         return
 

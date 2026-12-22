@@ -661,6 +661,7 @@ def with_snapshot_paths(rows):
         "fs_version",
         "bookmarked_at",
         "modified_at",
+        "downloaded_at",
         "timestamp",
         "created_at",
         "crawl__created_by__username",
