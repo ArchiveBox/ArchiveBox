@@ -18,6 +18,7 @@ import ctypes
 from urllib.parse import urlsplit
 from datetime import timedelta
 from functools import cache
+from importlib.util import find_spec
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from ipaddress import IPv6Address
 from pathlib import Path
@@ -40,7 +41,6 @@ from pytest_httpserver import HTTPServer
 from werkzeug.wrappers import Response
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-WORKSPACE_ROOT = REPO_ROOT.parent
 PYTEST_BASETEMP_ROOT = (REPO_ROOT / "tests" / "out").resolve()
 SESSION_DATA_DIR = Path(
     os.environ.get("ARCHIVEBOX_PYTEST_SESSION_DATA_DIR") or tempfile.mkdtemp(prefix="archivebox-pytest-session-"),
@@ -91,11 +91,12 @@ def _assert_safe_runtime_paths(*, cwd: Path | None = None, env: dict[str, str] |
 
 def _test_source_pythonpath() -> str:
     entries: list[str] = [str(REPO_ROOT.resolve(strict=False))]
-    for repo_name in ("abxpkg", "abx-plugins", "abx-dl"):
-        for repo_path in (WORKSPACE_ROOT / repo_name, REPO_ROOT / repo_name):
-            if repo_path.exists():
-                entries.append(str(repo_path.resolve(strict=False)))
-                break
+    # Resolve the same packages as pytest. A neighboring checkout can be a
+    # different release from the plugin schemas and hooks in this environment.
+    for package in ("abxpkg", "abx_plugins", "abx_dl"):
+        spec = find_spec(package)
+        if spec and spec.origin:
+            entries.append(str(Path(spec.origin).resolve().parents[1]))
     return os.pathsep.join(entries)
 
 
