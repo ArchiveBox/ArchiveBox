@@ -1,0 +1,61 @@
+archivebox/search/advanced.py
+  s_e7f2bc59f1b41b::t_164abe41e89d68 1-78,80-83,88-178,180
+  s_e7f2bc59f1b41b::t_f219e22273b71c 79,84-87,179
+  s_e7f2bc59f1b41b::t_853355e86de523 181-184
+archivebox/tests/test_operator_search.py
+  s_e7f2bc59f1b41b::t_c61e362282c0c9 58-60,62-75,82-89,94-103
+  s_e7f2bc59f1b41b::t_046f1c25277a39 61,76-81,90-93
+  s_e7f2bc59f1b41b::t_5162198550b6a8 104-106
+archivebox/tests/test_operator_field_ui.py
+  s_e7f2bc59f1b41b::t_509dae8dffa085 71-92,229
+archivebox/search/interpreter.py
+  s_e7f2bc59f1b41b::t_d057dc58975ad2 449-456,643,1620-1625
+archivebox/tests/test_postgres_backend.py
+  s_e7f2bc59f1b41b::t_931a1cfd6a31e9 380-388
+archivebox/api/rule_runs.py
+  s_e7f2bc59f1b41b::t_f33f4d4f6243d7 19-20,95,253
+archivebox/api/snapshot_rules.py
+  s_e7f2bc59f1b41b::t_8ff29b86ced1fd 8-9,15-16,25-28,50,101
+archivebox/api/webhook_actions.py
+  s_e7f2bc59f1b41b::t_36434f3aaaef20 77-79,87
+archivebox/api/webhook_events.py
+  s_e7f2bc59f1b41b::t_9e233deac6e034 1-6
+archivebox/api/webhooks.py
+  s_e7f2bc59f1b41b::t_6c370fb406d154 139-140,142
+archivebox/core/smart_folders.py
+  s_e7f2bc59f1b41b::t_cb7718cbe7a420 124-166,407-408,442
+archivebox/core/sqlite_backend/base.py
+  s_e7f2bc59f1b41b::t_ce4076fd37f6b9 19,322
+archivebox/core/templatetags/search_field.py
+  s_e7f2bc59f1b41b::t_c827ed70e40d0e 3-4,39,48
+archivebox/search/language.py
+  s_e7f2bc59f1b41b::t_e9e70cc60f4193 16,148,283,783-786,853-854,856,858
+archivebox/templates/api/webhooks.html
+  s_e7f2bc59f1b41b::t_20468a65b3de85 1,25
+archivebox/templates/static/api/webhooks.css
+  s_e7f2bc59f1b41b::t_af3af3a04e7557 809
+archivebox/templates/static/api/webhooks.js
+  s_e7f2bc59f1b41b::t_6c3a702aba03ca 223,565,738-741
+archivebox/templates/static/search/field.css
+  s_e7f2bc59f1b41b::t_4c63db3ab055ef 64,89-92,97
+archivebox/templates/static/search/field.js
+  s_e7f2bc59f1b41b::t_b16fbccb152c8a 40,45-46,111,118,289-333,337-338,437-440,644
+archivebox/tests/test_webhook_views.py
+  s_e7f2bc59f1b41b::t_1958b8eaad7305 258,273,275
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "f13e62cadbfd550968755f4d2121f1de35fbc52b",
+  "prompts": {},
+  "sessions": {
+    "s_e7f2bc59f1b41b": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a29fc6-adc5-7e81-9ecc-d03b8ea2ae6f",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
