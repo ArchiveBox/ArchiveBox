@@ -653,7 +653,7 @@ def test_static_admission_distinguishes_recovered_and_live_storage_stalls(
     tmp_path,
     current_io_stall_us,
 ):
-    import time
+    from math import nextafter
     from pathlib import Path
     from types import SimpleNamespace
 
@@ -673,7 +673,9 @@ def test_static_admission_distinguishes_recovered_and_live_storage_stalls(
             raise FileNotFoundError(path)
         return read_text(path, *args, **kwargs)
 
-    tick = time.monotonic()
+    # Sampling across a power of two changes the monotonic clock's float
+    # precision. The second sample must refresh even at that exact deadline.
+    tick = nextafter(127.0, 128.0)
     monkeypatch.setattr(resources, "time", SimpleNamespace(monotonic=lambda: tick))
     monkeypatch.setattr(resources, "cgroup_paths", lambda: [leaf])
     monkeypatch.setattr(Path, "read_text", sample_file)

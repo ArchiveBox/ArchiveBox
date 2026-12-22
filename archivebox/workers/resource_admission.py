@@ -653,7 +653,9 @@ class ResourceAdmission:
             if available <= 0 or available < required_memory:
                 return f"memory headroom {available} bytes below capture requirement {required_memory} bytes"
         now = time.monotonic()
-        if now - self._checked_at >= RESOURCE_RECHECK_SECONDS:
+        # Compare deadlines directly. Subtracting two monotonic timestamps
+        # can round the scheduled interval down and keep stale PSI for a cycle.
+        if now >= self._checked_at + RESOURCE_RECHECK_SECONDS:
             self._sample_pressure(now)
         # Reuse the measurement, never the decision for a different number of
         # active snapshots. HTTP and diagnostics still see the unfiltered sample.
