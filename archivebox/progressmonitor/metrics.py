@@ -97,28 +97,43 @@ def progress_metrics(user, *, crawl_id=None, snapshot_id=None, system_only=False
                 from archivebox.core.models import ArchiveResult, Snapshot
 
                 if not system_only:
+                    from archivebox.plugins.discovery import get_archive_result_names, get_plugin_catalog
+
                     now = timezone.now()
                     # Existing downloaded_at index bounds this to one hour, not the
                     # archive's lifetime. Finish SQL before any OS/filesystem work.
-                    scope = Snapshot.objects.filter(downloaded_at__gte=now - timedelta(hours=1), downloaded_at__lte=now)
+                    scope = Snapshot.objects.filter(
+                        status=Snapshot.StatusChoices.SEALED,
+                        downloaded_at__gte=now - timedelta(hours=1),
+                        downloaded_at__lte=now,
+                    )
                     if owner_id is not None:
                         scope = scope.filter(crawl__created_by_id=owner_id)
                     if crawl_id:
                         scope = scope.filter(crawl_id=crawl_id)
                     if snapshot_id:
                         scope = scope.filter(pk=snapshot_id)
-                    # One rejected navigation may fail many dependent hooks.
-                    # Count it once against this hour's snapshots. Keep the
-                    # check in the background sample, never the polling path.
-                    failed_load = ArchiveResult.objects.filter(
-                        snapshot_id=OuterRef("pk"),
-                        plugin="chrome",
-                        hook_name__contains="chrome_navigate",
-                        status=ArchiveResult.StatusChoices.FAILED,
-                        end_ts__gte=now - timedelta(hours=1),
-                    )
+                    # Sealing advances the queue even for failed loads. Require a
+                    # saved Web output and reject Chrome error pages, including
+                    # navigations that started before the rolling hour. A wget-only
+                    # capture can succeed without launching a browser.
+                    results = ArchiveResult.objects.filter(snapshot_id=OuterRef("pk"))
+                    navigation = results.filter(plugin="chrome", hook_name__contains="chrome_navigate")
+                    succeeded = ArchiveResult.StatusChoices.SUCCEEDED
+                    web = [
+                        name
+                        for plugin in get_plugin_catalog().values()
+                        if plugin.manifest.get("snapshot_output_group") == "html"
+                        for name in get_archive_result_names(plugin.name)
+                    ]
+                    content = results.filter(plugin__in=web, status=succeeded, output_size__gt=0)
+                    captured = Exists(content) & ~Exists(navigation.exclude(status=succeeded))
                     throughput = scope.aggregate(
-                        navigation_failures=Count("downloaded_at", filter=Exists(failed_load)),
+                        successful=Count("url", distinct=True, filter=captured),
+                        navigation_failures=Count(
+                            "downloaded_at",
+                            filter=Exists(navigation.filter(status=ArchiveResult.StatusChoices.FAILED)),
+                        ),
                         last_hour=Count("downloaded_at"),
                         last_30_minutes=Count("downloaded_at", filter=Q(downloaded_at__gte=now - timedelta(minutes=30))),
                     )
