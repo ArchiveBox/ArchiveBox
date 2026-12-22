@@ -55,6 +55,11 @@ class SnapshotRuleQuery(RuleQuery):
             _, plugin, *parts = field.split("__")
             if parts and not isinstance(fields.get(f"archiveresult__{plugin}", (None,))[0], models.JSONField):
                 filters["plugin"] = plugin
+                # One plugin can publish several results. Match the optional
+                # hook and status on the same row as the requested field.
+                if len(parts) >= 3 and parts[0].startswith("on_"):
+                    filters["hook_name__iexact"] = "__".join(parts[:2])
+                    parts = parts[2:]
                 if parts[0] in ArchiveResult.StatusChoices.values:
                     filters["status"] = parts.pop(0)
                 field = "archiveresult__" + "__".join(parts)

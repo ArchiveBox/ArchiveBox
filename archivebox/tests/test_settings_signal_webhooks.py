@@ -51,9 +51,20 @@ class TestSignalWebhooksSettings(TestCase):
         assert rule.auth_token == token
 
     def test_sealing_snapshot_schedules_one_completion_webhook(self):
+        from archivebox.api.models import Rule
         from archivebox.core.models import Snapshot
         from archivebox.crawls.models import Crawl
 
+        # Exercise both subscriptions even when another transaction test
+        # flushed the installed fixtures. Re-sealing emits neither event again.
+        for signal in ("UPDATE", "CAPTURE_COMPLETED"):
+            Rule.objects.create(
+                ref="archivebox.core.models.Snapshot",
+                name=signal,
+                signal=signal,
+                enabled=True,
+                actions=[{"type": "add_tags", "add_tags": "sealed"}],
+            )
         crawl = Crawl.objects.create(urls="https://example.com")
         snapshot = Snapshot.objects.create(crawl=crawl, url="https://example.com", status="started")
         with self.captureOnCommitCallbacks(execute=False) as callbacks:
@@ -61,11 +72,10 @@ class TestSignalWebhooksSettings(TestCase):
             assert snapshot.seal()
 
         deliveries = [callback for callback in callbacks if callback.__name__ == "run_webhook"]
-        assert len(deliveries) == 1
-        captured = dict(zip(deliveries[0].__code__.co_freevars, (cell.cell_contents for cell in deliveries[0].__closure__)))
-        payload = captured["kwargs"]
+        payloads = [dict(zip(cb.__code__.co_freevars, (cell.cell_contents for cell in cb.__closure__)))["kwargs"] for cb in deliveries]
+        assert [payload["method"] for payload in payloads] == ["UPDATE", "CAPTURE_COMPLETED"]
         snapshot.refresh_from_db()
-        assert payload["method"] == "UPDATE"
-        assert payload["data"]["pk"] == str(snapshot.pk)
-        assert payload["data"]["fields"]["status"] == snapshot.status == "sealed"
-        assert payload["data"]["fields"]["output_size"] == snapshot.output_size
+        for payload in payloads:
+            assert payload["data"]["pk"] == str(snapshot.pk)
+            assert payload["data"]["fields"]["status"] == snapshot.status == "sealed"
+            assert payload["data"]["fields"]["output_size"] == snapshot.output_size

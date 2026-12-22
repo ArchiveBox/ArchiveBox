@@ -27,15 +27,22 @@ def test_initial_rules_survive_reinitialization(initialized_archive):
         "-c",
         "from archivebox.api.models import Rule; from archivebox.core.models import Tag; "
         "Rule.objects.filter(signal__in=['UPDATE', 'BEFORE_QUEUE']).delete(); "
-        "Rule.objects.filter(name='🏷️ Tag-blocked-snapshots').delete(); "
+        "from importlib import import_module; "
+        "fixture = import_module('archivebox.api.migrations.0010_tag_blocked_snapshots'); "
+        "Rule.objects.filter(pk=fixture.PK).delete(); "
         "Rule.objects.filter(signal='CAPTURE_COMPLETED').update(name='Retry articles', enabled=False); "
+        "Rule.objects.create(name=fixture.NAME, enabled=False, signal='UPDATE', ref=fixture.DEFAULTS['ref'], "
+        "actions=[dict(type='add_tags', add_tags='custom')]); "
         "Tag.objects.filter(name='depth=1').delete()",
     )
+    run("manage", "migrate", "api", "0009", "--noinput")
     run("init", "--quick")
     # Initialization must leave the collection exactly as the operator left it.
     state = (
         "from archivebox.api.models import Rule; from archivebox.core.models import Tag; "
-        "print(list(Rule.objects.values_list('name', 'enabled')), list(Tag.objects.values_list('name', flat=True)))"
+        "custom = Rule.objects.get(name='🏷️ Tag-blocked-snapshots'); "
+        "assert custom.actions == [dict(type='add_tags', add_tags='custom')] and not custom.enabled; "
+        "print(list(Rule.objects.exclude(pk=custom.pk).values_list('name', 'enabled')), list(Tag.objects.values_list('name', flat=True)))"
     )
     assert "[('Retry articles', False)] []" in run("manage", "shell", "-c", state)
 
@@ -470,6 +477,14 @@ def test_blocked_snapshots(initialized_archive):
         assert tags == ({"blocked", "research"} if expected else {"research"}), (url, tags)
         return snapshot
 
+    # A different hook from the same plugin cannot classify the main page.
+    ordinary = Snapshot.objects.create(crawl=crawl, url="https://www.djangoproject.com/", title="Django")
+    ArchiveResult.objects.create(snapshot=ordinary, plugin="chrome", hook_name="on_Snapshot__30_chrome_navigate",
+        status="succeeded", output_str="page loaded http=200")
+    ArchiveResult.objects.create(snapshot=ordinary, plugin="chrome", hook_name="on_Snapshot__01_chrome_tab.daemon.bg",
+        status="failed", output_str="HTTP 403: document request failed", output_json={"status": 403})
+    assert ordinary.seal() and not ordinary.tags.filter(name="blocked").exists()
+    capture(crawl.urls, True, title="Checking your browser before accessing | OpenReview")
     doi = capture(crawl.urls, True, title="Just a moment...", output="HTTP 403: document request failed")
     # The editable Auto-retry action drops only the previous attempt’s label.
     Snapshot.objects.filter(pk=doi.pk).update(modified_at=timezone.now() - timedelta(days=5))
@@ -518,9 +533,9 @@ def test_blocked_snapshots(initialized_archive):
     rule.refresh_from_db()
     # Only matches should incur the cost of a native tag action. Nonmatches
     # and retries must not launch an interpreter for classification.
-    assert rule.num_uses_succeeded == 37 and rule.num_uses_failed == 0, (rule.num_uses_succeeded, rule.last_response)
+    assert rule.num_uses_succeeded == 38 and rule.num_uses_failed == 0, (rule.num_uses_succeeded, rule.last_response)
     actions = Process.objects.filter(worker_type="rule", env__ARCHIVEBOX_RULE_ID=str(rule.pk))
-    assert actions.count() == 37 and not actions.exclude(cmd__3="add_tags").exists()
+    assert actions.count() == 38 and not actions.exclude(cmd__3="add_tags").exists()
     assert matching_snapshots(rule, Snapshot.objects.filter(pk=old.pk)).exists()
     rule.actions[0]["query"] = rule.query.replace("human verification", "custom verification")
     rule.full_clean()
