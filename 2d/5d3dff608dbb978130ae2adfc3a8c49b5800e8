@@ -1,0 +1,19 @@
+compare/Karakeep-vs-ArchiveBox.md
+  s_0a5527d2fcf50c::t_07b4d32bf2e2b6 3
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "2d5d3dff608dbb978130ae2adfc3a8c49b5800e8",
+  "prompts": {},
+  "sessions": {
+    "s_0a5527d2fcf50c": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a299a3-84b0-7d41-8a9f-5423dd475249",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
