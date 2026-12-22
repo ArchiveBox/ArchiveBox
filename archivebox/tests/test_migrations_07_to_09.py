@@ -581,11 +581,20 @@ def test_update_saves_migrated_snapshots_without_foreign_key_errors(archive_07):
     result = run_archivebox_migration_cmd(work_dir, ["init"], timeout=45)
     assert result.returncode == 0, f"Init failed: {result.stderr}"
 
+    # A DB-only restore on a new node has no capture directories yet.
+    # Advancing fs_version would hide missing data from the next migration.
+    with sqlite3.connect(_db_path) as db:
+        historical = db.execute("SELECT id, fs_version FROM core_snapshot WHERE downloaded_at IS NOT NULL ORDER BY id").fetchall()
+        assert historical
+
     result = run_archivebox_migration_cmd(work_dir, ["update", "--migrate-only"], timeout=60)
     output = result.stdout + result.stderr
     assert result.returncode == 0, f"Update failed after migration: {result.stderr}"
     assert "FOREIGN KEY constraint failed" not in output
     assert "Skipping snapshot" not in output
+    with sqlite3.connect(_db_path) as db:
+        assert db.execute("SELECT id, fs_version FROM core_snapshot WHERE downloaded_at IS NOT NULL ORDER BY id").fetchall() == historical
+    assert not list((work_dir / "archive").rglob("index.jsonl"))
 
 
 def test_migrated_snapshots_with_timezone_offsets_load_over_http(archive_07, free_tcp_port):

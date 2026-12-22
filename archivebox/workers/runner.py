@@ -2159,7 +2159,9 @@ def run_snapshot_maintenance(snapshot_id: str, *, output_dir: Path | None = None
             "retry_at": current_retry_at,
         },
     )
-    if not updated:
+    # Release the maintenance claim even on a cold node. Writing a new index
+    # there would make an absent capture look like a complete local archive.
+    if not updated or snapshot.fs_migration_needed:
         return False
     snapshot.write_index_jsonl(output_dir=output_dir)
     return True

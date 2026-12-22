@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import uuid
 from itertools import groupby
 from pathlib import Path
@@ -122,7 +123,11 @@ def _reconcile_directory(directory: Path) -> str:
         raise ValueError("snapshot ID conflicts with directory name")
     if record.get("status") != "sealed":
         raise ValueError("snapshot is not sealed; finish the source capture first")
-    if record.get("fs_version") not in {Snapshot._fs_current_version(), *Snapshot._FS_VERSION_MIGRATION_PATHS}:
+    version = record.get("fs_version")
+    if version not in {Snapshot._fs_current_version(), *Snapshot._FS_VERSION_MIGRATION_PATHS} and not re.fullmatch(
+        Snapshot._FS_TIMESTAMP_VERSION,
+        str(version),
+    ):
         raise ValueError("unsupported filesystem version")
     crawl_id = uuid.UUID(record["crawl_id"])
     owner = directory.parents[3].name

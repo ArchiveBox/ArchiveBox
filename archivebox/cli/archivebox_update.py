@@ -623,7 +623,11 @@ def process_all_db_snapshots(
         "sealed": 0,
         "crawls_sealed": 0,
     }
-    queryset = Snapshot.objects.filter(fs_version__in=Snapshot._FS_VERSION_MIGRATION_PATHS)
+    # Bound the legacy pattern by the version index so patch releases like
+    # 0.7.2 are included without testing every current row against a regex.
+    queryset = Snapshot.objects.filter(
+        Q(fs_version__in=Snapshot._FS_VERSION_MIGRATION_PATHS) | Q(fs_version__lt="0.8.", fs_version__regex=Snapshot._FS_TIMESTAMP_VERSION),
+    )
     if resume:
         queryset = queryset.filter(**{"timestamp__gte" if reverse else "timestamp__lte": resume})
     initial_now = timezone.now()
