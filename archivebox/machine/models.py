@@ -507,13 +507,16 @@ class NetworkInterface(ModelWithHealthStats):
             # Avoid update_or_create() here: command startup calls this before
             # leadership handoff, and SQLite should not take a write lock unless
             # the cached interface metadata is actually stale.
-            if refresh or timezone.now() >= _CURRENT_INTERFACE.modified_at + timedelta(seconds=NETWORK_INTERFACE_RECHECK_INTERVAL):
+            stale = timezone.now() >= _CURRENT_INTERFACE.modified_at + timedelta(seconds=NETWORK_INTERFACE_RECHECK_INTERVAL)
+            if refresh or stale:
                 updates = ["modified_at"]
                 for key, value in net_info.items():
                     if _CURRENT_INTERFACE.__dict__.get(key) != value:
                         setattr(_CURRENT_INTERFACE, key, value)
                         updates.append(key)
-                if len(updates) > 1:
+                # Renew an expired check even on a stable network. Otherwise
+                # every later crawl blocks on public IP detection again.
+                if stale or len(updates) > 1:
                     _CURRENT_INTERFACE.save(update_fields=updates)
         return _CURRENT_INTERFACE
 

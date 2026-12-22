@@ -498,6 +498,16 @@ class TestNetworkInterfaceModel:
 
         assert interface1.id == interface2.id
 
+    def test_networkinterface_refresh_renews_unchanged_interface(self):
+        interface = NetworkInterface.current(refresh=True)
+        NetworkInterface.objects.filter(pk=interface.pk).update(modified_at=timezone.now() - timedelta(days=1))
+        interface.refresh_from_db()
+        before = timezone.now()
+        refreshed = NetworkInterface.current(refresh=True)
+        refreshed.refresh_from_db()
+        assert refreshed.modified_at >= before
+        assert NetworkInterface.current(refresh=True) is refreshed
+
     def test_networkinterface_manager_current(self):
         """NetworkInterface.objects.current() should return current interface."""
         interface = NetworkInterface.current()
