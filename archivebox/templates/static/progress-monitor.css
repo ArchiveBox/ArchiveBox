@@ -282,7 +282,7 @@
 #progress-monitor .tab-strip {
     display: flex;
     align-items: center;
-    padding: 4px 8px 0 0;
+    padding: 2px 8px 0 0;
 }
 #progress-monitor .tabs {
     position: relative;

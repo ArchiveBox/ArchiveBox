@@ -354,7 +354,20 @@
     let pendingFrame;
     let followUntil = 0;
     let lastTriedTab;
+    const followedLoads = new Map();
     const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
+
+    function useScreenshots() {
+        // Match the header's cluster rate. Only stream below one URL per
+        // 30 seconds, so a cold metrics cache doesn't start a frame stream.
+        const rate = latestMetrics?.throughput?.last_hour;
+        return rate == null || rate >= 3600 / 30;
+    }
+
+    function canFollowTabs() {
+        return (!expandedCrawl || expandedCrawl === 'auto') && !reducedMotion.matches
+            && !screencastPanel.matches(':hover, :focus-within');
+    }
 
     function showPlaceholder(title, finished = false) {
         viewport.querySelector('img')?.remove();
@@ -365,13 +378,18 @@
 
     // Keep only the selected tab decoding. A delayed response from an older
     // selection must never paint under a different URL, even after A → B → A.
-    async function loadScreencastFrame(tab = selectedTab) {
+    async function loadScreencastFrame(tab = selectedTab, refresh = false) {
         if (!selectedTab || pendingFrame || !detailsVisible() || !frameOnScreen || !monitor.isConnected) return;
-        const url = new URL(tab.screencast_url, location.href);
-        url.searchParams.set('v', Date.now());
+        const source = tab.preview_url || tab.screencast_url;
+        if (!source || (tab.screencast_url && useScreenshots())) return;
+        // A new capture clears the viewport. Between captures the same
+        // saved image needs no frame polling or repeated decoding.
+        if (tab.preview_url && !refresh && tab.id === selectedTab.id && placeholder.hidden) return;
+        const url = new URL(source, location.href);
+        if (!tab.preview_url || refresh) url.searchParams.set('v', Date.now());
         const image = new Image();
         pendingFrame = image;
-        image.alt = 'Live view of the selected server tab';
+        image.alt = tab.preview_url ? 'Saved screenshot' : 'Live view of the selected server tab';
         image.src = url.href;
         try {
             await image.decode();
@@ -379,17 +397,18 @@
             // Switch the label and image together. A new tab may still be
             // starting Chrome, so keep the current frame until decode succeeds.
             if (tab.id !== selectedTab.id) {
-                if (!openTabs.some(item => item.id === tab.id) || (expandedCrawl && expandedCrawl !== 'auto')) return;
+                if (!canFollowTabs() || !openTabs.some(item => item.id === tab.id && item.loaded_at === tab.loaded_at)) return;
                 updateScreencastPanel(latestTree, tab.id, true);
             }
             const previous = viewport.querySelector('img');
             if (previous) previous.replaceWith(image);
             else viewport.append(image);
             placeholder.hidden = true;
+            if (tab.loaded_at) followedLoads.set(tab.id, tab.loaded_at);
             paintLivePreview(image);
         } catch {
             // A live hook may be listed before Chrome publishes its first JPEG.
-            if (pendingFrame === image && !placeholder.hidden) placeholderTitle.textContent = 'Waiting for frame';
+            if (pendingFrame === image && !placeholder.hidden) placeholderTitle.textContent = tab.preview_url ? 'Waiting for screenshot' : 'Waiting for frame';
         } finally {
             if (pendingFrame === image) pendingFrame = null;
         }
@@ -469,12 +488,14 @@
             if (!button.parentElement.hidden) openTabs.push(tab);
         }
         for (const button of buttons.values()) {
+            followedLoads.delete(button.dataset.targetId);
             picker.querySelector(`option[value="${button.dataset.targetId}"]`).remove();
             button.parentElement.remove();
         }
         selectedTab = openTabs.find(tab => tab.id === (preferredId || previous?.id))
-            || openTabs.find(tab => tab.crawl_id === expandedCrawl) || openTabs[0];
-        refreshFrame.disabled = !selectedTab;
+            || openTabs.find(tab => tab.crawl_id === expandedCrawl)
+            || openTabs.reduce((latest, tab) => (tab.loaded_at || 0) > (latest?.loaded_at || 0) ? tab : latest, openTabs[0]);
+        refreshFrame.disabled = !(selectedTab?.screencast_url || selectedTab?.preview_url);
         for (const button of tabs.querySelectorAll('.tab')) {
             const active = button.dataset.targetId === selectedTab?.id;
             button.setAttribute('aria-selected', String(active));
@@ -486,7 +507,9 @@
         }
         // The cache buster changes every poll. Only switching the capture
         // attempt should clear the decoded image and cancel an in-flight load.
-        const nextKey = selectedTab ? selectedTab.id + ':' + new URL(selectedTab.screencast_url, location.href).searchParams.get('after') : '';
+        const sourceKey = selectedTab?.screencast_url
+            ? new URL(selectedTab.screencast_url, location.href).searchParams.get('after') : selectedTab?.preview_url;
+        const nextKey = selectedTab ? selectedTab.id + ':' + sourceKey : '';
         if (nextKey !== frameKey) {
             frameKey = nextKey;
             followUntil = performance.now() + 3000;
@@ -494,7 +517,7 @@
             if (!decoded) {
                 pendingFrame?.removeAttribute('src');
                 pendingFrame = null;
-                showPlaceholder('Connecting…');
+                showPlaceholder(selectedTab && !selectedTab.screencast_url ? 'Waiting for screenshot' : 'Connecting…');
                 if (selectedTab) loadScreencastFrame();
             }
         }
@@ -547,7 +570,7 @@
         picker.selectedIndex = 0;
         if (tab) selectCrawl(tab.crawl_id, tab.id);
     });
-    refreshFrame.addEventListener('click', () => loadScreencastFrame());
+    refreshFrame.addEventListener('click', () => loadScreencastFrame(selectedTab, true));
     tabs.addEventListener('click', event => {
         const close = event.target.closest('.close-preview');
         if (close) {
@@ -1204,6 +1227,7 @@
         if (backgroundPolling) requestUrl.searchParams.set('background', '1');
         if (omittedTree) requestUrl.searchParams.set('tree', '0');
         else {
+            if (useScreenshots()) requestUrl.searchParams.set('screenshots', '1');
             requestUrl.searchParams.set('expanded_crawl', requestedCrawl);
             if (requestedBucket) requestUrl.searchParams.set('more_snapshots', requestedBucket);
         }
@@ -1282,19 +1306,26 @@
             clearInterval(screencastFrameInterval);
             return;
         }
-        // Follow active tabs until the viewer chooses one. Use the existing
-        // single image request, including while changing tabs.
-        const live = openTabs;
-        if (selectedTab && (!expandedCrawl || expandedCrawl === 'auto') && live?.length > 1 && !reducedMotion.matches && !pendingFrame
-            && performance.now() >= followUntil && !screencastPanel.matches(':hover, :focus-within')) {
-            // Advance even when a tab has no frames, so it cannot starve the rest.
-            const index = live.findIndex(tab => tab.id === lastTriedTab);
-            const next = live[(index + 1) % live.length];
-            lastTriedTab = next.id;
-            loadScreencastFrame(next);
-        } else {
-            loadScreencastFrame();
+        if (pendingFrame || !selectedTab || !frameOnScreen || !detailsVisible()) return;
+        let next;
+        if (openTabs.length > 1 && canFollowTabs()) {
+            // Several workers may finish navigation in the same poll. Give
+            // each load a turn at the normal frame rate, newest first.
+            const live = openTabs.filter(tab => tab.loaded_at);
+            for (const tab of live) {
+                if (followedLoads.get(tab.id) !== tab.loaded_at && (!next || tab.loaded_at > next.loaded_at)) next = tab;
+            }
+            if (next) {
+                // A missing JPEG must not block the other loads. Rotation
+                // below will revisit this tab while the cast is still live.
+                followedLoads.set(next.id, next.loaded_at);
+            } else if (selectedTab.screencast_url && live.length && performance.now() >= followUntil) {
+                const index = live.findIndex(tab => tab.id === lastTriedTab);
+                next = live[(index + 1) % live.length];
+            }
+            if (next) lastTriedTab = next.id;
         }
+        loadScreencastFrame(next);
     }, screencastFrameMs);
 
     function startPolling() {

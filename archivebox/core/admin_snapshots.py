@@ -1182,6 +1182,8 @@ class SnapshotAdmin(SearchResultsAdminMixin, ConfigEditorMixin, BaseModelAdmin):
 
     def preview_view(self, request, object_id, plugin=None, filename=None):
         """Serve a saved image output from the authenticated admin origin."""
+        from django.http import HttpResponse
+
         # Modern storage paths use the crawl owner's username. Loading the
         # whole crawl here would reread every seed URL for every thumbnail.
         snapshots = Snapshot.objects.select_related("crawl__created_by").only(
@@ -1201,7 +1203,6 @@ class SnapshotAdmin(SearchResultsAdminMixin, ConfigEditorMixin, BaseModelAdmin):
             raise PermissionDenied
         if plugin is None:
             import base64
-            from django.http import HttpResponse
 
             # SnapshotPreview already decoded and re-encoded the cover as
             # JPEG. Serve it once per change, outside the polling payload.
@@ -1239,12 +1240,13 @@ class SnapshotAdmin(SearchResultsAdminMixin, ConfigEditorMixin, BaseModelAdmin):
         request.archivebox_cache_policy = "private"
         request.archivebox_snapshot = snapshot
         root = snapshot.output_dir
+        thumbnail = request.GET.get("thumbnail") == "1" and request.method == "GET" and not request.headers.get("Range")
         for name in filenames:
             if not (output_path := paths.get(name)):
                 continue
             try:
                 response = None
-                if request.GET.get("thumbnail") == "1" and request.method == "GET" and not request.headers.get("Range"):
+                if thumbnail:
                     from archivebox.misc.serve_static import screenshot_thumbnail
 
                     response = screenshot_thumbnail(request, output_path, root)
@@ -1252,6 +1254,21 @@ class SnapshotAdmin(SearchResultsAdminMixin, ConfigEditorMixin, BaseModelAdmin):
                     response = serve_static_with_byterange_support(request, output_path, document_root=root)
                 break
             except Http404:
+                # During capture the DB result can precede shared storage.
+                # Ask the owning runner only for a declared screenshot, after
+                # the same permission and manifest checks as a local hit.
+                if (
+                    thumbnail
+                    and snapshot.status == Snapshot.StatusChoices.STARTED
+                    and plugin == "screenshot"
+                    and name in get_screenshot_filenames(plugin)
+                ):
+                    from archivebox.misc.db import is_postgres
+                    from archivebox.progressmonitor.frames import request_frame
+
+                    if is_postgres() and (data := request_frame(snapshot.crawl_id, snapshot.pk, name)):
+                        response = HttpResponse(data, content_type="image/jpeg")
+                        break
                 continue
         else:
             raise Http404("Snapshot image does not exist")

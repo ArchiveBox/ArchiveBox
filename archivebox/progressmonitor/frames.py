@@ -1,5 +1,6 @@
 """On-demand live frames for capture workers with node-local temporary storage."""
 
+import asyncio
 import base64
 import hashlib
 import logging
@@ -25,6 +26,7 @@ async def serve_frames(crawl_id, previews, tmp_dir):
     """One subscription per active crawl, never one per tab or page viewer."""
 
     import psycopg
+    from archivebox.plugins.discovery import get_screenshot_filenames
 
     params = connection.settings_dict
     cipher = _cipher()
@@ -46,18 +48,28 @@ async def serve_frames(crawl_id, previews, tmp_dir):
                     event = await anext(notifications)
                 try:
                     request = cipher.decrypt(event.payload.encode(), ttl=3)
-                    nonce, snapshot_id, after = request.decode().split(":")
+                    nonce, snapshot_id, source = request.decode().split(":")
                     preview = previews.get(snapshot_id)
                     if preview is None:
                         continue
                     # Resolve only the runner's own active snapshot, never an
                     # output path supplied by the requesting web process.
-                    key = hashlib.sha256(os.path.abspath(preview.root).encode()).hexdigest()
-                    frame = tmp_dir / "chrome_screencast" / key / "latest.jpg"
-                    with frame.open("rb") as image:
-                        if os.fstat(image.fileno()).st_mtime < float(after):
+                    if source in get_screenshot_filenames("screenshot"):
+                        # The worker may be the only node with the saved image
+                        # until upload finishes. Resize off the capture loop.
+                        from archivebox.misc.serve_static import screenshot_thumbnail
+
+                        thumbnail = await asyncio.to_thread(screenshot_thumbnail, None, f"screenshot/{source}", preview.root)
+                        if thumbnail is None:
                             continue
-                        data = image.read(512 * 1024 + 1)
+                        data = thumbnail.content
+                    else:
+                        key = hashlib.sha256(os.path.abspath(preview.root).encode()).hexdigest()
+                        frame = tmp_dir / "chrome_screencast" / key / "latest.jpg"
+                        with frame.open("rb") as image:
+                            if os.fstat(image.fileno()).st_mtime < float(source):
+                                continue
+                            data = image.read(512 * 1024 + 1)
                     if len(data) > 512 * 1024:
                         continue
                 except (OSError, ValueError, InvalidToken):
@@ -73,12 +85,12 @@ async def serve_frames(crawl_id, previews, tmp_dir):
         logging.getLogger(__name__).exception("Live frame subscription disconnected")
 
 
-def request_frame(crawl_id, snapshot_id, after):
-    """Fetch only the selected tab. Unavailable peers never stall progress polling."""
+def request_frame(crawl_id, snapshot_id, source: float | str):
+    """Request a frame since a timestamp or a saved screenshot by filename."""
     cipher = _cipher()
     nonce = uuid4().hex
     channel = f"abx_reply_{nonce}"
-    request = cipher.encrypt(f"{nonce}:{snapshot_id.hex}:{after}".encode()).decode()
+    request = cipher.encrypt(f"{nonce}:{snapshot_id.hex}:{source}".encode()).decode()
     with connection.cursor() as cursor:
         cursor.execute(f"LISTEN {channel}")
         try:

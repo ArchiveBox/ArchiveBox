@@ -13,7 +13,7 @@ from typing import Literal
 from django.conf import settings
 from django.core.cache import cache, caches
 from django.db import DatabaseError
-from django.db.models import CharField, Count, Q
+from django.db.models import CharField, Count, Max, Q
 from django.db.models.functions import Cast
 from django.http import HttpResponse, JsonResponse
 from django.urls import reverse
@@ -301,6 +301,7 @@ def live_progress_view(request, *, authorized_snapshot=None):
         snapshot_id_filter = (request.GET.get("snapshot_id") or "").strip().replace("-", "")
         crawl_id_filter = (request.GET.get("crawl_id") or "").strip().replace("-", "")
         is_admin = is_admin_user(request)
+        screenshots_only = request.GET.get("screenshots") == "1"
 
         if request.GET.get("rows") and not request.GET.get("poll") and request.archivebox_config.PUBLIC_INDEX:
             return JsonResponse(_list_progress(request, public=True))
@@ -352,6 +353,7 @@ def live_progress_view(request, *, authorized_snapshot=None):
                 *scope.values(),
                 request.GET.get("rows", ""),
                 request.GET.get("more_snapshots", ""),
+                screenshots_only,
                 request.GET.get("expanded_crawl"),
                 request.GET.get("metrics"),
                 request.GET.get("collection"),
@@ -1402,11 +1404,61 @@ def live_progress_view(request, *, authorized_snapshot=None):
                 payload["badge_icons"] = badge_icons
             payload["active_crawls"] = active_crawls
             payload["hidden_crawls"] = hidden_crawls
+            # A saved screenshot often outlives the Chrome tab. Keep the most
+            # recent one between batches, but never scan a crawl's history or
+            # open image files on the polling path.
+            preview_ids = set(running_previews)
+            loaded_at = {}
+            screenshots = {}
+            if screenshots_only and active_crawl_ids:
+                images = (
+                    archiveresult_scope.filter(
+                        snapshot__crawl_id__in=active_crawl_ids,
+                        plugin__in=get_snapshot_role_names("primary_preview"),
+                        status=ArchiveResult.StatusChoices.SUCCEEDED,
+                        start_ts__gte=now - timedelta(minutes=2),
+                        end_ts__isnull=False,
+                    )
+                    .only("snapshot_id", "plugin", "output_files", "output_str", "end_ts")
+                    .order_by("-start_ts")[:max_displayed_snapshots]
+                )
+                for result in images:
+                    key = str(result.snapshot_id)
+                    if key in running_previews and result.end_ts < running_previews[key][1]:
+                        continue
+                    path = result.embed_path_db(output_file_map=result.output_files) or get_plugin_default_output_path(result.plugin)
+                    if path and result.end_ts.timestamp() > loaded_at.get(key, 0):
+                        loaded_at[key] = result.end_ts.timestamp()
+                        screenshots[key] = (result.plugin, path)
+                if screenshots:
+                    preview_ids.add(max(loaded_at, key=loaded_at.get))
+            elif running_previews:
+                # A cast starts before Chrome navigates. Even with every crawl
+                # collapsed, fetch just the last successful load per live tab.
+                # Ignore results from an earlier attempt at the same snapshot.
+                navigations = (
+                    archiveresult_scope.filter(
+                        snapshot_id__in=running_previews.keys(),
+                        plugin="chrome",
+                        hook_name__contains="chrome_navigate",
+                        status=ArchiveResult.StatusChoices.SUCCEEDED,
+                        end_ts__isnull=False,
+                    )
+                    .order_by()
+                    .values("snapshot_id")
+                    .annotate(loaded_at=Max("end_ts"))
+                )
+                loaded_at = {
+                    str(row["snapshot_id"]): row["loaded_at"].timestamp()
+                    for row in navigations
+                    if row["loaded_at"] >= running_previews[str(row["snapshot_id"])][1]
+                }
+
             # The 20-card window must never hide a live tab. Project missing
             # labels in one scoped query, without loading their hook histories.
-            missing = running_previews.keys() - snapshots_by_id.keys()
+            missing = preview_ids - snapshots_by_id.keys()
             if missing:
-                for row in snapshot_scope.filter(pk__in=missing, status=Snapshot.StatusChoices.STARTED).values(
+                for row in snapshot_scope.filter(pk__in=missing).values(
                     "id",
                     "crawl_id",
                     "url",
@@ -1418,19 +1470,36 @@ def live_progress_view(request, *, authorized_snapshot=None):
                     "status",
                 ):
                     snapshots_by_id[str(row["id"])] = row
-            if running_previews:
-                payload["screencasts"] = [
-                    {
-                        "id": key,
-                        "crawl_id": str(row["crawl_id"]),
-                        "title": row["title"] or live_previews.get(f"live:{key}", (0, "", ""))[1],
-                        "url": row["url"],
-                        "screencast_url": screencast_frame_url(key),
-                        "screencast_link": snapshot_view_url(row),
-                    }
-                    for key in sorted(running_previews)
-                    if (row := snapshots_by_id.get(key)) and row["status"] == Snapshot.StatusChoices.STARTED
-                ]
+            if preview_ids:
+                payload["screencasts"] = []
+                for key in sorted(preview_ids):
+                    row = snapshots_by_id.get(key)
+                    if not row or (row["status"] != Snapshot.StatusChoices.STARTED and key not in screenshots):
+                        continue
+                    image_url = ""
+                    if key in screenshots:
+                        plugin, path = screenshots[key]
+                        image_url = (
+                            reverse(
+                                "admin:core_snapshot_preview",
+                                args=(key, plugin, path.removeprefix(f"{plugin}/")),
+                                query={"thumbnail": 1, "v": loaded_at[key]},
+                            )
+                            if is_admin and not scoped_snapshot
+                            else snapshot_output_url(row, path)
+                        )
+                    payload["screencasts"].append(
+                        {
+                            "id": key,
+                            "crawl_id": str(row["crawl_id"]),
+                            "title": row["title"] or live_previews.get(f"live:{key}", (0, "", ""))[1],
+                            "url": row["url"],
+                            "screencast_url": "" if screenshots_only else screencast_frame_url(key),
+                            "preview_url": image_url,
+                            "loaded_at": loaded_at.get(key),
+                            "screencast_link": snapshot_view_url(row),
+                        },
+                    )
         payload.update(telemetry)
         try:
             import ujson

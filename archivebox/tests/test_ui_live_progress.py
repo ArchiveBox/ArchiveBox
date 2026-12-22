@@ -745,6 +745,42 @@ class TestLiveProgressView:
         assert scoped["crawl_output_size"] == 9999
         assert scoped["cancelled_snapshots"] == 1
 
+    def test_live_progress_keeps_saved_screenshot_after_tab_closes(self, client, admin_user, crawl, snapshot):
+        from shutil import copyfile
+
+        from archivebox.core.models import ArchiveResult, Snapshot
+        from archivebox.crawls.models import Crawl
+
+        Crawl.objects.filter(pk=crawl.pk).update(status=Crawl.StatusChoices.STARTED)
+        Snapshot.objects.filter(pk=snapshot.pk).update(status=Snapshot.StatusChoices.SEALED)
+        image = Path(snapshot.output_dir) / "screenshot/screenshot.png"
+        image.parent.mkdir(parents=True, exist_ok=True)
+        copyfile(Path(__file__).parents[2] / "publicsite/assets/social-card.png", image)
+        now = timezone.now()
+        ArchiveResult.objects.create(
+            snapshot=snapshot,
+            plugin="screenshot",
+            status=ArchiveResult.StatusChoices.SUCCEEDED,
+            start_ts=now,
+            end_ts=now,
+            output_files={"screenshot.png": {"size": image.stat().st_size, "mimetype": "image/png"}},
+        )
+        client.force_login(admin_user)
+        query = {"poll": "1", "expanded_crawl": "", "crawl_id": str(crawl.pk)}
+        endpoint = reverse("live_progress")
+        # The same collapsed tree can be cached in both modes as the rate changes.
+        live = client.get(endpoint, query, HTTP_HOST=ADMIN_TEST_HOST).json()
+        assert not live.get("screencasts")
+        saved = client.get(endpoint, {**query, "screenshots": "1"}, HTTP_HOST=ADMIN_TEST_HOST).json()
+        assert saved["active_crawls"][0]["active_snapshots"] == []
+        (tab,) = saved["screencasts"]
+        assert tab["id"] == str(snapshot.pk)
+        assert tab["loaded_at"] == now.timestamp()
+        assert not tab["screencast_url"]
+        response = client.get(tab["preview_url"], HTTP_HOST=ADMIN_TEST_HOST)
+        assert response.status_code == 200
+        assert response["Content-Type"].startswith("image/")
+
     @pytest.mark.parametrize("scope", ["collection", "crawl", "snapshot"])
     def test_live_progress_does_not_inspect_archive_files(self, client, admin_user, crawl, snapshot, scope):
         import sys
