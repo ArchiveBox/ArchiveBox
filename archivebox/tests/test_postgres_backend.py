@@ -824,6 +824,46 @@ assert crawl.resume()
     assert snapshot_states() == [("sealed",)] * 5
 
 
+def test_postgres_crawl_id_reconnects_after_disconnect(pg_server, tmp_path):
+    import time
+
+    dbname = unique_dbname()
+    env = pg_cli_env(pg_server, dbname, ARCHIVEDOTORG_ENABLED="False")
+    run_archivebox_cmd(["init", "--quick"], cwd=tmp_path, env=env, check=True)
+    run_archivebox_cmd(["add", "--bg", "--plugins=wget,hashes", "https://www.postgresql.org/"], cwd=tmp_path, env=env, check=True)
+    [(crawl_id,)] = pg_query(pg_server, dbname, "SELECT id FROM crawls_crawl")
+    log = tmp_path / "run.log"
+    with log.open("w") as output:
+        runner = run_archivebox_cmd(
+            ["run", f"--crawl-id={crawl_id}"],
+            cwd=tmp_path,
+            env=env,
+            stdout=output,
+            stderr=subprocess.STDOUT,
+            wait=False,
+        )
+    try:
+        deadline = time.monotonic() + 60
+        while not pg_query(pg_server, dbname, "SELECT id FROM core_snapshot WHERE status='started'"):
+            assert runner.poll() is None and time.monotonic() < deadline, log.read_text()
+            time.sleep(0.05)
+        # A primary switch drops all sessions at once. Let the command
+        # reacquire its own crawl and finish through normal queue selection.
+        dropped = pg_query(
+            pg_server,
+            dbname,
+            "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname=current_database() AND pid<>pg_backend_pid()",
+        )
+        assert dropped and all(row[0] for row in dropped)
+        assert runner.wait(timeout=120) == 0, log.read_text()
+        assert pg_query(pg_server, dbname, "SELECT status FROM core_snapshot") == [("sealed",)]
+        assert pg_query(pg_server, dbname, "SELECT status FROM core_archiveresult WHERE plugin='hashes'") == [("succeeded",)]
+    finally:
+        if runner.poll() is None:
+            runner.terminate()
+            runner.wait(timeout=15)
+
+
 def test_postgres_daemon_reconnects_after_disconnect(pg_server, tmp_path):
     import time
 

@@ -250,13 +250,13 @@ def run_runner(
 
     Returns exit code (0 = success, 1 = error).
     """
-    from django.db import OperationalError, connection, connections
+    from django.db import OperationalError, connections
 
     from archivebox.config import CONSTANTS
     from archivebox.core.shutdown_util import foreground_parent_watchdog, foreground_shutdown_signals
     from archivebox.machine.models import Machine, Process
     from archivebox.core.takeover_util import enter_single_runner_gate, standby_until_foreground_runner_needed
-    from archivebox.core.recovery_util import recover_orchestrator_state
+    from archivebox.core.recovery_util import is_postgres_disconnect, recover_orchestrator_state
     from archivebox.workers.runner import run_pending_crawls
     from archivebox.crawls.locks import renew_queued_crawls
 
@@ -345,10 +345,7 @@ def run_runner(
                     # statement or hide errors on a working connection.
                     from asgiref.sync import sync_to_async
 
-                    # A broken socket may have no SQLSTATE. Server-side query
-                    # failures (timeouts, deadlocks, etc.) must still propagate.
-                    code = getattr(error.__cause__, "sqlstate", None)
-                    if not daemon or connection.vendor != "postgresql" or (code and not code.startswith(("08", "57P0"))):
+                    if not is_postgres_disconnect(error):
                         raise
                     if not reconnecting:
                         logger.exception("PostgreSQL disconnected, reconnecting the runner")
