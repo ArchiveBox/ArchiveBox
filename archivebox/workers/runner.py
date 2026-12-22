@@ -1102,11 +1102,17 @@ class CrawlRunner:
             .exclude(id__in=active_snapshot_ids)
             .order_by("depth", "created_at", "pk")
         )
+        if slots <= 0:
+            return []
+        # Admission reserves a site's next start. Apply it in algorithm order
+        # so a limit on one site cannot serialize other sites behind a busy host.
+        limit = max(64, slots) if self.admit_snapshot else slots
+        candidates = self.algorithm.pending_snapshots(pending, snapshots.filter(pk__in=active_snapshot_ids), limit)
         if self.admit_snapshot:
             from archivebox.crawls.base_algorithm import ready_snapshots
 
-            return ready_snapshots(pending, slots, self.admit_snapshot, self.crawl.pk)
-        return self.algorithm.pending_snapshot_ids(pending, snapshots.filter(pk__in=active_snapshot_ids), slots)
+            return ready_snapshots(pending, candidates, slots, self.admit_snapshot, self.crawl.pk)
+        return [pk for pk, _ in candidates]
 
     async def enqueue_pending_snapshots_from_projection(self) -> None:
         from abx_dl.events import CrawlStartEvent

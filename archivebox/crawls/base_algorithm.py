@@ -31,7 +31,7 @@ class BaseAlgorithm(ABC):
         """Return active captures and remaining slots for new URLs."""
 
     @abstractmethod
-    def pending_snapshot_ids(self, pending, busy, slots): ...
+    def pending_snapshots(self, pending, busy, slots): ...
 
     @abstractmethod
     async def first_batch(self, snapshot_ids, slots, pending): ...
@@ -56,7 +56,7 @@ def snapshot_admission(config, iface=None):
     return None
 
 
-def ready_snapshots(pending, slots, admit, crawl_id):
+def ready_snapshots(pending, candidates, slots, admit, crawl_id):
     from datetime import datetime, UTC
     from django.utils import timezone
     from archivebox.core.domain_grouping import domain_label_from_key
@@ -64,11 +64,9 @@ def ready_snapshots(pending, slots, admit, crawl_id):
 
     # Claim no process, semaphore or browser while waiting. Inspect a bounded
     # window in queue order, letting unrelated domains use the available slots.
-    if slots <= 0:
-        return []
     now = timezone.now().timestamp()
     ready, blocked = [], {}
-    for pk, key in pending.values_list("pk", "reversed_domain")[: max(64, slots)]:
+    for pk, key in candidates:
         due = admit(domain_label_from_key(key), now) if key else None
         if due:
             blocked[pk] = due

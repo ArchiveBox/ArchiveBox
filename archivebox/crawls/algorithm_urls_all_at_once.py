@@ -66,17 +66,17 @@ class AlgorithmURLsAllAtOnce(BaseAlgorithm):
         capturing = tracked - min(window, len(self.finishing))
         return capturing - self.parked(), window - capturing
 
-    def pending_snapshot_ids(self, pending, busy, slots):
+    def pending_snapshots(self, pending, busy, slots):
         # Per-host locks serialize browser work. A run of links from one
         # page can otherwise occupy every slot while other hosts wait. Look
         # only a short way ahead and keep FIFO within each host and depth.
         busy = set(busy.values_list("reversed_domain", flat=True))
         candidates = []
         for pk, depth, host in pending.values_list("pk", "depth", "reversed_domain")[: max(64, slots)]:
-            candidates.append((depth, host in busy, pk))
+            candidates.append((depth, host in busy, pk, host))
             busy.add(host)
         candidates.sort(key=lambda item: item[:2])
-        return [pk for _, _, pk in candidates[:slots]]
+        return [(pk, host) for _, _, pk, host in candidates[:slots]]
 
     async def first_batch(self, snapshot_ids, slots, pending):
         if 1 < slots < len(snapshot_ids):
@@ -330,6 +330,10 @@ class SnapshotService(snapshot_service.SnapshotService):
         # Hooks that exited before cleanup have no more completion events.
         for name in tuple(self.held):
             self.release(name)
+        # The same host can start its next capture once the browser and
+        # downloads have all stopped. Indexing and hashing saved files do
+        # not need exclusive access to that host.
+        self.release("")
         # Keep the actual worker awaitable if cleanup itself is cancelled.
         await asyncio.gather(*(asyncio.shield(task) for task in self.early_tasks))
         self.early_tasks.clear()

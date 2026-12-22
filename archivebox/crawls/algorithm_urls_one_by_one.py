@@ -29,9 +29,9 @@ class AlgorithmURLsOneByOne(BaseAlgorithm):
     def capacity(self, tracked, window):
         return tracked, window - tracked
 
-    def pending_snapshot_ids(self, pending, busy, slots):
+    def pending_snapshots(self, pending, busy, slots):
         # Keep the runner's depth and creation order, including repeated hosts.
-        return list(pending.values_list("id", flat=True)[:slots])
+        return pending.values_list("pk", "reversed_domain")[:slots]
 
     async def first_batch(self, snapshot_ids, slots, pending):
         return snapshot_ids[:slots]
