@@ -359,10 +359,18 @@ class ArchivingConfig(BaseConfigSet):
             r"(?:[\w-]+\.)*(?:gstatic\.com|googleapis\.com/css)|"
             r"news\.ycombinator\.com/(?:vote|hide|unhide|reply|fave|flag|submitlink|login|logout)"  # codespell:ignore fave
             r"|(?:(?:www|old|new)\.)?reddit\.com/(?:(?:r/[^/?#]+/)?submit|message/compose|api/(?:vote|save|unsave|hide|unhide|report))"
-            r"|(?:www\.)?(?:twitter|x)\.com/(?:intent/(?:like|favorite|retweet|follow|tweet|post)|compose/(?:tweet|post)|share)"
+            # Only the analytics button is disposable. Quotes, replies and
+            # edit histories can lead to other posts or different content.
+            r"|(?:(?:www|mobile)\.)?(?:twitter|x)\.com/(?:intent/(?:like|favorite|retweet|follow|tweet|post)|compose/(?:tweet|post)"
+            r"|share|messages/compose|i/jf/onboarding/web|i/flow/(?:login|signup)|(?:[A-Za-z0-9_]+|i/web)/status/[0-9]+/analytics)"
+            r"|platform\.twitter\.com/widgets/(?:tweet_button|widget_iframe)\.[\w.-]+\.html"
             r"|bsky\.app/intent/compose|(?:www\.)?threads\.(?:net|com)/intent/post"
-            r"|(?:www\.|m\.)?facebook\.com/(?:(?:sharer/)?sharer\.php|dialog/share|plugins/(?:like|share_button)\.php)"
-            r"|(?:www\.)?linkedin\.com/(?:shareArticle|sharing/share-offsite)"
+            r"|(?:(?:www|m|[a-z]{2}-[a-z]{2})\.)?facebook\.com/(?:share\.php|(?:sharer/)?sharer\.php|dialog/share|"
+            r"(?:v[0-9]+\.[0-9]+/)?plugins/(?:like|share_button)\.php)"
+            r"|(?:www\.)?linkedin\.com/(?:shareArticle|sharing/share-offsite|cws/share|messaging/compose|signup/cold-join)"
+            r"|accounts\.google\.com/(?:ServiceLogin|AccountChooser|Logout|gsi/button)"
+            r"|widgets\.wp\.com/likes(?:/master\.html)?"
+            r"|(?:stackoverflow\.com|[\w.-]+\.stackexchange\.com|serverfault\.com|superuser\.com|askubuntu\.com|mathoverflow\.net)/posts/[0-9]+/edit"
             r"|(?:www\.)?pinterest\.com/pin/create/(?:button|link)"
             r"|(?:t\.me|telegram\.me)/share/url|(?:api|web)\.whatsapp\.com/send"
             r"|(?:www\.|draft\.)?blogger\.com/(?:comment/delete|share-post)/[0-9]+/[0-9]+"
@@ -379,6 +387,10 @@ class ArchivingConfig(BaseConfigSet):
             r"|sitemaps\.org/schemas/sitemap/0\.9)/?(?:[?#]|%2[27]|$)"
             r"|^https?://(?:[\w-]+\.)*(?:wikipedia|wiktionary|wikimedia)\.org/(?:w/index\.php|wiki/[^?#]+)\?(?:[^#]*&)?action=edit\b"
             r"|^https?://[^?#]+\?(?:[^#]*&)?(?:replytocom|add-to-cart)=[0-9]+(?:[&#]|$)"
+            # WordPress puts these buttons on the article's own path. Match
+            # only their complete query, leaving share IDs and comments alone.
+            r"|^https?://[^?#]+/\?(?:like_comment=[0-9]+&_wpnonce=\w+|"
+            r"share=(?:twitter|facebook|reddit|telegram|jetpack-whatsapp|linkedin|pinterest|mastodon|bluesky|pocket|tumblr|email|print|x)(?:&nb=1)?)$"
             r"|^https?://(?:avatars\.githubusercontent\.com/(?:u|in)/|(?:[\w-]+\.)?gravatar\.com/avatar/|yt3\.ggpht\.com/|"
             r"pbs\.twimg\.com/(?:profile_images|card_img|media)/|sponsored-ads\.amazon\.com/clk/|www\.googleadservices\.com/pagead/).+"
         ),
