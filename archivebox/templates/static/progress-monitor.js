@@ -722,15 +722,11 @@
         let setupHtml = '';
         if (expanded && crawl.setup_plugins && crawl.setup_plugins.length > 0) {
             setupHtml = `
-                <div class="snapshot-item">
-                    <div class="snapshot-header">
-                        <div class="snapshot-header-link">
-                            <span class="snapshot-icon">&#9881;</span>
-                            <div class="snapshot-info">
-                                <div class="snapshot-url">Crawl Setup</div>
-                            </div>
-                        </div>
-                    </div>
+                <div class="snapshot-item crawl-setup">
+                    <span>
+                        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 6l4 4 4-4a6 6 0 0 1-8 7l-8 8a2 2 0 0 1-3-3l8-8a6 6 0 0 1 7-8z"/></svg>
+                        Crawl Setup
+                    </span>
                     ${renderExtractorList(`setup-${crawl.id}`, crawl.setup_plugins)}
                 </div>
             `;

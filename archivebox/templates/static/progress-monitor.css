@@ -108,6 +108,7 @@
 }
 #progress-monitor .metric-badge svg,
 #progress-monitor .crawl-settings svg,
+#progress-monitor .crawl-setup svg,
 #progress-monitor .crawl-badge svg {
     width: 14px;
     height: 14px;
@@ -553,11 +554,28 @@
 #progress-monitor a.snapshot-header-link:visited {
     color: inherit;
 }
-#progress-monitor .snapshot-icon {
-    font-size: 14px;
-    width: 18px;
-    text-align: center;
-    color: #1c65b6;
+/* Setup belongs to the crawl. Align its label with the first row of
+   hooks even when more hooks arrive on the next poll. */
+#progress-monitor .crawl-setup {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    padding: 6px 8px;
+}
+#progress-monitor .crawl-setup > span {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    color: #526171;
+    font-weight: 500;
+    min-height: 30px;
+    white-space: nowrap;
+}
+#progress-monitor .crawl-setup .extractor-list {
+    flex: 1;
+    min-width: 0;
+    border: 0;
+    padding: 0;
 }
 #progress-monitor .snapshot-preview {
     display: flex;
