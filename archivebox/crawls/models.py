@@ -733,20 +733,25 @@ class Crawl(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelWith
         return self.split_filter_patterns(config.get("URL_DENYLIST", ""))
 
     @classmethod
-    def effective_url_denylist(cls, config) -> list[str]:
+    def effective_url_denylist(cls, config, *, depth: int = 0) -> list[str]:
         from archivebox.config.schema import ArchivingConfig
 
         # Keep inherited exclusions separate from the editable crawl list.
         # Older crawls predate the frozen key. An explicit empty value clears it.
         defaults = config.get("DEFAULT_URL_DENYLIST", ArchivingConfig.model_fields["DEFAULT_URL_DENYLIST"].default)
-        return cls.split_filter_patterns(defaults) + cls.split_filter_patterns(config.get("URL_DENYLIST", ""))
+        patterns = cls.split_filter_patterns(defaults) + cls.split_filter_patterns(config.get("URL_DENYLIST", ""))
+        # A link excluded during discovery can still be an explicit seed.
+        if depth > 0:
+            patterns.extend(cls.split_filter_patterns(config.get("DISCOVERED_URL_DENYLIST")))
+        return patterns
 
     def url_passes_filters(self, url: str, *, depth: int = 0, snapshot=None, use_effective_config: bool = True) -> bool:
         config = self.get_current_config(refresh=use_effective_config)
         if snapshot is not None and snapshot.config:
             config.update(snapshot.config)
         allowlist = self.split_filter_patterns(config.get("URL_ALLOWLIST", ""))
-        return self.url_passes_compiled_filters(url, depth=depth, allowlist=allowlist, denylist=self.effective_url_denylist(config))
+        denylist = self.effective_url_denylist(config, depth=depth)
+        return self.url_passes_compiled_filters(url, depth=depth, allowlist=allowlist, denylist=denylist)
 
     def url_passes_compiled_filters(self, url: str, *, depth: int = 0, allowlist: list[str], denylist: list[str]) -> bool:
         if depth > 0 and PAGE_ASSET_URL.match(url):
@@ -1340,7 +1345,7 @@ class Crawl(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelWith
         if parent_snapshot is not None and parent_snapshot.config:
             config.update(parent_snapshot.config)
         allowlist = self.split_filter_patterns(config.get("URL_ALLOWLIST", ""))
-        denylist = self.effective_url_denylist(config)
+        denylist = self.effective_url_denylist(config, depth=depth)
         tag_pattern = self._config_value(config, "TAG_SEPARATOR_PATTERN", r"[,]")
 
         def metadata_score(record: Mapping[str, Any]) -> int:

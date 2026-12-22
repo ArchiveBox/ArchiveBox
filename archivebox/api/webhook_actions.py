@@ -186,7 +186,14 @@ def _apply_capture_action(action, instance):
         instance.save(update_fields=["max_depth", "modified_at"])
         return {"max_depth": instance.max_depth}
     if kind == "config_overrides":
-        config.update(action[kind])
+        overrides = action[kind]
+        # Independent discovery rules must compose without losing the crawl's
+        # own exclusions or duplicating patterns when a crawl is queued again.
+        if "DISCOVERED_URL_DENYLIST" in overrides:
+            key = "DISCOVERED_URL_DENYLIST"
+            patterns = crawl.split_filter_patterns(config.get(key)) + crawl.split_filter_patterns(overrides[key])
+            overrides = {**overrides, key: "\n".join(dict.fromkeys(patterns))}
+        config.update(overrides)
     else:
         effective = get_config(crawl=crawl, snapshot=instance if is_snapshot else None, overrides=config)
         selected = parse_plugin_selection(effective.PLUGINS)

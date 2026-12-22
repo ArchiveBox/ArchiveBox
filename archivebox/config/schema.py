@@ -417,6 +417,10 @@ class ArchivingConfig(BaseConfigSet):
         description="Base URL exclusions inherited from the machine or persona. URL_DENYLIST adds crawl-specific exclusions.",
     )
     URL_DENYLIST: str = Field(default="", alias="URL_BLACKLIST")
+    DISCOVERED_URL_DENYLIST: str = Field(
+        default="",
+        description="Exclude matching links during recursive discovery. Each rule adds domains or regular expressions, one per line.",
+    )
     URL_ALLOWLIST: str | None = Field(default=None, alias="URL_WHITELIST")
 
     DEFAULT_PERSONA: str = Field(default="Default", json_schema_extra={"scope": _SCOPE_CRAWL_EXECUTION})

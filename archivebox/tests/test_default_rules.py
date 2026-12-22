@@ -23,7 +23,7 @@ def test_initial_rules_survive_reinitialization(initialized_archive):
         "shell",
         "-c",
         "from archivebox.api.models import Rule; from archivebox.core.models import Tag; "
-        "Rule.objects.filter(signal='UPDATE').delete(); "
+        "Rule.objects.filter(signal__in=['UPDATE', 'BEFORE_QUEUE']).delete(); "
         "Rule.objects.filter(signal='CAPTURE_COMPLETED').update(name='Retry articles', enabled=False); "
         "Tag.objects.filter(name='depth=1').delete()",
     )
@@ -56,7 +56,7 @@ def test_snapshot_rules(initialized_archive):
     from archivebox.personas.models import Persona
 
     admin_user = get_user_model().objects.create_superuser(username="collector", password="testpassword")
-    assert set(Rule.objects.values_list("signal", flat=True)) == {"UPDATE", "CAPTURE_COMPLETED", "TAGGED"}
+    assert set(Rule.objects.values_list("signal", flat=True)) == {"UPDATE", "CAPTURE_COMPLETED", "TAGGED", "BEFORE_QUEUE"}
     assert "~modified_at__past_days:2" in Rule.objects.get(signal="UPDATE").query
     assert "~modified_at__past_days:4" in Rule.objects.get(signal="CAPTURE_COMPLETED").query
     seen = set()
@@ -355,5 +355,69 @@ def test_rollback_preserves_edited_rules(initialized_archive, edit):
         run_archivebox_cmd(["manage", "migrate", "api", "--noinput"], cwd=initialized_archive, check=True)
         assert schema(db) == before
         assert db.execute(fields + " WHERE signal='UPDATE'").fetchall() == [edited]
-        assert db.execute("SELECT count(*) FROM api_outboundwebhook").fetchone() == (3,)
+        assert db.execute("SELECT count(*) FROM api_outboundwebhook").fetchone() == (9,)
         assert db.execute("PRAGMA foreign_key_check").fetchall() == []
+
+
+def test_discovery_rules_filter_children_and_can_be_disabled_individually(initialized_archive):
+    from textwrap import dedent
+
+    script = dedent("""
+    from django.contrib.auth import get_user_model
+    from django.test import Client
+    from archivebox.api.models import Rule
+    from archivebox.crawls.models import Crawl
+
+    user = get_user_model().objects.create_superuser(username="collector", password="testpassword")
+    client = Client()
+    client.force_login(user)
+    samples = {
+        "GitHub-Actions-job-logs": "https://github.com/ArchiveBox/ArchiveBox/actions/runs/12405200848/job/34631629818",
+        "GitHub-comparisons": "https://github.com/AkihiroSuda/gosocialcheck/compare/v0.1.3...v0.2.0",
+        "Amazon-ads": "https://www.amazon.com/sspa/click?spc=123",
+        "Amazon-recommendations": "https://www.amazon.com/dp/0140328726/ref=pd_sbs_1?pd_rd_r=123",
+        "citation-redirects": "https://linkinghub.elsevier.com/servlet/linkout?dbid=16&doi=10.1016/j.beproc.2010.11.007",
+        "Google-Scholar-lookups": "https://scholar.google.com/scholar_lookup?doi=10.1016/j.beproc.2010.11.007",
+    }
+    pages = [
+        "https://github.com/ArchiveBox/ArchiveBox/actions/runs/12405200848",
+        "https://github.com/ArchiveBox/ArchiveBox/discussions/1933",
+        "https://github.com/ArchiveBox",
+        "https://www.amazon.com/dp/0140328726",
+        "https://doi.org/10.1016/j.beproc.2010.11.007",
+        "https://scholar.google.com/citations?user=qc6CJjYAAAAJ",
+        "https://scholar.google.com/scholar?q=web+archiving",
+    ]
+    from archivebox.workers.runner import CrawlRunner
+
+    def start():
+        crawl = Crawl.objects.create(urls=samples["GitHub-comparisons"], created_by=user, max_depth=1,
+            config={"URL_DENYLIST": "archive.org", "DISCOVERED_URL_DENYLIST": "docs.archivebox.io",
+                    "ONLY_NEW": False, "CRAWL_MAX_URLS": len(pages) + 1})
+        ids = CrawlRunner(crawl).load_run_state()
+        assert len(ids) == 1 and crawl.snapshot_set.get().url == crawl.urls
+        assert not crawl.url_passes_filters("https://archive.org/", depth=1)
+        assert not crawl.url_passes_filters("https://docs.archivebox.io/", depth=1)
+        return crawl
+
+    crawl = start()
+    records = [{"url": url} for url in [*samples.values(), "https://archive.org/", *pages]]
+    children = crawl.create_discovered_snapshots(crawl.snapshot_set.get(), records, depth=1)
+    assert {child.url for child in children} == set(pages)
+    assert crawl.snapshot_set.count() == len(pages) + 1
+    assert all(crawl.url_passes_filters(url, depth=0) for url in samples.values())
+    assert not any(crawl.url_passes_filters(url, depth=1) for url in samples.values())
+
+    for name, url in samples.items():
+        rule = Rule.objects.get(name="🚫 Exclude-" + name, enabled=True)
+        assert rule.actions[0]["type"] == "config_overrides"
+        response = client.post("/admin/rules/save/", {"id": str(rule.pk), "enabled": False},
+            content_type="application/json", HTTP_HOST="admin.archivebox.localhost:5797")
+        assert response.status_code == 200, response.content
+        following = start()
+        assert [link for link in samples.values() if following.url_passes_filters(link, depth=1)] == [url]
+        assert not crawl.url_passes_filters(url, depth=1)
+        rule.enabled = True
+        rule.save()
+    """)
+    run_archivebox_cmd(["manage", "shell", "-c", script], cwd=initialized_archive, check=True)
