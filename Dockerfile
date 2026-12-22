@@ -334,16 +334,6 @@ RUN --network=none export ABX_DOCKER_PLUGINS="$(/venv/bin/python3 -c 'from abx_d
     && setpriv --reuid="$ARCHIVEBOX_USER" --regid="$ARCHIVEBOX_USER" --init-groups \
     bash -c 'uv run --no-project python -c "from abx_plugins.plugins.opencode.image import verify_installed; verify_installed()" && TIMEOUT=600 abx-dl install $ABX_DOCKER_PLUGINS'
 
-# The search plugin also needs its locked Node modules and MiniLM weights.
-# Keep pnpm's download store out of the image and exercise both presets with
-# an empty collection before any network-enabled runtime can mask a missing file.
-RUN --mount=type=cache,target=/var/tmp/abxpkg-cache,sharing=locked,uid=911,gid=911,id=archivebox-word2vec-$TARGETARCH \
-    setpriv --reuid="$ARCHIVEBOX_USER" --regid="$ARCHIVEBOX_USER" --init-groups \
-    env ABXPKG_TMP_CACHE_DIR=/var/tmp/abxpkg-cache XDG_CACHE_HOME=/var/tmp/abxpkg-cache \
-    uv run --no-project python -m abx_plugins.plugins.search_backend_word2vec.setup_runtime --install
-RUN --network=none setpriv --reuid="$ARCHIVEBOX_USER" --regid="$ARCHIVEBOX_USER" --init-groups \
-    uv run --no-project python -m abx_plugins.plugins.search_backend_word2vec.setup_runtime --verify
-
 WORKDIR "$DATA_DIR"
 RUN echo "[+] Initializing image collection..." \
     # Base image packages can generate their own IDs during installation.
