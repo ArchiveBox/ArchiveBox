@@ -1,0 +1,19 @@
+archivebox/tests/test_recursive_crawl_2.py
+  s_d23419ef57a14f::t_566d4e09f3e95b 33-34,43,63,67-69
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "7357cf484ec131139b1d0b77eb1fee1887dedc05",
+  "prompts": {},
+  "sessions": {
+    "s_d23419ef57a14f": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a29f44-3f42-7ae2-8727-b615b7cef8c3",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
