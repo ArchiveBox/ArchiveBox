@@ -661,8 +661,14 @@ jobs:
             [[ "$admin_js" == *window.django* ]]
 
             "$DOCKER_BINARY" compose run --rm archivebox add --plugins=parse_txt_urls 'http://www-nginx/#test_docker'
+            # Docker DNS resolves nginx to a private address. Check persistence
+            # separately from public visibility, with a public capture as control.
+            "$DOCKER_BINARY" compose run --rm archivebox add --plugins=parse_txt_urls 'https://www.djangoproject.com/start/#test_docker'
+            archive_list="$("$DOCKER_BINARY" compose run --rm archivebox list)"
+            [[ "$archive_list" == *'http://www-nginx/#test_docker'* ]]
             index_html="$("$CURL_BINARY" --silent --location 'http://127.0.0.1:5797/public/')"
-            [[ "$index_html" == *'http://www-nginx/#test_docker'* ]]
+            [[ "$index_html" == *'https://www.djangoproject.com/start/#test_docker'* ]]
+            [[ "$index_html" != *'http://www-nginx/#test_docker'* ]]
             "$DOCKER_BINARY" compose down
           )
           validate_ports() (
