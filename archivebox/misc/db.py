@@ -33,6 +33,42 @@ from archivebox.misc.util import enforce_types
 # ``CONSTANTS.DATABASE_FILE`` directly.
 
 
+def preview_timed_out(error):
+    cause = error.__cause__
+    return getattr(cause, "sqlite_errorcode", None) == 9 or getattr(cause, "sqlstate", None) == "57014"
+
+
+@contextmanager
+def preview_query_budget(using, milliseconds=200):
+    """Do not let a typed predicate or an unindexed sort monopolize the DB."""
+    from django.db import connections, transaction
+
+    connection = connections[using]
+    if connection.vendor == "sqlite":
+        connection.ensure_connection()
+        raw = connection.connection
+        deadline = time.monotonic() + milliseconds / 1000
+        raw.set_progress_handler(lambda: int(time.monotonic() >= deadline), 1_000)
+        try:
+            yield
+        finally:
+            raw.set_progress_handler(None, 0)
+    else:
+        previous = None
+        nested = connection.in_atomic_block
+        with transaction.atomic(using=using):
+            with connection.cursor() as cursor:
+                # SET LOCAL lasts until the outer transaction commits. Restore
+                # its deadline on success; PostgreSQL restores it on rollback.
+                if nested:
+                    cursor.execute("SHOW statement_timeout")
+                    previous = cursor.fetchone()[0]
+                cursor.execute("SELECT set_config('statement_timeout', %s, true)", [f"{milliseconds}ms"])
+                yield
+                if previous is not None:
+                    cursor.execute("SELECT set_config('statement_timeout', %s, true)", [previous])
+
+
 @contextmanager
 def sqlite_immediate_transaction_mode(using: str):
     """Reserve the SQLite writer when the caller starts its atomic write."""

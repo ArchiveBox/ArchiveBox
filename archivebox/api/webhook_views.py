@@ -6,12 +6,12 @@ from uuid import UUID
 
 from django.contrib.auth.views import redirect_to_login
 from django.core.exceptions import PermissionDenied, ValidationError
-from django.db import IntegrityError
+from django.db import IntegrityError, OperationalError
 from django.http import JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.views.decorators.csrf import ensure_csrf_cookie
-from django.views.decorators.http import require_GET, require_POST, require_safe
+from django.views.decorators.http import require_GET, require_POST, require_safe, require_http_methods
 from signal_webhooks.utils import model_from_reference
 
 from archivebox.core.admin_site import archivebox_admin
@@ -19,9 +19,10 @@ from archivebox.core.models import Folder, Tag
 from archivebox.core.widgets import TagEditorWidget
 from archivebox.plugins.discovery import get_plugin_catalog
 
+from . import rule_runs
 from .models import Rule
 from .webhook_actions import configurable_fields
-from .webhook_events import RELATIONSHIP_EVENTS, TAG_EVENTS, event_catalog, event_payload
+from .webhook_events import RELATIONSHIP_EVENTS, TAG_EVENTS, can_run, event_catalog, signal_choices
 
 
 def rule_admin(view):
@@ -59,6 +60,7 @@ def webhook_data(hook, tag_names=None):
         "name": hook.name,
         "ref": hook.ref,
         "signal": hook.signal,
+        "updated": hook.updated.isoformat(),
         "enabled": hook.enabled,
         "folder_id": "*" if hook.any_folder else str(hook.folder_id) if hook.folder_id else None,
         "tag_id": tag_id,
@@ -90,7 +92,7 @@ def editor_data():
     return {
         "hooks": hooks,
         "models": event_catalog(),
-        "signal_labels": dict(Rule._meta.get_field("signal").choices),
+        "signal_labels": dict(signal_choices()),
         "folders": Folder.picker_choices(Folder.objects.filter(pk__in=folder_ids).only("name", "parent")),
         "plugins": sorted(get_plugin_catalog()),
         "config_fields": sorted(fields),
@@ -224,36 +226,46 @@ def preview(request):
     try:
         hook = submitted_rule(request)
         model = model_from_reference(hook.ref)
-        candidates = model._default_manager.all()
-        if hook.query or hook.signal == "CAPTURE_COMPLETED":
-            from archivebox.api.snapshot_rules import matching_snapshots
-
-            candidates = matching_snapshots(hook, candidates)
-        if hook.folder_id:
-            # Parent folders and predicate folders share precisely the sidebar's
-            # selector. No second matcher or include-subfolders flag belongs here.
-            candidates = Folder.select_snapshots(candidates, hook.folder_id)
-        metadata = {}
-        if hook.folder_id:
-            metadata["folder_id"] = str(hook.folder_id)
-        tag_id = tag_scope(hook)
-        if type(tag_id) is int:
-            if hook.signal == "TAGGED":
-                candidates = candidates.filter(tags=tag_id)
-            else:
-                candidates = candidates.exclude(tags=tag_id)
-            metadata.update(tag_id=tag_id, tag_name=Tag.objects.filter(pk=tag_id).values_list("name", flat=True).first())
-        if hook.signal in RELATIONSHIP_EVENTS and hook.relationship:
-            metadata["relationship"] = hook.relationship
-        objects = [
-            {
-                "id": str(obj.pk),
-                "label": getattr(obj, "title", None) or getattr(obj, "name", None) or str(obj.pk),
-                "payload": event_payload(obj, hook.signal, **metadata),
-            }
-            for obj in candidates[:5]
-        ]
+        available = can_run(model, hook.signal)
+        results = rule_runs.preview_objects(hook) if available else {"objects": []}
     except (ValidationError, ValueError, TypeError) as error:
         return validation_error(error)
-    # Read-only inspection of existing objects, never a dispatch or saved event.
-    return JsonResponse({"objects": objects})
+    except (OperationalError, TimeoutError):
+        return validation_error(ValidationError("Rule search failed or timed out."))
+    return JsonResponse({"available": available, **results})
+
+
+@rule_admin
+@require_http_methods(["POST"])
+def run(request):
+    try:
+        data = json.loads(request.body)
+        if not isinstance(data, dict) or data.keys() - {"id", "updated"}:
+            raise ValidationError("Choose a saved rule.")
+        rule = get_object_or_404(Rule, pk=data.get("id"))
+        if "updated" in data and data["updated"] != rule.updated.isoformat():
+            raise ValidationError("This rule changed. Reopen it before running.")
+        rule.full_clean()
+        job = rule_runs.launch(rule)
+    except (ValidationError, ValueError, TypeError) as error:
+        return validation_error(error)
+    return JsonResponse({"id": str(job.pk)}, status=202)
+
+
+@rule_admin
+@require_http_methods(["GET"])
+def recent_runs(request):
+    jobs = rule_runs.runs().order_by("-created_at").only("id", "stdout", "status", "created_at")[:30]
+    return JsonResponse({"runs": [rule_runs.progress(job) for job in jobs]})
+
+
+@rule_admin
+@require_http_methods(["GET", "POST"])
+def progress(request, run_id):
+    job = get_object_or_404(rule_runs.runs(), pk=run_id)
+    if request.method == "POST":
+        try:
+            job = rule_runs.control(job, json.loads(request.body)["action"])
+        except (ValidationError, ValueError, TypeError, KeyError, Rule.DoesNotExist) as error:
+            return validation_error(error)
+    return JsonResponse(rule_runs.progress(job))

@@ -16,6 +16,16 @@ from django.db.backends.sqlite3.base import DatabaseWrapper as DjangoSQLiteDatab
 from django.db.backends.sqlite3.base import SQLiteCursorWrapper as DjangoSQLiteCursorWrapper
 
 
+def _rule_regex(text, pattern, ignore_case):
+    # SQLite progress handlers cannot interrupt Python's re.search inside
+    # a single SQL function. Bound each match, including in immediate rules.
+    import regex
+
+    if text is None:
+        return None
+    return regex.search(pattern, text, regex.I if ignore_case else 0, timeout=0.1) is not None
+
+
 def _has_saved_output(manifest):
     """Match the icon EXISTS query without parsing unneeded manifest entries.
 
@@ -309,6 +319,7 @@ class DatabaseWrapper(DjangoSQLiteDatabaseWrapper):
         conn.create_function("archivebox_domain_authority", 1, domain_authority_from_key, deterministic=True)
         conn.create_function("archivebox_domain_label", 1, domain_label_from_key, deterministic=True)
         conn.create_function("archivebox_reversed_domain", 1, domain_key_from_url, deterministic=True)
+        conn.create_function("archivebox_rule_regex", 3, _rule_regex, deterministic=True)
         conn.create_function("archivebox_has_saved_output", 1, _has_saved_output, deterministic=True)
         conn.create_function("archivebox_saved_output_prefix", 1, lambda rowid: _saved_output_prefix(conn, rowid))
         if self._idle_pool_key is not None:

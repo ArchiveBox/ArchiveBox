@@ -1,13 +1,15 @@
 """Evaluate saved searches in the daemon and run ordinary Rule actions."""
 
 import logging
-import re
+import regex
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from functools import lru_cache
 
 from django.core.exceptions import ValidationError
-from django.db import DataError, connection, models, transaction
-from django.db.models import Exists, Max, OuterRef, Q, Subquery, TextField, Value
+from django.db import DatabaseError, DataError, connection, models, transaction
+from django.db.models import Exists, F, Max, OuterRef, Q, Subquery, TextField, Value
+from django.utils import timezone as django_timezone
 from django.db.models.fields.json import KT
 from django.db.models.functions import Cast, Coalesce
 from signal_webhooks.settings import webhook_settings
@@ -19,6 +21,8 @@ from archivebox.core.smart_folders import RuleQuery, model_fields
 from archivebox.crawls.models import Crawl
 from archivebox.machine.models import Process
 from archivebox.misc.util import validate_url
+from archivebox.misc.db import preview_query_budget, sqlite_immediate_transaction_mode
+from archivebox.api.webhook_actions import bulk_tag_action, apply_tags
 
 logger = logging.getLogger(__name__)
 
@@ -78,12 +82,25 @@ class SnapshotRuleQuery(RuleQuery):
                 with transaction.atomic(), connection.cursor() as cursor:
                     cursor.execute("SELECT '' ~ %s", [text])
             else:
-                re.compile(text)
-        except (re.error, OverflowError, DataError) as error:
+                regex.compile(text)
+        except (regex.error, OverflowError, DataError) as error:
             raise ValidationError(f"Invalid regular expression: {error}") from error
 
+        def comparison(path):
+            if vendor == "sqlite":
+                return Q(
+                    models.Func(
+                        path,
+                        Value(text),
+                        Value(lookup == "iregex"),
+                        function="archivebox_rule_regex",
+                        output_field=models.BooleanField(),
+                    ),
+                )
+            return Q(**{f"{path}__{lookup}": text})
+
         if not multi and not json_key:
-            return Q(**{f"{field}__{lookup}": text})
+            return comparison(field)
         # Independent relation filters can match different rows. Keep the plugin,
         # optional status and comparison together in one correlated subquery.
         if field.startswith("archiveresult__"):
@@ -95,7 +112,7 @@ class SnapshotRuleQuery(RuleQuery):
             # SQLite may return an integer for a JSON key. REGEXP needs text.
             matches = matches.alias(_value=Cast(KT(field), TextField()))
             field = "_value"
-        matches = matches.filter(**{f"{field}__{lookup}": text})
+        matches = matches.filter(comparison(field))
         if vendor != "postgresql":
             return Q(Exists(matches))
         # Under OR, PostgreSQL can turn EXISTS into a hash of every matching
@@ -104,13 +121,31 @@ class SnapshotRuleQuery(RuleQuery):
         return Q(Coalesce(Subquery(hits.values("hit")[:1]), False))
 
 
+@contextmanager
+def rule_search(rule):
+    # One invalid saved predicate must not suppress unrelated subscriptions.
+    try:
+        with preview_query_budget("default", 8000):
+            yield
+    except (ValidationError, DatabaseError, TimeoutError, ValueError) as error:
+        logger.warning("Rule %s search failed: %s", rule.pk, error)
+        Rule.objects.filter(pk=rule.pk).update(
+            last_failure=django_timezone.now(),
+            num_uses_failed=F("num_uses_failed") + 1,
+            last_response=str(error)[:512],
+        )
+
+
 def matching_snapshots(rule, candidates, compiler=None):
     if rule.signal == "CAPTURE_COMPLETED" and rule.ref == "archivebox.core.models.Snapshot":
         candidates = candidates.filter(status=Snapshot.StatusChoices.SEALED, retry_at=None)
     if rule.query:
         if rule.actions[0].get("periodic"):
             candidates = candidates.exclude(crawl__status="paused").exclude(status=Snapshot.DELETING_STATE)
-        return candidates.filter((compiler or SnapshotRuleQuery()).compile({"query": rule.query}))
+        candidates = candidates.filter((compiler or SnapshotRuleQuery()).compile({"query": rule.query}))
+        # Look up a candidate's own tags instead of rebuilding a growing list
+        # of every tagged snapshot for each batch.
+        candidates.query._archivebox_candidate_row = True
     return candidates
 
 
@@ -161,10 +196,25 @@ def tick(seen, cursor=None, *, active_ids=None):
     compiler = SnapshotRuleQuery()
     pending = {}
     for rule in subscriptions:
-        matches = matching_snapshots(rule, Snapshot.objects.filter(pk__in=ids), compiler)
-        for pk in matches.order_by().values_list("pk", flat=True):
-            if (rule.pk, pk) not in seen:
-                pending.setdefault((pk, rule.signal), []).append(rule)
+        with rule_search(rule):
+            matches = matching_snapshots(rule, Snapshot.objects.filter(pk__in=ids), compiler)
+            for pk in matches.order_by().values_list("pk", flat=True):
+                if (rule.pk, pk) not in seen:
+                    pending.setdefault((pk, rule.signal), []).append(rule)
+    # Only independent tag writes commute. When rules overlap, preserve the
+    # ordered per-event delivery below, including stop_processing.
+    if pending:
+        single = next(iter(pending.values()))[0]
+        if (action := bulk_tag_action(single)) and all(hooks == [single] for hooks in pending.values()):
+            keys = [pk for pk, _ in pending]
+            with sqlite_immediate_transaction_mode("default"), transaction.atomic():
+                if Rule.objects.filter(pk=single.pk, enabled=True, updated=single.updated).exists():
+                    current = matching_snapshots(single, Snapshot.objects.filter(pk__in=keys), compiler)
+                    selected_ids = list(current.order_by().values_list("pk", flat=True))
+                    if selected_ids:
+                        apply_tags(single, action, selected_ids)
+                        seen.update((single.pk, pk) for pk in selected_ids)
+            return ids[-1] if len(ids) == 1024 else None
     for (pk, signal), hooks in pending.items():
         item = Snapshot.objects.select_related("crawl").defer("crawl__urls").filter(pk=pk).first()
         if not item:

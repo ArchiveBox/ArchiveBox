@@ -243,6 +243,16 @@ def event_options(model, event):
     }
 
 
+def can_run(model, event):
+    # Absence of a link tells us nothing about whether it ever existed.
+    return (
+        event in {"CREATE", "UPDATE", "M2M_ADD", "BEFORE_QUEUE", "BEFORE_CAPTURE", "TAGGED", "FOLDER_ENTERED"}
+        or (model._meta.label_lower == "core.snapshot" and event == "CAPTURE_COMPLETED")
+        or event in getattr(model, "webhook_status_events", {}).values()
+        or callable(getattr(model, "webhook_matches", None))
+    )
+
+
 def event_catalog():
     """Read native registrations when used, including apps loaded after API.ready()."""
     result = []
@@ -261,7 +271,7 @@ def event_catalog():
                 name=model.__name__,
                 emoji=getattr(model, "emoji", "📄"),
                 relationships=[{"id": field.name, "name": str(field.verbose_name).capitalize()} for field in relationships],
-                events=[dict(key=key, **event_options(model, key)) for key in dict.fromkeys(keys)],
+                events=[dict(key=key, can_run=can_run(model, key), **event_options(model, key)) for key in dict.fromkeys(keys)],
             ),
         )
     return result

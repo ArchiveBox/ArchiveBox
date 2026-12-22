@@ -1,5 +1,4 @@
 import json
-from contextlib import contextmanager
 from copy import copy
 from html import unescape
 from time import monotonic
@@ -9,7 +8,7 @@ from django.apps import apps
 from django.contrib import admin
 from django.core import signing
 from django.core.exceptions import PermissionDenied, ValidationError
-from django.db import connections, IntegrityError, OperationalError, router, transaction
+from django.db import IntegrityError, OperationalError, router, transaction
 from django.db.models import Exists, Max, OuterRef, Q
 from django.http import JsonResponse, HttpResponseNotAllowed
 from django.shortcuts import get_object_or_404
@@ -18,40 +17,8 @@ from django.urls import path
 
 from archivebox.core.models import Folder, Snapshot
 from archivebox.core.widgets import FolderPicker
+from archivebox.misc.db import preview_query_budget, preview_timed_out
 from archivebox.uuid_compat import compact_uuid
-
-
-@contextmanager
-def _preview_query_budget(using, milliseconds=200):
-    """Do not let a typed predicate or an unindexed sort monopolize the DB."""
-    connection = connections[using]
-    if connection.vendor == "sqlite":
-        connection.ensure_connection()
-        raw = connection.connection
-        deadline = monotonic() + milliseconds / 1000
-        raw.set_progress_handler(lambda: int(monotonic() >= deadline), 1_000)
-        try:
-            yield
-        finally:
-            raw.set_progress_handler(None, 0)
-    else:
-        nested = connection.in_atomic_block
-        with transaction.atomic(using=using):
-            with connection.cursor() as cursor:
-                # SET LOCAL lasts until the outer transaction commits. Restore
-                # its deadline on success; PostgreSQL restores it on rollback.
-                if nested:
-                    cursor.execute("SHOW statement_timeout")
-                    previous = cursor.fetchone()[0]
-                cursor.execute("SELECT set_config('statement_timeout', %s, true)", [f"{milliseconds}ms"])
-                yield
-                if nested:
-                    cursor.execute("SELECT set_config('statement_timeout', %s, true)", [previous])
-
-
-def _preview_timed_out(error):
-    cause = error.__cause__
-    return getattr(cause, "sqlite_errorcode", None) == 9 or getattr(cause, "sqlstate", None) == "57014"
 
 
 def _preview_page(base, matches, ordering, size, after=None, shown=()):
@@ -61,10 +28,10 @@ def _preview_page(base, matches, ordering, size, after=None, shown=()):
         # walking the library in display order. Bound the initial sort so a slow
         # plan cannot consume the entire interactive preview budget.
         try:
-            with _preview_query_budget(using, 90):
+            with preview_query_budget(using, 90):
                 return list(matches.order_by(*ordering).values_list("pk", flat=True)[:size]), None
         except OperationalError as error:
-            if not _preview_timed_out(error):
+            if not preview_timed_out(error):
                 raise
 
     # Evaluate the exact predicate only for the next ordered candidate window.
@@ -81,10 +48,10 @@ def _preview_page(base, matches, ordering, size, after=None, shown=()):
         probe = ordered.filter(pk__in=candidates).annotate(_matches=Exists(candidate))
         try:
             milliseconds = max(1, round((deadline - monotonic()) * 1000))
-            with _preview_query_budget(using, milliseconds):
+            with preview_query_budget(using, milliseconds):
                 rows = list(probe.values_list("pk", "_matches"))
         except OperationalError as error:
-            if not _preview_timed_out(error):
+            if not preview_timed_out(error):
                 raise
             # A later window may have had only a few milliseconds left. Give
             # it a fresh request, reducing it only if a full budget was spent.
@@ -405,7 +372,7 @@ class FolderAdmin(admin.ModelAdmin):
         folder.rules = rules
         using = router.db_for_read(Snapshot)
         try:
-            with _preview_query_budget(using):
+            with preview_query_budget(using):
                 folders = {str(item.pk): item for item in self.get_queryset(request)}
                 folders[str(folder.pk)] = folder
                 validator = RuleQuery(folders.values(), validate=True)
@@ -423,7 +390,7 @@ class FolderAdmin(admin.ModelAdmin):
         except (TypeError, ValidationError) as error:
             return JsonResponse({"error": " ".join(error.messages) if isinstance(error, ValidationError) else "Invalid rules."}, status=400)
         except OperationalError as error:
-            if not _preview_timed_out(error):
+            if not preview_timed_out(error):
                 raise
             return JsonResponse({"error": "Preview timed out."}, status=503)
         shown.extend(pk.hex for pk in ids if pk in rows)

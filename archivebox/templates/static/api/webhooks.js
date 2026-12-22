@@ -41,7 +41,7 @@
   };
   let hooks = initial.hooks.map(editorWebhook),
     current = null;
-  async function post(path, data) {
+  async function post(path, data, signal) {
     const response = await fetch(baseURL + path, {
       method: "POST",
       headers: {
@@ -49,6 +49,7 @@
         "X-CSRFToken": root.querySelector('[name="csrfmiddlewaretoken"]').value,
       },
       body: JSON.stringify(data),
+      signal,
     });
     if (!response.ok) {
       const error = await response.json().catch(() => ({}));
@@ -141,7 +142,7 @@
 
   function setDirty() {
     $("save-state").textContent = "Unsaved";
-    $("preview").hidden = true;
+    schedulePreview();
   }
   function toast(text) {
     $("toast").textContent = text;
@@ -489,11 +490,14 @@
     renderActions();
     renderList();
     document.querySelector(".editor-body").scrollTop = 0;
+    schedulePreview(true);
   }
   function closeEditor() {
     $("editor").hidden = true;
     $("workspace").classList.add("full");
     current = null;
+    clearTimeout(previewTimer);
+    previewRequest?.abort();
     renderList();
   }
   $("object-type").innerHTML = models
@@ -736,8 +740,15 @@
     input.setCustomValidity("Enter a snapshot search to check periodically.");
     return input.reportValidity();
   }
-  $("save").onclick = async () => {
+  $("save").onclick = () => saveRule(false);
+  $("save-options").onchange = (event) => {
+    const run = event.target.value === "run";
+    event.target.value = "";
+    saveRule(run);
+  };
+  async function saveRule(run) {
     if (!validSearch()) return;
+    $("save").disabled = $("save-options").disabled = true;
     try {
       const response = await post("save/", outboundWebhookData(current));
       const saved = editorWebhook(response.hook),
@@ -758,10 +769,19 @@
       renderActivity();
       toast("Rule saved");
       history.replaceState(null, "", baseURL + "?rule=" + current.id);
+      if (run) {
+        // Bind the run to the saved revision, even when another editor is open.
+        await post("run/", { id: saved.id, updated: saved.updated });
+        document.querySelector('[data-tab="activity"]').click();
+      } else {
+        schedulePreview(true);
+      }
     } catch (error) {
       toast(error.message);
+    } finally {
+      $("save").disabled = $("save-options").disabled = false;
     }
-  };
+  }
   $("delete-hook").onclick = async () => {
     if (!current?.id || !confirm("Delete this rule?")) return;
     try {
@@ -782,28 +802,96 @@
         "noopener",
       );
   };
-  $("preview-button").onclick = async () => {
-    if (!validSearch()) return;
+  let previewTimer, previewRequest;
+  function schedulePreview(immediate = false) {
+    clearTimeout(previewTimer);
+    previewRequest?.abort();
+    const available = eventOf(current).can_run;
+    const options = $("save-options");
+    $("save").hidden = !!available;
+    options.hidden = !available;
+    options.options[1].text = current.enabled ? "Match new records going forward" : "Save disabled rule";
+    options.options[2].text = current.enabled ? "Also apply to all existing records" : "Apply to existing records only";
+    $("preview").hidden = !available || !current.actions.length;
+    if ($("preview").hidden) return;
+    $("match-count").textContent = "…";
+    $("preview-content").replaceChildren();
+    previewTimer = setTimeout(refreshPreview, immediate ? 0 : 250);
+  }
+  async function refreshPreview() {
+    previewRequest = new AbortController();
+    const { signal } = previewRequest;
     try {
-      const response = await post("preview/", outboundWebhookData(current));
-      const output = current.actions.map(actionSummary).join("\n");
+      // Preview must never commit a partially typed tag in the editor.
+      const response = await post("preview/", outboundWebhookData({ ...current }), signal);
+      if (signal.aborted) return;
+      const total = response.count.toLocaleString() + (response.complete ? "" : "+");
+      $("match-count").textContent = !response.complete && !response.count ? "" :
+        total + (response.complete && response.count === 1 ? " match" : " matches");
+      const output = (obj) => {
+        const requests = obj.actions.filter((a) => a.type === "http_request");
+        return current.actions.map((action) => {
+          if (action.type !== "http_request") return actionSummary(action);
+          const request = requests.shift();
+          return request.method + " " + request.endpoint + (request.body == null ? "" : "\n" + JSON.stringify(request.body, null, 2));
+        }).join("\n");
+      };
       $("preview-content").innerHTML = response.objects.length
         ? `<table><thead><tr><th>${esc(modelName(current.ref))}</th><th>Planned actions</th></tr></thead><tbody>` +
           response.objects
             .map(
               (obj) =>
-                `<tr><td>${esc(obj.label)}<details><summary>Event input</summary><pre>${esc(JSON.stringify(obj.payload, null, 2))}</pre></details></td><td class="preview-output">${esc(output).replace(/\n/g, "<br>")}</td></tr>`,
+                `<tr><td>${esc(obj.label)}<details><summary>Event input</summary><pre>${esc(JSON.stringify(obj.payload, null, 2))}</pre></details></td><td class="preview-output">${esc(output(obj)).replace(/\n/g, "<br>")}</td></tr>`,
             )
             .join("") +
           "</tbody></table>"
-        : '<div class="empty">No saved objects</div>';
-      $("preview").hidden = false;
-      $("preview").scrollIntoView({ block: "nearest", behavior: "smooth" });
+        : '<div class="empty">' + (response.complete ? "No matches" : "Preview timed out") + '</div>';
+      if (new URLSearchParams(location.search).has("preview"))
+        $("preview").scrollIntoView({ block: "nearest" });
+    } catch (error) {
+      if (signal.aborted) return;
+      $("match-count").textContent = "";
+      $("preview-content").textContent = error.message;
+    }
+  }
+
+  let refreshTimer;
+  async function refreshRuns() {
+    clearTimeout(refreshTimer);
+    if ($("activity").hidden) return;
+    try {
+      const response = await fetch(baseURL + "runs/");
+      if (!response.ok) throw Error("Could not load activity");
+      const runs = (await response.json()).runs;
+      const root = $("rule-runs");
+      root.hidden = runs.length === 0;
+      if (runs.length) $("activity-empty").hidden = true;
+      root.innerHTML = runs.map((r) => {
+        const controls = r.status === "running" ? ["Pause", "Cancel"]
+          : r.status === "paused" && !r.error ? ["Resume", "Cancel"] : [];
+        const result = " · " + r.succeeded.toLocaleString() + " succeeded · " + r.failed.toLocaleString() + " failed";
+        return `<div class="rule-run"><div><strong>${esc(r.name)}</strong> <span class="badge">${esc(r.status)}</span>
+          <div class="small muted">${esc(new Date(r.started).toLocaleString())} · ${r.scanned.toLocaleString()} scanned · ${r.matched.toLocaleString()} matched${result}</div>
+          ${r.error ? '<div class="small">' + esc(r.error) + '</div>' : ""}</div>
+          ${controls.map(label => `<button class="btn" data-run="${esc(r.id)}" data-control="${label.toLowerCase()}">${label}</button>`).join("")}</div>`;
+      }).join("");
+      if (runs.some((r) => ["running", "pausing", "cancelling"].includes(r.status)))
+        refreshTimer = setTimeout(refreshRuns, 1000);
     } catch (error) {
       toast(error.message);
     }
+  }
+  $("rule-runs").onclick = async (event) => {
+    const button = event.target.closest("[data-run]");
+    if (!button) return;
+    button.disabled = true;
+    try {
+      await post("runs/" + button.dataset.run + "/", { action: button.dataset.control });
+    } catch (error) {
+      toast(error.message);
+    }
+    await refreshRuns();
   };
-  $("close-preview").onclick = () => ($("preview").hidden = true);
   function processLogsURL(id) {
     return (
       "/admin/machine/process/?worker_type=rule&q=" + encodeURIComponent(id)
@@ -825,7 +913,7 @@
       })
       .filter((row) => row.time)
       .sort((a, b) => b.time.localeCompare(a.time));
-    $("activity-empty").hidden = activity.length > 0;
+    $("activity-empty").hidden = activity.length > 0 || !$("rule-runs").hidden;
     $("activity-rows").innerHTML = activity
       .map(
         ({ hook, time, success }) =>
@@ -844,6 +932,7 @@
         );
         closeEditor();
         if (b.dataset.tab === "activity") {
+          refreshRuns();
           try {
             const response = await fetch(baseURL + "data/");
             if (!response.ok) throw Error("Could not load activity");
@@ -1379,8 +1468,6 @@
     openEditor(null);
   } else if (selected && hooks.some((h) => h.id === selected)) {
     openEditor(selected);
-    if (new URLSearchParams(location.search).has("preview"))
-      $("preview-button").click();
   }
   const selectedView = new URLSearchParams(location.search).get("view");
   if (["subscriptions", "activity", "events"].includes(selectedView))

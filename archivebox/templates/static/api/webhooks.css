@@ -355,7 +355,7 @@
   position: fixed;
   right: 0;
   top: var(--webhook-top, 124px);
-  bottom: 0;
+  bottom: var(--progress-monitor-height, 0px);
   width: 480px;
   background: #fff;
   border-left: 1px solid #d8dfe5;
@@ -572,7 +572,7 @@
 }
 .webhooks .preview {
   border-top: 1px solid var(--line);
-  margin: 18px -18px -24px;
+  margin: 18px -18px 0;
   background: #f8fafb;
   padding: 12px 18px 18px;
 }
@@ -585,6 +585,8 @@
   margin-bottom: 8px;
 }
 .webhooks .preview table {
+  table-layout: fixed;
+  overflow-wrap: anywhere;
   font-size: 11px;
 }
 .webhooks .preview th {
@@ -593,6 +595,7 @@
 }
 .webhooks .preview th:first-child,
 .webhooks .preview td:first-child {
+  width: 52%;
   padding-left: 0;
 }
 .webhooks .preview td {
@@ -683,7 +686,7 @@
     margin-right: -12px;
   }
   .webhooks .preview {
-    margin: 18px -12px -20px;
+    margin: 18px -12px 0;
     padding: 12px;
   }
   .webhooks .action-row {
@@ -1089,4 +1092,31 @@ body.webhook-page #content > h1 {
 .webhooks .activity-table pre {
   white-space: pre-wrap;
   max-width: 50vw;
+}
+
+.webhooks .rule-run {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.webhooks #save-options {
+  width: 106px;
+  cursor: pointer;
+}
+.webhooks #save-options option {
+  color: var(--ink);
+  background: white;
+}
+.webhooks .rule-run {
+  background: white;
+  padding: 12px 18px;
+  border-bottom: 1px solid var(--line);
+}
+.webhooks .rule-run > div {
+  flex: 1 1 250px;
+  overflow-wrap: anywhere;
+}
+.webhooks .rule-run .badge {
+  margin-left: 6px;
 }

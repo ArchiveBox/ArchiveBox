@@ -1,0 +1,134 @@
+[
+  {
+    "url": "https://castrio.me/blog/2018-11-22-climate-data-layers",
+    "title": "Page not found",
+    "results": [
+      {
+        "plugin": "twocaptcha",
+        "hook_name": "on_Snapshot__14_twocaptcha.daemon.bg",
+        "status": "noresults",
+        "output_str": "0 captchas solved"
+      },
+      {
+        "plugin": "chrome",
+        "hook_name": "on_Snapshot__30_chrome_navigate",
+        "status": "failed",
+        "output_str": "HTTP 404: document request failed"
+      },
+      {
+        "plugin": "title",
+        "hook_name": "on_Snapshot__54_title",
+        "status": "succeeded",
+        "output_str": "Page not found"
+      }
+    ]
+  },
+  {
+    "url": "https://doi.org/10.1016/S1045-926X(05)80012-6",
+    "title": "Just a moment...",
+    "results": [
+      {
+        "plugin": "chrome",
+        "hook_name": "on_Snapshot__30_chrome_navigate",
+        "status": "failed",
+        "output_str": "HTTP 403: document request failed"
+      },
+      {
+        "plugin": "title",
+        "hook_name": "on_Snapshot__54_title",
+        "status": "succeeded",
+        "output_str": "Just a moment..."
+      },
+      {
+        "plugin": "twocaptcha",
+        "hook_name": "on_Snapshot__14_twocaptcha.daemon.bg",
+        "status": "noresults",
+        "output_str": "0 captchas solved"
+      }
+    ]
+  },
+  {
+    "url": "https://doi.org/10.1016/j.neubiorev.2018.01.003",
+    "title": "Just a moment...",
+    "results": [
+      {
+        "plugin": "twocaptcha",
+        "hook_name": "on_Snapshot__14_twocaptcha.daemon.bg",
+        "status": "noresults",
+        "output_str": "0 captchas solved"
+      },
+      {
+        "plugin": "chrome",
+        "hook_name": "on_Snapshot__30_chrome_navigate",
+        "status": "succeeded",
+        "output_str": "page loaded http=200"
+      },
+      {
+        "plugin": "title",
+        "hook_name": "on_Snapshot__54_title",
+        "status": "succeeded",
+        "output_str": "Just a moment..."
+      }
+    ]
+  },
+  {
+    "url": "https://github.com/ArchiveBox/ArchiveBox/issues/1801",
+    "title": "Bug: compose run archivebox init fails with cannot find CHROM_USER_DATA_DIR · Issue #1801 · ArchiveBox/ArchiveBox",
+    "results": [
+      {
+        "plugin": "title",
+        "hook_name": "on_Snapshot__54_title",
+        "status": "succeeded",
+        "output_str": "Bug: compose run archivebox init fails with cannot find CHROM_USER_DATA_DIR · Issue #1801 · ArchiveBox/ArchiveBox"
+      },
+      {
+        "plugin": "twocaptcha",
+        "hook_name": "on_Snapshot__14_twocaptcha.daemon.bg",
+        "status": "noresults",
+        "output_str": "0 captchas solved"
+      },
+      {
+        "plugin": "chrome",
+        "hook_name": "on_Snapshot__30_chrome_navigate",
+        "status": "succeeded",
+        "output_str": "page loaded http=200"
+      }
+    ]
+  },
+  {
+    "url": "https://github.com/ArchiveBox/pydantic-pkgr/releases",
+    "title": "pydantic-pkgr Releases | Gtihub",
+    "results": [
+      {
+        "plugin": "title",
+        "hook_name": "",
+        "status": "failed",
+        "output_str": "ArchiveError: Unable to detect page title"
+      }
+    ]
+  },
+  {
+    "url": "https://thoughtstreams.io/higgins/permalinking-vs-transience",
+    "title": "Attention Required! | Cloudflare",
+    "results": [
+      {
+        "plugin": "twocaptcha",
+        "hook_name": "on_Snapshot__14_twocaptcha.daemon.bg",
+        "status": "noresults",
+        "output_str": "0 captchas solved"
+      },
+      {
+        "plugin": "chrome",
+        "hook_name": "on_Snapshot__30_chrome_navigate",
+        "status": "failed",
+        "output_str": "HTTP 403: document request failed"
+      },
+      {
+        "plugin": "title",
+        "hook_name": "on_Snapshot__54_title",
+        "status": "succeeded",
+        "output_str": "Attention Required! | Cloudflare"
+      }
+    ]
+  }
+]

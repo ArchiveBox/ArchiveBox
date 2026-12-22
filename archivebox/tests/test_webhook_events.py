@@ -185,6 +185,10 @@ def test_late_native_model_registration_exposes_and_delivers_events(admin_client
             hooks[event] = Rule.objects.get(name=f"Group {event}")
             hooks[event].full_clean()
 
+        # Only the live sender knows why this group was reviewed.
+        reviewed_rule = {"id": str(hooks["REVIEWED"].pk)}
+        assert post(admin_client, "preview/", reviewed_rule).json() == {"available": False, "objects": []}
+        assert post(admin_client, "run/", reviewed_rule).status_code == 400
         group = Group.objects.create(name="Reviewed captures")
         process = records(hooks["CREATE"]).get()
         assert process.exit_code == 0

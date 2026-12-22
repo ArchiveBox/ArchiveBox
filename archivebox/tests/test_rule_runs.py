@@ -1,0 +1,395 @@
+# ci-runner: hosted
+# ci-workers: 1
+
+"""Use the Rules editor, a real collection and the same worker started by Save rule."""
+
+import json
+from pathlib import Path
+import time
+
+import pytest
+from django.contrib.auth import get_user_model
+from django.db import connection
+from django.test import Client
+from django.utils import timezone
+
+from archivebox.api.models import Rule
+from archivebox.core.models import ArchiveResult, Folder, Snapshot, SnapshotTag, Tag
+from archivebox.crawls.models import Crawl
+from archivebox.api.snapshot_rules import tick
+from archivebox.tests.test_orm_helpers import use_archivebox_db
+from archivebox.tests.test_webhook_events import records
+from archivebox.tests.test_webhook_views import BASE, HOST, post, webhook_input
+
+pytestmark = pytest.mark.django_db(transaction=True)
+
+
+@pytest.fixture
+def editor(initialized_archive):
+    with use_archivebox_db(initialized_archive):
+        admin = get_user_model().objects.create(username="librarian", is_staff=True, is_superuser=True)
+        client = Client()
+        client.force_login(admin)
+        yield client
+
+
+@pytest.fixture
+def captures(editor):
+    # Public Cabbage captures. Keep only page fields and terminal plugin summaries.
+    rows = json.loads((Path(__file__).parent / "fixtures/rules/cabbage.json").read_text())
+    crawl = Crawl.objects.create(urls="\n".join(row["url"] for row in rows), status="sealed", retry_at=None)
+    snapshots = []
+    for row in rows:
+        snapshot = Snapshot.objects.create(crawl=crawl, url=row["url"], title=row["title"], status="sealed", retry_at=None)
+        for result in row["results"]:
+            ArchiveResult.objects.create(snapshot=snapshot, **result)
+        snapshots.append(snapshot)
+    return snapshots
+
+
+def save_rule(client, **fields):
+    fields.setdefault("name", f"{fields['signal']} {Rule.objects.count()}")
+    response = post(client, "save/", webhook_input(**fields))
+    assert response.status_code == 200, response.content
+    return response.json()["hook"]
+
+
+def start_run(client, hook):
+    response = post(client, "run/", {"id": hook["id"]})
+    assert response.status_code == 202, response.content
+    return response.json()["id"]
+
+
+def wait_for_run(client, pk, expected="completed", timeout=45):
+    deadline = time.monotonic() + timeout
+    while True:
+        response = client.get(BASE + f"runs/{pk}/", HTTP_HOST=HOST)
+        assert response.status_code == 200, response.content
+        run = response.json()
+        if run["status"] == expected:
+            return run
+        assert run["status"] in ("running", "queued", "pausing", "cancelling") and time.monotonic() < deadline, run
+        time.sleep(0.1)
+
+
+def test_preview_backfill_and_future_captures(editor, captures):
+    hooks = editor.get(BASE + "data/", HTTP_HOST=HOST).json()["hooks"]
+    hook = next(h for h in hooks if "Tag-blocked-snapshots" in h["name"])
+    expected = {s.url for s in captures if "github.com" not in s.url}
+    before = SnapshotTag.objects.count()
+    preview = post(editor, "preview/", {"id": hook["id"]})
+    assert preview.status_code == 200, preview.content
+    assert {row["payload"]["url"] for row in preview.json()["objects"]} == expected
+    assert post(Client(), "run/", {"id": hook["id"]}).status_code == 302
+    assert preview.json()["count"] == 4 and preview.json()["complete"]
+    assert SnapshotTag.objects.count() == before
+    done = wait_for_run(editor, start_run(editor, hook))
+    assert done["matched"] == done["succeeded"] == 4 and done["failed"] == 0
+    assert set(Snapshot.objects.filter(tags__name="blocked").values_list("url", flat=True)) == expected
+    assert not records(Rule.objects.get(pk=hook["id"])).exists()
+    fresh = Snapshot.objects.create(crawl=Crawl.objects.create(urls=captures[1].url), url=captures[1].url, title=captures[1].title)
+    assert fresh.seal() and fresh.tags.get().name == "blocked"
+    # A second search can exclude previously processed records, including the new one.
+    empty = save_rule(
+        editor,
+        signal="CAPTURE_COMPLETED",
+        actions=[
+            {"type": "search", "query": 'title__iregex:"^Just a moment" ~tags__name__exact:blocked'},
+            {"type": "add_tags", "add_tags": "review"},
+        ],
+    )
+    no_matches = post(editor, "preview/", {"id": empty["id"]}).json()
+    assert no_matches["objects"] == [] and no_matches["count"] == 0 and no_matches["complete"]
+    run = wait_for_run(editor, start_run(editor, empty))
+    assert run["matched"] == run["succeeded"] == run["failed"] == 0
+    assert not Tag.objects.filter(name="review").exists()
+
+
+def test_wildcard_inputs_and_ordered_actions_match_live_events(editor):
+    # Keep both folder entries in the five-item Preview even with default Smart Folders.
+    url = "https://doi.org/10.1016/S1045-926X(05)80012-6"
+    item = Snapshot.objects.create(url=url, crawl=Crawl.objects.create(urls=url))
+    tags = [Tag.objects.create(name=name) for name in ("papers", "research")]
+    hook = save_rule(
+        editor,
+        signal="TAGGED",
+        tag_id="*",
+        enabled=True,
+        actions=[
+            {"type": "python", "code": "import json,sys; print(json.dumps(json.load(sys.stdin)))"},
+            {"type": "shell", "command": "cat"},
+        ],
+    )
+    rule = Rule.objects.get(pk=hook["id"])
+    item.tags.add(*tags)
+    live = [json.loads(row.stdout) for row in records(rule)]
+    assert len(live) == 4 and live[::2] == live[1::2]
+    preview = post(editor, "preview/", {"id": hook["id"]}).json()["objects"]
+    assert [row["payload"] for row in preview] == live[::2]
+    assert [row["payload"]["tag_name"] for row in preview] == ["papers", "research"]
+    done = wait_for_run(editor, start_run(editor, hook))
+    assert done["matched"] == done["succeeded"] == 2
+    assert [json.loads(row.stdout) for row in records(rule)] == live * 2
+    parent = Folder.objects.create(name="Journals")
+    child = Folder.objects.create(name="Neuroscience", parent=parent)
+    Folder.move_snapshots(Snapshot.objects.filter(pk=item.pk), child.pk)
+    folder = save_rule(editor, signal="FOLDER_ENTERED", folder_id="*", actions=[{"type": "shell", "command": 'echo "$4"'}])
+    preview = post(editor, "preview/", {"id": folder["id"]}).json()["objects"]
+    matches = {(row["id"], row["payload"]["folder_id"]) for row in preview}
+    assert {(str(item.pk), str(parent.pk)), (str(item.pk), str(child.pk))} <= matches
+    done = wait_for_run(editor, start_run(editor, folder))
+    ids = [row.stdout.strip() for row in records(Rule.objects.get(pk=folder["id"]))]
+    assert str(parent.pk) in ids and str(child.pk) in ids and len(ids) == done["matched"]
+
+
+def test_lifecycle_status_and_http_interpolation(editor, captures, httpserver):
+    crawl = captures[0].crawl
+    waiting = Crawl.objects.create(urls="https://www.djangoproject.com/")
+    url = httpserver.url_for("/collections/" + str(crawl.pk))
+    hook = save_rule(
+        editor,
+        ref="archivebox.crawls.models.Crawl",
+        signal="COMPLETED",
+        enabled=True,
+        actions=[
+            {
+                "type": "http_request",
+                "endpoint": httpserver.url_for("/collections/") + "{{id}}",
+                "headers": {"X-Event": "{{event}}"},
+                "body": {"status": "{{object.status}}", "depth": "{{max_depth}}"},
+            },
+        ],
+    )
+    request = {"status": "sealed", "depth": crawl.max_depth}
+    httpserver.expect_oneshot_request(
+        "/collections/" + str(crawl.pk),
+        method="POST",
+        headers={"X-Event": "COMPLETED"},
+        json=request,
+    ).respond_with_json({"ok": True})
+    preview = post(editor, "preview/", {"id": hook["id"]}).json()["objects"]
+    assert [r["id"] for r in preview] == [str(crawl.pk)]
+    assert preview[0]["actions"][0]["endpoint"] == url and preview[0]["actions"][0]["body"] == request
+    assert not httpserver.log
+    assert wait_for_run(editor, start_run(editor, hook))["succeeded"] == 1
+    httpserver.expect_oneshot_request(
+        "/collections/" + str(waiting.pk),
+        method="POST",
+        headers={"X-Event": "COMPLETED"},
+        json=request,
+    ).respond_with_json({"ok": True})
+    waiting.status = "sealed"
+    waiting.save()
+    assert len(httpserver.log) == 2
+    assert [p.exit_code for p in records(Rule.objects.get(pk=hook["id"]))] == [0, 0]
+    ArchiveResult.objects.create(snapshot=captures[0], plugin="pdf", status="started")
+    result = save_rule(
+        editor,
+        ref="archivebox.core.models.ArchiveResult",
+        signal="CAPTURE_COMPLETED",
+        actions=[{"type": "shell", "command": "cat"}],
+    )
+    expected = ArchiveResult.objects.exclude(status="started").count()
+    preview = post(editor, "preview/", {"id": result["id"]}).json()
+    assert preview["count"] == expected and preview["complete"] and len(preview["objects"]) == 5
+    done = wait_for_run(editor, start_run(editor, result))
+    assert done["matched"] == done["succeeded"] == expected
+    assert expected > 5
+
+
+def test_depth_and_before_capture_apply_only_to_eligible_records(editor, captures):
+    depth = Rule.objects.get(name__contains="Set-depth-via-tags")
+    depth.enabled = False
+    depth.save()
+    captures[0].tags.add(Tag.objects.get(name="depth=1"))
+    done = wait_for_run(editor, start_run(editor, {"id": str(depth.pk)}))
+    assert done["matched"] == done["succeeded"] == 1
+    seed = Snapshot.objects.get(status="queued")
+    assert seed.url == captures[0].url and seed.crawl.max_depth == 1 and seed.crawl.config["ONLY_NEW"] is True
+    rule = save_rule(editor, signal="BEFORE_CAPTURE", actions=[{"type": "disable_plugins", "disable_plugins": ["pdf"]}])
+    before = [s.config for s in captures]
+    assert wait_for_run(editor, start_run(editor, rule))["succeeded"] == 1
+    seed.refresh_from_db()
+    assert "pdf" not in seed.config["PLUGINS"].split(",")
+    assert [Snapshot.objects.get(pk=s.pk).config for s in captures] == before
+    for args in (
+        dict(signal="UNTAGGED", tag_id="*"),
+        dict(signal="FOLDER_LEFT", folder_id="*"),
+        dict(signal="DELETE", actions=[{"type": "shell", "command": "cat"}]),
+    ):
+        unavailable = save_rule(editor, **args)
+        assert post(editor, "run/", {"id": unavailable["id"]}).status_code == 400
+
+
+def test_follow_issue_links_once_and_skip_job_logs(editor):
+    url = "https://github.com/ArchiveBox/ArchiveBox/issues"
+    listing = Snapshot.objects.create(url=url, crawl=Crawl.objects.create(urls=url, max_depth=0))
+    hook = save_rule(
+        editor,
+        signal="CAPTURE_COMPLETED",
+        enabled=True,
+        actions=[
+            {"type": "search", "query": "domain:github.com url__iendswith:/issues crawl__max_depth__exact:0"},
+            {"type": "new_crawl", "max_depth": 1, "only_new": True},
+        ],
+    )
+    assert listing.seal()
+    seed = Snapshot.objects.exclude(pk=listing.pk).get()
+    assert seed.url == url and seed.crawl.max_depth == 1 and seed.crawl.config["ONLY_NEW"]
+    # A new crawl starts at depth zero again. Checking max_depth prevents
+    # the new seed from starting a fresh crawl every time it finishes.
+    assert seed.seal()
+    assert Snapshot.objects.count() == 2
+    assert [r["id"] for r in post(editor, "preview/", {"id": hook["id"]}).json()["objects"]] == [str(listing.pk)]
+    exclude = Rule.objects.get(name__contains="Exclude-GitHub-Actions-job-logs")
+    assert wait_for_run(editor, start_run(editor, {"id": str(exclude.pk)}))["succeeded"] == 2
+    seed.crawl.refresh_from_db()
+    assert "actions" in seed.crawl.config["DISCOVERED_URL_DENYLIST"]
+
+
+def test_rule_failure_timeout_and_recovery(editor, captures, blocking_http_server):
+    # A hung service must release its socket and leave subsequent runs usable.
+    hook = save_rule(
+        editor,
+        signal="CAPTURE_COMPLETED",
+        actions=[
+            {"type": "search", "query": "domain:castrio.me"},
+            {"type": "http_request", "method": "GET", "endpoint": blocking_http_server.url},
+            {"type": "add_tags", "add_tags": "delivered"},
+        ],
+    )
+    run = start_run(editor, hook)
+    assert blocking_http_server.request_started.wait(10)
+    assert blocking_http_server.request_peer_closed(40)
+    done = wait_for_run(editor, run)
+    assert done["failed"] == 1 and done["succeeded"] == 0
+    assert not Tag.objects.filter(name="delivered").exists()
+    hook = save_rule(
+        editor,
+        signal="CAPTURE_COMPLETED",
+        actions=[
+            {
+                "type": "python",
+                "code": "import json,sys\nif json.load(sys.stdin)['title']=='Page not found': raise ValueError('Missing article')",
+            },
+            {"type": "add_tags", "add_tags": "reviewed"},
+        ],
+    )
+    done = wait_for_run(editor, start_run(editor, hook))
+    assert done["failed"] == 1 and done["succeeded"] == 5
+    assert set(Snapshot.objects.filter(tags__name="reviewed")) == set(captures[1:])
+
+
+def test_slow_and_invalid_search_do_not_apply_actions(editor, captures):
+    invalid = webhook_input(
+        signal="UPDATE",
+        actions=[{"type": "search", "query": 'notes__iregex:"["'}, {"type": "add_tags", "add_tags": "incorrect"}],
+    )
+    assert post(editor, "preview/", invalid).status_code == 400
+    assert post(editor, "save/", invalid).status_code == 400
+    Snapshot.objects.filter(pk=captures[-1].pk).update(notes="a" * 3000 + "!")
+    hook = save_rule(
+        editor,
+        signal="UPDATE",
+        actions=[{"type": "search", "query": 'notes__iregex:"^(a|aa)+$"'}, {"type": "add_tags", "add_tags": "incorrect"}],
+    )
+    assert post(editor, "preview/", {"id": hook["id"]}).status_code == 400
+    run = wait_for_run(editor, start_run(editor, hook), "failed", timeout=15)
+    assert run["error"] and not Tag.objects.filter(name="incorrect").exists()
+    assert editor.get(BASE + "data/", HTTP_HOST=HOST).status_code == 200
+
+    broken = Rule.objects.get(pk=hook["id"])
+    broken.enabled = True
+    broken.save()
+    save_rule(
+        editor,
+        signal="UPDATE",
+        enabled=True,
+        actions=[{"type": "search", "query": "domain:github.com"}, {"type": "add_tags", "add_tags": "reviewed"}],
+    )
+    item = captures[3]
+    item.notes = "a" * 3000 + "!"
+    item.save()
+    broken.refresh_from_db()
+    assert broken.num_uses_failed and item.tags.get().name == "reviewed"
+
+
+def test_periodic_and_manual_tag_batches(editor, captures):
+    hook = save_rule(
+        editor,
+        signal="CAPTURE_COMPLETED",
+        enabled=True,
+        actions=[
+            {"type": "search", "query": "domain:doi.org", "periodic": True},
+            {"type": "add_tags", "add_tags": "research, review"},
+        ],
+    )
+    rule = Rule.objects.get(pk=hook["id"])
+    seen = set()
+    tick(seen)
+    tick(seen)
+    rule.refresh_from_db()
+    papers = {s for s in captures if "doi.org" in s.url}
+    assert rule.num_uses_succeeded == len(papers) >= 2
+    assert set(Snapshot.objects.filter(tags__name="review")) == papers
+    assert not records(rule).exists()
+    remove = save_rule(
+        editor,
+        signal="UPDATE",
+        actions=[
+            {"type": "search", "query": "tags__name__exact:review"},
+            {"type": "remove_tags", "remove_tags": "REVIEW"},
+        ],
+    )
+    done = wait_for_run(editor, start_run(editor, remove))
+    assert done["succeeded"] == len(papers)
+    assert not Snapshot.objects.filter(tags__name="review").exists()
+    assert set(Snapshot.objects.filter(tags__name="research")) == papers
+
+
+def test_million_matches_pause_resume_and_cancel(editor, captures):
+    # As in test_cli_list_large, seed SQLite in one statement. Keep the actual
+    # Cabbage title and URL prefix, varying the path and timestamp per record.
+    sample = captures[3]
+    now = connection.ops.adapt_datetimefield_value(timezone.now())
+    with connection.cursor() as cursor:
+        cursor.execute(
+            """
+        WITH RECURSIVE seq(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM seq WHERE n<1000000)
+        INSERT INTO core_snapshot (id,url,timestamp,title,bookmarked_at,created_at,modified_at,fs_version,crawl_id,config,
+                                   depth,notes,num_uses_failed,num_uses_succeeded,status,output_size)
+        SELECT printf('1%031x',n),%s || '/' || n,printf('9%031d',n),%s,%s,%s,%s,'0.9.0',%s,'{}',0,'',0,0,'sealed',0 FROM seq
+        """,
+            [sample.url, sample.title, now, now, now, str(sample.crawl_id).replace("-", "")],
+        )
+    hook = save_rule(
+        editor,
+        signal="CAPTURE_COMPLETED",
+        actions=[
+            {"type": "search", "query": 'url__istartswith:"' + sample.url + '/" ~tags__name__exact:reviewed'},
+            {"type": "add_tags", "add_tags": "reviewed"},
+        ],
+    )
+    preview = post(editor, "preview/", {"id": hook["id"]}).json()
+    assert len(preview["objects"]) == 5 and not preview["complete"]
+    assert 5 <= preview["count"] < 1_000_000
+    run = start_run(editor, hook)
+    path = f"runs/{run}/"
+    deadline = time.monotonic() + 30
+    while not (progress := editor.get(BASE + path, HTTP_HOST=HOST).json())["succeeded"]:
+        assert progress["status"] == "running" and time.monotonic() < deadline, progress
+        time.sleep(0.1)
+    assert post(editor, path, {"action": "pause"}).status_code == 200
+    paused = wait_for_run(editor, run, "paused")
+    assert 0 < paused["succeeded"] < 1_000_000
+    assert SnapshotTag.objects.filter(tag__name="reviewed").count() == paused["succeeded"]
+    resumed = post(editor, path, {"action": "resume"})
+    assert resumed.status_code == 200
+    assert resumed.json()["succeeded"] == paused["succeeded"]
+    done = wait_for_run(editor, resumed.json()["id"], timeout=180)
+    assert done["succeeded"] == done["matched"] == 1_000_000 and not done["failed"]
+    assert SnapshotTag.objects.filter(tag__name="reviewed").count() == 1_000_000
+    assert not records(Rule.objects.get(pk=hook["id"])).exists()
+    second = start_run(editor, hook)
+    assert post(editor, f"runs/{second}/", {"action": "cancel"}).status_code == 200
+    assert wait_for_run(editor, second, "cancelled")["succeeded"] == 0
