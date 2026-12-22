@@ -38,6 +38,31 @@ def test_pending_snapshots_keep_creation_order_when_timestamps_tie(crawl):
 
 
 @pytest.mark.django_db(transaction=True)
+def test_crawl_setup_includes_pending_snapshot_plugin_selections(crawl):
+    from django.utils import timezone
+
+    from archivebox.core.models import Snapshot
+    from archivebox.plugins.discovery import get_plugin_app
+    from archivebox.workers.breadth_first import PluginQueues
+    from archivebox.workers.runner import CrawlRunner
+
+    crawl.config = {"PLUGINS": "hashes", "CRAWL_ALGORITHM": "urls-all-at-once"}
+    crawl.save()
+    for url, config in zip(crawl.get_urls_list(), [{}, {"PLUGINS": "wget,git"}], strict=True):
+        Snapshot.objects.create(crawl=crawl, url=url, config=config, status="queued", retry_at=timezone.now())
+
+    runner = CrawlRunner(crawl)
+    try:
+        assert len(runner.load_run_state()) == 2
+        assert runner.default_plugins == ["hashes"]
+        assert set(runner.selected_plugins) == {"hashes", "wget", "git"}
+        queues = PluginQueues(runner.catalog.select(runner.selected_plugins), depth=0, window=2)
+        assert queues.initial == max(get_plugin_app(name).MAX_CONCURRENT_SNAPSHOTS for name in ("wget", "git"))
+    finally:
+        asyncio.run(runner.bus.destroy(clear=False))
+
+
+@pytest.mark.django_db(transaction=True)
 def test_database_cancellation_reaches_runner_outside_event_handler(crawl, tmp_path):
     from abx_dl.events import CrawlAbortEvent, CrawlEvent
 

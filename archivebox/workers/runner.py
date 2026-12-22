@@ -1237,10 +1237,10 @@ class CrawlRunner:
                 "created_at",
                 "pk",
             )
-        for snapshot_id, selection in pending.values_list("id", "config__RETRY_PLUGINS").iterator():
+        for snapshot_id, retry_plugins, plugins in pending.values_list("id", "config__RETRY_PLUGINS", "config__PLUGINS").iterator():
             if not self.initial_snapshot_ids:
                 snapshot_ids.append(str(snapshot_id))
-            if selection:
+            if selection := retry_plugins or parse_plugin_selection(plugins):
                 self.setup_plugins.update(selection)
             else:
                 use_defaults = True
