@@ -882,7 +882,9 @@ def get_snapshot_list_views() -> dict[str, dict[str, Any]]:
             "icon": mark_safe(icon.read_text().strip()) if icon.is_file() else "",
             "template": folder / "index.html",
         }
-    return dict(sorted(modes.items(), key=lambda pair: (pair[0] not in ("list", "grid"), pair[0] != "list", pair[0])))
+    # Both switchers use the same order, followed by any collection-specific views.
+    order = ("list", "grid", "vidgrid", "articlegrid")
+    return dict(sorted(modes.items(), key=lambda pair: (order.index(pair[0]) if pair[0] in order else len(order), pair[0])))
 
 
 @lru_cache(maxsize=1)

@@ -162,6 +162,44 @@ def test_filetype_matches_literal_substrings_of_the_final_extension(crawl):
             assert list(SnapshotSearch(scope, query).stream()) == [report.pk], query
 
 
+def test_filetype_article_requires_html_and_substantial_text_from_one_successful_extractor(crawl, django_assert_num_queries):
+    from archivebox.core.list_results_util import snapshot_articles
+
+    both = Snapshot.objects.create(crawl=crawl, url="https://www.w3.org/TR/WCAG22/")
+    fallback = Snapshot.objects.create(crawl=crawl, url="https://www.w3.org/TR/WCAG21/")
+    other = Snapshot.objects.create(crawl=crawl, url="https://www.w3.org/TR/WCAG20/")
+    failed = Snapshot.objects.create(crawl=crawl, url="https://www.w3.org/TR/WCAG10/")
+    for snapshot, plugin, status, html, text in (
+        (both, "defuddle", "succeeded", 9000, 5200),
+        (both, "readability", "succeeded", 3000, 500),
+        (fallback, "readability", "succeeded", 9000, 25),
+        (fallback, "defuddle", "succeeded", 3100, 1200),
+        (other, "readability", "succeeded", 0, 1000),
+        (other, "defuddle", "succeeded", 8800, 499),
+        (other, "mercury", "succeeded", 8800, 4000),
+        (failed, "readability", "failed", 8800, 4000),
+        (failed, "defuddle", "succeeded", 8800, None),
+    ):
+        ArchiveResult.objects.create(
+            snapshot=snapshot,
+            plugin=plugin,
+            status=status,
+            output_str=f"{plugin}/content.html",
+            output_files={"content.html": {"size": html}, "content.txt": {"size": text}},
+        )
+    scope = Snapshot.objects.filter(pk__in=[both.pk, fallback.pk, other.pk, failed.pk])
+    for query, expected in (("filetype:article", {both.pk, fallback.pk}), ("~filetype:article", {other.pk, failed.pk})):
+        search = SnapshotSearch(scope, query)
+        assert set(search.queryset().values_list("pk", flat=True)) == expected
+        assert set(search.stream()) == expected
+    with django_assert_num_queries(1):
+        articles = snapshot_articles([both, fallback, other, failed])
+        assert {pk: result.embed_path() for pk, result in articles.items()} == {
+            both.pk: "readability/content.html",
+            fallback.pk: "defuddle/content.html",
+        }
+
+
 def test_filetype_video_matches_video_outputs_across_plugins(crawl, django_assert_num_queries):
     from archivebox.core.list_results_util import snapshot_output_files
 

@@ -222,6 +222,32 @@ def snapshot_output_files(snapshots, *, filetype=None, succeeded_only=False):
     return [(snapshot, files[snapshot.pk]) for snapshot in snapshots]
 
 
+def snapshot_articles(snapshots):
+    """Choose one reader card per snapshot in detail stack order."""
+    from archivebox.plugins.output_groups import output_plugin_order
+    from archivebox.search.language import article_results
+
+    # Reuse the search predicate even when the user edits the default query.
+    # Fetch only these two plugins, never the potentially large web manifests.
+    results = (
+        article_results()
+        .filter(snapshot_id__in=[obj.pk for obj in snapshots])
+        .only(
+            "snapshot_id",
+            "plugin",
+            "output_size",
+            "output_files",
+            "output_str",
+        )
+    )
+    selected = {}
+    for result in results.order_by():
+        key = (output_plugin_order(result.plugin).sort_key(result.output_size), result.pk)
+        if result.snapshot_id not in selected or key < selected[result.snapshot_id][0]:
+            selected[result.snapshot_id] = (key, result)
+    return {pk: result for pk, (_, result) in selected.items()}
+
+
 def favicon_results():
     """Fetch only the archived outputs eligible to be favicons."""
     return (

@@ -1802,10 +1802,11 @@ class TestAdminSnapshotListView:
         assert body.index('class="card-tags"') < body.index('class="card-date"')
         assert "research" in body
 
-    def test_view_mode_switcher_present(self, client, admin_user):
+    def test_view_mode_switcher_present(self, client, admin_user, snapshot):
         """Desktop and mobile offer the same installed snapshot views."""
         from lxml.html import fromstring
 
+        from archivebox.core.models import ArchiveResult
         from archivebox.plugins.discovery import get_snapshot_list_views
 
         client.force_login(admin_user)
@@ -1822,8 +1823,8 @@ class TestAdminSnapshotListView:
         (menu,) = document.xpath('//*[@id="library-mode-menu"]')
         assert not menu.xpath(".//select")
         buttons = menu.xpath('./*[@role="group"][last()]/button[@role="menuitemradio"]')
-        assert [button.get("value") for button in buttons] == sorted(views)
-        assert [button.findtext("span") for button in buttons] == [views[name]["title"] for name in sorted(views)]
+        assert [button.get("value") for button in buttons] == list(views)
+        assert [button.findtext("span") for button in buttons] == [views[name]["title"] for name in views]
         for button in buttons:
             name = button.get("value")
             if name in ("grid", "list", "vidgrid") or views[name]["icon"]:
@@ -1832,6 +1833,17 @@ class TestAdminSnapshotListView:
         assert reverse("admin:grid").encode() in response.content
 
         assert list(views)[:2] == ["list", "grid"]
+        if "articlegrid" in views:
+            assert list(views)[:4] == ["list", "grid", "vidgrid", "articlegrid"]
+            assert views["articlegrid"]["title"] == "Articles"
+            assert views["articlegrid"]["query"] == "filetype:article"
+            article = ArchiveResult.objects.create(
+                snapshot=snapshot,
+                plugin="defuddle",
+                status="succeeded",
+                output_str="defuddle/content.html",
+                output_files={"content.html": {"size": 3100}, "content.txt": {"size": 1200}},
+            )
         for name, mode in views.items():
             if not mode["plugin"]:
                 continue
@@ -1852,6 +1864,13 @@ class TestAdminSnapshotListView:
             document = fromstring(view.content)
             assert document.get_element_by_id("snapshot-view-toggle").value == name
             assert document.xpath('//*[@id="library-mode-menu"]//button[@aria-checked="true"]/@value') == [name]
+            if name == "articlegrid":
+                (card,) = document.find_class("card")
+                assert card.find_class("card-url")[0].get("href") == snapshot.url
+                (preview,) = card.find_class("card-thumbnail")
+                assert preview.get("href").endswith("?header=collapsed#defuddle/content.html")
+                assert card.find_class("card-title")[0].find("a").get("href") == preview.get("href")
+                assert f"/_card/{article.pk}?" in preview.find(".//iframe").get("src")
 
     def test_change_view_renders_real_redo_failed_action(self, client, admin_user, snapshot):
         client.force_login(admin_user)

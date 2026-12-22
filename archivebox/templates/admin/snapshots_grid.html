@@ -1,9 +1,9 @@
 {% load i18n admin_urls static admin_list core_tags %}
-<section class="cards">
+<section class="cards{% if cl.snapshot_view_plugin %} {{ cl.snapshot_view_plugin }}{% endif %}">
   {% partialdef snapshot_cards inline %}
   {% for card in results %}
     {% with obj=card.snapshot %}
-      {% snapshot_detail_url obj as detail_url %}
+      {% snapshot_detail_url obj card.output as detail_url %}
       <div data-snapshot-id="{{ obj.pk }}" class="card{% if obj.status == 'started' %} archiving{% endif %}">
         <div class="card-info">
           <div class="card-title" title="{{ obj.title|default:obj.domain }}">
@@ -17,7 +17,13 @@
         </div>
         <div class="card-media">
           <a href="{{ detail_url }}" class="card-thumbnail">
-            {% snapshot_thumbnail obj admin=True width="100%" height="100%" %}
+            {% if card.output %}
+              {% with card_modified_at=obj.modified_at card_is_thumbnail=True %}
+                <span inert aria-hidden="true" style="display:block;height:100%;pointer-events:none">{% plugin_card card.output %}</span>
+              {% endwith %}
+            {% else %}
+              {% snapshot_thumbnail obj admin=True width="100%" height="100%" %}
+            {% endif %}
           </a>
           {% if card.status %}<div class="card-status">{{ card.status }}</div>{% endif %}
           <div class="card-tags">

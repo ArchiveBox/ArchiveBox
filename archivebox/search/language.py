@@ -3,6 +3,7 @@
 import json
 import logging
 import re
+import sys
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from functools import lru_cache, reduce
@@ -616,6 +617,24 @@ FILETYPE_EXTENSIONS = {
 }
 
 
+def article_results():
+    # Both extractors save the reader document and its plain text. A styled
+    # HTML shell, embedded images or metadata can be large even for a login
+    # prompt. Require 500 bytes of extracted text on the same successful row.
+    return ArchiveResult.objects.filter(
+        plugin__in=("readability", "defuddle"),
+        status=ArchiveResult.StatusChoices.SUCCEEDED,
+        # JSON strings and SQLite's JSON null sort above numbers. Limit both
+        # bounds to file sizes so unknown sizes cannot count as article text.
+        **{
+            "output_files__content.html__size__gt": 0,
+            "output_files__content.html__size__lte": sys.maxsize,
+            "output_files__content.txt__size__gte": 500,
+            "output_files__content.txt__size__lte": sys.maxsize,
+        },
+    )
+
+
 class MatchingOutputFiles(Func):
     """Test for matching output or return the matching manifest entries."""
 
@@ -852,6 +871,9 @@ def sql_leaf(term, db, *, rules=None, stack=(), public=False):
                 ),
             )
         grouped = Q()
+        if "article" in parts:
+            grouped |= Q(Exists(article_results().filter(snapshot_id=OuterRef("pk"))))
+            parts = [part for part in parts if part != "article"]
         for filetype in FILETYPE_EXTENSIONS.keys() & set(parts):
             grouped |= Q(Exists(results.filter(MatchingOutputFiles(filetype, exists=True))))
         parts = [part for part in parts if part not in FILETYPE_EXTENSIONS]

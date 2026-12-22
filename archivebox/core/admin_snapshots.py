@@ -285,20 +285,20 @@ class SnapshotChangeList(SearchResultsChangeList):
         self.snapshot_view_icon = self.snapshot_views.get(self.snapshot_view, {}).get("icon", "")
         super().__init__(request, *args, **kwargs)
 
-    def _attach_archiveresult_summaries(self, snapshots):
+    def attach_archiveresult_summaries(self, snapshots, *, grid):
         if not snapshots:
             return
 
         # Progress counts, file icons, favicons and thumbnails come from plain
         # rows plus the few manifest entries their links need: responses/wget
         # manifests hold thousands of entries (see list_results_util).
-        list_results = load_snapshot_list_results(snapshots, images_only=True, grid=self.snapshot_is_grid_view)
+        list_results = load_snapshot_list_results(snapshots, images_only=True, grid=grid)
         for obj in snapshots:
             summary = list_results[obj.pk]
             obj.__dict__["_admin_output_results"] = summary.results
             obj.__dict__["_snapshot_card_results"] = summary.results
             obj.__dict__["_snapshot_thumbnail_image_paths"] = summary.thumbnail_image_paths
-            if self.snapshot_is_grid_view and obj.status == Snapshot.StatusChoices.SEALED:
+            if grid and obj.status == Snapshot.StatusChoices.SEALED:
                 # Sealed cards display no progress, so these are only the image results.
                 continue
             obj.__dict__["_admin_progress_stats"] = obj.get_progress_stats(counts=summary.status_counts + summary.unnamed_status_counts)
@@ -665,7 +665,7 @@ class SnapshotChangeList(SearchResultsChangeList):
         else:
             self.snapshot_page_key = None
         if not self.snapshot_view_plugin:
-            self._attach_archiveresult_summaries(self.result_list[self.retained_rows :])
+            self.attach_archiveresult_summaries(self.result_list[self.retained_rows :], grid=self.snapshot_is_grid_view)
 
 
 class SnapshotAdminForm(forms.ModelForm):

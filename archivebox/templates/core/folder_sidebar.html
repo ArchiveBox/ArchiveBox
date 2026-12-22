@@ -26,7 +26,7 @@
   {% for item in sidebar_mode_items %}<a role="menuitem" data-sidebar-mode-link="{{ item.mode }}" href="{{ library_root_url|default:admin_library_url }}{% if item.query %}?{{ item.query }}{% endif %}"><svg class="folder-menu-icon{% if item.mode == 'folders' %} library-mode-folder-default{% endif %}"><use href="#{{ item.icon }}"/></svg>{% if item.mode == 'folders' %}<svg class="folder-menu-icon library-mode-folder-mobile"><use href="#library-folder"/></svg>{% endif %}<span class="folder-menu-label">{{ item.label }}</span></a>{% endfor %}
 {% if cl.opts.model_name == 'snapshot' and not cl.embedded_changelist %}
 <div class="snapshot-mobile-views" role="group" aria-label="{% translate 'Snapshot view' %}">
-  {% for name, manifest in cl.snapshot_views.items|dictsort:0 %}
+  {% for name, manifest in cl.snapshot_views.items %}
     <button type="button" role="menuitemradio" aria-checked="{% if cl.snapshot_view == name %}true{% else %}false{% endif %}"
             value="{{ name }}"{% if manifest.plugin %} data-query="{{ manifest.query }}"{% endif %}
             onclick="selectSnapshotView(this)">{{ manifest.icon }}<span>{{ manifest.title }}</span></button>

@@ -637,7 +637,7 @@ def compact_count(value: int | str | None) -> str:
 
 
 @register.inclusion_tag("admin/snapshots_grid.html", takes_context=True, name="snapshots_grid")
-def result_list(context, cl):
+def result_list(context, cl, *, filetype=None):
     """Render the first grid cards from the same hydrated page as the rest."""
     from django.template.loader import render_to_string
 
@@ -646,6 +646,14 @@ def result_list(context, cl):
     request = context.get("request")
     config = request.__dict__.get("archivebox_config") if request is not None else context.get("CONFIG")
     results = cl.result_list
+    outputs = {}
+    if filetype == "article":
+        from archivebox.core.list_results_util import snapshot_articles
+
+        outputs = snapshot_articles(results)
+        results = [obj for obj in results if obj.pk in outputs]
+        # Plugin views normally skip the standard grid's favicon and progress batch.
+        cl.attach_archiveresult_summaries(results, grid=True)
     if config is not None:
         for obj in results:
             obj._runtime_config = config
@@ -654,6 +662,7 @@ def result_list(context, cl):
         return [
             {
                 "snapshot": obj,
+                "output": outputs.get(obj.pk),
                 "date": cl.model_admin.created_at_display(obj),
                 "tags": cl.model_admin.tags_inline(obj),
                 "status": cl.model_admin.status_with_progress(obj) if obj.status != "sealed" else "",
@@ -882,15 +891,18 @@ def snapshot_base_url(context, snapshot) -> str:
 
 
 @register.simple_tag(takes_context=True)
-def snapshot_detail_url(context, snapshot) -> str:
+def snapshot_detail_url(context, snapshot, output=None) -> str:
     """Use the live detail route or the exported index for offline captures."""
     if context.get("STATIC_EXPORT"):
         return _snapshot_url_for_context(context, snapshot, "index.html")
-    return build_snapshot_detail_url(
+    url = build_snapshot_detail_url(
         snapshot,
         request=context.get("request"),
         config=context.get("CONFIG"),
     )
+    if output and (path := output.embed_path()):
+        return f"{url}?header=collapsed#{quote(path)}"
+    return url
 
 
 @register.simple_tag(takes_context=True)

@@ -925,6 +925,7 @@ body.model-snapshot.change-list .snapshot-library #changelist #changelist-form>.
     #library-mode-menu { width: 280px; }
     .snapshot-mobile-views {
       display: flex !important;
+      flex-wrap: wrap;
       gap: 3px;
       margin-top: 4px;
       padding: 3px;
