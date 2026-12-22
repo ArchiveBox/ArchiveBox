@@ -47,7 +47,7 @@
         {% if signed_in %}<input type="hidden" name="confirmed" value="1">{% endif %}
         {% if allow_anonymous %}
         <button type="submit" name="save_as" value="anonymous" autofocus>
-            {% if signed_in %}Archive{% else %}Log in and archive{% endif %} as Anonymous and make public <kbd>Enter ↵</kbd>
+            {% if signed_in %}Archive{% else %}Log in and archive{% endif %} as Anonymous{% if public_target %} and make public{% endif %} <kbd>Enter ↵</kbd>
         </button>
         {% endif %}
         <button type="submit" name="save_as" value="default">

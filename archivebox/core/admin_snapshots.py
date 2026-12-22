@@ -1268,7 +1268,10 @@ class SnapshotAdmin(SearchResultsAdminMixin, ConfigEditorMixin, BaseModelAdmin):
         # the write lock for the permission/config change itself. safe_update()
         # keeps this from overwriting a concurrent admin/runner edit to the
         # same Snapshot after the row was loaded above.
-        snapshot.safe_update({"config": config, "modified_at": timezone.now()}, refresh=False)
+        snapshot.config = config
+        snapshot.ensure_permissions_config()
+        snapshot.safe_update({"config": snapshot.config, "modified_at": timezone.now()}, refresh=False)
+        permissions = snapshot.config["PERMISSIONS"]
         icon, label, fg, bg = SNAPSHOT_PERMISSION_META[permissions]
         return JsonResponse({"permissions": permissions, "icon": icon, "label": label, "fg": fg, "bg": bg})
 
@@ -1285,8 +1288,9 @@ class SnapshotAdmin(SearchResultsAdminMixin, ConfigEditorMixin, BaseModelAdmin):
         now = timezone.now()
         updated = 0
         batch = []
-        snapshots = queryset.select_related(None).only("id", "config").prefetch_related(None)
-        for snapshot in snapshots.iterator(chunk_size=500):
+        snapshots = queryset.select_related(None).only("id", "config", "url").prefetch_related(None)
+        # Finish each SELECT before resolving destinations for the batch.
+        for snapshot in snapshots.order_by("pk").paged_iterator(chunk_size=500):
             config = dict(snapshot.config or {})
             config["PERMISSIONS"] = permissions
             snapshot.config = config

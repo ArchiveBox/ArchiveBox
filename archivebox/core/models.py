@@ -53,6 +53,7 @@ from archivebox.misc.util import (
     equivalent_urls,
     htmldecode,
     iri_to_uri,
+    is_public_target,
     parse_date,
     sanitize_html_text,
     to_json,
@@ -686,6 +687,12 @@ class SnapshotQuerySet(PagedQuerySet):
         from archivebox.api.webhook_membership import track_membership
 
         objs = list(objs)
+        # Django bypasses save() for bulk edits, including permission
+        # changes propagated from a parent crawl.
+        if "config" in fields or "url" in fields:
+            for obj in objs:
+                if obj.ensure_permissions_config() and "config" not in fields:
+                    fields = [*fields, "config"]
         with track_membership(lambda: [obj.pk for obj in objs]):
             return super().bulk_update(objs, fields, *args, **kwargs)
 
@@ -2013,24 +2020,23 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
         return Binary.objects.filter(process_set__archiveresult__snapshot_id=self.id).distinct()
 
     def ensure_permissions_config(self, crawl_permissions: str | None = None) -> bool:
+        from archivebox.core.permissions import PERMISSIONS_PRIVATE, PERMISSIONS_PUBLIC, PERMISSIONS_VALUES, normalize_permissions
+
         config = dict(self.config or {})
         permission = str(config.get("PERMISSIONS") or "").strip().lower()
-        from archivebox.core.permissions import PERMISSIONS_PUBLIC, PERMISSIONS_VALUES, normalize_permissions
-
         if permission not in PERMISSIONS_VALUES:
             if self.crawl_id and not crawl_permissions:
                 crawl_permissions = Crawl.objects.filter(pk=self.crawl_id).values_list("permissions", flat=True).first()
-            config["PERMISSIONS"] = normalize_permissions(
-                crawl_permissions,
-                default=PERMISSIONS_PUBLIC,
-            )
-            self.config = config
-            return True
-        elif config.get("PERMISSIONS") != permission:
-            config["PERMISSIONS"] = permission
-            self.config = config
-            return True
-        return False
+            permission = normalize_permissions(crawl_permissions, default=PERMISSIONS_PUBLIC)
+
+        # A public crawl can discover LAN URLs. Apply this after inheritance
+        # and explicit overrides, before replay, search or hooks can see the row.
+        if permission != PERMISSIONS_PRIVATE and not is_public_target(self.url):
+            permission = PERMISSIONS_PRIVATE
+        if config.get("PERMISSIONS") == permission:
+            return False
+        self.config = {**config, "PERMISSIONS": permission}
+        return True
 
     def validate_url_for_archiving(self, *, config: Mapping[str, Any] | Any | None = None) -> None:
         try:
@@ -2052,8 +2058,10 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
             if self.folder_id and (creating or update_fields is None or {"folder", "folder_id"}.intersection(update_fields)):
                 self.folder_id = Folder.destination(self.folder_id)
             validate_url_field = self._state.adding or update_fields is None or "url" in update_fields
-            if self.ensure_permissions_config() and update_fields is not None:
-                kwargs["update_fields"] = tuple(dict.fromkeys([*update_fields, "config"]))
+            # Status and metadata updates must not trigger DNS lookups.
+            if validate_url_field or "config" in update_fields:
+                if self.ensure_permissions_config() and update_fields is not None:
+                    kwargs["update_fields"] = tuple(dict.fromkeys([*update_fields, "config"]))
 
             if validate_url_field:
                 self.validate_url_for_archiving()

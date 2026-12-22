@@ -183,6 +183,15 @@ def add(
     # stripped by Crawl.save() and rederived when hooks run.
     crawl_config.update(config_overrides)
 
+    # A single URL is also the crawl's public-facing source. Resolve it before
+    # taking the queue lock. Mixed imports are classified per Snapshot below.
+    from archivebox.core.permissions import PERMISSIONS_PRIVATE
+    from archivebox.misc.util import is_public_target
+
+    if crawl_config["PERMISSIONS"] != PERMISSIONS_PRIVATE and source_text.startswith(("https://", "http://")) and "\n" not in source_text:
+        if not is_public_target(source_text):
+            crawl_config["PERMISSIONS"] = PERMISSIONS_PRIVATE
+
     # Crawl.urls is the user's submitted source, not a derived work queue for
     # this add path. Keeping it byte-for-byte readable is what lets API/UI/CLI
     # callers audit or resume imports without losing RSS/Netscape/JSON metadata

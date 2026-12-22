@@ -1506,7 +1506,8 @@ def test_web_add_nonpublic_needs_login_and_explicit_confirmation(admin_user, pub
     guest = client.get(encoded_path, HTTP_HOST=ADMIN_HOST)
     assert guest.status_code == 200
     assert b"may be on a private network" in guest.content
-    assert b"Log in and archive as Anonymous and make public" in guest.content
+    assert b"Log in and archive as Anonymous" in guest.content
+    assert b"make public" not in guest.content
     guest_form = fromstring(guest.content).forms[0]
     assert guest_form.xpath(".//button/@value") == ["anonymous", "default"]
     assert guest_form.xpath(".//button[@autofocus]/@value") == ["anonymous"]
@@ -1535,7 +1536,8 @@ def test_web_add_nonpublic_needs_login_and_explicit_confirmation(admin_user, pub
         assert form.fields["savepagenow"] == url
         assert form.xpath(".//button[@autofocus]/@value") == ["anonymous"]
         assert url in form.text_content()
-        assert b"Archive as Anonymous and make public" in page.content
+        assert b"Archive as Anonymous" in page.content
+        assert b"make public" not in page.content
         assert form.xpath(".//button/@value") == ["anonymous", "default"]
         assert form.xpath(".//button[kbd]/@value") == ["anonymous"]
         assert b"Archive with your Default Persona" in page.content
@@ -1549,8 +1551,13 @@ def test_web_add_nonpublic_needs_login_and_explicit_confirmation(admin_user, pub
     assert result.status_code == 302
     snapshot = Snapshot.objects.get(url=url)
     assert snapshot.crawl.persona.name == choice.title()
+    assert snapshot.crawl.persona.permissions == "public"
+    assert snapshot.crawl.permissions == snapshot.permissions == "private"
+    assert Client().get(path, HTTP_HOST=ADMIN_HOST).status_code == 200
+    denied = Client().get(urlsplit(result["Location"]).path, HTTP_HOST=WEB_HOST)
+    assert denied.status_code == 302
+    assert "replay-auth" in denied["Location"] or "/admin/login/" in denied["Location"]
     if choice == "anonymous":
-        assert snapshot.permissions == "public"
         assert snapshot.crawl.created_by != admin_user
     else:
         assert snapshot.crawl.created_by == admin_user
@@ -1569,6 +1576,7 @@ def test_web_public_choice_after_login(admin_user, choice):
     assert page.status_code == 200
     form = fromstring(page.content).forms[0]
     assert form.xpath('.//button[@value="anonymous"]')
+    assert b"and make public" in page.content
     assert form.xpath('.//button[@value="default"]')
     login = client.post(path, {**dict(form.form_values()), "save_as": choice}, HTTP_HOST=ADMIN_HOST)
     assert login.status_code == 302

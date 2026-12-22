@@ -9,6 +9,8 @@ __package__ = "archivebox.misc"
 import re
 import json as pyjson
 import http.cookiejar
+import socket
+from ipaddress import ip_address
 from decimal import Decimal, InvalidOperation
 
 from typing import TYPE_CHECKING, Any, cast
@@ -128,6 +130,23 @@ def sanitize_extracted_url(url: str) -> str:
     """Use the standalone parser's quote rules, then trim dangling prose punctuation."""
     cleaned = sanitize_plugin_url(url)
     return cleaned.rstrip('.,;:!?\\"')
+
+
+def is_public_target(url: str) -> bool:
+    """Only a destination with exclusively public addresses may be shared."""
+    try:
+        target = urlsplit(validate_url(url))
+        if not target.hostname or "\\" in target.netloc or "%" in target.hostname:
+            return False
+        answers = socket.getaddrinfo(target.hostname, None, type=socket.SOCK_STREAM)
+        for _, _, _, _, address in answers:
+            ip = ip_address(address[0])
+            if not ip.is_global or ip.is_multicast:
+                return False
+        return bool(answers)
+    except (OSError, ValueError):
+        # Unresolved and ambiguous destinations need the same explicit choice.
+        return False
 
 
 def validate_url_length(url: str) -> str:

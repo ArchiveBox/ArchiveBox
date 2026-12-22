@@ -179,3 +179,44 @@ def test_bulk_snapshot_creation_fetches_stored_permissions_once(admin_user):
         "unlisted",
     ]
     assert crawl_reads == 1
+
+
+@pytest.mark.django_db
+def test_nonpublic_snapshots_stay_private_in_mixed_crawls(admin_user, admin_client):
+    from django.urls import reverse
+
+    from archivebox.core.models import Snapshot
+    from archivebox.crawls.models import Crawl
+
+    crawl = Crawl.objects.create(
+        created_by=admin_user,
+        urls="https://www.djangoproject.com/start/\nhttp://192.168.1.21/",
+        config={"PERMISSIONS": "public"},
+    )
+    local = Snapshot.objects.create(url="http://192.168.1.21/", crawl=crawl)
+    assert local.permissions == "private"
+    Snapshot.objects.bulk_create(
+        [
+            Snapshot(url="http://[::1]/notes", timestamp="1920000021", crawl=crawl, config={"PERMISSIONS": "unlisted"}),
+            Snapshot(url="https://www.djangoproject.com/start/", timestamp="1920000022", crawl=crawl),
+        ],
+    )
+    assert Snapshot.objects.get(url="http://[::1]/notes").permissions == "private"
+    public = Snapshot.objects.get(url="https://www.djangoproject.com/start/")
+    assert public.permissions == "public"
+    public.url = "http://localhost/settings"
+    public.save(update_fields=["url"])
+    public.refresh_from_db()
+    assert public.permissions == "private"
+
+    crawl.update_child_snapshot_permissions("private", "public")
+    assert list(crawl.snapshot_set.values_list("permissions", flat=True)) == ["private"] * 3
+    response = admin_client.post(
+        reverse("admin:core_snapshot_set_permissions", args=[local.pk]),
+        {"permissions": "public"},
+        HTTP_HOST="admin.archivebox.localhost:5797",
+    )
+    assert response.status_code == 200
+    assert response.json()["permissions"] == "private"
+    local.refresh_from_db()
+    assert local.permissions == "private"

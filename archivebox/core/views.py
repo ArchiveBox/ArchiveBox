@@ -4,12 +4,10 @@ import json
 import operator
 import os
 import posixpath
-import socket
 import time
 from contextlib import closing
 from copy import deepcopy
 from functools import cached_property, lru_cache, reduce
-from ipaddress import ip_address
 from pathlib import Path
 from typing import Any, ClassVar, cast
 from urllib.parse import quote, unquote, urlparse, urlsplit
@@ -110,6 +108,7 @@ from archivebox.misc.util import (
     base_url,
     equivalent_urls,
     filter_queryset_by_uuid_substring,
+    is_public_target,
     sanitize_html_text,
     uri_to_iri,
     validate_url,
@@ -2359,24 +2358,6 @@ class AddView(UserPassesTestMixin, FormView):
             .first()
         )
 
-    @staticmethod
-    def _is_public_target(url: str) -> bool:
-        # This checks the initial destination when offering instant or public saves.
-        # Workers can follow redirects or resolve the host again during capture.
-        try:
-            target = urlsplit(validate_url(url))
-            if not target.hostname or "\\" in target.netloc or "%" in target.hostname:
-                return False
-            answers = socket.getaddrinfo(target.hostname, None, type=socket.SOCK_STREAM)
-            for _, _, _, _, address in answers:
-                ip = ip_address(address[0])
-                if not ip.is_global or ip.is_multicast:
-                    return False
-            return bool(answers)
-        except (OSError, ValueError):
-            # Unresolved and ambiguous destinations need the same explicit choice.
-            return False
-
     def _anonymous_persona(self) -> Persona | None:
         try:
             persona = Persona.find_named(get_request_config(self.request).ANONYMOUS_PERSONA)
@@ -2399,7 +2380,7 @@ class AddView(UserPassesTestMixin, FormView):
             confirmed = request.POST.get("confirmed") == "1"
             if choice == "anonymous":
                 # DNS may have changed while the user was logging in.
-                if not confirmed and not self._is_public_target(add_url):
+                if not confirmed and not is_public_target(add_url):
                     return HttpResponseForbidden()
                 anonymous = True
             elif choice != "default" or not confirmed:
@@ -2770,9 +2751,6 @@ class AddView(UserPassesTestMixin, FormView):
         )
         if notes:
             crawl.safe_update({"notes": sanitize_html_text(notes)}, refresh=False)
-        if permissions and crawl.config.get("PERMISSIONS") != permissions:
-            next_config = {**crawl.config, "PERMISSIONS": permissions}
-            crawl.safe_update({"config": next_config}, refresh=True)
         if start_paused:
             crawl.pause()
 
@@ -2863,7 +2841,7 @@ class WebAddView(AddView):
         request.session["savepagenow"] = {
             "url": url,
             "time": time.time(),
-            "auto_submit": choice == "anonymous" and self._is_public_target(url),
+            "auto_submit": choice == "anonymous" and is_public_target(url),
         }
         next_url = quote(request.get_full_path(), safe="/:")
         return redirect(f"{build_admin_url('/admin/login/', request=request)}?next={next_url}")
@@ -2932,7 +2910,7 @@ class WebAddView(AddView):
         config = get_request_config(request)
         admin_host = get_admin_host(config=config, request=request)
         on_admin_host = host_matches(request.get_host().lower(), admin_host)
-        public_target = self._is_public_target(add_url)
+        public_target = is_public_target(add_url)
         if not on_admin_host and (not public_target or not config.PUBLIC_ADD_VIEW):
             return redirect(build_admin_url(request.get_full_path(), request=request))
 
