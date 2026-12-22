@@ -1,0 +1,243 @@
+name: Validate Docker image
+description: Run the remaining checks against the exact image used by the smoke tests.
+inputs:
+  platform:
+    description: Native Docker platform
+    required: true
+  image:
+    description: Immutable registry reference or locally loaded PR image
+    required: true
+  digest:
+    description: Pushed digest for registry size validation
+    default: ''
+  full_tests:
+    description: Run the full storage and CLI checks on AMD64
+    default: 'true'
+runs:
+  using: composite
+  steps:
+    - name: Resolve real Docker CLI test dependencies through abxpkg
+      id: mount_dependencies
+      if: inputs.full_tests == 'true' && inputs.platform == 'linux/amd64'
+      shell: bash
+      env:
+        DIGEST: ${{ inputs.digest }}
+      run: |
+        set -Eeuo pipefail
+        # The first test would otherwise block on this same registry pull.
+        # PRs already have a local image, built without a registry push.
+        if [[ -n "$DIGEST" ]]; then
+          "$DOCKER_BINARY" pull --platform linux/amd64 "${{ inputs.image }}" &
+          pull_pid=$!
+        fi
+        mount_env="$(
+          uv run --no-cache --no-project --with "$ABXPKG_SPEC" abxpkg env \
+            --install \
+            --json \
+            --lib="$ABXPKG_LIB_DIR" \
+            --deps-from="$GITHUB_WORKSPACE/.github/configs/ci-tooling.json:docs_binaries" \
+            --deps-from="$GITHUB_WORKSPACE/.github/configs/ci-tooling.json:mount_validation_binaries"
+        )"
+        "$JQ_BINARY" -r 'to_entries[] | "\(.key)=\(.value)"' \
+          <<< "$mount_env" >> "$GITHUB_ENV"
+
+        for binary_name in bash chmod curl exportfs mkdir mount.cifs mount.nfs smbd sudo systemctl umount; do
+          binary="$ABXPKG_LIB_DIR/env/bin/$binary_name"
+          test -L "$binary"
+          test -x "$binary"
+        done
+        if [[ -n "$DIGEST" ]]; then wait "$pull_pid"; fi
+
+    - name: Diagnose failed mount dependency installation
+      if: failure() && steps.mount_dependencies.conclusion == 'failure'
+      shell: bash
+      run: |
+        sudo tail -n 120 /var/log/apt/term.log /var/log/dpkg.log
+        sudo journalctl --since '-10 minutes' --no-pager \
+          -u smbd -u nmbd -u samba-ad-dc -u nfs-server
+        ps -eo pid,ppid,stat,etimes,wchan:32,comm
+
+    - name: Verify optional agent install with a read-only browser profile
+      shell: bash
+      env:
+        IMAGE: ${{ inputs.image }}
+      run: |
+        set -Eeuo pipefail
+        PROFILE_DIR="$(mktemp -d)"
+        # shellcheck disable=SC2016
+        "$DOCKER_BINARY" run --rm --platform '${{ inputs.platform }}' \
+          --volume "$PROFILE_DIR:/home/archivebox/.config/chromium:ro" \
+          "$IMAGE" bash -c '
+            set -Eeuo pipefail
+            test -w "$XDG_CONFIG_HOME"
+            test ! -w "$XDG_CONFIG_HOME/chromium"
+            uv run --no-project python -c "from abx_plugins.plugins.opencode.image import verify_archivebox_install; verify_archivebox_install()"
+          '
+
+    - name: Validate compressed candidate size
+      if: inputs.digest != ''
+      shell: bash
+      run: |
+        set -Eeuo pipefail
+        DIGEST='${{ inputs.digest }}'
+        [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
+        MANIFEST="$("$DOCKER_BINARY" buildx imagetools inspect --raw "${{ inputs.image }}")"
+        # Provenance wraps the real platform image and its attestation in an
+        # OCI index. Measure the image manifest, not the index/attestation.
+        IMAGE_DIGEST="$(MANIFEST="$MANIFEST" PLATFORM='${{ inputs.platform }}' "$UV_BINARY" run --no-cache --no-project python -c 'import json, os; manifest = json.loads(os.environ["MANIFEST"]); platform_os, platform_arch = os.environ["PLATFORM"].split("/")[:2]; print(next((item["digest"] for item in manifest.get("manifests", []) if item.get("platform", {}).get("os") == platform_os and item.get("platform", {}).get("architecture") == platform_arch), ""))')"
+        if [[ -n "$IMAGE_DIGEST" ]]; then
+          MANIFEST="$("$DOCKER_BINARY" buildx imagetools inspect --raw "archivebox/archivebox@${IMAGE_DIGEST}")"
+        fi
+        COMPRESSED_SIZE="$(MANIFEST="$MANIFEST" "$UV_BINARY" run --no-cache --no-project python -c 'import json, os; manifest = json.loads(os.environ["MANIFEST"]); print(manifest["config"]["size"] + sum(layer["size"] for layer in manifest["layers"]))')"
+        LIMIT=$((1100 * 1024 * 1024))
+        echo "${DIGEST} compressed_size=$((COMPRESSED_SIZE / 1024 / 1024)) MiB limit=1100 MiB"
+        (( COMPRESSED_SIZE < LIMIT ))
+
+    - name: Validate Docker mounts, ports, CLI and compose concurrently
+      if: inputs.full_tests == 'true' && inputs.platform == 'linux/amd64'
+      shell: bash
+      env:
+        ARCHIVEBOX_IMAGE: ${{ inputs.image }}
+      run: |
+        set -Eeuo pipefail
+        # These checks own separate collections, Compose projects and ports.
+        # Subshells keep mount cleanup traps and environment changes isolated.
+        validate_mounts() (
+          set -Eeuo pipefail
+          NFS_SOURCE="/srv/archivebox-ci-nfs"
+          SMB_SOURCE="/srv/archivebox-ci-smb"
+          NFS_MOUNT="$RUNNER_TEMP/archivebox-nfs-mount"
+          SMB_MOUNT="$RUNNER_TEMP/archivebox-smb-mount"
+          mounted_nfs=0
+          mounted_smb=0
+
+          # Invoked by the subshell EXIT trap.
+          # shellcheck disable=SC2329
+          cleanup() {
+            local original_status=$? cleanup_status=0
+            trap - EXIT
+            if [[ "$mounted_smb" == "1" ]] && ! "$SUDO_BINARY" "$UMOUNT_BINARY" "$SMB_MOUNT"; then
+              cleanup_status=1
+            fi
+            if [[ "$mounted_nfs" == "1" ]] && ! "$SUDO_BINARY" "$UMOUNT_BINARY" "$NFS_MOUNT"; then
+              cleanup_status=1
+            fi
+            if ! "$SUDO_BINARY" "$SYSTEMCTL_BINARY" stop smbd.service nfs-kernel-server.service; then
+              cleanup_status=1
+            fi
+            if [[ "$original_status" != "0" ]]; then
+              exit "$original_status"
+            fi
+            exit "$cleanup_status"
+          }
+          trap cleanup EXIT
+
+          "$SUDO_BINARY" "$MKDIR_BINARY" -p "$NFS_SOURCE" "$SMB_SOURCE" "$NFS_MOUNT" "$SMB_MOUNT"
+          "$SUDO_BINARY" "$MKDIR_BINARY" -p /etc/exports.d
+          "$SUDO_BINARY" "$CHMOD_BINARY" 0777 "$NFS_SOURCE" "$SMB_SOURCE" "$NFS_MOUNT" "$SMB_MOUNT"
+          "$SUDO_BINARY" "$BASH_BINARY" -c \
+            "printf '%s *(rw,sync,no_subtree_check,root_squash,insecure)\\n' '$NFS_SOURCE' > /etc/exports.d/archivebox-ci.exports"
+          "$SUDO_BINARY" "$BASH_BINARY" -c \
+            "printf '\\n[archivebox-ci]\\npath = %s\\nbrowseable = yes\\nread only = no\\nguest ok = yes\\nguest only = yes\\nforce user = nobody\\ncreate mask = 0777\\ndirectory mask = 0777\\n' '$SMB_SOURCE' >> /etc/samba/smb.conf"
+
+          "$SUDO_BINARY" "$SYSTEMCTL_BINARY" restart nfs-kernel-server.service
+          "$SUDO_BINARY" "$EXPORTFS_BINARY" -ra
+          "$SYSTEMCTL_BINARY" is-active --quiet nfs-kernel-server.service
+          "$SUDO_BINARY" "$SYSTEMCTL_BINARY" restart smbd.service
+          "$SYSTEMCTL_BINARY" is-active --quiet smbd.service
+
+          "$SUDO_BINARY" "$MOUNT_NFS_BINARY" -o vers=3,nolock "127.0.0.1:$NFS_SOURCE" "$NFS_MOUNT"
+          mounted_nfs=1
+          "$SUDO_BINARY" "$MOUNT_CIFS_BINARY" //127.0.0.1/archivebox-ci "$SMB_MOUNT" \
+            -o "guest,vers=3.0,uid=0,gid=0,forceuid,forcegid,file_mode=0777,dir_mode=0777,nounix"
+          mounted_smb=1
+
+          NFS_TEST_DIR="$NFS_MOUNT" \
+          SMB_TEST_DIR="$SMB_MOUNT" \
+          IMAGE="$ARCHIVEBOX_IMAGE" \
+            "$BASH_BINARY" bin/validate_docker_uid_gid.sh --local-only
+        )
+        validate_cli() (
+          set -Eeuo pipefail
+          cli_data="$(mktemp -d)"
+          "$DOCKER_BINARY" run -v "$cli_data":/data "$ARCHIVEBOX_IMAGE" init
+          "$DOCKER_BINARY" run -v "$cli_data":/data --network host "$ARCHIVEBOX_IMAGE" add http://www.test-nginx-1.local
+          echo "http://www.test-nginx-2.local" | "$DOCKER_BINARY" run -i --network host -v "$cli_data":/data "$ARCHIVEBOX_IMAGE" add
+
+          archive_list="$("$DOCKER_BINARY" run -v "$cli_data":/data "$ARCHIVEBOX_IMAGE" list)"
+          [[ "$archive_list" == *"www.test-nginx-1.local"* ]] || { echo "The site 1 isn't in the list"; exit 1; }
+          [[ "$archive_list" == *"www.test-nginx-2.local"* ]] || { echo "The site 2 isn't in the list"; exit 1; }
+        )
+        validate_compose() (
+          set -Eeuo pipefail
+          # Exercise Compose against an existing docker-run collection,
+          # without sharing the CLI capture's live SQLite database.
+          # A separate validation runner has no smoke-test collection.
+          # Start with the same docker-run data before exercising Compose.
+          if [[ ! -d data ]]; then
+            mkdir data
+            "$DOCKER_BINARY" run --rm -v "$GITHUB_WORKSPACE/data:/data" "$ARCHIVEBOX_IMAGE" archivebox init
+          fi
+          "$DOCKER_BINARY" compose run --rm archivebox init
+          "$DOCKER_BINARY" compose up -d --wait
+          "$DOCKER_BINARY" network connect archivebox_default www-nginx
+          index_html="$("$CURL_BINARY" --silent --location 'http://127.0.0.1:5797/public/')"
+          admin_js="$("$CURL_BINARY" --silent --location 'http://127.0.0.1:5797/static/admin/js/jquery.init.js')"
+          [[ "$index_html" == *ArchiveBox* ]]
+          [[ "$admin_js" == *window.django* ]]
+
+          "$DOCKER_BINARY" compose run --rm archivebox add 'http://www-nginx/#test_docker'
+          # Docker DNS resolves nginx to a private address. Check persistence
+          # separately from public visibility, with a public capture as control.
+          "$DOCKER_BINARY" compose run --rm archivebox add 'https://www.djangoproject.com/start/#test_docker'
+          archive_list="$("$DOCKER_BINARY" compose run --rm archivebox list)"
+          [[ "$archive_list" == *'http://www-nginx/#test_docker'* ]]
+          index_html="$("$CURL_BINARY" --silent --location 'http://127.0.0.1:5797/public/')"
+          [[ "$index_html" == *'https://www.djangoproject.com/start/#test_docker'* ]]
+          [[ "$index_html" != *'http://www-nginx/#test_docker'* ]]
+          "$DOCKER_BINARY" network disconnect archivebox_default www-nginx
+          "$DOCKER_BINARY" compose down
+        )
+        validate_ports() (
+          IMAGE="$ARCHIVEBOX_IMAGE" "$BASH_BINARY" bin/validate_docker_ports.sh
+          IMAGE="$ARCHIVEBOX_IMAGE" "$BASH_BINARY" bin/validate_docker_ipv6.sh
+        )
+
+        # Both clients use the same nginx server, one via the published
+        # host port and the other via Docker DNS in the Compose network.
+        "$SUDO_BINARY" "$BASH_BINARY" -c 'echo "127.0.0.1  www.test-nginx-1.local www.test-nginx-2.local" >> /etc/hosts'
+        "$DOCKER_BINARY" run --name www-nginx -p 80:80 -d nginx:1.29.5@sha256:0236ee02dcbce00b9bd83e0f5fbc51069e7e1161bd59d99885b3ae1734f3392e
+
+        checks=(mounts ports cli compose)
+        pids=()
+        validate_mounts > "$RUNNER_TEMP/docker-mounts.log" 2>&1 &
+        pids+=("$!")
+        validate_ports > "$RUNNER_TEMP/docker-ports.log" 2>&1 &
+        pids+=("$!")
+        validate_cli > "$RUNNER_TEMP/docker-cli.log" 2>&1 &
+        pids+=("$!")
+        validate_compose > "$RUNNER_TEMP/docker-compose.log" 2>&1 &
+        pids+=("$!")
+        status=0
+        for index in "${!checks[@]}"; do
+          check="${checks[$index]}"
+          echo "::group::Docker $check validation"
+          if wait "${pids[$index]}"; then
+            echo "PASS: Docker $check validation"
+          else
+            echo "::error::Docker $check validation failed"
+            status=1
+          fi
+          cat "$RUNNER_TEMP/docker-$check.log"
+          echo "::endgroup::"
+        done
+        exit "$status"
+
+    - name: Validate Docker IPv4 and IPv6 port compatibility
+      if: ${{ !(inputs.full_tests == 'true' && inputs.platform == 'linux/amd64') }}
+      shell: bash
+      env:
+        IMAGE: ${{ inputs.image }}
+      run: |
+        "$BASH_BINARY" bin/validate_docker_ports.sh
+        "$BASH_BINARY" bin/validate_docker_ipv6.sh

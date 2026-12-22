@@ -94,6 +94,7 @@ jobs:
     uses: ./.github/workflows/docker.yml
     with:
       push_digests: ${{ github.event_name == 'push' && (github.ref_name == 'dev' || github.ref_name == 'main') }}
+      defer_validation: ${{ github.event_name == 'push' && github.ref_name == 'dev' }}
     secrets: inherit
 
   dev-image:
@@ -153,6 +154,54 @@ jobs:
           done
           echo 'ready=true' >> "$GITHUB_OUTPUT"
 
+  # Start alongside dev-image. The moving tag may already have changed by
+  # the time a runner is available, so test this run's exact platform image.
+  docker-validation:
+    name: Validate Docker image ${{ matrix.platform }}
+    needs: docker-digests
+    if: github.event_name == 'push' && github.ref_name == 'dev'
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      actions: read
+      contents: read
+      id-token: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux/amd64
+            runner: ubuntu-26.04
+            artifact_name: digest-linux-amd64
+          - platform: linux/arm64
+            runner: ubuntu-26.04-arm
+            artifact_name: digest-linux-arm64
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: ${{ matrix.artifact_name }}
+          path: /tmp/digests
+      - name: Verify source and platform digest
+        id: digest
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          [[ "$(< /tmp/digests/source-ref)" == "$GITHUB_SHA" ]]
+          mapfile -t digests < <(find /tmp/digests -maxdepth 1 -type f -exec basename {} \; | grep -E '^[0-9a-f]{64}$')
+          [[ "${#digests[@]}" -eq 1 ]]
+          echo "digest=sha256:${digests[0]}" >> "$GITHUB_OUTPUT"
+      - uses: ./.github/actions/setup-docker
+      - uses: docker/login-action@06fb636fac595d6fb4b28a5dfcb21a6f5091859c # v4.5.0
+        with:
+          username: archivebox
+        env:
+          DOCKERHUB_OIDC_CONNECTIONID: ${{ vars.DOCKERHUB_OIDC_CONNECTIONID }}
+      - uses: ./.github/actions/validate-docker
+        with:
+          platform: ${{ matrix.platform }}
+          image: archivebox/archivebox@${{ steps.digest.outputs.digest }}
+          digest: ${{ steps.digest.outputs.digest }}
+
   required:
     name: All required CI lanes
     if: ${{ !cancelled() && needs.prepare.outputs.run_jobs == 'true' }}
@@ -164,6 +213,7 @@ jobs:
       - codeql
       - python-artifacts
       - docker-digests
+      - docker-validation
       - dev-image
     runs-on: ubuntu-26.04
     steps:
@@ -175,6 +225,8 @@ jobs:
           CODEQL_RESULT: ${{ needs.codeql.result }}
           PYTHON_ARTIFACTS_RESULT: ${{ needs.python-artifacts.result }}
           DOCKER_DIGESTS_RESULT: ${{ needs.docker-digests.result }}
+          DEV_PUSH: ${{ github.event_name == 'push' && github.ref_name == 'dev' }}
+          DOCKER_VALIDATION_RESULT: ${{ needs.docker-validation.result }}
           DEV_IMAGE_RESULT: ${{ needs.dev-image.result }}
         run: |
           for result in \
@@ -187,5 +239,9 @@ jobs:
           do
             [[ "$result" == success ]]
           done
-          [[ "$DEV_IMAGE_RESULT" == success || "$DEV_IMAGE_RESULT" == skipped ]]
+          if [[ "$DEV_PUSH" == true ]]; then
+            [[ "$DOCKER_VALIDATION_RESULT" == success && "$DEV_IMAGE_RESULT" == success ]]
+          else
+            [[ "$DOCKER_VALIDATION_RESULT" == skipped && "$DEV_IMAGE_RESULT" == skipped ]]
+          fi
           echo 'All required CI lanes and tested release artifacts succeeded.'

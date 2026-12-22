@@ -182,7 +182,7 @@ def test_release_uses_registered_publisher_and_authorized_tag_credentials():
     prepare = yaml.safe_load((REPO_ROOT / prepare_path).read_text())
     assert prepare["jobs"]["prepare"]["steps"][-1]["uses"] == "ArchiveBox/monorepo/.github/actions/prepare-release-version@main"
     for name, job in ci["jobs"].items():
-        if name not in {"prepare", "required", "dev-image"}:
+        if name not in {"prepare", "required", "dev-image", "docker-validation"}:
             assert job["needs"] == "prepare"
             assert job["if"] == "needs.prepare.outputs.run_jobs == 'true'"
     early = ci["jobs"]["dev-image"]
@@ -323,17 +323,44 @@ def test_dev_promotion_does_not_wait_for_its_own_deployment():
         "codeql",
         "python-artifacts",
         "docker-digests",
+        "docker-validation",
         "dev-image",
     }
     docker = yaml.load(DOCKER_WORKFLOW.read_text(), Loader=yaml.BaseLoader)
     assert docker["on"]["workflow_call"]["inputs"]["full_tests"]["default"] == "true"
     assert ci["jobs"]["docker-digests"]["with"].get("full_tests", True) is True
+    builds = ci["jobs"]["docker-digests"]
+    checks = ci["jobs"]["docker-validation"]
+    early = ci["jobs"]["dev-image"]
+    assert checks["needs"] == early["needs"] == "docker-digests"
+    assert checks["if"] == early["if"]
+    assert builds["with"]["defer_validation"] == "${{ " + checks["if"] + " }}"
+    matrix = docker["jobs"]["build"]["strategy"]["matrix"]["include"]
+    assert {entry["platform"] for entry in matrix} == {"linux/amd64", "linux/arm64"}
+    assert checks["strategy"]["matrix"]["include"] == [
+        {key: entry[key] for key in ("platform", "runner", "artifact_name")} for entry in matrix
+    ]
+    steps = docker["jobs"]["build"]["steps"]
+    names = [step.get("name") for step in steps]
+    assert names.index("Validate exact built image version and commit") < names.index("Upload digest")
+    inline = next(step for step in steps if step.get("uses") == "./.github/actions/validate-docker")
+    assert inline["if"] == "${{ !inputs.defer_validation }}"
+    assert "steps.docker_build.outputs.digest" in inline["with"]["image"]
+    assert "matrix.local_tag" in inline["with"]["image"]
+    download = next(step for step in checks["steps"] if step.get("uses", "").startswith("actions/download-artifact@"))
+    assert download["with"]["name"] == "${{ matrix.artifact_name }}"
+    digest = next(step["run"] for step in checks["steps"] if step.get("id") == "digest")
+    assert '[[ "$(< /tmp/digests/source-ref)" == "$GITHUB_SHA" ]]' in digest
+    assert '[[ "${#digests[@]}" -eq 1 ]]' in digest
+    check = next(step for step in checks["steps"] if step.get("uses") == inline["uses"])
+    assert check["with"]["image"] == "archivebox/archivebox@${{ steps.digest.outputs.digest }}"
+    action = yaml.safe_load((REPO_ROOT / check["uses"] / "action.yml").read_text())
     validation = next(
-        step
-        for step in docker["jobs"]["build"]["steps"]
-        if step.get("name") == "Validate Docker mounts, ports, CLI and compose concurrently"
+        step for step in action["runs"]["steps"] if step.get("name") == "Validate Docker mounts, ports, CLI and compose concurrently"
     )
-    assert "steps.docker_build.outputs.digest" in validation["env"]["ARCHIVEBOX_IMAGE"]
+    assert validation["env"]["ARCHIVEBOX_IMAGE"] == "${{ inputs.image }}"
+    assert "checks=(mounts ports cli compose)" in validation["run"]
+    assert 'exit "$status"' in validation["run"]
 
 
 @pytest.mark.parametrize(
@@ -346,6 +373,7 @@ def test_dev_promotion_does_not_wait_for_its_own_deployment():
         "CODEQL_RESULT",
         "PYTHON_ARTIFACTS_RESULT",
         "DOCKER_DIGESTS_RESULT",
+        "DOCKER_VALIDATION_RESULT",
         "DEV_IMAGE_RESULT",
     ],
 )
@@ -356,11 +384,25 @@ def test_required_ci_gate_rejects_each_failed_lane(failed_lane):
     # must suppress it, allowing the next run to acquire the concurrency group.
     assert ci["jobs"]["required"]["if"] == "${{ !cancelled() && needs.prepare.outputs.run_jobs == 'true' }}"
     gate = ci["jobs"]["required"]["steps"][0]
-    env = {**os.environ, **dict.fromkeys(gate["env"], "success")}
+    env = {**os.environ, **dict.fromkeys(gate["env"], "success"), "DEV_PUSH": "true"}
     if failed_lane:
         env[failed_lane] = "failure"
     result = subprocess.run(["bash", "-e", "-o", "pipefail", "-c", gate["run"]], env=env, capture_output=True, text=True)
     assert (result.returncode == 0) is (failed_lane is None), result.stdout + result.stderr
+
+
+@pytest.mark.parametrize("dev_push", ["true", "false"])
+def test_deferred_docker_validation_is_required_on_dev_pushes(dev_push):
+    gate = yaml.safe_load(CI_WORKFLOW.read_text())["jobs"]["required"]["steps"][0]
+    env = {
+        **os.environ,
+        **dict.fromkeys(gate["env"], "success"),
+        "DEV_PUSH": dev_push,
+        "DOCKER_VALIDATION_RESULT": "skipped",
+        "DEV_IMAGE_RESULT": "skipped",
+    }
+    result = subprocess.run(["bash", "-eo", "pipefail", "-c", gate["run"]], env=env, capture_output=True, text=True)
+    assert (result.returncode == 0) is (dev_push == "false"), result.stdout + result.stderr
 
 
 @pytest.mark.parametrize("requested", ["", "archivebox/tests/test_urls.py", "archivebox/tests/test_release_workflow.py"])
