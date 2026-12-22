@@ -544,7 +544,7 @@ def create():
     return client.post('/api/v1/core/tags/create/', {'name': 'migration-test'}, content_type='application/json')
 
 message = 'Some actions may not work while site maintenance is in progress.'
-def read_only():
+def read_only(instruction):
     response = create()
     assert response.status_code == 503, (response.status_code, response.content[:300])
     assert response.json()['detail'] == '[READ-ONLY] ' + message
@@ -558,19 +558,23 @@ def read_only():
     assert page.status_code == 200, (page.status_code, page.get('Location'))
     assert b'archivebox-system-warning-banner' in page.content and b'READ-ONLY' in page.content
     assert message.encode() in page.content
+    assert instruction.encode() in page.content
+    if instruction.startswith('Refresh'):
+        assert b'on this server' in page.content and b'0:00:' in page.content, page.content[:400]
+    assert instruction.encode() not in Client().get('/admin/login/').content
     assert not Tag.objects.filter(name='migration-test').exists()
     assert not APIToken.objects.filter(created_by=admin).exists()
 
 with migration_lock():
-    read_only()
+    read_only("Refresh after migration.")
 # Keep serving from the same worker after the migrating process exits.
 with migration_lock():
     call_command('migrate', 'crawls', '0020_crawl_folder', interactive=False, verbosity=0)
-read_only()
+read_only("archivebox init")
 apply_migrations()
 recorder = MigrationRecorder(connection)
 recorder.record_applied('core', '9999_next_release')
-read_only()
+read_only("Upgrade this server")
 try:
     apply_migrations()
 except RuntimeError as error:

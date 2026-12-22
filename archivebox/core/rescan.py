@@ -129,6 +129,9 @@ def _reconcile_directory(directory: Path) -> str:
         str(version),
     ):
         raise ValueError("unsupported filesystem version")
+    from archivebox.misc.progress import observe_layout
+
+    observe_layout("Disk", version)
     crawl_id = uuid.UUID(record["crawl_id"])
     owner = directory.parents[3].name
     crawl_records = [item for item in records if item.get("type") == "Crawl" and uuid.UUID(item["id"]) == crawl_id]

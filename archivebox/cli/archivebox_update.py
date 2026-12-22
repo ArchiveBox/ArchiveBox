@@ -107,7 +107,9 @@ def update(
     Use --storage restore to fetch missing files, --storage upload to publish
     local files, or --storage dedupe to restore and deduplicate local files.
     Use --storage migrate offline to restore legacy directories and publish
-    the current layout. The original remote objects are retained.
+    the current layout, removing old keys after verification.
+    Combine --migrate-only with --storage backfill to register local files
+    or --storage migrate to include remote files after layout migration.
 
     Without snapshot filters, --migrate-only and --rescan also migrate saved
     process environments. Snapshot scans run newest first by default.
@@ -131,7 +133,7 @@ def update(
     # ORM models. Apply Django migrations before creating Process rows, checking
     # runtime ownership, queuing retry_at maintenance ticks, or touching any
     # lazy Snapshot.save() filesystem migration path.
-    print("[*] Checking for pending migrations...")
+    print("[*] Checking the database schema...")
     check_migrations(auto_apply=True)
 
     from archivebox.machine.models import Process
@@ -164,8 +166,16 @@ def update(
         )
 
     if storage:
-        if rescan or continuous or migrate_only or jobs:
-            raise click.UsageError("Run --storage separately from --rescan, --continuous, --migrate-only and plugin jobs.")
+        from archivebox.storage.maintenance import update_storage
+
+        combined = migrate_only and storage in ("backfill", "migrate")
+        if continuous or jobs or ((rescan or migrate_only) and not combined):
+            raise click.UsageError("Run --storage separately or combine --migrate-only with --storage backfill or --storage migrate.")
+        if combined and storage == "migrate":
+            from archivebox.storage.backends import archive_storage
+
+            if archive_storage().remote is None:
+                raise click.ClickException("Configure remote storage in /admin/storage/setup/ before running --storage migrate.")
 
     if rescan or migrate_only or storage == "migrate":
         from archivebox.core.takeover_util import runtime_stack_owner, live_runner_processes, remote_runner_active
@@ -189,9 +199,7 @@ def update(
                     "before filesystem migration/rescan. Run archivebox update --rescan --migrate-only in a stopped collection.",
                 )
 
-    if storage:
-        from archivebox.storage.maintenance import update_storage
-
+    if storage and not migrate_only:
         update_storage(selected_snapshots(), storage, batch_size=batch_size)
         return
 
@@ -262,7 +270,7 @@ def update(
             if migrate_only and not is_filtered_update:
                 from archivebox.machine.env_util import migrate_process_env
 
-                print("[*] Migrating Process.env...")
+                print("[*] Phase 1: Migrating saved process environments in the database...")
                 with migration_progress("Process.env", database=True):
                     migrated = migrate_process_env(batch_size=batch_size, wait_for_turn=wait_for_turn)
                 print(f"[*] Migrated {migrated} process environments.")
@@ -315,17 +323,15 @@ def update(
                             raise SystemExit(1)
                         touched_snapshot_ids.update(stats.get("snapshot_ids", []))
                     else:
-                        stats_combined = {"phase1": {}, "phase2": {}}
-
                         print("[*] Phase 2: Selecting database snapshots with stale filesystem versions...")
-                        stats_combined["phase2"] = process_all_db_snapshots(
+                        stats = process_all_db_snapshots(
                             batch_size=batch_size,
                             resume=resume,
                             wait_for_turn=wait_for_turn,
                             reverse=reverse,
                             migrate=True,
                         )
-                        print_combined_stats(stats_combined)
+                        print_stats(stats)
                     # migrate-only already processed its selected rows above.
                     # Starting a runner also performs recovery, waking unrelated
                     # queued captures; a scoped runner can even execute them.
@@ -337,6 +343,11 @@ def update(
                         else:
                             run_scoped_runner()
 
+                if storage:
+                    # Reuse the normal catalog and upload paths. Discovery can
+                    # add snapshots, so only select the storage rows afterwards.
+                    print("[*] Phase 3: Registering verified snapshot files...")
+                    update_storage(selected_snapshots(), storage, batch_size=batch_size)
                 if jobs:
                     from archivebox.plugins.updates import run_jobs
 
@@ -362,6 +373,8 @@ def update(
             resume_cmd.append("--reverse")
         if migrate_only:
             resume_cmd.append("--migrate-only")
+        if storage:
+            resume_cmd.extend(["--storage", storage])
         resume_cmd.extend(jobs)
         if batch_size != 500:
             resume_cmd.extend(["--batch-size", str(batch_size)])
@@ -614,15 +627,7 @@ def process_all_db_snapshots(
     from django.db.models import Q
     from django.utils import timezone
 
-    stats = {
-        "processed": 0,
-        "scanned_dirs": 0,
-        "updated_json": 0,
-        "updated_db": 0,
-        "queued": 0,
-        "sealed": 0,
-        "crawls_sealed": 0,
-    }
+    stats = {"processed": 0, "queued": 0, "migrated": 0, "deferred": 0}
     # Bound the legacy pattern by the version index so patch releases like
     # 0.7.2 are included without testing every current row against a regex.
     queryset = Snapshot.objects.filter(
@@ -642,7 +647,7 @@ def process_all_db_snapshots(
     with migration_progress(label, unit="snapshots") as progress:
         # The unfiltered migration can count stale rows from the fs_version
         # index alone. Never count again as batches change the result set.
-        if progress.live and migrate and not resume:
+        if migrate and not resume:
             with suppress(Exception):
                 progress.total = rows_to_wake.count()
         while True:
@@ -660,7 +665,7 @@ def process_all_db_snapshots(
 
                     if wait_for_turn:
                         wait_for_turn()
-                    run_snapshot_maintenance(str(snapshot.id))
+                    stats["migrated" if run_snapshot_maintenance(str(snapshot.id)) else "deferred"] += 1
                     continue
                 updated += int(
                     snapshot.safe_update(
@@ -670,10 +675,9 @@ def process_all_db_snapshots(
                     ),
                 )
             stats["processed"] += len(batch)
-            stats["updated_db"] += updated
             stats["queued"] += updated
             progress.done = stats["processed"]
-            if not progress.live:
+            if not migrate and not progress.live:
                 print(f"    Queued {stats['queued']} stale filesystem snapshots so far...")
     stats["snapshots"] = stats["processed"]
     return stats
@@ -705,7 +709,9 @@ def process_filtered_snapshots(
 
     from django.db import DatabaseError
 
-    stats: dict[str, Any] = {"processed": 0, "updated_json": 0, "updated_db": 0, "queued": 0, "errors": 0, "snapshot_ids": []}
+    stats: dict[str, Any] = {"processed": 0, "queued": 0, "errors": 0, "snapshot_ids": []}
+    if not queue_for_archiving:
+        stats.update(migrated=0, deferred=0)
 
     snapshots = _build_filtered_snapshots_queryset(
         filter_patterns=filter_patterns,
@@ -747,7 +753,7 @@ def process_filtered_snapshots(
             if not queue_for_archiving and snapshot.fs_migration_needed:
                 from archivebox.workers.runner import run_snapshot_maintenance
 
-                run_snapshot_maintenance(str(snapshot.id))
+                stats["migrated" if run_snapshot_maintenance(str(snapshot.id)) else "deferred"] += 1
             if queue_for_archiving:
                 update_values.update(
                     {
@@ -770,7 +776,6 @@ def process_filtered_snapshots(
                         extra_filter={"modified_at": snapshot.modified_at},
                     ),
                 )
-                stats["updated_db"] += updated
 
             stats["queued"] += updated if queue_for_archiving else 0
         except KeyboardInterrupt as err:
@@ -791,42 +796,15 @@ def process_filtered_snapshots(
 
 
 def print_stats(stats: dict):
-    """Print statistics for filtered mode."""
-    from rich import print
-
-    print(f"""
-[green]{"Update finished with errors" if stats.get("errors") else "Update Complete"}[/green]
-  Scanned rows:     {stats["processed"]}
-  Updated JSON:     {stats.get("updated_json", 0)}
-  Updated DB rows:  {stats.get("updated_db", 0)}
-  Queued snapshots: {stats["queued"]}
-  Errors:           {stats.get("errors", 0)}
-""")
-
-
-def print_combined_stats(stats_combined: dict):
-    """Print statistics for full mode."""
-    from rich import print
-
-    s1 = stats_combined["phase1"]
-    s2 = stats_combined["phase2"]
-
-    print(f"""
-[green]Archive Update Complete[/green]
-
-Phase 1 (Drain Old Dirs):
-  Scanned dirs:     {s1.get("processed", 0)}
-  Moved files:      {s1.get("migrated", 0)}
-  Skipped dirs:     {s1.get("skipped", 0)}
-  Invalid dirs:     {s1.get("invalid", 0)}
-
-Phase 2 (Process DB):
-  Scanned dirs:     {s2.get("scanned_dirs", 0)}
-  Updated JSON:     {s2.get("updated_json", 0)}
-  Updated DB rows:  {s2.get("updated_db", 0)}
-  Sealed snapshots: {s2.get("sealed", 0)}
-  Sealed crawls:    {s2.get("crawls_sealed", 0)}
-""")
+    click.echo(f"Checked {stats['processed']:,} snapshots.")
+    if "migrated" in stats:
+        click.echo(f"Filesystem migrations completed: {stats['migrated']:,} · Deferred: {stats['deferred']:,}")
+        if stats["deferred"]:
+            click.echo("Run archivebox update --migrate-only where the original files are available.")
+    else:
+        click.echo(f"Queued snapshots: {stats['queued']:,}")
+    if stats.get("errors"):
+        click.echo(f"Errors: {stats['errors']:,}", err=True)
 
 
 @click.command()

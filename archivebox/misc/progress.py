@@ -21,6 +21,7 @@ current_progress: ContextVar["MigrationProgress | None"] = ContextVar("current_p
 class MigrationProgress:
     def __init__(self, label: str, total: int | None = None, unit: str = ""):
         self.live: Live | None = None
+        self.layouts = {}
         self.unit = unit
         self.reset(label, total)
 
@@ -110,8 +111,10 @@ class MigrationProgress:
             # finished (or impose a deadline) based on time alone.
             if done >= 250 and unit and unit != "VM steps" and elapsed > 0:
                 label += f"  {done / elapsed:,.0f}/s"
-            percent = 99 if total else 100 * elapsed / (elapsed + 10)
-            text = f"~{int(percent):2}%"
+            # Unknown work has no meaningful percentage. Pulse until the
+            # next measured batch instead of inferring progress from time.
+            percent = 0
+            text = str(timedelta(seconds=int(elapsed)))
         return label, percent, text
 
     def report(self, stop, interval):
@@ -120,8 +123,7 @@ class MigrationProgress:
         started = monotonic()
         while not stop.wait(interval):
             with suppress(Exception):
-                # Keep one elapsed clock across migrations and batches. Omit
-                # the animated bar's time-based percentage for unknown totals.
+                # Keep one elapsed clock across migrations and batches.
                 label, _, _ = self.status()
                 elapsed = timedelta(seconds=int(monotonic() - started))
                 print(f"[{elapsed}] {label}", file=sys.stderr, flush=True)
@@ -131,6 +133,7 @@ class MigrationProgress:
             label, percent, text = self.status()
             if self.bar.finished and percent < 100:
                 self.bar.reset(self.task)
+            self.bar.tasks[0].total = 100 if text.endswith("%") else None
             self.bar.update(self.task, description=label, completed=percent, percent=text)
         return self.bar
 
@@ -387,6 +390,22 @@ def migration_progress(label, total=None, unit="", *, database=False, report_int
                     progress.live.stop()
 
 
+def observe_layout(source, version):
+    """Save only versions encountered by an existing scan, never a file list."""
+    progress = current_progress.get()
+    if not progress or not version:
+        return
+    seen = progress.layouts.setdefault(source, set())
+    if version not in seen:
+        from django.core.cache import caches
+
+        seen.add(version)
+        # Status is disposable and must never decide whether to move a file.
+        with suppress(OSError, ValueError):
+            ordered = sorted(seen, key=lambda item: tuple(map(int, item.split("."))))
+            caches["progress"].set(f"layout:{source}", " – ".join(dict.fromkeys((ordered[0], ordered[-1]))), timeout=None)
+
+
 def track(iterable, label, total=None, unit="snapshots"):
     with migration_progress(label, total, unit) as progress:
         for item in iterable:
@@ -402,6 +421,9 @@ def migration_rows(rows, total, unit):
         return
     previous = progress.total, progress.unit, progress.done, progress.started
     progress.total, progress.unit, progress.done, progress.started = total, unit, 0, monotonic()
+    # Legacy table copies print durable batch checkpoints unless a live
+    # bar is drawing. Keep those lines in pipes alongside periodic reports.
+    token = current_progress.set(None) if not progress.live else None
     try:
         for row in rows:
             yield row
@@ -410,4 +432,6 @@ def migration_rows(rows, total, unit):
             with suppress(Exception):
                 progress.live.refresh()
     finally:
+        if token is not None:
+            current_progress.reset(token)
         progress.total, progress.unit, progress.done, progress.started = previous

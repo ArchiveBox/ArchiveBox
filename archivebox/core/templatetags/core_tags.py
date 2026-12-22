@@ -706,6 +706,20 @@ def _machine_health_stats() -> dict:
     return stats
 
 
+@register.simple_tag
+def admin_migration_notice(request):
+    from django.db import DatabaseError
+    from archivebox.misc.checks import migration_notice
+
+    if request.user.is_staff:
+        try:
+            return migration_notice(read_only=bool(getattr(request, "migration_warning", "")), admin=True)
+        except (DatabaseError, OSError):
+            # A concurrent schema change can interrupt the version lookup.
+            pass
+    return ""
+
+
 @register.inclusion_tag("system_warnings_banner.html", takes_context=True)
 def system_warnings_banner(context):
     """Render the top-of-page warning banner for one of the conditions below,

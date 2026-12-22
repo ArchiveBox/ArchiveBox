@@ -125,6 +125,9 @@ def snapshot_files(snapshot, results, *, registered=(), missing_indexes=None, ow
         raise FileNotFoundError(f"Snapshot {snapshot.pk} has no registered or local {index} in the current layout")
 
     if size:
+        from archivebox.misc.progress import observe_layout
+
+        observe_layout("Disk", snapshot.fs_version)
         yield {"path": key, "snapshot_id": snapshot.pk, "archiveresult_id": None, "size": size, "mimetype": guess_mimetype(index)}
     if owners is not None:
         # The publisher already walks the tree. Join ownership to that walk

@@ -14,6 +14,7 @@ from typing import TextIO
 from typing import Any
 import fcntl
 import os
+import socket
 import time
 from collections.abc import Callable
 from contextlib import closing, contextmanager, nullcontext, suppress
@@ -550,7 +551,17 @@ def read_only_connection():
             cursor.execute(restore)
 
 
-def migration_in_progress() -> bool:
+def migration_node() -> str:
+    return os.environ.get("ARCHIVEBOX_MACHINE_ID", "").strip() or socket.gethostname()
+
+
+def _migration_label() -> str:
+    # PostgreSQL application_name holds at most 63 bytes. Keep the time and
+    # release first so a long hostname only truncates the display name.
+    return f"abx {int(time.time())} {CONSTANTS.VERSION} {migration_node()}".encode()[:63].decode(errors="ignore")
+
+
+def migration_in_progress(*, details=False) -> bool | str:
     """Observe the existing migrate lock without joining the queue of migrators."""
     from django.db import connection
 
@@ -559,24 +570,27 @@ def migration_in_progress() -> bool:
         # halves. hashtext returns a signed int32, so its high half sign-extends.
         with connection.cursor() as cursor:
             cursor.execute("""
-                SELECT EXISTS (
-                    SELECT FROM pg_locks
+                SELECT pid FROM pg_locks
                     WHERE locktype = 'advisory' AND mode = 'ExclusiveLock' AND granted AND objsubid = 1
                       AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
                       AND classid = (hashtext('archivebox.migrate') >> 31)::oid
                       AND objid = hashtext('archivebox.migrate')::oid
-                )
             """)
-            return cursor.fetchone()[0]
+            owner = cursor.fetchone()
+            if not owner or not details:
+                return bool(owner)
+            cursor.execute("SELECT application_name FROM pg_stat_activity WHERE pid = %s", owner)
+            return (cursor.fetchone() or ("",))[0] or True
 
     # The file survives a crash. Only the kernel lock means work is active.
     try:
         with Path(connection.settings_dict["NAME"]).resolve().with_name("migrate.lock").open("rb") as lock_file:
-            fcntl.flock(lock_file, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            try:
+                fcntl.flock(lock_file, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return (lock_file.read(63).decode(errors="replace") if details else "") or True
     except FileNotFoundError:
         return False
-    except BlockingIOError:
-        return True
     return False
 
 
@@ -591,7 +605,7 @@ def _migration_reader(path, pid, device, inode):
 
 
 def collection_read_only() -> bool:
-    return migration_in_progress() or any(migration_state(serving=True)[:2])
+    return bool(migration_in_progress()) or any(migration_state(serving=True)[:2])
 
 
 def require_writable():
@@ -678,15 +692,20 @@ def migration_lock(stdout: TextIO | None = None):
         # Tie ownership to the actual DDL session. A separate lock session
         # could disconnect while the first migrator was still changing tables.
         with connection.cursor() as cursor:
-            cursor.execute("SELECT pg_advisory_lock(hashtext('archivebox.migrate'))")
+            cursor.execute("SELECT pg_advisory_lock(hashtext('archivebox.migrate')), current_setting('application_name')")
+            previous = cursor.fetchone()[1]
             connection._migration_owner = connection.connection
             try:
+                cursor.execute("SELECT set_config('application_name', %s, false)", [_migration_label()])
                 yield
             finally:
                 connection._migration_owner = None
                 # manage migrate closes the session itself before returning.
                 if not cursor.connection.closed:
-                    cursor.execute("SELECT pg_advisory_unlock(hashtext('archivebox.migrate'))")
+                    cursor.execute(
+                        "SELECT pg_advisory_unlock(hashtext('archivebox.migrate')), set_config('application_name', %s, false)",
+                        [previous],
+                    )
         return
 
     # CLI and server can have private temp directories even on the same
@@ -708,6 +727,9 @@ def migration_lock(stdout: TextIO | None = None):
                         break
                     except BlockingIOError:
                         time.sleep(1.0)
+        lock_file.truncate(0)
+        lock_file.write(_migration_label())
+        lock_file.flush()
         connection._migration_owner = connection.connection
         try:
             yield
@@ -1040,8 +1062,6 @@ def apply_migrations(
 ) -> list[str]:
     """Apply pending Django migrations"""
     from django.core.management import call_command
-    from django.core.management.commands.migrate import Command
-    from archivebox.misc.progress import migration_progress
 
     with migration_lock(stdout=stderr or stdout):
         # A completed original chain still needs Django's replacement record.
@@ -1060,27 +1080,7 @@ def apply_migrations(
         # Do not replay a whole migration run on an arbitrary lock error.
         # Django records completed migrations; the next explicit run resumes.
 
-        with migration_progress("Applying migrations", database=True) as progress:
-
-            class Migrate(Command):
-                def migration_progress_callback(self, action, migration=None, fake=False):
-                    if action == "apply_start" and migration is not None:
-                        progress.read = None
-                        progress.migration = True
-                        progress.reset(f"{migration.app_label}.{migration.name.split('_')[0]}")
-                    elif action == "apply_success" and progress.read and progress.live:
-                        with suppress(Exception):
-                            progress.live.refresh()
-                    super().migration_progress_callback(action, migration, fake)
-
-            call_command(
-                Migrate(),
-                interactive=False,
-                database="default",
-                stdout=output,
-                stderr=stderr,
-                verbosity=0 if progress.live else verbosity,
-            )
+        call_command("migrate", interactive=False, database="default", stdout=output, stderr=stderr, verbosity=verbosity)
         if isinstance(output, StringIO):
             return [line.strip() for line in output.getvalue().splitlines() if line.strip()]
         return []

@@ -614,7 +614,11 @@ def _upload_capture(capture, storage, since, candidates, stack, previews, automa
                             raise UploadBusy(str(capture.pk))
 
                     prefixes = [path.relative_to(storage.location).as_posix() + "/" for path in (root, *legacy)]
-                    move_snapshot(storage.remote, prefixes, check=check, require_index=False)
+                    listed = move_snapshot(remote, prefixes, check=check, require_index=False)
+                    if isinstance(remote, ArchiveS3Storage):
+                        # The move already verified this prefix under our
+                        # upload claim. Reuse that LIST for every upload page.
+                        existing = remote.existing_outputs(prefix, listed=listed)
             prior = register_files(
                 [
                     dict(
