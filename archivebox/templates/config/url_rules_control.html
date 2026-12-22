@@ -11,7 +11,8 @@
             <span class="config-rule-caption">One site or URL per line.</span>
         </div>
         <div role="tabpanel" class="regex-panel" hidden>
-            <textarea class="plugin-config-input config-rule-raw" data-config-key="{{ field.key }}" name="{{ field.input_name }}" id="{% if field.input_id %}{{ field.input_id }}{% else %}id_{{ field.input_name }}{% endif %}" aria-label="{{ field.label }} regex rules" rows="4" spellcheck="false"{% if field.description %} aria-describedby="help_{{ field.input_name }}"{% endif %}>{{ field.value }}</textarea>
+            <textarea class="plugin-config-input config-rule-raw" data-config-key="{{ field.key }}" name="{{ field.input_name }}"{% if field.input_id %} id="{{ field.input_id }}"{% endif %} hidden>{{ field.value }}</textarea>
+            <textarea data-rule-regex{% if not field.input_id %} id="id_{{ field.input_name }}"{% endif %} aria-label="{{ field.label }} regex rules" rows="4" spellcheck="false"{% if field.description %} aria-describedby="help_{{ field.input_name }}"{% endif %}></textarea>
             <span class="config-rule-caption">One regex or domain per line.</span>
         </div>
         <div class="config-rule-chips"></div>

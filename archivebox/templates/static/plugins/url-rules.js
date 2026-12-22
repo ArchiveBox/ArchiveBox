@@ -81,6 +81,11 @@
         const tabs = [...widget.querySelectorAll('[role="tab"]')];
         const panels = [...widget.querySelectorAll('[role="tabpanel"]')];
         const entries = widget.querySelector('[data-rule-entries]');
+        const regex = widget.querySelector('[data-rule-regex]');
+        // Settings links should land on a focusable control. Crawl widgets
+        // use the submitted field ID for syncing scope with the URL list.
+        const inputId = regex.id || raw.id;
+        const isPreset = line => line.trim().startsWith('preset:');
         const message = widget.querySelector('.config-rule-message');
         const patterns = () => raw.value.split(/\r?\n/).filter(line => line.trim());
         let displayed;
@@ -90,10 +95,12 @@
             message.textContent = '';
         };
         function refresh() {
-            // Preserve the user's exact spelling across tab changes unless
-            // the regex, a preset, or the selected persona actually changed.
-            if (displayed === raw.value && !entries.validationMessage) return;
-            displayed = raw.value;
+            // A switch must never inject internal preset keys into the editable
+            // text or reset the caret / original spelling of a typed URL.
+            const manual = patterns().filter(line => !isPreset(line)).join('\n');
+            if (displayed === manual) return;
+            displayed = manual;
+            regex.value = manual;
             original.clear();
             for (const pattern of patterns()) {
                 const entry = entryFor(pattern);
@@ -108,11 +115,11 @@
                 panels[i].hidden = i !== index;
             });
             resetError();
-            if (!index) refresh();
+            refresh();
         }
         tabs.forEach((tab, i) => {
             const panel = panels[i];
-            panel.id = raw.id + (i ? '_regex' : '_normal');
+            panel.id = inputId + (i ? '_regex' : '_normal');
             tab.id = panel.id + '_tab';
             tab.setAttribute('aria-controls', panel.id);
             panel.setAttribute('aria-labelledby', tab.id);
@@ -125,12 +132,24 @@
                 tabs[next].focus();
             });
         });
-        select(widget.hasAttribute('data-invalid') || location.hash === '#' + raw.id ||
+        select(widget.hasAttribute('data-invalid') || location.hash === '#' + inputId ||
             patterns().some(line => !line.startsWith('preset:') && !entryFor(line)) ? 1 : 0);
-        // Keep custom regexes and presets when the user edits the plain lines.
-        // The named regex field stays authoritative even for immediate submits.
+        // Both tabs submit the same multiline value. Replacing a regex should
+        // leave the switches untouched, even on an immediate form submission.
+        function commit(text) {
+            const presets = patterns().filter(isPreset);
+            raw.value = [text, ...presets].filter(Boolean).join('\n');
+            displayed = text.split(/\r?\n/).filter(line => line.trim() && !isPreset(line)).join('\n');
+            raw.dispatchEvent(new Event('input', {bubbles: true}));
+            raw.dispatchEvent(new Event('change', {bubbles: true}));
+        }
+        regex.addEventListener('input', () => {
+            commit(regex.value);
+            // Rebuild Normal from edited regexes when switching back.
+            displayed = undefined;
+        });
         entries.addEventListener('input', () => {
-            const next = new Set(patterns().filter(line => !entryFor(line)));
+            const next = new Set(patterns().filter(line => !isPreset(line) && !entryFor(line)));
             resetError();
             for (const line of entries.value.split(/\r?\n/).map(line => line.trim()).filter(Boolean)) {
                 const pattern = original.get(line) || patternFor(line);
@@ -142,13 +161,11 @@
                 }
                 next.add(pattern);
             }
-            raw.value = [...next].join('\n');
-            displayed = raw.value;
-            raw.dispatchEvent(new Event('input', {bubbles: true}));
-            raw.dispatchEvent(new Event('change', {bubbles: true}));
+            regex.value = [...next].join('\n');
+            commit(regex.value);
         });
         raw.addEventListener('change', () => {
-            if (document.activeElement !== entries && !entries.validationMessage) refresh();
+            if (!entries.validationMessage) refresh();
         });
     }
 
@@ -174,6 +191,7 @@
                 if (!active) continue;
                 const chip = document.createElement('button');
                 chip.type = 'button';
+                chip.dataset.preset = key;
                 chip.textContent = urlPresets[key].title + ' ×';
                 chip.setAttribute('aria-label', 'Remove ' + urlPresets[key].title);
                 chip.addEventListener('click', () => toggle([key], false));

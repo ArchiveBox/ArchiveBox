@@ -7,7 +7,6 @@
 }
 .config-rule-editor { min-width: 0; }
 .config-rule-editor [hidden], .config-rule-presets [hidden] { display: none !important; }
-.config-url-rules .config-rule-editor [role="tab"] { cursor: pointer; }
 .config-rule-editor .config-rule-caption { margin-top: 5px; }
 .config-rule-preview { margin-top: 10px; }
 .config-rule-chips { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 10px; }
@@ -16,6 +15,7 @@
 .config-url-rules .config-rule-chips button:hover { border-color: currentColor; }
 .config-rule-editor [role="tablist"] { display: flex; gap: 4px; }
 .config-url-rules .config-rule-editor [role="tab"] {
+  cursor: pointer;
   padding: 6px 12px;
   background: transparent;
   color: var(--abx-muted, #565964);
@@ -37,8 +37,8 @@
 .config-rule-preview > button { border: 1px solid #d5d6dc; border-radius: 6px; padding: 6px 9px; background: #fff; color: #0066cc; cursor: pointer; white-space: nowrap; }
 .config-rule-preview > button:disabled { opacity: .6; cursor: wait; }
 .config-url-rules .config-rule-caption { display: block; float: none; width: auto; padding: 0; font-size: 11px; color: #6e7078; }
-.config-url-rules .config-rule-raw { font: 11px/1.6 ui-monospace, monospace; }
-.config-rule-preview summary { color: #0066cc; cursor: pointer; font-size: 12px; }
+.config-url-rules [data-rule-regex] { font: 11px/1.6 ui-monospace, monospace; }
+.config-url-rules .config-rule-preview > summary { background: transparent; border: 0; padding: 0; color: var(--abx-accent, #0066cc); cursor: pointer; font-size: 12px; }
 .config-rule-preview > textarea { margin-top: 8px !important; margin-bottom: 8px !important; }
 .config-rule-results { list-style: none; padding: 0 !important; margin: 9px 0 0 !important; font-size: 12px; }
 .config-rule-results li { list-style: none; overflow-wrap: anywhere; padding: 5px 0; }
@@ -93,3 +93,5 @@
     .config-rule-editor, .config-rule-presets { grid-column: 1 / -1; }
     .config-url-rules .config-rule-editor [role="tab"] { min-height: 40px; }
 }
+
+.config-url-rules [data-rule-regex] { scroll-margin-top: 10rem; }

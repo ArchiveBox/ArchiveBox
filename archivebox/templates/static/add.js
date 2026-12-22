@@ -89,7 +89,7 @@
         editor.querySelector('.url-filter-label').textContent = title;
         ruleSummaries[raw.name] = editor.querySelector('.rule-summary');
         widget.querySelector('[role="tablist"]').setAttribute('aria-label', title);
-        raw.setAttribute('aria-label', title + ' regex rules');
+        widget.querySelector('[data-rule-regex]').setAttribute('aria-label', title + ' regex rules');
         column.querySelector('.url-filter-label-row').remove();
         editor.append(...column.children);
         column.replaceWith(editor);
@@ -1271,15 +1271,21 @@
         if (button.dataset.editExclusion) {
             const editor = field.closest('.url-filters-column');
             crawlLimits.open = editor.open = true;
+            if (button.dataset.editExclusion.startsWith('preset:')) {
+                const key = button.dataset.editExclusion.slice('preset:'.length);
+                editor.querySelector('[data-preset="' + CSS.escape(key) + '"]')?.focus();
+                return;
+            }
             editor.querySelector('[aria-controls="' + field.id + '_regex"]').click();
+            const regex = editor.querySelector('[data-rule-regex]');
             // WebKit can focus the newly expanded textarea without scrolling
             // it into view. Keep the match above the fixed Save pages button.
-            field.focus({preventScroll: true});
-            field.scrollIntoView({block: 'center'});
+            regex.focus({preventScroll: true});
+            regex.scrollIntoView({block: 'center'});
             // Match a complete line so /path doesn't select part of /path/sub.
-            for (const line of field.value.matchAll(/[^\n]+/g)) {
+            for (const line of regex.value.matchAll(/[^\n]+/g)) {
                 if (line[0].trim() === button.dataset.editExclusion) {
-                    field.setSelectionRange(line.index, line.index + line[0].length);
+                    regex.setSelectionRange(line.index, line.index + line[0].length);
                     break;
                 }
             }

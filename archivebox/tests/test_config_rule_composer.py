@@ -279,7 +279,7 @@ def test_add_rule_composer_and_concurrency_save_existing_values(initialized_arch
             expect(page.locator(".detected-url-filtered .detected-url-value")).to_have_text("https://arxiv.org/")
             with page.expect_popup() as popup:
                 deny.locator(".config-rule-defaults").click()
-            exclusions = popup.value.locator('.config-rule-raw[data-config-key="DISCOVERED_URL_DENYLIST"]')
+            exclusions = popup.value.locator('.config-url-rules:has([data-config-key="DISCOVERED_URL_DENYLIST"]) [data-rule-regex]')
             expect(exclusions).to_be_in_viewport()
             expect(exclusions).to_have_value(re.compile("woff"))
             popup.value.close()
@@ -356,7 +356,7 @@ def test_add_rule_composer_and_concurrency_save_existing_values(initialized_arch
             expect(whole_domain).to_have_attribute("aria-pressed", "false")
             allow.locator(":scope > summary").click()
             expect(allow.locator(".config-rule-builder")).to_be_visible()
-            expect(allow.locator(".config-rule-raw")).to_be_hidden()
+            expect(allow.locator("[data-rule-regex]")).to_be_hidden()
             expect(deny.locator(".config-rule-builder")).to_be_hidden()
             expect(allow.get_by_role("button", name=re.compile("Add rules|Replace rules"))).to_have_count(0)
             entries = allow.locator("[data-rule-entries]")
@@ -371,17 +371,17 @@ def test_add_rule_composer_and_concurrency_save_existing_values(initialized_arch
             allow.get_by_role("tab", name="Normal").press("ArrowRight")
             expect(allow.get_by_role("tab", name="Regex")).to_be_focused()
             expect(allow.locator(".config-rule-builder")).to_be_hidden()
-            expect(allow.locator(".config-rule-raw")).to_be_visible()
-            expect(allow.locator(".config-rule-raw")).to_have_value(allowed_rules)
+            expect(allow.locator("[data-rule-regex]")).to_be_visible()
+            expect(allow.locator("[data-rule-regex]")).to_have_value(allowed_rules)
             deny.locator(":scope > summary").click()
             expect(deny.locator(".config-rule-builder")).to_be_visible()
-            expect(deny.locator(".config-rule-raw")).to_be_hidden()
+            expect(deny.locator("[data-rule-regex]")).to_be_hidden()
             deny.get_by_role("tab", name="Regex").click()
-            deny.locator(".config-rule-raw").fill("/blocked")
+            deny.locator("[data-rule-regex]").fill("/blocked")
             expect(page.locator("#filter-summary")).to_have_text("1 hop · 2 scope rules · 1 exclusion")
             deny.locator(":scope > summary").click()
-            expect(deny.locator(".config-rule-raw")).to_be_hidden()
-            expect(allow.locator(".config-rule-raw")).to_be_visible()
+            expect(deny.locator("[data-rule-regex]")).to_be_hidden()
+            expect(allow.locator("[data-rule-regex]")).to_be_visible()
             allow.locator(".config-rule-preview summary").click()
             allow.locator("[data-rule-urls]").fill("https://a.example.com/ok\nhttps://example.com/blocked\nhttps://elsewhere.test/")
             allow.get_by_role("button", name="Test URLs", exact=True).click()
@@ -401,10 +401,10 @@ def test_add_rule_composer_and_concurrency_save_existing_values(initialized_arch
             limit.fill("48")
             expect(canonical_limit).to_have_value("48")
             expect(parallel.locator(".limit-value")).to_have_text("48")
-            assert allow.locator(".config-rule-raw").bounding_box()["height"] < 160
+            assert allow.locator("[data-rule-regex]").bounding_box()["height"] < 160
             allow.get_by_role("tab", name="Normal").click()
             expect(allow.locator("[data-rule-entries]")).to_have_value("*.example.com\nhttps://example.org/docs/*")
-            expect(allow.locator(".config-rule-raw")).to_be_hidden()
+            expect(allow.locator("[data-rule-regex]")).to_be_hidden()
             assert allow.locator("[data-rule-entries]").bounding_box()["height"] < 120
             assert concurrency.bounding_box()["x"] + concurrency.bounding_box()["width"] <= page.viewport_size["width"]
             if artifact_dir := os.environ.get("ABX_SETTINGS_ARTIFACT_DIR"):
@@ -417,6 +417,7 @@ def test_add_rule_composer_and_concurrency_save_existing_values(initialized_arch
             deny.locator(":scope > summary").click()
             deny.get_by_role("switch", name="Gmail", exact=True).click()
             expect(deny.locator(".config-rule-raw")).to_have_value("/blocked\npreset:gmail")
+            expect(deny.locator("[data-rule-regex]")).to_have_value("/blocked")
             # Opening Add and editing its rules never opens the folder picker.
             assert not folder_requests, folder_requests
             page.locator("#more-options > summary").click()
